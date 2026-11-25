@@ -90,6 +90,47 @@ establish the quality or portability of animated or articulated assets, and the
 runtime manifest currently contains machine-local paths rather than a portable
 bundle. Engine import and visual fidelity have not been qualified.
 
+## Same-input geometry comparison
+
+TRELLIS.2 was run separately on the exact D2 iteration-3 RGBA input (SHA-256
+beginning `6e0c86432e64`). The source was revision
+`75fbf0183001ed9876c8dbb35de6b68552ee08bd`; the cached weights snapshot
+identifier was `af44b45f2e35a493886929c6d786e563ec68364d`. Model loading was
+offline. The existing qualification record notes prior approval for its gated
+image encoder; the excluded RMBG-2.0 model was not used. The weight files were
+not independently rehashed, so the snapshot identifier is not a complete
+file-integrity audit.
+
+The worker reported 276 seconds and about 13.7 GB peak Torch allocation, not a
+whole-device peak. Its 66 MB GLB reimported as one textured geometry with
+finite coordinates, 987,498 triangles, and a failed raw watertight check. Its
+SHA-256 is `20952eb95e5dc1629f35f851cc3c70eca288ecdd095d9cbf2dd4000203152981`.
+The same Blender diagnostic lighting was applied to both original candidates.
+On this one input, TRELLIS.2 showed a clearer box shape, slats, and corner
+brackets than InstantMesh. This is a visual observation, not a benchmark or
+qualification: triangle count, topology, texture fidelity, and downstream
+behavior still need verification. The original candidates, comparison image,
+request, response, and worker and render logs are in the local
+`trellis-crate-comparison` diagnostics directory. No Studio gate or shipping
+decision was changed by the comparison.
+
+Two isolated Blender cleanup attempts both failed the existing visual-change
+gate, although the exported meshes passed the topology check. With voxel
+fraction `0.003` and largest-component cleanup, the maximum measured change
+was `0.2568` against the unchanged `0.25` limit, and the export grew to about
+4.49 million triangles. A second attempt used voxel fraction `0.006` and a
+200,000 pre-export face target; it exported about 395,000 triangles, but the
+change rose to `0.3037`, also failing the same limit. The comparison renders
+show significant missing regions. These are rejected research outputs, not
+approved repairs. The largest-component policy can also discard details.
+
+The first cleanup attempt exposed quadratic component scanning on this
+fragmented mesh. An ordered single scan preserves the component ordering while
+avoiding repeated full scans. A regression test measures the scan count and
+checks connected and disconnected groups. After the fix, the first full
+cleanup attempt produced its failure report in about 72 seconds; its initial
+attempt was stopped during analysis and its partial log was retained.
+
 ## Next qualification work
 
 1. Compare several image-to-3D workers using the same crate, handled mug, and

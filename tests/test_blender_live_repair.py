@@ -37,6 +37,14 @@ def test_component_analysis_does_not_rescan_every_remaining_face():
     assert [component[0].index for component in components] == list(range(2000))
     assert Face.reads < 20000
 
+    first, second, third = Face(0), Face(1), Face(2)
+    shared = type("Edge", (), {"link_faces": [first, third]})()
+    first.edges = [shared]
+    third.edges = [shared]
+    mixed = type("Mesh", (), {"faces": [third, second, first]})()
+    groups = namespace["_face_components"](mixed)
+    assert [[face.index for face in group] for group in groups] == [[0, 2], [1]]
+
 
 def test_blender_repairs_reversed_face_winding(tmp_path):
     blender = os.environ.get("TEXT2MODEL_TEST_BLENDER")
