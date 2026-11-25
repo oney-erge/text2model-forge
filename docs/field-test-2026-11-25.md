@@ -30,8 +30,11 @@ were retained; the continuation used an isolated copy of the crate workspace.
 - A second isolated build used the updated local branch at commit `74e1af6`.
   Its offline tutorial completed, its GLB reimported, and the project persisted
   through a Studio container restart. Its log is `docker-updated-branch.log`.
-  The later material-review fix was verified in native Blender, not in this
-  container run. Neither container trial exercised GPU production generation.
+  The checkout was then updated to `20e7243`, rebuilt, and a new offline
+  tutorial completed; the earlier tutorial also survived the rebuild. The
+  material-review fix was exercised with native Blender, not by the container
+  tutorial. No container trial exercised GPU production generation. The final
+  rebuild log is `docker-final-branch.log`.
 
 ## Live crate
 
@@ -74,7 +77,11 @@ material, so it could not represent the painted surface. Delivery diagnostics
 were corrected to render the source material while geometry comparisons retain
 their neutral material. A new final board shows the beige surface and still has
 pronounced dark regions; their cause has not been isolated to texture, lighting,
-or geometry. A new rejection was recorded against the corrected board.
+or geometry. A separate temporary emission-only material probe of the right
+view did not show those black regions. This indicates that the delivery lighting
+or its interaction with the mesh contributes to the discrepancy; it does not
+establish an engine-ready appearance. The source file was not modified. A new
+rejection was recorded against the corrected board.
 Retrying D10 brings the UI back to a review gate; it does not cure those
 upstream defects. No production approval is claimed. Static GLB export does not
 establish the quality or portability of animated or articulated assets, and the
