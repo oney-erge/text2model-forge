@@ -61,8 +61,12 @@ def _import_asset(path: Path) -> None:
 def _face_components(bm: bmesh.types.BMesh) -> list[list[bmesh.types.BMFace]]:
     remaining = set(bm.faces)
     components: list[list[bmesh.types.BMFace]] = []
-    while remaining:
-        seed = min(remaining, key=lambda item: item.index)
+    # Scan seeds once in the same index order as repeated min(remaining).
+    # Fragmented generated meshes can contain tens of thousands of pieces;
+    # rescanning all remaining faces for every piece is quadratic.
+    for seed in sorted(bm.faces, key=lambda item: item.index):
+        if seed not in remaining:
+            continue
         remaining.remove(seed)
         stack = [seed]
         component: list[bmesh.types.BMFace] = []

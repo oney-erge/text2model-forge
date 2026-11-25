@@ -1,5 +1,6 @@
 """Optional live Blender regression for a closed mesh with reversed winding."""
 import json
+import ast
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +9,33 @@ import sys
 import pytest
 import trimesh
 from PIL import Image
+
+
+def test_component_analysis_does_not_rescan_every_remaining_face():
+    """Thousands of disconnected pieces must not make seed selection quadratic."""
+    root = Path(__file__).resolve().parents[1]
+    tree = ast.parse((root / "resources/adapters/blender_worker.py").read_text(encoding="utf-8"))
+    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_face_components")
+    module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), function], type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "component_test", "exec"), namespace)
+
+    class Face:
+        reads = 0
+
+        def __init__(self, index):
+            self._index = index
+            self.edges = []
+
+        @property
+        def index(self):
+            Face.reads += 1
+            return self._index
+
+    mesh = type("Mesh", (), {"faces": [Face(i) for i in reversed(range(2000))]})()
+    components = namespace["_face_components"](mesh)
+    assert [component[0].index for component in components] == list(range(2000))
+    assert Face.reads < 20000
 
 
 def test_blender_repairs_reversed_face_winding(tmp_path):
