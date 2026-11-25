@@ -280,6 +280,22 @@ def test_comfy_node_check_skips_a_subprocess_backend(monkeypatch: pytest.MonkeyP
     assert check.status == "skip"
 
 
+def test_checkpoint_check_ignores_hunyuan_for_subprocess_geometry(monkeypatch):
+    from text2model_forge.preflight import check_comfy_checkpoints
+
+    monkeypatch.setattr(
+        "text2model_forge.preflight._http_json",
+        lambda *args, **kwargs: {
+            "CheckpointLoaderSimple": {"input": {"required": {"ckpt_name": [["concept.safetensors"]]}}}
+        },
+    )
+    check = check_comfy_checkpoints(
+        {"comfy_url": "http://x", "concept_backend": "sdxl", "checkpoint": "concept.safetensors"},
+        {"D2": {"backend": "instantmesh.large", "checkpoint": "hunyuan.safetensors"}},
+    )
+    assert check.status == "ok"
+
+
 def test_preflight_catches_a_missing_donor_motion(tmp_path: Path):
     check = check_donor_motion({"D7": {"donor_motion_id": "nope"}}, tmp_path)
     assert check.status == "fail"

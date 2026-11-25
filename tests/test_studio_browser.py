@@ -118,7 +118,7 @@ def test_review_gate_remains_usable_at_desktop_and_phone_widths(browser_studio) 
                 break
             page.wait_for_timeout(100)
         assert page.locator("#human-decision").count() == 1
-        assert page.get_by_role("button", name="Approve and continue").is_visible()
+        assert page.get_by_role("button", name="Use selected candidate").is_visible()
         assert page.get_by_role("button", name="Request revision").is_visible()
         unlabeled = page.evaluate(
             """[...document.querySelectorAll('input,select,textarea')]
@@ -131,5 +131,5 @@ def test_review_gate_remains_usable_at_desktop_and_phone_widths(browser_studio) 
             page.reload(wait_until="networkidle")
             assert page.evaluate("document.documentElement.scrollWidth") == width
             assert page.locator("#human-decision").evaluate("form => form.scrollWidth <= form.clientWidth")
-            assert page.get_by_role("button", name="Approve and continue").is_visible()
+            assert page.get_by_role("button", name="Use selected candidate").is_visible()
         browser.close()

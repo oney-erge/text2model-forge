@@ -583,10 +583,10 @@ def check_comfy_checkpoints(settings: dict[str, Any], stages: dict[str, Any]) ->
             status="warn",
             detail="could not read the checkpoint list from object_info",
         )
-    wanted = {
-        "D1 concept": str(settings.get("checkpoint", "")),
-        "D2 geometry": str((stages.get("D2") or {}).get("checkpoint", "")),
-    }
+    d2 = stages.get("D2") or {}
+    wanted = {"D1 concept": str(settings.get("checkpoint", ""))}
+    if d2.get("backend", "hunyuan3d") == "hunyuan3d":
+        wanted["D2 geometry"] = str(d2.get("checkpoint", ""))
     missing = {label: name for label, name in wanted.items() if name and name not in installed}
     if missing:
         return Check(

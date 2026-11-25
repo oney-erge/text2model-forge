@@ -512,6 +512,34 @@ def test_approving_a_gate_through_the_web_form_advances_the_run(studio):
     assert decided.stage("D1").human_decisions[-1].comment == "Looks good."
 
 
+def test_failed_geometry_review_is_not_presented_as_an_approval():
+    from types import SimpleNamespace
+    from text2model_forge.studio_web import _ai_recommendation_form
+
+    evidence = SimpleNamespace(evidence_id="candidate", metrics={"selectable": True})
+    review = SimpleNamespace(stage_id="D2", iteration=3, recommended_evidence_id="candidate",
+                             hard_requirements_satisfied=True, recommended_changes=[], issues=[],
+                             summary="Geometry did not meet the goal.", confidence=0.9, review_id="review")
+    stage = SimpleNamespace(stage_id="D2", state="awaiting_review", iteration=3,
+                            qwen_reviews=[review], evidence=[evidence], metrics={"qwen_goal_satisfied": False})
+    body = _ai_recommendation_form(SimpleNamespace(run_id="run"), stage, "token")
+    assert 'name=decision value="reject"' in body
+    assert "Approve recommended candidate" not in body
+
+
+def test_failed_geometry_review_does_not_label_evidence_as_a_pick():
+    from types import SimpleNamespace
+    from text2model_forge.studio_web import _evidence
+
+    item = SimpleNamespace(evidence_id="candidate", label="Geometry", relative_path="candidate.png",
+                           media_type="image/png", sha256="abc", metrics={"selectable": True, "iteration": 3})
+    review = SimpleNamespace(recommended_evidence_id="candidate")
+    stage = SimpleNamespace(stage_id="D2", iteration=3, state="awaiting_review", qwen_reviews=[review], evidence=[item],
+                            metrics={"qwen_goal_satisfied": False})
+    body, _ = _evidence(SimpleNamespace(run_id="run"), stage)
+    assert "Qwen pick" not in body
+
+
 def test_ai_recommendation_requires_confirmation_and_records_its_review_id(studio):
     _post(studio, "/runs", {"csrf": studio.csrf, "description": DESCRIPTION, "profile": "simple"})
     run = wait_for(studio.store, _only_run_id(studio), "awaiting_review")

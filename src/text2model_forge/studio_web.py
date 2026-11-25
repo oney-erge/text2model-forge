@@ -677,6 +677,8 @@ def _evidence(run, stage, *, allow_selection: bool = True) -> tuple[str, list[st
     superseded ones, and only the radio buttons hinted at which was which.
     """
     recommended = stage.qwen_reviews[-1].recommended_evidence_id if stage.qwen_reviews else None
+    if stage.metrics.get("qwen_goal_satisfied") is False:
+        recommended = None
     groups: dict[int, list] = {}
     for item in stage.evidence:
         groups.setdefault(_evidence_iteration(item, stage), []).append(item)
@@ -688,6 +690,7 @@ def _evidence(run, stage, *, allow_selection: bool = True) -> tuple[str, list[st
     for iteration in sorted(groups, reverse=True):
         current = iteration == stage.iteration
         cards = []
+        supporting_cards = []
         for item in groups[iteration]:
             url = _artifact_url(run.run_id, item.relative_path)
             pick = (
@@ -707,10 +710,9 @@ def _evidence(run, stage, *, allow_selection: bool = True) -> tuple[str, list[st
                     and item.metrics.get("selectable") is True
                     and stage.state == "awaiting_review"
                 ):
-                    checked = " checked" if item.evidence_id == recommended else ""
                     choice = (
                         f'<label class=evidence-select><input form=human-decision type=radio name=selected_evidence_id '
-                        f'value="{html.escape(item.evidence_id)}"{checked}>'
+                        f'value="{html.escape(item.evidence_id, quote=True)}">'
                         f"Use {html.escape(item.label)}</label>"
                     )
                     choices.append(choice)
@@ -728,11 +730,16 @@ def _evidence(run, stage, *, allow_selection: bool = True) -> tuple[str, list[st
             else:
                 choice = ""
                 body = f'<p><a class=button href="{url}" target=_blank>Open evidence</a></p>'
-            cards.append(
+            card = (
                 '<section class="card evidence is-candidate">'
                 f"<h3>{html.escape(item.label)} {pick}</h3>{body}"
                 f"{_metric_badges(item.metrics)}{details}{choice}</section>"
             )
+            if (current and stage.stage_id == "D1" and stage.state == "awaiting_review"
+                    and item.metrics.get("selectable") is not True):
+                supporting_cards.append(card)
+            else:
+                cards.append(card)
         heading = (
             f'<div class="attempt"><h3>Attempt {iteration}</h3>'
             + (
@@ -742,7 +749,11 @@ def _evidence(run, stage, *, allow_selection: bool = True) -> tuple[str, list[st
             )
             + "</div>"
         )
-        sections.append(heading + '<div class="evidence-grid">' + "".join(cards) + "</div>")
+        section = heading + '<div class="evidence-grid">' + "".join(cards) + "</div>"
+        if supporting_cards:
+            section += ('<details><summary>Supporting evidence</summary><div class="evidence-grid">'
+                        + "".join(supporting_cards) + '</div></details>')
+        sections.append(section)
     return "".join(sections), choices
 
 
@@ -789,6 +800,8 @@ def _ai_recommendation_form(run, stage, csrf: str) -> str:
     review = stage.qwen_reviews[-1]
     if review.stage_id != stage.stage_id or review.iteration != stage.iteration:
         return ""
+    if stage.stage_id in {"D2", "D3"} and "qwen_goal_satisfied" not in stage.metrics:
+        return ""
     recommended_item = next(
         (
             item
@@ -800,7 +813,8 @@ def _ai_recommendation_form(run, stage, csrf: str) -> str:
     )
     decision = (
         "approve"
-        if review.hard_requirements_satisfied and recommended_item is not None
+        if (review.hard_requirements_satisfied and recommended_item is not None
+            and stage.metrics.get("qwen_goal_satisfied") is not False)
         else "reject"
     )
     selected_input = (
@@ -910,9 +924,10 @@ def _decision_form(run, stage, csrf: str, choices: list[str]) -> str:
         if rollback_targets
         else ""
     )
-    return _ai_recommendation_form(run, stage, csrf) + (
-        '<section class=card><p class=eyebrow>Human gate</p><h2>Your decision</h2>'
-        '<p class=muted>Inspect the evidence first. Your choice is stored with the exact evidence hashes.</p>'
+    approve_label = "Use selected candidate" if stage.stage_id == "D1" else "Approve and continue"
+    return (
+        '<section class=card><h2>Your decision</h2>'
+        '<p class=muted>Choose a candidate to continue, or request changes.</p>'
         f'<form id=human-decision method=post action="/run/{html.escape(run.run_id, quote=True)}/decision">'
         f'<input type=hidden name=csrf value="{html.escape(csrf, quote=True)}">'
         f'<input type=hidden name=stage_id value="{html.escape(stage.stage_id, quote=True)}">'
@@ -920,7 +935,7 @@ def _decision_form(run, stage, csrf: str, choices: list[str]) -> str:
         '<textarea id=decision-comment name=comment '
         'placeholder="Say what should change. A note is required when requesting a revision or skipping."></textarea>'
         '<div class=decision-primary>'
-        '<button class=primary name=decision value=approve type=submit>Approve and continue</button>'
+        f'<button class=primary name=decision value=approve type=submit>{approve_label}</button>'
         '<button class=reject name=decision value=reject type=submit>Request revision</button></div>'
         '<details class=decision-more><summary>More decision options</summary>'
         '<label for=decision-overrides>Technical overrides (JSON, optional)</label>'
@@ -932,7 +947,7 @@ def _decision_form(run, stage, csrf: str, choices: list[str]) -> str:
         'Mark not applicable</button>'
         + rollback_button
         + '</div></details></form></section>'
-    )
+    ) + _ai_recommendation_form(run, stage, csrf)
 
 
 def _manual_qwen_image_form(run, stage, csrf: str, *, busy: bool) -> str:
@@ -1413,7 +1428,7 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         f'{_spec(run)}</details></section>'
     )
     evidence_block = (
-        '<div class=evidence-heading><p class=eyebrow>Evidence</p><h2>Inspect the result</h2></div>'
+        '<div class=evidence-heading><h2>Inspect the result</h2></div>'
         f'{evidence}{alternative_concepts}'
     )
     if run.state == "completed":
@@ -1450,12 +1465,11 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         f'<section class="card hero run-header" data-run-id="{html.escape(run.run_id, quote=True)}" '
         f'data-state="{html.escape(run.state, quote=True)}" '
         f'data-current-stage="{html.escape(run.current_stage, quote=True)}">'
-        '<div class=run-summary><p class=eyebrow>3D project</p>'
+        '<div class=run-summary>'
         f'<h1>{html.escape(run.title)}</h1><p class=lede>{html.escape(run.description)}</p>'
         f'<p><span class=badge>{html.escape(run.state)}</span>'
         + (' <span class=badge>Offline tutorial</span>' if run.run_mode == "tutorial" else "")
         + (' <span class=badge>Archived</span>' if run.archived else "")
-        + f' <span class=badge>{html.escape(run.run_id)}</span>'
         + f' <span class=badge>created {html.escape(run.created_at.isoformat(timespec="seconds"))}</span>'
         + (f' {_duration_badge(stage)}' if stage.started_at else "")
         + '</p>'
@@ -1835,7 +1849,8 @@ def _new_form(csrf: str, preset_description: str = "") -> str:
         '<label for=description>Asset brief</label><textarea id=description name=description minlength=20 maxlength=12000 required '
         'placeholder="A weathered stone well with an iron crank, built as a static game prop...">'
         f'{html.escape(preset_description)}</textarea>'
-        '<p class=field-hint>Use plain language. Studio compiles this into a typed production contract.</p>'
+        '<p class=field-hint>Use plain language to describe what you want to make.</p>'
+        '<div id=setup-service-status class=service-status role=status aria-live=polite>Checking local AI services and installed models...</div>'
         '<div class=form-grid><div><label for=intended-use>Intended use <span class=muted>(optional)</span></label>'
         '<select id=intended-use name=intended_use><option value="">Not specified</option>'
         '<option>Game-ready asset</option><option>Animation or cinematic</option>'
@@ -1892,8 +1907,7 @@ def _new_form(csrf: str, preset_description: str = "") -> str:
         '<option value=prefer_gpu>Prefer GPU — CPU inference allowed</option>'
         '<option value=strict_device_only>Strict device only — experimental</option>'
         '</select></div>'
-        '</div><div id=setup-service-status class=service-status role=status aria-live=polite>Checking local AI services and installed models...</div>'
-        '</details><div class=hero-actions><button class=primary type=submit>Start build</button>'
+        '</div></details><div class=hero-actions><button class=primary type=submit>Generate concepts</button>'
         '<a class="button ghost" href=/>Cancel</a></div></form></div>'
         '<aside class="card create-aside"><p class=eyebrow>What happens next</p><h2>A reviewable process</h2>'
         '<ol><li>Studio turns the brief into a production contract.</li>'

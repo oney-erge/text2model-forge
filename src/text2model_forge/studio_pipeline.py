@@ -157,7 +157,7 @@ def _concept_comparison_board(
         board.paste(detail, (detail_x, detail_y))
         draw.text(
             (index * cell_width + 10, header + cell_height + 7),
-            "HAND / EQUIPMENT DETAIL",
+            "DETAIL",
             fill="#9ed8ed",
         )
         draw.text((index * cell_width + 10, 15), label, fill="white")

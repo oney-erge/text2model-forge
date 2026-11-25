@@ -45,7 +45,7 @@ def render_view(vertices: np.ndarray, faces: np.ndarray, rotation_degrees: float
             int(55 + 65 * light),
         )
         points = [(float(screen[index, 0]), float(screen[index, 1])) for index in indices]
-        draw.polygon(points, fill=color, outline=(18, 20, 22))
+        draw.polygon(points, fill=color)
     return image
 
 
