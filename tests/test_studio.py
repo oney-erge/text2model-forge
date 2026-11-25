@@ -37,6 +37,7 @@ from text2model_forge.studio_pipeline import (
     _prepare_inpaint_crop,
 )
 from text2model_forge.schemas import (
+    AssetStage,
     Text2ModelLocalConfig,
     ExternalWorkerOutput,
     ExternalWorkerRequest,
@@ -2236,6 +2237,8 @@ def test_a_static_prop_runs_the_whole_chain_end_to_end(
     assert run.stage("D10").state == "awaiting_review", run.stage("D10").error
 
     # D9 rendered a real delivery board and hash-bound manifest for the prop.
+    delivery_request = next(item for item in worker.requests if item.operation_id == "blender.render_diagnostics" and item.stage == AssetStage.optimization)
+    assert delivery_request.parameters["render_materials"] is True
     assert run.stage("D9").metrics["automatic_gate_passed"] is True
     assert any(item.metrics.get("role") == "delivery_manifest" for item in run.stage("D9").evidence)
     # D10 built a runtime manifest that still demands human approval.

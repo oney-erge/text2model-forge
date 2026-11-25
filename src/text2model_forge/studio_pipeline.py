@@ -4138,7 +4138,7 @@ class StudioCoordinator:
                 stage=AssetStage.optimization,
                 inputs=[artifact],
                 input_paths={artifact_id: str(source)},
-                parameters={"render_size": d9_settings.get("render_size", 768)},
+                parameters={"render_size": d9_settings.get("render_size", 768), "render_materials": True},
                 output_directory=str(attempt_root / "blender"),
                 device_policy=run.device_policy,
                 gpu_safety_margin_gb=run.gpu_safety_margin_gb,

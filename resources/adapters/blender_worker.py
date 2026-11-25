@@ -1835,6 +1835,7 @@ def render_diagnostics(
     *,
     size: int = 512,
     bounds_override: tuple[Vector, Vector] | None = None,
+    render_materials: bool = False,
 ) -> list[Path]:
     # EEVEE can render the object's original material despite the view-layer
     # override. Use the same temporary material on both sides of the geometry
@@ -1844,14 +1845,18 @@ def render_diagnostics(
     added_slots = []
     original_override = bpy.context.view_layer.material_override
     try:
-        for obj in _mesh_objects():
-            if not obj.material_slots:
-                obj.data.materials.append(material)
-                added_slots.append(obj.data)
-            for slot in obj.material_slots:
-                original_slots.append((slot, slot.material))
-                slot.material = material
-        return _render_diagnostics(output_root, prefix, size=size, bounds_override=bounds_override)
+        if render_materials:
+            bpy.context.view_layer.material_override = None
+        else:
+            for obj in _mesh_objects():
+                if not obj.material_slots:
+                    obj.data.materials.append(material)
+                    added_slots.append(obj.data)
+                for slot in obj.material_slots:
+                    original_slots.append((slot, slot.material))
+                    slot.material = material
+        return _render_diagnostics(output_root, prefix, size=size, bounds_override=bounds_override,
+                                   render_materials=render_materials)
     finally:
         bpy.context.view_layer.material_override = original_override
         for slot, original in reversed(original_slots):
@@ -1866,6 +1871,7 @@ def _render_diagnostics(
     *,
     size: int = 512,
     bounds_override: tuple[Vector, Vector] | None = None,
+    render_materials: bool = False,
 ) -> list[Path]:
     scene = bpy.context.scene
     _remove_diagnostic_objects()
@@ -1889,7 +1895,7 @@ def _render_diagnostics(
         principled.inputs["Base Color"].default_value = material.diffuse_color
         principled.inputs["Metallic"].default_value = 0.0
         principled.inputs["Roughness"].default_value = 0.82
-    bpy.context.view_layer.material_override = material
+    bpy.context.view_layer.material_override = None if render_materials else material
 
     minimum, maximum = bounds_override if bounds_override is not None else _scene_bounds()
     center = (minimum + maximum) * 0.5
@@ -2297,6 +2303,11 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
     render_size = int(parameters.get("render_size", 512))
     if not 128 <= render_size <= 2048:
         raise ValueError("render_size must be between 128 and 2048")
+    render_materials = parameters.get("render_materials", False)
+    if not isinstance(render_materials, bool):
+        raise ValueError("render_materials must be a boolean")
+    if render_materials and operation_id != "blender.render_diagnostics":
+        raise ValueError("render_materials is only available for delivery diagnostics")
 
     _import_asset(source_path)
     source_analysis = analyze_scene()
@@ -2304,7 +2315,7 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
     _write_json(source_analysis_path, source_analysis)
     source_checkpoint = output_root / "source_import.blend"
     bpy.ops.wm.save_as_mainfile(filepath=str(source_checkpoint))
-    source_renders = render_diagnostics(output_root, "source", size=render_size)
+    source_renders = render_diagnostics(output_root, "source", size=render_size, render_materials=render_materials)
     _remove_diagnostic_objects()
 
     outputs = [
