@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from .schemas import ExternalWorkerRequest, ExternalWorkerResponse, WorkerJob, WorkerManifest
 from .workers import WorkerManager
 
@@ -73,8 +75,17 @@ class SubprocessWorkerAdapter:
             )
         )
         if result.timed_out or result.cancelled or result.return_code != 0:
+            detail = ""
+            if not result.timed_out and not result.cancelled and response_path.is_file():
+                try:
+                    failed = ExternalWorkerResponse.model_validate_json(response_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError, ValidationError):
+                    failed = None
+                if failed is not None and failed.job_id == request.job_id and failed.status == "failed" and failed.error:
+                    detail = f"; {failed.error.splitlines()[0][:500]}"
             raise ExternalWorkerContractError(
-                f"worker failed: return_code={result.return_code} timed_out={result.timed_out} cancelled={result.cancelled}"
+                f"worker failed: return_code={result.return_code} timed_out={result.timed_out} "
+                f"cancelled={result.cancelled}{detail}; logs: {result.stdout_path}, {result.stderr_path}"
             )
         if not response_path.exists():
             raise ExternalWorkerContractError("worker exited successfully without response.json")

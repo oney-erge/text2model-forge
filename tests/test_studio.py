@@ -1373,6 +1373,32 @@ def test_assisted_decision_records_the_current_review_without_weakening_the_gate
     assert record.decision == "approve"
 
 
+def test_assisted_geometry_rejection_matches_the_failed_review(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run, item = _awaiting_stage_with_one_candidate(store, "assisted-geometry", "D2")
+    stage = run.stage("D2")
+    stage.gate_required = True
+    stage.iteration = 3
+    stage.metrics = {"qwen_goal_satisfied": False}
+    stage.qwen_reviews.append(StudioQwenReview(
+        review_id="geometry-review", stage_id="D2", iteration=3,
+        summary="The geometry failed the review.", recommended_evidence_id=item.evidence_id,
+        confidence=0.9, hard_requirements_satisfied=True,
+    ))
+    store.save(run)
+    result = store.decide(run.run_id, "D2", "reject", "Geometry failed review.", item.evidence_id,
+                          assisted_by_review_id="geometry-review")
+    assert result.stage("D2").human_decisions[-1].decision == "reject"
+
+
+def test_component_policy_override_rejects_unknown_values():
+    from text2model_forge.studio_models import validate_stage_overrides
+
+    validate_stage_overrides({"component_policy": "keep_largest"})
+    with pytest.raises(ValueError, match="component_policy"):
+        validate_stage_overrides({"component_policy": "remove_everything"})
+
+
 @pytest.mark.parametrize("review_id", ["review-stale", "review-missing"])
 def test_assisted_decision_rejects_stale_or_unknown_review_ids(
     tmp_path: Path, review_id: str
@@ -2223,7 +2249,7 @@ def test_a_static_prop_runs_the_whole_chain_end_to_end(
     assert any("bake_surface.py" in " ".join(cmd) for cmd in scripts.commands)
 
 
-def test_stage_config_reaches_the_real_worker_requests(tmp_path: Path) -> None:
+def test_stage_config_reaches_the_real_worker_requests(tmp_path: Path, monkeypatch) -> None:
     """Config-wiring proof: [stages.*] values must actually appear in the
     typed worker requests, not merely resolve. Uses the advanced profile,
     which raises D3/D4's render_size above base.
@@ -2242,6 +2268,13 @@ def test_stage_config_reaches_the_real_worker_requests(tmp_path: Path) -> None:
             worker_executor=worker,
             executor=executor,
         )
+        original_settings = coordinator._stage_settings
+        def stage_settings(run, stage_id):
+            settings = original_settings(run, stage_id)
+            if stage_id == "D3":
+                settings["component_policy"] = "none"
+            return settings
+        monkeypatch.setattr(coordinator, "_stage_settings", stage_settings)
         store.create("stage-config-v1", DESCRIPTION, {"profile": "advanced"})
         coordinator.submit("stage-config-v1")
         _approve_gate(store, coordinator, "stage-config-v1", "D1")
@@ -2250,6 +2283,7 @@ def test_stage_config_reaches_the_real_worker_requests(tmp_path: Path) -> None:
     by_operation = {item.operation_id: item for item in worker.requests}
     # base render_size is 512; advanced raises D3 and D4 to 768.
     assert by_operation["blender.repair"].parameters["render_size"] == 768
+    assert by_operation["blender.repair"].parameters["component_policy"] == "none"
     assert by_operation["blender.propose_short_biped_rig"].parameters["render_size"] == 768
     # A key only base.toml sets still flows through.
     assert by_operation["blender.propose_short_biped_rig"].parameters["maximum_bone_influences"] == 4

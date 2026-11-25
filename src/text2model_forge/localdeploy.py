@@ -12,6 +12,16 @@ T = TypeVar("T", bound=BaseModel)
 Sender = Callable[[dict[str, Any]], dict[str, Any]]
 
 
+def _reasoning_exhausted(envelope: dict[str, Any]) -> bool:
+    try:
+        choice = envelope["choices"][0]
+        message = choice["message"]
+        return bool(choice.get("finish_reason") == "length" and not message.get("content")
+                    and message.get("reasoning"))
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return False
+
+
 class StructuredResponseError(RuntimeError):
     def __init__(self, errors: list[str]):
         super().__init__("LocalDeploy did not return a schema-valid response: " + " | ".join(errors))
@@ -64,14 +74,15 @@ class LocalDeployStructuredClient(Generic[T]):
         and then a second, constrained call extracts from it. It goes through
         the same `_sender`, so an injected test sender intercepts both.
         """
-        envelope = self._sender(
-            {
-                "model": model,
-                "messages": [dict(message) for message in messages],
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-            }
-        )
+        payload = {
+            "model": model,
+            "messages": [dict(message) for message in messages],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        envelope = self._sender(payload)
+        if _reasoning_exhausted(envelope):
+            envelope = self._sender({**payload, "reasoning_effort": "none"})
         return str(envelope["choices"][0]["message"]["content"])
 
     def request(
@@ -89,6 +100,7 @@ class LocalDeployStructuredClient(Generic[T]):
         working_messages = [dict(message) for message in messages]
         errors: list[str] = []
         schema = response_model.model_json_schema()
+        disable_reasoning = False
 
         for attempt in range(1, max_attempts + 1):
             payload = {
@@ -105,8 +117,14 @@ class LocalDeployStructuredClient(Generic[T]):
                     },
                 },
             }
+            if disable_reasoning:
+                payload["reasoning_effort"] = "none"
             try:
                 envelope = self._sender(payload)
+                if _reasoning_exhausted(envelope) and attempt < max_attempts:
+                    errors.append(f"attempt {attempt}: reasoning exhausted the response token budget")
+                    disable_reasoning = True
+                    continue
                 content = envelope["choices"][0]["message"]["content"]
                 return response_model.model_validate_json(content)
             except (KeyError, IndexError, TypeError, ValidationError, ValueError) as exc:

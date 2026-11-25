@@ -5,10 +5,13 @@ that a worker is compatible with Forge or that its outputs satisfy its gates.
 
 | Candidate | Upstream evidence | Forge decision |
 |---|---|---|
-| Blender 5.2 LTS | [Blender LTS releases](https://www.blender.org/download/lts/) list 5.2.5 and 4.5.17 as maintained. | Compare against the 4.5 adapter baseline with real import, cleanup, render, export and reimport before changing the default. The Windows machine tested here has no configured Blender. |
+| Blender 5.2 LTS | [Blender LTS releases](https://www.blender.org/download/lts/) list 5.2.5 and 4.5.17 as maintained. | Compare against the 4.5 adapter baseline with real import, cleanup, render, export and reimport before changing the default. A portable 4.5.17 was installed locally on 25 November. |
 | Blender 5.3 | [Blender downloads](https://www.blender.org/download/) identify 5.3.0 as the current stable release. | Evaluate alongside LTS rather than assuming API compatibility. |
 | TRELLIS.2 | [Upstream](https://github.com/microsoft/TRELLIS.2) describes image-to-3D with PBR and a Linux/NVIDIA 24 GB prerequisite. | The existing qualification is a single partial 5090 smoke test. Benchmark against InstantMesh using the same inputs and assess license and checkpoint provenance. |
 | Pixal3D | [Tencent ARC's repository](https://github.com/TencentARC/Pixal3D) describes pixel-aligned image-to-3D generation and a multi-view inference release. | New candidate for a controlled comparison. No Forge integration or local qualification exists yet. |
+| TripoSG | [Upstream](https://github.com/VAST-AI-Research/TripoSG) describes image-conditioned mesh generation and an 8 GB CUDA requirement. | The local environment needs a fresh qualification. Verify the separate background-removal model terms and output geometry before use. |
+| Hunyuan3D 2.1 | [Upstream notices](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1/blob/main/Notice.txt) describe dependencies and their terms. | Review the exact weights and third-party terms before use. The available records include territory restrictions and do not establish a globally cleared default. |
+| Qwen reviewer | The local 27B Ollama model exhausted a 100-token budget in reasoning and returned an empty structured answer. A retry with `reasoning_effort=none` returned a valid object on 25 November. | Forge now retries this specific response shape within its bounded budget. The 8B vision model compiled the actual crate brief. Wider model and endpoint compatibility still needs testing. |
 | InstantMesh | Existing local WSL smoke generated a GLB on a synthetic crate on an RTX 5090. | Fast baseline. Validate appearance, texture and full stage-chain compatibility before selecting as a general default. |
 | Docker GPU on Windows | [Docker documentation](https://docs.docker.com/desktop/features/gpu/) requires the WSL 2 backend for NVIDIA GPU passthrough to Linux containers. | Test the container separately from native Windows/WSL workers. Docker is absent on the current host. |
 
@@ -22,6 +25,16 @@ were dominated by triangle outlines, and the reviewer rejected the result. Rende
 third saved mesh without per-face outlines produced a recognizable crate. This establishes
 a diagnostic defect, not a new approval or proof that the mesh is production ready. The
 existing evidence and decisions remain unchanged and need a fresh review.
+
+On 25 November a checksum-verified Blender 4.5.17 LTS portable archive was obtained from
+an [official Blender mirror](https://projects.blender.org/infrastructure/mirror/wiki). The
+worker imported and rendered the synthetic InstantMesh smoke mesh. Its original repair
+failed on four inconsistent winding edges. After recalculating winding, topology passed,
+but diagnostic images compared different materials and falsely exceeded the visual-change
+budget. Temporary, restored diagnostic materials fixed the comparison. The same smoke
+mesh then passed both topology and visual-change gates. A separate probe of the real crate
+attempt still failed the component-count gate with 148 components against a limit of 32.
+These checks do not constitute human approval or a completed live delivery.
 
 For a decision, repeat the same crate, handled mug, and asymmetric prop across shortlisted
 backends and Blender versions. Record exact source and weights, model terms, duration, peak

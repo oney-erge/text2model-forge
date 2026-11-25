@@ -3317,6 +3317,11 @@ class StudioCoordinator:
         maximum_components = 1 if deformable else max(1, len(run.spec.components) * 4, 32)
         settings = self._stage_settings(run, "D3")
         settings.update(attempt_overrides)
+        component_policy = str(settings.get("component_policy", "auto"))
+        if component_policy == "auto":
+            component_policy = "keep_largest" if deformable else "none"
+        if component_policy not in {"none", "keep_largest"}:
+            raise ValueError("D3 component_policy must be auto, none, or keep_largest")
         request = ExternalWorkerRequest(
             job_id=f"studio.{run.run_id}.d3.i{stage.iteration:02d}",
             run_id=run.run_id,
@@ -3325,7 +3330,7 @@ class StudioCoordinator:
             inputs=[artifact],
             input_paths={artifact_id: str(source)},
             parameters={
-                "component_policy": "keep_largest" if deformable else "none",
+                "component_policy": component_policy,
                 "weld_distance": (
                     settings.get("weld_distance", 0.00005) if deformable else 0.0
                 ),

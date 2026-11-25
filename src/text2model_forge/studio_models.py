@@ -185,6 +185,9 @@ def validate_stage_overrides(overrides: dict[str, Any] | None) -> None:
     """
     if not overrides:
         return
+    component_policy = overrides.get("component_policy")
+    if component_policy is not None and component_policy not in ("auto", "none", "keep_largest"):
+        raise ValueError("the 'component_policy' override must be auto, none, or keep_largest")
     seed = overrides.get("seed")
     if seed is not None and (
         not isinstance(seed, int) or isinstance(seed, bool) or seed < 0

@@ -154,6 +154,9 @@ texture_size = 2048
 
 [stages.D3]                           # WIRED -- Blender cleanup
 render_size = 512
+# auto keeps all components for static assets and keeps the largest for deformable assets.
+# Set keep_largest explicitly only when losing separate parts is acceptable; none keeps all.
+component_policy = "auto"
 maximum_material_change_fraction = 0.03
 weld_distance = 0.00005               # deformable assets only; static uses 0.0
 timeout_seconds = 900

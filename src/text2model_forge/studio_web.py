@@ -1769,6 +1769,7 @@ def _services_needed(
     *,
     intended_use: str = "",
     must_have_features: str = "",
+    generation_options: dict[str, str] | None = None,
 ) -> str:
     """What to start, instead of a run that would fail on its first call.
 
@@ -1784,6 +1785,11 @@ def _services_needed(
         for item in missing
     )
     plural = "service" if len(missing) == 1 else "services"
+    option_fields = "".join(
+        f'<input type=hidden name="{html.escape(key, quote=True)}" '
+        f'value="{html.escape(value, quote=True)}">'
+        for key, value in (generation_options or {}).items()
+    )
     return (
         '<section class="card hero"><h1>Start your local AI services first</h1>'
         f"<p>Text2Model Forge needs {len(missing)} local {plural} that {'is' if len(missing) == 1 else 'are'} "
@@ -1800,6 +1806,7 @@ def _services_needed(
         f'<input type=hidden name=profile value="{html.escape(profile, quote=True)}">'
         f'<input type=hidden name=intended_use value="{html.escape(intended_use, quote=True)}">'
         f'<input type=hidden name=must_have_features value="{html.escape(must_have_features, quote=True)}">'
+        f'{option_fields}'
         '<button class=primary type=submit>Try again</button>'
         f'<a class=button href="/new?prompt={quote(description)}">Edit the description</a>'
         "</form></section>"
@@ -2489,6 +2496,12 @@ def build_server(
                                 csrf,
                                 intended_use=intended_use,
                                 must_have_features=must_have,
+                                generation_options={
+                                    key: values[key] for key in (
+                                        "concept_backend", "spec_strategy", "device_policy", "checkpoint",
+                                        "model", "concept_steps", "concept_cfg", "concept_candidates",
+                                    ) if values.get(key, "").strip()
+                                },
                             ),
                         )
                         return

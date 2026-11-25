@@ -43,6 +43,10 @@ def test_base_profile_names_the_worker_d2_actually_calls():
     assert resolve_settings(profile="base").get("stages.D2.worker_id") == "trellis2.4b"
 
 
+def test_d3_component_policy_defaults_to_automatic():
+    assert resolve_settings(profile="base").get("stages.D3.component_policy") == "auto"
+
+
 def test_adapter_defaults_are_separate_from_live_stage_config():
     """Values that only mirror a standalone script's argparse defaults live
     under [adapter_defaults], not [stages.*], so nobody mistakes them for

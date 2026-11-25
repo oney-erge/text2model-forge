@@ -1836,6 +1836,37 @@ def render_diagnostics(
     size: int = 512,
     bounds_override: tuple[Vector, Vector] | None = None,
 ) -> list[Path]:
+    # EEVEE can render the object's original material despite the view-layer
+    # override. Use the same temporary material on both sides of the geometry
+    # comparison, and restore every slot even if rendering fails.
+    material = bpy.data.materials.get("Text2ModelDiagnosticMaterial") or bpy.data.materials.new("Text2ModelDiagnosticMaterial")
+    original_slots = []
+    added_slots = []
+    original_override = bpy.context.view_layer.material_override
+    try:
+        for obj in _mesh_objects():
+            if not obj.material_slots:
+                obj.data.materials.append(material)
+                added_slots.append(obj.data)
+            for slot in obj.material_slots:
+                original_slots.append((slot, slot.material))
+                slot.material = material
+        return _render_diagnostics(output_root, prefix, size=size, bounds_override=bounds_override)
+    finally:
+        bpy.context.view_layer.material_override = original_override
+        for slot, original in reversed(original_slots):
+            slot.material = original
+        for mesh in reversed(added_slots):
+            mesh.materials.pop(index=len(mesh.materials) - 1)
+
+
+def _render_diagnostics(
+    output_root: Path,
+    prefix: str,
+    *,
+    size: int = 512,
+    bounds_override: tuple[Vector, Vector] | None = None,
+) -> list[Path]:
     scene = bpy.context.scene
     _remove_diagnostic_objects()
     scene.render.engine = _realtime_render_engine()
@@ -1852,6 +1883,12 @@ def render_diagnostics(
     material.diffuse_color = (0.20, 0.38, 0.16, 1.0)
     material.metallic = 0.0
     material.roughness = 0.82
+    material.use_nodes = True
+    principled = material.node_tree.nodes.get("Principled BSDF")
+    if principled is not None:
+        principled.inputs["Base Color"].default_value = material.diffuse_color
+        principled.inputs["Metallic"].default_value = 0.0
+        principled.inputs["Roughness"].default_value = 0.82
     bpy.context.view_layer.material_override = material
 
     minimum, maximum = bounds_override if bounds_override is not None else _scene_bounds()
@@ -2383,7 +2420,20 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
         elif component_policy == "keep_largest":
             repair = keep_largest_component(weld_distance=weld_distance)
         elif component_policy == "none":
-            repair = {"operation": "none", "before": source_analysis, "after": source_analysis}
+            winding_before = analyze_scene()
+            if int(winding_before["inconsistent_winding_edges"]) > 0:
+                for obj in _mesh_objects():
+                    bm = bmesh.new()
+                    try:
+                        bm.from_mesh(obj.data)
+                        if bm.faces:
+                            bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+                            bm.to_mesh(obj.data)
+                            obj.data.update()
+                    finally:
+                        bm.free()
+            repair = {"operation": "recalculate_winding" if int(winding_before["inconsistent_winding_edges"]) else "none",
+                      "before": winding_before, "after": analyze_scene()}
         else:
             raise ValueError("component_policy must be 'none' or 'keep_largest'")
         if remesh_report is not None:

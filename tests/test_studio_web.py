@@ -1281,3 +1281,17 @@ def test_a_run_is_never_created_while_a_required_service_is_down(
     # The description survives so retrying costs one click, not retyping.
     assert html.escape(DESCRIPTION, quote=True) in body
     assert studio.store.list() == []
+
+
+def test_retry_after_missing_service_preserves_generation_options(studio, monkeypatch):
+    monkeypatch.setattr(type(studio.coordinator), "missing_services", lambda self, settings: [
+        {"name": "Reviewer", "url": "http://localhost", "remedy": "start reviewer"}
+    ])
+    status, body = _post(studio, "/runs", {
+        "csrf": studio.csrf, "description": DESCRIPTION, "profile": "simple",
+        "concept_backend": "sdxl", "model": "local-reviewer", "concept_steps": "18",
+    })
+    assert status == HTTPStatus.OK
+    assert 'name="concept_backend" value="sdxl"' in body
+    assert 'name="model" value="local-reviewer"' in body
+    assert 'name="concept_steps" value="18"' in body

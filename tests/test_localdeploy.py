@@ -56,3 +56,36 @@ def test_retry_budget_is_bounded() -> None:
             response_model=Assessment,
             max_attempts=4,
         )
+
+
+def test_structured_response_retries_when_reasoning_exhausts_the_token_budget() -> None:
+    payloads = []
+
+    def send(payload):
+        payloads.append(payload)
+        if len(payloads) == 1:
+            return {"choices": [{"message": {"content": "", "reasoning": "thinking"},
+                                  "finish_reason": "length"}]}
+        return envelope('{"passed":true,"reason":"usable"}')
+
+    result = LocalDeployStructuredClient(sender=send).request(
+        model="reviewer", messages=[{"role": "user", "content": "Assess."}],
+        response_model=Assessment,
+    )
+    assert result.passed
+    assert "reasoning_effort" not in payloads[0]
+    assert payloads[1]["reasoning_effort"] == "none"
+
+
+def test_plain_response_retries_when_reasoning_exhausts_the_token_budget() -> None:
+    payloads = []
+
+    def send(payload):
+        payloads.append(payload)
+        if len(payloads) == 1:
+            return {"choices": [{"message": {"content": "", "reasoning": "thinking"},
+                                  "finish_reason": "length"}]}
+        return envelope("A crate.")
+
+    assert LocalDeployStructuredClient(sender=send).complete(model="reviewer", messages=[]) == "A crate."
+    assert payloads[1]["reasoning_effort"] == "none"

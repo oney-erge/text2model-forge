@@ -474,6 +474,8 @@ class StudioStore:
                 )
                 if assisted_review is None:
                     raise ValueError("assisted review must belong to the current stage attempt")
+                if stage.stage_id in {"D2", "D3"} and "qwen_goal_satisfied" not in stage.metrics:
+                    raise ValueError("the review outcome is unavailable; make a manual decision instead")
                 recommended_item = next(
                     (
                         item
@@ -485,7 +487,8 @@ class StudioStore:
                 )
                 assisted_decision = (
                     "approve"
-                    if assisted_review.hard_requirements_satisfied and recommended_item is not None
+                    if (assisted_review.hard_requirements_satisfied and recommended_item is not None
+                        and stage.metrics.get("qwen_goal_satisfied") is not False)
                     else "reject"
                 )
                 if decision != assisted_decision:
