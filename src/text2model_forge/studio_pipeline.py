@@ -1229,8 +1229,13 @@ class StudioCoordinator:
                     self._mark_stopped(run_id)
                     return
                 run = self.store.load(run_id)
+                previous_state = run.state
                 stage = self._next_stage(run)
                 if stage is None:
+                    if run.state == "completed" and previous_state != "completed":
+                        self.store.event(run, "run_completed", {"stage_id": "D10"})
+                    elif run.state == "blocked" and previous_state != "blocked":
+                        self.store.event(run, "run_blocked", {"stage_id": "D10", "reason": "final_approval_missing"})
                     return
                 try:
                     if stage.stage_id == "D0":
@@ -1385,6 +1390,13 @@ class StudioCoordinator:
                 return stage
             if stage.state == "awaiting_review":
                 return None
+        final = run.stage("D10")
+        if final.state != "approved":
+            final.state = "blocked"
+            final.message = "Final approval is missing. Resume to rebuild the final review gate."
+            run.state = "blocked"
+            run.current_stage = "D10"
+            return None
         run.state = "completed"
         run.current_stage = "D10"
         return None
@@ -4245,7 +4257,25 @@ class StudioCoordinator:
             output.mkdir(parents=True, exist_ok=True)
             runtime_manifest = output / "runtime_manifest.json"
             delivery_manifest = self._latest_evidence_path(run, "D9", role="delivery_manifest")
+            manifest_evidence = next(item for item in reversed(run.stage("D9").evidence)
+                                     if item.metrics.get("role") == "delivery_manifest")
+            if sha256_file(delivery_manifest) != manifest_evidence.sha256:
+                raise RuntimeError("D9 delivery manifest no longer matches its recorded evidence")
             delivery_data = json.loads(delivery_manifest.read_text(encoding="utf-8"))
+            if run.spec.behavior == "static":
+                if not delivery_data.get("candidate_glb_sha256"):
+                    raise RuntimeError("D9 has no static GLB candidate; roll back to D9 to rebuild delivery evidence")
+                candidate = self._latest_evidence_path(run, "D9", role="candidate_runtime_glb")
+                candidate_evidence = next(item for item in reversed(run.stage("D9").evidence)
+                                          if item.metrics.get("role") == "candidate_runtime_glb")
+                candidate_hash = sha256_file(candidate)
+                if candidate_hash != candidate_evidence.sha256 or candidate_hash != delivery_data["candidate_glb_sha256"]:
+                    raise RuntimeError("D9 GLB candidate no longer matches the delivery manifest hash")
+                self.store.evidence(
+                    run, "D10", candidate, evidence_id=f"d10-i{stage.iteration:02d}-runtime-glb",
+                    label="Static GLB candidate", media_type="model/gltf-binary",
+                    metrics={"iteration": stage.iteration, "selectable": False, "role": "final_runtime_glb"},
+                )
             _write_json(
                 runtime_manifest,
                 {

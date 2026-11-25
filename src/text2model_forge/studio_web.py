@@ -885,7 +885,8 @@ def _legacy_decision_form(run, stage, csrf: str, choices: list[str]) -> str:
         '<button class=reject name=decision value=reject type=submit>Reject and iterate</button>'
         '<button class=secondary name=decision value=retry type=submit>Retry this stage</button>'
         '<button class=secondary name=decision value=edit type=submit>Edit and retry</button>'
-        '<button class=secondary name=decision value=skip type=submit>Skip this stage</button>'
+        + ('<button class=secondary name=decision value=skip type=submit>Skip this stage</button>'
+           if stage.stage_id != "D10" else "")
         + (
             '<button class=danger name=decision value=rollback type=submit>Roll back</button>'
             if rollback_targets
@@ -944,8 +945,9 @@ def _decision_form(run, stage, csrf: str, choices: list[str]) -> str:
         + rollback_block
         + '<div class=actions><button class=secondary name=decision value=retry type=submit>'
         'Retry unchanged</button><button class=secondary name=decision value=edit type=submit>'
-        'Edit inputs and retry</button><button class=secondary name=decision value=skip type=submit>'
-        'Mark not applicable</button>'
+        'Edit inputs and retry</button>'
+        + ('<button class=secondary name=decision value=skip type=submit>Mark not applicable</button>'
+           if stage.stage_id != "D10" else "")
         + rollback_button
         + '</div></details></form></section>'
     ) + _ai_recommendation_form(run, stage, csrf)

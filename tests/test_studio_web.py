@@ -622,6 +622,7 @@ def test_final_review_does_not_look_like_completed_or_active_work(studio, final_
     assert "100% of work; review pending" in body
     assert "Waiting for review" in body
     assert "Active work" not in body
+    assert "name=decision value=skip" not in body
 
 
 def test_setup_options_api_returns_discovered_models_without_blocking_the_form(

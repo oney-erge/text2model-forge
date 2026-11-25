@@ -444,6 +444,8 @@ class StudioStore:
         """
         if decision not in self._DECISIONS:
             raise ValueError(f"decision must be one of {sorted(self._DECISIONS)}")
+        if stage_id == "D10" and decision == "skip":
+            raise ValueError("final approval gate cannot be skipped")
         validate_stage_overrides(overrides)
         if decision == "reject" and not comment.strip():
             raise ValueError("a rejection comment is required so Qwen knows what to improve")

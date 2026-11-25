@@ -90,6 +90,13 @@ establish the quality or portability of animated or articulated assets, and the
 runtime manifest currently contains machine-local paths rather than a portable
 bundle. Engine import and visual fidelity have not been qualified.
 
+The final review now includes the D9 GLB as hash-checked evidence so the
+completed-project screen can offer it after approval. Synthetic tests exercise
+the full approval-to-completion transition and reject altered manifests or
+models. The final approval gate cannot be skipped; older runs with a skipped
+final gate are blocked until final review is rebuilt. These changes do not
+approve the actual crate.
+
 ## Same-input geometry comparison
 
 TRELLIS.2 was run separately on the exact D2 iteration-3 RGBA input (SHA-256

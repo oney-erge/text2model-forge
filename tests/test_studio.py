@@ -1342,6 +1342,27 @@ def test_final_rejection_waits_for_upstream_correction_without_rebuilding(tmp_pa
     assert StudioCoordinator._next_stage(decided) is None
 
 
+def test_final_ship_gate_cannot_be_skipped(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run, _ = _awaiting_stage_with_one_candidate(store, "final-skip", "D10")
+    with pytest.raises(ValueError, match="final.*skip"):
+        store.decide(run.run_id, "D10", "skip", "Skip final review", None)
+
+
+def test_previously_skipped_final_gate_cannot_become_completed(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run = store.create("old-final-skip", DESCRIPTION)
+    for stage in run.stages:
+        stage.state = "approved"
+    run.stage("D10").state = "skipped"
+    run.current_stage = "D10"
+    run.state = "running"
+    store.save(run)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        StudioCoordinator(store, executor=executor)._drive(run.run_id)
+    assert store.load(run.run_id).state == "blocked"
+
+
 def _awaiting_stage_with_one_candidate(store: StudioStore, run_id: str, stage_id: str):
     run = store.create(run_id, DESCRIPTION) if run_id not in {item.run_id for item in store.list()} else store.load(run_id)
     stage = run.stage(stage_id)
@@ -2272,6 +2293,9 @@ def test_a_static_prop_runs_the_whole_chain_end_to_end(
     glb = next(item for item in run.stage("D9").evidence if item.metrics.get("role") == "candidate_runtime_glb")
     assert store.artifact_path("chair-v1", glb.relative_path).is_file()
     assert glb.sha256 == manifest["candidate_glb_sha256"]
+    final_glb = next(item for item in run.stage("D10").evidence if item.metrics.get("role") == "final_runtime_glb")
+    assert final_glb.sha256 == glb.sha256
+    assert final_glb.metrics["selectable"] is False
     # The prop never asked for a rig, and D8's bake really did run.
     assert not any(
         item.operation_id == "blender.propose_short_biped_rig" for item in worker.requests
@@ -2283,6 +2307,19 @@ def test_a_static_prop_runs_the_whole_chain_end_to_end(
     surface_review = next(cmd for cmd in scripts.commands if any(str(p).endswith("review_surface_master.py") for p in cmd))
     assert scripts._argument(surface_review, "--base-url") == run.localdeploy_url
     assert json.loads(Path(scripts._argument(surface_review, "--asset-spec")).read_text(encoding="utf-8"))["asset_kind"] == "prop"
+
+    # A final decision must persist completion and expose the very GLB whose
+    # hash appeared in the review evidence, rather than leaving the UI running.
+    final_board = next(item for item in run.stage("D10").evidence if item.metrics.get("selectable") is True)
+    store.decide("chair-v1", "D10", "approve", "Synthetic fixture approval.", final_board.evidence_id)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        StudioCoordinator(store, executor=executor)._drive("chair-v1")
+    completed = store.load("chair-v1")
+    assert completed.state == "completed"
+    from text2model_forge.studio_web import _completion_panel
+    completion = _completion_panel(completed)
+    assert "Download final GLB" in completion
+    assert final_glb.relative_path in completion
 
 
 def test_static_delivery_rejects_an_invalid_glb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2310,6 +2347,35 @@ def test_static_delivery_rejects_an_invalid_glb(tmp_path: Path, monkeypatch: pyt
         run = _wait_for_stage_settled(store, "bad-glb", "D9")
     assert run.stage("D9").state == "failed"
     assert run.stage("D10").state == "pending"
+
+
+@pytest.mark.parametrize("alter_manifest", [False, True])
+def test_final_review_rejects_a_glb_that_no_longer_matches_its_manifest(tmp_path: Path, alter_manifest: bool) -> None:
+    store = StudioStore(tmp_path)
+    run = store.create("tampered-delivery", CHAIR_DESCRIPTION)
+    run.spec = chair_spec()
+    root = store.run_root(run.run_id)
+    board = root / "board.png"
+    _synthetic_image(board)
+    glb = root / "candidate.glb"
+    _synthetic_mesh(glb)
+    manifest = root / "delivery.json"
+    manifest.write_text(json.dumps({"candidate_glb_sha256": "0" * 64}), encoding="utf-8")
+    for path, evidence_id, role, media_type in (
+        (board, "board", "delivery_board", "image/png"),
+        (glb, "glb", "candidate_runtime_glb", "model/gltf-binary"),
+        (manifest, "manifest", "delivery_manifest", "application/json"),
+    ):
+        store.evidence(run, "D9", path, evidence_id=evidence_id, label=evidence_id,
+                       media_type=media_type, metrics={"role": role})
+    store.save(run)
+    if alter_manifest:
+        from text2model_forge.hashing import sha256_file
+        manifest.write_text(json.dumps({"candidate_glb_sha256": sha256_file(glb)}), encoding="utf-8")
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, executor=executor)
+        with pytest.raises(RuntimeError, match="no longer matches"):
+            coordinator._run_d10(run)
 
 
 def test_stage_config_reaches_the_real_worker_requests(tmp_path: Path, monkeypatch) -> None:
