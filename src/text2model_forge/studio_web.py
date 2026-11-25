@@ -151,13 +151,14 @@ STUDIO_JS = """
         overall.parentNode.setAttribute('aria-valuenow', String(overallPercent));
       }
       var overallLabel = document.getElementById('overall-run-label');
-      if (overallLabel) overallLabel.textContent = overallPercent + '% overall';
+      if (overallLabel) overallLabel.textContent = run.state === 'awaiting_review' && overallPercent === 100
+        ? '100% of work; review pending' : overallPercent + '% overall';
       var message = document.getElementById('stage-message');
       if (message) message.textContent = stage.message;
       var work = document.getElementById('stage-work');
       if (work) {
         var count = stage.progress_total ? ' · ' + stage.progress_current + '/' + stage.progress_total + ' ' + stage.progress_unit : '';
-        work.textContent = stage.progress_phase + count;
+        work.textContent = stage.state === 'awaiting_review' ? 'Waiting for review' : stage.progress_phase + count;
       }
       var gpu = document.getElementById('gpu-run-bar');
       if (gpu && stage.gpu_total_gb) {
@@ -1125,7 +1126,7 @@ def _duration_badge(stage) -> str:
         return ""
     if stage.finished_at is not None:
         seconds = (stage.finished_at - stage.started_at).total_seconds()
-        label = f"ran {seconds:.0f}s"
+        label = "stage ran <1s" if seconds < 1 else f"stage ran {seconds:.0f}s"
     elif stage.state == "running":
         seconds = (utc_now() - stage.started_at).total_seconds()
         label = f"running {seconds:.0f}s"
@@ -1356,8 +1357,8 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
     evidence, choices = _evidence(run, stage)
     events = store.read_events(run_id)[-30:]
     busy = coordinator.busy(run_id) or run.state == "running"
-    work_detail = html.escape(stage.progress_phase)
-    if stage.progress_total:
+    work_detail = "Waiting for review" if stage.state == "awaiting_review" else html.escape(stage.progress_phase)
+    if stage.progress_total and stage.state != "awaiting_review":
         work_detail += (
             f" · {stage.progress_current}/{stage.progress_total} "
             f"{html.escape(stage.progress_unit)}"
@@ -1370,9 +1371,14 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
     gpu_label = (
         f"{stage.gpu_used_gb or 0.0:.2f}/{stage.gpu_total_gb:.2f} GiB"
         if stage.gpu_total_gb
-        else "Waiting for telemetry"
+        else ("Waiting for telemetry" if busy else "No telemetry recorded")
     )
     overall_progress = _run_progress(run)
+    overall_label = (
+        "100% of work; review pending"
+        if f"{overall_progress:.0%}" == "100%" and run.state == "awaiting_review"
+        else f"{overall_progress:.0%} overall"
+    )
     error = _error_block(stage)
     resume = ""
     if run.state in {"failed", "blocked", "created"} and not coordinator.busy(run_id):
@@ -1407,7 +1413,7 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         f'<span class="badge{" needs" if stage.state == "awaiting_review" else ""}">'
         f'{html.escape(stage_status)}</span></div>'
         f'<p id=stage-message>{html.escape(_stage_message(stage))}</p>{error}{resume}'
-        f'<div class=progress-label><span>Active work</span><span id=stage-work>{work_detail}</span></div>'
+        f'<div class=progress-label><span>Stage work</span><span id=stage-work>{work_detail}</span></div>'
         f'{_progress_bar(stage.progress, label=f"{stage.stage_id} progress", bar_id="active-stage-bar")}'
         '<div class=progress-label><span>Last observed GPU memory</span>'
         f'<span id=gpu-run-label>{gpu_label}</span></div>'
@@ -1474,7 +1480,7 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         + (f' {_duration_badge(stage)}' if stage.started_at else "")
         + '</p>'
         '<div class=progress-label><span>Whole pipeline</span>'
-        f'<span id=overall-run-label>{overall_progress:.0%} overall</span></div>'
+        f'<span id=overall-run-label>{overall_label}</span></div>'
         f'{_progress_bar(overall_progress, label="Whole pipeline progress", bar_id="overall-run-bar")}'
         f'{tutorial_notice}</div></section>'
         f'{completion}<div class=run-workspace><aside class=stage-rail>{_phase_rail(run, stage.stage_id)}</aside>'

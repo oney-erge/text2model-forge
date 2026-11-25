@@ -605,6 +605,25 @@ def test_run_and_dashboard_show_normalized_accessible_pipeline_progress(studio):
     assert f"{expected:.0%}" in dashboard
 
 
+@pytest.mark.parametrize("final_progress", [1, 0.999])
+def test_final_review_does_not_look_like_completed_or_active_work(studio, final_progress):
+    run = studio.store.create("final-review-display", DESCRIPTION)
+    for stage in run.stages:
+        stage.state = "approved"
+        stage.progress = 1
+    run.current_stage = "D10"
+    run.state = "awaiting_review"
+    run.stage("D10").state = "awaiting_review"
+    run.stage("D10").progress = final_progress
+    run.stage("D10").progress_phase = "starting"
+    studio.store.save(run)
+    status, body, _ = _get(studio, f"/run/{run.run_id}")
+    assert status == HTTPStatus.OK
+    assert "100% of work; review pending" in body
+    assert "Waiting for review" in body
+    assert "Active work" not in body
+
+
 def test_setup_options_api_returns_discovered_models_without_blocking_the_form(
     studio, monkeypatch: pytest.MonkeyPatch
 ):
