@@ -554,7 +554,16 @@ class StudioStore:
                 stage.message = message_by_decision[decision]
             if decision in {"retry", "edit"}:
                 stage.pending_overrides = overrides or {}
-            run.state = "running"
+            if stage_id == "D10" and decision == "reject":
+                # D10 only assembles evidence; rerunning it cannot repair the
+                # rejected upstream asset. Keep the gate open for rollback or
+                # another explicit decision instead of regenerating the same
+                # package and presenting an unchanged candidate as new.
+                stage.state = "awaiting_review"
+                stage.message = "Final candidate rejected. Roll back to an earlier stage to make a correction."
+                run.state = "awaiting_review"
+            else:
+                run.state = "running"
             event_type_by_decision = {
                 "approve": "gate_approved",
                 "reject": "gate_rejected",

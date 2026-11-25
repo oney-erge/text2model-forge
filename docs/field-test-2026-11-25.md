@@ -82,8 +82,10 @@ view did not show those black regions. This indicates that the delivery lighting
 or its interaction with the mesh contributes to the discrepancy; it does not
 establish an engine-ready appearance. The source file was not modified. A new
 rejection was recorded against the corrected board.
-Retrying D10 brings the UI back to a review gate; it does not cure those
-upstream defects. No production approval is claimed. Static GLB export does not
+At the time of the test, rejecting D10 regenerated identical evidence and
+returned to the review gate. The rejection flow now keeps the gate open and
+directs the user to roll back to an earlier stage instead. No production
+approval is claimed. Static GLB export does not
 establish the quality or portability of animated or articulated assets, and the
 runtime manifest currently contains machine-local paths rather than a portable
 bundle. Engine import and visual fidelity have not been qualified.

@@ -1325,6 +1325,23 @@ def test_rejection_requires_comment_and_hash_binds_evidence(tmp_path: Path) -> N
     assert decided.stage("D1").human_decisions[-1].evidence_hashes == {"candidate-1": item.sha256}
 
 
+def test_final_rejection_waits_for_upstream_correction_without_rebuilding(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run, item = _awaiting_stage_with_one_candidate(store, "final-rejected", "D10")
+    for stage in run.stages[:-1]:
+        stage.state = "approved"
+    run.current_stage = "D10"
+    run.state = "awaiting_review"
+    run.stage("D10").iteration = 1
+    store.save(run)
+    decided = store.decide(run.run_id, "D10", "reject", "Bad shape; revise geometry.", item.evidence_id)
+    assert decided.stage("D10").human_decisions[-1].decision == "reject"
+    assert decided.stage("D10").state == "awaiting_review"
+    assert decided.state == "awaiting_review"
+    assert decided.stage("D10").iteration == 1
+    assert StudioCoordinator._next_stage(decided) is None
+
+
 def _awaiting_stage_with_one_candidate(store: StudioStore, run_id: str, stage_id: str):
     run = store.create(run_id, DESCRIPTION) if run_id not in {item.run_id for item in store.list()} else store.load(run_id)
     stage = run.stage(stage_id)
