@@ -126,6 +126,24 @@ performance guarantee. The local TRELLIS.2 worker was registered as an
 optional, experimental backend in the machine-local configurations; the
 default backend was not changed.
 
+The same GLB was then processed by the CPU diagnostic inside the Docker image
+built from `780576c`. It also reported 19,208 components. The container and
+native images differed in three color channels by at most two intensity levels.
+A fresh offline tutorial completed in that image. This tests real mesh
+diagnostics in the container, but not containerized GPU generation or cleanup.
+
+A second TRELLIS.2 run used the same input and seed with Studio-style output
+settings: a 300,000-triangle target and a 2048 texture. It completed in about
+202 seconds and yielded a 19 MB GLB with 293,584 triangles. The raw mesh had
+6,199 face-adjacency components and was not watertight. Its silhouette and
+materials remained visually similar in the diagnostic views. A separate
+voxel-and-decimation cleanup produced a single closed mesh with 394,612
+triangles, but failed the unchanged visual gate (`0.3441` versus `0.25`).
+Pre-welding the source at either `0.00001` or `0.0000001` units also failed
+the stricter pre-weld visual comparison (`0.0524` versus `0.03`), so it was
+not promoted or used to bypass cleanup. These exploratory files and logs are
+under `trellis-crate-compact` in the local diagnostics directory.
+
 Two isolated Blender cleanup attempts both failed the existing visual-change
 gate, although the exported meshes passed the topology check. With voxel
 fraction `0.003` and largest-component cleanup, the maximum measured change
