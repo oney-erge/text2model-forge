@@ -398,7 +398,8 @@ class FakeScriptRunner:
         _synthetic_image(surface / "surface_review.png")
         (surface / "text2model_surface_master.blend").write_bytes(b"synthetic-surface-master")
         (surface / "surface_validation.json").write_text(
-            json.dumps({"automatic_gate_passed": True, "image_metrics": {"visible_luminance": 0.42}}),
+            json.dumps({"automatic_gate_passed": True, "image_metrics": {"visible_luminance": 0.42,
+                         "per_view_mean_absolute_paint_delta": [40.0, 50.0]}}),
             encoding="utf-8",
         )
 
@@ -408,6 +409,11 @@ class FakeScriptRunner:
         (surface / "qwen_surface_mediator.json").write_text(
             json.dumps({"corrected_overall": "ready_for_final_render"}), encoding="utf-8"
         )
+
+    def _script_export_runtime_glb(self, command):
+        output = Path(self._argument(command, "--output"))
+        output.parent.mkdir(parents=True, exist_ok=True)
+        _synthetic_mesh(output)
 
     def _script_run_motion_candidate_pipeline(self, command):
         """The resumable D7->D10 chain. --stop-after names how far it should
@@ -2242,11 +2248,48 @@ def test_a_static_prop_runs_the_whole_chain_end_to_end(
     assert manifest["asset_kind"] == "prop"
     assert manifest["human_approved"] is False
     assert manifest["human_approval_required"] is True
+    assert manifest["candidate_glb_sha256"]
+    glb = next(item for item in run.stage("D9").evidence if item.metrics.get("role") == "candidate_runtime_glb")
+    assert store.artifact_path("chair-v1", glb.relative_path).is_file()
+    assert glb.sha256 == manifest["candidate_glb_sha256"]
     # The prop never asked for a rig, and D8's bake really did run.
     assert not any(
         item.operation_id == "blender.propose_short_biped_rig" for item in worker.requests
     )
     assert any("bake_surface.py" in " ".join(cmd) for cmd in scripts.commands)
+    board = next(item for item in run.stage("D8").evidence if item.media_type == "image/png")
+    assert board.metrics["visible_luminance"] == 0.42
+    assert "per_view_mean_absolute_paint_delta" not in board.metrics
+    surface_review = next(cmd for cmd in scripts.commands if any(str(p).endswith("review_surface_master.py") for p in cmd))
+    assert scripts._argument(surface_review, "--base-url") == run.localdeploy_url
+    assert json.loads(Path(scripts._argument(surface_review, "--asset-spec")).read_text(encoding="utf-8"))["asset_kind"] == "prop"
+
+
+def test_static_delivery_rejects_an_invalid_glb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.load_local_config",
+        lambda *a, **k: _machine_config_with_blender(tmp_path),
+    )
+
+    class BrokenExporter(FakeScriptRunner):
+        def _script_export_runtime_glb(self, command):
+            output = Path(self._argument(command, "--output"))
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"not a glb")
+
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: ChairQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=BrokenExporter(), executor=executor,
+        )
+        store.create("bad-glb", CHAIR_DESCRIPTION)
+        coordinator.submit("bad-glb")
+        _approve_gate(store, coordinator, "bad-glb", "D1")
+        _approve_gate(store, coordinator, "bad-glb", "D8")
+        run = _wait_for_stage_settled(store, "bad-glb", "D9")
+    assert run.stage("D9").state == "failed"
+    assert run.stage("D10").state == "pending"
 
 
 def test_stage_config_reaches_the_real_worker_requests(tmp_path: Path, monkeypatch) -> None:

@@ -24,6 +24,8 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--surface-directory", type=Path, required=True)
     parser.add_argument("--model", default="qwen3_6_27b")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    parser.add_argument("--asset-spec", type=Path)
     return parser.parse_args(argv)
 
 
@@ -33,9 +35,10 @@ def main(argv: list[str] | None = None) -> int:
     report = json.loads((surface / "surface_validation.json").read_text(encoding="utf-8"))
     board = surface / "surface_review.png"
     numeric_history = {
+        "asset_spec": json.loads(args.asset_spec.read_text(encoding="utf-8")) if args.asset_spec else None,
         "previous": {
             "master_sha256": report["source_master_sha256"],
-            "surface_state": "unpainted deterministic retarget master",
+            "surface_state": "source 3D master before surface projection",
         },
         "operation": {
             "name": "depth_locked_multiview_projection_bake",
@@ -61,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
         "iteration": 1,
         "maximum_useful_iterations": 3,
     }
-    reviewer = LocalDeploySurfaceReviewer(model=args.model)
+    reviewer = LocalDeploySurfaceReviewer(model=args.model, base_url=args.base_url)
     try:
         critic = reviewer.review(
             numeric_history=numeric_history,

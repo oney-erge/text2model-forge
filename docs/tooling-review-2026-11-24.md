@@ -13,7 +13,7 @@ that a worker is compatible with Forge or that its outputs satisfy its gates.
 | Hunyuan3D 2.1 | [Upstream notices](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1/blob/main/Notice.txt) describe dependencies and their terms. | Review the exact weights and third-party terms before use. The available records include territory restrictions and do not establish a globally cleared default. |
 | Qwen reviewer | The local 27B Ollama model exhausted a 100-token budget in reasoning and returned an empty structured answer. A retry with `reasoning_effort=none` returned a valid object on 25 November. | Forge now retries this specific response shape within its bounded budget. The 8B vision model compiled the actual crate brief. Wider model and endpoint compatibility still needs testing. |
 | InstantMesh | Existing local WSL smoke generated a GLB on a synthetic crate on an RTX 5090. | Fast baseline. Validate appearance, texture and full stage-chain compatibility before selecting as a general default. |
-| Docker GPU on Windows | [Docker documentation](https://docs.docker.com/desktop/features/gpu/) requires the WSL 2 backend for NVIDIA GPU passthrough to Linux containers. | Test the container separately from native Windows/WSL workers. Docker is absent on the current host. |
+| Docker GPU on Windows | [Docker documentation](https://docs.docker.com/desktop/features/gpu/) describes NVIDIA GPU passthrough using the WSL 2 backend. | A CPU control-plane trial succeeded with Docker Engine installed in Ubuntu WSL; GPU passthrough and a containerized live production run remain unqualified. |
 
 The core install on 24 November used a new checkout and workspace on the existing Windows
 account. It completed the deterministic offline tutorial. The installation log is stored
@@ -34,7 +34,7 @@ but diagnostic images compared different materials and falsely exceeded the visu
 budget. Temporary, restored diagnostic materials fixed the comparison. The same smoke
 mesh then passed both topology and visual-change gates. A separate probe of the real crate
 attempt still failed the component-count gate with 148 components against a limit of 32.
-These checks do not constitute human approval or a completed live delivery.
+These checks do not constitute human approval or a production-ready live delivery. A later exploratory continuation and its final rejection are described in [the field test](field-test-2026-11-25.md).
 
 For a decision, repeat the same crate, handled mug, and asymmetric prop across shortlisted
 backends and Blender versions. Record exact source and weights, model terms, duration, peak

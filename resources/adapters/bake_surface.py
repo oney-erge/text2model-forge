@@ -15,6 +15,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from text2model_forge.sprites.bake import _run_blender as run_bake_blender
 from text2model_forge.sprites.bake import bake_texture_master
+from text2model_forge.sprites.overpaint import DEPTH_CONTROLNET, _registered_model_hash
+
+
+def _cached_models_match_registry(provenance: dict[str, Any], config: Path, checkpoint: str, controlnet: str) -> bool:
+    """Only reuse a bake when its recorded models match the current registry."""
+    checkpoint_hash = _registered_model_hash(config, checkpoint)
+    controlnet_hash = _registered_model_hash(config, controlnet)
+    return bool(checkpoint_hash and controlnet_hash
+                and provenance.get("checkpoint_sha256") == checkpoint_hash
+                and provenance.get("controlnet_sha256") == controlnet_hash)
 
 
 def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
@@ -310,6 +320,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             painted_complete
             and candidate.get("master_sha256") == _sha256(baseline)
             and candidate.get("checkpoint") == args.checkpoint
+            and _cached_models_match_registry(candidate, config_path, args.checkpoint, DEPTH_CONTROLNET)
         ):
             provenance = candidate
     if provenance is None:

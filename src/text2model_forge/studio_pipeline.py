@@ -3988,7 +3988,8 @@ class StudioCoordinator:
             raise RuntimeError(f"D8 surface bake failed: {(completed.stdout + completed.stderr)[-5000:]}")
         review_script = resource_root() / "adapters" / "review_surface_master.py"
         reviewed = self._run_script(
-            [sys.executable, str(review_script), "--surface-directory", str(surface), "--model", run.model],
+            [sys.executable, str(review_script), "--surface-directory", str(surface), "--model", run.model,
+             "--base-url", run.localdeploy_url, "--asset-spec", str(effective_spec)],
             timeout=300,
         )
         if reviewed.returncode != 0:
@@ -4010,7 +4011,10 @@ class StudioCoordinator:
             label="Before versus persistent painted surface master",
             media_type="image/png",
             metrics={
-                **report.get("image_metrics", {}),
+                # Evidence metrics are scalar; detailed per-view arrays remain in
+                # the separately registered surface validation report.
+                **{key: value for key, value in report.get("image_metrics", {}).items()
+                   if value is None or isinstance(value, (float, int, bool, str))},
                 "iteration": stage.iteration,
                 "selectable": True,
                 "automatic_gate_passed": report.get("automatic_gate_passed", False),
@@ -4162,6 +4166,30 @@ class StudioCoordinator:
                     "role": "delivery_board",
                 },
             )
+            candidate_glb_item = None
+            if run.spec.behavior == "static":
+                import numpy as np
+                import trimesh
+
+                candidate_glb = attempt_root / "candidate.glb"
+                export_script = resource_root() / "adapters" / "export_runtime_glb.py"
+                exported = self._run_script(
+                    [str(self._configured_blender()), "--background", str(source), "--python-exit-code", "1",
+                     "--python", str(export_script), "--", "--output", str(candidate_glb)],
+                    timeout=900,
+                )
+                if exported.returncode != 0 or not candidate_glb.is_file():
+                    raise RuntimeError(f"D9 GLB export failed: {(exported.stdout + exported.stderr)[-3000:]}")
+                scene = trimesh.load(candidate_glb, force="scene")
+                meshes = [mesh for mesh in scene.geometry.values() if len(mesh.vertices) and len(mesh.faces)]
+                if not meshes or any(not np.isfinite(mesh.vertices).all() for mesh in meshes):
+                    raise RuntimeError("D9 GLB reimport has no finite mesh geometry")
+                candidate_glb_item = self.store.evidence(
+                    run, "D9", candidate_glb, evidence_id=f"d9-i{stage.iteration:02d}-candidate-glb",
+                    label="Unapproved static GLB candidate", media_type="model/gltf-binary",
+                    metrics={"iteration": stage.iteration, "selectable": False, "role": "candidate_runtime_glb",
+                             "mesh_count": len(meshes), "reimported": True},
+                )
             manifest_path = attempt_root / "delivery_manifest.json"
             _write_json(
                 manifest_path,
@@ -4172,6 +4200,8 @@ class StudioCoordinator:
                     "behavior": run.spec.behavior,
                     "source_master": str(source),
                     "source_master_sha256": sha256_file(source),
+                    "candidate_glb": str(candidate_glb) if candidate_glb_item else None,
+                    "candidate_glb_sha256": candidate_glb_item.sha256 if candidate_glb_item else None,
                     "delivery_board": str(board),
                     "delivery_board_sha256": board_item.sha256,
                     "automatic_gate_passed": bool(records),
@@ -4200,7 +4230,7 @@ class StudioCoordinator:
     def _run_d10(self, run: StudioRun) -> None:
         if run.spec is None:
             raise RuntimeError("D10 requires the compiled asset specification")
-        self._begin(run, "D10", "Building a standalone runtime-review package and final human evidence.")
+        self._begin(run, "D10", "Collecting runtime-review evidence and final approval records.")
         stage = run.stage("D10")
         delivery_board = self._latest_evidence_path(run, "D9", role="delivery_board")
         runtime_link: Path | None = None
@@ -4215,6 +4245,7 @@ class StudioCoordinator:
             output.mkdir(parents=True, exist_ok=True)
             runtime_manifest = output / "runtime_manifest.json"
             delivery_manifest = self._latest_evidence_path(run, "D9", role="delivery_manifest")
+            delivery_data = json.loads(delivery_manifest.read_text(encoding="utf-8"))
             _write_json(
                 runtime_manifest,
                 {
@@ -4224,6 +4255,8 @@ class StudioCoordinator:
                     "behavior": run.spec.behavior,
                     "delivery_manifest": str(delivery_manifest),
                     "delivery_manifest_sha256": sha256_file(delivery_manifest),
+                    "candidate_glb": delivery_data.get("candidate_glb"),
+                    "candidate_glb_sha256": delivery_data.get("candidate_glb_sha256"),
                     "runtime_profile": "standalone_generic_asset_review_v1",
                     "automatic_gate_passed": True,
                     "human_approval_required": True,
@@ -4248,7 +4281,7 @@ class StudioCoordinator:
             "D10",
             runtime_manifest,
             evidence_id=f"d10-i{stage.iteration:02d}-runtime-manifest",
-            label="Standalone runtime package manifest",
+            label="Runtime review manifest",
             media_type="application/json",
             metrics={"iteration": stage.iteration, "selectable": False, "role": "runtime_manifest"},
         )
@@ -4267,7 +4300,7 @@ class StudioCoordinator:
             stage_id="D10",
             iteration=stage.iteration,
             summary=(
-                "The hash-bound standalone package passed automatic assembly. Human ship approval remains required "
+                "The hash-bound runtime review evidence passed automatic assembly. Human ship approval remains required "
                 "for identity, motion/readability when applicable, surface quality, and runtime-scale appearance."
             ),
             candidate_ranking=[final_item.evidence_id],
@@ -4281,6 +4314,6 @@ class StudioCoordinator:
         stage.progress = 1
         stage.state = "awaiting_review"
         stage.finished_at = utc_now()
-        stage.message = "Final standalone package is ready for explicit human ship approval."
+        stage.message = "Final runtime review evidence is ready for explicit human ship approval."
         run.state = "awaiting_review"
         self.store.event(run, "human_gate_ready", {"stage_id": "D10", "iteration": stage.iteration})

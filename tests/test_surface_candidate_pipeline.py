@@ -5,6 +5,43 @@ import runpy
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_surface_cache_requires_current_registered_model_hashes(tmp_path: Path) -> None:
+    namespace = runpy.run_path(str(ROOT / "resources/adapters/bake_surface.py"))
+    registry = tmp_path / "models" / "model-registry.json"
+    registry.parent.mkdir()
+    registry.write_text('{"models":[{"filename":"checkpoint.safetensors","installed_sha256":"abc"},'
+                        '{"filename":"depth.safetensors","installed_sha256":"def"}]}', encoding="utf-8")
+    config = tmp_path / "run" / "surface_config.json"
+    config.parent.mkdir()
+    check = namespace["_cached_models_match_registry"]
+    assert check({"checkpoint_sha256": "abc", "controlnet_sha256": "def"}, config,
+                 "checkpoint.safetensors", "depth.safetensors")
+    assert not check({"checkpoint_sha256": None, "controlnet_sha256": None}, config,
+                     "checkpoint.safetensors", "depth.safetensors")
+    assert not check({"checkpoint_sha256": "old", "controlnet_sha256": "def"}, config,
+                     "checkpoint.safetensors", "depth.safetensors")
+
+
+def test_surface_reviewer_accepts_configured_endpoint() -> None:
+    from text2model_forge.surface_review import LocalDeploySurfaceReviewer
+
+    reviewer = LocalDeploySurfaceReviewer(model="example", base_url="http://127.0.0.1:11434/v1")
+    assert reviewer.client.base_url == "http://127.0.0.1:11434/v1"
+
+    namespace = runpy.run_path(str(ROOT / "resources/adapters/review_surface_master.py"))
+    args = namespace["_arguments"](["--surface-directory", ".", "--base-url", reviewer.client.base_url])
+    assert args.base_url == reviewer.client.base_url
+
+
+def test_each_surface_submission_gets_a_distinct_output_prefix() -> None:
+    from text2model_forge.sprites.bake import _surface_output_prefix
+
+    first = _surface_output_prefix("crate", "views")
+    second = _surface_output_prefix("crate", "views")
+    assert first.startswith("Text2Model/bake/crate/views-")
+    assert first != second
+
+
 def test_surface_scripts_compile_and_declare_persistent_master_contract() -> None:
     for relative in (
         "resources/adapters/bake_surface.py",
@@ -76,4 +113,14 @@ def test_qwen_surface_prompt_carries_before_current_numbers_and_stops_iteration(
     assert "previous_current_numeric_history" in source
     assert "do not justify endless iteration" in source
     assert "one bounded revision" in source
-    assert "adjust_club_contrast" in source
+    assert "adjust_material_contrast" in source
+    assert "wooden club clarity" not in source
+    assert "olive skin readability" not in source
+
+
+def test_surface_reviewer_uses_general_asset_features() -> None:
+    from text2model_forge.surface_review import SurfaceReviewDecision
+
+    fields = SurfaceReviewDecision.model_fields
+    assert "feature_consistency" in fields
+    assert "club_consistency" not in fields

@@ -13,16 +13,15 @@ class SurfaceReviewDecision(StrictModel):
     schema_version: Literal[1] = 1
     identity_preserved: Literal["yes", "mostly", "no", "uncertain"]
     material_readability: Literal["good", "usable_with_soft_defects", "needs_work", "uncertain"]
-    club_consistency: Literal["good", "usable_with_soft_defects", "needs_work", "uncertain"]
+    feature_consistency: Literal["good", "usable_with_soft_defects", "needs_work", "uncertain"]
     cross_view_consistency: Literal["good", "usable_with_soft_defects", "needs_work", "uncertain"]
     visible_defects: list[str] = Field(default_factory=list, max_length=5)
     overall: Literal["ready_for_final_render", "needs_one_bounded_revision", "uncertain"]
     allowed_revision: Literal[
         "none",
         "reduce_denoise",
-        "adjust_skin_palette",
-        "adjust_cloth_leather_contrast",
-        "adjust_club_contrast",
+        "adjust_material_palette",
+        "adjust_material_contrast",
         "repair_projection_seam",
         "reject_candidate",
     ]
@@ -41,8 +40,8 @@ class SurfaceMediatorDecision(StrictModel):
 
 
 class LocalDeploySurfaceReviewer:
-    def __init__(self, *, model: str = "qwen3_6_27b") -> None:
-        self.client: LocalDeployStructuredClient[Any] = LocalDeployStructuredClient()
+    def __init__(self, *, model: str = "qwen3_6_27b", base_url: str = "http://127.0.0.1:8000/v1") -> None:
+        self.client: LocalDeployStructuredClient[Any] = LocalDeployStructuredClient(base_url=base_url)
         self.model = model
 
     def review(
@@ -65,7 +64,7 @@ class LocalDeploySurfaceReviewer:
                                 "views projected once into one persistent master. The report declares whether the "
                                 "accepted storage is a baked atlas or stable-UV corner colors and lists any rejected "
                                 "intermediate atlas. Review identity, "
-                                "olive skin readability, dark cloth versus leather separation, wooden club clarity, "
+                                "the asset's specified features and materials, their visual separation, "
                                 "projection seams, baked lighting, and consistency across views. You may reason "
                                 "freely, but choose at most one revision from the allowlist and never edit files or "
                                 "emit code. Exact alpha, atlas, source-hash, and workflow metrics are authoritative. "

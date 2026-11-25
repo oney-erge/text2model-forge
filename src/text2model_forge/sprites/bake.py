@@ -19,6 +19,7 @@ import io
 import json
 import math
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,12 @@ from .overpaint import (
 )
 
 BAKE_SCRIPT = package_root() / "blender" / "bake_texture_master.py"
+
+
+def _surface_output_prefix(unit: str, tag: str) -> str:
+    # ComfyUI can return an empty history when an identical SaveImage is cached.
+    # Vary only the output name, keeping the actual generation inputs unchanged.
+    return f"Text2Model/bake/{unit}/{tag}-{uuid.uuid4().hex}"
 
 
 def _texture_block(config: dict[str, Any]) -> dict[str, Any]:
@@ -235,7 +242,7 @@ def bake_texture_master(
         control_name = upload(control, f"{unit}_bake_{tag}_ctl.png") if control is not None else None
         workflow = build_overpaint_workflow(
             checkpoint, positive, negative, uploaded, seed, steps, cfg, denoise,
-            f"Text2Model/bake/{unit}/{tag}",
+            _surface_output_prefix(unit, tag),
             control_image=control_name, control_strength=control_strength,
         )
         prompt_id = client.submit(workflow)
