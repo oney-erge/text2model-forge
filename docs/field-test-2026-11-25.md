@@ -35,6 +35,10 @@ were retained; the continuation used an isolated copy of the crate workspace.
   material-review fix was exercised with native Blender, not by the container
   tutorial. No container trial exercised GPU production generation. The final
   rebuild log is `docker-final-branch.log`.
+- The image was rebuilt again at `29470ea` after the final-approval fixes. A
+  new offline tutorial completed. A separate synthetic container check rejected
+  an attempt to skip D10 and persisted a synthetic final approval as completed.
+  The rebuild log is `docker-final-approval.log`.
 
 ## Live crate
 
