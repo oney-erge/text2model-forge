@@ -27,6 +27,11 @@ were retained; the continuation used an isolated copy of the crate workspace.
   could be installed. These interventions are first-run friction.
 - The build and startup log is `docker-clean-install.log` in the local
   diagnostics directory. It contains both attempts, including the layer reuse.
+- A second isolated build used the updated local branch at commit `74e1af6`.
+  Its offline tutorial completed, its GLB reimported, and the project persisted
+  through a Studio container restart. Its log is `docker-updated-branch.log`.
+  The later material-review fix was verified in native Blender, not in this
+  container run. Neither container trial exercised GPU production generation.
 
 ## Live crate
 
@@ -64,6 +69,12 @@ production readiness. The Blender master remains the source of truth.
 
 The final visual check **rejected** the candidate for shipment: it is
 misshapen, has missing detail, and exhibits pale surfaces and dark artifacts.
+The initial final board was inadvertently rendered with a green geometry-only
+material, so it could not represent the painted surface. Delivery diagnostics
+were corrected to render the source material while geometry comparisons retain
+their neutral material. A new final board shows the beige surface and still has
+pronounced dark regions; their cause has not been isolated to texture, lighting,
+or geometry. A new rejection was recorded against the corrected board.
 Retrying D10 brings the UI back to a review gate; it does not cure those
 upstream defects. No production approval is claimed. Static GLB export does not
 establish the quality or portability of animated or articulated assets, and the
