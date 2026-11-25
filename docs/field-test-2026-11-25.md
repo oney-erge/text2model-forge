@@ -114,6 +114,18 @@ request, response, and worker and render logs are in the local
 `trellis-crate-comparison` diagnostics directory. No Studio gate or shipping
 decision was changed by the comparison.
 
+The existing Studio diagnostic rendered this dense GLB, then consumed about
+20 GB while constructing separate meshes for 19,208 fragments. The isolated
+baseline was stopped after about 235 seconds when the host had less than 1 GB
+free. The diagnostic now batches face-normal calculations and counts adjacency
+components without creating fragment meshes. On the same GLB it completed in
+about 11 seconds with an observed sampled peak of roughly 710 MiB; its image
+was pixel-identical to the saved baseline and its component count matched the
+independent Blender analysis. This is one local measurement, not a general
+performance guarantee. The local TRELLIS.2 worker was registered as an
+optional, experimental backend in the machine-local configurations; the
+default backend was not changed.
+
 Two isolated Blender cleanup attempts both failed the existing visual-change
 gate, although the exported meshes passed the topology check. With voxel
 fraction `0.003` and largest-component cleanup, the maximum measured change

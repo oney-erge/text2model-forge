@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import trimesh
 from PIL import Image, ImageDraw
+from text2model_forge.mesh_metrics import face_component_sizes
 
 
 def _rotation_y(degrees: float) -> np.ndarray:
@@ -30,15 +31,17 @@ def render_view(vertices: np.ndarray, faces: np.ndarray, rotation_degrees: float
     image = Image.new("RGB", (size, size), (24, 27, 32))
     draw = ImageDraw.Draw(image)
     face_depth = screen[faces, 2].mean(axis=1)
+    triangles = rotated[faces]
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    valid = lengths > 1e-12
+    alignment = np.divide(np.abs(normals[:, 2]), lengths, out=np.zeros_like(lengths), where=valid)
+    lights = np.clip(0.25 + 0.75 * alignment, 0, 1)
     for face_index in np.argsort(face_depth):
-        indices = faces[face_index]
-        triangle = rotated[indices]
-        normal = np.cross(triangle[1] - triangle[0], triangle[2] - triangle[0])
-        length = np.linalg.norm(normal)
-        if length <= 1e-12:
+        if not valid[face_index]:
             continue
-        normal /= length
-        light = float(np.clip(0.25 + 0.75 * abs(normal[2]), 0, 1))
+        indices = faces[face_index]
+        light = float(lights[face_index])
         color = (
             int(55 + 80 * light),
             int(75 + 105 * light),
@@ -69,7 +72,7 @@ def main() -> int:
         {
             "vertices": int(len(mesh.vertices)),
             "faces": int(len(mesh.faces)),
-            "components": int(len(mesh.split(only_watertight=False))),
+            "components": len(face_component_sizes(mesh)),
             "watertight": bool(mesh.is_watertight),
             "bounds": mesh.bounds.tolist(),
             "output": str(args.output),

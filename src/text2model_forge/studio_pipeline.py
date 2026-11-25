@@ -32,6 +32,7 @@ from .gpu import (
 from .hardware import reviewer_vram_requirement
 from .hashing import sha256_file
 from .manifests import load_manifests
+from .mesh_metrics import face_component_sizes
 from .schemas import ArtifactLineage, ArtifactRecord, AssetStage, ExternalWorkerRequest
 from .spec_conformance import (
     EquipmentConformanceReport,
@@ -3203,8 +3204,7 @@ class StudioCoordinator:
         mesh = trimesh.util.concatenate(meshes)
         import numpy as np
 
-        components = mesh.split(only_watertight=False)
-        component_faces = [len(item.faces) for item in components]
+        component_faces = face_component_sizes(mesh)
         largest_component_fraction = max(component_faces, default=0) / max(1, len(mesh.faces))
         degenerate_face_fraction = float(np.count_nonzero(mesh.area_faces <= 1e-12)) / max(
             1, len(mesh.faces)
@@ -3231,7 +3231,7 @@ class StudioCoordinator:
             "bounds_x": float(mesh.extents[0]),
             "bounds_y": float(mesh.extents[1]),
             "bounds_z": float(mesh.extents[2]),
-            "connected_components": len(components),
+            "connected_components": len(component_faces),
             "largest_component_fraction": round(largest_component_fraction, 6),
             "degenerate_face_fraction": round(degenerate_face_fraction, 6),
             "finite_vertices": finite_vertices,
