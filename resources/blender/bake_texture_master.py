@@ -224,6 +224,24 @@ def render_still(scene, filepath):
            size=scene.render.resolution_x)
 
 
+def mesh_bounds(scene):
+    """World-space corners of every mesh that renders."""
+    corners = [obj.matrix_world @ Vector(corner) for obj in scene.objects
+               if obj.type == "MESH" and not obj.hide_render for corner in obj.bound_box]
+    if not corners:
+        raise RuntimeError("the master has no renderable mesh to frame")
+    low = Vector(tuple(min(c[i] for c in corners) for i in range(3)))
+    high = Vector(tuple(max(c[i] for c in corners) for i in range(3)))
+    return low, high
+
+
+def fitted_scale(extents, elevation_deg, margin=1.06):
+    """Orthographic width that holds the whole bounding box seen from any yaw at this elevation."""
+    horizontal = math.hypot(extents.x, extents.y)
+    elevation = math.radians(abs(elevation_deg))
+    return margin * max(horizontal, extents.z * math.cos(elevation) + horizontal * math.sin(elevation))
+
+
 def render_views(args, config):
     block = bake_block(config)
     views = int(block.get("views", 8))
@@ -235,6 +253,15 @@ def render_views(args, config):
 
     apply_bake_pose(config)
     scene, camera = flat_scene(resolution)
+    # "bounds" frames every view from the mesh itself. A static asset's mesh is in the generator's units, not the spec's
+    # metres, and framing from the spec cut off the seat and feet: a quarter of the vertices were never painted.
+    fit = block.get("view_fit") == "bounds"
+    extents = None
+    if fit:
+        low, high = mesh_bounds(scene)
+        extents = high - low
+        target = (low + high) / 2
+        ortho_scale = fitted_scale(extents, elevation)
     scene.view_layers[0].use_pass_z = True
     depth_tree = build_depth_tree(distance)
 
@@ -265,6 +292,8 @@ def render_views(args, config):
     for extra in block.get("extra_views", [{"yaw": 210.0, "elevation": 58.0}, {"yaw": 330.0, "elevation": 58.0}]):
         specs.append((float(extra["yaw"]), float(extra["elevation"])))
     for index, (yaw, view_elevation) in enumerate(specs):
+        if fit:
+            ortho_scale = fitted_scale(extents, view_elevation)
         orbit_camera(camera, yaw, view_elevation, distance, target, ortho_scale)
         right, up, forward = camera_axes(camera)
         render_still(scene, os.path.join(views_folder, f"view_{index:02d}.png"))

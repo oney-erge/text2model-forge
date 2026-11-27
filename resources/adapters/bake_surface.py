@@ -164,6 +164,8 @@ def _config(
             "extra_views": ABOVE_VIEWS if animated else ABOVE_VIEWS + UNDERSIDE_VIEWS,
             "view_size": 512,
             "view_scale": view_scale,
+            # Static assets are framed from their own bounds (the spec's metres are not the mesh's units).
+            "view_fit": None if animated else "bounds",
             "view_elevation": 14.0,
             "view_target_height": 0.0,
             "bake_resolution": 1024,
