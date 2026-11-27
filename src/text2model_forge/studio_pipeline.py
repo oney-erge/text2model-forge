@@ -4369,7 +4369,7 @@ class StudioCoordinator(AutonomyMixin):
                 recommended_changes=[],
                 confidence=0.8 if passed else 0.45,
                 hard_requirements_satisfied=passed,
-                request_human_review=True,
+                request_human_review=not passed,
             )
             stage.qwen_reviews.append(review)
             report = json.loads(report_path.read_text(encoding="utf-8"))
@@ -4551,7 +4551,8 @@ class StudioCoordinator(AutonomyMixin):
             recommended_changes=[],
             confidence=0.8 if passed else 0.4,
             hard_requirements_satisfied=bool(report.get("automatic_gate_passed")),
-            request_human_review=True,
+            # An AI approval carries this onto the result as "needs attention", so a clean surface must not raise it.
+            request_human_review=not (passed and mediator.get("corrected_overall") == "ready_for_final_render"),
         )
         stage.qwen_reviews.append(review)
         stage.metrics = {

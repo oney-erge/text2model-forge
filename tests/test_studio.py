@@ -2154,6 +2154,9 @@ def test_a_deformable_character_runs_the_whole_chain_end_to_end(
     for stage_id in ("D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9"):
         assert run.stage(stage_id).state == "approved", f"{stage_id}: {run.stage(stage_id).error}"
     assert run.stage("D10").state == "awaiting_review", run.stage("D10").error
+    # Clean motion and surface verdicts do not mark an AI-approved result "needs attention".
+    assert run.stage("D7").qwen_reviews[-1].request_human_review is False
+    assert run.stage("D8").qwen_reviews[-1].request_human_review is False
     # Nothing is skipped for a deformable character -- the exact opposite of the prop.
     assert not any(item.state == "skipped" for item in run.stages)
     # The motion chain was resumed at progressively later stop points.
@@ -2279,6 +2282,7 @@ def test_a_static_prop_runs_the_whole_chain_end_to_end(
         run = _wait_for_stage_settled(store, "chair-v1", "D10")
 
     assert run.spec.asset_kind == "prop"
+    assert run.stage("D8").qwen_reviews[-1].request_human_review is False
     # The articulation stages are skipped, not run and not failed.
     for stage_id in ("D4", "D5", "D6", "D7"):
         assert run.stage(stage_id).state == "skipped", stage_id
