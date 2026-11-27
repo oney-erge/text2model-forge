@@ -64,3 +64,30 @@ def test_a_tiny_subject_is_still_rejected(tmp_path: Path) -> None:
     result = assess_concept_image(*blob, minimum_score=0.1)
     assert result.hard_requirements_satisfied is False
     assert any("long thin" in reason for reason in result.reasons)
+
+
+def _keyed(tmp_path: Path, body: tuple[int, int, int]) -> tuple[Path, Path]:
+    """A subject of ``body`` colour holding a grey blade, on the green backdrop, cut out the way the pipeline does."""
+    from text2model_forge.studio_comfy import make_chroma_alpha
+
+    picture = Image.new("RGB", (768, 1024), (0, 177, 64))
+    for x in range(250, 520, 8):  # textured body
+        picture.paste(body, (x, 250, x + 6, 850))
+        picture.paste(tuple(int(v * 0.8) for v in body), (x + 6, 250, x + 8, 850))
+    picture.paste((150, 150, 160), (180, 200, 220, 600))
+    source, cutout = tmp_path / "concept.png", tmp_path / "cutout.png"
+    picture.save(source)
+    make_chroma_alpha(source, cutout)
+    return source, cutout
+
+
+def test_a_subject_keyed_away_with_the_backdrop_is_rejected(tmp_path: Path) -> None:
+    result = assess_concept_image(*_keyed(tmp_path, (90, 140, 55)), minimum_score=0.1)  # goblin green
+    assert result.hard_requirements_satisfied is False
+    assert any("too close to the green backdrop" in reason for reason in result.reasons), result.reasons
+
+
+def test_a_brown_subject_is_not_mistaken_for_backdrop(tmp_path: Path) -> None:
+    result = assess_concept_image(*_keyed(tmp_path, (150, 100, 60)), minimum_score=0.1)
+    assert result.metrics["keyed_subject_share"] < 0.05
+    assert result.hard_requirements_satisfied is True, result.reasons

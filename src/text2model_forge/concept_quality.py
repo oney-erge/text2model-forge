@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageFilter, ImageStat
 from pydantic import Field
 
@@ -24,6 +25,34 @@ class ConceptQualityAssessment(StrictModel):
 
 def _clamp(value: float) -> float:
     return max(0.0, min(1.0, value))
+
+
+# Share of the subject the cut-out may remove. Six green goblins keyed on the green backdrop measured 58-94% (one left
+# only its sword, which was then reconstructed, rigged and approved); 102 sound cut-outs measured at most 20%.
+_MAXIMUM_SUBJECT_KEYED = 0.35
+
+
+def keyed_subject_share(source: Path, cutout: Path) -> float:
+    """How much of the subject the cut-out removed: removed pixels coloured like nothing on the frame's edge.
+
+    Compared by chromaticity, so a vignetted or shaded backdrop still counts as backdrop.
+    """
+    with Image.open(source) as picture:
+        small = (max(1, picture.width // 4), max(1, picture.height // 4))
+        rgb = np.asarray(picture.convert("RGB").resize(small, Image.Resampling.BILINEAR), dtype=np.float32)
+    with Image.open(cutout) as cut:
+        alpha = np.asarray(cut.convert("RGBA").getchannel("A").resize(small, Image.Resampling.NEAREST))
+    chroma = rgb / (rgb.sum(axis=-1, keepdims=True) + 1.0)
+    edge = np.concatenate([part.reshape(-1, 3) for part in (chroma[:3], chroma[-3:], chroma[:, :3], chroma[:, -3:])])
+    edge = edge[:: max(1, len(edge) // 256)]
+    removed = chroma[alpha < 128]
+    if not len(removed):
+        return 0.0
+    nearest = np.full(len(removed), np.inf, dtype=np.float32)
+    for part in np.array_split(edge, 8):
+        nearest = np.minimum(nearest, np.abs(removed[:, None, :] - part[None]).sum(axis=-1).min(axis=1))
+    foreign = int((nearest > 0.15).sum())
+    return foreign / float(int((alpha >= 128).sum()) + foreign + 1)
 
 
 def assess_concept_image(
@@ -51,6 +80,7 @@ def assess_concept_image(
     edge_score = _clamp(edge_mean / 18.0)
 
     meaningful_alpha = False
+    keyed_share = 0.0
     span = 0.0
     thin = False
     foreground_fraction = 1.0
@@ -97,6 +127,12 @@ def assess_concept_image(
                 f"foreground occupies {foreground_fraction:.1%}; expected an isolated full asset between 5% and 90% "
                 "(or a long thin one spanning most of the frame)"
             )
+        keyed_share = keyed_subject_share(source, alpha_source)
+        if keyed_share > _MAXIMUM_SUBJECT_KEYED:
+            reasons.append(
+                f"the cut-out removed {keyed_share:.0%} of the subject: its colour is too close to the green backdrop. "
+                "Describe it in a colour other than green"
+            )
         if border_touch_fraction > 0.08:
             reasons.append("foreground touches too much of the image border and may be cropped")
         if center_offset > 0.35:
@@ -117,6 +153,7 @@ def assess_concept_image(
         and foreground_fraction <= 0.90
         and border_touch_fraction <= 0.08
         and center_offset <= 0.35
+        and keyed_share <= _MAXIMUM_SUBJECT_KEYED
         and score >= minimum_score
     )
     return ConceptQualityAssessment(
@@ -130,6 +167,7 @@ def assess_concept_image(
             "foreground_fraction": round(foreground_fraction, 4),
             "border_touch_fraction": round(border_touch_fraction, 4),
             "center_offset": round(center_offset, 4),
+            "keyed_subject_share": round(keyed_share, 4),
             "contrast_score": round(contrast_score, 4),
             "edge_score": round(edge_score, 4),
             "resolution_score": round(resolution_score, 4),
