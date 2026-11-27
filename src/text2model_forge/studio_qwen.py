@@ -395,6 +395,22 @@ def _is_figure(spec: StudioAssetSpec) -> bool:
     return spec.asset_kind in {"character", "creature"}
 
 
+def _is_armed(spec: StudioAssetSpec) -> bool:
+    """Whether a character holds something: only then are grips and equipment sides part of the picture."""
+    return _is_figure(spec) and any(item.category in {"weapon", "shield"} for item in spec.equipment)
+
+
+def _alone_rule(spec: StudioAssetSpec) -> str:
+    return _EMPTY_HANDED if _is_figure(spec) else _OBJECT_ONLY
+
+
+# A character whose spec listed only a tunic was given a sword and shield, which the reviewer then required.
+_EMPTY_HANDED = (
+    "This character carries nothing: do not add weapons, shields or held items the spec does not list, show both hands "
+    "empty and the whole body, and put those items in the negative prompt."
+)
+
+
 # Character instructions sent for every asset drew a standalone sword "held firmly in the right hand by a human figure":
 # the person came out in the backdrop's green and was keyed away, leaving a floating sword and shield.
 _OBJECT_ONLY = (
@@ -600,8 +616,8 @@ USER_DESCRIPTION={description}
             "arm when specified. Favor a mobile-readable silhouette and original design. Do not mention or\ncopy "
             "third-party IP. Avoid text, logos, cropping, missing components, duplicated components, floating "
             "attachments,\nand wrong handedness."
-            if _is_figure(spec) else
-            f"Show its construction and any movable\npieces. {_OBJECT_ONLY} Favor a mobile-readable silhouette and "
+            if _is_armed(spec) else
+            f"Show its construction and any movable\npieces. {_alone_rule(spec)} Favor a mobile-readable silhouette and "
             "original design. Do not mention or\ncopy third-party IP. Avoid text, logos, cropping, missing components, "
             "duplicated components and floating parts."
         )
@@ -638,8 +654,8 @@ FAILED_SEEDS_THAT_MUST_NOT_BE_REUSED={json.dumps(failed_seeds)}
             "always exactly one body. Handedness still comes entirely from the\nprompt text: state which item is in the "
             "anatomical right hand and which is on the anatomical left arm in plain\nlanguage, and do not use ambiguous "
             "phrases such as \"his left side\" without also naming the anatomical side."
-            if _is_figure(spec) else
-            f"and keep it a single object.\n\n{_OBJECT_ONLY}"
+            if _is_armed(spec) else
+            f"and keep it a single subject.\n\n{_alone_rule(spec)}"
         )
         referee_prompt = f"""
 You are now Qwen in independent CRITIC/REFEREE mode. Audit the draft generation plan against the human's exact latest
@@ -785,7 +801,7 @@ NUMERICAL_AND_DECISION_HISTORY={_history(stage)}
                 if item.media_type.startswith("image/") and "seed" in item.metrics
             }
         )
-        if _is_figure(spec):
+        if _is_armed(spec):
             box_rule = (
                 "its physical attachment. For a sword/grip include the entire relevant arm, hand, sword, and clearance "
                 "around them.\nFor a shield include the entire relevant arm and shield. If both are defective, cover both "
@@ -800,7 +816,7 @@ NUMERICAL_AND_DECISION_HISTORY={_history(stage)}
                 "inpaint_right_hand_weapon."
             )
         else:
-            box_rule = f"its physical attachment. {_OBJECT_ONLY}"
+            box_rule = f"its physical attachment. {_alone_rule(spec)}"
             workflow_rule = (
                 "two qualified workflows: (1) regenerate_complete_asset, a fresh single-pass regeneration of the whole "
                 "object, or\n(2) inpaint_requested_region, a local crop repaired and composited back onto the original "
@@ -843,9 +859,9 @@ FULL_HISTORY={_history(stage)}
         )
         equipment_rule = (
             "both required sword and shield are demanded simultaneously when\nspecified, "
-            if _is_figure(spec) else ""
+            if _is_armed(spec) else ""
         )
-        object_rule = "" if _is_figure(spec) else f" {_OBJECT_ONLY}"
+        object_rule = "" if _is_armed(spec) else f" {_alone_rule(spec)}"
         referee_prompt = f"""
 You are the independent Qwen CORRECTION REFEREE. Return a complete corrected ConceptCorrectionPlan. Verify that the
 chosen base_evidence_id is in AVAILABLE_IDS, the operation directly implements the human rejection, the edit box
@@ -960,7 +976,9 @@ DRAFT={draft.model_dump_json()}
                         "frontal or three-quarter-front view, anatomical right normally appears on the viewer-left; do not "
                         "reverse this. The board contains both full views and enlarged hand / equipment crops. Inspect the "
                         "crop before claiming an object is absent. "
-                        if _is_figure(spec) else
+                        if _is_armed(spec) else
+                        "This character carries nothing: a candidate holding a weapon, shield or other unlisted item "
+                        "fails. " if _is_figure(spec) else
                         "This is an object: a candidate showing a person, hand or mannequin instead of the object alone "
                         "fails. "
                     )
@@ -1008,7 +1026,8 @@ DRAFT={draft.model_dump_json()}
                         "In particular, check the enlarged hand/equipment crops: whether a sword blade, hilt and closed "
                         "grip are visibly present on viewer-left/anatomical-right, and whether the shield is "
                         "simultaneously present on viewer-right/anatomical-left. "
-                        if _is_figure(spec) else
+                        if _is_armed(spec) else
+                        "A candidate holding a weapon, shield or other unlisted item fails. " if _is_figure(spec) else
                         "A candidate showing a person, hand or mannequin instead of the object alone fails. "
                     )
                     + "Candidate IDs and ranking must use "

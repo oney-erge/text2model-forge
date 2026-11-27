@@ -153,7 +153,22 @@ def test_an_object_is_never_prompted_with_character_rules(tmp_path) -> None:
 def test_a_character_still_gets_the_handedness_rules(tmp_path) -> None:
     from test_studio import chair_spec
 
+    from text2model_forge.studio_models import StudioEquipment
+
+    sword = StudioEquipment(equipment_id="sword", category="weapon", side="right", socket="hand_right.grip",
+                            grip="palm_and_fingers", description="short sword")
     knight = chair_spec().model_copy(update={"asset_kind": "character", "behavior": "deformable_animated",
-                                             "anatomy_family": "humanoid", "animations": ["idle"]})
+                                             "anatomy_family": "humanoid", "animations": ["idle"], "equipment": [sword]})
     prompts = _prompts_for(knight, tmp_path)
     assert all("anatomical" in text or "sword" in text for text in prompts)
+
+
+def test_a_character_with_nothing_to_hold_is_told_to_hold_nothing(tmp_path) -> None:
+    from test_studio import chair_spec
+
+    villager = chair_spec().model_copy(update={"asset_kind": "creature", "behavior": "deformable_animated",
+                                               "anatomy_family": "short_biped", "animations": ["idle"], "equipment": []})
+    for text in _prompts_for(villager, tmp_path):
+        lowered = text.lower()
+        assert not any(word in lowered for word in ("anatomical", "sword", "openpose", "handedness")), text
+        assert "carries nothing" in lowered or "unlisted item" in lowered, text
