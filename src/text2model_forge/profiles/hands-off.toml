@@ -1,0 +1,10 @@
+# Never ask anything: the AI judge decides every gate, and its approval is releasable without a person.
+# The run and its report still say the approval was made by an AI. Use only when nobody will look before the asset ships.
+
+[asset]
+quality = "standard"
+
+[autonomy]
+level = 3
+on_stuck = "deliver_best"
+release_requires_human = false

@@ -1,0 +1,70 @@
+"""Measured geometry checks decide D2 before the model is asked: a count is a fact, not an opinion."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from test_autonomy_pipeline import approve, wait_for_gate
+from test_studio import (
+    CHAIR_DESCRIPTION,
+    ChairQwen,
+    FakeComfy,
+    FakeScriptRunner,
+    FakeWorkerExecutor,
+    _machine_config_with_blender,
+)
+from text2model_forge.asset_judge import measured_checks
+from text2model_forge.studio_pipeline import StudioCoordinator
+from text2model_forge.studio_store import StudioStore
+
+
+@pytest.fixture(autouse=True)
+def blender_machine_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.load_local_config",
+        lambda *a, **k: _machine_config_with_blender(tmp_path),
+    )
+
+
+class CountingReviewQwen(ChairQwen):
+    geometry_reviews = 0
+
+    def review_geometry(self, *args, **kwargs):
+        self.geometry_reviews += 1
+        return super().review_geometry(*args, **kwargs)
+
+
+def test_a_mesh_without_the_briefs_four_legs_is_rejected_without_asking_the_model(tmp_path: Path) -> None:
+    qwen = CountingReviewQwen()
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: qwen, comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=FakeScriptRunner(), executor=executor,
+        )
+        coordinator.measured_gates = True
+        store.create("measured", CHAIR_DESCRIPTION, {"autonomy": {"level": 2}, "optimizer": {"enabled": False}})
+        coordinator.submit("measured")
+        approve(store, coordinator, "measured", "D1")
+        run = wait_for_gate(store, "measured", "D2")
+
+    d2 = run.stage("D2")  # the fake reconstruction is a sphere: one "support", not four
+    assert qwen.geometry_reviews == 0
+    assert d2.metrics["measured_failed"] >= 1 and d2.metrics["qwen_goal_satisfied"] is False
+    review = d2.qwen_reviews[-1]
+    assert review.review_id.startswith("d2.measured")
+    assert any(issue.startswith("stands on exactly 4 legs") for issue in review.issues)
+    assert any(item.metrics.get("role") == "measurements" for item in d2.evidence)
+
+
+def test_each_stage_is_held_only_to_what_it_can_fix() -> None:
+    brief = "A three-legged stool with a round seat."
+    assert {check.id for check in measured_checks("D2", brief)} == {"supports", "seat_present", "upright", "seat_shape", "sheets"}
+    assert {"floating", "holes"} <= {check.id for check in measured_checks("D3", brief)}
+    assert "budget" in {check.id for check in measured_checks("D10", brief, max_triangles=1000)}
+    # A concept that already had the wrong count (reported at D1) is not held against reconstruction.
+    assert "supports" not in {check.id for check in measured_checks("D2", brief, ignore=frozenset({"supports"}))}
+    # On a chair the highest surface is the backrest, so the seat measurements do not apply.
+    assert {check.id for check in measured_checks("D2", "A chair with four legs and a slatted back")} == {"supports", "sheets"}

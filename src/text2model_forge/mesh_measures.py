@@ -102,8 +102,8 @@ def _label(mask: np.ndarray) -> np.ndarray:
         labels = grown
 
 
-def _filled(segments: np.ndarray, low: np.ndarray, span: float) -> np.ndarray:
-    """The cross-section as a filled GRID x GRID mask."""
+def _outline(segments: np.ndarray, low: np.ndarray, span: float) -> np.ndarray:
+    """The cross-section's outline cells on a GRID x GRID mask."""
     if not len(segments):
         return np.zeros((GRID, GRID), bool)
     scale = (GRID - 3) / span
@@ -116,6 +116,14 @@ def _filled(segments: np.ndarray, low: np.ndarray, span: float) -> np.ndarray:
         samples = chosen[:, 0:1] * (1 - t) + chosen[:, 1:2] * t
         cells = np.clip(np.round(samples.reshape(-1, 2)).astype(int), 0, GRID - 1)
         wall[cells[:, 0], cells[:, 1]] = True
+    return wall
+
+
+def _filled(segments: np.ndarray, low: np.ndarray, span: float) -> np.ndarray:
+    """The cross-section as a filled GRID x GRID mask."""
+    wall = _outline(segments, low, span)
+    if not wall.any():
+        return wall
     outside = np.zeros_like(wall)
     outside[0, :] = outside[-1, :] = outside[:, 0] = outside[:, -1] = True
     outside &= ~wall
@@ -244,14 +252,14 @@ def measure(path: Path, *, up: int = 1) -> Measurements:
     def at(fraction: float) -> list[dict[str, float]]:
         return _regions(section(fraction))
 
+    # Supports are counted from outlines, with gaps up to ~2% of the width bridged: a raw reconstruction has small
+    # holes, a leg's section then fills as slivers, and a three-legged stool read as two.
     ground = []
     for fraction in (0.03, 0.08, 0.14, 0.2):
-        regions = at(fraction)
-        if regions:
-            largest = regions[0]["area"]
-            ground.append(sum(1 for region in regions if region["area"] >= 0.2 * largest))
-        else:
-            ground.append(0)
+        outline = _outline(_section_points(triangles, low3[up] + fraction * height, up), low, width)
+        regions = _regions(_dilate(outline, 3)) if outline.any() else []
+        longest = max((region["long"] for region in regions), default=0.0)
+        ground.append(sum(1 for region in regions if region["long"] >= 0.5 * longest))
     supports = int(np.median([count for count in ground if count] or [0]))
 
     sampled = [_regions(_thin_parts(section(float(fraction)))) for fraction in np.linspace(0.22, 0.82, 16)]
@@ -263,7 +271,8 @@ def measure(path: Path, *, up: int = 1) -> Measurements:
     floating = int(len(ids) - 1)
 
     top = _section_points(triangles, low3[up] + 0.97 * height, up)
-    below_top = [region for region in at(0.93) if region["area"] > 0.002]
+    # Just under the very top, so a thin seat counts as one region (at 93% a tall stool's legs under its seat did).
+    below_top = [region for region in at(0.985) if region["area"] > 0.002]
     top_area_ratio = 0.0
     outline = _hull(np.unique(top.reshape(-1, 2).round(6), axis=0)) if len(top) else np.empty((0, 2))
     if len(outline) >= 3:

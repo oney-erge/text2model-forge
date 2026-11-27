@@ -12,7 +12,7 @@ from text2model_forge.studio_models import new_studio_run
 def test_base_profile_matches_documented_studio_defaults():
     resolved = resolve_settings(profile="base")
     assert resolved.get("studio.checkpoint") == "dreamshaper_xl_v2_turbo.safetensors"
-    assert resolved.get("studio.model") == "qwen3_6_27b"
+    assert resolved.get("studio.model") == "qwen3.5:9b"
     assert resolved.origin["studio.checkpoint"] == "base"
 
 
@@ -55,12 +55,12 @@ def test_adapter_defaults_are_separate_from_live_stage_config():
     assert resolved.get("adapter_defaults.retopology.target_quads") == 20000
     assert resolved.get("stages.D2b") is None  # D2b is not a pipeline stage at all
     assert resolved.get("stages.D6") is None  # D6 adopts D4 output; runs no worker
-    assert resolved.get("stages.D10") is None  # D10 adopts D9 output; runs no worker
+    assert resolved.get("stages.D10") == {"checklist": "shadow"}  # D10 runs no worker; it reads only this
 
 
 def test_unknown_profile_falls_back_to_base_only():
     resolved = resolve_settings(profile="does-not-exist")
-    assert resolved.get("studio.model") == "qwen3_6_27b"
+    assert resolved.get("studio.model") == "qwen3.5:9b"
     assert resolved.origin["studio.model"] == "base"
 
 
@@ -69,7 +69,7 @@ def test_run_overrides_win_over_profile():
     assert resolved.get("studio.checkpoint") == "custom.safetensors"
     assert resolved.origin["studio.checkpoint"] == "run"
     # sibling values under the same table are untouched by the partial override
-    assert resolved.get("studio.model") == "qwen3_6_27b"
+    assert resolved.get("studio.model") == "qwen3.5:9b"
 
 
 def test_stage_overrides_win_over_run_overrides():
@@ -220,7 +220,7 @@ def test_cli_config_show_prints_value_and_origin_for_every_key(tmp_path):
     )
     report = json.loads(result.stdout)
     assert report["stages.D2.texture_size"] == {"value": 4096, "set_by": "profile:advanced"}
-    assert report["studio.model"] == {"value": "qwen3_6_27b", "set_by": "base"}
+    assert report["studio.model"] == {"value": "qwen3.5:9b", "set_by": "base"}
 
 
 def test_cli_config_show_values_only_is_plain_merged_json(tmp_path):
@@ -245,3 +245,10 @@ def test_speed_defaults_resolve_in_every_profile_that_does_not_override_them():
         assert resolved.get("stages.D3.manifold_policy") == "auto", profile
         assert resolved.get("optimizer.plateau_limit") == 1, profile
         assert resolved.get("autonomy.retry_escalated_gates") is False, profile
+
+
+def test_the_hands_off_profile_never_asks_and_releases_without_a_person():
+    resolved = resolve_settings(profile="hands-off")
+    assert resolved.get("autonomy.level") == 3
+    assert resolved.get("autonomy.release_requires_human") is False
+    assert resolve_settings(profile="simple").get("autonomy.release_requires_human") is True

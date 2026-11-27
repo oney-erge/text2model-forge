@@ -68,7 +68,7 @@ def test_structured_response_retries_when_reasoning_exhausts_the_token_budget() 
                                   "finish_reason": "length"}]}
         return envelope('{"passed":true,"reason":"usable"}')
 
-    result = LocalDeployStructuredClient(sender=send).request(
+    result = LocalDeployStructuredClient(sender=send, reasoning_effort=None).request(
         model="reviewer", messages=[{"role": "user", "content": "Assess."}],
         response_model=Assessment,
     )
@@ -87,5 +87,5 @@ def test_plain_response_retries_when_reasoning_exhausts_the_token_budget() -> No
                                   "finish_reason": "length"}]}
         return envelope("A crate.")
 
-    assert LocalDeployStructuredClient(sender=send).complete(model="reviewer", messages=[]) == "A crate."
+    assert LocalDeployStructuredClient(sender=send, reasoning_effort=None).complete(model="reviewer", messages=[]) == "A crate."
     assert payloads[1]["reasoning_effort"] == "none"

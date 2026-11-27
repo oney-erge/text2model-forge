@@ -64,14 +64,14 @@ _HF = "https://huggingface.co"
 
 CATALOG: tuple[CatalogModel, ...] = (
     CatalogModel(
-        model_id="reviewer-qwen3-vl-8b",
-        label="Qwen3-VL 8B reviewer",
+        model_id="reviewer-qwen3-5-9b",
+        label="Qwen 3.5 9B reviewer",
         role="reviewer",
         description="The local vision model that reads the brief, judges every stage and proposes corrections. Required for live runs.",
         license_name="Apache-2.0 (upstream model card)",
-        license_url="https://ollama.com/library/qwen3-vl",
-        ollama_model="qwen3-vl:8b-instruct",
-        ollama_size=6_190_971_795,
+        license_url="https://ollama.com/library/qwen3.5",
+        ollama_model="qwen3.5:9b",
+        ollama_size=6_550_825_550,
         minimum_vram_gb=8,
         speed_note="fits an 8 GB card",
     ),
@@ -211,7 +211,7 @@ def catalog_model(model_id: str) -> CatalogModel:
 
 def recommended_models(vram_gb: float | None) -> list[str]:
     """What a first-time user should tick: the fast path. Qwen Image 2512 is offered but never pre-ticked (30 GB)."""
-    return ["reviewer-qwen3-vl-8b", "concept-z-image-turbo", "surface-sdxl-base", "surface-depth-controlnet",
+    return ["reviewer-qwen3-5-9b", "concept-z-image-turbo", "surface-sdxl-base", "surface-depth-controlnet",
             "geometry-hunyuan3d-2"]
 
 

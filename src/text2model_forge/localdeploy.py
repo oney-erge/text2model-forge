@@ -54,7 +54,11 @@ class LocalDeployStructuredClient(Generic[T]):
         api_key: str = "local",
         timeout_seconds: float = 300,
         sender: Sender | None = None,
+        reasoning_effort: str | None = "none",
     ) -> None:
+        # Hidden reasoning off unless asked for: on qwen3.5:9b every structured call spent its whole token budget
+        # thinking and then retried without it, 8-20 s per call. Pass reasoning_effort=None for the model's default.
+        self.reasoning_effort = reasoning_effort
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.timeout_seconds = timeout_seconds
@@ -97,6 +101,7 @@ class LocalDeployStructuredClient(Generic[T]):
             "messages": [dict(message) for message in messages],
             "temperature": temperature,
             "max_tokens": max_tokens,
+            **({"reasoning_effort": self.reasoning_effort} if self.reasoning_effort else {}),
         }
         described, images, image_bytes = trace.describe_messages(payload["messages"])
         with trace.span("llm", "free_text", model=model, images=images, image_bytes=image_bytes) as span:
@@ -119,8 +124,10 @@ class LocalDeployStructuredClient(Generic[T]):
         max_attempts: int = 2,
         temperature: float = 0.0,
         max_tokens: int = 2048,
-        reasoning_effort: str | None = None,
+        reasoning_effort: str | None = "default",
     ) -> T:
+        if reasoning_effort == "default":
+            reasoning_effort = self.reasoning_effort
         if max_attempts < 1 or max_attempts > 3:
             raise ValueError("max_attempts must be between 1 and 3")
         described, images, image_bytes = trace.describe_messages(messages)

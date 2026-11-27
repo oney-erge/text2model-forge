@@ -43,6 +43,110 @@ class Check(StrictModel):
     expected: str | int | float | bool | None = None
     question: str | None = None
     views: list[str] = Field(default_factory=list)
+    # "count": the model counts and code compares with ``expected``; "yes_no": "yes" means pass.
+    answer: Literal["yes_no", "count"] = "yes_no"
+
+
+# Parts a brief can ask for by number. The key is the singular used in check ids and prompts.
+_PARTS = {
+    "leg": r"legs?|legged", "wheel": r"wheels?|wheeled", "drawer": r"drawers?", "handle": r"handles?",
+    "blade": r"blades?|bladed", "door": r"doors?", "spike": r"spikes?|spiked", "horn": r"horns?|horned",
+    "rung": r"rungs?", "shelf": r"shelf|shelves",
+}
+_PLURAL = {"shelf": "shelves"}
+
+
+def requested_counts(text: str) -> dict[str, int]:
+    """``{"leg": 3}`` for "a three-legged stool"; a part named with two different numbers is left out."""
+    found: dict[str, set[int]] = {}
+    for part, pattern in _PARTS.items():
+        for match in re.finditer(rf"\b(\d+|{'|'.join(_NUMBERS)})[\s-]+(?:\w+[\s-]+)?(?:{pattern})\b", text, re.I):
+            word = match.group(1).lower()
+            found.setdefault(part, set()).add(int(word) if word.isdigit() else _NUMBERS[word])
+    return {part: values.pop() for part, values in found.items() if len(values) == 1}
+
+
+def _count_question(part: str) -> str:
+    plural = _PLURAL.get(part, part + "s")
+    return (
+        f"How many {plural} does the object have? Count every one, including a {part} partly hidden behind another "
+        "part. First describe each one and where it is, then give the number."
+    )
+
+
+# Asked about the lower part of the picture only. On 28 labelled images this accepted every correct three-legged
+# concept (rings and stretchers included) and let one barely-visible fourth leg through; asking "how many legs" of the
+# whole picture counted four on four of the correct three-legged ones.
+_FEET_QUESTION = (
+    "This is the lower part of an object. How many separate leg ends stand on the floor? A crossbar, ring or footrest "
+    "is not a leg and does not touch the floor. Include a leg partly hidden behind another. Describe each foot's "
+    "position, then give the number."
+)
+_NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
+
+
+def lower_part(image: Path, cutout: Path, out: Path, *, start: float = 0.45) -> Path:
+    """The lower part of the subject (from ``start`` of its height), cropped using the cutout's alpha."""
+    from PIL import Image
+
+    with Image.open(cutout) as keyed:
+        box = keyed.convert("RGBA").getchannel("A").point(lambda a: 255 if a > 127 else 0).getbbox()
+    with Image.open(image) as source:
+        picture = source.convert("RGB")
+    if box is None:
+        box = (0, 0, picture.width, picture.height)
+    left, top, right, bottom = box
+    pad = max(8, picture.width // 40)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    picture.crop((max(0, left - pad), int(top + start * (bottom - top)), min(picture.width, right + pad),
+                  min(picture.height, bottom + pad))).save(out)
+    return out
+
+
+def requirement_prompt(checks: list["Check"]) -> str:
+    """Words for the front of the image prompt that make the generator more likely to draw the counted parts.
+
+    Measured on Z-Image Turbo: the brief's "three-legged" drew four legs on 8 of 8 seeds; the tripod wording below
+    drew three on 6 of 8.
+    """
+    phrases = []
+    for check in checks:
+        if check.answer != "count":
+            continue
+        part, number = check.id.removeprefix("count_"), int(check.expected)
+        plural = _PLURAL.get(part, part + "s")
+        if part == "leg" and number == 3:
+            phrases.append("A tripod with exactly three legs: three splayed legs set in a triangle, one leg toward the "
+                           "camera and two behind it.")
+        else:
+            word = _NUMBER_WORDS.get(number, str(number))
+            phrases.append(f"Exactly {word} {part if number == 1 else plural}, all {word} clearly visible and separate.")
+    return " ".join(phrases)
+
+
+def build_concept_checks(brief: str, *, features: list[str] | None = None) -> list[Check]:
+    """What a concept picture must show before any 3D work is spent on it. The written brief wins over the picture."""
+    text = " ".join([brief, *(features or [])])
+    checks = [
+        Check(
+            id=f"count_{part}", kind="visual", severity="critical", answer="count", expected=number,
+            views=["concept_lower" if part == "leg" else "concept"],
+            description=f"has exactly {number} {_PLURAL.get(part, part + 's') if number != 1 else part}",
+            question=_FEET_QUESTION if part == "leg" else _count_question(part),
+        )
+        for part, number in requested_counts(text).items()
+    ]
+    checks.append(Check(
+        id="single_object", kind="visual", severity="critical", views=["concept"],
+        description="shows exactly one object",
+        question="Does the picture show exactly one object, not several copies, several views or a collage?",
+    ))
+    if re.search(r"\bround(?:ed)?\s+(?:\w+\s+){0,2}(seat|top|table)\b|\bround stool\b", text, re.I):
+        checks.append(Check(
+            id="seat_shape", kind="visual", severity="major", views=["concept"],
+            description="the seat or top is round", question="Is the seat or top surface round (a disc, not square)?",
+        ))
+    return checks
 
 
 class CheckResult(StrictModel):
@@ -84,7 +188,10 @@ def build_checklist(
     count = _count(text)
     if count is not None:
         measured("supports", "critical", f"stands on exactly {count} legs or supports", "supports", count)
-    has_top = bool(re.search(r"\b(seat|table|tabletop|stool|chair|bench|top|desk)\b", text, re.I))
+    # The top measurements look at the highest surface, so they apply only where that is the seat or table top; on a
+    # chair it is the backrest.
+    has_top = bool(re.search(r"\b(stool|table|tabletop|bench|desk)\b", text, re.I)) and not re.search(
+        r"\b(chair|armchair|throne|backrest|back)\b", text, re.I)
     if has_top:
         measured("seat_present", "critical", "has a solid seat or top surface", "seat_present")
         measured("upright", "critical", "stands the right way up", "upright")
@@ -136,6 +243,23 @@ def build_checklist(
     return checks
 
 
+# What each stage's mesh can be held to. A raw reconstruction has thousands of specks and small holes that cleanup
+# removes, so D2 judges only what cleanup cannot fix.
+STAGE_MEASURES: dict[str, frozenset[str]] = {
+    "D2": frozenset({"supports", "seat_present", "upright", "seat_shape", "sheets"}),
+    "D3": frozenset({"supports", "seat_present", "upright", "seat_shape", "sheets", "strands", "floating", "holes"}),
+    "D10": frozenset({"supports", "seat_present", "upright", "seat_shape", "sheets", "strands", "floating", "holes",
+                      "budget"}),
+}
+
+
+def measured_checks(stage_id: str, brief: str, *, features: list[str] | None = None,
+                    max_triangles: int | None = None, ignore: frozenset[str] = frozenset()) -> list[Check]:
+    allowed = STAGE_MEASURES.get(stage_id, frozenset())
+    return [check for check in build_checklist(brief, features=features, max_triangles=max_triangles)
+            if check.kind == "measured" and check.id in allowed and check.id not in ignore]
+
+
 def evaluate_measured(check: Check, m: Measurements) -> CheckResult:
     def done(passed: bool | None, detail: str) -> CheckResult:
         result: Result = "unknown" if passed is None else ("pass" if passed else "fail")
@@ -175,6 +299,16 @@ class VisualAnswer(StrictModel):
     seen: str = Field(max_length=400)
     answer: Literal["yes", "no", "cant_tell"]
     confidence: float = Field(ge=0, le=100)
+
+
+class CountAnswer(StrictModel):
+    seen: str = Field(max_length=600)
+    count: int = Field(ge=0, le=100)
+    confidence: float = Field(ge=0, le=100)
+
+
+def _confidence(value: float) -> float:
+    return value / 100 if value > 1 else value
 
 
 def _visual_messages(check: Check, images: list[tuple[str, Path]], image_content: Callable[[Path], dict]) -> list[dict]:
@@ -220,6 +354,8 @@ class ChecklistJudge:
         images = [(name, views[name]) for name in check.views]
         if not images:
             return CheckResult(check=check, result="unknown", detail="no pictures for this check", confidence=0.0)
+        if check.answer == "count":
+            return self._counted(check, images)
         try:
             answers = [self._ask(check, images)]
             if self.ask_twice and check.severity != "minor" and len(images) > 1:
@@ -228,7 +364,7 @@ class ChecklistJudge:
         except Exception as exc:  # an unanswered check is unknown, never a pass
             return CheckResult(check=check, result="unknown", detail=f"the reviewer did not answer: {exc}"[:300], confidence=0.0)
         values = {answer.answer for answer in answers}
-        confidence = min(a.confidence / 100 if a.confidence > 1 else a.confidence for a in answers)
+        confidence = min(_confidence(a.confidence) for a in answers)
         detail = " / ".join(f"{a.answer}: {a.seen}" for a in answers)
         if values == {"yes"}:
             return CheckResult(check=check, result="pass", detail=detail, confidence=confidence)
@@ -236,6 +372,21 @@ class ChecklistJudge:
             return CheckResult(check=check, result="fail", detail=detail, confidence=confidence)
         return CheckResult(check=check, result="unknown", detail=f"not sure ({' / '.join(sorted(values))}): {detail}"[:400],
                            confidence=confidence)
+
+    def _counted(self, check: Check, images: list[tuple[str, Path]]) -> CheckResult:
+        text = f"Look at the picture. {check.question}"
+        messages = [{"role": "user", "content": [{"type": "text", "text": text},
+                                                  *[self.image_content(path) for _, path in images]]}]
+        try:
+            answer = self.client.request(
+                model=self.model, messages=messages, response_model=CountAnswer, max_attempts=2, temperature=0.0,
+                max_tokens=self.max_tokens, reasoning_effort=self.reasoning_effort,
+            )
+        except Exception as exc:
+            return CheckResult(check=check, result="unknown", detail=f"the reviewer did not answer: {exc}"[:300], confidence=0.0)
+        result: Result = "pass" if answer.count == check.expected else "fail"
+        return CheckResult(check=check, result=result, detail=f"counted {answer.count}: {answer.seen}"[:600],
+                           confidence=_confidence(answer.confidence))
 
     def judge(self, checks: list[Check], measurements: Measurements | None, views: dict[str, Path]) -> JudgeReport:
         results: list[CheckResult] = []

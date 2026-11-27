@@ -47,7 +47,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
         help="Result directory returned by the standalone Unity smoke computer.",
     )
     parser.add_argument("--repo-root", type=Path, default=repo)
-    parser.add_argument("--model", default="qwen3_6_27b")
+    parser.add_argument("--model", default="qwen3.5:9b")
     parser.add_argument("--comfy-url", default="http://127.0.0.1:8188")
     parser.add_argument("--surface-checkpoint", default="dreamshaper_xl_v2_turbo.safetensors")
     parser.add_argument("--timeout-seconds", type=int, default=900)

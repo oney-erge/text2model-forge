@@ -23,7 +23,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--retarget-report", type=Path)
-    parser.add_argument("--model", default="qwen3_6_27b")
+    parser.add_argument("--model", default="qwen3.5:9b")
     args = parser.parse_args(argv)
     package = args.package.resolve()
     manifest = json.loads((package / "candidate_unit_manifest.json").read_text(encoding="utf-8"))

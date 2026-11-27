@@ -21,9 +21,9 @@
 # subprocess this environment cannot verify against.
 
 [studio]                              # WIRED -- StudioRun construction
-model = "qwen3_6_27b"                 # LocalDeploy/Ollama model id for Qwen review and the optimizer
+model = "qwen3.5:9b"                  # vision model for Qwen review and the optimizer (Ollama tag)
 comfy_url = "http://127.0.0.1:8188"
-localdeploy_url = "http://127.0.0.1:8000/v1"
+localdeploy_url = "http://127.0.0.1:11434/v1"  # any OpenAI-compatible server
 concept_backend = "auto"              # auto | qwen_image_2512 | qwen_image_edit_2511 | sdxl | z_image_turbo
 checkpoint = "dreamshaper_xl_v2_turbo.safetensors"
 style_lora = ""                         # Optional user-supplied SDXL style LoRA; disabled by default
@@ -39,7 +39,7 @@ prop_lora_strength = 0.6
 #                 monolithic call returned `equipment: []` in ~119s and failed
 #                 the handedness contract, while chunked compiled the same
 #                 knight correctly in ~18s. See src/text2model_forge/chunked_spec.py.
-spec_strategy = "monolithic"
+spec_strategy = "chunked"
 # Per-call ceiling for the LLM endpoint. A hosted endpoint answers in
 # seconds; a local 8B model generating a multi-array chunk can legitimately
 # take longer, and a timeout is indistinguishable at the gate from a real
@@ -163,6 +163,11 @@ sprite_views = 8
 # consumed lives in [adapter_defaults] at the bottom instead of pretending
 # to be pipeline configuration.
 
+[stages.D1]                           # WIRED -- concept requirement checks
+# When the brief asks for counted parts ("three-legged"), the vision model checks every concept, and D1 keeps
+# generating until one passes, up to this many (Z-Image Turbo takes about 1.5 s each once loaded).
+requirement_max_candidates = 6
+
 [stages.D2]                           # WIRED -- image-to-3D
 # D2 turns the concept image YOU APPROVED at D1 into a mesh. The approved
 # image is the input; D2 does not render a new one.
@@ -261,6 +266,11 @@ timeout_seconds = 3600
 # or whose file has not been downloaded fails loudly rather than silently
 # retargeting a motion you did not choose.
 donor_motion_id = ""
+
+[stages.D10]                          # WIRED -- final review
+# Measured checks on the delivered mesh always overrule the review. The checklist's visual questions: "shadow" records
+# them in D10_runtime/iteration-NN/judge.json without deciding; "off" skips them (and their extra views).
+checklist = "shadow"
 
 [stages.D9]                           # WIRED -- delivery render (static/prop path)
 render_size = 768

@@ -40,7 +40,7 @@ class SurfaceMediatorDecision(StrictModel):
 
 
 class LocalDeploySurfaceReviewer:
-    def __init__(self, *, model: str = "qwen3_6_27b", base_url: str = "http://127.0.0.1:8000/v1") -> None:
+    def __init__(self, *, model: str = "qwen3.5:9b", base_url: str = "http://127.0.0.1:11434/v1") -> None:
         self.client: LocalDeployStructuredClient[Any] = LocalDeployStructuredClient(base_url=base_url)
         self.model = model
 

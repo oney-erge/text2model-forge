@@ -4,7 +4,7 @@ schema_version = 1
 workspace_root = "/workspace"
 
 [studio_defaults]
-model = "qwen3-vl:8b-instruct"
+model = "qwen3.5:9b"
 localdeploy_url = "http://ollama:11434/v1"
 # ComfyUI remains host-native so each OS can use its supported GPU path.
 # It must listen beyond host loopback to be reachable from this container.

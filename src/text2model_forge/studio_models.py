@@ -340,9 +340,9 @@ class StudioRun(StrictModel):
     current_stage: str = "D0"
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
-    model: str = "qwen3_6_27b"
+    model: str = "qwen3.5:9b"
     comfy_url: str = "http://127.0.0.1:8188"
-    localdeploy_url: str = "http://127.0.0.1:8000/v1"
+    localdeploy_url: str = "http://127.0.0.1:11434/v1"
     # "auto" prefers native Qwen Image 2512 text-to-image generation when its
     # model trio is present in ComfyUI, while keeping the existing SDXL route
     # usable on a machine that has not installed Qwen yet.

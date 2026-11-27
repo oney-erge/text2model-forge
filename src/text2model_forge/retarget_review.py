@@ -42,7 +42,7 @@ class RetargetMediatorDecision(StrictModel):
 
 
 class LocalDeployRetargetReviewer:
-    def __init__(self, *, model: str = "qwen3_6_27b") -> None:
+    def __init__(self, *, model: str = "qwen3.5:9b") -> None:
         self.client: LocalDeployStructuredClient[Any] = LocalDeployStructuredClient()
         self.model = model
 

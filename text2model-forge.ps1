@@ -11,7 +11,7 @@ param(
 
     [string]$Workspace = "",
     [string]$RuntimeRoot = "",
-    [string]$ReviewerModel = "qwen3-vl:8b-instruct",
+    [string]$ReviewerModel = "qwen3.5:9b",
 
     [ValidateSet("z-image", "qwen-image", "both")]
     [string]$ConceptModel = "z-image",

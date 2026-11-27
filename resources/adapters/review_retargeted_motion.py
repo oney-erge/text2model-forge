@@ -21,7 +21,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         help="Optional prior retarget root; replaces the attack side strip with a labeled previous grip image.",
     )
-    parser.add_argument("--model", default="qwen3_6_27b")
+    parser.add_argument("--model", default="qwen3.5:9b")
     return parser.parse_args(argv)
 
 

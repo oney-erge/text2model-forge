@@ -139,10 +139,18 @@ class GateAssessment(StrictModel):
     recommended_changes: list[_ReviewPoint] = Field(default_factory=list, max_length=6)
     confidence: _Confidence
     hard_requirements_satisfied: bool
-    request_human_review: bool = True
+    # A flag the model raises, not a default: it defaulted to true and every approval was marked "needs attention".
+    request_human_review: bool = False
 
 
 _NO_RECOMMENDATION = frozenset({"none", "no candidate", "neither candidate", "no recommendation"})
+
+
+# Without this, the 9B rejected a correct cleaned mesh because it had "no wood grain".
+_SHAPE_ONLY = (
+    "The renders are untextured geometry: colour, material, texture, grain, wear and fine surface detail are painted "
+    "later and must not be judged or mentioned. "
+)
 
 
 def _validated_concept_selection(
@@ -429,6 +437,13 @@ class StudioQwen:
             max_tokens=max_tokens,
         )
         return result.present
+
+    def visual_checks(self, checks: list, views: dict[str, Path]) -> list:
+        """Narrow visual questions, one per check (see asset_judge)."""
+        from .asset_judge import ChecklistJudge
+
+        judge = ChecklistJudge(model=self.model, client=self.client)
+        return [judge.visual(check, views) for check in checks]
 
     def describe_reference(self, image_path: Path) -> str:
         """What a reference image shows, for a 3D modeller, in plain words.
@@ -962,7 +977,7 @@ DRAFT={draft.model_dump_json()}
             recommended_changes=result.recommended_changes,
             confidence=result.confidence,
             hard_requirements_satisfied=result.hard_requirements_satisfied,
-            request_human_review=True,
+            request_human_review=result.request_human_review or not result.hard_requirements_satisfied,
         )
 
     def review_geometry(
@@ -978,7 +993,8 @@ DRAFT={draft.model_dump_json()}
                 "type": "text",
                 "text": (
                     "Review a D2 image-to-3D candidate. Image 1 is the approved concept; image 2 is a deterministic "
-                    "four-view render of the current mesh. Compare silhouette, component identity, proportions, "
+                    "four-view render of the current mesh. " + _SHAPE_ONLY +
+                    "Compare silhouette, component identity, proportions, "
                     "complete structure, a neutral production-ready state, and catastrophic geometry. For characters, "
                     "equipment absence is intentional at this stage and must not be treated as a defect. Hard numeric "
                     "gates are authoritative. goal_satisfied should be "
@@ -1033,10 +1049,10 @@ DRAFT={draft.model_dump_json()}
                             "text": (
                                 "Review a D3 deterministic cleanup candidate. Image 1 is the human-approved concept; "
                                 "image 2 is a labeled fixed-view mesh diagnostic after cleanup/export/re-import. "
-                                "Numeric topology gates are authoritative. Judge identity preservation, missing or "
-                                "floating structural pieces, silhouette damage, and whether the result is credible "
-                                "for its typed behavior. Production-perfect materials are not required yet. Return "
-                                "goal_satisfied=true only when cleanup can advance.\n\n"
+                                + _SHAPE_ONLY +
+                                "Numeric topology gates are authoritative. Judge missing or floating structural "
+                                "pieces, silhouette damage, and whether the shape is credible for its typed behavior. "
+                                "Return goal_satisfied=true only when cleanup can advance.\n\n"
                                 f"SPEC={spec.model_dump_json()}\nMETRICS={json.dumps(metrics, sort_keys=True)}\n"
                                 f"HISTORY={_history(stage)}"
                             ),
@@ -1168,7 +1184,7 @@ DRAFT={draft.model_dump_json()}
             recommended_changes=result.recommended_changes,
             confidence=result.confidence,
             hard_requirements_satisfied=result.goal_satisfied,
-            request_human_review=True,
+            request_human_review=not result.goal_satisfied,
         )
 
     def rigid_structure_plan(
@@ -1256,7 +1272,7 @@ DRAFT={draft.model_dump_json()}
             recommended_changes=result.recommended_changes,
             confidence=result.confidence,
             hard_requirements_satisfied=result.goal_satisfied,
-            request_human_review=True,
+            request_human_review=not result.goal_satisfied,
         )
 
     def revision_plan(self, spec: StudioAssetSpec, stage: StudioStageState) -> RevisionPlan:

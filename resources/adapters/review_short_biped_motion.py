@@ -24,7 +24,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-directory", type=Path, required=True)
     parser.add_argument("--output-directory", type=Path, required=True)
-    parser.add_argument("--model", default="qwen3_6_27b")
+    parser.add_argument("--model", default="qwen3.5:9b")
     return parser.parse_args(argv)
 
 

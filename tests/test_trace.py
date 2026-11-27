@@ -101,3 +101,25 @@ def test_wsl_makes_blender_draw_on_the_gpu(tmp_path: Path, monkeypatch, wsl: boo
         (tmp_path / "usr/lib/wsl/lib").mkdir(parents=True)
         (tmp_path / "usr/lib/wsl/lib/libd3d12.so").write_bytes(b"")
     assert gpu_drawing.wsl_gpu_drawing_environment(preset, root=tmp_path) == expected
+
+
+def test_structured_calls_turn_hidden_reasoning_off_unless_asked() -> None:
+    """qwen3.5:9b thinks by default: live, every call ran to its token limit and retried, 8-20 s each."""
+    from text2model_forge.localdeploy import LocalDeployStructuredClient
+    from text2model_forge.schemas import StrictModel
+
+    class Answer(StrictModel):
+        ok: bool
+
+    sent: list[dict] = []
+
+    def sender(payload):
+        sent.append(payload)
+        return {"choices": [{"message": {"content": '{"ok": true}'}, "finish_reason": "stop"}], "usage": {}}
+
+    client = LocalDeployStructuredClient(sender=sender)
+    messages = [{"role": "user", "content": "ok?"}]
+    client.request(model="m", messages=messages, response_model=Answer)
+    client.complete(model="m", messages=messages)
+    client.request(model="m", messages=messages, response_model=Answer, reasoning_effort=None)
+    assert [payload.get("reasoning_effort") for payload in sent] == ["none", "none", None]

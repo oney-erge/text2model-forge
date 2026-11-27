@@ -264,7 +264,7 @@ def test_the_real_catalog_is_consistent() -> None:
     # The two models whose licences the launchers also gate must be gated here too.
     assert catalog_model("surface-sdxl-base").needs_acceptance and catalog_model("geometry-hunyuan3d-2").needs_acceptance
     assert "concept-qwen-image-2512" not in recommended_models(32)  # 30 GB: offered, never pre-ticked
-    assert catalog_model("reviewer-qwen3-vl-8b").ollama_model == "qwen3-vl:8b-instruct"
+    assert catalog_model("reviewer-qwen3-5-9b").ollama_model == "qwen3.5:9b"
     large = catalog_model("reviewer-qwen3-6-27b")
     assert large.ollama_model == "qwen3.6:27b" and large.minimum_vram_gb >= 24
     assert "reviewer-qwen3-6-27b" not in recommended_models(32)  # offered, never pre-ticked: 17 GB

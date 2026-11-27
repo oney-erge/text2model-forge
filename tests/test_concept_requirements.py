@@ -1,0 +1,110 @@
+"""D1 checks every concept against what the brief asks for, before any 3D work is spent on it.
+
+Clean-machine runs shipped four-legged stools for a three-legged brief because nothing looked at the concept's legs."""
+from __future__ import annotations
+
+import re
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from test_autonomy_pipeline import wait_for_completion, wait_for_gate
+from test_studio import (
+    CHAIR_DESCRIPTION,
+    ChairQwen,
+    FakeComfy,
+    FakeScriptRunner,
+    FakeWorkerExecutor,
+    _machine_config_with_blender,
+)
+from text2model_forge.asset_judge import CheckResult, build_concept_checks, lower_part, requirement_prompt
+from text2model_forge.studio_pipeline import StudioCoordinator
+from text2model_forge.studio_store import StudioStore
+
+
+@pytest.fixture(autouse=True)
+def blender_machine_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.load_local_config",
+        lambda *a, **k: _machine_config_with_blender(tmp_path),
+    )
+
+
+class CountingQwen(ChairQwen):
+    """Fails the leg count until the ``passes_on``-th picture."""
+
+    def __init__(self, passes_on: int = 99) -> None:
+        self.passes_on = passes_on
+        self.pictures: list[list[str]] = []
+
+    def visual_checks(self, checks, views):
+        self.pictures.append(sorted(views))
+        passed = len(self.pictures) >= self.passes_on
+        return [
+            CheckResult(check=check, result="pass" if passed or check.id != "count_leg" else "fail",
+                        detail="counted 4" if passed else "counted 3", confidence=0.9)
+            for check in checks
+        ]
+
+
+def _run(tmp_path: Path, qwen: CountingQwen, level: int):
+    comfy = FakeComfy()
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: qwen, comfy_factory=lambda run: comfy,
+            worker_executor=FakeWorkerExecutor(), script_runner=FakeScriptRunner(), executor=executor,
+        )
+        store.create("brief", CHAIR_DESCRIPTION, {"autonomy": {"level": level}})
+        coordinator.submit("brief")
+        run = wait_for_completion(store, "brief") if level == 3 else wait_for_gate(store, "brief", "D1")
+    candidates = [item for item in run.stage("D1").evidence if re.fullmatch(r"d1-i01-candidate-\d+", item.evidence_id)]
+    return run, candidates, comfy
+
+
+def test_the_judge_keeps_generating_until_a_concept_meets_the_brief(tmp_path: Path) -> None:
+    qwen = CountingQwen(passes_on=3)
+    run, candidates, comfy = _run(tmp_path, qwen, level=3)
+
+    assert [item.evidence_id for item in candidates] == [f"d1-i01-candidate-{n}" for n in (1, 2, 3)]
+    assert [item.metrics["requirements_ok"] for item in candidates] == [False, False, True]
+    assert run.stage("D1").human_decisions[-1].selected_evidence_id == "d1-i01-candidate-3"
+    # The count is asked about the lower part of the picture, and the prompt asks for it in words that work.
+    assert qwen.pictures[0] == ["concept", "concept_lower"]
+    assert any("Exactly four legs" in str(value) for node in comfy.workflows[0].values() for value in node["inputs"].values())
+
+
+def test_a_person_still_gets_every_planned_candidate_when_the_first_passes(tmp_path: Path) -> None:
+    run, candidates, _ = _run(tmp_path, CountingQwen(passes_on=1), level=2)
+    assert len(candidates) == 2
+    assert run.stage("D1").qwen_reviews[-1].hard_requirements_satisfied is True
+
+
+def test_when_no_concept_meets_the_brief_the_critic_is_overruled_and_says_why(tmp_path: Path) -> None:
+    run, candidates, _ = _run(tmp_path, CountingQwen(), level=2)
+    assert len(candidates) == 6  # [stages.D1].requirement_max_candidates
+    review = run.stage("D1").qwen_reviews[-1]
+    assert review.hard_requirements_satisfied is False
+    assert review.issues[0].startswith("Requirement not met: has exactly 4 legs")
+
+
+def test_the_brief_becomes_checks_and_prompt_words() -> None:
+    brief = "A three-legged wooden stool with a round seat."
+    checks = build_concept_checks(brief)
+    assert [check.id for check in checks] == ["count_leg", "single_object", "seat_shape"]
+    assert checks[0].views == ["concept_lower"] and checks[0].expected == 3
+    assert requirement_prompt(checks).startswith("A tripod with exactly three legs")
+    assert requirement_prompt(build_concept_checks("a plain barrel")) == ""
+
+
+def test_the_lower_part_follows_the_subject_not_the_frame(tmp_path: Path) -> None:
+    image = Image.new("RGB", (100, 200), (0, 200, 0))
+    cutout = Image.new("RGBA", (100, 200), (0, 0, 0, 0))
+    cutout.paste((90, 60, 30, 255), (30, 40, 70, 140))  # subject spans rows 40-139
+    image.save(tmp_path / "image.png")
+    cutout.save(tmp_path / "cutout.png")
+    with Image.open(lower_part(tmp_path / "image.png", tmp_path / "cutout.png", tmp_path / "lower.png")) as cropped:
+        # From 45% of the subject's height (row 85) to just below its feet, with the same small margin each side.
+        assert cropped.size == (56, 63)
