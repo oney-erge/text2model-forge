@@ -3,7 +3,7 @@
 **Describe an asset, or hand it a picture. Get a rigged-ready 3D model back, built and checked step by step by a vision model running on your own computer.**
 
 Text2Model Forge turns a brief into a 3D asset through eleven reviewed stages. At every stage a local vision
-model (Qwen3-VL through Ollama) looks at the result, scores it against your brief, and when it misses, proposes
+model (Qwen 3.5 9B through Ollama) looks at the result, scores it against your brief, and when it misses, proposes
 **one typed correction** instead of re-rolling a seed. You decide how often you want to be asked: every step, only
 the two decisions that matter, or never.
 
@@ -23,6 +23,13 @@ text2model-forge make --image orc.png --autonomy 2        # start from a picture
 > server are covered by 600+ deterministic tests. A complete, human-approved, live text-to-final-asset result on
 > declared hardware has not yet been reproduced, and the optimizer's benefit has not yet been measured on a
 > published corpus. [Read the status table](#what-works-today) before you start a long download.
+
+## How it judges
+
+Measurements answer what geometry can answer (leg count, floating pieces, holes, thin webs, seat shape, triangle
+budget). The vision model is asked one narrow question at a time with the picture that can answer it (*how many leg
+ends stand on the floor?* about the lower part of the concept), answers in a strict schema, and code computes the
+verdict. A concept that misses the brief's counts is regenerated before any 3D work is spent on it.
 
 ## What makes it different
 
@@ -70,6 +77,9 @@ confirms it** (`confirm-release`). `human_stages = ["D1"]` keeps a person at a s
 Nothing leaves your machine. Every artifact is content-hashed, every decision is permanent, model licences are
 tracked, and a model that is territory-restricted or unresolved cannot reach a release export.
 
+For no questions at all and no release hold, `--profile hands-off` (autopilot with
+`release_requires_human = false`); the run still records that an AI approved it.
+
 ## Start from text or from a picture
 
 Give it a brief, a reference image, or both. A reference image goes through a **deterministic cutout** (its own
@@ -106,9 +116,9 @@ install; see [SUPPORT.md](SUPPORT.md).
 
 | GPU memory | Reviewer | Concepts | Notes |
 |---|---|---|---|
-| 8 GB | Qwen3-VL 4B to 8B (the recommender picks 4B), chunked spec compile | Z-Image Turbo or SDXL, sequential candidates | The `8gb` profile serializes GPU work and unloads the idle model |
-| 12 to 16 GB | up to a 12B reviewer | Z-Image Turbo | Reviewer and image model fit together |
-| 24 to 32 GB | 27B reviewer if you install it | Z-Image Turbo, optionally Qwen Image 2512 | TRELLIS.2 and InstantMesh are available as optional geometry workers |
+| 8 GB | Qwen3-VL 4B (`8gb` profile), chunked spec compile | Z-Image Turbo or SDXL, sequential candidates | The `8gb` profile serializes GPU work and unloads the idle model |
+| 12 to 16 GB | Qwen 3.5 9B (default) | Z-Image Turbo | Reviewer and image model fit together |
+| 24 to 32 GB | Qwen 3.5 9B (default) | Z-Image Turbo, optionally Qwen Image 2512 | TRELLIS.2 and InstantMesh are available as optional geometry workers |
 
 The recommendation is computed from your detected GPU by `text2model-forge doctor`; the table is its output, not a
 promise of speed. Typical minutes per asset have not been measured across cards yet.
@@ -169,6 +179,7 @@ waits for you; `make --resume ID --max-minutes N` raises it.
 ## Documentation
 
 - [Setup and operation](docs/setup.md)
+- [The pipeline stage by stage](docs/pipeline.md) · [Run and campaign data](docs/run-data.md)
 - [Autonomy and the optimizer](docs/autonomy-and-optimizer.md) · [What the live autopilot runs showed](docs/autopilot-live-runs-2026-11-25.md)
 - [Use it from an AI agent (MCP)](docs/mcp.md)
 - [Experimental 8 GB local stack](docs/8gb-local-stack.md)

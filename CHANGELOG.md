@@ -34,8 +34,27 @@ period, minor versions may change experimental worker and UI contracts.
   (Z-Image Turbo by default, about 12 GB, instead of Qwen Image 2512 at about 30 GB).
 - Output budgets by intended use, checked at D9; judge-versus-human agreement report.
 - `scripts/fresh-machine-check.sh` and a CI workflow that runs it on four distributions.
+- **Brief checks**: D1 checks every concept against what the brief counts (legs, wheels, drawers, one object, round
+  seat), adds prompt words that make the image model draw them, and keeps generating until one passes.
+- **Measured gates**: D2, D3 and D10 reject on measured geometry (supports, seat, sheets, strands, floating pieces,
+  holes, budget) before asking the model; D10 also records a visual checklist in shadow mode.
+- `judge-bench`, `profile` and `campaign` commands; run tracing (`trace.jsonl`, model calls, `env.json`);
+  `docs/pipeline.md` and `docs/run-data.md`.
+- `hands-off` profile: never asks and releases AI-approved assets.
+
+### Changed
+
+- `qwen3.5:9b` is the default reviewer (installer, launchers and profiles, through Ollama). Hidden reasoning is off for
+  structured calls unless a caller asks for it.
 
 ### Fixed
+
+- Paint cameras were framed from the spec's size in metres while the mesh is in the generator's units, so the seat
+  and feet were never painted (28% of vertices on a 0.45 m stool, failing D8).
+- Backdrop seen through the subject (between a stool's legs) stayed in the cutout and became solid walls.
+- Every model call spent its token budget on hidden reasoning before retrying; AI approvals were all marked
+  "needs attention"; the D2/D3 reviewer rejected untextured meshes for missing wood grain.
+- A small hole could lose a measured leg, and a thin seat read as separate regions.
 
 - A stock Ubuntu or Debian install failed on its first command (`python3` without `python3-venv`; the `uv` fallback
   made an environment without pip, and an environment that cannot install packages was treated as healthy), and
