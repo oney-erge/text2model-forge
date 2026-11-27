@@ -4323,6 +4323,14 @@ class StudioCoordinator(AutonomyMixin):
             stage.qwen_reviews.append(review)
             stage.metrics = dict(run.stage("D5").metrics)
         else:
+            # The retargeter, its grip close-ups and the motion reviewer are all built around one right-hand weapon. A
+            # first live character without one failed deep in Blender with a traceback.
+            weapons = sum(item.category == "weapon" for item in run.spec.equipment)
+            if weapons != 1:
+                raise RuntimeError(
+                    "motion is only implemented for a character carrying exactly one weapon in its right hand (this one "
+                    f"has {weapons}). The mesh and rig up to D6 are kept."
+                )
             self._progress(run, "D7", 0.08, "Retargeting qualified CC0 humanoid motions onto the Text2Model rig.")
             chain = self._run_motion_chain(
                 run,

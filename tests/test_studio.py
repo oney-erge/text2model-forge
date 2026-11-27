@@ -3412,3 +3412,34 @@ def test_every_value_the_cleanup_optimizer_can_propose_passes_override_validatio
 
     for value in get_args(CleanupComponentPolicy.model_fields["component_policy"].annotation):
         validate_stage_overrides({"component_policy": value})
+
+
+def test_an_unarmed_character_stops_at_motion_with_a_plain_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.load_local_config",
+        lambda *a, **k: _machine_config_with_blender(tmp_path),
+    )
+
+    class UnarmedQwen(FakeQwen):
+        def compile_spec(self, description):
+            return footman_spec().model_copy(update={"equipment": [], "locked_features": ["original identity"]})
+
+    store = StudioStore(tmp_path)
+    scripts = FakeScriptRunner()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: UnarmedQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        store.create("unarmed-v1", DESCRIPTION)
+        coordinator.submit("unarmed-v1")
+        for gate in ("D1", "D4"):
+            _approve_gate(store, coordinator, "unarmed-v1", gate)
+        run = _wait_for_stage_settled(store, "unarmed-v1", "D7")
+
+    d7 = run.stage("D7")
+    assert d7.state == "failed"
+    assert "exactly one weapon" in (d7.error or "") and "has 0" in d7.error
+    assert not any("run_motion_candidate_pipeline" in " ".join(map(str, cmd)) for cmd in scripts.commands)
