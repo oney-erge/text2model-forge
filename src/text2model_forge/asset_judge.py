@@ -43,9 +43,8 @@ class Check(StrictModel):
     expected: str | int | float | bool | None = None
     question: str | None = None
     views: list[str] = Field(default_factory=list)
-    # "count": the model counts and code compares with ``expected``; "yes_no": "yes" means pass; "floor": a dedicated
-    # schema whose field name carries the question (the generic one read perspective as a short leg).
-    answer: Literal["yes_no", "count", "floor"] = "yes_no"
+    # "count": the model counts and code compares with ``expected``; "yes_no": "yes" means pass.
+    answer: Literal["yes_no", "count"] = "yes_no"
 
 
 # Parts a brief can ask for by number. The key is the singular used in check ids and prompts.
@@ -83,12 +82,6 @@ _FEET_QUESTION = (
     "is not a leg and does not touch the floor. Include a leg partly hidden behind another. Describe each foot's "
     "position, then give the number."
 )
-# 13 of 13 labelled concepts with the answer field below; the generic yes/no schema read a leg farther from the camera
-# as one that stops short.
-_STUB_QUESTION = (
-    "Is there any leg, post or stub that hangs down from the seat but ends above the floor without touching it? "
-    "Describe each leg-like part and where it ends. Answer every_leg_reaches_floor 'no' if there is such a part."
-)
 _NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
 
 
@@ -113,8 +106,9 @@ def lower_part(image: Path, cutout: Path, out: Path, *, start: float = 0.45) -> 
 def requirement_prompt(checks: list["Check"]) -> str:
     """Words for the front of the image prompt that make the generator more likely to draw the counted parts.
 
-    Measured on Z-Image Turbo: the brief's "three-legged" drew four legs on 8 of 8 seeds; the tripod wording below
-    drew three on 6 of 8.
+    Measured on Z-Image Turbo: the brief's "three-legged" drew four legs on 8 of 8 seeds. A tripod with one leg
+    toward the camera hid an extra leg behind it: 1 of 6 seeds reconstructed as a clean three-legged mesh. With the
+    single leg at the back, as below, 5 of 6 did (a three-quarter view: 0 of 6).
     """
     phrases = []
     for check in checks:
@@ -123,8 +117,8 @@ def requirement_prompt(checks: list["Check"]) -> str:
         part, number = check.id.removeprefix("count_"), int(check.expected)
         plural = _PLURAL.get(part, part + "s")
         if part == "leg" and number == 3:
-            phrases.append("A tripod with exactly three legs: three splayed legs set in a triangle, one leg toward the "
-                           "camera and two behind it.")
+            phrases.append("A tripod with exactly three legs set in a triangle: two legs toward the camera, spread to "
+                           "the left and right, and one single leg at the back in the middle, clearly visible between them.")
         else:
             word = _NUMBER_WORDS.get(number, str(number))
             phrases.append(f"Exactly {word} {part if number == 1 else plural}, all {word} clearly visible and separate.")
@@ -143,11 +137,6 @@ def build_concept_checks(brief: str, *, features: list[str] | None = None) -> li
         )
         for part, number in requested_counts(text).items()
     ]
-    if "leg" in requested_counts(text):
-        checks.append(Check(
-            id="legs_reach", kind="visual", severity="critical", views=["concept"], answer="floor",
-            description="every leg reaches the floor", question=_STUB_QUESTION,
-        ))
     checks.append(Check(
         id="single_object", kind="visual", severity="critical", views=["concept"],
         description="shows exactly one object",
@@ -321,11 +310,6 @@ class VisualAnswer(StrictModel):
     confidence: float = Field(ge=0, le=100)
 
 
-class FloorAnswer(StrictModel):
-    observation: str = Field(max_length=600)
-    every_leg_reaches_floor: Literal["yes", "no", "cant_tell"]
-
-
 class CountAnswer(StrictModel):
     seen: str = Field(max_length=600)
     count: int = Field(ge=0, le=100)
@@ -381,8 +365,6 @@ class ChecklistJudge:
             return CheckResult(check=check, result="unknown", detail="no pictures for this check", confidence=0.0)
         if check.answer == "count":
             return self._counted(check, images)
-        if check.answer == "floor":
-            return self._floor(check, images)
         try:
             answers = [self._ask(check, images)]
             if self.ask_twice and check.severity != "minor" and len(images) > 1:
@@ -399,20 +381,6 @@ class ChecklistJudge:
             return CheckResult(check=check, result="fail", detail=detail, confidence=confidence)
         return CheckResult(check=check, result="unknown", detail=f"not sure ({' / '.join(sorted(values))}): {detail}"[:400],
                            confidence=confidence)
-
-    def _floor(self, check: Check, images: list[tuple[str, Path]]) -> CheckResult:
-        messages = [{"role": "user", "content": [{"type": "text", "text": check.question},
-                                                  *[self.image_content(path) for _, path in images]]}]
-        try:
-            answer = self.client.request(
-                model=self.model, messages=messages, response_model=FloorAnswer, max_attempts=2, temperature=0.0,
-                max_tokens=self.max_tokens, reasoning_effort=self.reasoning_effort,
-            )
-        except Exception as exc:
-            return CheckResult(check=check, result="unknown", detail=f"the reviewer did not answer: {exc}"[:300], confidence=0.0)
-        value = answer.every_leg_reaches_floor
-        result: Result = "pass" if value == "yes" else "fail" if value == "no" else "unknown"
-        return CheckResult(check=check, result=result, detail=answer.observation[:600], confidence=0.9 if value != "cant_tell" else 0.0)
 
     def _counted(self, check: Check, images: list[tuple[str, Path]]) -> CheckResult:
         text = f"Look at the picture. {check.question}"
