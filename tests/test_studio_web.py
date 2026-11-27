@@ -1334,3 +1334,25 @@ def test_the_empty_dashboard_has_one_primary_action_the_sample(tmp_path: Path) -
     page = _dashboard(StudioStore(tmp_path), "token")
     assert page.count("button primary") + page.count('class="primary block"') == 1
     assert "Synthetic walkthrough" in page and "Open offline walkthrough" in page
+
+
+def test_a_flagged_completion_says_which_check_failed(tmp_path: Path) -> None:
+    from text2model_forge.studio_models import StudioHumanDecision, StudioQwenReview
+    from text2model_forge.studio_store import StudioStore
+    from text2model_forge.studio_web import _completion_panel
+
+    run = StudioStore(tmp_path).create("flagged", "A three-legged wooden stool with a round seat, no moving parts.")
+    d10 = run.stage("D10")
+    d10.state = "approved"
+    d10.qwen_reviews.append(StudioQwenReview(
+        review_id="d10.checklist.iteration-01", stage_id="D10", iteration=1, summary="Checklist reject.",
+        issues=["stands on exactly 3 legs or supports: measured 4 supports <at ground>"], confidence=0.9,
+        hard_requirements_satisfied=False,
+    ))
+    d10.human_decisions.append(StudioHumanDecision(decision_id="d10.1", decision="approve", actor="ai_judge",
+                                                   needs_attention=True, comment="best available"))
+    page = _completion_panel(run)
+    assert "What did not pass" in page and "measured 4 supports &lt;at ground&gt;" in page
+
+    d10.human_decisions[-1] = d10.human_decisions[-1].model_copy(update={"needs_attention": False})
+    assert "What did not pass" not in _completion_panel(run)

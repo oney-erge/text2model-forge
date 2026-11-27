@@ -1484,9 +1484,23 @@ def _completion_panel(run) -> str:
     report = f'<a class="button secondary" href="/run/{html.escape(run.run_id, quote=True)}/report">Open run report</a>'
     return (
         f'<section class="card completion"><p class=eyebrow>{eyebrow}</p>'
-        f'<h2>{heading}</h2><p>{note}</p><p>{html.escape(run.description)}</p>'
+        f'<h2>{heading}</h2><p>{note}</p>{_unmet_checks(run)}<p>{html.escape(run.description)}</p>'
         f'{preview}<div class=hero-actions>{download}{report}{links}</div></section>'
     )
+
+
+def _unmet_checks(run) -> str:
+    """Why a flagged stage did not pass, in the words of the check that failed. "Needs attention at D10" alone left the
+    person to open the report and guess."""
+    from .autonomy import release_status
+
+    items = []
+    for stage_id in release_status(run)["needs_attention_stages"]:
+        stage = run.stage(stage_id)
+        review = stage.qwen_reviews[-1] if stage.qwen_reviews else None
+        if review is not None and review.issues:
+            items.append(f"<li><strong>{html.escape(stage.label)}:</strong> {html.escape(review.issues[0][:220])}</li>")
+    return f"<h3>What did not pass</h3><ul>{''.join(items)}</ul>" if items else ""
 
 
 def _completion_words(run) -> tuple[str, str, str]:
