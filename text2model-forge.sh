@@ -782,7 +782,7 @@ main() {
     selected_stack="$(resolve_ai_stack)"
     [[ "$selected_stack" == qwen || "$selected_stack" == sdxl ]] && full_stack=1
     install_lock
-    if (( full_stack )); then install_require_space "$REPO_ROOT" 25; else install_require_space "$REPO_ROOT" 3; fi
+    if (( full_stack )); then install_require_space "$REPO_ROOT" 45; else install_require_space "$REPO_ROOT" 3; fi
     [[ "$ACTION" == install || "$ACTION" == repair ]] && install_only=1
     if (( full_stack )); then
         (( install_only )) && TOTAL_STEPS=8 || TOTAL_STEPS=9

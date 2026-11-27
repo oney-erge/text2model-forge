@@ -77,7 +77,8 @@ install_download() {
   for attempt in 1 2 3 4 5; do
     if command -v curl >/dev/null 2>&1; then
       method=curl
-      local options=(--fail --location --silent --show-error --connect-timeout 30 --speed-limit 1024 --speed-time 120)
+      local options=(--fail --location --connect-timeout 30 --speed-limit 1024 --speed-time 120)
+      if [ -t 2 ]; then options+=(--progress-bar); else options+=(--silent --show-error); fi
       # HTTP/2 stream errors (exit 92) are retried over HTTP/1.1.
       [ "$attempt" -eq 1 ] || options+=(--http1.1)
       [ ! -s "$partial" ] || options+=(--continue-at -)

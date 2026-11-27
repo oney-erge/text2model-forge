@@ -143,7 +143,9 @@ function Save-InstallDownload {
   for ($attempt = 1; $attempt -le $attempts; $attempt++) {
     try {
       if ($curl) {
-        $options = @('--fail', '--location', '--silent', '--show-error', '--connect-timeout', '30', '--speed-limit', '1024', '--speed-time', '120')
+        $options = @('--fail', '--location', '--connect-timeout', '30', '--speed-limit', '1024', '--speed-time', '120')
+        # A progress bar when a person is watching; quiet in logs and pipes.
+        if ([Console]::IsErrorRedirected) { $options += @('--silent', '--show-error') } else { $options += '--progress-bar' }
         # HTTP/2 stream errors (exit 92) are retried over HTTP/1.1.
         if ($attempt -gt 1) { $options += '--http1.1' }
         if ((Test-Path -LiteralPath $partial) -and (Get-Item -LiteralPath $partial).Length -gt 0) { $options += @('--continue-at', '-') }

@@ -83,3 +83,11 @@ $global:calls
     assert "CONTENT=abcdef" in lines
     calls = [line for line in lines if line.startswith("--fail")]
     assert len(calls) == 2 and "--http1.1" in calls[1] and "--continue-at -" in calls[1]
+
+
+def test_the_windows_launcher_downloads_models_through_the_resumable_function() -> None:
+    """It had its own downloader, which deleted the partial file before every retry, so the fix never reached it."""
+    launcher = (ROOT / "text2model-forge.ps1").read_text(encoding="utf-8")
+    body = launcher[launcher.index("function Save-Download {"):launcher.index("function Test-PythonExecutable {")]
+    assert "Save-InstallDownload -Url $Url -Destination $Destination" in body
+    assert "Remove-Item" not in body

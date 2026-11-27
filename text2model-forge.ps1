@@ -158,50 +158,14 @@ function Invoke-WingetInstall {
 
 function Save-Download {
     param([string]$Url, [string]$Destination, [string]$Label)
-    $directory = Split-Path -Parent $Destination
-    New-Item -ItemType Directory -Force -Path $directory | Out-Null
     if (Test-Path -LiteralPath $Destination) {
         Write-Host "$Label is already downloaded."
         return
     }
-    $partial = "$Destination.partial"
-    Invoke-WithRetry "$Label download" {
-        if (Test-Path -LiteralPath $partial) {
-            Remove-Item -LiteralPath $partial -Force
-        }
-        if (Get-Command Start-BitsTransfer -ErrorAction SilentlyContinue) {
-            $job = Start-BitsTransfer -Source $Url -Destination $partial -DisplayName $Label -Asynchronous
-            try {
-                while ($job.JobState -in @("Queued", "Connecting", "Transferring", "TransientError")) {
-                    $job = Get-BitsTransfer -Id $job.Id
-                    $downloadPercent = 0
-                    if ($job.BytesTotal -gt 0) {
-                        $downloadPercent = [Math]::Round(($job.BytesTransferred / $job.BytesTotal) * 100)
-                    }
-                    Write-Progress -Id 2 -ParentId 1 -Activity $Label -Status "$downloadPercent%" -PercentComplete $downloadPercent
-                    if ($job.JobState -eq "TransientError") {
-                        throw $job.ErrorDescription
-                    }
-                    Start-Sleep -Milliseconds 500
-                }
-                if ($job.JobState -ne "Transferred") {
-                    throw "BITS ended in state $($job.JobState): $($job.ErrorDescription)"
-                }
-                Complete-BitsTransfer -BitsJob $job
-            }
-            catch {
-                Remove-BitsTransfer -BitsJob $job -Confirm:$false -ErrorAction SilentlyContinue
-                throw
-            }
-            finally {
-                Write-Progress -Id 2 -ParentId 1 -Activity $Label -Completed
-            }
-        }
-        else {
-            Invoke-WebRequest -Uri $Url -OutFile $partial -UseBasicParsing
-        }
-        Move-Item -LiteralPath $partial -Destination $Destination -Force
-    }
+    # Resumes a partial file, retries over HTTP/1.1 and fails on HTTP errors (scripts/install-utils.ps1). The
+    # previous version deleted the partial before every retry, so a 7 GB checkpoint started over.
+    Write-Host "Downloading $Label"
+    Save-InstallDownload -Url $Url -Destination $Destination -Label $Label
 }
 
 function Test-PythonExecutable {
@@ -728,7 +692,7 @@ try {
     $selectedStack = Resolve-AiStack
     $fullStack = $selectedStack -in @("qwen", "sdxl")
     Enter-InstallLock
-    Assert-InstallFreeSpace -Path $script:RepoRoot -RequiredGB $(if ($fullStack) { 25 } else { 3 })
+    Assert-InstallFreeSpace -Path $script:RepoRoot -RequiredGB $(if ($fullStack) { 45 } else { 3 })
     $installOnly = $Action -in @("install", "repair")
     $script:TotalSteps = if ($fullStack) { if ($installOnly) { 8 } else { 9 } } else { if ($installOnly) { 5 } else { 6 } }
     Write-Host "Text2Model Forge action: $Action; AI stack: $selectedStack; workspace: $Workspace" -ForegroundColor White
