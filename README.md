@@ -170,13 +170,13 @@ waits for you; `make --resume ID --max-minutes N` raises it.
 | Typed pipeline, gates, invalidation, lineage, packaging | covered by deterministic tests |
 | AI judge at the final gate | On 22 labelled stools the 9B checklist approved 0/17 defective examples. Of five clean examples it passed one, rejected one and returned uncertain on three. Independent qualification remains open. [Judge evidence](docs/plan.md#where-it-stands) |
 | Autonomy levels, AI-judge decisions, release confirmation | beta; deterministic tests, live Qwen proposals checked |
-| Optimizer loop at D1 (gates), D2, D3 | beta; typed, bounded, tested with fakes and exercised in live runs, including a cleanup it got through by removing fragments and then remeshing. Its benefit is unmeasured. D8 has no operations yet |
+| Optimizer loop at D1 (gates), D2, D3 | beta; typed, bounded, tested with fakes and exercised in live runs. A first on/off comparison (9 pairs) showed no measurable benefit. D8 has no operations yet |
 | Image-first projects | beta; cutout and pipeline tested, one live description and cutout checked |
-| Installer, Set up page, pinned Blender | beta; clean-machine core install measured; the full-stack run is documented in [docs/setup.md](docs/setup.md#fresh-machine-checks) |
-| `make`, `export`, `report`, MCP server | beta; `make` delivered a GLB on a provisioned GPU stack; MCP driven with fakes |
-| Live text-to-final-asset quality | GLBs delivered on one RTX 5090. The four completed campaign runs above included three with a measured support-count failure. A human-accepted corpus and a reproducible clean-install-to-accepted-asset run remain open. |
-| Rigging | heuristic short-biped path only; learned rigging is research |
-| Motion | retargeting of a CC0 clip; text-to-motion is not qualified |
+| Installer, Set up page, pinned Blender | beta; clean-machine core install measured; native Windows full install measured once (43 min, about 40 GB); see [docs/setup.md](docs/setup.md#fresh-machine-checks) |
+| `make`, `export`, `report`, MCP server | beta; `make` delivered GLBs on native Windows and in WSL; MCP driven with fakes |
+| Live text-to-final-asset quality | Static props work on one RTX 5090: five of five stools passed the mechanical checks (median 117 s native), and a barrel, chair, crate and sword came out usable. The AI final judge is often uncertain, and no person has reviewed these assets. [Evidence](docs/plan.md#where-it-stands) |
+| Rigging | heuristic short-biped path only; on the first live characters it did not fit the mesh. Learned rigging is research |
+| Motion | retargeting of a CC0 clip, only for a character with exactly one right-hand weapon; it has not completed on a live character |
 | TRELLIS.2 | works in WSL2 with manual setup; no container worker yet |
 
 ## Documentation

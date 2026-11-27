@@ -57,6 +57,22 @@ period, minor versions may change experimental worker and UI contracts.
   "needs attention"; the D2/D3 reviewer rejected untextured meshes for missing wood grain.
 - A small hole could lose a measured leg, and a thin seat read as separate regions.
 
+- Native Windows: painting looked for its models in the Linux ComfyUI folder, so D8 always failed and **Set up**
+  downloaded where ComfyUI does not read. The installer now unpacks ComfyUI with Windows' own `tar` (no 7-Zip, no
+  administrator prompt), resumes interrupted downloads and no longer prints internal JSON and worker lists.
+- Three-legged briefs: concepts now draw the single leg at the back (a front leg hid a fourth one from the image-to-3D
+  model), the leg count no longer drops that farther leg, and an unreliable "every leg reaches the floor" check is gone.
+- Props were prompted with character instructions (a standalone sword was drawn held by a person), and characters
+  carrying nothing were given a sword and shield.
+- Long thin subjects (swords, spears) failed the D1 framing gate; a concept whose subject was keyed away with the green
+  backdrop passed it.
+- The D1 reviewer counted the green cut-out backdrop as a defect; a reviewer pick of an unoffered base failed the run;
+  a veto that named no defect kept regenerating concepts that met the brief.
+- D8 measured the paint change over the whole frame (failing thin objects), started "oak" gray and "weathered"
+  materials red. Clean motion and surface verdicts no longer mark a result "needs attention".
+- Animation: the motion stage, `doctor` and `make --animate` name the CC0 donor download; an unarmed character stops
+  at motion with a plain reason instead of a Blender traceback. The completion page says which check failed.
+
 - A stock Ubuntu or Debian install failed on its first command (`python3` without `python3-venv`; the `uv` fallback
   made an environment without pip, and an environment that cannot install packages was treated as healthy), and
   `repair` could not recover it.

@@ -287,6 +287,13 @@ from <https://quaternius.com/packs/universalanimationlibrary.html> and unzip it 
 `config.local.toml`. `text2model-forge doctor` reports whether the file is found. Without it a character run stops
 at the motion stage and can be continued once the file is in place. Rigging and animation are experimental.
 
+## Native Windows, measured
+
+On 27 November 2026 a first full install (`-Action install -AiStack qwen`) on Windows 11 with an RTX 5090 took 43
+minutes and about 40 GB: ComfyUI with its models 30 GB, `qwen3.5:9b` 6.6 GB, Blender and downloaded archives 3 GB.
+It needed no administrator prompt. A second run took 7 seconds. Downloads resume, so an interrupted install can be run
+again. The archives in `runtime/downloads/` can be deleted afterwards.
+
 ## Fresh-machine checks
 
 `scripts/fresh-machine-check.sh` starts a throwaway container from a stock distribution image, adds only what a
