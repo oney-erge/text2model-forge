@@ -134,8 +134,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--models-root", type=Path, required=True)
     parser.add_argument("--profile", choices=sorted(MODEL_SETS), default="image-edit-2511")
+    parser.add_argument("--json", action="store_true", help="print the full record as JSON")
     args = parser.parse_args()
-    print(json.dumps({"profile": args.profile, "installed": install(args.models_root, args.profile)}, indent=2))
+    results = install(args.models_root, args.profile)
+    if args.json:
+        print(json.dumps({"profile": args.profile, "installed": results}, indent=2))
+        return 0
+    for item in results:
+        state = "already there" if item["materialization"] == "existing" else "installed"
+        print(f"  {Path(str(item['destination'])).name}: {state}, {int(item['size_bytes']) / 1e9:.1f} GB")
     return 0
 
 

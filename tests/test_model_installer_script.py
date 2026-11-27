@@ -90,3 +90,16 @@ def test_an_existing_real_file_is_left_alone(tmp_path: Path, monkeypatch) -> Non
     results = module.install(tmp_path / "models", "z-image-turbo")
     assert destination.read_bytes() == b"already-here"
     assert next(item for item in results if item["destination"].endswith("ae.safetensors"))["materialization"] == "existing"
+
+
+def test_the_installer_reports_one_line_per_model_not_a_json_dump(tmp_path: Path, monkeypatch, capsys) -> None:
+    module = import_script("install_models_report", monkeypatch)
+    cached = tmp_path / "cached.safetensors"
+    cached.write_bytes(b"x")
+    monkeypatch.setattr(module, "hf_hub_download", lambda **kwargs: str(cached))
+    monkeypatch.setattr("sys.argv", ["x", "--models-root", str(tmp_path / "models"), "--profile", "z-image-turbo"])
+    assert module.main() == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 3 and all("installed, " in line for line in lines)
+    assert module.main() == 0
+    assert "already there" in capsys.readouterr().out
