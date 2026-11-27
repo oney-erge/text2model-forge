@@ -275,6 +275,11 @@ donor_motion_id = ""
 # On qwen3.5:9b the broad review rejected every clean stool and approved 3 of 17 broken ones; the checklist 0 of 17.
 checklist = "decide"
 
+[stages.D8]                           # WIRED -- surface painting (static assets)
+# How much the painter may repaint the flat semantic base colour. 0.44 painted a grainless wooden stool; 0.8 showed
+# grain and wear on the same mesh with the same coverage (one stool, 27 Nov). Animated characters keep 0.44.
+denoise = 0.8
+
 [stages.D9]                           # WIRED -- delivery render (static/prop path)
 render_size = 768
 timeout_seconds = 900

@@ -107,3 +107,20 @@ def test_measurements_decide_cleanup_and_the_checklist_decides_delivery(tmp_path
     assert d10.qwen_reviews[-1].review_id.startswith("d10.checklist")
     assert d10.qwen_reviews[-1].hard_requirements_satisfied is True
     assert any(item.metrics.get("role") == "checklist" for item in d10.evidence)
+
+
+def test_static_assets_are_painted_with_the_configured_denoise(tmp_path: Path) -> None:
+    """0.44 painted a grainless wooden stool; the profile's value must reach the painter."""
+    scripts = FakeScriptRunner()
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: ChairQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        store.create("paint", CHAIR_DESCRIPTION, {"autonomy": {"level": 3}})
+        coordinator.submit("paint")
+        wait_for_completion(store, "paint")
+
+    bake = next(command for command in scripts.commands if any(str(part).endswith("bake_surface.py") for part in command))
+    assert bake[bake.index("--denoise") + 1] == "0.8"

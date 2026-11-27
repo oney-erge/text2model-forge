@@ -4481,6 +4481,8 @@ class StudioCoordinator(AutonomyMixin):
             "--timeout-seconds",
             "1200",
         ]
+        if run.spec.behavior != "deformable_animated":
+            command += ["--denoise", str(self._stage_settings(run, "D8").get("denoise", 0.8))]
         if latest_rejection is not None:
             command.append("--force")
         completed = self._run_script(command, timeout=3600)
