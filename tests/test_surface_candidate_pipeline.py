@@ -164,3 +164,20 @@ def test_paint_settings_follow_the_checkpoint(tmp_path: Path) -> None:
         "dreamshaper_xl_v2_turbo.safetensors": (7, 2.5, "dpmpp_sde"),
     }
 
+
+def test_a_wood_named_by_its_species_starts_brown_not_gray(monkeypatch) -> None:
+    import importlib.util
+    import sys
+    import types
+
+    monkeypatch.setitem(sys.modules, "bpy", types.ModuleType("bpy"))
+    spec = importlib.util.spec_from_file_location(
+        "semantic_baseline_under_test", ROOT / "resources/adapters/prepare_semantic_surface_baseline.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    colors = {}
+    monkeypatch.setattr(module, "_material", lambda name, dark, light, roughness, metallic=0.0: light)
+    for description in ("wood", "oak", "weathered oak planks", "walnut", "black cloak"):
+        colors[description] = module._material_descriptor(description, 0)[1]
+    assert colors["oak"] == colors["weathered oak planks"] == colors["walnut"] == colors["wood"]
+    assert colors["black cloak"] != colors["wood"]

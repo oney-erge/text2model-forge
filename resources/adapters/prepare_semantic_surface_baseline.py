@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import sys
 
 import bpy
@@ -62,13 +63,18 @@ def _material(
     return material
 
 
+# Whole words: "cloak" must not read as oak. A spec saying only "oak" fell through to the gray fallback, and the paint
+# pass, which starts from this base, kept the chair gray.
+_WOOD_SPECIES = re.compile(r"\b(?:oak|oaken|pine|walnut|maple|birch|mahogany|teak|cedar|beech|bamboo|planks?)\b")
+
+
 def _material_descriptor(description: str, index: int):
     value = description.lower()
     if any(token in value for token in ("steel", "iron", "metal", "silver")):
         colors = ((0.025, 0.035, 0.045), (0.20, 0.24, 0.27), 0.46, 0.74)
     elif "stone" in value:
         colors = ((0.08, 0.075, 0.07), (0.34, 0.32, 0.28), 0.91, 0.0)
-    elif any(token in value for token in ("wood", "timber")):
+    elif any(token in value for token in ("wood", "timber")) or _WOOD_SPECIES.search(value):
         colors = ((0.065, 0.022, 0.008), (0.30, 0.12, 0.025), 0.88, 0.0)
     elif "leather" in value:
         colors = ((0.055, 0.025, 0.012), (0.24, 0.105, 0.035), 0.84, 0.0)
