@@ -100,3 +100,60 @@ def test_the_concept_reviewer_is_told_the_backdrop_is_ours(tmp_path) -> None:
     stage = StudioStageState(stage_id="D1", label="Concept", gate_required=True, iteration=1)
     qwen.review_concepts(chair_spec(), stage, [("d1-i01-candidate-1", tmp_path / "a.png", {})])
     assert len(sent) == 2 and all("cut-out backdrop" in text for text in sent)
+
+
+def _prompts_for(spec, tmp_path) -> list[str]:
+    """Every D1 prompt the model sees for ``spec``: plan, correction and review, each with its referee."""
+    from PIL import Image
+
+    from text2model_forge.studio_models import StudioStageState
+    from text2model_forge.studio_qwen import ConceptCorrectionPlan, ConceptPlan, StudioQwen
+
+    sent: list[str] = []
+    long_text = "one whole asset in view on a flat green backdrop, every part visible and attached. " * 3
+
+    class Client:
+        def request(self, **kwargs):
+            content = kwargs["messages"][0]["content"]
+            sent.append(content if isinstance(content, str) else content[0]["text"])
+            model = kwargs["response_model"]
+            if model is ConceptCorrectionPlan:
+                return ConceptCorrectionPlan(
+                    operation_id="regenerate_complete_asset", base_evidence_id="d1-i01-candidate-1",
+                    edit_box_normalized=[0.0, 0.0, 1.0, 1.0], positive_prompt=long_text, negative_prompt=long_text,
+                    seeds=[1, 2], denoise=0.8, diagnosis="x")
+            if model is ConceptPlan:
+                return ConceptPlan(positive_prompt=long_text, negative_prompt=long_text, seeds=[1, 2], rationale="x")
+            return GateAssessment.model_validate({
+                "summary": "Fine.", "candidate_ranking": ["d1-i01-candidate-1"],
+                "recommended_evidence_id": "d1-i01-candidate-1", "confidence": 0.9, "hard_requirements_satisfied": True})
+
+    Image.new("RGB", (8, 8)).save(tmp_path / "a.png")
+    qwen = StudioQwen(base_url="http://127.0.0.1:9", model="m")
+    qwen.client = Client()
+    stage = StudioStageState(stage_id="D1", label="Concept", gate_required=True, iteration=2)
+    qwen.concept_plan(spec, stage)
+    qwen.concept_correction_plan(spec, stage, ["d1-i01-candidate-1"])
+    qwen.review_concepts(spec, stage, [("d1-i01-candidate-1", tmp_path / "a.png", {})])
+    # The spec and history are quoted inside the prompts; only the instructions are under test.
+    return [text.replace(spec.model_dump_json(), "") for text in sent]
+
+
+def test_an_object_is_never_prompted_with_character_rules(tmp_path) -> None:
+    from test_studio import chair_spec
+
+    prompts = _prompts_for(chair_spec(), tmp_path)
+    assert len(prompts) == 6
+    for text in prompts:
+        lowered = text.lower()
+        assert not any(word in lowered for word in ("anatomical", "sword", "shield", "openpose", "handedness")), text
+        assert "person" in lowered, text
+
+
+def test_a_character_still_gets_the_handedness_rules(tmp_path) -> None:
+    from test_studio import chair_spec
+
+    knight = chair_spec().model_copy(update={"asset_kind": "character", "behavior": "deformable_animated",
+                                             "anatomy_family": "humanoid", "animations": ["idle"]})
+    prompts = _prompts_for(knight, tmp_path)
+    assert all("anatomical" in text or "sword" in text for text in prompts)

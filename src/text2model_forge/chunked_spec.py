@@ -487,7 +487,9 @@ class ChunkedSpecCompiler:
             negative_constraints=[
                 "no copied characters, emblems, factions, or armour layouts",
                 "no franchise-identifiable design",
-                "no wrong-handed equipment placement",
+                # Handedness means nothing for an object, and asking for it put a person around a standalone sword.
+                "no wrong-handed equipment placement" if kind in {"character", "creature"}
+                else "no people, hands or mannequins",
             ],
             gameplay_readability=_clean_phrases(
                 production.gameplay_readability, "silhouette reads at gameplay scale"

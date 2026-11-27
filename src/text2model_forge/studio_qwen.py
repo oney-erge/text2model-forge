@@ -390,6 +390,19 @@ _BACKDROP_NOTE = (
 )
 
 
+def _is_figure(spec: StudioAssetSpec) -> bool:
+    """Whether the asset has a body: only then do hands, grips and equipment sides mean anything."""
+    return spec.asset_kind in {"character", "creature"}
+
+
+# Character instructions sent for every asset drew a standalone sword "held firmly in the right hand by a human figure":
+# the person came out in the backdrop's green and was keyed away, leaving a floating sword and shield.
+_OBJECT_ONLY = (
+    "This is an object, not a character: show only the object itself, whole and alone, with no person, hand, body or "
+    "mannequin holding or wearing it, and put those in the negative prompt."
+)
+
+
 class StudioQwen:
     def __init__(
         self,
@@ -581,6 +594,17 @@ USER_DESCRIPTION={description}
             if rejected
             else []
         )
+        subject_rule = (
+            "For a character, show every equipment item simultaneously with correct\nanatomical handedness and "
+            "believable attachment/grip; the sword must be in the actual right hand and the shield on\nthe actual left "
+            "arm when specified. Favor a mobile-readable silhouette and original design. Do not mention or\ncopy "
+            "third-party IP. Avoid text, logos, cropping, missing components, duplicated components, floating "
+            "attachments,\nand wrong handedness."
+            if _is_figure(spec) else
+            f"Show its construction and any movable\npieces. {_OBJECT_ONLY} Favor a mobile-readable silhouette and "
+            "original design. Do not mention or\ncopy third-party IP. Avoid text, logos, cropping, missing components, "
+            "duplicated components and floating parts."
+        )
         prompt = f"""
 You are Qwen in DOER mode for the D1 asset concept gate. Produce one precise SDXL prompt shared by two NEW seeds.
 Show the entire asset in a readable production concept, orthographic-feeling three-quarter view, centered and fully
@@ -588,12 +612,7 @@ inside frame on a FLAT PURE GREEN chroma-key background (RGB near 0,177,64) with
 gradient or vignette. That backdrop is not a style choice: D2 keys this exact approved image to RGBA by
 flood-filling the background inward from the border, and its test is green >= blue * 1.20, which a neutral
 grey studio backdrop fails -- see make_chroma_alpha in src/text2model_forge/studio_comfy.py. Apply the structured asset kind, behavior, components, dimensions,
-materials, and locked features literally. For a character, show every equipment item simultaneously with correct
-anatomical handedness and believable attachment/grip; the sword must be in the actual right hand and the shield on
-the actual left arm when specified. For a door, wall, prop, or other static/dynamic object, show its construction and
-movable pieces without inventing a body. Favor a mobile-readable silhouette and original design. Do not mention or
-copy third-party IP. Avoid text, logos, cropping, missing components, duplicated components, floating attachments,
-and wrong handedness.
+materials, and locked features literally. {subject_rule}
 The latest human rejection is the highest-authority diagnosis. Do not soften it, contradict it, or defer to an older
 critic that called the rejected feature correct. Explicitly correct every rejection point in the positive and negative
 prompts. Never reuse a seed from a rejected attempt.
@@ -611,18 +630,22 @@ FAILED_SEEDS_THAT_MUST_NOT_BE_REUSED={json.dumps(failed_seeds)}
             temperature=0.2,
             max_tokens=1600,
         )
+        referee_rule = (
+            "explicitly require all equipment simultaneously, and make missing, wrong, floating, or ungripped\n"
+            "equipment negative. If the user says the sword is not proper, treat the sword as failed even if an older "
+            "AI review\nsaid it was correct.\n\nThe deterministic ComfyUI worker renders the whole character in a "
+            "single pass locked to one OpenPose skeleton, never\nby compositing separate image regions, so there is "
+            "always exactly one body. Handedness still comes entirely from the\nprompt text: state which item is in the "
+            "anatomical right hand and which is on the anatomical left arm in plain\nlanguage, and do not use ambiguous "
+            "phrases such as \"his left side\" without also naming the anatomical side."
+            if _is_figure(spec) else
+            f"and keep it a single object.\n\n{_OBJECT_ONLY}"
+        )
         referee_prompt = f"""
 You are now Qwen in independent CRITIC/REFEREE mode. Audit the draft generation plan against the human's exact latest
 rejection, structured spec, and failed seeds. Return a corrected complete ConceptPlan, not commentary. The final plan
 must make the human feedback operational in both prompts, preserve correct features, use two distinct NEW seeds not in
-FAILED_SEEDS, explicitly require all equipment simultaneously, and make missing, wrong, floating, or ungripped
-equipment negative. If the user says the sword is not proper, treat the sword as failed even if an older AI review
-said it was correct.
-
-The deterministic ComfyUI worker renders the whole character in a single pass locked to one OpenPose skeleton, never
-by compositing separate image regions, so there is always exactly one body. Handedness still comes entirely from the
-prompt text: state which item is in the anatomical right hand and which is on the anatomical left arm in plain
-language, and do not use ambiguous phrases such as "his left side" without also naming the anatomical side.
+FAILED_SEEDS, {referee_rule}
 
 SPEC={spec.model_dump_json()}
 LATEST_HUMAN_REJECTION={json.dumps(rejected[-1] if rejected else "none")}
@@ -762,23 +785,39 @@ NUMERICAL_AND_DECISION_HISTORY={_history(stage)}
                 if item.media_type.startswith("image/") and "seed" in item.metrics
             }
         )
+        if _is_figure(spec):
+            box_rule = (
+                "its physical attachment. For a sword/grip include the entire relevant arm, hand, sword, and clearance "
+                "around them.\nFor a shield include the entire relevant arm and shield. If both are defective, cover both "
+                "sides or regenerate."
+            )
+            workflow_rule = (
+                "two qualified workflows: (1) a fresh single-pass regeneration of the whole body locked to one OpenPose "
+                "skeleton, with\nhandedness stated directly in the prompt, or (2) a high-resolution local crop repaired "
+                "with VAEEncodeForInpaint and\ncomposited back onto the original image. If the human says both sword and "
+                "shield placement are bad, choose\nregenerate_complete_asset so the whole figure and its pose are solved "
+                "together. If only the grip/weapon is bad and\nthe rest is worth preserving, choose "
+                "inpaint_right_hand_weapon."
+            )
+        else:
+            box_rule = f"its physical attachment. {_OBJECT_ONLY}"
+            workflow_rule = (
+                "two qualified workflows: (1) regenerate_complete_asset, a fresh single-pass regeneration of the whole "
+                "object, or\n(2) inpaint_requested_region, a local crop repaired and composited back onto the original "
+                "image."
+            )
         prompt = f"""
 You are Qwen in IMAGE CORRECTION DOER mode. The human rejected the latest D1 result. Choose exactly one allowlisted
 operation and one prior visual candidate as a base. Prefer a candidate that already preserves most of the asset.
 Use inpainting when the complaint is localized; use regenerate_complete_asset only when no prior candidate can be
 repaired. The box [x0,y0,x1,y1] uses normalized image coordinates and must tightly cover the defective object plus
-its physical attachment. For a sword/grip include the entire relevant arm, hand, sword, and clearance around them.
-For a shield include the entire relevant arm and shield. If both are defective, cover both sides or regenerate.
+{box_rule}
 The positive prompt must restate the WHOLE approved asset and explicitly say all required components must appear
 simultaneously. The negative prompt must forbid the exact rejected failure. Human text is authoritative. Use two new
 seeds and preserve everything not named for change.
 
 You choose semantic intent, not arbitrary graph edits. The deterministic worker implements your choice using one of
-two qualified workflows: (1) a fresh single-pass regeneration of the whole body locked to one OpenPose skeleton, with
-handedness stated directly in the prompt, or (2) a high-resolution local crop repaired with VAEEncodeForInpaint and
-composited back onto the original image. If the human says both sword and shield placement are bad, choose
-regenerate_complete_asset so the whole figure and its pose are solved together. If only the grip/weapon is bad and
-the rest is worth preserving, choose inpaint_right_hand_weapon.
+{workflow_rule}
 
 SPEC={spec.model_dump_json()}
 LATEST_HUMAN_REJECTION={json.dumps(latest_rejection)}
@@ -802,13 +841,17 @@ FULL_HISTORY={_history(stage)}
             temperature=0.15,
             max_tokens=1800,
         )
+        equipment_rule = (
+            "both required sword and shield are demanded simultaneously when\nspecified, "
+            if _is_figure(spec) else ""
+        )
+        object_rule = "" if _is_figure(spec) else f" {_OBJECT_ONLY}"
         referee_prompt = f"""
 You are the independent Qwen CORRECTION REFEREE. Return a complete corrected ConceptCorrectionPlan. Verify that the
 chosen base_evidence_id is in AVAILABLE_IDS, the operation directly implements the human rejection, the edit box
-contains the defective component and attachment, both required sword and shield are demanded simultaneously when
-specified, and unrelated good features are preserved. Do not accept a vague style-only change. Do not reuse any
+contains the defective component and attachment, {equipment_rule}and unrelated good features are preserved. Do not accept a vague style-only change. Do not reuse any
 failed seed. If the base is missing one item but otherwise good, inpaint that missing item; if each candidate is
-missing a different required item, pick the better base and add the missing item.
+missing a different required item, pick the better base and add the missing item.{object_rule}
 
 SPEC={spec.model_dump_json()}
 HUMAN_REJECTION={json.dumps(latest_rejection)}
@@ -910,12 +953,19 @@ DRAFT={draft.model_dump_json()}
                     "Check identity, full-asset readability, original design, every locked component, "
                     "behavior cues, dimensions, silhouette, cropping, and obvious "
                     "generation defects. Human rejection is authoritative: never minimize it because an older critic "
-                    "disagreed. For equipped characters, check explicit equipment side, grip, and attachment; when "
-                    "required, sword AND shield must exist simultaneously and a candidate missing either fails. "
-                    "Use the labeled evidence IDs. Do not claim a change without visible evidence. A human must make "
-                    "the final decision. In a frontal or three-quarter-front view, anatomical right normally appears "
-                    "on the viewer-left; do not reverse this. The board contains both full views and enlarged hand / "
-                    "equipment crops. Inspect the crop before claiming an object is absent. Ignore conclusions from "
+                    "disagreed. "
+                    + (
+                        "For equipped characters, check explicit equipment side, grip, and attachment; when "
+                        "required, sword AND shield must exist simultaneously and a candidate missing either fails. In a "
+                        "frontal or three-quarter-front view, anatomical right normally appears on the viewer-left; do not "
+                        "reverse this. The board contains both full views and enlarged hand / equipment crops. Inspect the "
+                        "crop before claiming an object is absent. "
+                        if _is_figure(spec) else
+                        "This is an object: a candidate showing a person, hand or mannequin instead of the object alone "
+                        "fails. "
+                    )
+                    + "Use the labeled evidence IDs. Do not claim a change without visible evidence. A human must make "
+                    "the final decision. Ignore conclusions from "
                     "older reviews and judge only the current pixels. Set hard_requirements_satisfied=false if every "
                     "candidate misses, duplicates, "
                     "misplaces, or fails to attach/grip any locked component; style preference alone is not a hard "
@@ -952,11 +1002,16 @@ DRAFT={draft.model_dump_json()}
                 "type": "text",
                 "text": (
                     "You are a second independent vision referee. " + _BACKDROP_NOTE + " "
-                    "Re-check the CURRENT labeled pixels and enlarged "
-                    "hand/equipment crops, then return a complete corrected GateAssessment. Do not inherit a visual "
-                    "claim merely because the first critic wrote it. In particular, verify whether a sword blade, "
-                    "hilt and closed grip are visibly present on viewer-left/anatomical-right, and whether the shield "
-                    "is simultaneously present on viewer-right/anatomical-left. Candidate IDs and ranking must use "
+                    "Re-check the CURRENT labeled pixels, then return a complete corrected GateAssessment. Do not "
+                    "inherit a visual claim merely because the first critic wrote it. "
+                    + (
+                        "In particular, check the enlarged hand/equipment crops: whether a sword blade, hilt and closed "
+                        "grip are visibly present on viewer-left/anatomical-right, and whether the shield is "
+                        "simultaneously present on viewer-right/anatomical-left. "
+                        if _is_figure(spec) else
+                        "A candidate showing a person, hand or mannequin instead of the object alone fails. "
+                    )
+                    + "Candidate IDs and ranking must use "
                     "each supplied current ID exactly once. Separate hard missing/misplaced components from softer "
                     "style shortcomings.\n\n"
                     f"SPEC={spec.model_dump_json()}\n"
