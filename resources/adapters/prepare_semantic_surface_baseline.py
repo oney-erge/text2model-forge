@@ -78,9 +78,10 @@ def _material_descriptor(description: str, index: int):
         colors = ((0.065, 0.022, 0.008), (0.30, 0.12, 0.025), 0.88, 0.0)
     elif "leather" in value:
         colors = ((0.055, 0.025, 0.012), (0.24, 0.105, 0.035), 0.84, 0.0)
-    elif any(token in value for token in ("blue", "cobalt")):
+    elif re.search(r"\b(?:blue|cobalt)\b", value):
         colors = ((0.018, 0.035, 0.075), (0.055, 0.16, 0.34), 0.91, 0.0)
-    elif any(token in value for token in ("red", "crimson")):
+    # Whole words: "weathered" and "layered" contain "red" and were painted red.
+    elif re.search(r"\b(?:red|crimson|reddish)\b", value):
         colors = ((0.075, 0.012, 0.012), (0.34, 0.045, 0.025), 0.9, 0.0)
     elif "skin" in value and any(token in value for token in ("olive", "green", "goblin")):
         colors = ((0.09, 0.16, 0.045), (0.30, 0.43, 0.12), 0.82, 0.0)

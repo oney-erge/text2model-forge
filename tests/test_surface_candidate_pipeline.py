@@ -177,7 +177,10 @@ def test_a_wood_named_by_its_species_starts_brown_not_gray(monkeypatch) -> None:
     spec.loader.exec_module(module)
     colors = {}
     monkeypatch.setattr(module, "_material", lambda name, dark, light, roughness, metallic=0.0: light)
-    for description in ("wood", "oak", "weathered oak planks", "walnut", "black cloak"):
+    for description in ("wood", "oak", "weathered oak planks", "walnut", "black cloak", "weathered canvas",
+                        "red paint"):
         colors[description] = module._material_descriptor(description, 0)[1]
     assert colors["oak"] == colors["weathered oak planks"] == colors["walnut"] == colors["wood"]
     assert colors["black cloak"] != colors["wood"]
+    # "weathered" contains "red"; only the word means red.
+    assert colors["weathered canvas"] != colors["red paint"]
