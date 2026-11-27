@@ -86,3 +86,33 @@ def test_git_output_with_non_ascii_text_does_not_break_the_manifest(monkeypatch)
     monkeypatch.setattr(campaign.subprocess, "run", run)
     assert campaign._git("diff", "HEAD") == "pending → change"
     assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"
+
+
+def test_a_campaign_stopped_mid_run_resumes_that_run(tmp_path: Path) -> None:
+    """Ctrl+C or a stopped container left the run "running"; resuming did nothing with it and reported it unfinished."""
+
+    def factory(stop_first: bool):
+        def build(store):
+            coordinator = StudioCoordinator(
+                store, qwen_factory=lambda run: ChairQwen(), comfy_factory=lambda run: FakeComfy(),
+                worker_executor=FakeWorkerExecutor(), script_runner=FakeScriptRunner(),
+            )
+            if stop_first:
+                def stopped(run_id):
+                    run = store.load(run_id)
+                    run.state = "running"
+                    run.stage("D0").state = "running"
+                    store.save(run)
+                    raise KeyboardInterrupt
+
+                coordinator.run_to_stop = stopped
+            return coordinator
+
+        return build
+
+    plan = CampaignPlan.model_validate({"name": "stop", "case": [{"id": "chair", "brief": CHAIR_DESCRIPTION}]})
+    with pytest.raises(KeyboardInterrupt):
+        run_campaign(plan, tmp_path, coordinator_factory=factory(True), progress=lambda line: None)
+
+    rows = run_campaign(plan, tmp_path, coordinator_factory=factory(False), progress=lambda line: None)
+    assert [row["state"] for row in rows] == ["completed"]

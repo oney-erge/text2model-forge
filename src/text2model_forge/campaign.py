@@ -208,6 +208,9 @@ def run_campaign(
         arms = plan.arm if repetition % 2 else list(reversed(plan.arm))
         jobs += [(case, arm, repetition) for case in selected for arm in arms]
     rows: list[dict[str, Any]] = []
+    # A campaign stopped mid-run leaves that run "running", which no coordinator would pick up again. Mark it
+    # interrupted (the campaign's workspace is its own) and retry it from its saved stage.
+    interrupted = set(store.recover_interrupted_runs())
     coordinator = coordinator_factory(store)
     try:
         for index, (case, arm, repetition) in enumerate(jobs, start=1):
@@ -224,7 +227,7 @@ def run_campaign(
                 (root / "manifest.json").write_text(json.dumps(_manifest(plan, store, run_id), indent=2, default=str),
                                                     encoding="utf-8")
             error = ""
-            if existing is None or existing.state not in _FINISHED:
+            if existing is None or run_id in interrupted or existing.state not in _FINISHED:
                 progress(f"[{index}/{len(jobs)}] {run_id}: running")
                 try:
                     coordinator.run_to_stop(run_id)
