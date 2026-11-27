@@ -116,3 +116,14 @@ def test_a_campaign_stopped_mid_run_resumes_that_run(tmp_path: Path) -> None:
 
     rows = run_campaign(plan, tmp_path, coordinator_factory=factory(False), progress=lambda line: None)
     assert [row["state"] for row in rows] == ["completed"]
+
+
+def test_a_run_without_a_repository_can_still_name_its_commit(monkeypatch) -> None:
+    """Container campaigns were all labelled "unversioned", so no result could be tied to the code that made it."""
+    from text2model_forge import campaign
+
+    monkeypatch.setattr(campaign, "_git", lambda *args: "")
+    monkeypatch.setenv("TEXT2MODEL_FORGE_REVISION", "abc1234")
+    assert campaign.revision_label() == "abc1234"
+    monkeypatch.delenv("TEXT2MODEL_FORGE_REVISION")
+    assert campaign.revision_label() == "unversioned"

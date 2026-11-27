@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
 import subprocess
 import time
 import tomllib
@@ -78,7 +79,8 @@ def _git(*args: str) -> str:
 
 
 def revision_label() -> str:
-    return _git("rev-parse", "--short", "HEAD") or "unversioned"
+    # A container built from `git archive` has no repository; its launcher states which commit it holds.
+    return os.environ.get("TEXT2MODEL_FORGE_REVISION", "").strip() or _git("rev-parse", "--short", "HEAD") or "unversioned"
 
 
 def _manifest(plan: CampaignPlan, store: StudioStore, run_id: str) -> dict[str, Any]:
