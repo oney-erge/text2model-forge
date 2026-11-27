@@ -43,8 +43,9 @@ class Check(StrictModel):
     expected: str | int | float | bool | None = None
     question: str | None = None
     views: list[str] = Field(default_factory=list)
-    # "count": the model counts and code compares with ``expected``; "yes_no": "yes" means pass.
-    answer: Literal["yes_no", "count"] = "yes_no"
+    # "count": the model counts and code compares with ``expected``; "yes_no": "yes" means pass; "floor": a dedicated
+    # schema whose field name carries the question (the generic one read perspective as a short leg).
+    answer: Literal["yes_no", "count", "floor"] = "yes_no"
 
 
 # Parts a brief can ask for by number. The key is the singular used in check ids and prompts.
@@ -81,6 +82,12 @@ _FEET_QUESTION = (
     "This is the lower part of an object. How many separate leg ends stand on the floor? A crossbar, ring or footrest "
     "is not a leg and does not touch the floor. Include a leg partly hidden behind another. Describe each foot's "
     "position, then give the number."
+)
+# 13 of 13 labelled concepts with the answer field below; the generic yes/no schema read a leg farther from the camera
+# as one that stops short.
+_STUB_QUESTION = (
+    "Is there any leg, post or stub that hangs down from the seat but ends above the floor without touching it? "
+    "Describe each leg-like part and where it ends. Answer every_leg_reaches_floor 'no' if there is such a part."
 )
 _NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
 
@@ -136,6 +143,11 @@ def build_concept_checks(brief: str, *, features: list[str] | None = None) -> li
         )
         for part, number in requested_counts(text).items()
     ]
+    if "leg" in requested_counts(text):
+        checks.append(Check(
+            id="legs_reach", kind="visual", severity="critical", views=["concept"], answer="floor",
+            description="every leg reaches the floor", question=_STUB_QUESTION,
+        ))
     checks.append(Check(
         id="single_object", kind="visual", severity="critical", views=["concept"],
         description="shows exactly one object",
@@ -185,13 +197,16 @@ def build_checklist(
         checks.append(Check(id=identifier, kind="measured", severity=severity, description=description,
                             measure=measure, expected=expected))
 
-    count = _count(text)
-    if count is not None:
-        measured("supports", "critical", f"stands on exactly {count} legs or supports", "supports", count)
     # The top measurements look at the highest surface, so they apply only where that is the seat or table top; on a
     # chair it is the backrest.
     has_top = bool(re.search(r"\b(stool|table|tabletop|bench|desk)\b", text, re.I)) and not re.search(
         r"\b(chair|armchair|throne|backrest|back)\b", text, re.I)
+    count = _count(text)
+    if count is not None:
+        measured("supports", "critical", f"stands on exactly {count} legs or supports", "supports", count)
+        if has_top:
+            # "Three-legged" is also broken by a fourth leg that stops in mid-air, which ground counts cannot see.
+            measured("hanging", "critical", "no leg or post ends above the floor", "hanging")
     if has_top:
         measured("seat_present", "critical", "has a solid seat or top surface", "seat_present")
         measured("upright", "critical", "stands the right way up", "upright")
@@ -246,10 +261,11 @@ def build_checklist(
 # What each stage's mesh can be held to. A raw reconstruction has thousands of specks and small holes that cleanup
 # removes, so D2 judges only what cleanup cannot fix.
 STAGE_MEASURES: dict[str, frozenset[str]] = {
-    "D2": frozenset({"supports", "seat_present", "upright", "seat_shape", "sheets"}),
-    "D3": frozenset({"supports", "seat_present", "upright", "seat_shape", "sheets", "strands", "floating", "holes"}),
-    "D10": frozenset({"supports", "seat_present", "upright", "seat_shape", "sheets", "strands", "floating", "holes",
-                      "budget"}),
+    "D2": frozenset({"supports", "hanging", "seat_present", "upright", "seat_shape", "sheets"}),
+    "D3": frozenset({"supports", "hanging", "seat_present", "upright", "seat_shape", "sheets", "strands", "floating",
+                     "holes"}),
+    "D10": frozenset({"supports", "hanging", "seat_present", "upright", "seat_shape", "sheets", "strands", "floating",
+                      "holes", "budget"}),
 }
 
 
@@ -269,6 +285,10 @@ def evaluate_measured(check: Check, m: Measurements) -> CheckResult:
         if m.supports == 0:
             return done(None, "no supports could be found near the ground")
         return done(m.supports == check.expected, f"measured {m.supports} supports at ground level")
+    if check.measure == "hanging":
+        if m.supports == 0:
+            return done(None, "no supports could be found near the ground")
+        return done(m.hanging_parts == 0, f"{m.hanging_parts} leg-like parts above the floor beyond the {m.supports} that reach it")
     if check.measure == "floating":
         return done(m.floating_pieces == 0, f"{m.floating_pieces} floating pieces")
     if check.measure == "sheets":
@@ -299,6 +319,11 @@ class VisualAnswer(StrictModel):
     seen: str = Field(max_length=400)
     answer: Literal["yes", "no", "cant_tell"]
     confidence: float = Field(ge=0, le=100)
+
+
+class FloorAnswer(StrictModel):
+    observation: str = Field(max_length=600)
+    every_leg_reaches_floor: Literal["yes", "no", "cant_tell"]
 
 
 class CountAnswer(StrictModel):
@@ -356,6 +381,8 @@ class ChecklistJudge:
             return CheckResult(check=check, result="unknown", detail="no pictures for this check", confidence=0.0)
         if check.answer == "count":
             return self._counted(check, images)
+        if check.answer == "floor":
+            return self._floor(check, images)
         try:
             answers = [self._ask(check, images)]
             if self.ask_twice and check.severity != "minor" and len(images) > 1:
@@ -372,6 +399,20 @@ class ChecklistJudge:
             return CheckResult(check=check, result="fail", detail=detail, confidence=confidence)
         return CheckResult(check=check, result="unknown", detail=f"not sure ({' / '.join(sorted(values))}): {detail}"[:400],
                            confidence=confidence)
+
+    def _floor(self, check: Check, images: list[tuple[str, Path]]) -> CheckResult:
+        messages = [{"role": "user", "content": [{"type": "text", "text": check.question},
+                                                  *[self.image_content(path) for _, path in images]]}]
+        try:
+            answer = self.client.request(
+                model=self.model, messages=messages, response_model=FloorAnswer, max_attempts=2, temperature=0.0,
+                max_tokens=self.max_tokens, reasoning_effort=self.reasoning_effort,
+            )
+        except Exception as exc:
+            return CheckResult(check=check, result="unknown", detail=f"the reviewer did not answer: {exc}"[:300], confidence=0.0)
+        value = answer.every_leg_reaches_floor
+        result: Result = "pass" if value == "yes" else "fail" if value == "no" else "unknown"
+        return CheckResult(check=check, result=result, detail=answer.observation[:600], confidence=0.9 if value != "cant_tell" else 0.0)
 
     def _counted(self, check: Check, images: list[tuple[str, Path]]) -> CheckResult:
         text = f"Look at the picture. {check.question}"

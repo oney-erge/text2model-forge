@@ -32,6 +32,9 @@ class Measurements:
     height_to_width: float
     notes: list[str] = field(default_factory=list)
     ambiguous_strand_regions: int = 0
+    # Leg-like sections between 45% and 75% of the height beyond those that reach the ground: parts hanging above the
+    # floor. Meaningful only where the top is the seat or table top (on a chair the backrest is up there).
+    hanging_parts: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -262,6 +265,16 @@ def measure(path: Path, *, up: int = 1) -> Measurements:
         ground.append(sum(1 for region in regions if region["long"] >= 0.5 * longest))
     supports = int(np.median([count for count in ground if count] or [0]))
 
+    def leg_like(fraction: float) -> int:
+        outline = _outline(_section_points(triangles, low3[up] + fraction * height, up), low, width)
+        regions = _regions(_dilate(outline, 3)) if outline.any() else []
+        longest = max((region["long"] for region in regions), default=0.0)
+        # A stretcher or ring joins legs into one long region, so only leg-sized ones are counted.
+        return sum(1 for region in regions if region["long"] >= 0.5 * longest and region["long"] < 0.3)
+
+    middle = int(np.median([leg_like(fraction) for fraction in (0.45, 0.6, 0.75)]))
+    hanging = max(0, middle - supports) if supports else 0
+
     sampled = [_regions(_thin_parts(section(float(fraction)))) for fraction in np.linspace(0.22, 0.82, 16)]
     sheets = _persistent(sampled, lambda r: r["long"] > 0.12)
     strand_candidate = lambda r: 0.004 < r["long"] < 0.04 and r["area"] > 3 / GRID**2
@@ -300,4 +313,5 @@ def measure(path: Path, *, up: int = 1) -> Measurements:
         height_to_width=round(height / width, 3) if width else 0.0,
         notes=["Very small thin regions may be rasterized corners or fine strands."] if ambiguous_strands else [],
         ambiguous_strand_regions=ambiguous_strands,
+        hanging_parts=hanging,
     )

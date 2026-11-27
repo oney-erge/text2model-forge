@@ -93,7 +93,7 @@ def test_when_no_concept_meets_the_brief_the_critic_is_overruled_and_says_why(tm
 def test_the_brief_becomes_checks_and_prompt_words() -> None:
     brief = "A three-legged wooden stool with a round seat."
     checks = build_concept_checks(brief)
-    assert [check.id for check in checks] == ["count_leg", "single_object", "seat_shape"]
+    assert [check.id for check in checks] == ["count_leg", "legs_reach", "single_object", "seat_shape"]
     assert checks[0].views == ["concept_lower"] and checks[0].expected == 3
     assert requirement_prompt(checks).startswith("A tripod with exactly three legs")
     assert requirement_prompt(build_concept_checks("a plain barrel")) == ""
@@ -108,3 +108,18 @@ def test_the_lower_part_follows_the_subject_not_the_frame(tmp_path: Path) -> Non
     with Image.open(lower_part(tmp_path / "image.png", tmp_path / "cutout.png", tmp_path / "lower.png")) as cropped:
         # From 45% of the subject's height (row 85) to just below its feet, with the same small margin each side.
         assert cropped.size == (56, 63)
+
+
+def test_the_stub_check_passes_only_on_a_yes_to_every_leg_reaching_the_floor(tmp_path: Path) -> None:
+    from text2model_forge.asset_judge import ChecklistJudge
+
+    check = next(item for item in build_concept_checks("A three-legged stool.") if item.id == "legs_reach")
+    picture = tmp_path / "concept.png"
+    Image.new("RGB", (8, 8)).save(picture)
+    for value, expected in (("yes", "pass"), ("no", "fail"), ("cant_tell", "unknown")):
+        class Client:
+            def request(self, **kwargs):
+                return kwargs["response_model"](observation="seen", every_leg_reaches_floor=value)
+
+        judge = ChecklistJudge(model="-", client=Client(), image_content=lambda path: {})
+        assert judge.visual(check, {"concept": picture}).result == expected

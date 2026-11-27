@@ -13,7 +13,7 @@ VOXEL = 0.025
 LEGS = [(0.45 * np.cos(a), 0.45 * np.sin(a)) for a in np.linspace(0, 2 * np.pi, 3, endpoint=False)]
 
 
-def _tall_stool(path: Path, *, torn_leg: bool = False) -> Path:
+def _tall_stool(path: Path, *, torn_leg: bool = False, stub: bool = False) -> Path:
     """Three legs under a thin seat (6% of the height) as one voxel surface, y-up. ``torn_leg`` opens a narrow slit
     down one leg, as raw reconstructions have."""
     xs = np.arange(-0.65, 0.65, VOXEL) + VOXEL / 2
@@ -22,6 +22,8 @@ def _tall_stool(path: Path, *, torn_leg: bool = False) -> Path:
     solid = (np.hypot(x, z) <= 0.6) & (y >= 1.88)  # the seat
     for cx, cz in LEGS:
         solid |= (np.hypot(x - cx, z - cz) <= 0.075) & (y < 1.9)
+    if stub:  # a fourth leg that stops in mid-air, as a live concept drew it
+        solid |= (np.hypot(x + 0.45, z) <= 0.075) & (y < 1.9) & (y > 0.5)
     triangles = []
     for axis, sign in ((a, s) for a in range(3) for s in (-1, 1)):
         neighbour = np.roll(solid, -sign, axis=axis)
@@ -63,3 +65,10 @@ def test_a_small_hole_down_a_leg_does_not_lose_the_support(tmp_path: Path) -> No
     values = measure(_tall_stool(tmp_path / "torn.glb", torn_leg=True))
     assert values.open_edges > 0
     assert values.supports == 3  # counted from filled areas, the torn leg filled as a sliver and read as two
+
+
+def test_a_leg_that_stops_in_mid_air_is_a_hanging_part(tmp_path: Path) -> None:
+    """A live three-legged stool had a fourth leg ending mid-air: three at the ground passed the support count."""
+    values = measure(_tall_stool(tmp_path / "stub.glb", stub=True))
+    assert values.supports == 3 and values.hanging_parts == 1
+    assert measure(_tall_stool(tmp_path / "clean.glb")).hanging_parts == 0

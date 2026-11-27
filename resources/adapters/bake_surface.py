@@ -53,6 +53,8 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--comfy-url", default="http://127.0.0.1:8188")
     parser.add_argument("--checkpoint", default="dreamshaper_xl_v2_turbo.safetensors")
     parser.add_argument("--seed", type=int, default=7132026)
+    parser.add_argument("--denoise", type=float, default=0.44, help="how much the painter may change the base colour")
+    parser.add_argument("--steps", type=int, help="sampler steps (default: what suits the checkpoint)")
     parser.add_argument("--timeout-seconds", type=float, default=1200.0)
     parser.add_argument("--force", action="store_true")
     return parser.parse_args(argv)
@@ -138,6 +140,8 @@ def _config(
     view_scale = max(dimensions) * 1.75
     animated = bool(spec.get("animations")) and spec.get("behavior") == "deformable_animated"
     steps, cfg, sampler = sampler_settings(args.checkpoint)
+    steps = getattr(args, "steps", None) or steps
+    denoise = float(getattr(args, "denoise", None) or 0.44)
     config = {
         "schema_version": 1,
         "id": f"text2model_{asset_id}_surface",
@@ -171,7 +175,7 @@ def _config(
             "bake_resolution": 1024,
             "grid_cell": 512,
             "grid_columns": 3,
-            "denoise": 0.44,
+            "denoise": denoise,
             "control_strength": 0.72,
             "work_root": str(work),
             "icons_output": str(output / "icons"),

@@ -61,7 +61,8 @@ def test_a_mesh_without_the_briefs_four_legs_is_rejected_without_asking_the_mode
 
 def test_each_stage_is_held_only_to_what_it_can_fix() -> None:
     brief = "A three-legged stool with a round seat."
-    assert {check.id for check in measured_checks("D2", brief)} == {"supports", "seat_present", "upright", "seat_shape", "sheets"}
+    assert {check.id for check in measured_checks("D2", brief)} == {
+        "supports", "hanging", "seat_present", "upright", "seat_shape", "sheets"}
     assert {"floating", "holes"} <= {check.id for check in measured_checks("D3", brief)}
     assert "budget" in {check.id for check in measured_checks("D10", brief, max_triangles=1000)}
     # A concept that already had the wrong count (reported at D1) is not held against reconstruction.
