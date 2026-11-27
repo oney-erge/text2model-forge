@@ -3443,7 +3443,9 @@ class StudioCoordinator(AutonomyMixin):
         if binding is None:
             raise RuntimeError(f"Text2Model worker has no machine binding: {worker_id}")
         manifest = load_manifests()[worker_id]
-        workspace = Path(config.workspace_root).resolve()
+        # Job folders and logs belong to this Studio workspace, not the machine's default one: two workspaces (a
+        # campaign and Studio, or two campaigns) reuse run ids, and their job folders collided ("File exists").
+        workspace = self.store.workspace
         adapter = SubprocessWorkerAdapter(
             WorkerManager(workspace, allowed_roots=[workspace]),
             manifest,

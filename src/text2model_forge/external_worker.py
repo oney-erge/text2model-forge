@@ -47,6 +47,13 @@ class SubprocessWorkerAdapter:
                 "strict-device execution is blocked until the entire worker is qualified"
             )
         job_root = self.manager.workspace / "jobs" / request.job_id
+        if job_root.exists():
+            # A stage that failed before producing output retries under the same job id. Keep the earlier attempt's
+            # files and give this one its own folder; refusing made every Resume of that stage fail the same way.
+            retry = 2
+            while (job_root.parent / f"{request.job_id}.retry-{retry}").exists():
+                retry += 1
+            job_root = job_root.parent / f"{request.job_id}.retry-{retry}"
         job_root.mkdir(parents=True, exist_ok=False)
         request_path = job_root / "request.json"
         response_path = job_root / "response.json"
