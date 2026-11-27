@@ -16,6 +16,19 @@ from pydantic import Field
 
 from .schemas import StrictModel
 
+# Used when [stages.D7].donor_motion_id is unset: the CC0 Universal Animation Library, unzipped into the workspace.
+# The installer does not fetch it, so every animated character needs this one manual step.
+DONOR_DOWNLOAD_URL = "https://quaternius.com/packs/universalanimationlibrary.html"
+DONOR_FOLDER = Path("sources") / "quaternius_universal_animation_library_standard"
+DEFAULT_DONOR_MOTION = DONOR_FOLDER / "Universal Animation Library[Standard]" / "Unreal-Godot" / "UAL1_Standard.glb"
+
+
+def donor_install_hint(workspace_root: Path) -> str:
+    return (
+        f"Download the free CC0 Universal Animation Library (Standard) from {DONOR_DOWNLOAD_URL} and unzip it into "
+        f"{workspace_root / DONOR_FOLDER}, so that this file exists: {workspace_root / DEFAULT_DONOR_MOTION}"
+    )
+
 
 class MotionClip(StrictModel):
     clip_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_.-]*$")

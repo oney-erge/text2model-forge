@@ -44,7 +44,12 @@ from .hardware import (
     recommend_stack,
     reviewer_vram_requirement,
 )
-from .motion_library import load_motion_library, resolve_donor_motion_path
+from .motion_library import (
+    DEFAULT_DONOR_MOTION,
+    donor_install_hint,
+    load_motion_library,
+    resolve_donor_motion_path,
+)
 from .paths import resource_root
 from .schemas import StrictModel
 from .settings import resolve_settings, studio_overrides
@@ -722,14 +727,23 @@ def check_voxel_vs_grip(stages: dict[str, Any], asset_height_m: float = 1.8) -> 
     )
 
 
-def check_donor_motion(stages: dict[str, Any], repo_root: Path) -> Check:
+def check_donor_motion(stages: dict[str, Any], repo_root: Path, workspace_root: Path | None = None) -> Check:
     clip_id = str((stages.get("D7") or {}).get("donor_motion_id", "")).strip()
     if not clip_id:
+        if workspace_root is None:
+            return Check(
+                name="D7 donor motion",
+                status="warn",
+                detail="no config.local.toml yet, so the animation clip cannot be located",
+                remedy="Run the installer, then run doctor again.",
+            )
+        if (workspace_root / DEFAULT_DONOR_MOTION).is_file():
+            return Check(name="D7 donor motion", status="ok", detail=DEFAULT_DONOR_MOTION.name)
         return Check(
             name="D7 donor motion",
             status="warn",
-            detail="no donor_motion_id set; D7 falls back to a hardcoded path",
-            remedy="Set [stage_defaults.D7].donor_motion_id to a clip in resources/motion_library/catalog.json.",
+            detail="not installed: animated characters stop at the motion stage (props are unaffected)",
+            remedy=donor_install_hint(workspace_root),
         )
     catalog = repo_root / "motion_library" / "catalog.json"
     if not catalog.is_file():
@@ -944,6 +958,7 @@ def run_preflight(
     settings = studio_overrides(resolved)
     stages = resolved.values.get("stages", {}) or {}
     hardware = detect_hardware(str(settings.get("localdeploy_url", "")) or None)
+    config = load_local_config()
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = [
@@ -961,7 +976,7 @@ def run_preflight(
             pool.submit(check_z_image_turbo_models, settings),
             pool.submit(check_comfy_depth_controlnet, settings),
             pool.submit(check_voxel_vs_grip, stages, asset_height_m),
-            pool.submit(check_donor_motion, stages, root),
+            pool.submit(check_donor_motion, stages, root, Path(config.workspace_root) if config else None),
         ]
         deep_future = pool.submit(deep_blender_checks, stages, root) if deep else None
         checks: list[Check] = []

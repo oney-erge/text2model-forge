@@ -71,7 +71,7 @@ from .studio_comfy import (
     qwen_image_2512_workflow,
     z_image_turbo_workflow,
 )
-from .motion_library import load_motion_library, resolve_donor_motion_path
+from .motion_library import DEFAULT_DONOR_MOTION, donor_install_hint, load_motion_library, resolve_donor_motion_path
 from .settings import resolve_settings
 from .studio_models import (
     StudioQwenReview,
@@ -4198,14 +4198,6 @@ class StudioCoordinator(AutonomyMixin):
     # The clip D7 retargets when no catalog entry is selected. Kept as the
     # default so existing runs behave exactly as before the motion catalog
     # existed; set [stages.D7].donor_motion_id to choose another.
-    _DEFAULT_DONOR_MOTION = (
-        Path("sources")
-        / "quaternius_universal_animation_library_standard"
-        / "Universal Animation Library[Standard]"
-        / "Unreal-Godot"
-        / "UAL1_Standard.glb"
-    )
-
     def _resolve_donor_motion(self, run: StudioRun, workspace_root: Path) -> Path:
         """The donor animation D7 retargets onto the rig.
 
@@ -4230,7 +4222,12 @@ class StudioCoordinator(AutonomyMixin):
                 library, clip_id, catalog_dir=catalog.parent
             ).resolve()
         else:
-            motion_source = (workspace_root / self._DEFAULT_DONOR_MOTION).resolve()
+            motion_source = (workspace_root / DEFAULT_DONOR_MOTION).resolve()
+            if not motion_source.is_file():
+                raise RuntimeError(
+                    "animation needs a donor motion clip that is not installed. "
+                    f"{donor_install_hint(workspace_root)}. Then continue the run."
+                )
         if not motion_source.is_file():
             raise RuntimeError(f"donor motion source is missing: {motion_source}")
         return motion_source

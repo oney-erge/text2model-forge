@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .config import load_local_config
 from .export_bundle import NothingToExport, export_bundle, verify_bundle
+from .motion_library import DEFAULT_DONOR_MOTION, donor_install_hint
 from .make import DEFAULT_IMAGE_BRIEF, EXIT_OK, EXIT_SETUP, build_overrides, make_asset
 from .run_report import write_run_report
 from .studio_pipeline import StudioCoordinator
@@ -18,6 +19,14 @@ COMMANDS = {
     "make", "export", "report", "confirm-release", "mcp", "judge-agreement", "experiment", "score-preferences",
     "register-model", "profile", "judge-bench", "campaign",
 }
+
+
+def _warn_if_no_donor_motion() -> None:
+    """Say it before the GPU minutes are spent, not at the motion stage."""
+    config = load_local_config()
+    if config and not (Path(config.workspace_root) / DEFAULT_DONOR_MOTION).is_file():
+        print("Animation will stop at the motion stage: the donor clip is not installed. "
+              f"{donor_install_hint(Path(config.workspace_root))}.", file=sys.stderr)
 
 
 def add_commands(subparsers: argparse._SubParsersAction) -> None:
@@ -260,6 +269,8 @@ def run_command(args: argparse.Namespace) -> int:
     overrides = None
     if not args.resume:
         animate = [item.strip() for item in (args.animate or "").split(",") if item.strip()] or None
+        if animate:
+            _warn_if_no_donor_motion()
         overrides = build_overrides(
             profile=args.profile,
             autonomy=args.autonomy,

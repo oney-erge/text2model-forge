@@ -350,3 +350,16 @@ def test_depth_controlnet_check_skips_without_a_comfyui_url():
 
 def test_preflight_accepts_the_default_9b_reviewer_as_vision_capable():
     assert check_equipment_conformance_capability({"model": "qwen3.5:9b"}).status == "ok"
+
+
+def test_preflight_says_where_to_get_the_animation_clip(tmp_path: Path):
+    from text2model_forge.motion_library import DEFAULT_DONOR_MOTION
+
+    missing = check_donor_motion({}, tmp_path, tmp_path)
+    assert missing.status == "warn" and "props are unaffected" in missing.detail
+    assert "quaternius.com" in missing.remedy and str(tmp_path / DEFAULT_DONOR_MOTION) in missing.remedy
+
+    donor = tmp_path / DEFAULT_DONOR_MOTION
+    donor.parent.mkdir(parents=True)
+    donor.write_bytes(b"glb")
+    assert check_donor_motion({}, tmp_path, tmp_path).status == "ok"

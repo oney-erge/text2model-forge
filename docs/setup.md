@@ -278,6 +278,15 @@ failure, 2 on a setup problem. `--out x.glb` writes the file and a `x.bundle/` f
 `asset.glb`, the approved concept, `report.html`, and `manifest.json` with a SHA-256 for every file and only relative
 paths. See [Autonomy and the optimizer](autonomy-and-optimizer.md) and [MCP](mcp.md).
 
+### Animated characters
+
+A deformable character is rigged and given idle, walk, attack, hit and death clips, retargeted from a donor
+animation. The installer does not fetch that donor. Download the free CC0 Universal Animation Library (Standard)
+from <https://quaternius.com/packs/universalanimationlibrary.html> and unzip it into
+`<workspace>/sources/quaternius_universal_animation_library_standard/`, where `<workspace>` is `workspace_root` in
+`config.local.toml`. `text2model-forge doctor` reports whether the file is found. Without it a character run stops
+at the motion stage and can be continued once the file is in place. Rigging and animation are experimental.
+
 ## Fresh-machine checks
 
 `scripts/fresh-machine-check.sh` starts a throwaway container from a stock distribution image, adds only what a
