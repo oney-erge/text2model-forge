@@ -16,7 +16,7 @@ from .studio_store import StudioStore
 
 COMMANDS = {
     "make", "export", "report", "confirm-release", "mcp", "judge-agreement", "experiment", "score-preferences",
-    "register-model", "profile", "judge-bench",
+    "register-model", "profile", "judge-bench", "campaign",
 }
 
 
@@ -90,11 +90,23 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
     bench.add_argument("--out", type=Path, required=True)
     bench.add_argument("--set", dest="subset", choices=["smoke", "full"], default="smoke")
     bench.add_argument("--strategy", default="checklist", help="comma list of checklist, checklist_think, holistic, holistic_matched, measured")
-    bench.add_argument("--model", default="qwen3-vl:8b-instruct", help="comma list of reviewer models")
+    bench.add_argument("--model", default="qwen3.5:9b", help="comma list of reviewer models")
     bench.add_argument("--url", default="http://127.0.0.1:11434/v1", help="OpenAI-compatible reviewer endpoint")
     bench.add_argument("--spec", type=Path, help="asset spec JSON for the holistic strategy")
     bench.add_argument("--blender", help="Blender executable (default: the configured worker)")
     bench.add_argument("--resume", action="store_true", help="resume completed cases when inputs and options match")
+    campaign = subparsers.add_parser(
+        "campaign",
+        help="run a plan of cases and arms on the live stack into one results folder (results.csv, summary.md)",
+        description="One GPU job at a time. Rerun with the same --out to resume; finished runs are not repeated.",
+    )
+    campaign.add_argument("--plan", required=True,
+                          help="a plan TOML, or a bundled one: stool-speed, static-props, optimizer-ab")
+    campaign.add_argument("--out", type=Path, required=True,
+                          help="results root; a new <date>-<revision> folder is made unless --resume")
+    campaign.add_argument("--resume", action="store_true", help="--out is an existing campaign folder to continue")
+    campaign.add_argument("--cases", help="comma-separated case ids (default: all in the plan)")
+    campaign.add_argument("--repeat", type=int, help="override the plan's repeat count")
     register = subparsers.add_parser(
         "register-model",
         help="vouch for a model file Studio cannot verify itself, so the surface stage (D8) may use it",
@@ -129,6 +141,24 @@ def run_command(args: argparse.Namespace) -> int:
         from .mcp_server import serve
 
         return serve(_workspace(args))
+    if args.command == "campaign":
+        import time
+
+        from .campaign import bundled_plan, load_plan, revision_label, run_campaign
+
+        plan_path = Path(args.plan)
+        plan = load_plan(plan_path if plan_path.is_file() else bundled_plan(args.plan))
+        if args.repeat:
+            plan = plan.model_copy(update={"repeat": args.repeat})
+        root = args.out if args.resume else args.out / f"{plan.name}-{time.strftime('%Y%m%d-%H%M%S')}-{revision_label()}"
+        rows = run_campaign(
+            plan, root, coordinator_factory=StudioCoordinator,
+            cases=[item.strip() for item in args.cases.split(",") if item.strip()] if args.cases else None,
+            progress=lambda line: print(line, flush=True),
+        )
+        print((root / "summary.md").read_text(encoding="utf-8"))
+        print(f"results: {root}")
+        return 0 if rows and all(row["state"] == "completed" for row in rows) else 1
     if args.command == "register-model":
         from .model_registry import register_by_person, registry_path
 
