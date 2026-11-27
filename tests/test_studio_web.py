@@ -1324,3 +1324,13 @@ def test_retry_after_missing_service_preserves_generation_options(studio, monkey
     assert 'name="concept_backend" value="sdxl"' in body
     assert 'name="model" value="local-reviewer"' in body
     assert 'name="concept_steps" value="18"' in body
+
+
+def test_the_empty_dashboard_has_one_primary_action_the_sample(tmp_path: Path) -> None:
+    """A first-time user with nothing installed gets one obvious next step."""
+    from text2model_forge.studio_store import StudioStore
+    from text2model_forge.studio_web import _dashboard
+
+    page = _dashboard(StudioStore(tmp_path), "token")
+    assert page.count("button primary") + page.count('class="primary block"') == 1
+    assert "Synthetic walkthrough" in page and "Open offline walkthrough" in page
