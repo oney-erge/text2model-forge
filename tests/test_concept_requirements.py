@@ -111,3 +111,21 @@ def test_the_lower_part_follows_the_subject_not_the_frame(tmp_path: Path) -> Non
     with Image.open(lower_part(tmp_path / "image.png", tmp_path / "cutout.png", tmp_path / "lower.png")) as cropped:
         # From 45% of the subject's height (row 85) to just below its feet, with the same small margin each side.
         assert cropped.size == (56, 63)
+
+
+class VetoingQwen(CountingQwen):
+    """Every concept meets the brief's checks, and the broad critic still says no."""
+
+    def __init__(self, issues: list[str]) -> None:
+        super().__init__(passes_on=1)
+        self.issues = issues
+
+    def review_concepts(self, spec, stage, images, comparison_board=None):
+        review = super().review_concepts(spec, stage, images, comparison_board=comparison_board)
+        return review.model_copy(update={"hard_requirements_satisfied": False, "issues": self.issues})
+
+
+@pytest.mark.parametrize(("issues", "satisfied"), [([], True), (["The seat is cracked through."], False)])
+def test_a_veto_without_a_named_defect_does_not_outweigh_the_brief_checks(tmp_path: Path, issues, satisfied) -> None:
+    run, _, _ = _run(tmp_path, VetoingQwen(issues), level=2)
+    assert run.stage("D1").qwen_reviews[-1].hard_requirements_satisfied is satisfied

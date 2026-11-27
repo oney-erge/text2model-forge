@@ -3227,6 +3227,10 @@ class StudioCoordinator(AutonomyMixin):
             })
         elif meeting and review.recommended_evidence_id not in {item[0] for item in meeting}:
             review = review.model_copy(update={"recommended_evidence_id": meeting[0][0]})
+        if meeting and not review.hard_requirements_satisfied and not review.issues:
+            # A veto that names no defect does not outweigh passing every check from the brief: in a live run the
+            # broad critic vetoed six good tripods this way, each costing another generation.
+            review = review.model_copy(update={"hard_requirements_satisfied": True})
         stage.qwen_reviews.append(review)
         review_path = attempt_root / "qwen_review.json"
         _write_json(review_path, review.model_dump(mode="json"))
