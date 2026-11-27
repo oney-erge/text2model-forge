@@ -103,3 +103,19 @@ def test_the_installer_reports_one_line_per_model_not_a_json_dump(tmp_path: Path
     assert len(lines) == 3 and all("installed, " in line for line in lines)
     assert module.main() == 0
     assert "already there" in capsys.readouterr().out
+
+
+def test_the_models_folder_follows_the_windows_portable_layout(tmp_path: Path, monkeypatch) -> None:
+    import sys
+
+    from text2model_forge import model_installer
+
+    monkeypatch.delenv("TEXT2MODEL_FORGE_COMFY_MODELS", raising=False)
+    monkeypatch.setattr(model_installer, "source_checkout_root", lambda: tmp_path)
+    portable = tmp_path / "runtime" / "ComfyUI_windows_portable" / "ComfyUI" / "models"
+    portable.mkdir(parents=True)
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert model_installer.models_root() == portable
+    # A Linux run sharing the checkout (WSL) keeps its own ComfyUI.
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert model_installer.models_root() == tmp_path / "runtime" / "ComfyUI" / "models"

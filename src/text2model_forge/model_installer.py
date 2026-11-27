@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import shutil
 import tarfile
 import threading
@@ -221,6 +222,11 @@ def models_root() -> Path:
         return Path(override).expanduser()
     checkout = source_checkout_root()
     base = checkout if checkout is not None else Path.cwd()
+    # The Windows portable build nests ComfyUI one level deeper than the clone the Linux and macOS launcher makes. Looking
+    # in the Linux place, D8 could never find the painting models, and Set up downloaded where ComfyUI does not read.
+    portable = base / "runtime" / "ComfyUI_windows_portable" / "ComfyUI" / "models"
+    if sys.platform == "win32" and portable.is_dir():
+        return portable
     return base / "runtime" / "ComfyUI" / "models"
 
 
