@@ -121,6 +121,18 @@ def _clean_phrases(values: list[str], fallback: str) -> list[str]:
     return kept or [fallback]
 
 
+# How the picture should look is not a part of the asset. The concept is drawn on a chroma-key backdrop that is cut away,
+# so a locked "neutral studio presentation" made the reviewer reject every concept for its green background.
+_PRESENTATION = re.compile(
+    r"\b(?:background|backdrop|presentation)\b|\bstudio (?:look|shot|lighting|light|render|style|setting)\b", re.I
+)
+
+
+def asset_features(values: list[str]) -> list[str]:
+    """Locked features that describe the asset itself."""
+    return [value for value in values if not _PRESENTATION.search(value)]
+
+
 def _slug(value: str, fallback: str) -> str:
     """A machine-safe id. StudioAssetSpec's patterns are strict and a small
     model reliably drifts (title case, spaces, punctuation); deriving the id
@@ -469,7 +481,7 @@ class ChunkedSpecCompiler:
             components=components,
             equipment=equipment,
             animations=animations,
-            locked_features=_clean_phrases(production.locked_features, "original identity"),
+            locked_features=_clean_phrases(asset_features(production.locked_features), "original identity"),
             # Not model-authored: these are the project's standing rules, and
             # a small model paraphrases them into something weaker.
             negative_constraints=[

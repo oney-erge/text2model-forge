@@ -384,6 +384,12 @@ def _critic_history(stage: StudioStageState) -> str:
     )
 
 
+_BACKDROP_NOTE = (
+    "The flat green background is the pipeline's own cut-out backdrop and is removed before 3D: it is never a defect "
+    "or a missing feature, whatever the description says about presentation, background or lighting."
+)
+
+
 class StudioQwen:
     def __init__(
         self,
@@ -512,7 +518,9 @@ USER_DESCRIPTION={description}
             max_tokens=2048,
         )
         self._validate_explicit_handedness(description, spec)
-        return spec
+        from .chunked_spec import asset_features
+
+        return spec.model_copy(update={"locked_features": asset_features(spec.locked_features) or ["original identity"]})
 
     @staticmethod
     def _validate_explicit_handedness(description: str, spec: StudioAssetSpec) -> None:
@@ -824,9 +832,15 @@ DRAFT={draft.model_dump_json()}
             temperature=0.0,
             max_tokens=1800,
         )
-        if final.base_evidence_id not in candidate_ids:
-            raise ValueError("Qwen correction referee selected an unavailable base image")
         updates: dict[str, object] = {"seeds": self._fresh_seeds(final.seeds, failed_seeds)}
+        if final.base_evidence_id not in candidate_ids:
+            # The model reads the whole history and can name a candidate that is no longer selectable. That is a poor
+            # answer, not a reason to fail the run: build on an offered one.
+            if not candidate_ids:
+                raise ValueError("there is no earlier concept to correct")
+            updates["base_evidence_id"] = (
+                draft.base_evidence_id if draft.base_evidence_id in candidate_ids else candidate_ids[-1]
+            )
         rejection_lower = latest_rejection.lower()
         needs_right_weapon = any(
             item.category == "weapon" and item.side == "right" for item in spec.equipment
@@ -892,7 +906,8 @@ DRAFT={draft.model_dump_json()}
                 "type": "text",
                 "text": (
                     "You are the independent D1 visual/numerical reviewer. Rank the supplied candidates by exact "
-                    "evidence_id. Check identity, full-asset readability, original design, every locked component, "
+                    "evidence_id. " + _BACKDROP_NOTE + " "
+                    "Check identity, full-asset readability, original design, every locked component, "
                     "behavior cues, dimensions, silhouette, cropping, and obvious "
                     "generation defects. Human rejection is authoritative: never minimize it because an older critic "
                     "disagreed. For equipped characters, check explicit equipment side, grip, and attachment; when "
@@ -936,7 +951,8 @@ DRAFT={draft.model_dump_json()}
             {
                 "type": "text",
                 "text": (
-                    "You are a second independent vision referee. Re-check the CURRENT labeled pixels and enlarged "
+                    "You are a second independent vision referee. " + _BACKDROP_NOTE + " "
+                    "Re-check the CURRENT labeled pixels and enlarged "
                     "hand/equipment crops, then return a complete corrected GateAssessment. Do not inherit a visual "
                     "claim merely because the first critic wrote it. In particular, verify whether a sword blade, "
                     "hilt and closed grip are visibly present on viewer-left/anatomical-right, and whether the shield "
