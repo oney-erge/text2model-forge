@@ -95,6 +95,8 @@ def test_the_brief_becomes_checks_and_prompt_words() -> None:
     checks = build_concept_checks(brief)
     assert [check.id for check in checks] == ["count_leg", "single_object", "seat_shape"]
     assert checks[0].views == ["concept_lower"] and checks[0].expected == 3
+    # A leg farther back ends higher in the picture; asking which ends "stand on the floor" dropped it.
+    assert "stand on the floor" not in checks[0].question and "farther" in checks[0].question
     assert requirement_prompt(checks).startswith("A tripod with exactly three legs")
     # A leg toward the camera hid a fourth one behind it, so the single leg goes at the back.
     assert "one single leg at the back" in requirement_prompt(checks)

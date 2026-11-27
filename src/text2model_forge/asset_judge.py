@@ -74,13 +74,14 @@ def _count_question(part: str) -> str:
     )
 
 
-# Asked about the lower part of the picture only. On 28 labelled images this accepted every correct three-legged
-# concept (rings and stretchers included) and let one barely-visible fourth leg through; asking "how many legs" of the
-# whole picture counted four on four of the correct three-legged ones.
-_FEET_QUESTION = (
-    "This is the lower part of an object. How many separate leg ends stand on the floor? A crossbar, ring or footrest "
-    "is not a leg and does not touch the floor. Include a leg partly hidden behind another. Describe each foot's "
-    "position, then give the number."
+# Asked about the lower part of the picture only: "how many legs" of the whole picture counted four on correct
+# three-legged ones. Asking which leg ends "stand on the floor" dropped a leg farther back, which ends higher in the
+# picture. On 70 clearly labelled concepts, this wording passed 60 of 63 three-legged ones and rejected 7 of 7
+# four-legged ones (the floor wording: 52 and 6).
+_LEG_QUESTION = (
+    "This is the lower part of a piece of furniture. Count its legs: each separate upright or slanted post that runs "
+    "down toward the floor. A leg farther from the camera ends higher in the picture and still counts. Crossbars and "
+    "rings run sideways and are not legs. Describe each leg, then give the number."
 )
 _NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
 
@@ -133,7 +134,7 @@ def build_concept_checks(brief: str, *, features: list[str] | None = None) -> li
             id=f"count_{part}", kind="visual", severity="critical", answer="count", expected=number,
             views=["concept_lower" if part == "leg" else "concept"],
             description=f"has exactly {number} {_PLURAL.get(part, part + 's') if number != 1 else part}",
-            question=_FEET_QUESTION if part == "leg" else _count_question(part),
+            question=_LEG_QUESTION if part == "leg" else _count_question(part),
         )
         for part, number in requested_counts(text).items()
     ]
