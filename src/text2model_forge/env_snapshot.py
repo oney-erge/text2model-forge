@@ -15,7 +15,8 @@ from .paths import resource_root
 
 def _command(args: list[str]) -> str:
     try:
-        completed = subprocess.run(args, capture_output=True, text=True, timeout=15, check=False)
+        completed = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                   timeout=15, check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
     return completed.stdout.strip() if completed.returncode == 0 else ""

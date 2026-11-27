@@ -124,7 +124,7 @@ def _launch_blender(blender: str, command: list[str], mode: str, work: Path, per
         stdout = stdout_path.read_text(encoding="utf-8", errors="replace") if stdout_path.is_file() else result.stdout
         stderr = stderr_path.read_text(encoding="utf-8", errors="replace") if stderr_path.is_file() else result.stderr
     else:
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
         stdout, stderr = result.stdout, result.stderr
     trace.record_marked_lines(stdout)
     if result.returncode != 0:

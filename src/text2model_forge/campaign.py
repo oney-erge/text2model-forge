@@ -71,7 +71,7 @@ def bundled_plan(name: str) -> Path:
 def _git(*args: str) -> str:
     try:
         completed = subprocess.run(["git", "-C", str(resource_root().parent), *args], capture_output=True, text=True,
-                                   timeout=30)
+                                   encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return completed.stdout.strip() if completed.returncode == 0 else ""

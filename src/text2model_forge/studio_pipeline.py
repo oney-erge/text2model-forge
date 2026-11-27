@@ -3374,7 +3374,8 @@ class StudioCoordinator(AutonomyMixin):
         name = next((Path(str(part)).name for part in command if str(part).endswith(".py")), Path(str(command[0])).name)
         with trace.span("script", name):
             if self._script_runner is None:
-                completed = runner(command, text=True, capture_output=True, timeout=timeout, env=trace.child_environment())
+                completed = runner(command, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout,
+                                   env=trace.child_environment())
             else:
                 completed = runner(command, text=True, capture_output=True, timeout=timeout)
             trace.record_marked_lines(getattr(completed, "stdout", "") or "")

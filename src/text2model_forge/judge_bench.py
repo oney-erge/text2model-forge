@@ -82,7 +82,7 @@ def render_case(name: str, mesh: Path, out: Path, blender_command: list[str]) ->
     }), encoding="utf-8")
     completed = subprocess.run(
         [*blender_command, "--request", str(request), "--response", str(folder / "response.json")],
-        capture_output=True, text=True, timeout=600,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
     )
     trace.record_marked_lines(completed.stdout)
     if completed.returncode != 0 or not all(path.is_file() for path in paths.values()):

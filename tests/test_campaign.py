@@ -69,3 +69,20 @@ def test_a_campaign_writes_one_table_and_resumes_without_rerunning(tmp_path: Pat
     created.clear()
     again = run_campaign(PLAN, tmp_path, coordinator_factory=factory, progress=lambda line: None)
     assert created == [] and [row["run_id"] for row in again] == [row["run_id"] for row in rows]
+
+
+def test_git_output_with_non_ascii_text_does_not_break_the_manifest(monkeypatch) -> None:
+    """On Windows the diff was decoded as cp1252, so one arrow in a pending change crashed the campaign."""
+    import subprocess as real_subprocess
+
+    from text2model_forge import campaign
+
+    seen = {}
+
+    def run(command, **kwargs):
+        seen.update(kwargs)
+        return real_subprocess.CompletedProcess(command, 0, stdout="pending → change", stderr="")
+
+    monkeypatch.setattr(campaign.subprocess, "run", run)
+    assert campaign._git("diff", "HEAD") == "pending → change"
+    assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"
