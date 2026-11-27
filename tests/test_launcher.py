@@ -257,7 +257,7 @@ def test_a_full_install_upgrades_the_core_only_config_the_launcher_itself_wrote(
     powershell = POWERSHELL.read_text(encoding="utf-8")
     assert "config.local.toml.core-backup" in shell and "config.local.toml.core-backup" in powershell or ".core-backup" in powershell
     assert "grep -q '^# Generated once by text2model-forge'" in shell
-    assert "grep -q '^\[studio_defaults\]'" in shell
+    assert r"grep -q '^\[studio_defaults\]'" in shell
     assert '# Generated once by text2model-forge*' in powershell and "-not $hasAi" in powershell
     # Only a launcher-generated file without AI settings is replaced; anything a person wrote is kept.
     assert "Keeping the existing gitignored config.local.toml unchanged." in shell
