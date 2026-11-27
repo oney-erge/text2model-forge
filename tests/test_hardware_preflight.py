@@ -87,11 +87,11 @@ def test_the_same_card_affords_more_when_comfy_is_not_resident():
     assert without.vram_budget_for_reviewer_gb > with_comfy.vram_budget_for_reviewer_gb
 
 
-def test_a_large_card_keeps_the_original_monolithic_behaviour():
-    """The 8 GB work must not have quietly redefined the qualified stack."""
+def test_a_large_card_is_recommended_the_qualified_9b_reviewer():
+    """qwen3.5:9b is the default reviewer and installer pull; doctor must not send a 32 GB card to a 27B."""
     recommendation = recommend_stack(_card(32.0), comfy_resident=True)
-    assert recommendation.reviewer_size == "27b"
-    assert recommendation.spec_strategy == "monolithic"
+    assert recommendation.reviewer_size == "9b"
+    assert recommendation.spec_strategy == "chunked"
     assert recommendation.vram_handoff is False
 
 
@@ -346,3 +346,7 @@ def test_depth_controlnet_check_reports_an_unreachable_comfyui(monkeypatch: pyte
 
 def test_depth_controlnet_check_skips_without_a_comfyui_url():
     assert check_comfy_depth_controlnet({}).status == "skip"
+
+
+def test_preflight_accepts_the_default_9b_reviewer_as_vision_capable():
+    assert check_equipment_conformance_capability({"model": "qwen3.5:9b"}).status == "ok"

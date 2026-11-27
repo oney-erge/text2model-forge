@@ -215,7 +215,9 @@ def check_spec_strategy(settings: dict[str, Any]) -> Check:
 # image-grounded question. Inferred from the model id because that is all
 # this fast tier has to go on -- the same limitation check_spec_strategy
 # already accepts for parameter-count inference.
-_VISION_MODEL_TOKENS = ("vl", "vision", "llava", "moondream", "minicpm-v", "pixtral", "bakllava")
+# Qwen 3.5 and later are natively multimodal without "vl" in the name; the default reviewer was reported as text-only.
+_VISION_MODEL_TOKENS = ("vl", "vision", "llava", "moondream", "minicpm-v", "pixtral", "bakllava",
+                        "qwen3.5", "qwen3.6", "qwen3.8")
 
 
 def check_equipment_conformance_capability(settings: dict[str, Any]) -> Check:
