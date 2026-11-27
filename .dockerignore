@@ -25,6 +25,7 @@ runs
 tests
 docs
 config.local.toml
+config.local.toml.core-backup
 config.local.json
 .env
 .env.*

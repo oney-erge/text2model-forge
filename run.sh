@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 source ./scripts/install-utils.sh
-install_init "$PWD" "Asset Forge"
+install_init "$PWD" "Text2Model Forge"
 install_enable_traps
 action=run
 case "${1:-}" in run|doctor|repair|docker|stop|logs) action=$1; shift ;; esac
@@ -22,7 +22,7 @@ case "$action" in
         command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && docker_ready=1
         [ "$docker_ready" -eq 1 ] && [ -n "$(docker compose ps --quiet studio 2>/dev/null)" ] && docker_running=1
         if [ "$action" = stop ] && [ "$docker_running" -eq 0 ]; then
-            echo "No Asset Forge Docker service is running. For a native Studio session, press Ctrl+C in its terminal."
+            echo "No Text2Model Forge Docker service is running. For a native Studio session, press Ctrl+C in its terminal."
             exit 0
         fi
         if [ "$action" = logs ] && [ "$docker_running" -eq 0 ]; then
