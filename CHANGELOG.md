@@ -17,6 +17,96 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **Autonomy levels 1 to 3** (`[autonomy]`): who signs off at each gate. AI-judge decisions use the same append-only,
+  hash-bound record, tagged `actor = "ai_judge"`; an AI-approved final asset is not releasable until a person runs
+  `confirm-release`. See `docs/autonomy-and-optimizer.md`.
+- **Judge-and-optimizer loop** (`[optimizer]`, on by default): a failed D2 or D3 attempt, or an AI-rejected D1 gate,
+  gets one typed, bounded correction from the vision model; blinded two-order A/B comparison keeps the best attempt;
+  every episode is logged. D3 hard-gate failures are corrected instead of ending the stage.
+- `text2model-forge make`, `export`, `report`, `confirm-release`, `judge-agreement`, `experiment` and
+  `score-preferences`; a portable export bundle with a hash manifest; a per-run HTML report.
+- `text2model-forge mcp`: a stdio Model Context Protocol server with typed tools.
+- **Image-first projects**: a reference image (CLI, Studio upload or MCP) is cut out deterministically and used as the
+  concept candidate; no learned matting model is involved.
+- Studio **Set up** page: model catalog with sizes, licences and pinned SHA-256, resumable verified downloads with
+  per-file progress, reviewer-model pull, and a header indicator while a download runs.
+- Pinned, checksum-verified portable Blender 4.5.17 LTS in the Linux and Windows installers; `--concept-model`
+  (Z-Image Turbo by default, about 12 GB, instead of Qwen Image 2512 at about 30 GB).
+- Output budgets by intended use, checked at D9; judge-versus-human agreement report.
+- `scripts/fresh-machine-check.sh` and a CI workflow that runs it on four distributions.
+
+### Fixed
+
+- A stock Ubuntu or Debian install failed on its first command (`python3` without `python3-venv`; the `uv` fallback
+  made an environment without pip, and an environment that cannot install packages was treated as healthy), and
+  `repair` could not recover it.
+- The Ollama installer step failed without `zstd` and reported the wrong cause.
+- `StudioCoordinator.submit()` silently dropped a decision that arrived while the drive thread was finishing, leaving
+  the run `running` with nothing driving it.
+- `concept_review_limit` defaulted to 3 while the qualified reviewer accepts one or two images, so the first live D1
+  review of a three-candidate run failed with "accepts one or two concept images". It is now capped at 2; the extra
+  candidates are still generated and selectable.
+- A fresh install could not complete stage D8: neither launcher nor the Studio installer fetched the depth ControlNet
+  (`controlnet_depth_sdxl_xinsir.safetensors`, 2.5 GB, Apache-2.0) that the surface pass loads, so ComfyUI refused the
+  workflow with an HTTP 400 after D1-D3 had already run. Found by the clean-container autopilot run. Both launchers and
+  the **Set up** page now install it, and Doctor has a check that names the missing file and the fix.
+- No install could pass stage D8: its lineage gate requires the painting weights' hashes in a model registry that
+  nothing wrote. Studio now records a file whose SHA-256 matches the pinned catalog value; any other is registered by
+  a person (`register-model`). D8 checks this before painting.
+- A static prop failed D8's coverage gate because every view looked down at it; static assets are now also painted
+  from below (on a three-legged stool, unseen vertices fell from 8.2% to 1.4%). The 8% gate is unchanged.
+- `make --image` and the MCP `create_asset` tool with `image_path` always failed ("studio run already exists"):
+  the picture was written into the run folder before the run was created.
+- The Set up page's **Remove** buttons were nested forms, so once any model was installed, **Download selected
+  models** did nothing and **Remove** started a download.
+- MCP decisions were recorded as a person's, and an agent could confirm its own release. They are now recorded as
+  an agent's, and `confirm_release` is no longer an MCP tool.
+- The retry after "start your AI services" dropped the reference image and the autonomy and correction choices. A
+  picture alone now starts a project in Studio and MCP, as it did on the command line.
+- The run time budget counted time spent waiting at gates, and `make --resume` ignored `--max-minutes`. The unused
+  `max_stage_minutes` setting is removed.
+- Reports said "within budget" for runs that never delivered a model, and repeated experiment trials overwrote
+  each other in the paired comparison.
+- Painted surfaces came out pale and washed out: sRGB pixels were written into Blender's linear vertex colour, which
+  encoded them twice. Vertices no camera saw now take the mean painted colour instead of an olive marker.
+- D8 painted SDXL base with Turbo-model settings (7 steps, CFG 2.5), flattening every surface; the settings now follow
+  the checkpoint. Its built-in style asked for dark-fantasy blackened metal on any asset; it is now neutral, and an
+  asset's look comes from its own brief.
+- A game asset shipped at three times its triangle budget: cleanup now decimates to fit the budget.
+- D10's AI "review" was written by code with a fixed confidence, so autopilot approved the final asset without looking
+  at it. The reviewer model now compares the delivery board with the approved concept.
+- The optimizer's corrections did not accumulate: each retry applied only the newest one, so a mesh needing both a
+  remesh and a fragment filter never got both. Corrections now build on the best (or last) attempt's settings.
+- A failed cleanup said only "failed the topology gates"; it now says which checks failed and by how much, which is
+  also what the optimizer sees.
+- The proposal schema cache was keyed by operation names, so a run could be offered a 3D backend only available to
+  an earlier one.
+- Exported run reports no longer carry local paths from worker errors, and Studio no longer calls an AI-approved,
+  unconfirmed asset "ready".
+- A reviewer answering `"confidence": 100` had its whole review discarded as unavailable.
+- The surface pass's ComfyUI client threw away the explanation ComfyUI sends with a 400 (which file or node it
+  rejected), leaving "Bad Request". The explanation is now part of the error.
+- The AI judge no longer treats its own failed review (a timeout or error placeholder) as a rejection of the work: it
+  goes straight to the stuck policy, and picks by deterministic quality score when it has to ship blind.
+- The optimizer only offers an image-to-3D backend that can run here, and a correction that crashes is rolled back
+  (recorded as `failed_to_run`, never proposed again) instead of failing the stage. Both were found on the first
+  live autopilot run, where the judge correctly caught a four-legged stool but proposed a backend that was not installed.
+- On Linux and macOS the model install script (`install_qwen_image_edit_models.py`) linked Hugging Face's symlinked
+  cache entry and left a dangling link, so a full local install failed on a clean Ubuntu at the first model. It now
+  resolves the link and names files from the requested filename. Found by the fresh-machine run, reproduced on the old
+  script on real Linux, regression-tested.
+- A freshly cloned ComfyUI refused to start from the launchers (`main.py: error: unrecognized arguments: --normalvram`),
+  because current ComfyUI removed the flag. Both launchers now pass only the flags `main.py --help` advertises. Found
+  by the fresh-machine run after the model install succeeded.
+- A correction that fails for any reason, memory included, is rolled back before the generic out-of-memory retry (which
+  used to replace it with settings the backend ignores), and a crash past the stage's attempt limit opens the gate on the
+  best attempt instead of failing the run. The crashed attempt gets its own review record, so an autopilot gate decides.
+- `make --out` writes a partial bundle (best geometry, report, hash manifest, marked `geometry_only`) when a run fails.
+- Launchers no longer say "Asset Forge", and a core install no longer announces that it is starting AI services.
+
+### Added (earlier in this release)
+
+
 - Public-release security, contribution, support, licensing, and release
   infrastructure.
 - Static-prop golden-corpus specification and evidence contract.

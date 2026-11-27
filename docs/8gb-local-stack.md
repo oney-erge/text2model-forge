@@ -128,7 +128,7 @@ python main.py --listen 127.0.0.1 --port 8188 --normalvram `
   --reserve-vram 0.75 --preview-method none
 ```
 
-`--normalvram` lets ComfyUI's smart memory manager move inactive weights while
+`--normalvram` (on ComfyUI releases that still have the flag; current ones removed it and normal mode is the default, so the launchers pass it only when `main.py --help` lists it) lets ComfyUI's smart memory manager move inactive weights while
 keeping workflow nodes on their declared accelerator. `--reserve-vram` leaves
 driver/display headroom, and disabling previews avoids spending memory on UI
 intermediates. The Studio expects `http://127.0.0.1:8188`.
@@ -153,6 +153,15 @@ curl -L -o ComfyUI/models/checkpoints/hunyuan3d-dit-v2_fp16.safetensors `
 
 That is 4.9 GB. Note the lowercase `D` in `hunyuan3D_2.0_repackaged`; the
 capitalised spelling is a different, gated repo that returns 401.
+
+**Surface painting (D8)** — the same SDXL checkpoint, plus a depth ControlNet that holds the painted surface to the
+mesh. ComfyUI refuses the whole D8 workflow without it, so a run that is otherwise healthy ends at D8 with an HTTP 400
+(Studio now shows ComfyUI's own explanation, and Doctor reports the missing file before you start). Save
+[`xinsir/controlnet-depth-sdxl-1.0`](https://huggingface.co/xinsir/controlnet-depth-sdxl-1.0)'s
+`diffusion_pytorch_model.safetensors` (2.5 GB, Apache-2.0) as
+`ComfyUI/models/controlnet/controlnet_depth_sdxl_xinsir.safetensors`. The launchers' install and Studio's **Set up**
+page do this for you. D8 also records the SHA-256 of both files; a file that is not the catalog's has to be
+registered once with `text2model-forge register-model` (see [setup](setup.md#first-run-setup-models-and-blender)).
 
 **Verified on this hardware:** RTX 3080 Laptop, 8.6 GB. A 768x1024 concept
 became a 182,019-vertex knight in about 70 seconds, with the SDXL concept

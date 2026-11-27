@@ -210,3 +210,73 @@ python -m build
 Tests use randomized order. A fake-worker pass proves coordinator behavior and
 contracts; it does not qualify live model quality. Any worker change must state
 which real hardware path, if any, was exercised.
+
+## First-run setup, models and Blender
+
+`./run.sh` installs the control plane only. Models come from Studio's **Set up** page (`/setup`): each model shows
+its size, licence and purpose, a model that has terms (SDXL, Hunyuan3D-2) needs an explicit tick, and one button
+downloads the ticked set with one progress bar per file, speed and time left. Downloads resume, and a file is moved
+into place only after its SHA-256 matches the pinned value in `src/text2model_forge/model_installer.py`. A running
+download also shows in the header on every page. `python scripts/verify_model_catalog.py` re-checks every pinned size
+and digest against upstream.
+
+Stage D8 records exactly which weights painted each surface, in `<workspace>/models/model-registry.json`. Studio
+records a file by itself only when its SHA-256 matches the pinned catalog value. If you paint with any other
+checkpoint, or your ComfyUI keeps its models elsewhere (point `TEXT2MODEL_FORGE_COMFY_MODELS` at it), register
+the file under your name once:
+
+```bash
+text2model-forge register-model --file ComfyUI/models/checkpoints/my_checkpoint.safetensors --by "Your Name" \n    --workspace ~/Text2ModelForgeRuns
+```
+
+The full unattended install is still one command:
+
+```bash
+./run.sh install --ai-stack qwen --accept-sdxl-license --accept-hunyuan-license --non-interactive
+```
+
+| Option | Meaning |
+|---|---|
+| `--concept-model z-image` (default) | Install Z-Image Turbo (about 12 GB, about a minute per image) as the concept model |
+| `--concept-model qwen-image` | Install Qwen Image 2512 (about 30 GB, about ten minutes per image) instead |
+| `--concept-model both` | Install both |
+
+Blender is installed as a pinned, checksum-verified **portable 4.5.17 LTS** under `runtime/tools/` on Linux and Windows
+(macOS uses Homebrew). The digests are pinned in the launchers, so a changed mirror is detected. A system `blender`
+is only used if the pinned copy cannot be installed.
+
+## Making an asset from the command line
+
+```bash
+text2model-forge make "a sturdy oak barrel with iron hoops" --autonomy 3 --use "Game-ready asset" --out barrel.glb
+text2model-forge make --image reference.png --autonomy 2
+text2model-forge make --resume RUN_ID            # after deciding a gate in Studio
+text2model-forge export RUN_ID --out barrel.bundle
+text2model-forge export RUN_ID --out barrel.bundle --verify   # re-hash an existing bundle
+text2model-forge report RUN_ID --out report.html
+```
+
+`make` shows live progress, asks at the terminal for any gate your autonomy level reserves for you (or exits with
+code 3 and the exact commands to continue when there is no terminal), and exits 0 on a delivered asset, 1 on a
+failure, 2 on a setup problem. `--out x.glb` writes the file and a `x.bundle/` folder beside it; the bundle holds
+`asset.glb`, the approved concept, `report.html`, and `manifest.json` with a SHA-256 for every file and only relative
+paths. See [Autonomy and the optimizer](autonomy-and-optimizer.md) and [MCP](mcp.md).
+
+## Fresh-machine checks
+
+`scripts/fresh-machine-check.sh` starts a throwaway container from a stock distribution image, adds only what a
+developer machine already has, copies the working tree in as a normal user with sudo, follows the README, and times
+every step. CI runs it on Ubuntu 24.04, Ubuntu 22.04, Debian 12 and Fedora 41 whenever a launcher changes.
+
+```bash
+scripts/fresh-machine-check.sh --image debian:12
+scripts/fresh-machine-check.sh --image ubuntu:24.04 --stack qwen --gpu wsl --output ./fresh   # the whole product, on a GPU
+```
+
+The `--stack qwen` form runs the documented full install, starts Ollama, ComfyUI and Studio, and then runs
+`make --autonomy 3` on a brief, recording each duration. It downloads tens of gigabytes.
+
+Bugs this found and fixed: a stock Ubuntu `python3` has no `venv`/`ensurepip`, so the first run died with "No module
+named pip" and `repair` could not recover (the `uv` fallback created an environment without pip, and an
+environment that could not install packages was treated as healthy); and the official Ollama installer needs `zstd`,
+which a stock Ubuntu does not ship, while the launcher blamed "administrator access".

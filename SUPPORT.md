@@ -14,6 +14,7 @@ Status meanings:
 | Windows, Python 3.12 | supported | Full deterministic suite and launcher tests |
 | Ubuntu, Python 3.12 | supported | Full deterministic CI suite and demo |
 | macOS, Python 3.12 | experimental | Bash and core code are portable; hosted macOS CI and live worker evidence are pending |
+| Linux launcher on stock Ubuntu 22.04/24.04, Debian 12, Fedora 41 | supported | `scripts/fresh-machine-check.sh` in CI; core install to a running Studio in about 15 s |
 | Docker Studio + Ollama | experimental | Compose/configuration and container health are tested; GPU-heavy ComfyUI remains host-native |
 | Remote or multi-user Studio | blocked | No authentication or authorization boundary; loopback-only by default |
 
@@ -28,6 +29,9 @@ Status meanings:
 | TRELLIS.2 on RTX 5090/WSL2 | qualified | Single partial smoke record; official upstream requirements are higher and compatibility patches were needed |
 | TripoSG / InstantMesh | qualified or discovered | Individual smoke records exist; quality and reproducibility remain incomplete |
 | Blender cleanup/rig probes | qualified | Individual topology and deformation probes passed; identity, materials, motion, and engine import remain incomplete |
+| Autonomy levels and the optimizer loop | experimental | Deterministic tests with fakes and live typed proposals from Qwen3-VL 8B; no corpus result yet (`text2model-forge experiment`) |
+| Image-first projects | experimental | Deterministic cutout; plain backgrounds or transparent PNGs only; no live end-to-end result |
+| MCP server and `make` CLI | experimental | Driven end to end with fake providers; not yet driven against live services |
 | Static-prop live golden path | experimental | Corpus and acceptance report are defined but not yet complete |
 | Animated D0–D10 output | experimental | No complete real-hardware run |
 | Globally cleared default model stack | blocked | No current stack passes both global license clearance and complete product qualification |
