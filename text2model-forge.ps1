@@ -386,16 +386,37 @@ function Ensure-Reviewer {
     }
 }
 
-function Resolve-SevenZip {
+function Expand-ComfyArchive {
+    param([string]$Archive, [string]$Destination)
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    $sevenZip = Find-SevenZip
+    # Windows' own tar (libarchive) unpacks the archive without installing anything: 7-Zip is a machine-wide installer,
+    # so a standard user would have been asked for an administrator password.
+    $tar = Join-Path $env:SystemRoot "System32\tar.exe"
+    if (-not $sevenZip -and (Test-Path -LiteralPath $tar)) {
+        Invoke-WithRetry "ComfyUI extraction with Windows tar" { Invoke-Native $tar @("-xf", $Archive, "-C", $Destination) } 1
+        return
+    }
+    if (-not $sevenZip) { $sevenZip = Resolve-SevenZip }
+    Invoke-WithRetry "ComfyUI extraction" {
+        Invoke-Native $sevenZip @("x", $Archive, "-o$Destination", "-y")
+    }
+}
+
+function Find-SevenZip {
     $command = Get-Command 7z -ErrorAction SilentlyContinue
     if ($command) { return $command.Source }
     $candidate = Join-Path $env:ProgramFiles "7-Zip\7z.exe"
     if (Test-Path -LiteralPath $candidate) { return $candidate }
+    return $null
+}
+
+# Only reached on a Windows without tar.exe.
+function Resolve-SevenZip {
     if (Invoke-WingetInstall "7zip.7zip" "7-Zip") {
         Refresh-ProcessPath
-        $command = Get-Command 7z -ErrorAction SilentlyContinue
-        if ($command) { return $command.Source }
-        if (Test-Path -LiteralPath $candidate) { return $candidate }
+        $found = Find-SevenZip
+        if ($found) { return $found }
     }
     throw "7-Zip is required to extract the official ComfyUI portable archive."
 }
@@ -410,11 +431,7 @@ function Ensure-ComfyUI {
     }
     $archive = Join-Path $RuntimeRoot "downloads\ComfyUI_windows_portable_nvidia.7z"
     Save-Download $ComfyArchiveUrl $archive "ComfyUI portable"
-    $sevenZip = Resolve-SevenZip
-    New-Item -ItemType Directory -Force -Path $RuntimeRoot | Out-Null
-    Invoke-WithRetry "ComfyUI extraction" {
-        Invoke-Native $sevenZip @("x", $archive, "-o$RuntimeRoot", "-y")
-    }
+    Expand-ComfyArchive $archive $RuntimeRoot
     if (-not ((Test-Path -LiteralPath $comfyPython) -and (Test-Path -LiteralPath $comfyMain))) {
         throw "The ComfyUI archive extracted without the expected portable folder at $script:ComfyRoot."
     }

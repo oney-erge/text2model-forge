@@ -91,3 +91,12 @@ def test_the_windows_launcher_downloads_models_through_the_resumable_function() 
     body = launcher[launcher.index("function Save-Download {"):launcher.index("function Test-PythonExecutable {")]
     assert "Save-InstallDownload -Url $Url -Destination $Destination" in body
     assert "Remove-Item" not in body
+
+
+def test_the_windows_launcher_unpacks_comfyui_without_installing_anything() -> None:
+    """It installed 7-Zip first, a machine-wide installer: a standard user was asked for an administrator password."""
+    launcher = (ROOT / "text2model-forge.ps1").read_text(encoding="utf-8")
+    body = launcher[launcher.index("function Expand-ComfyArchive {"):launcher.index("function Find-SevenZip {")]
+    assert "System32\\tar.exe" in body
+    assert body.index("tar.exe") < body.index("Resolve-SevenZip")
+    assert "Resolve-SevenZip" not in launcher[launcher.index("function Ensure-ComfyUI {"):launcher.index("function Start-ComfyUI {")]
