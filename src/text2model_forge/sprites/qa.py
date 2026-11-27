@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 from .core import ForgeError, sha256_file, utc_now, write_json
 
@@ -26,6 +28,24 @@ def _difference_ratio(first: Image.Image, second: Image.Image) -> float:
     return changed / maximum if maximum else 0.0
 
 
+def _side_view(cell: Image.Image) -> Image.Image:
+    # Align the visible subject so a camera offset alone cannot suggest a facing.
+    subject = cell.crop(_alpha_box(cell))
+    subject.thumbnail((48, 48), Image.Resampling.LANCZOS)
+    preview = Image.new("RGBA", (48, 48), (90, 90, 90, 255))
+    preview.alpha_composite(subject, ((48 - subject.width) // 2, (48 - subject.height) // 2))
+    return preview.convert("RGB")
+
+
+def _closer_without_flip(east: Image.Image, west: Image.Image) -> bool:
+    direct = ImageChops.difference(east, west)
+    flipped = ImageChops.difference(east, west.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
+    distance = sum(ImageStat.Stat(direct).mean) / 3
+    flipped_distance = sum(ImageStat.Stat(flipped).mean) / 3
+    # Advisory only. Require a relative margin and at least two intensity levels.
+    return distance <= 0.8 * flipped_distance and flipped_distance - distance >= 2
+
+
 def validate_sheets(config_path: Path, repo_root: Path, report_path: Path, contact_sheet_path: Path | None = None) -> dict[str, Any]:
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -39,11 +59,12 @@ def validate_sheets(config_path: Path, repo_root: Path, report_path: Path, conta
     warnings: list[str] = []
     records: list[dict[str, Any]] = []
     previews: list[tuple[str, Image.Image]] = []
-    directional_first_frames: dict[tuple[str, str], Image.Image] = {}
 
     for animation, animation_config in config["animations"].items():
         frame_count = int(animation_config["frames"])
         action_baseline_tolerance = int(animation_config.get("baseline_tolerance", baseline_tolerance))
+        direction_frames: dict[str, list[bytes]] = {}
+        side_views: dict[str, list[Image.Image]] = {}
         for direction in config["directions"]:
             relative = config["output_path_pattern"].format(animation=animation, direction=direction)
             path = _absolute(repo_root, relative)
@@ -51,7 +72,8 @@ def validate_sheets(config_path: Path, repo_root: Path, report_path: Path, conta
                 failures.append(f"Missing sheet: {relative}")
                 continue
             with Image.open(path) as source:
-                image = source.convert("RGBA")
+                # Transparent pixels may carry arbitrary RGB in two otherwise identical renders.
+                image = Image.alpha_composite(Image.new("RGBA", source.size), source.convert("RGBA"))
             expected = (cell_width * frame_count, cell_height)
             if image.size != expected:
                 failures.append(f"Wrong dimensions for {relative}: {image.size}, expected {expected}")
@@ -111,7 +133,10 @@ def validate_sheets(config_path: Path, repo_root: Path, report_path: Path, conta
                 if typical > 0 and seam > typical * 1.8:
                     warnings.append(f"Loop seam may pop in {relative}: seam={seam:.4f}, max adjacent={typical:.4f}")
             if cells:
-                directional_first_frames[(animation, direction)] = cells[0]
+                if len(config["directions"]) > 1:
+                    direction_frames[direction] = [hashlib.sha256(cell.tobytes()).digest() for cell in cells]
+                if {"east", "west"}.issubset(config["directions"]) and direction in ("east", "west"):
+                    side_views[direction] = [_side_view(cell) for cell in cells]
                 previews.append((f"{animation} / {direction}", cells[0].copy()))
             records.append({
                 "path": relative,
@@ -125,15 +150,23 @@ def validate_sheets(config_path: Path, repo_root: Path, report_path: Path, conta
                 "adjacent_difference": differences,
             })
 
-    for animation in config["animations"]:
-        north = directional_first_frames.get((animation, "north"))
-        south = directional_first_frames.get((animation, "south"))
-        if north is not None and south is not None and _difference_ratio(north, south) == 0:
-            failures.append(f"North and south are identical for {animation}; genuine front/back views are required")
-        east = directional_first_frames.get((animation, "east"))
-        west = directional_first_frames.get((animation, "west"))
-        if east is not None and west is not None and _difference_ratio(east, west) == 0:
-            failures.append(f"East and west are identical for {animation}")
+        for first, second in combinations(direction_frames, 2):
+            matches = [index for index, (a, b) in enumerate(zip(direction_frames[first], direction_frames[second]))
+                       if a == b]
+            opposite = {first, second} in ({"north", "south"}, {"east", "west"})
+            label = f"{animation} ({first} / {second})"
+            if len(matches) == frame_count:
+                message = f"Identical visible footage in {label} over all {frame_count} frames"
+                (failures if opposite else warnings).append(message)
+            elif len(matches) >= 2:
+                warnings.append(f"Matching visible poses in {label} at frames {matches}. Inspect these views.")
+
+        if frame_count >= 2 and "east" in side_views and "west" in side_views:
+            if direction_frames["east"] != direction_frames["west"] and all(
+                _closer_without_flip(east, west) for east, west in zip(side_views["east"], side_views["west"])
+            ):
+                warnings.append(f"Check side facing in {animation} (east / west): across all {frame_count} frames "
+                                "the views look closer as drawn than after a horizontal flip")
 
     if contact_sheet_path and previews:
         columns = min(4, len(previews))

@@ -88,6 +88,16 @@ Two surface paths exist:
 The baked-master route is preferred when available because identity remains a
 property of one surface rather than a statistical agreement between frames.
 
+## Directional consistency
+
+For production characters, the packager requires one owned Blender master and north, south, east and west sheets. `pack-sheets` can also produce a single-view motion prototype. Its manifest records that limitation.
+
+`qa-sheets` compares every pair of available directions at matching frame indices for each action. It ignores RGB hidden under fully transparent pixels. Identical footage for an entire north/south or east/west pair fails the check. An identical clip from another pair, or two or more matching poses in otherwise different clips, raises a warning naming the action and directions. Partial matches list zero-based frame indices. A single shared ready pose is allowed when the clips diverge. Existing checks cover clipping, contact poses and loop seams. The baseline check measures the bottom of the visible alpha bounds. For a reported shift, inspect the planted foot and the item's lowest visible point before attributing the movement to the rig.
+
+For east/west clips with at least two frames, QA also centers small previews of the visible subject and compares the pair both as drawn and horizontally flipped. If the unflipped pair is closer at every phase by at least 20% and two mean channel-intensity levels, QA asks for a facing review. This is an advisory cue. Lighting, asymmetric equipment and camera angle can change it. No source pixels or export directions are rewritten.
+
+When reviewing a warning, compare the same pose across cameras at gameplay size. Check the hand or socket carrying an asymmetric item, its expected visibility and its attachment throughout the turn. A symmetric pose can legitimately match. A direction label swap, a plausible mirror image or an equipment attachment that slips can all produce different pixels and still be wrong. The [character qualification plan](plan.md#directional-character-sprites) specifies labelled controls for these cases.
+
 ## Qualification
 
 Mechanical tests can prove dimensions, hashes, alpha, frame counts, baseline
