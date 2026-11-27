@@ -102,6 +102,8 @@ def test_the_brief_becomes_checks_and_prompt_words() -> None:
     assert "one single leg at the back" in requirement_prompt(checks)
     assert "one leg toward the camera" not in requirement_prompt(checks)
     assert requirement_prompt(build_concept_checks("a plain barrel")) == ""
+    one = requirement_prompt(build_concept_checks("A short sword with a single straight blade."))
+    assert one == "A single blade, exactly one."
 
 
 def test_the_lower_part_follows_the_subject_not_the_frame(tmp_path: Path) -> None:

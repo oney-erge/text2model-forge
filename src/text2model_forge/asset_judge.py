@@ -120,9 +120,11 @@ def requirement_prompt(checks: list["Check"]) -> str:
         if part == "leg" and number == 3:
             phrases.append("A tripod with exactly three legs set in a triangle: two legs toward the camera, spread to "
                            "the left and right, and one single leg at the back in the middle, clearly visible between them.")
+        elif number == 1:
+            phrases.append(f"A single {part}, exactly one.")
         else:
             word = _NUMBER_WORDS.get(number, str(number))
-            phrases.append(f"Exactly {word} {part if number == 1 else plural}, all {word} clearly visible and separate.")
+            phrases.append(f"Exactly {word} {plural}, all {word} clearly visible and separate.")
     return " ".join(phrases)
 
 
