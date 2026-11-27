@@ -12,7 +12,11 @@ import os
 from pathlib import Path
 import shutil
 
-from huggingface_hub import hf_hub_download
+# Without symlinks (a standard Windows account) the cache keeps real files and this script hard-links them, which
+# works. The library's paragraph about it looked like a failed install.
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+from huggingface_hub import hf_hub_download  # noqa: E402 - the variable above is read at import
 
 
 IMAGE_EDIT_2511_FILES = (
