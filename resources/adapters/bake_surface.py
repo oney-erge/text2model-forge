@@ -218,9 +218,20 @@ def _run_blender(command: list[str], *, work: Path) -> None:
         )
 
 
+# Mean change per object pixel below which the paint did nothing. 25 saved paints measured 13 to 26; the earlier
+# whole-frame mean (limit 2.0) shrank with the object's share of the frame, so a thin sword that changed the most per
+# pixel (23) read 1.75 and failed.
+MINIMUM_PAINT_DELTA = 8.0
+
+
 def _difference(first: Image.Image, second: Image.Image) -> float:
-    left = first.convert("RGB").resize(second.size, Image.Resampling.LANCZOS)
-    means = ImageStat.Stat(ImageChops.difference(left, second.convert("RGB"))).mean
+    """Mean colour change over the pixels the object covers, not over the empty frame around it."""
+    left = first.convert("RGBA").resize(second.size, Image.Resampling.LANCZOS)
+    right = second.convert("RGBA")
+    covered = ImageChops.lighter(left.getchannel("A"), right.getchannel("A")).point(lambda v: 255 if v > 127 else 0)
+    if covered.getbbox() is None:
+        return 0.0
+    means = ImageStat.Stat(ImageChops.difference(left.convert("RGB"), right.convert("RGB")), covered).mean
     return sum(means) / len(means)
 
 
@@ -422,7 +433,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         )
     objects = {str(record["object"]) for record in atlas_records}
     rejected_atlases = [record["object"] for record in atlas_records if not record["production_eligible"]]
-    if image_metrics["mean_absolute_paint_delta"] < 2.0:
+    if image_metrics["mean_absolute_paint_delta"] < MINIMUM_PAINT_DELTA:
         failures.append("paint_did_not_materially_change_surface")
     if image_metrics["maximum_alpha_mismatch_pixels"] != 0:
         failures.append("paint_changed_geometry_silhouette")

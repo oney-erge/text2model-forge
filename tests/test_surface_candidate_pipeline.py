@@ -184,3 +184,25 @@ def test_a_wood_named_by_its_species_starts_brown_not_gray(monkeypatch) -> None:
     assert colors["black cloak"] != colors["wood"]
     # "weathered" contains "red"; only the word means red.
     assert colors["weathered canvas"] != colors["red paint"]
+
+
+def test_a_thin_object_that_was_painted_is_not_reported_unchanged(tmp_path: Path) -> None:
+    from PIL import Image
+
+    namespace = runpy.run_path(str(ROOT / "resources/adapters/bake_surface.py"))
+    before_folder, after_folder = tmp_path / "before", tmp_path / "after"
+    before_folder.mkdir(), after_folder.mkdir()
+    records = [{"index": index} for index in range(4)]
+    for index in range(4):
+        # A blade covering 3% of the frame, repainted from gray to dark iron.
+        for folder, colour in ((before_folder, (128, 128, 128, 255)), (after_folder, (70, 65, 60, 255))):
+            frame = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+            frame.paste(colour, (97, 0, 103, 200))
+            frame.save(folder / f"view_{index:02d}.png")
+    _, metrics = namespace["_review_board"](tmp_path, records, before_folder=before_folder, after_folder=after_folder)
+    assert metrics["mean_absolute_paint_delta"] >= namespace["MINIMUM_PAINT_DELTA"]
+
+    for index in range(4):
+        (after_folder / f"view_{index:02d}.png").write_bytes((before_folder / f"view_{index:02d}.png").read_bytes())
+    _, metrics = namespace["_review_board"](tmp_path, records, before_folder=before_folder, after_folder=after_folder)
+    assert metrics["mean_absolute_paint_delta"] < namespace["MINIMUM_PAINT_DELTA"]
