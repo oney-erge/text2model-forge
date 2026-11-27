@@ -146,6 +146,12 @@ class GateAssessment(StrictModel):
 _NO_RECOMMENDATION = frozenset({"none", "no candidate", "neither candidate", "no recommendation"})
 
 
+# Raw-mesh topology that cleanup repairs. Given these, the 9B rejected a mesh that passed every check for "not
+# watertight (a hard gate)" and "2027 connected components".
+_CLEANUP_METRICS = frozenset({"watertight", "connected_components", "largest_component_fraction",
+                              "degenerate_face_fraction", "scene_meshes"})
+
+
 # Without this, the 9B rejected a correct cleaned mesh because it had "no wood grain".
 _SHAPE_ONLY = (
     "The renders are untextured geometry: colour, material, texture, grain, wear and fine surface detail are painted "
@@ -997,10 +1003,12 @@ DRAFT={draft.model_dump_json()}
                     "Compare silhouette, component identity, proportions, "
                     "complete structure, a neutral production-ready state, and catastrophic geometry. For characters, "
                     "equipment absence is intentional at this stage and must not be treated as a defect. Hard numeric "
-                    "gates are authoritative. goal_satisfied should be "
+                    "gates are authoritative. Holes, loose pieces and watertightness are repaired by the next stage: do "
+                    "not judge them. goal_satisfied should be "
                     "true only if this is a credible cleanup/rigging input, not if it is production-perfect. Give "
                     "bounded changes for the next seed if false.\n\n"
-                    f"SPEC={spec.model_dump_json()}\nCURRENT_METRICS={json.dumps(metrics, sort_keys=True)}\n"
+                    f"SPEC={spec.model_dump_json()}\n"
+                    f"CURRENT_METRICS={json.dumps({k: v for k, v in metrics.items() if k not in _CLEANUP_METRICS}, sort_keys=True)}\n"
                     f"FULL_HISTORY={_history(stage)}"
                 ),
             },

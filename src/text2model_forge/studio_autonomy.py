@@ -393,6 +393,14 @@ class AutonomyMixin:
             return RefereeOutcome.material_improvement.value, candidate.evidence_id  # hard gates outrank looks
         if incumbent_row.get("passed") and not passed:
             return RefereeOutcome.regression.value, incumbent_id
+        # Measurements outrank the visual referee too. Live: a three-legged mesh that passed every check was judged
+        # "no meaningful difference" from a four-legged one, and the four-legged one was kept and shipped.
+        mine = stage.metrics.get("measured_failed")
+        theirs = (incumbent_row.get("metrics") or {}).get("measured_failed")
+        if mine is not None and theirs is not None and mine != theirs:
+            if mine < theirs:
+                return RefereeOutcome.material_improvement.value, candidate.evidence_id
+            return RefereeOutcome.regression.value, incumbent_id
         incumbent = self._find_evidence(stage, incumbent_id)
         if not run.optimizer.blinded_comparison or incumbent is None or incumbent.evidence_id == candidate.evidence_id:
             return RefereeOutcome.uncertain.value, incumbent_id

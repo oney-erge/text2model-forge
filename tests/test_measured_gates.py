@@ -124,3 +124,46 @@ def test_static_assets_are_painted_with_the_configured_denoise(tmp_path: Path) -
 
     bake = next(command for command in scripts.commands if any(str(part).endswith("bake_surface.py") for part in command))
     assert bake[bake.index("--denoise") + 1] == "0.8"
+
+
+def test_fewer_measured_failures_beats_the_visual_referee() -> None:
+    from types import SimpleNamespace
+
+    from text2model_forge.studio_autonomy import AutonomyMixin
+
+    candidate = SimpleNamespace(evidence_id="d2-i02-diagnostic")
+    incumbent_row = {"incumbent_evidence_id": "d2-i01-diagnostic", "passed": False, "metrics": {"measured_failed": 1}}
+    referee = SimpleNamespace(compare=lambda **kwargs: (_ for _ in ()).throw(AssertionError("asked the referee")))
+    outcome, best = AutonomyMixin._compare_with_incumbent(
+        None, None, SimpleNamespace(metrics={"measured_failed": 0}), referee,
+        candidate=candidate, passed=False, incumbent_row=incumbent_row,
+    )
+    assert (outcome, best) == ("material_improvement", "d2-i02-diagnostic")
+    worse = AutonomyMixin._compare_with_incumbent(
+        None, None, SimpleNamespace(metrics={"measured_failed": 2}), referee,
+        candidate=candidate, passed=False, incumbent_row=incumbent_row,
+    )
+    assert worse == ("regression", "d2-i01-diagnostic")
+
+
+def test_the_d2_reviewer_is_not_given_topology_that_cleanup_repairs(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from text2model_forge.studio_models import StudioStageState
+    from text2model_forge.studio_qwen import AutomaticAssessment, StudioQwen
+
+    from test_studio import chair_spec
+
+    sent = []
+
+    class Client:
+        def request(self, **kwargs):
+            sent.append(kwargs["messages"][0]["content"][0]["text"])
+            return AutomaticAssessment(summary="ok", goal_satisfied=True, confidence=0.9)
+
+    Image.new("RGB", (8, 8)).save(tmp_path / "a.png")
+    qwen = StudioQwen(base_url="http://127.0.0.1:9", model="m")
+    qwen.client = Client()
+    qwen.review_geometry(chair_spec(), StudioStageState(stage_id="D2", label="3D", gate_required=False, iteration=1), tmp_path / "a.png",
+                         tmp_path / "a.png", {"watertight": False, "connected_components": 2027, "silhouette_iou": 0.8})
+    assert "silhouette_iou" in sent[0] and "connected_components" not in sent[0] and "2027" not in sent[0]
