@@ -20,12 +20,12 @@ A stage that does not apply to the asset (rig and motion for a prop) is `skipped
 | D0 Brief | text or image brief → typed `StudioAssetSpec` | schema, explicit handedness | compiles the spec in small calls | none |
 | D1 Concept | spec → candidate pictures and cutouts | alpha, framing, equipment | brief checks per candidate (counts, one object, round seat), then a ranking review | yes |
 | D2 3D generation | approved cutout → raw mesh | finite, ≥1000 vertices/faces; measured: legs, seat, upright, sheets | shape-only comparison, only if measurements pass | level 1 |
-| D3 Cleanup | raw mesh → clean GLB | topology and visual-change budgets; measured: also floating, strands, holes | shape-only review, only if measurements pass | level 1 |
+| D3 Cleanup | raw mesh → clean GLB | topology and visual-change budgets; measured: also floating, strands, holes | none: gates and measurements decide | level 1 |
 | D4–D6 Rig | clean mesh → skeleton and weights (bipeds), hinges (rigid parts) | landmarks, weights, deformation | rig stress board | D4 |
 | D7 Motion | rig + donor clips → animated GLB | components, actions | motion board | yes |
 | D8 Texture | mesh + concept → painted vertex colours | coverage and colour budgets, registered model files | surface review and mediator | yes |
 | D9 Package | textured asset → runtime GLB | reimport, triangle and size budgets | none | none |
-| D10 Review | delivery board → approval | assembly; measured checks | visual review of the finished asset | yes |
+| D10 Review | delivered GLB → approval | assembly; measured checks | narrow visual checks (material, palette, texture, parts against the concept); code computes the verdict | yes |
 
 ## How a stage is judged
 
@@ -34,7 +34,9 @@ A stage that does not apply to the asset (rig and motion for a prop) is `skipped
 2. **Brief checks at D1** (`asset_judge.build_concept_checks`): one narrow question each, strict JSON, observation
    before answer. Leg counts are asked about the lower part of the picture. A candidate that fails is ranked last, D1
    keeps generating until one passes (`[stages.D1].requirement_max_candidates`), and if none does the review says why.
-3. **Model review** with the evidence it needs. D2 and D3 are told the mesh is untextured.
+3. **Model questions** with the evidence they need. D2 is told the mesh is untextured. D3 asks no model, and D10
+   uses narrow checks (`[stages.D10].checklist = "decide"`): the broad "would you ship it?" question rejected every
+   clean stool on qwen3.5:9b, inventing breaks where one leg stood behind another.
 4. **Verdict in code.** The model's answers are inputs, never the final word: `autonomy.evaluate_gate` decides who
    approves, and `StudioStore.decide()` records it.
 

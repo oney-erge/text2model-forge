@@ -268,9 +268,12 @@ timeout_seconds = 3600
 donor_motion_id = ""
 
 [stages.D10]                          # WIRED -- final review
-# Measured checks on the delivered mesh always overrule the review. The checklist's visual questions: "shadow" records
-# them in D10_runtime/iteration-NN/judge.json without deciding; "off" skips them (and their extra views).
-checklist = "shadow"
+# How the delivered asset is judged (D10_runtime/iteration-NN/judge.json):
+#   "decide" -- measured checks plus narrow visual questions give the verdict (the default);
+#   "shadow" -- the broad "would you ship it?" review decides, measured failures overrule it, the questions are recorded;
+#   "off"    -- broad review with the measured veto, no extra views or questions.
+# On qwen3.5:9b the broad review rejected every clean stool and approved 3 of 17 broken ones; the checklist 0 of 17.
+checklist = "decide"
 
 [stages.D9]                           # WIRED -- delivery render (static/prop path)
 render_size = 768

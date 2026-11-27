@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from test_autonomy_pipeline import approve, wait_for_gate
+from test_autonomy_pipeline import approve, wait_for_completion, wait_for_gate
 from test_studio import (
     CHAIR_DESCRIPTION,
     ChairQwen,
@@ -15,7 +15,7 @@ from test_studio import (
     FakeWorkerExecutor,
     _machine_config_with_blender,
 )
-from text2model_forge.asset_judge import measured_checks
+from text2model_forge.asset_judge import CheckResult, measured_checks
 from text2model_forge.studio_pipeline import StudioCoordinator
 from text2model_forge.studio_store import StudioStore
 
@@ -68,3 +68,41 @@ def test_each_stage_is_held_only_to_what_it_can_fix() -> None:
     assert "supports" not in {check.id for check in measured_checks("D2", brief, ignore=frozenset({"supports"}))}
     # On a chair the highest surface is the backrest, so the seat measurements do not apply.
     assert {check.id for check in measured_checks("D2", "A chair with four legs and a slatted back")} == {"supports", "sheets"}
+
+
+class SilentCleanupAndDeliveryQwen(ChairQwen):
+    """Answers the narrow questions; the broad cleanup and delivery reviews must not be asked."""
+
+    def review_cleanup(self, *args, **kwargs):
+        raise AssertionError("D3 asked the broad question although measurements decide it")
+
+    def review_delivery(self, *args, **kwargs):
+        raise AssertionError("D10 asked the broad question although the checklist decides it")
+
+    def visual_checks(self, checks, views):
+        return [CheckResult(check=check, result="pass", detail="seen", confidence=0.9) for check in checks]
+
+
+def test_measurements_decide_cleanup_and_the_checklist_decides_delivery(tmp_path: Path, monkeypatch) -> None:
+    """On qwen3.5:9b the broad question rejected every clean stool, inventing breaks where one leg hid another."""
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.evaluate_measured",
+        lambda check, values: CheckResult(check=check, result="pass", detail="ok", confidence=0.99),
+    )
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: SilentCleanupAndDeliveryQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=FakeScriptRunner(), executor=executor,
+        )
+        coordinator.measured_gates = True
+        store.create("decide", CHAIR_DESCRIPTION, {"autonomy": {"level": 3}})
+        coordinator.submit("decide")
+        run = wait_for_completion(store, "decide")
+
+    assert run.state == "completed", run.stage(run.current_stage).message
+    assert run.stage("D3").qwen_reviews[-1].review_id.startswith("d3.measured")
+    d10 = run.stage("D10")
+    assert d10.qwen_reviews[-1].review_id.startswith("d10.checklist")
+    assert d10.qwen_reviews[-1].hard_requirements_satisfied is True
+    assert any(item.metrics.get("role") == "checklist" for item in d10.evidence)

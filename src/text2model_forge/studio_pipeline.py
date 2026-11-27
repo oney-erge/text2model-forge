@@ -24,6 +24,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageStat
 from .autonomy import gate_owner
 from .config import load_local_config, worker_binding
 from .asset_judge import (
+    CheckResult,
     build_checklist,
     build_concept_checks,
     evaluate_measured,
@@ -447,19 +448,22 @@ class _Measured:
 
     failures: list[str] = field(default_factory=list)
     metrics: dict[str, Any] = field(default_factory=dict)
+    results: list = field(default_factory=list)
 
     def review(self, stage: StudioStageState, evidence_id: str) -> StudioQwenReview:
+        passed = not self.failures
         return StudioQwenReview(
             review_id=f"{stage.stage_id.lower()}.measured.iteration-{stage.iteration:02d}",
             stage_id=stage.stage_id,
             iteration=stage.iteration,
-            summary="Measured checks failed: " + "; ".join(self.failures)[:700],
+            summary=(f"Topology gates and all {len(self.results)} measured checks passed." if passed
+                     else "Measured checks failed: " + "; ".join(self.failures)[:700]),
             issues=self.failures[:6],
-            recommended_changes=["Change the reconstruction so the measured requirement holds."],
+            recommended_changes=[] if passed else ["Change the reconstruction so the measured requirement holds."],
             candidate_ranking=[evidence_id],
             recommended_evidence_id=evidence_id,
             confidence=0.99,
-            hard_requirements_satisfied=False,
+            hard_requirements_satisfied=passed,
             request_human_review=False,
         )
 
@@ -2064,6 +2068,7 @@ class StudioCoordinator(AutonomyMixin):
         return _Measured(
             failures=[f"{item.check.description}: {item.detail}" for item in failures],
             metrics={"measured_checks": len(results), "measured_failed": len(failures)},
+            results=results,
         )
 
     def _latest_selected_metrics(self, run: StudioRun, stage_id: str) -> dict[str, Any]:
@@ -3860,8 +3865,11 @@ class StudioCoordinator(AutonomyMixin):
         )
         cleaned = next((Path(item.path) for item in response.outputs if item.role == "candidate_geometry"), None)
         measured = self._measure_stage(run, "D3", cleaned, attempt_root)
-        if measured.failures:
-            review, qwen_passed = measured.review(stage, "d3-i{:02d}-diagnostic".format(stage.iteration)), False
+        if measured.results:
+            # Cleanup cannot change what D2 approved (its visual-change budget is a hard gate), so the mesh is held to
+            # the measured checks; the broad model question here rejected clean meshes for parts hidden behind others.
+            review = measured.review(stage, "d3-i{:02d}-diagnostic".format(stage.iteration))
+            qwen_passed = not measured.failures
         else:
             self._progress(run, "D3", 0.86, "Qwen is checking the cleaned shape against the numeric cleanup gates.")
             qwen = self._qwen_factory(run)
@@ -4631,7 +4639,7 @@ class StudioCoordinator(AutonomyMixin):
                 input_paths={artifact_id: str(source)},
                 # The shadow checklist at D10 also looks from a three-quarter view.
                 parameters={"render_size": d9_settings.get("render_size", 768), "render_materials": True,
-                            "judge_views": str(self._stage_settings(run, "D10").get("checklist", "shadow")) != "off"},
+                            "judge_views": str(self._stage_settings(run, "D10").get("checklist", "decide")) != "off"},
                 output_directory=str(attempt_root / "blender"),
                 device_policy=run.device_policy,
                 gpu_safety_margin_gb=run.gpu_safety_margin_gb,
@@ -4752,19 +4760,46 @@ class StudioCoordinator(AutonomyMixin):
         return min(configured, cap) if configured else cap
 
     def _judge_delivery(
-        self, run: StudioRun, review: StudioQwenReview, glb: Path,
-    ) -> tuple[StudioQwenReview, dict[str, Any]]:
-        """Measured failures on the delivered mesh overrule the broad review. The checklist's visual questions run in
-        shadow (recorded in judge.json, not deciding) until they pass the held-out bench in docs/plan.md."""
+        self, run: StudioRun, final_item, delivery_board: Path, glb: Path, mode: str,
+    ) -> tuple[StudioQwenReview | None, dict[str, Any]]:
+        """The delivered asset's verdict. ``decide`` (default): measured checks plus narrow visual questions decide
+        (``asset_judge``). ``shadow``: the broad review decides, measured failures overrule it, the questions are only
+        recorded. ``off``: broad review with the measured veto. The broad question alone rejected every clean stool on
+        qwen3.5:9b and approved three of 17 broken ones; the checklist approved none of them (judge-bench)."""
         stage = run.stage("D10")
         folder = self.store.run_root(run.run_id) / "D10_runtime" / f"iteration-{stage.iteration:02d}"
         folder.mkdir(parents=True, exist_ok=True)
         # The final asset must meet the brief even where the concept did not.
         measured = self._measure_stage(run, "D10", glb, folder, ignore_concept_failures=False)
-        mode = str(self._stage_settings(run, "D10").get("checklist", "shadow"))
-        qwen = self._qwen_factory(run) if mode != "off" and self.measured_gates else None
-        if qwen is not None and callable(getattr(qwen, "visual_checks", None)):
-            self._shadow_checklist(run, qwen, folder, measured)
+        visual = self._visual_delivery_checks(run) if mode != "off" else []
+        if visual:
+            report = judge_verdict([*measured.results, *visual])
+            _write_json(folder / "judge.json", {
+                "mode": mode, "verdict": report.verdict, "results": [item.model_dump(mode="json") for item in report.results],
+            })
+            self.store.evidence(
+                run, "D10", folder / "judge.json", evidence_id=f"d10-i{stage.iteration:02d}-checklist",
+                label=f"Checklist judge ({mode})", media_type="application/json",
+                metrics={"selectable": False, "role": "checklist", "verdict": report.verdict},
+            )
+        if mode == "decide" and visual and measured.results:
+            failed = [f"{item.check.description}: {item.detail[:200]}" for item in report.results if item.result != "pass"]
+            passed = sum(item.result == "pass" for item in report.results)
+            return StudioQwenReview(
+                review_id=f"d10.checklist.iteration-{stage.iteration:02d}",
+                stage_id="D10",
+                iteration=stage.iteration,
+                summary=f"Checklist {report.verdict}: {passed} of {len(report.results)} checks passed."
+                + (" " + "; ".join(failed)[:600] if failed else ""),
+                issues=failed[:6],
+                candidate_ranking=[final_item.evidence_id],
+                recommended_evidence_id=final_item.evidence_id,
+                recommended_changes=[],
+                confidence=report.confidence,
+                hard_requirements_satisfied=report.verdict == "pass",
+                request_human_review=report.verdict != "pass",
+            ), measured.metrics
+        review = self._delivery_review(run, final_item, delivery_board)
         if measured.failures:
             review = review.model_copy(update={
                 "hard_requirements_satisfied": False,
@@ -4773,7 +4808,11 @@ class StudioCoordinator(AutonomyMixin):
             })
         return review, measured.metrics
 
-    def _shadow_checklist(self, run: StudioRun, qwen: Any, folder: Path, measured: "_Measured") -> None:
+    def _visual_delivery_checks(self, run: StudioRun) -> list:
+        """The narrow visual questions about the delivered asset, or [] when no judge can answer them."""
+        qwen = self._qwen_factory(run)
+        if not callable(getattr(qwen, "visual_checks", None)):
+            return []
         views = {}
         for name, role in (("front", "judge_view_front"), ("quarter", "judge_view_quarter")):
             try:
@@ -4786,22 +4825,13 @@ class StudioCoordinator(AutonomyMixin):
             pass
         checks = [item for item in build_checklist(run.spec.description, features=run.spec.locked_features,
                                                    materials=run.spec.materials) if item.kind == "visual"]
+        self._progress(run, "D10", 0.8, "The reviewer is answering the brief's visual checks.")
         try:
-            with trace.span("judge", "checklist_shadow"):
-                results = qwen.visual_checks(checks, views)
-        except Exception as exc:
-            _write_json(folder / "judge.json", {"error": f"{type(exc).__name__}: {exc}"[:300]})
-            return
-        report = judge_verdict(results)
-        _write_json(folder / "judge.json", {
-            "mode": "shadow", "measured_failures": measured.failures, "visual_verdict": report.verdict,
-            "results": [item.model_dump(mode="json") for item in results],
-        })
-        self.store.evidence(
-            run, "D10", folder / "judge.json", evidence_id=f"d10-i{run.stage('D10').iteration:02d}-checklist",
-            label="Checklist judge (shadow)", media_type="application/json",
-            metrics={"selectable": False, "role": "checklist_shadow", "visual_verdict": report.verdict},
-        )
+            with trace.span("judge", "visual_checks"):
+                return qwen.visual_checks(checks, views)
+        except Exception as exc:  # unanswered is unknown, never a pass
+            return [CheckResult(check=item, result="unknown", detail=f"the reviewer did not answer: {exc}"[:300],
+                                confidence=0.0) for item in checks]
 
     def _delivery_review(self, run: StudioRun, final_item, delivery_board: Path) -> StudioQwenReview:
         """Ask the reviewer to look at what is about to ship. A review that cannot run is recorded as unavailable, so
@@ -4919,10 +4949,13 @@ class StudioCoordinator(AutonomyMixin):
                 media_type="text/html",
                 metrics={"iteration": stage.iteration, "selectable": False, "role": "browser_review"},
             )
-        review = self._delivery_review(run, final_item, delivery_board)
+        mode = str(self._stage_settings(run, "D10").get("checklist", "decide"))
         measured_metrics: dict[str, Any] = {}
-        if run.spec.behavior == "static":
-            review, measured_metrics = self._judge_delivery(run, review, candidate)
+        review = None
+        if run.spec.behavior == "static" and self.measured_gates:
+            review, measured_metrics = self._judge_delivery(run, final_item, delivery_board, candidate, mode)
+        if review is None:
+            review = self._delivery_review(run, final_item, delivery_board)
         stage = run.stage("D10")
         stage.qwen_reviews.append(review)
         stage.metrics = {"automatic_gate_passed": True, "runtime_manifest_sha256": sha256_file(runtime_manifest),

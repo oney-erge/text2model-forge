@@ -55,7 +55,7 @@ def test_adapter_defaults_are_separate_from_live_stage_config():
     assert resolved.get("adapter_defaults.retopology.target_quads") == 20000
     assert resolved.get("stages.D2b") is None  # D2b is not a pipeline stage at all
     assert resolved.get("stages.D6") is None  # D6 adopts D4 output; runs no worker
-    assert resolved.get("stages.D10") == {"checklist": "shadow"}  # D10 runs no worker; it reads only this
+    assert resolved.get("stages.D10") == {"checklist": "decide"}  # D10 runs no worker; it reads only this
 
 
 def test_unknown_profile_falls_back_to_base_only():
