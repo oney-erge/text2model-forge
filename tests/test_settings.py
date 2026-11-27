@@ -237,3 +237,11 @@ def test_cli_config_show_values_only_is_plain_merged_json(tmp_path):
     values = json.loads(result.stdout)
     assert values["studio"]["checkpoint"] == "dreamshaper_xl_v2_turbo.safetensors"
     assert values["asset"]["quality"] == "standard"
+
+
+def test_speed_defaults_resolve_in_every_profile_that_does_not_override_them():
+    for profile in ("simple", "advanced"):
+        resolved = resolve_settings(profile=profile)
+        assert resolved.get("stages.D3.manifold_policy") == "auto", profile
+        assert resolved.get("optimizer.plateau_limit") == 1, profile
+        assert resolved.get("autonomy.retry_escalated_gates") is False, profile

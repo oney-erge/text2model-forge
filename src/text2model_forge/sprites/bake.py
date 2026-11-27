@@ -25,6 +25,7 @@ from typing import Any
 
 from PIL import Image, ImageFilter
 
+from .. import trace
 from .comfy import ComfyClient
 from .core import ForgeError, package_root, sha256_file, sha256_json, utc_now, write_json
 from .overpaint import (
@@ -75,7 +76,7 @@ def grow_edges(image: Image.Image, steps: int = 8) -> Image.Image:
     return result
 
 
-def _run_blender(blender: str, blend_path: Path, mode: str, config_path: Path, work: Path, repo_root: Path, output: Path | None = None) -> None:
+def _run_blender(blender: str, blend_path: Path, mode: str, config_path: Path, work: Path, repo_root: Path, output: Path | None = None, *, extra: tuple[str, ...] = ()) -> None:
     command = [
         blender, "--background", str(blend_path), "--python-exit-code", "1",
         "--python", str(BAKE_SCRIPT), "--",
@@ -86,9 +87,15 @@ def _run_blender(blender: str, blend_path: Path, mode: str, config_path: Path, w
     ]
     if output is not None:
         command.extend(["--output", str(output)])
+    command.extend(extra)
     persisted_error = work / f"blender-{mode}-error.txt"
     if persisted_error.is_file():
         persisted_error.unlink()
+    with trace.span("bake", mode):
+        _launch_blender(blender, command, mode, work, persisted_error)
+
+
+def _launch_blender(blender: str, command: list[str], mode: str, work: Path, persisted_error: Path) -> None:
     if Path(blender).name.lower() == "blender-launcher.exe":
         # Microsoft Store app-execution aliases return code 1 when launched directly
         # through Python, but PowerShell Start-Process resolves the packaged app and
@@ -119,6 +126,7 @@ def _run_blender(blender: str, blend_path: Path, mode: str, config_path: Path, w
     else:
         result = subprocess.run(command, capture_output=True, text=True, check=False)
         stdout, stderr = result.stdout, result.stderr
+    trace.record_marked_lines(stdout)
     if result.returncode != 0:
         persisted = (
             persisted_error.read_text(encoding="utf-8", errors="replace")
@@ -165,6 +173,7 @@ def bake_texture_master(
     seed = int(style.get("seed", 77))
     steps = int(style.get("steps", 8))
     cfg = float(style.get("cfg", 3.0))
+    sampler = str(style.get("sampler", "dpmpp_sde"))
     denoise = float(block.get("denoise", 0.5))
     control_strength = float(block.get("control_strength", style.get("control_strength", 0.65)))
     view_count = int(block.get("views", 8))
@@ -197,6 +206,7 @@ def bake_texture_master(
         "seed": seed,
         "steps": steps,
         "cfg": cfg,
+        "sampler": sampler,
         "denoise": denoise,
         "control_strength": control_strength,
         "positive": positive,
@@ -243,7 +253,7 @@ def bake_texture_master(
         workflow = build_overpaint_workflow(
             checkpoint, positive, negative, uploaded, seed, steps, cfg, denoise,
             _surface_output_prefix(unit, tag),
-            control_image=control_name, control_strength=control_strength,
+            control_image=control_name, control_strength=control_strength, sampler_name=sampler,
         )
         prompt_id = client.submit(workflow)
         history = client.wait(prompt_id, timeout_seconds=timeout_seconds)
@@ -313,7 +323,8 @@ def bake_texture_master(
         if icons_value
         else work / "icons"
     )
-    _run_blender(blender, baked, "icons", config_path, work, repo_root, output=icons_folder)
+    if block.get("icons", True):
+        _run_blender(blender, baked, "icons", config_path, work, repo_root, output=icons_folder)
 
     manifest = json.loads((work / "bake-manifest.json").read_text(encoding="utf-8"))
     provenance = {

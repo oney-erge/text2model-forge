@@ -19,6 +19,42 @@ def _rotation_y(degrees: float) -> np.ndarray:
     )
 
 
+# Generator output reaches millions of triangles, mostly smaller than a pixel: drawing them one by one took 11 s
+# per candidate. Above this count each triangle is splatted as seven points with numpy instead.
+SPLAT_ABOVE = 150_000
+
+
+def _splat(rotated: np.ndarray, screen: np.ndarray, faces: np.ndarray, size: int) -> Image.Image:
+    triangles = rotated[faces]
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    valid = lengths > 1e-12
+    alignment = np.divide(np.abs(normals[:, 2]), lengths, out=np.zeros_like(lengths), where=valid)
+    light = np.clip(0.25 + 0.75 * alignment, 0, 1)[valid]
+    corners = screen[faces[valid]]
+    a, b, c = corners[:, 0], corners[:, 1], corners[:, 2]
+    points = np.concatenate([a, b, c, (a + b) / 2, (b + c) / 2, (c + a) / 2, (a + b + c) / 3])
+    shades = np.tile(light, 7)
+    x = np.clip(points[:, 0].astype(np.int64), 0, size - 1)
+    y = np.clip(points[:, 1].astype(np.int64), 0, size - 1)
+    nearest_first = np.argsort(-points[:, 2], kind="stable")
+    cells, first = np.unique((y * size + x)[nearest_first], return_index=True)
+    picked = shades[nearest_first][first]
+    canvas = np.zeros((size * size, 3), np.uint8)
+    canvas[:] = (24, 27, 32)
+    canvas[cells] = np.column_stack([55 + 80 * picked, 75 + 105 * picked, 55 + 65 * picked]).astype(np.uint8)
+    canvas = canvas.reshape(size, size, 3)
+    filled = np.zeros(size * size, bool)
+    filled[cells] = True
+    filled = filled.reshape(size, size)
+    # Close single-pixel gaps between splats from the pixel to the left or above.
+    for axis in (0, 1):
+        gap = ~filled & np.roll(filled, 1, axis=axis) & np.roll(filled, -1, axis=axis)
+        canvas[gap] = np.roll(canvas, 1, axis=axis)[gap]
+        filled |= gap
+    return Image.fromarray(canvas)
+
+
 def render_view(vertices: np.ndarray, faces: np.ndarray, rotation_degrees: float, size: int = 512) -> Image.Image:
     rotated = vertices @ _rotation_y(rotation_degrees).T
     center = (rotated.min(axis=0) + rotated.max(axis=0)) / 2
@@ -28,6 +64,8 @@ def render_view(vertices: np.ndarray, faces: np.ndarray, rotation_degrees: float
     screen = np.column_stack(
         [size / 2 + rotated[:, 0] * scale, size / 2 - rotated[:, 1] * scale, rotated[:, 2]]
     )
+    if len(faces) > SPLAT_ABOVE:
+        return _splat(rotated, screen, faces, size)
     image = Image.new("RGB", (size, size), (24, 27, 32))
     draw = ImageDraw.Draw(image)
     face_depth = screen[faces, 2].mean(axis=1)

@@ -135,10 +135,16 @@ def _project_object(obj, views) -> dict[str, float | int]:
                 colors.append(rgba)
                 confidence.append(weight)
             else:
-                colors.append((0.18, 0.25, 0.08, 1.0))
+                colors.append(None)
                 confidence.append(0.0)
     finally:
         evaluated.to_mesh_clear()
+
+    # Vertices no camera saw (counted above, and gated) take the mean painted colour rather than a marker colour,
+    # which showed as green blotches in the delivered asset.
+    seen = [rgba for rgba in colors if rgba is not None]
+    fill = tuple(sum(rgba[channel] for rgba in seen) / len(seen) for channel in range(3)) + (1.0,) if seen else (0.5, 0.5, 0.5, 1.0)
+    colors = [fill if rgba is None else rgba for rgba in colors]
 
     existing = obj.data.color_attributes.get(ATTRIBUTE)
     if existing is not None:
@@ -147,7 +153,9 @@ def _project_object(obj, views) -> dict[str, float | int]:
     luminance = []
     for loop in obj.data.loops:
         rgba = colors[loop.vertex_index]
-        attribute.data[loop.index].color = rgba
+        # The painted PNG pixels are sRGB-encoded. ``.color`` takes linear values, so writing them there encoded
+        # them twice and the delivered model came out pale and washed out.
+        attribute.data[loop.index].color_srgb = rgba
         luminance.append(0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2])
     obj.data.materials.clear()
     obj.data.materials.append(_paint_material(f"Text2Model Projected {obj.name}"))

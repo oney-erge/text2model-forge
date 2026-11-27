@@ -1178,6 +1178,13 @@ def test_archiving_hides_a_run_from_the_dashboard_but_keeps_it_reachable(studio)
     assert run_id in body
 
 
+def _wait_until_coordinator_idle(running, run_id: str) -> None:
+    deadline = time.monotonic() + 10
+    while running.coordinator.busy(run_id) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not running.coordinator.busy(run_id)
+
+
 def test_a_dependency_looking_failure_gets_a_doctor_link(tmp_path: Path) -> None:
     """A failed stage's raw exception text used to render with no guidance
     beyond a bare Resume button, indistinguishable from a genuinely bad
@@ -1201,6 +1208,7 @@ def test_a_dependency_looking_failure_gets_a_doctor_link(tmp_path: Path) -> None
             _post(running, "/runs", {"csrf": running.csrf, "description": DESCRIPTION, "profile": "simple"})
             run_id = _only_run_id(running)
             wait_for(running.store, run_id, "awaiting_review")
+            _wait_until_coordinator_idle(running, run_id)
             run = running.store.load(run_id)
             run.stage("D1").error = "RuntimeError: the configured Blender executable does not exist: C:/nope.exe"
             run.state = "failed"
@@ -1240,6 +1248,7 @@ def test_an_ordinary_failure_does_not_get_a_spurious_doctor_link(tmp_path: Path)
             _post(running, "/runs", {"csrf": running.csrf, "description": DESCRIPTION, "profile": "simple"})
             run_id = _only_run_id(running)
             wait_for(running.store, run_id, "awaiting_review")
+            _wait_until_coordinator_idle(running, run_id)
             run = running.store.load(run_id)
             run.stage("D1").error = "ValueError: candidate ranking did not include every rendered id"
             run.state = "failed"

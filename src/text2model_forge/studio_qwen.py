@@ -9,7 +9,7 @@ import re
 import secrets
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import BeforeValidator, Field, StringConstraints, model_validator
 
 from .localdeploy import LocalDeployStructuredClient
 from .schemas import StrictModel
@@ -38,6 +38,17 @@ from .studio_models import (
 # card, not published.
 _ReviewSummary = Annotated[str, StringConstraints(min_length=1, max_length=700)]
 _ReviewPoint = Annotated[str, StringConstraints(min_length=1, max_length=240)]
+
+
+def _percent_as_fraction(value: object) -> object:
+    # A reviewer sometimes answers "confidence": 100. The grammar does not enforce numeric bounds, and rejecting it
+    # turned a completed review into "the reviewer did not answer" (seen with the 27B reviewer at D10).
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 1 < value <= 100:
+        return value / 100
+    return value
+
+
+_Confidence = Annotated[float, Field(ge=0, le=1), BeforeValidator(_percent_as_fraction)]
 
 
 class ConceptPlan(StrictModel):
@@ -126,7 +137,7 @@ class GateAssessment(StrictModel):
     candidate_ranking: list[str] = Field(min_length=1, max_length=8)
     recommended_evidence_id: str
     recommended_changes: list[_ReviewPoint] = Field(default_factory=list, max_length=6)
-    confidence: float = Field(ge=0, le=1)
+    confidence: _Confidence
     hard_requirements_satisfied: bool
     request_human_review: bool = True
 
@@ -174,7 +185,7 @@ class AutomaticAssessment(StrictModel):
     strengths: list[_ReviewPoint] = Field(default_factory=list, max_length=6)
     issues: list[_ReviewPoint] = Field(default_factory=list, max_length=6)
     recommended_changes: list[_ReviewPoint] = Field(default_factory=list, max_length=6)
-    confidence: float = Field(ge=0, le=1)
+    confidence: _Confidence
 
 
 class RigidPartPlan(StrictModel):
@@ -215,7 +226,7 @@ class RigidStructurePlan(StrictModel):
     parts: list[RigidPartPlan] = Field(min_length=1, max_length=32)
     static_component_ids: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
-    confidence: float = Field(ge=0, le=1)
+    confidence: _Confidence
 
 
 def _history(stage: StudioStageState) -> str:
@@ -256,6 +267,7 @@ def _history(stage: StudioStageState) -> str:
     decisions = [
         {
             "decision": item.decision,
+            "by": item.actor,
             "comment": short(item.comment),
             "selected_evidence_id": item.selected_evidence_id,
         }
@@ -417,6 +429,28 @@ class StudioQwen:
             max_tokens=max_tokens,
         )
         return result.present
+
+    def describe_reference(self, image_path: Path) -> str:
+        """What a reference image shows, for a 3D modeller, in plain words.
+
+        Image-first projects start from a picture; the spec compiler reads text. This is the bridge, and it is told
+        not to invent what it cannot see so the contract is not polluted with guesses.
+        """
+        content = [
+            {
+                "type": "text",
+                "text": (
+                    "Describe the single main subject of this reference image for a 3D modeller in 2 to 4 plain sentences: "
+                    "what it is, its pose, clothing or armour, anything held and in which hand, dominant colours and "
+                    "materials. Mention anything cropped, hidden or unclear. Do not describe the background and do not "
+                    "invent details that are not visible."
+                ),
+            },
+            _image_content(image_path),
+        ]
+        return self.client.complete(
+            model=self.model, messages=[{"role": "user", "content": content}], temperature=0.1, max_tokens=320
+        ).strip()
 
     def compile_spec(self, description: str) -> StudioAssetSpec:
         if self.spec_strategy == "chunked":
@@ -1033,6 +1067,56 @@ DRAFT={draft.model_dump_json()}
             request_human_review=not result.goal_satisfied,
         )
         return review, result.goal_satisfied
+
+    def review_delivery(
+        self,
+        spec: StudioAssetSpec,
+        stage: StudioStageState,
+        selected_concept: Path | None,
+        delivery_board: Path,
+        metrics: dict[str, object],
+    ) -> StudioQwenReview:
+        """The one look at the finished asset before D10's approval; assembly passing says nothing about how it looks."""
+        concept = "Image 1 is the approved concept; image 2" if selected_concept is not None else "The image"
+        content = [
+            {
+                "type": "text",
+                "text": (
+                    f"Review a finished asset before it ships (D10). {concept} is the delivery board rendered from the "
+                    "exported asset. Judge identity preservation, required features and handedness, missing or floating "
+                    "parts, surface quality, and readability at runtime scale. Assembly and hard numeric gates already "
+                    "passed and are authoritative; do not restate them. goal_satisfied should be true only if you would "
+                    "ship it as it looks.\n\n"
+                    f"SPEC={spec.model_dump_json()}\nMETRICS={json.dumps(metrics, sort_keys=True)}\n"
+                    f"HISTORY={_history(stage)}"
+                ),
+            },
+            *([_image_content(selected_concept)] if selected_concept is not None else []),
+            _image_content(delivery_board),
+        ]
+        result = self.client.request(
+            model=self.model,
+            messages=[{"role": "user", "content": content}],
+            response_model=AutomaticAssessment,
+            max_attempts=2,
+            temperature=0.0,
+            max_tokens=1400,
+        )
+        evidence_id = f"d10-i{stage.iteration:02d}-final-board"
+        return StudioQwenReview(
+            review_id=f"d10.qwen.iteration-{stage.iteration:02d}",
+            stage_id="D10",
+            iteration=stage.iteration,
+            summary=result.summary,
+            strengths=result.strengths,
+            issues=result.issues,
+            candidate_ranking=[evidence_id],
+            recommended_evidence_id=evidence_id,
+            recommended_changes=result.recommended_changes,
+            confidence=result.confidence,
+            hard_requirements_satisfied=result.goal_satisfied,
+            request_human_review=not result.goal_satisfied,
+        )
 
     def review_deformable_rig(
         self,

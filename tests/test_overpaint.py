@@ -30,6 +30,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(["11", 1], workflow["6"]["inputs"]["negative"])
         self.assertEqual(0.65, workflow["11"]["inputs"]["strength"])
 
+    def test_the_paint_style_is_not_tied_to_any_game_world(self):
+        from text2model_forge.sprites.overpaint import NEGATIVE, STYLE_SUFFIX
+
+        words = (STYLE_SUFFIX + " " + NEGATIVE).lower()
+        for consumer_word in ("fantasy", "armor", "weapon", "battle", "minecraft", "lego"):
+            self.assertNotIn(consumer_word, words)
+
     def test_workflow_is_deterministic(self):
         first = build_overpaint_workflow("ckpt", "pos", "neg", "img.png", 7, 8, 3.0, 0.42, "p")
         second = build_overpaint_workflow("ckpt", "pos", "neg", "img.png", 7, 8, 3.0, 0.42, "p")

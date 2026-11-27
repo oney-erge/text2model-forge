@@ -30,6 +30,7 @@ from text2model_forge.preflight import (
     check_gpu_safety_margin,
     check_spec_strategy,
     check_voxel_vs_grip,
+    check_comfy_depth_controlnet,
     check_z_image_turbo_models,
 )
 
@@ -314,3 +315,34 @@ def test_every_failing_check_carries_a_remedy():
         assert isinstance(check, Check)
         assert check.status == "fail"
         assert check.remedy.strip(), f"{check.name} has no remedy"
+
+
+def _controlnet_listing(*names: str) -> dict:
+    return {"ControlNetLoader": {"input": {"required": {"control_net_name": [list(names)]}}}}
+
+
+def test_depth_controlnet_check_fails_with_the_fix_when_the_file_is_missing(monkeypatch: pytest.MonkeyPatch):
+    """A fresh install without it passed D0-D3 and died at D8 with a bare HTTP 400."""
+    monkeypatch.setattr("text2model_forge.preflight._http_json", lambda *a, **k: _controlnet_listing())
+    check = check_comfy_depth_controlnet({"comfy_url": "http://x"})
+    assert check.status == "fail"
+    assert "controlnet_depth_sdxl_xinsir.safetensors" in check.detail
+    assert "Set up" in check.remedy and "models/controlnet" in check.remedy
+
+
+def test_depth_controlnet_check_passes_when_the_file_is_present(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "text2model_forge.preflight._http_json",
+        lambda *a, **k: _controlnet_listing("other.safetensors", "controlnet_depth_sdxl_xinsir.safetensors"),
+    )
+    assert check_comfy_depth_controlnet({"comfy_url": "http://x"}).status == "ok"
+
+
+def test_depth_controlnet_check_reports_an_unreachable_comfyui(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("text2model_forge.preflight._http_json", lambda *a, **k: None)
+    check = check_comfy_depth_controlnet({"comfy_url": "http://x"})
+    assert check.status == "fail" and "not reachable" in check.detail and check.remedy
+
+
+def test_depth_controlnet_check_skips_without_a_comfyui_url():
+    assert check_comfy_depth_controlnet({}).status == "skip"

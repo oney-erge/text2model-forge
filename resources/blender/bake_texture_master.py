@@ -25,6 +25,7 @@ Usage:
 """
 
 import argparse
+import time
 import json
 import math
 import os
@@ -48,6 +49,7 @@ def parse_args():
     parser.add_argument("--work", required=True, help="bake working folder (views/, atlases/, manifest)")
     parser.add_argument("--repo-root", required=True)
     parser.add_argument("--output", help="baked .blend destination (project-bake) or icon folder (icons)")
+    parser.add_argument("--beauty-only", action="store_true", help="render-views without depth maps (verification)")
     return parser.parse_args(raw)
 
 
@@ -119,6 +121,9 @@ def flat_scene(resolution):
         )
     except TypeError:
         scene.render.engine = "BLENDER_EEVEE"
+    # 16 samples differ from the default 64 on well under 1% of pixels and render several times faster.
+    if hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
+        scene.eevee.taa_render_samples = 16
     scene.render.resolution_x = resolution
     scene.render.resolution_y = resolution
     scene.render.resolution_percentage = 100
@@ -205,9 +210,18 @@ def build_depth_tree(distance):
     return tree
 
 
+def _trace(name, seconds, **attrs):
+    """A timed step for the run trace; the parent process reads these lines from stdout."""
+    print("TEXT2MODEL_FORGE_TRACE " + json.dumps(
+        {"kind": "blender", "name": name, "seconds": round(seconds, 4), **attrs}, default=str), flush=True)
+
+
 def render_still(scene, filepath):
     scene.render.filepath = filepath
+    started = time.perf_counter()
     bpy.ops.render.render(write_still=True)
+    _trace("render", time.perf_counter() - started, view=os.path.basename(filepath), engine=scene.render.engine,
+           size=scene.render.resolution_x)
 
 
 def render_views(args, config):
@@ -254,6 +268,13 @@ def render_views(args, config):
         orbit_camera(camera, yaw, view_elevation, distance, target, ortho_scale)
         right, up, forward = camera_axes(camera)
         render_still(scene, os.path.join(views_folder, f"view_{index:02d}.png"))
+        if args.beauty_only:
+            metadata["views"].append({
+                "index": index, "yaw_deg": yaw, "camera_location": list(camera.location), "right": list(right),
+                "up": list(up), "forward": list(forward), "ortho_scale": ortho_scale,
+                "depth_from_min": distance - DEPTH_HALF_RANGE, "depth_from_max": distance + DEPTH_HALF_RANGE,
+            })
+            continue
         if hasattr(scene, "compositing_node_group"):
             scene.compositing_node_group = depth_tree
         else:

@@ -8,6 +8,8 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 from text2model_forge.paths import source_revision
 
+from .autonomy import AutonomyPolicy
+from .run_policy import BudgetPolicy, OptimizerPolicy
 from .schemas import StrictModel
 
 
@@ -140,6 +142,17 @@ class StudioHumanDecision(StrictModel):
     # this field records the recommendation provenance without inventing a
     # second, unaudited gate path.
     assisted_by_review_id: str | None = None
+    # Who recorded this decision. "ai_judge" decisions come from the autonomy policy (see autonomy.py): they
+    # use the same append-only, hash-binding path as a person's, and carry the review that justified them so
+    # the audit trail never presents an AI sign-off as a human one.
+    actor: Literal["human", "ai_judge", "agent"] = "human"
+    judge_model: str | None = None
+    judge_review_id: str | None = None
+    judge_confidence: float | None = Field(default=None, ge=0, le=1)
+    # The judge approved something that did not fully clear its checks (it shipped the best available
+    # candidate rather than stopping). Surfaced in the UI, the run report and the release status.
+    needs_attention: bool = False
+    autonomy_level: int | None = Field(default=None, ge=1, le=3)
 
 
 # Decisions whose comment and overrides are a correction that the next attempt
@@ -186,8 +199,8 @@ def validate_stage_overrides(overrides: dict[str, Any] | None) -> None:
     if not overrides:
         return
     component_policy = overrides.get("component_policy")
-    if component_policy is not None and component_policy not in ("auto", "none", "keep_largest"):
-        raise ValueError("the 'component_policy' override must be auto, none, or keep_largest")
+    if component_policy is not None and component_policy not in ("auto", "none", "drop_fragments", "keep_largest"):
+        raise ValueError("the 'component_policy' override must be auto, none, drop_fragments, or keep_largest")
     seed = overrides.get("seed")
     if seed is not None and (
         not isinstance(seed, int) or isinstance(seed, bool) or seed < 0
@@ -298,6 +311,10 @@ class StudioStageState(StrictModel):
     # Set by a retry or edit decision; consumed and cleared by the next run
     # of this stage. Empty for an ordinary approve/reject-driven attempt.
     pending_overrides: dict[str, Any] = Field(default_factory=dict)
+    # The optimizer's recent typed proposals for this stage (newest last, capped), shown to a reviewer next to
+    # the evidence so a person can see what the judge would change and why. Cleared with the rest of the
+    # stage's evidence when an upstream decision invalidates it.
+    optimizer_proposals: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class StudioRun(StrictModel):
@@ -365,7 +382,8 @@ class StudioRun(StrictModel):
     # D1's quality budget expands time, not peak memory: every candidate is
     # generated sequentially and only the best bounded subset reaches the VLM.
     concept_candidates: int = Field(default=2, ge=2, le=12)
-    concept_review_limit: int = Field(default=3, ge=1, le=6)
+    # The qualified reviewer accepts one or two images; see StudioQwen.review_concepts.
+    concept_review_limit: int = Field(default=2, ge=1, le=2)
     concept_width: int = Field(default=768, ge=256, le=2048)
     concept_height: int = Field(default=1024, ge=256, le=2048)
     concept_min_quality_score: float = Field(default=0.35, ge=0, le=1)
@@ -374,6 +392,16 @@ class StudioRun(StrictModel):
     # from. Stored so a resumed run keeps the configuration it started with
     # rather than silently adopting whatever the profile says today.
     profile: str = Field(default="simple", pattern=r"^[a-z0-9][a-z0-9_.-]*$")
+    # Who signs off at each gate, whether the judge proposes typed corrections, and the run's limits. Stored
+    # per run so a resumed run keeps the policy it started with.
+    autonomy: AutonomyPolicy = Field(default_factory=AutonomyPolicy)
+    optimizer: OptimizerPolicy = Field(default_factory=OptimizerPolicy)
+    budgets: BudgetPolicy = Field(default_factory=BudgetPolicy)
+    # Image-first projects: workspace-relative path of the user's reference image, stored under the run root.
+    source_image: str | None = None
+    # Set by StudioStore.confirm_release when a person accepts an AI-approved final asset.
+    release_confirmed_by: str | None = None
+    release_confirmed_at: datetime | None = None
     spec: StudioAssetSpec | None = None
     stages: list[StudioStageState]
     event_count: int = 0

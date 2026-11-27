@@ -9,6 +9,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .gpu_drawing import wsl_gpu_drawing_environment
 from .gpu import GpuLease, GpuPeakSampler, admit_gpu_memory, gpu_memory_snapshot
 from .schemas import WorkerJob, WorkerResult
 
@@ -69,6 +70,7 @@ class WorkerManager:
             "LANG",
         }
         environment = {key: value for key, value in os.environ.items() if key.upper() in safe_keys}
+        environment.update(wsl_gpu_drawing_environment(environment))
         environment.update(job.environment)
         if job.device_policy in {"gpu_compute_only", "strict_device_only"}:
             environment.update(

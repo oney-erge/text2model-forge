@@ -249,4 +249,10 @@ def studio_overrides(resolved: ResolvedSettings) -> dict[str, Any]:
         if result.get(key) == "":
             result[key] = None
     result.update(quality_overrides(resolved))
+    # Policy tables pass through as plain data; StudioRun's own pydantic models validate them, so a typo in a
+    # profile fails loudly when the run is created instead of being silently ignored.
+    for table in ("autonomy", "optimizer", "budgets"):
+        section = resolved.values.get(table)
+        if isinstance(section, dict) and section:
+            result[table] = dict(section)
     return result

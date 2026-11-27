@@ -537,7 +537,7 @@ def check_comfy_nodes(settings: dict[str, Any], stages: dict[str, Any]) -> Check
             detail=f"{url} is not reachable",
             remedy=(
                 "Start ComfyUI: python main.py --listen 127.0.0.1 --port 8188 "
-                "--normalvram --reserve-vram 0.75 --preview-method none"
+                "--reserve-vram 0.75 --preview-method none"
             ),
         )
     with ThreadPoolExecutor(max_workers=len(required)) as pool:
@@ -640,7 +640,7 @@ def check_z_image_turbo_models(settings: dict[str, Any]) -> Check:
                 detail=f"{url} is not reachable",
                 remedy=(
                     "Start ComfyUI: python main.py --listen 127.0.0.1 --port 8188 "
-                    "--normalvram --reserve-vram 0.75 --preview-method none"
+                    "--reserve-vram 0.75 --preview-method none"
                 ),
             )
         if filename not in installed:
@@ -654,6 +654,40 @@ def check_z_image_turbo_models(settings: dict[str, Any]) -> Check:
             "--profile z-image-turbo.",
         )
     return Check(name="Z-Image Turbo models", status="ok", detail="all 3 files present")
+
+
+def check_comfy_depth_controlnet(settings: dict[str, Any]) -> Check:
+    """Does ComfyUI have the depth ControlNet stage D8 loads?
+
+    D8 repaints the surface under a depth ControlNet, and ComfyUI refuses the whole workflow (HTTP 400) when that
+    file is missing. A fresh install that skipped it passed every earlier stage and failed only at D8, after the
+    long ones, so it is checked up front.
+    """
+    from .sprites.overpaint import DEPTH_CONTROLNET
+
+    url = str(settings.get("comfy_url", "")).rstrip("/")
+    if not url:
+        return Check(name="D8 depth ControlNet", status="skip", detail="no comfy_url configured")
+    payload = _http_json(url + "/object_info/ControlNetLoader", timeout=8)
+    try:
+        installed = set(payload["ControlNetLoader"]["input"]["required"]["control_net_name"][0])
+    except Exception:
+        return Check(
+            name="D8 depth ControlNet",
+            status="fail",
+            detail=f"{url} is not reachable",
+            remedy="Start ComfyUI: python main.py --listen 127.0.0.1 --port 8188 --reserve-vram 0.75 --preview-method none",
+        )
+    if DEPTH_CONTROLNET not in installed:
+        return Check(
+            name="D8 depth ControlNet",
+            status="fail",
+            detail=f"stage D8 loads {DEPTH_CONTROLNET!r}, which this ComfyUI does not have",
+            remedy="Open Studio > Set up and install 'Depth ControlNet for SDXL' (2.5 GB, Apache-2.0), or rerun the "
+            "launcher's install, or save xinsir/controlnet-depth-sdxl-1.0's diffusion_pytorch_model.safetensors as "
+            f"ComfyUI/models/controlnet/{DEPTH_CONTROLNET}. Without it D8 fails with HTTP 400 after D1-D3 have run.",
+        )
+    return Check(name="D8 depth ControlNet", status="ok", detail=DEPTH_CONTROLNET)
 
 
 def check_voxel_vs_grip(stages: dict[str, Any], asset_height_m: float = 1.8) -> Check:
@@ -923,6 +957,7 @@ def run_preflight(
             pool.submit(check_comfy_nodes, settings, stages),
             pool.submit(check_comfy_checkpoints, settings, stages),
             pool.submit(check_z_image_turbo_models, settings),
+            pool.submit(check_comfy_depth_controlnet, settings),
             pool.submit(check_voxel_vs_grip, stages, asset_height_m),
             pool.submit(check_donor_motion, stages, root),
         ]

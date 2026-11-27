@@ -60,6 +60,14 @@ def test_surface_scripts_compile_and_declare_persistent_master_contract() -> Non
     assert "workflow_run_signature" in source
 
 
+def test_painted_colours_are_written_as_srgb() -> None:
+    """Writing sRGB pixel values into Blender's linear ``.color`` washed out every painted surface. Verified in
+    Blender 4.5: (0.42, 0.29, 0.19) written to .color is stored as (0.68, 0.58, 0.48)."""
+    source = (ROOT / "resources/adapters/project_painted_vertex_surface.py").read_text(encoding="utf-8")
+    assert "attribute.data[loop.index].color_srgb = rgba" in source
+    assert "attribute.data[loop.index].color = rgba" not in source
+
+
 def test_text2model_surface_runtime_config_keeps_paint_on_one_master(tmp_path: Path) -> None:
     namespace = runpy.run_path(str(ROOT / "resources/adapters/bake_surface.py"))
     master = tmp_path / "input.blend"
@@ -97,6 +105,22 @@ def test_text2model_surface_runtime_config_keeps_paint_on_one_master(tmp_path: P
     assert config["overpaint"]["enabled"] is False
     assert "right-hand arming sword" in config["overpaint"]["prompt"]
     assert config["id"] == "text2model_test_footman_surface"
+    # A character never shows its underside: it keeps only the two views from above.
+    assert [view["elevation"] for view in config["texture_master"]["extra_views"]] == [58.0, 58.0]
+
+
+def test_a_static_prop_is_also_painted_from_below(tmp_path: Path) -> None:
+    """A three-legged stool failed D8 twice (a Windows run and a clean Linux container) with
+    too_many_uncovered_vertices: 8.2% of its vertices face down and every view looked slightly down at it."""
+    namespace = runpy.run_path(str(ROOT / "resources/adapters/bake_surface.py"))
+    args = type("Args", (), {"master": tmp_path / "input.blend", "checkpoint": "any.safetensors", "seed": 42})()
+    spec = {
+        "asset_id": "stool", "title": "Stool", "description": "a wooden stool", "asset_kind": "prop",
+        "behavior": "static", "materials": ["oak"], "dimensions_m": [0.4, 0.5, 0.4],
+    }
+    config = namespace["_config"](args, tmp_path / "surface", tmp_path / "base.blend", tmp_path / "out.blend", spec)
+    elevations = [view["elevation"] for view in config["texture_master"]["extra_views"]]
+    assert sorted(elevations) == [-50.0, -50.0, 58.0, 58.0]
 
 
 def test_semantic_baseline_derives_generic_materials_from_asset_spec() -> None:
@@ -124,3 +148,19 @@ def test_surface_reviewer_uses_general_asset_features() -> None:
     fields = SurfaceReviewDecision.model_fields
     assert "feature_consistency" in fields
     assert "club_consistency" not in fields
+
+
+def test_paint_settings_follow_the_checkpoint(tmp_path: Path) -> None:
+    """The clean-machine stool was painted with Turbo settings on SDXL base: 7 steps at CFG 2.5 left it flat."""
+    namespace = runpy.run_path(str(ROOT / "resources/adapters/bake_surface.py"))
+    spec = {"asset_id": "stool", "title": "Stool", "behavior": "static", "materials": ["oak"], "dimensions_m": [0.4, 0.5, 0.4]}
+    settings = {}
+    for checkpoint in ("sd_xl_base_1.0.safetensors", "dreamshaper_xl_v2_turbo.safetensors"):
+        args = type("Args", (), {"master": tmp_path / "input.blend", "checkpoint": checkpoint, "seed": 42})()
+        block = namespace["_config"](args, tmp_path / "s", tmp_path / "base.blend", tmp_path / "out.blend", spec)["overpaint"]
+        settings[checkpoint] = (block["steps"], block["cfg"], block["sampler"])
+    assert settings == {
+        "sd_xl_base_1.0.safetensors": (28, 6.0, "dpmpp_2m"),
+        "dreamshaper_xl_v2_turbo.safetensors": (7, 2.5, "dpmpp_sde"),
+    }
+

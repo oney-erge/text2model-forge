@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import ast
 from pathlib import Path
 
 from text2model_forge.schemas import AssetStage, ExternalWorkerRequest
@@ -170,3 +171,19 @@ def test_blender_request_builder_emits_short_biped_motion_authoring(tmp_path: Pa
     assert result.returncode == 0, result.stderr
     request = ExternalWorkerRequest.model_validate_json(request_path.read_text(encoding="utf-8"))
     assert request.operation_id == "blender.author_short_biped_motion"
+
+
+def test_a_failed_topology_gate_says_which_checks_failed() -> None:
+    """A real mesh with 121 fragments failed three times with no numbers, so the optimizer never removed them."""
+    tree = ast.parse((ROOT / "resources" / "adapters" / "blender_worker.py").read_text(encoding="utf-8"))
+    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_topology_failures")
+    module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), function], type_ignores=[])
+    namespace: dict = {}
+    exec(compile(ast.fix_missing_locations(module), "topology_test", "exec"), namespace)
+    clean = {"connected_components": 3, "boundary_edges": 0, "non_manifold_edges": 0, "inconsistent_winding_edges": 0, "finite_coordinates": True}
+    assert namespace["_topology_failures"](clean, 1, 32) == []
+    broken = {**clean, "connected_components": 121, "boundary_edges": 84}
+    assert namespace["_topology_failures"](broken, 1, 32) == [
+        "121 connected components (allowed 1 to 32)", "84 open boundary edges (allowed 0)",
+    ]
+

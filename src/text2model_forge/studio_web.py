@@ -4,9 +4,12 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import email
 import html
+import io
 import json
 import mimetypes
 import os
+import re
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,11 +21,15 @@ import urllib.request
 import uuid
 import webbrowser
 
+from PIL import Image
+
 from .config import load_local_config, worker_binding
+from .model_installer import ModelInstaller, catalog_model, recommended_models
 from .hardware import detect_hardware, recommend_stack
 from .manifests import load_manifests, preflight
 from .settings import profiles_dir, resolve_settings, studio_overrides
 from .studio_models import utc_now
+from .make import DEFAULT_IMAGE_BRIEF
 from .studio_application import StudioApplication
 from .studio_pipeline import StudioCoordinator
 from .studio_store import StudioConflictError, StudioStore
@@ -88,14 +95,14 @@ def _page(title: str, body: str) -> bytes:
         f'<svg class=logo viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">{_LOGO_SVG_BODY}</svg>'
         '<span class="brand-text">Text2Model Forge</span><span class="brand-kicker">Studio</span></a>'
         '<nav class="desktop-nav" aria-label="Primary">'
-        '<a href="/">Projects</a><a href="/new">Create</a><a href="/doctor">System</a>'
+        '<a href="/">Projects</a><a href="/new">Create</a><a href="/setup">Set up</a><a href="/doctor">System</a>'
         '<details class="nav-popover"><summary>Developer</summary><div class="nav-popover-menu">'
         '<a href="/golden">Golden corpus</a><a href="/api/v1/projects">Projects API</a>'
         '</div></details></nav>'
         '<div id=active-runs class=active-runs aria-live=polite aria-label="Active projects"></div>'
         '<details class="mobile-nav"><summary aria-label="Open navigation">Menu</summary>'
         '<nav class="nav-popover-menu" aria-label="Mobile">'
-        '<a href="/">Projects</a><a href="/new">Create</a><a href="/doctor">System</a>'
+        '<a href="/">Projects</a><a href="/new">Create</a><a href="/setup">Set up</a><a href="/doctor">System</a>'
         '<a href="/golden">Golden corpus</a></nav></details>'
         '</div></header><main id="main-content" class="wrap">'
         f'{body}</main><script src="/static/glb-viewer.js" defer></script>'
@@ -155,6 +162,14 @@ STUDIO_JS = """
         ? '100% of work; review pending' : overallPercent + '% overall';
       var message = document.getElementById('stage-message');
       if (message) message.textContent = stage.message;
+      var attempt = document.getElementById('stage-attempt');
+      if (attempt) attempt.textContent = stage.iteration ? 'Attempt ' + stage.iteration : 'Waiting to start';
+      var elapsed = document.getElementById('stage-elapsed');
+      if (elapsed && stage.started_at) {
+        var end = stage.finished_at ? Date.parse(stage.finished_at) : Date.now();
+        var seconds = Math.max(0, Math.floor((end - Date.parse(stage.started_at)) / 1000));
+        if (Number.isFinite(seconds)) elapsed.textContent = 'Stage time ' + seconds + 's';
+      }
       var work = document.getElementById('stage-work');
       if (work) {
         var count = stage.progress_total ? ' · ' + stage.progress_current + '/' + stage.progress_total + ' ' + stage.progress_unit : '';
@@ -235,6 +250,14 @@ STUDIO_JS = """
     var form = document.querySelector('[data-setup-options]');
     if (!form) return;
     var profile = form.querySelector('[name="profile"]');
+    var brief = form.querySelector('[name="description"]');
+    var picture = form.querySelector('[name="source_image"]');
+    if (brief && picture) {
+      // A picture alone is a complete request; words are only required without one.
+      var needText = function () { brief.required = !(picture.files && picture.files.length); };
+      picture.addEventListener('change', needText);
+      needText();
+    }
     var status = document.getElementById('setup-service-status');
     var submit = form.querySelector('button[type="submit"]');
     var submitLabel = submit ? submit.textContent : '';
@@ -361,17 +384,85 @@ ACTIVE_RUNS_JS = """
       }).join('');
     }
 
+    function installChip(p) {
+      if (!p || p.state !== 'running') return '';
+      var pct = Math.round(p.fraction * 100);
+      var gbDone = (p.done_bytes / 1073741824).toFixed(1), gbAll = (p.total_bytes / 1073741824).toFixed(1);
+      return '<a class="active-run-chip running" href="/setup"><span class=dot></span><span class=title>Downloading models</span>' +
+        '<small>' + pct + '% · ' + gbDone + '/' + gbAll + ' GB</small></a>';
+    }
+
     function poll() {
-      fetch('/api/active-runs', { cache: 'no-store' })
-        .then(function (response) { return response.json(); })
-        .then(function (runs) { render(runs); window.setTimeout(poll, 4000); })
-        .catch(function () { window.setTimeout(poll, 8000); });
+      Promise.all([
+        fetch('/api/active-runs', { cache: 'no-store' }).then(function (response) { return response.json(); }),
+        fetch('/api/setup/progress', { cache: 'no-store' }).then(function (response) { return response.json(); }).catch(function () { return null; })
+      ]).then(function (both) {
+        render(both[0]);
+        container.innerHTML = installChip(both[1]) + container.innerHTML;
+        window.setTimeout(poll, 4000);
+      }).catch(function () { window.setTimeout(poll, 8000); });
     }
 
     poll();
   }
 
   initActiveRuns();
+})();
+"""
+
+
+SETUP_JS = r"""
+(function () {
+  var panel = document.getElementById('install-progress');
+  if (!panel) return;
+  function gb(bytes) { return (bytes / 1073741824).toFixed(bytes > 5e8 ? 2 : 3) + ' GB'; }
+  function mb(bytes) { return (bytes / 1048576).toFixed(0) + ' MB'; }
+  function size(bytes) { return bytes >= 5e8 ? gb(bytes) : mb(bytes); }
+  function clock(seconds) {
+    if (seconds == null) return 'estimating…';
+    var m = Math.floor(seconds / 60), h = Math.floor(m / 60);
+    return h ? h + ' h ' + (m % 60) + ' min' : (m ? m + ' min ' + (seconds % 60) + ' s' : seconds + ' s');
+  }
+  function esc(text) { var d = document.createElement('div'); d.textContent = text; return d.innerHTML; }
+  function bar(fraction, label) {
+    var pct = Math.round(Math.max(0, Math.min(1, fraction)) * 100);
+    return '<div class=bar role=progressbar aria-valuemin=0 aria-valuemax=100 aria-valuenow=' + pct + ' aria-label="' + esc(label) + '"><span style="width:' + pct + '%"></span></div>';
+  }
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('input[name=models]'));
+  var selected = document.getElementById('selected-size');
+  function showSelection() {
+    var total = boxes.reduce(function (sum, box) { return sum + (box.checked ? Number(box.dataset.bytes || 0) : 0); }, 0);
+    if (selected) selected.textContent = total ? 'Selected: ' + size(total) : 'Nothing selected';
+  }
+  boxes.forEach(function (box) { box.addEventListener('change', showSelection); });
+  if (boxes.length) showSelection();
+  function render(p) {
+    if (p.state === 'idle') { panel.hidden = true; return; }
+    panel.hidden = false;
+    var head = {running: 'Installing', done: 'Finished', failed: 'Stopped', cancelled: 'Cancelled'}[p.state] || p.state;
+    var speed = p.speed_bytes_per_second > 1 ? ' · ' + mb(p.speed_bytes_per_second) + '/s' : '';
+    var html = '<h2>' + head + ': ' + size(p.done_bytes) + ' of ' + size(p.total_bytes) + speed +
+      (p.state === 'running' ? ' · ' + clock(p.eta_seconds) + ' left' : '') + '</h2>' + bar(p.fraction, 'Overall progress');
+    html += '<ul class=files>' + p.files.map(function (f) {
+      var fraction = f.size ? f.done / f.size : 0;
+      var note = {waiting: 'waiting', downloading: size(f.done) + ' / ' + size(f.size) + (f.speed > 1 ? ' · ' + mb(f.speed) + '/s' : ''),
+        verifying: 'verifying checksum…', done: 'verified', skipped: 'already installed', failed: 'failed: ' + esc(f.error)}[f.state] || f.state;
+      return '<li><div class=row><strong>' + esc(f.name) + '</strong><span>' + note + '</span></div>' + bar(f.state === 'done' || f.state === 'skipped' ? 1 : fraction, f.name) + '</li>';
+    }).join('') + '</ul>';
+    if (p.error) html += '<p class=error role=alert>' + esc(p.error) + '</p>';
+    html += '<details><summary>Activity log</summary><pre>' + esc(p.log.join('\n')) + '</pre></details>';
+    panel.innerHTML = html;
+    var cancel = document.getElementById('cancel-install');
+    if (cancel) cancel.hidden = p.state !== 'running';
+  }
+  function poll() {
+    fetch('/api/setup/progress', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (p) {
+      render(p);
+      if (p.state === 'done') { window.setTimeout(function () { window.location.reload(); }, 1500); return; }
+      window.setTimeout(poll, p.state === 'running' ? 1000 : 4000);
+    }).catch(function () { window.setTimeout(poll, 5000); });
+  }
+  poll();
 })();
 """
 
@@ -457,6 +548,19 @@ def _form(handler: BaseHTTPRequestHandler) -> dict[str, str]:
         raise ValueError("form is too large")
     parsed = parse_qs(handler.rfile.read(length).decode("utf-8"), keep_blank_values=True)
     return {key: values[-1] for key, values in parsed.items()}
+
+
+def _form_lists(handler: BaseHTTPRequestHandler) -> dict[str, list[str]]:
+    """Like _form(), but keeps every value of a repeated field (a group of checkboxes)."""
+    try:
+        length = int(handler.headers.get("Content-Length", "0"))
+    except ValueError as exc:
+        handler.close_connection = True
+        raise ValueError("the request had no readable length") from exc
+    if length < 0 or length > 1_000_000:
+        handler.close_connection = True
+        raise ValueError("form is too large")
+    return parse_qs(handler.rfile.read(length).decode("utf-8"), keep_blank_values=True)
 
 
 def _multipart_form(
@@ -780,6 +884,16 @@ def _decision_history(stage) -> str:
             facts.append(
                 f"<span class='badge recommended'>AI-assisted {html.escape(item.assisted_by_review_id)}</span>"
             )
+        if item.actor == "agent":
+            facts.append("<span class='badge recommended'>Decided by an AI agent over MCP</span>")
+        elif item.actor == "ai_judge":
+            confidence = f" · {item.judge_confidence:.2f} confidence" if item.judge_confidence is not None else ""
+            facts.append(
+                f"<span class='badge recommended'>Decided by the AI judge{html.escape(confidence)}"
+                f" · autonomy {item.autonomy_level or '?'}</span>"
+            )
+            if item.needs_attention:
+                facts.append("<span class='badge needs'>needs attention</span>")
         rows.append(
             f'<li class="{html.escape(item.decision)}"><strong>{html.escape(item.decision)}</strong> '
             f'<span class=muted>{html.escape(item.created_at.isoformat())}</span>'
@@ -1321,6 +1435,11 @@ def _phase_rail(run, active_stage_id: str) -> str:
 
 def _completion_panel(run) -> str:
     final_stage = run.stage("D10")
+    concept_stage = run.stage("D1")
+    approvals = [item for item in concept_stage.human_decisions if item.decision == "approve"]
+    selected_id = approvals[-1].selected_evidence_id if approvals else None
+    concept = next((item for item in concept_stage.evidence
+                    if item.evidence_id == selected_id and item.media_type.startswith("image/")), None)
     models = [
         item
         for item in final_stage.evidence
@@ -1328,6 +1447,9 @@ def _completion_panel(run) -> str:
         or item.relative_path.lower().endswith(".glb")
     ]
     final_model = models[-1] if models else None
+    final_board = next((item for item in reversed(final_stage.evidence)
+                        if item.metrics.get("role") == "final_runtime_board"
+                        and item.media_type.startswith("image/")), None)
     links = "".join(
         f'<a class="button secondary" href="{_artifact_url(run.run_id, item.relative_path)}" target=_blank>'
         f'Open {html.escape(item.label)}</a>'
@@ -1339,18 +1461,114 @@ def _completion_panel(run) -> str:
         download = ""
     else:
         url = _artifact_url(run.run_id, final_model.relative_path)
+        board_link = (
+            f' <a href="{_artifact_url(run.run_id, final_board.relative_path)}" target=_blank>View painted renders</a>.'
+            if final_board else ""
+        )
         preview = (
             f'<canvas class=glb-preview data-glb-src="{url}" '
             f'aria-label="Interactive preview of {html.escape(final_model.label, quote=True)}"></canvas>'
-            '<p class=viewer-note>Drag to orbit and use the wheel to zoom.</p>'
+            '<p class=viewer-note>Geometry preview. Drag to orbit and use the wheel to zoom.'
+            f'{board_link}</p>'
         )
         download = f'<a class="button primary" href="{url}" download>Download final GLB</a>'
+    if concept is not None:
+        concept_url = _artifact_url(run.run_id, concept.relative_path)
+        preview = (
+            '<div class=grid><div><h3>Selected concept</h3>'
+            f'<a href="{concept_url}" target=_blank><img loading=lazy src="{concept_url}" '
+            f'alt="{html.escape(concept.label, quote=True)}"></a></div>'
+            f'<div><h3>Finished model</h3>{preview}</div></div>'
+        )
+    eyebrow, heading, note = _completion_words(run)
+    report = f'<a class="button secondary" href="/run/{html.escape(run.run_id, quote=True)}/report">Open run report</a>'
     return (
-        '<section class="card completion"><p class=eyebrow>Build complete</p>'
-        '<h2>Your validated asset is ready</h2>'
-        '<p>The final package remains connected to the evidence and decisions that produced it.</p>'
-        f'{preview}<div class=hero-actions>{download}{links}</div></section>'
+        f'<section class="card completion"><p class=eyebrow>{eyebrow}</p>'
+        f'<h2>{heading}</h2><p>{note}</p><p>{html.escape(run.description)}</p>'
+        f'{preview}<div class=hero-actions>{download}{report}{links}</div></section>'
     )
+
+
+def _completion_words(run) -> tuple[str, str, str]:
+    """What a finished run may claim: "ready" only for an asset a person approved or confirmed."""
+    from .autonomy import release_status
+
+    if run.run_id.startswith("tutorial-"):
+        return (
+            "Sample walkthrough",
+            "The sample build is complete",
+            "A synthetic example that shows the stages and decisions. No model generated it.",
+        )
+    status = release_status(run)
+    flagged = status["needs_attention_stages"]
+    attention = (
+        f" The AI judge was not satisfied at {html.escape(', '.join(flagged))}." if flagged else ""
+    )
+    if status["release_eligible"]:
+        return (
+            "Build complete",
+            "Your validated asset is ready",
+            "The final package remains connected to the evidence and decisions that produced it." + attention,
+        )
+    return (
+        "Built, not released",
+        "Look at it before you ship it",
+        html.escape(str(status["reason"]))[:1].upper() + html.escape(str(status["reason"]))[1:] + "." + attention,
+    )
+
+
+def _policy_panel(run, csrf: str) -> str:
+    """Autonomy, optimizer and release status for one run, with the run report and the release confirmation."""
+    from .autonomy import release_status
+
+    status = release_status(run)
+    rows = [
+        f"<span class=badge>Autonomy {run.autonomy.level} · {html.escape(run.autonomy.level_name)}</span>",
+        f"<span class=badge>AI corrections {'on' if run.optimizer.enabled else 'off'}</span>",
+    ]
+    if run.source_image:
+        rows.append("<span class=badge>Started from a reference image</span>")
+    if status["needs_attention_stages"]:
+        rows.append(
+            "<span class='badge needs'>Needs attention: " + html.escape(", ".join(status["needs_attention_stages"])) + "</span>"
+        )
+    release = ""
+    if status["final_approved"]:
+        if status["release_eligible"]:
+            if status["final_approved_by"] == "human":
+                note = "approved by a person"
+            elif run.release_confirmed_by:
+                note = f"confirmed by {html.escape(run.release_confirmed_by)}"
+            else:
+                note = "AI approval accepted by this run's policy"
+            rows.append(f"<span class='badge recommended'>Releasable · {note}</span>")
+        else:
+            rows.append("<span class='badge needs'>Not releasable until you confirm</span>")
+            release = (
+                f'<form class=release-confirm method=post action="/run/{html.escape(run.run_id, quote=True)}/confirm-release">'
+                f'<input type=hidden name=csrf value="{html.escape(csrf, quote=True)}">'
+                '<p>The final approval was made by an AI, not a person. Look at the delivery board, then take responsibility for it:</p>'
+                '<label for=confirmed-by>Your name</label><input id=confirmed-by name=confirmed_by required maxlength=120>'
+                '<button class=primary type=submit>Confirm for release</button></form>'
+            )
+    return (
+        '<section class="card policy-panel"><div class=section-head><div><p class=eyebrow>How this run is decided</p></div>'
+        f'<a class="button ghost" href="/run/{html.escape(run.run_id, quote=True)}/report">Run report</a></div>'
+        f'<p>{" ".join(rows)}</p>{release}</section>'
+    )
+
+
+def _proposals_html(stage) -> str:
+    if not stage.optimizer_proposals:
+        return ""
+    items = "".join(
+        f"<li><strong>{html.escape(str(item.get('operation_id', '')))}</strong> "
+        f"({'applied' if item.get('applied') else 'advice only'}, after attempt {html.escape(str(item.get('iteration', '')))}): "
+        f"{html.escape(str(item.get('diagnosis', ''))[:240])}"
+        f"<br><small class=muted>{html.escape(json.dumps(item.get('overrides', {}), sort_keys=True))}</small></li>"
+        for item in stage.optimizer_proposals[-3:]
+    )
+    return f"<section class=card><h2>What the optimizer changed</h2><ul>{items}</ul></section>"
 
 
 def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, csrf: str) -> str:
@@ -1414,6 +1632,8 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         f'{html.escape(stage.stage_id)}: {html.escape(stage.label)}</a></h2></div>'
         f'<span class="badge{" needs" if stage.state == "awaiting_review" else ""}">'
         f'{html.escape(stage_status)}</span></div>'
+        f'<p class=muted><span id=stage-attempt>{"Attempt " + str(stage.iteration) if stage.iteration else "Waiting to start"}</span> '
+        f'<span id=stage-elapsed>{_duration_badge(stage)}</span></p>'
         f'<p id=stage-message>{html.escape(_stage_message(stage))}</p>{error}{resume}'
         f'<div class=progress-label><span>Stage work</span><span id=stage-work>{work_detail}</span></div>'
         f'{_progress_bar(stage.progress, label=f"{stage.stage_id} progress", bar_id="active-stage-bar")}'
@@ -1432,6 +1652,7 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
     decision = _decision_form(run, stage, csrf, choices)
     review = (
         f'{decision}<section class=card><h2>Review notes</h2>{_qwen_review(stage)}</section>'
+        f'{_proposals_html(stage)}'
         '<section class=card><details><summary><strong>Production contract</strong></summary>'
         f'{_spec(run)}</details></section>'
     )
@@ -1485,6 +1706,7 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         f'<span id=overall-run-label>{overall_label}</span></div>'
         f'{_progress_bar(overall_progress, label="Whole pipeline progress", bar_id="overall-run-bar")}'
         f'{tutorial_notice}</div></section>'
+        f'{_policy_panel(run, csrf) if run.run_mode == "production" else ""}'
         f'{completion}<div class=run-workspace><aside class=stage-rail>{_phase_rail(run, stage.stage_id)}</aside>'
         f'<div class=workspace-main>{active_card}{evidence_block}</div>'
         f'<aside class=review-panel>{review}</aside></div>'
@@ -1585,6 +1807,10 @@ def _dashboard(store: StudioStore, csrf: str, *, show_archived: bool = False) ->
             '<h2>Create an asset</h2><p>Describe the result you need. Studio preserves every candidate, '
             'review, and human gate as the project moves forward.</p>'
             '<a class="button block" href=/new>Configure and create</a></article>'
+            '<article class=choice-card><div class=choice-icon aria-hidden=true>⇩</div>'
+            '<h2>Set up your AI models</h2><p>Pick the local models, see their size and terms, and download them '
+            'with a progress bar. Everything is checked against a pinned checksum.</p>'
+            '<a class="button primary block" href=/setup>Set up models</a></article>'
             '<article class=choice-card><div class=choice-icon aria-hidden=true>✓</div>'
             '<h2>Check your system</h2><p>See which local services, models, and tools are ready before '
             'you start a production project.</p>'
@@ -1621,7 +1847,33 @@ def _dashboard(store: StudioStore, csrf: str, *, show_archived: bool = False) ->
         'New asset</a></section>'
         '<section class=card><h2>Workspace</h2><p><a href=/doctor>System readiness</a></p>'
         '<p><a href=/golden>Developer golden corpus</a></p></section>'
+        f'{_agreement_card(all_runs)}'
         '</aside></section>'
+    )
+
+
+def _agreement_card(runs) -> str:
+    """How often the AI judge and people agree, once there are enough decisions to say anything."""
+    from .agreement import agreement_report
+
+    report = agreement_report(runs)
+    if not report["stages"]:
+        return ""
+    rows = "".join(
+        f"<tr><th scope=row>{html.escape(stage_id)}</th><td>{entry['examples']}</td>"
+        f"<td>{entry['agreement']:.0%}</td></tr>"
+        for stage_id, entry in report["stages"].items()
+    )
+    advice = "".join(
+        f"<li>{html.escape(entry['advice'])}</li>"
+        for entry in report["stages"].values()
+        if entry["suggested_min_judge_confidence"] is not None
+    )
+    return (
+        '<section class=card><h2>AI judge vs. people</h2>'
+        '<p class=muted>How often the judge&#39;s own verdict matched the decision a person made.</p>'
+        '<table><thead><tr><th>Stage</th><th>Decisions</th><th>Agree</th></tr></thead>'
+        f'<tbody>{rows}</tbody></table>{f"<ul>{advice}</ul>" if advice else ""}</section>'
     )
 
 
@@ -1778,6 +2030,7 @@ def _services_needed(
     intended_use: str = "",
     must_have_features: str = "",
     generation_options: dict[str, str] | None = None,
+    pending_image: str = "",
 ) -> str:
     """What to start, instead of a run that would fail on its first call.
 
@@ -1815,9 +2068,14 @@ def _services_needed(
         f'<input type=hidden name=intended_use value="{html.escape(intended_use, quote=True)}">'
         f'<input type=hidden name=must_have_features value="{html.escape(must_have_features, quote=True)}">'
         f'{option_fields}'
-        '<button class=primary type=submit>Try again</button>'
-        f'<a class=button href="/new?prompt={quote(description)}">Edit the description</a>'
-        "</form></section>"
+        + (
+            f'<input type=hidden name=pending_image value="{html.escape(pending_image, quote=True)}">'
+            '<p class=muted>Your reference picture is kept and will be used when you try again.</p>'
+            if pending_image else ""
+        )
+        + '<button class=primary type=submit>Try again</button>'
+        + f'<a class=button href="/new?prompt={quote(description)}">Edit the description</a>'
+        + "</form></section>"
     )
 
 
@@ -1859,13 +2117,26 @@ def _new_form(csrf: str, preset_description: str = "") -> str:
         '<div class="card hero"><p class=eyebrow>New project</p>'
         '<span class=visually-hidden>Describe one original asset</span><h1>What do you want to make?</h1>'
         '<p class=lede>Describe the object and the result you need. Include moving parts, required states, dimensions, or handedness only when they matter.</p>'
-        '<form method=post action=/runs data-setup-options>'
+        '<form method=post action=/runs enctype=multipart/form-data data-setup-options>'
         f'<input type=hidden name=csrf value="{html.escape(csrf, quote=True)}">'
         '<label for=description>Asset brief</label><textarea id=description name=description minlength=20 maxlength=12000 required '
         'placeholder="A weathered stone well with an iron crank, built as a static game prop...">'
         f'{html.escape(preset_description)}</textarea>'
-        '<p class=field-hint>Use plain language to describe what you want to make.</p>'
+        '<p class=field-hint>Use plain language to describe what you want to make. With a reference image you can leave '
+        'this blank.</p>'
         '<div id=setup-service-status class=service-status role=status aria-live=polite>Checking local AI services and installed models...</div>'
+        '<label for=source-image>Reference image <span class=muted>(optional)</span></label>'
+        '<input id=source-image name=source_image type=file accept="image/png,image/jpeg,image/webp">'
+        '<p class=field-hint>Start from a picture instead of a generated concept. Works best on a plain background or a PNG with the background removed; busy photos are refused with the reason.</p>'
+        '<div class=form-grid><div><label for=autonomy>How often should Studio ask you?</label>'
+        '<select id=autonomy name=autonomy>'
+        '<option value="">Profile default</option>'
+        '<option value=1>1 · Guided: you approve every visible stage</option>'
+        '<option value=2>2 · Checkpoints: you pick the concept and approve the result</option>'
+        '<option value=3>3 · Autopilot: the AI judge decides everything</option></select></div>'
+        '<div><label for=optimizer>AI corrections</label><select id=optimizer name=optimizer>'
+        '<option value="">Profile default (on)</option><option value=on>On: the judge fixes failed stages</option>'
+        '<option value=off>Off: just re-roll the seed</option></select></div></div>'
         '<div class=form-grid><div><label for=intended-use>Intended use <span class=muted>(optional)</span></label>'
         '<select id=intended-use name=intended_use><option value="">Not specified</option>'
         '<option>Game-ready asset</option><option>Animation or cinematic</option>'
@@ -1939,6 +2210,60 @@ _SPEC_STRATEGIES = {"monolithic", "chunked"}
 _DEVICE_POLICIES = {"prefer_gpu", "gpu_compute_only", "strict_device_only"}
 
 
+def _policy_overrides(values: dict[str, str]) -> dict[str, Any]:
+    """The autonomy level and optimizer switch from the New Project form; blank means inherit the profile."""
+    result: dict[str, Any] = {}
+    level = values.get("autonomy", "").strip()
+    if level:
+        if level not in {"1", "2", "3"}:
+            raise ValueError("autonomy must be 1, 2 or 3")
+        result["autonomy"] = {"level": int(level)}
+    optimizer = values.get("optimizer", "").strip()
+    if optimizer:
+        if optimizer not in {"on", "off"}:
+            raise ValueError("AI corrections must be on or off")
+        result["optimizer"] = {"enabled": optimizer == "on"}
+    return result
+
+
+_HELD_PICTURE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|webp)$")
+_HELD_PICTURE_SECONDS = 24 * 3600
+
+
+def _picture_extension(data: bytes) -> str:
+    """The extension an uploaded reference picture is stored under, or the plain reason it cannot be used."""
+    try:
+        with Image.open(io.BytesIO(data)) as probe:
+            probe.verify()
+            image_format = (probe.format or "PNG").lower()
+    except Exception as exc:
+        raise ValueError(f"the reference image is not a readable picture: {type(exc).__name__}") from exc
+    extension = {"jpeg": ".jpg", "png": ".png", "webp": ".webp"}.get(image_format)
+    if extension is None:
+        raise ValueError("the reference image must be a PNG, JPEG or WebP file")
+    return extension
+
+
+def _hold_picture(workspace: Path, data: bytes, extension: str) -> str:
+    """Keep a picture while the person starts the services it needs: a browser cannot refill a file field, so
+    without this the retry silently became a text-only project. Held pictures expire after a day."""
+    folder = workspace / "pending_uploads"
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.iterdir():
+        if _HELD_PICTURE.match(old.name) and time.time() - old.stat().st_mtime > _HELD_PICTURE_SECONDS:
+            old.unlink(missing_ok=True)
+    name = f"{secrets.token_hex(16)}{extension}"
+    (folder / name).write_bytes(data)
+    return name
+
+
+def _held_picture(workspace: Path, name: str) -> Path:
+    path = workspace / "pending_uploads" / name
+    if not _HELD_PICTURE.match(name) or not path.is_file():
+        raise ValueError("the reference picture from your earlier attempt is no longer held; please choose it again")
+    return path
+
+
 def _new_run_overrides(values: dict[str, str], profile: str) -> dict[str, Any]:
     """Merge optional browser fields over one resolved profile.
 
@@ -1947,6 +2272,8 @@ def _new_run_overrides(values: dict[str, str], profile: str) -> dict[str, Any]:
     the advanced controls were added.
     """
     result = studio_overrides(resolve_settings(profile=profile))
+    for key, extra in _policy_overrides(values).items():
+        result[key] = {**result.get(key, {}), **extra}
     backend = values.get("concept_backend", "").strip()
     if backend:
         if backend not in _CONCEPT_BACKENDS:
@@ -2085,6 +2412,95 @@ def _preflight_html(hardware, checks, recommendation) -> str:
         f"<span class=badge>spec_strategy {html.escape(recommendation.spec_strategy)}</span> "
         f"<span class=badge>voxel_fraction {recommendation.voxel_fraction}</span></p>"
         f"<ul>{reasons}</ul></details>"
+    )
+
+
+def _setup_page(installer: ModelInstaller, csrf: str) -> str:
+    """First-run model setup: what is installed, what each model costs and under what terms, one button."""
+    import sys
+
+    platform = {"win32": "windows", "darwin": "darwin"}.get(sys.platform, "linux")
+    hardware = detect_hardware()
+    vram = hardware.vram_total_gb
+    rows = installer.overview(platform)
+    recommended = set(recommended_models(vram))
+    reviewer_down = next((row for row in rows if row["reviewer_server_reachable"] is False), None)
+    token = html.escape(csrf, quote=True)
+
+    def row_html(row: dict[str, Any]) -> str:
+        installed = row["installed"]
+        ticked = " checked" if (row["model_id"] in recommended and not installed) else ""
+        gb = row["total_bytes"] / 1024**3
+        size = f"{gb:.1f} GB" if gb >= 0.5 else f"{row['total_bytes'] / 1024**2:.0f} MB"
+        terms = (
+            f'<label class=accept><input type=checkbox form=install-form name=accept value="{html.escape(row["model_id"])}"> '
+            f'I accept the terms: <a href="{html.escape(row["license_url"])}" target=_blank rel=noopener>{html.escape(row["license_name"])}</a></label>'
+            if row["needs_acceptance"]
+            else f'<small class=muted>License: <a href="{html.escape(row["license_url"])}" target=_blank rel=noopener>{html.escape(row["license_name"])}</a></small>'
+        )
+        vram_note = (
+            f' <span class="badge needs">needs about {row["minimum_vram_gb"]:.0f} GB of GPU memory</span>'
+            if vram is not None and row["minimum_vram_gb"] > vram
+            else ""
+        )
+        action = (
+            "<span class='badge recommended'>Installed</span>"
+            + (
+                f'<form method=post action=/setup/remove class=inline><input type=hidden name=csrf value="{token}">'
+                f'<input type=hidden name=model_id value="{html.escape(row["model_id"])}">'
+                "<button class=ghost type=submit>Remove</button></form>"
+                if row["role"] != "reviewer"
+                else ""
+            )
+            if installed
+            else f'<label><input type=checkbox form=install-form data-bytes={row["missing_bytes"]} '
+            f'name=models value="{html.escape(row["model_id"])}"{ticked}> Install</label>'
+        )
+        return (
+            f'<li class=model><div class=row><div><strong>{html.escape(row["label"])}</strong> '
+            f'<span class=muted>· {size}{" · " + html.escape(row["speed_note"]) if row["speed_note"] else ""}</span>{vram_note}'
+            f'<p class=muted>{html.escape(row["description"])}</p>{terms}</div><div class=action>{action}</div></div></li>'
+        )
+
+    pending = [row for row in rows if not row["installed"]]
+    engines = (
+        "<div class=notice><strong>The reviewer model needs Ollama, which is not running.</strong> "
+        "Start it with <code>ollama serve</code>, or install it from <a href=https://ollama.com/download target=_blank rel=noopener>ollama.com/download</a>. "
+        "Everything else on this page downloads without it.</div>"
+        if reviewer_down
+        else ""
+    )
+    gpu_line = (
+        f"{html.escape(hardware.primary.name)} · {vram:.0f} GB of GPU memory"
+        if vram is not None and hardware.primary is not None
+        else "No supported GPU detected: generation will be slow or unavailable"
+    )
+    total = sum(row["missing_bytes"] for row in pending)
+    ticked_bytes = sum(row["missing_bytes"] for row in pending if row["model_id"] in recommended)
+    # The list is not wrapped in the install form: each installed model has its own Remove form, and HTML has no
+    # nested forms (a browser drops the inner tag and lets its end tag close the outer one, which left the Download
+    # button doing nothing). The install controls point at the form by id instead.
+    form = (
+        f'<form id=install-form method=post action=/setup/install><input type=hidden name=csrf value="{token}"></form>'
+        f'<ul class=models>{"".join(row_html(row) for row in rows)}</ul>'
+        '<div class=hero-actions><button class=primary type=submit form=install-form>Download selected models</button>'
+        '<button class=ghost type=submit form=install-form formaction=/setup/cancel id=cancel-install hidden>Cancel download</button>'
+        f'<span class=muted><strong id=selected-size>Selected: {ticked_bytes / 1024**3:.1f} GB</strong> of '
+        f'{total / 1024**3:.1f} GB not yet installed. Downloads resume if interrupted and every file is checked against '
+        'a pinned SHA-256 before it is used.</span></div>'
+    )
+    return (
+        '<div class=crumb><a href=/>&larr; Projects</a></div><section class="card hero"><p class=eyebrow>First-time setup</p>'
+        '<h1>Set up your local AI models</h1>'
+        '<p class=lede>Studio runs entirely on this computer. Pick the models you want; the fast set below is ticked by default.</p>'
+        f'<p><span class=badge>{gpu_line}</span></p>{engines}'
+        '<div id=install-progress class="card progress-panel" aria-live=polite hidden></div>'
+        f'{form}</section>'
+        '<style>.models{list-style:none;padding:0;display:flex;flex-direction:column;gap:12px}.model{border:1px solid var(--border);border-radius:12px;padding:12px 14px}'
+        '.model .row,.files .row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.model .action{display:flex;gap:8px;align-items:center}'
+        '.bar{height:10px;border-radius:99px;background:var(--surface-sunken,#080c0e);overflow:hidden;margin:6px 0}.bar span{display:block;height:100%;background:var(--accent,#ec6f3d);transition:width .4s}'
+        '.files{list-style:none;padding:0}.accept{display:block;margin-top:6px}form.inline{display:inline}.progress-panel pre{max-height:200px;overflow:auto}</style>'
+        '<script src="/static/setup.js" defer></script>'
     )
 
 
@@ -2265,6 +2681,14 @@ class StudioServer(NamedTuple):
         return f"http://{host}:{port}"
 
 
+def _ollama_url() -> str:
+    """Where the reviewer server lives: the configured URL, or Ollama's own default when nothing is configured yet."""
+    configured = str(studio_overrides(resolve_settings(profile="simple")).get("localdeploy_url") or "")
+    if not configured or ":8000" in configured:
+        return "http://127.0.0.1:11434"
+    return configured.rstrip("/").removesuffix("/v1")
+
+
 def build_server(
     workspace: Path,
     *,
@@ -2272,6 +2696,7 @@ def build_server(
     port: int = 8766,
     allow_non_loopback: bool = False,
     coordinator_factory=None,
+    installer_factory=None,
 ) -> StudioServer:
     """Construct the Studio HTTP server without running it.
 
@@ -2290,6 +2715,7 @@ def build_server(
         )
     store = StudioStore(workspace)
     csrf = secrets.token_urlsafe(32)
+    installer = (installer_factory or (lambda: ModelInstaller(ollama_url=_ollama_url())))()
 
     class Handler(BaseHTTPRequestHandler):
         def _headers(self, status: HTTPStatus, content_type: str, length: int) -> None:
@@ -2336,6 +2762,15 @@ def build_server(
                 elif path == "/favicon.ico":
                     self._headers(HTTPStatus.OK, "image/svg+xml", len(_FAVICON))
                     self.wfile.write(_FAVICON)
+                elif path.startswith("/run/") and path.endswith("/report"):
+                    from .run_report import build_run_report
+
+                    run_id = unquote(path.split("/")[2])
+                    payload = build_run_report(
+                        store.load(run_id), lambda relative: _artifact_url(run_id, relative)
+                    ).encode("utf-8")
+                    self._headers(HTTPStatus.OK, "text/html; charset=utf-8", len(payload))
+                    self.wfile.write(payload)
                 elif path.startswith("/run/"):
                     parts = path.split("/")
                     if len(parts) >= 5 and parts[3] == "stage":
@@ -2374,6 +2809,37 @@ def build_server(
                     self.wfile.write(payload)
                 elif path == "/api/active-runs":
                     payload = json.dumps(_active_runs_payload(store)).encode("utf-8")
+                    self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(payload))
+                    self.wfile.write(payload)
+                elif path == "/setup":
+                    self.page("Set up your local AI models", _setup_page(installer, csrf))
+                elif path == "/static/setup.js":
+                    payload = SETUP_JS.encode("utf-8")
+                    self._headers(HTTPStatus.OK, "text/javascript; charset=utf-8", len(payload))
+                    self.wfile.write(payload)
+                elif path == "/api/setup/progress":
+                    payload = json.dumps(installer.snapshot()).encode("utf-8")
+                    self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(payload))
+                    self.wfile.write(payload)
+                elif path == "/api/setup/models":
+                    import sys as _sys
+
+                    hardware = detect_hardware()
+                    platform = {"win32": "windows", "darwin": "darwin"}.get(_sys.platform, "linux")
+                    payload = json.dumps(
+                        {
+                            "platform": platform,
+                            "gpu_memory_gb": hardware.vram_total_gb,
+                            "recommended": recommended_models(hardware.vram_total_gb),
+                            "models": installer.overview(platform),
+                        }
+                    ).encode("utf-8")
+                    self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(payload))
+                    self.wfile.write(payload)
+                elif path == "/api/v1/judge-agreement":
+                    from .agreement import agreement_report
+
+                    payload = json.dumps(agreement_report(store.list()), indent=2).encode("utf-8")
                     self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(payload))
                     self.wfile.write(payload)
                 elif path == "/api/v1/projects":
@@ -2447,7 +2913,17 @@ def build_server(
                         raise ValueError("another Studio job is already running for this asset")
                     self.redirect("/run/" + quote(run_id))
                     return
-                values = _form(self)
+                source_upload: tuple[str, bytes] | None = None
+                lists: dict[str, list[str]] = {}
+                if path == "/runs" and self.headers.get("Content-Type", "").startswith("multipart/form-data"):
+                    fields = _multipart_form(self, max_bytes=21 * 1024 * 1024)
+                    chosen = fields.pop("source_image", None)
+                    if isinstance(chosen, tuple) and chosen[0] and chosen[1]:
+                        source_upload = chosen
+                    values = {key: value for key, value in fields.items() if isinstance(value, str)}
+                else:
+                    lists = _form_lists(self)
+                    values = {key: items[-1] for key, items in lists.items()}
                 if not secrets.compare_digest(values.get("csrf", ""), csrf):
                     raise ValueError("invalid form token")
                 if path == "/demo":
@@ -2456,6 +2932,13 @@ def build_server(
                     self.redirect("/run/" + quote(run_id))
                 elif path == "/runs":
                     description = values.get("description", "").strip()
+                    held = None
+                    if source_upload is None and values.get("pending_image", "").strip():
+                        held = _held_picture(store.workspace, values["pending_image"].strip())
+                        source_upload = (held.name, held.read_bytes())
+                    image_extension = _picture_extension(source_upload[1]) if source_upload is not None else ""
+                    if not description and source_upload is not None:
+                        description = DEFAULT_IMAGE_BRIEF
                     if len(description) < 20:
                         raise ValueError("description must contain at least 20 characters")
                     if len(description) > 12000:
@@ -2495,6 +2978,10 @@ def build_server(
                     # create nothing.
                     missing = coordinator.missing_services(overrides)
                     if missing:
+                        pending_image = held.name if held is not None else (
+                            _hold_picture(store.workspace, source_upload[1], image_extension)
+                            if source_upload is not None else ""
+                        )
                         self.page(
                             "Start your local AI services",
                             _services_needed(
@@ -2506,15 +2993,30 @@ def build_server(
                                 must_have_features=must_have,
                                 generation_options={
                                     key: values[key] for key in (
+                                        "autonomy", "optimizer",
                                         "concept_backend", "spec_strategy", "device_policy", "checkpoint",
                                         "model", "concept_steps", "concept_cfg", "concept_candidates",
                                     ) if values.get(key, "").strip()
                                 },
+                                pending_image=pending_image,
                             ),
                         )
                         return
                     run_id = _slug()
-                    application.create_project(run_id, description, overrides)
+                    if source_upload is not None:
+                        # The picture was validated above; store it inside the run and only then start the run, so
+                        # D0 and D1 can rely on it being there.
+                        image_bytes = source_upload[1]
+                        overrides["source_image"] = f"source/reference{image_extension}"
+                        project = application.create_project(run_id, description, overrides, start=False)
+                        target = store.run_root(run_id) / "source" / f"reference{image_extension}"
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(image_bytes)
+                        if held is not None:
+                            held.unlink(missing_ok=True)
+                        application.resume(run_id)
+                    else:
+                        application.create_project(run_id, description, overrides)
                     self.redirect("/run/" + quote(run_id))
                 elif path.startswith("/run/") and path.endswith("/decision"):
                     run_id = unquote(path.split("/")[2])
@@ -2573,6 +3075,23 @@ def build_server(
                     run_id = unquote(path.split("/")[2])
                     application.set_archived(run_id, True)
                     self.redirect("/")
+                elif path == "/setup/install":
+                    selected = lists.get("models", [])
+                    if not selected:
+                        raise ValueError("tick at least one model to download")
+                    installer.start(selected, accepted=set(lists.get("accept", [])))
+                    self.redirect("/setup")
+                elif path == "/setup/cancel":
+                    installer.cancel()
+                    self.redirect("/setup")
+                elif path == "/setup/remove":
+                    freed = installer.remove(values.get("model_id", ""))
+                    print(f"Text2Model Forge Studio removed {values.get('model_id')} ({freed / 1024**3:.2f} GB)")
+                    self.redirect("/setup")
+                elif path.startswith("/run/") and path.endswith("/confirm-release"):
+                    run_id = unquote(path.split("/")[2])
+                    store.confirm_release(run_id, values.get("confirmed_by", ""), "Confirmed in Studio.")
+                    self.redirect("/run/" + quote(run_id))
                 elif path.startswith("/run/") and path.endswith("/unarchive"):
                     run_id = unquote(path.split("/")[2])
                     application.set_archived(run_id, False)

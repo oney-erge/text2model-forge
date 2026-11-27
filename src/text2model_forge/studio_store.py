@@ -13,6 +13,7 @@ from typing import Any
 import uuid
 
 from .studio_models import (
+    utc_now,
     StudioEvidence,
     StudioHumanDecision,
     StudioQwenReview,
@@ -398,6 +399,7 @@ class StudioStore:
             downstream.evidence = []
             downstream.qwen_reviews = []
             downstream.pending_overrides = {}
+            downstream.optimizer_proposals = []
             downstream.error = None
             downstream.progress_phase = "waiting"
             downstream.progress_current = 0
@@ -415,6 +417,11 @@ class StudioStore:
             downstream.state = "pending"
             downstream.progress = 0
             downstream.message = reason
+        # A release confirmation vouches for one final asset. Reopening the final gate withdraws it; the event log
+        # keeps the record of who confirmed what.
+        if any(stage.stage_id == "D10" for stage in run.stages[index:]):
+            run.release_confirmed_by = None
+            run.release_confirmed_at = None
 
     def decide(
         self,
@@ -427,8 +434,13 @@ class StudioStore:
         overrides: dict[str, Any] | None = None,
         target_stage_id: str | None = None,
         assisted_by_review_id: str | None = None,
+        actor: str = "human",
+        judge: dict[str, Any] | None = None,
     ) -> StudioRun:
-        """Record one human decision at a stage gate.
+        """Record one decision at a stage gate -- a person's, or the AI judge's under the autonomy policy.
+
+        `actor="ai_judge"` goes through every check and state transition a person's decision does; `judge`
+        carries its provenance (model, review id, confidence, needs_attention, autonomy level).
 
         approve: pick a candidate and unlock the next stage.
         reject: comment required; Qwen's next attempt sees it.
@@ -533,6 +545,12 @@ class StudioStore:
                 overrides=overrides or {},
                 target_stage_id=target_stage_id if decision == "rollback" else None,
                 assisted_by_review_id=assisted_by_review_id,
+                actor=actor,
+                judge_model=(judge or {}).get("model"),
+                judge_review_id=(judge or {}).get("review_id"),
+                judge_confidence=(judge or {}).get("confidence"),
+                needs_attention=bool((judge or {}).get("needs_attention", False)),
+                autonomy_level=(judge or {}).get("autonomy_level"),
             )
             stage.human_decisions.append(record)
             if decision != "rollback":
@@ -586,12 +604,58 @@ class StudioStore:
             self.save(run)
             return run
 
+    def confirm_release(self, run_id: str, confirmed_by: str, comment: str = "") -> StudioRun:
+        """A person accepts an asset whose final approval was made by the AI judge.
+
+        Recorded as an event and on the run, never as a rewrite of the AI decision: the history keeps showing
+        who approved what, and this adds who later took responsibility for releasing it.
+        """
+        confirmed_by = confirmed_by.strip()
+        if not confirmed_by:
+            raise ValueError("say who is confirming the release")
+        with self._lock:
+            run = self.load(run_id)
+            if run.stage("D10").state != "approved":
+                raise ValueError("only a run whose final gate is approved can be confirmed for release")
+            run.release_confirmed_by = confirmed_by
+            run.release_confirmed_at = utc_now()
+            self.event(run, "release_confirmed", {"confirmed_by": confirmed_by, "comment": comment.strip()})
+            return run
+
     def artifact_path(self, run_id: str, relative_path: str) -> Path:
         root = self.run_root(run_id).resolve()
         target = (root / relative_path).resolve()
         if root not in target.parents or not target.is_file():
             raise FileNotFoundError("artifact not found")
         return target
+
+    def active_seconds(self, run_id: str) -> float:
+        """Seconds of pipeline work spent on this run, summed over every resume; the run budget is measured on it."""
+        path = self.run_root(run_id) / "active_time.json"
+        if not path.is_file():
+            return 0.0
+        return float(json.loads(path.read_text(encoding="utf-8")).get("seconds", 0.0))
+
+    def add_active_seconds(self, run_id: str, seconds: float) -> None:
+        """Count time spent on a stage. Kept beside run.json, not in it: this is written after a stage has already
+        published its result, and bumping the run's revision then would make a decision or upload that had just
+        loaded the run fail with a conflict."""
+        if seconds <= 0:
+            return
+        with self._lock:
+            path = self.run_root(run_id) / "active_time.json"
+            temporary = path.with_suffix(".json.tmp")
+            temporary.write_text(json.dumps({"seconds": self.active_seconds(run_id) + seconds}), encoding="utf-8")
+            temporary.replace(path)
+
+    def set_run_budget(self, run_id: str, max_run_minutes: float) -> StudioRun:
+        """Change a stopped run's time limit so it can continue. Recorded, because it changes what the run may cost."""
+        with self._lock:
+            run = self.load(run_id)
+            previous = run.budgets.max_run_minutes
+            run.budgets = run.budgets.model_copy(update={"max_run_minutes": float(max_run_minutes)})
+            self.event(run, "run_budget_changed", {"from_minutes": previous, "to_minutes": float(max_run_minutes)})
+            return run
 
     def set_archived(self, run_id: str, archived: bool) -> StudioRun:
         """Flip a run's dashboard visibility. Never touches `state` or any

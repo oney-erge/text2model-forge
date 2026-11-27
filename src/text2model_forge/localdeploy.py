@@ -7,6 +7,24 @@ from typing import Any, Generic, TypeVar
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from . import trace
+
+
+def _usage(envelope: dict[str, Any]) -> dict[str, Any]:
+    """What one reply cost: tokens, why it stopped, and how long the hidden reasoning ran."""
+    try:
+        choice = envelope["choices"][0]
+        message = choice.get("message") or {}
+        usage = envelope.get("usage") or {}
+        return {
+            "prompt_tokens": usage.get("prompt_tokens"),
+            "completion_tokens": usage.get("completion_tokens"),
+            "finish_reason": choice.get("finish_reason"),
+            "reasoning_chars": len(str(message.get("reasoning") or "")),
+        }
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return {}
+
 
 T = TypeVar("T", bound=BaseModel)
 Sender = Callable[[dict[str, Any]], dict[str, Any]]
@@ -80,10 +98,17 @@ class LocalDeployStructuredClient(Generic[T]):
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
-        envelope = self._sender(payload)
-        if _reasoning_exhausted(envelope):
-            envelope = self._sender({**payload, "reasoning_effort": "none"})
-        return str(envelope["choices"][0]["message"]["content"])
+        described, images, image_bytes = trace.describe_messages(payload["messages"])
+        with trace.span("llm", "free_text", model=model, images=images, image_bytes=image_bytes) as span:
+            envelope = self._sender(payload)
+            if _reasoning_exhausted(envelope):
+                envelope = self._sender({**payload, "reasoning_effort": "none"})
+            span.update(_usage(envelope))
+            content = str(envelope["choices"][0]["message"]["content"])
+            span["call"] = trace.save_llm_call(
+                {"purpose": "free_text", "model": model, "messages": described, "answer": content, **_usage(envelope)}
+            )
+        return content
 
     def request(
         self,
@@ -94,9 +119,38 @@ class LocalDeployStructuredClient(Generic[T]):
         max_attempts: int = 2,
         temperature: float = 0.0,
         max_tokens: int = 2048,
+        reasoning_effort: str | None = None,
     ) -> T:
         if max_attempts < 1 or max_attempts > 3:
             raise ValueError("max_attempts must be between 1 and 3")
+        described, images, image_bytes = trace.describe_messages(messages)
+        attempts: list[dict[str, Any]] = []
+        with trace.span("llm", response_model.__name__, model=model, images=images, image_bytes=image_bytes) as span:
+            try:
+                return self._request(
+                    model=model, messages=messages, response_model=response_model, max_attempts=max_attempts,
+                    temperature=temperature, max_tokens=max_tokens, attempts=attempts, reasoning_effort=reasoning_effort,
+                )
+            finally:
+                span["attempts"] = len(attempts)
+                for key in ("prompt_tokens", "completion_tokens", "reasoning_chars"):
+                    span[key] = sum(int(item.get(key) or 0) for item in attempts)
+                span["call"] = trace.save_llm_call(
+                    {"purpose": response_model.__name__, "model": model, "messages": described, "attempts": attempts}
+                )
+
+    def _request(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        response_model: type[T],
+        max_attempts: int,
+        temperature: float,
+        max_tokens: int,
+        attempts: list[dict[str, Any]],
+        reasoning_effort: str | None = None,
+    ) -> T:
         working_messages = [dict(message) for message in messages]
         errors: list[str] = []
         schema = response_model.model_json_schema()
@@ -117,10 +171,14 @@ class LocalDeployStructuredClient(Generic[T]):
                     },
                 },
             }
-            if disable_reasoning:
-                payload["reasoning_effort"] = "none"
+            if disable_reasoning or reasoning_effort:
+                payload["reasoning_effort"] = "none" if disable_reasoning else reasoning_effort
             try:
                 envelope = self._sender(payload)
+                attempts.append({
+                    **_usage(envelope),
+                    "answer": str(((envelope.get("choices") or [{}])[0].get("message") or {}).get("content") or "")[:20000],
+                })
                 if _reasoning_exhausted(envelope) and attempt < max_attempts:
                     errors.append(f"attempt {attempt}: reasoning exhausted the response token budget")
                     disable_reasoning = True
@@ -130,6 +188,8 @@ class LocalDeployStructuredClient(Generic[T]):
             except (KeyError, IndexError, TypeError, ValidationError, ValueError) as exc:
                 summary = str(exc).replace("\n", " ")[:1200]
                 errors.append(f"attempt {attempt}: {summary}")
+                if attempts:
+                    attempts[-1]["error"] = summary
                 if attempt >= max_attempts:
                     break
                 prior = str(locals().get("content", ""))[:4000]

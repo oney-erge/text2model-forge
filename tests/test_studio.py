@@ -164,6 +164,19 @@ class FakeQwen:
         )
         return review, True
 
+    def review_delivery(self, spec, stage, selected_concept, delivery_board, metrics):
+        return StudioQwenReview(
+            review_id=f"d10-review-{stage.iteration}",
+            stage_id="D10",
+            iteration=stage.iteration,
+            summary="The delivered asset matches the approved concept.",
+            strengths=["identity preserved"],
+            candidate_ranking=[f"d10-i{stage.iteration:02d}-final-board"],
+            recommended_evidence_id=f"d10-i{stage.iteration:02d}-final-board",
+            confidence=0.85,
+            hard_requirements_satisfied=True,
+        )
+
     def review_deformable_rig(self, spec, stage, selected_concept, stress_board, metrics):
         return StudioQwenReview(
             review_id=f"d4-review-{stage.iteration}",
@@ -2320,6 +2333,8 @@ def test_a_static_prop_runs_the_whole_chain_end_to_end(
     completion = _completion_panel(completed)
     assert "Download final GLB" in completion
     assert final_glb.relative_path in completion
+    assert "Selected concept" in completion
+    assert "Finished model" in completion
 
 
 def test_static_delivery_rejects_an_invalid_glb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3357,3 +3372,39 @@ def test_preflight_reports_a_streaming_comfyui_before_the_run_starts(
         lambda url, timeout=8.0: {"system": {"argv": ["main.py", "--reserve-vram", "0.4"]}},
     )
     assert check_comfy_memory_mode({"comfy_url": "http://127.0.0.1:8188"}).status == "ok"
+
+
+def test_chroma_alpha_removes_backdrop_seen_through_the_subject(tmp_path: Path) -> None:
+    """A stool's openings between the legs showed the green screen; left in, image-to-3D built them as walls and in
+    one clean-machine run flattened the whole stool into a plate."""
+    source = tmp_path / "frame.png"
+    image = Image.new("RGB", (160, 160), (38, 170, 85))
+    for x in range(30, 130):
+        for y in range(30, 130):
+            image.putpixel((x, y), (130, 90, 50))
+    for x in range(55, 105):  # an opening in the frame showing the backdrop, as flat as the backdrop itself
+        for y in range(55, 105):
+            image.putpixel((x, y), (40, 168, 84))
+    for x in range(35, 45):  # a green detail on the subject of a clearly different green stays
+        for y in range(35, 45):
+            image.putpixel((x, y), (20, 120, 60))
+    image.save(source)
+
+    output = tmp_path / "keyed.png"
+    metrics = make_chroma_alpha(source, output)
+    result = Image.open(output).convert("RGBA")
+    assert result.getpixel((80, 80))[3] == 0 and result.convert("RGB").getpixel((80, 80)) == (255, 255, 255)
+    assert result.getpixel((40, 40))[3] == 255 and result.getpixel((120, 120))[3] == 255
+    assert metrics["enclosed_backdrop_fraction"] > 0.08
+
+
+def test_every_value_the_cleanup_optimizer_can_propose_passes_override_validation() -> None:
+    """The optimizer gained component_policy=drop_fragments while decision-time validation still refused it, so
+    applying its own proposal by hand failed."""
+    from typing import get_args
+
+    from text2model_forge.stage_optimizer import CleanupComponentPolicy
+    from text2model_forge.studio_models import validate_stage_overrides
+
+    for value in get_args(CleanupComponentPolicy.model_fields["component_policy"].annotation):
+        validate_stage_overrides({"component_policy": value})

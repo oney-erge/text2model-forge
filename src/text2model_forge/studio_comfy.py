@@ -10,6 +10,9 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from . import trace
+
+import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 
@@ -581,7 +584,7 @@ class StudioComfyClient:
             return StudioComfyError(
                 f"ComfyUI is not running at {self.base_url}, so {what} could not complete. "
                 "Start it with: python main.py --listen 127.0.0.1 --port 8188 "
-                "--normalvram --reserve-vram 0.75 --preview-method none"
+                "--reserve-vram 0.75 --preview-method none"
             )
         return StudioComfyError(f"ComfyUI request failed for {what}: {exc}")
 
@@ -670,6 +673,10 @@ class StudioComfyClient:
         destination: Path,
         timeout_seconds: float = 900,
     ) -> list[Path]:
+        with trace.span("comfy", "generate", **trace.comfy_workflow_summary(workflow)) as span:
+            return self._generate(workflow, destination, timeout_seconds, span)
+
+    def _generate(self, workflow: dict[str, Any], destination: Path, timeout_seconds: float, span: dict[str, Any]) -> list[Path]:
         submitted = self._json("/prompt", {"prompt": workflow})
         if not isinstance(submitted, dict) or submitted.get("node_errors"):
             raise StudioComfyError(f"ComfyUI rejected workflow: {submitted}")
@@ -691,6 +698,7 @@ class StudioComfyClient:
             time.sleep(0.75)
         if history is None:
             raise StudioComfyError(f"ComfyUI timed out after {timeout_seconds}s")
+        span.update(trace.comfy_history_timing(history))
         destination.mkdir(parents=True, exist_ok=True)
         outputs = []
         for node in history.get("outputs", {}).values():
@@ -822,6 +830,81 @@ def hunyuan3d_workflow(
     }
 
 
+def _components(mask: np.ndarray) -> np.ndarray:
+    """4-connected components of a boolean image (0 = outside the mask), built from the runs in each row."""
+    labels = np.zeros(mask.shape, np.int64)
+    parent: list[int] = [0]
+
+    def find(item: int) -> int:
+        while parent[item] != item:
+            parent[item] = parent[parent[item]]
+            item = parent[item]
+        return item
+
+    previous: list[tuple[int, int, int]] = []
+    for y in range(mask.shape[0]):
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], mask[y].view(np.int8), [0]))))
+        current: list[tuple[int, int, int]] = []
+        index = 0
+        for start, end in zip(edges[0::2].tolist(), edges[1::2].tolist()):
+            while index < len(previous) and previous[index][1] <= start:
+                index += 1
+            identifier, probe = 0, index
+            while probe < len(previous) and previous[probe][0] < end:
+                other = find(previous[probe][2])
+                if not identifier:
+                    identifier = other
+                elif other != identifier:
+                    parent[other] = identifier
+                probe += 1
+            if not identifier:
+                identifier = len(parent)
+                parent.append(identifier)
+            labels[y, start:end] = identifier
+            current.append((start, end, identifier))
+        previous = current
+    roots = np.array([find(item) for item in range(len(parent))])
+    return roots[labels]
+
+
+def _enclosed_backdrop(rgb: np.ndarray, background: np.ndarray, greenish: np.ndarray) -> np.ndarray:
+    """Backdrop seen through openings in the subject (between a stool's legs), which a fill from the border never
+    reaches. Left in, image-to-3D built every such gap as a solid wall.
+
+    An enclosed greenish region of at least 0.05% of the image counts when its median matches the backdrop measured
+    beside it at the same height (within 18 RGB units; real gaps measured 2-11, a same-green emblem 20), and only its
+    pixels near that colour are removed, so green details on the subject stay.
+    """
+    height, width = background.shape
+    rows = np.zeros((height, 3), np.float64)
+    known = np.zeros(height, bool)
+    for y in range(height):
+        band = rgb[max(0, y - 4): y + 5][background[max(0, y - 4): y + 5]]
+        if len(band):
+            rows[y], known[y] = np.median(band, axis=0), True
+    if not known.any():
+        return np.zeros_like(background)
+    rows = np.stack([np.interp(np.arange(height), np.flatnonzero(known), rows[known, c]) for c in range(3)], axis=1)
+    distance = np.sqrt(((rgb.astype(np.float64) - rows[:, None, :]) ** 2).sum(axis=2))
+    enclosed = greenish & ~background
+    labels = _components(enclosed)
+    ids, counts = np.unique(labels[labels > 0], return_counts=True)
+    matching = [
+        identifier for identifier in ids[counts >= max(1, int(0.0005 * enclosed.size))]
+        if np.median(distance[labels == identifier]) <= 18
+    ]
+    found = np.isin(labels, matching) & (distance <= 30)
+    # Take the anti-aliased rim around each gap with it.
+    for _ in range(2):
+        rim = np.zeros_like(found)
+        rim[1:] |= found[:-1]
+        rim[:-1] |= found[1:]
+        rim[:, 1:] |= found[:, :-1]
+        rim[:, :-1] |= found[:, 1:]
+        found |= rim & greenish
+    return found
+
+
 def make_chroma_alpha(
     source: Path,
     output: Path,
@@ -849,55 +932,20 @@ def make_chroma_alpha(
     """
     with Image.open(source).convert("RGB") as image:
         width, height = image.size
-        pixels = image.load()
-        background = bytearray(width * height)
+        # Green-over-BLUE is the reliable discriminator, and green-over-red only has to be near-neutral. Measured on
+        # a real SDXL knight render: backdrop pixels ran g/b 1.24-2.08 (including vignetted corners as dark as
+        # (30,30,16)), while plate armour ran g/b 0.98-1.32 and the red surcoat far below on g/r. Requiring
+        # g >= r * 1.18, as this once did, rejected those dark corners -- half the backdrop survived into the mesh.
+        # Edge connectivity is the safety mechanism, not a detail: the same render has strongly green bounce-light on
+        # the armour -- (20,79,2) and (50,68,21) -- which any purely per-pixel colour test would cut holes through.
+        rgb = np.asarray(image)
+        greenish = (rgb[:, :, 1] >= rgb[:, :, 2] * 1.20) & (rgb[:, :, 1] >= rgb[:, :, 0] * 0.95)
+        labels = _components(greenish)
+        border = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
+        removed = np.isin(labels, border[border > 0])
 
-        def is_backdrop(x: int, y: int) -> bool:
-            red, green, blue = pixels[x, y]
-            # Green-over-BLUE is the reliable discriminator, and green-over-red
-            # only has to be near-neutral. Measured on a real SDXL knight
-            # render: backdrop pixels ran g/b 1.24-2.08 (including vignetted
-            # corners as dark as (30,30,16)), while plate armour ran g/b
-            # 0.98-1.32 and the red surcoat far below on g/r. Requiring
-            # g >= r * 1.18, as this once did, rejected those dark corners --
-            # the fill could not seed there and half the backdrop survived
-            # into the mesh.
-            return green >= blue * 1.20 and green >= red * 0.95
-
-        queue: list[tuple[int, int]] = []
-        for x in range(width):
-            if is_backdrop(x, 0):
-                queue.append((x, 0))
-            if is_backdrop(x, height - 1):
-                queue.append((x, height - 1))
-        for y in range(height):
-            if is_backdrop(0, y):
-                queue.append((0, y))
-            if is_backdrop(width - 1, y):
-                queue.append((width - 1, y))
-
-        # Edge connectivity is the safety mechanism, not a detail: the same
-        # render has strongly green bounce-light on the armour -- (20,79,2)
-        # and (50,68,21) -- which any purely per-pixel colour test would cut
-        # holes through. Those pixels are enclosed by the subject, so a fill
-        # seeded only from the border can never reach them.
-        while queue:
-            x, y = queue.pop()
-            offset = y * width + x
-            if background[offset] or not is_backdrop(x, y):
-                continue
-            background[offset] = 1
-            if x:
-                queue.append((x - 1, y))
-            if x + 1 < width:
-                queue.append((x + 1, y))
-            if y:
-                queue.append((x, y - 1))
-            if y + 1 < height:
-                queue.append((x, y + 1))
-
-        alpha = Image.new("L", (width, height))
-        alpha.putdata([0 if value else 255 for value in background])
+        enclosed = _enclosed_backdrop(rgb, removed, greenish)
+        alpha = Image.fromarray(np.where(removed | enclosed, 0, 255).astype(np.uint8), "L")
         alpha = alpha.filter(ImageFilter.GaussianBlur(radius=0.8))
         result = image.convert("RGBA")
         # Flatten the removed backdrop to white in the COLOUR channels, not
@@ -921,6 +969,7 @@ def make_chroma_alpha(
             "height": height,
             "transparent_fraction": transparent / total,
             "opaque_fraction": opaque / total,
+            "enclosed_backdrop_fraction": float(enclosed.sum()) / total,
             "meaningful_alpha": transparent >= total * 0.01 and opaque >= total * 0.01,
         }
         if not metrics["meaningful_alpha"]:

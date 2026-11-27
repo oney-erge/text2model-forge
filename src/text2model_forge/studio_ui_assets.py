@@ -336,6 +336,7 @@ textarea::placeholder, input::placeholder { color: #718086; opacity: 1; }
 .workspace-main > * + * { margin-top: 14px; }
 .workspace-main .section-head { margin: 0 0 14px; }
 .completion { margin-top: 18px; }
+.completion img { display: block; width: 100%; height: min(58vh, 620px); min-height: 380px; object-fit: contain; border: 1px solid var(--border); border-radius: 10px; background: #0d1417; }
 .phase-list { display: grid; gap: 5px; }
 .phase-link {
   display: grid;
@@ -458,6 +459,7 @@ code { padding: 2px 5px; }
     backdrop-filter: blur(16px);
   }
   .glb-preview { height: 440px; min-height: 300px; }
+  .completion img { height: 440px; min-height: 300px; }
   .control-grid { grid-template-columns: minmax(0, 1fr); }
   .section-head { align-items: start; flex-direction: column; }
   .hide-mobile { display: none !important; }
@@ -474,6 +476,7 @@ code { padding: 2px 5px; }
   .hero-actions > *, .actions > *, button, .button { width: 100%; }
   .timeline .stage { flex-basis: 118px; }
   .glb-preview { height: 360px; }
+  .completion img { height: 360px; }
   .decision-primary { margin-inline: 0; padding-inline: 0; }
   .decision-more .actions { grid-template-columns: minmax(0, 1fr); }
 }

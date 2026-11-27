@@ -7,15 +7,24 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 from typing import Any
 
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
+from text2model_forge import trace
 from text2model_forge.sprites.bake import _run_blender as run_bake_blender
 from text2model_forge.sprites.bake import bake_texture_master
-from text2model_forge.sprites.overpaint import DEPTH_CONTROLNET, _registered_model_hash
+from text2model_forge.sprites.overpaint import DEPTH_CONTROLNET, _registered_model_hash, sampler_settings
+
+# The orbit ring looks slightly down at the asset, so surfaces that face down (the underside of a stool's seat, a
+# table top's lower face) are seen by no camera. The projection fails any asset whose unseen vertices exceed 8% (a
+# hard gate that is not relaxed), so a static prop gets two views from below as well. A deformable character stands
+# on its feet and never shows its underside, so it keeps the two views from above that the Blender script defaults to.
+ABOVE_VIEWS = [{"yaw": 210.0, "elevation": 58.0}, {"yaw": 330.0, "elevation": 58.0}]
+UNDERSIDE_VIEWS = [{"yaw": 210.0, "elevation": -50.0}, {"yaw": 330.0, "elevation": -50.0}]
 
 
 def _cached_models_match_registry(provenance: dict[str, Any], config: Path, checkpoint: str, controlnet: str) -> bool:
@@ -128,6 +137,7 @@ def _config(
     dimensions = [float(item) for item in spec.get("dimensions_m", [1.0, 1.8, 1.0])]
     view_scale = max(dimensions) * 1.75
     animated = bool(spec.get("animations")) and spec.get("behavior") == "deformable_animated"
+    steps, cfg, sampler = sampler_settings(args.checkpoint)
     config = {
         "schema_version": 1,
         "id": f"text2model_{asset_id}_surface",
@@ -140,8 +150,9 @@ def _config(
             "enabled": False,
             "checkpoint": args.checkpoint,
             "seed": args.seed,
-            "steps": 7,
-            "cfg": 2.5,
+            "steps": steps,
+            "cfg": cfg,
+            "sampler": sampler,
             "prompt": positive,
             "negative": negative,
             "control_strength": 0.72,
@@ -150,6 +161,7 @@ def _config(
             "enabled": True,
             "baked_source": str(baked),
             "views": 6,
+            "extra_views": ABOVE_VIEWS if animated else ABOVE_VIEWS + UNDERSIDE_VIEWS,
             "view_size": 512,
             "view_scale": view_scale,
             "view_elevation": 14.0,
@@ -161,6 +173,8 @@ def _config(
             "control_strength": 0.72,
             "work_root": str(work),
             "icons_output": str(output / "icons"),
+            # Nothing downstream reads icons; skipping them saves a Blender launch.
+            "icons": False,
         },
     }
     if animated:
@@ -188,6 +202,7 @@ def _run_blender(command: list[str], *, work: Path) -> None:
         )
     else:
         completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    trace.record_marked_lines(completed.stdout)
     if completed.returncode != 0:
         error_path = work / "semantic_surface_error.txt"
         detail = error_path.read_text(encoding="utf-8") if error_path.is_file() else ""
@@ -294,10 +309,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         ]
         if args.asset_spec is not None:
             baseline_command.extend(["--asset-spec", str(args.asset_spec.resolve())])
-        _run_blender(
-            baseline_command,
-            work=output,
-        )
+        with trace.span("surface", "semantic_baseline"):
+            _run_blender(baseline_command, work=output)
         for stale_anchor in (output / "anchors").glob("text2model_*_surface.anchor*.png"):
             stale_anchor.unlink()
     baked = output / "text2model_surface_master.blend"
@@ -324,15 +337,17 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         ):
             provenance = candidate
     if provenance is None:
-        provenance = bake_texture_master(
-            config_path,
-            repo,
-            str(blender),
-            base_url=args.comfy_url,
-            timeout_seconds=args.timeout_seconds,
-            force=args.force,
-        )
+        with trace.span("surface", "paint_and_bake"):
+            provenance = bake_texture_master(
+                config_path,
+                repo,
+                str(blender),
+                base_url=args.comfy_url,
+                timeout_seconds=args.timeout_seconds,
+                force=args.force,
+            )
     projection_report_path = output / "painted_vertex_projection.json"
+    projection_started = time.perf_counter()
     _run_blender(
         [
             str(blender),
@@ -354,6 +369,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         ],
         work=output,
     )
+    trace.record("surface", "vertex_projection", time.perf_counter() - projection_started)
     projection_report = json.loads(projection_report_path.read_text(encoding="utf-8"))
     provenance["final_surface_method"] = projection_report["method"]
     provenance["projection_report"] = str(projection_report_path)
@@ -361,14 +377,16 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     _write_json(output / "surface_provenance.json", provenance)
     metadata = json.loads((output / "work" / "views.json").read_text(encoding="utf-8"))
     verification = output / "verification"
-    run_bake_blender(
-        str(blender),
-        baked,
-        "render-views",
-        config_path,
-        verification,
-        repo,
-    )
+    with trace.span("surface", "verification_renders"):
+        run_bake_blender(
+            str(blender),
+            baked,
+            "render-views",
+            config_path,
+            verification,
+            repo,
+            extra=("--beauty-only",),
+        )
     board, image_metrics = _review_board(
         output,
         list(metadata["views"]),
