@@ -1,6 +1,6 @@
 # Public-readiness assessment
 
-Snapshot date: 2026-08-16.
+Historical assessment from 16 August 2026. The execution order and evidence below describe that snapshot. For the current preview, measured GPU runs and release criteria, use the [maintained plan](plan.md#where-it-stands).
 
 ## Cold assessment
 

@@ -37,7 +37,8 @@ period, minor versions may change experimental worker and UI contracts.
 - **Brief checks**: D1 checks every concept against what the brief counts (legs, wheels, drawers, one object, round
   seat), adds prompt words that make the image model draw them, and keeps generating until one passes.
 - **Measured gates**: D2, D3 and D10 reject on measured geometry (supports, seat, sheets, strands, floating pieces,
-  holes, budget) before asking the model; D10 also records a visual checklist in shadow mode.
+  holes, budget). Static D10 defaults to a checklist verdict when measured and visual results are available. `shadow` retains the broad review for comparison.
+- Directional sprite QA compares whole clips across directions, ignores fully transparent RGB and flags side views that may face the same way. [Directional consistency](docs/sprite-renderer.md#directional-consistency)
 - `judge-bench`, `profile` and `campaign` commands; run tracing (`trace.jsonl`, model calls, `env.json`);
   `docs/pipeline.md` and `docs/run-data.md`.
 - `hands-off` profile: never asks and releases AI-approved assets.

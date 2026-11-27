@@ -1,41 +1,44 @@
 # Text2Model Forge
 
-**Describe an asset, or hand it a picture. Get a rigged-ready 3D model back, built and checked step by step by a vision model running on your own computer.**
+Build a local 3D asset from a text brief or a reference image. Studio shows the concept, mesh and painted result, the checks each one passed, and the evidence behind each approval. A local Qwen3.5 9B reviewer can guide retries during concept selection, reconstruction and cleanup. You choose where a person signs off.
 
-Text2Model Forge turns a brief into a 3D asset through eleven reviewed stages. At every stage a local vision
-model (Qwen 3.5 9B through Ollama) looks at the result, scores it against your brief, and when it misses, proposes
-**one typed correction** instead of re-rolling a seed. You decide how often you want to be asked: every step, only
-the two decisions that matter, or never.
+**Developer preview.** The static-prop pipeline can deliver a GLB. Visual quality still needs human inspection. Rigging and donor-clip animation are experimental. [Current capabilities](#what-works-today)
+
+## Try Studio
+
+From a checkout containing this preview, run `./run.sh` on Linux or macOS, or `.\run.bat` on Windows. In Studio, choose **Open offline walkthrough**. You can inspect the sample, its stage evidence and approval history without downloading any models. The walkthrough uses synthetic evidence.
+
+## Try a real asset
+
+After [full stack setup](docs/setup.md#first-run-setup-models-and-blender), leave the services running. Open a second terminal in the checkout and describe a prop. This example saves `stool.glb` and a `stool.bundle/` folder containing the concept, report and approval record.
+
+**Linux or macOS**
 
 ```bash
-git clone https://github.com/oney-erge/text2model-forge && cd text2model-forge
-./run.sh              # Windows: .\run.bat
+.venv/bin/python -m text2model_forge make "A three-legged wooden stool with a round worn seat" --autonomy 3 --use "Game-ready asset" --out stool.glb
 ```
 
-Studio opens in your browser. Open **Set up** to download the models with a progress bar, then:
+**Windows PowerShell**
 
-```bash
-text2model-forge make "an armored paladin with a horned helmet, longsword and kite shield" --autonomy 3 --out paladin.glb
-text2model-forge make --image orc.png --autonomy 2        # start from a picture instead
+```powershell
+.\.venv\Scripts\python.exe -m text2model_forge make "A three-legged wooden stool with a round worn seat" --autonomy 3 --use "Game-ready asset" --out stool.glb
 ```
 
-> **Status: developer preview.** The pipeline, gates, autonomy levels, optimizer loop, installer, CLI and MCP
-> server are covered by 600+ deterministic tests. A complete, human-approved, live text-to-final-asset result on
-> declared hardware has not yet been reproduced, and the optimizer's benefit has not yet been measured on a
-> published corpus. [Read the status table](#what-works-today) before you start a long download.
+Open `stool.bundle/report.html` and inspect the result against the brief. For an image, use `make --image reference.png --autonomy 2` to pick the concept and review the final asset. To run the full recorded stool brief with timing and stage evidence, use the [single-repetition campaign](docs/run-data.md#a-campaign).
+
+**Recorded live run, 26 November 2026.** A three-legged wooden stool with a worn round seat went from brief to packaged GLB in **181 seconds of pipeline work** on an RTX 5090 with Qwen3.5 9B (`speed4`). The final reviewer flagged intersecting or floating legs and missing wood grain. Autopilot saved the 14.4 MB candidate with **needs attention** and held release for a person. This run used the shadow checklist. Running the same brief today exercises the current judge settings. [Measurements and earlier attempts](docs/plan.md#where-it-stands)
+
+On 27 November a five-run campaign used the deciding checklist on the same GPU. Four runs finished in the saved snapshot. One passed the campaign's measured checks, three delivered flagged four-support stools, and the fifth was interrupted at D2. Median time for the four completions was 169.6 s. Human acceptance is still open. [How to read campaign results](docs/run-data.md#a-campaign)
 
 ## How it judges
 
-Measurements answer what geometry can answer (leg count, floating pieces, holes, thin webs, seat shape, triangle
-budget). The vision model is asked one narrow question at a time with the picture that can answer it (*how many leg
-ends stand on the floor?* about the lower part of the concept), answers in a strict schema, and code computes the
-verdict. A concept that misses the brief's counts is regenerated before any 3D work is spent on it.
+Geometry checks measure features such as ground contacts, disconnected pieces and triangle count. At D1 the reviewer answers narrow questions about visible requirements, such as the number of leg ends in the lower part of a concept. At final review the default checklist combines measurements and visual answers when both are available. A required unknown makes the checklist verdict uncertain. Autonomy settings determine what happens to that candidate. [Stage behavior](docs/pipeline.md)
 
 ## What makes it different
 
-### 1. An AI optimizer at every stage, not just a pass/fail critic
+### 1. Typed corrections at D1–D3
 
-When a stage misses its goal, the vision model sees the evidence and the numbers, diagnoses the cause, and chooses
+At a supported stage, when an attempt misses its goal, the vision model sees the evidence and the numbers, diagnoses the cause, and chooses
 exactly **one** allowed operation for that stage, for example *"remesh at voxel 0.003 and decimate to 100k faces"*
 for a fragmented mesh. The stage retries with it, and a **blinded A/B referee** (asked twice, with the options
 swapped) decides whether the new attempt beat the best one so far. A stage never hands on something worse than it
@@ -69,12 +72,12 @@ until someone has run it.
 | **3 Autopilot** | The AI judge decides everything. If it cannot clear a stage it ships the best attempt flagged **needs attention** (or stops, your choice) | Batches, overnight runs |
 
 AI decisions go through the same append-only, hash-bound record as yours, tagged `ai_judge` with the review and model
-that justified them. **An asset whose final approval was made by the AI is not marked releasable until a person
+that justified them. **With the default release policy, an asset whose final approval was made by the AI is held until a person
 confirms it** (`confirm-release`). `human_stages = ["D1"]` keeps a person at a stage even at level 3.
 
 ### 3. Fully local, private, and auditable
 
-Nothing leaves your machine. Every artifact is content-hashed, every decision is permanent, model licences are
+With local worker endpoints, inference and run evidence stay on your machine. Installation downloads tools and model weights. Every artifact is content-hashed, every decision is permanent, model licences are
 tracked, and a model that is territory-restricted or unresolved cannot reach a release export.
 
 For no questions at all and no release hold, `--profile hands-off` (autopilot with
@@ -85,19 +88,18 @@ For no questions at all and no release hold, `--profile hands-off` (autopilot wi
 Give it a brief, a reference image, or both. A reference image goes through a **deterministic cutout** (its own
 alpha channel, or a plain background grown inward from the border), never a learned background-removal model,
 because those ship licences this project's lineage rules refuse. A subject the same colour as its background, or a
-busy photo, is refused with the reason and the ways forward instead of guessed at. A green-skinned orc on a
-white background works.
+busy photo, is refused with the reason and the ways forward instead of guessed at. For a first image, use a transparent PNG or one subject on a contrasting plain background.
 
 ## Install
 
-The launcher installs only what is needed to open Studio (about 15 seconds on a stock machine), then **Set up**
+The launcher installs only what is needed to open Studio (14 seconds in the measured Ubuntu 24.04 container), then **Set up**
 in Studio downloads the models:
 
 | Step | What happens |
 |---|---|
 | `./run.sh` | Python environment, hash-locked dependencies, offline walkthrough, Studio. Rerun any time; it is idempotent. |
-| **Set up** page | Lists each model with its size, licence and what it is for. One button downloads the ticked ones with one progress bar per file, speed and time left. Resumable; every file is checked against a pinned SHA-256 before it is used. |
-| `./run.sh install --ai-stack qwen` | Everything in one command, including Ollama, ComfyUI and a pinned portable Blender 4.5 LTS. Add `--accept-sdxl-license --accept-hunyuan-license --non-interactive` to run unattended. |
+| **Set up** page | Lists each model with its size, licence and what it is for. One button downloads the ticked ones with one progress bar per file, speed and time left. Direct catalog downloads resume and are verified against their pinned SHA-256. Ollama manages the reviewer pull. |
+| `./run.sh install --ai-stack qwen` | Installs the live worker stack, including Ollama, ComfyUI and Blender. Start its services afterward as shown in the setup guide. Add `--accept-sdxl-license --accept-hunyuan-license --non-interactive` to run unattended. |
 
 Measured on clean container images on an ~11 MB/s connection (a normal user with sudo, only git, curl and the distribution's own Python):
 
@@ -108,7 +110,7 @@ Measured on clean container images on an ~11 MB/s connection (a normal user with
 | Debian 12 (Python 3.11: the installer fetches 3.12 itself) | 61 s | 3 s |
 | Ubuntu 22.04 (Python 3.10: same) | 60 s | 3 s |
 
-`scripts/fresh-machine-check.sh` reproduces those numbers, and CI runs it on four distributions on every launcher
+`bash scripts/fresh-machine-check.sh` repeats the timing procedure, and CI runs it on four distributions on every launcher
 change. Windows 11 and macOS are covered by the launcher parsing tests and the test matrix, not by a clean-machine
 install; see [SUPPORT.md](SUPPORT.md).
 
@@ -117,11 +119,10 @@ install; see [SUPPORT.md](SUPPORT.md).
 | GPU memory | Reviewer | Concepts | Notes |
 |---|---|---|---|
 | 8 GB | Qwen3-VL 4B (`8gb` profile), chunked spec compile | Z-Image Turbo or SDXL, sequential candidates | The `8gb` profile serializes GPU work and unloads the idle model |
-| 12 to 16 GB | Qwen 3.5 9B (default) | Z-Image Turbo | Reviewer and image model fit together |
+| 12 to 16 GB | Qwen 3.5 9B (default) | Z-Image Turbo | Check live memory with `doctor --deep` before selecting workers |
 | 24 to 32 GB | Qwen 3.5 9B (default) | Z-Image Turbo, optionally Qwen Image 2512 | TRELLIS.2 and InstantMesh are available as optional geometry workers |
 
-The recommendation is computed from your detected GPU by `text2model-forge doctor`; the table is its output, not a
-promise of speed. Typical minutes per asset have not been measured across cards yet.
+These are starting configurations. `text2model-forge doctor --deep` reports local hardware and worker readiness. Typical minutes per asset have not been measured across cards yet.
 
 ## Use it from an AI agent
 
@@ -149,7 +150,9 @@ See [docs/mcp.md](docs/mcp.md) for a Claude Desktop configuration.
 | D7 | Generate or retarget motion | you / AI / AI |
 | D8 | Surface materials and textures | you / AI / AI |
 | D9 | Delivery render, LOD, output budget | no |
-| D10 | Validate in an isolated runtime project | you / you / AI |
+| D10 | Review packaged evidence and record final approval | you / you / AI |
+
+These IDs describe Studio. Worker requests and saved compiler artifacts use a separate stage vocabulary. [Stage identifier mapping](docs/pipeline.md#stage-identifiers)
 
 The brief marks inapplicable stages as skipped, so a static prop does not go through rigging or motion. Reject,
 retry, edit and rollback invalidate affected downstream evidence; prior decisions are never deleted. Every run has
@@ -164,14 +167,14 @@ waits for you; `make --resume ID --max-minutes N` raises it.
 
 | Area | State |
 |---|---|
-| Typed pipeline, gates, invalidation, lineage, packaging | stable, 600+ tests |
-| AI judge at the final gate | **do not rely on it.** On four test renders the 8B reviewer approved two of three broken assets; the 27B approved none but also rejected clean ones, and neither counts legs from the four straight-on views. An AI-approved asset is not releasable until you have looked and confirmed |
+| Typed pipeline, gates, invalidation, lineage, packaging | covered by deterministic tests |
+| AI judge at the final gate | On 22 labelled stools the 9B checklist approved 0/17 defective examples. Of five clean examples it passed one, rejected one and returned uncertain on three. Independent qualification remains open. [Judge evidence](docs/plan.md#where-it-stands) |
 | Autonomy levels, AI-judge decisions, release confirmation | beta; deterministic tests, live Qwen proposals checked |
 | Optimizer loop at D1 (gates), D2, D3 | beta; typed, bounded, tested with fakes and exercised in live runs, including a cleanup it got through by removing fragments and then remeshing. Its benefit is unmeasured. D8 has no operations yet |
 | Image-first projects | beta; cutout and pipeline tested, one live description and cutout checked |
 | Installer, Set up page, pinned Blender | beta; clean-machine core install measured; the full-stack run is documented in [docs/setup.md](docs/setup.md#fresh-machine-checks) |
-| `make`, `export`, `report`, MCP server | beta; `make` run end to end on a clean machine; MCP driven with fakes |
-| Live text-to-final-asset quality | **not yet qualified.** A clean-machine autopilot run now delivers a stool end to end within budget ([live runs](docs/autopilot-live-runs-2026-11-25.md)), but it has torn geometry between the legs and four legs where three were asked. The 25 November crate was rejected (misshapen, pale surfaces, 357k triangles, 60 MB). See the [field test](docs/field-test-2026-11-25.md) |
+| `make`, `export`, `report`, MCP server | beta; `make` delivered a GLB on a provisioned GPU stack; MCP driven with fakes |
+| Live text-to-final-asset quality | GLBs delivered on one RTX 5090. The four completed campaign runs above included three with a measured support-count failure. A human-accepted corpus and a reproducible clean-install-to-accepted-asset run remain open. |
 | Rigging | heuristic short-biped path only; learned rigging is research |
 | Motion | retargeting of a CC0 clip; text-to-motion is not qualified |
 | TRELLIS.2 | works in WSL2 with manual setup; no container worker yet |

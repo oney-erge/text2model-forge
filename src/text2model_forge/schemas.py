@@ -24,6 +24,9 @@ class ReleaseEligibility(str, Enum):
     blocked = "blocked"
 
 
+# These values are persisted in compiler events, worker requests and artifact lineage.
+# Studio gate IDs (studio_models.STAGE_DEFINITIONS) describe a different sequence.
+# Match a worker by operation and contract. See docs/pipeline.md#stage-identifiers.
 class AssetStage(str, Enum):
     brief = "D0_brief"
     concept = "D1_concept"

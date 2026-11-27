@@ -7,7 +7,7 @@ Two independent settings decide how a run behaves. **Autonomy** decides who sign
 
 ## Autonomy levels
 
-Every gate still runs the Qwen review. The level only decides whether a person or the AI judge records the decision.
+The table gives the default owners of applicable gates. Some stages can use measured evidence alone. Stage overrides and escalation can change who is asked.
 
 | Level | Person decides | AI judge decides |
 |---|---|---|
@@ -31,8 +31,9 @@ comment, up to `max_ai_rejections` times (default 2). After that:
   attention; `"fail"` stops and says why. Level 3 never asks, so `"ask"` behaves as `"deliver_best"`.
 - levels 1 and 2 hand the gate to a person.
 
-Before D10's gate, the reviewer compares the delivery board with the approved concept, so an AI approval of the final
-asset rests on having looked at it. D10 is never rejected in a loop: rejecting it only regenerates the same package,
+For static delivery, D10 checks the delivered GLB. Its configured mode determines which visual and measured evidence contributes to the review. [D10 modes](pipeline.md#how-a-stage-is-judged)
+
+D10 is never rejected in a loop: rejecting it only regenerates the same package,
 so a judge that cannot approve D10 is stuck immediately (level 3 then ships it flagged for attention).
 
 A run with a triangle budget (from its intended use, or `[budgets].max_triangles`) has D3's cleanup decimate to fit
@@ -70,7 +71,7 @@ text2model-forge confirm-release RUN_ID --by "Your Name"
 ```
 
 (or the button on the run page; there is deliberately no MCP tool for it). The confirmation is a separate event; the
-AI decision is never rewritten. `release_requires_human = false` turns the requirement off.
+AI decision is never rewritten. `make --profile hands-off` selects level 3 and `release_requires_human = false`. The actor remains visible and model lineage rules still apply.
 
 ## The optimizer
 
@@ -91,7 +92,7 @@ produce an operation that does not exist, and every parameter is range-checked.
 | D2 geometry | `geometry.reseed`, `geometry.set_quality`, `geometry.switch_backend` (only when a second backend is configured), `geometry.prepare_input` |
 | D3 cleanup | `cleanup.set_manifold_policy`, `cleanup.set_voxel_remesh`, `cleanup.set_component_policy`, `cleanup.set_weld_distance` |
 
-D4 to D9 have no operations yet. D8's surface bake exposes no parameters to correct.
+D4 to D9 have no operations yet. For static assets `[stages.D8].denoise` sets paint strength. There is no typed D8 optimizer operation for it.
 
 Rules the code enforces:
 
@@ -100,7 +101,7 @@ Rules the code enforces:
 2. **No repeats.** A proposal whose settings equal one already tried, or that changes nothing, is rejected and
    asked again once.
 3. **Hard numbers outrank the referee.** An attempt that clears the hard gates the incumbent failed is an improvement
-   without a vote; one that fails a gate the incumbent cleared is a regression.
+   without a vote. One that fails a gate the incumbent cleared is a regression. When both attempts have the same gate status and both record a measured-failure count, the lower count wins before a visual comparison.
 4. **Blinded and position-independent.** Otherwise a new attempt is compared with the incumbent by the referee,
    asked twice with the options swapped. If the two answers disagree the result is `uncertain` and the incumbent
    stays.
@@ -131,16 +132,16 @@ enabled = true
 mode = "auto"              # auto applies the proposal; advise records it and changes nothing
 stages = ["D1", "D2", "D3"]
 max_attempts = 3
-plateau_limit = 2
+plateau_limit = 1
 blinded_comparison = true
 min_confidence = 0.35
 ```
 
 ### The episode log
 
-Every run writes `optimizer/episodes.jsonl`: each proposal, the settings an attempt actually ran with, its outcome
+When a supported stage records an episode, `optimizer/episodes.jsonl` contains each proposal, the settings an attempt actually ran with, its outcome
 (`baseline`, `material_improvement`, `regression`, `no_meaningful_difference`, `uncertain`, `failed_hard_gate`), and
-which attempt was the best afterwards. It is the dataset for studying, and later tuning, the local model.
+which attempt was the best afterwards. The loop changes generation settings during the run. Its episodes can support later evaluation or training. The shipped optimizer does not update the 9B model weights.
 
 ### Measuring it
 

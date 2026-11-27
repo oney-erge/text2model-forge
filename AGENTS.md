@@ -20,6 +20,8 @@ Use these durable sources of truth:
   work. It is the only plan; update it instead of writing a new one.
 - `README.md` for the pipeline overview, configuration, and human-control
   actions.
+- `docs/pipeline.md` for Studio stages and their relationship to worker protocol IDs. Preserve serialized `AssetStage` values for existing requests and artifacts.
+- `docs/run-data.md` for interpreting campaign acceptance, stage evidence and release decisions.
 - `docs/worker-guide.md` for detailed worker-by-worker commands and
   qualification history.
 - `docs/sprite-renderer.md` for the directional renderer's own commands.

@@ -1,7 +1,6 @@
 # Run data: what every run and campaign leaves behind
 
-This is for a person or an AI agent looking for where to optimize. Everything here is written by normal runs; nothing
-needs to be rerun to answer the three questions at the end.
+This is for a person or an AI agent looking for where to optimize. The files a run produces depend on its revision, enabled checks and furthest completed stage. Start with `run.json` and inspect the evidence for the selected candidate.
 
 ## A run folder
 
@@ -16,7 +15,7 @@ needs to be rerun to answer the three questions at the end.
 | `env.json` | Written once by real runs: platform, container/WSL, `gpu_drawing`, GPU and driver, memory, ComfyUI version and flags, reviewer model and digest, git commit and dirty flag, key settings |
 | `active_time.json` | Pipeline seconds spent (waiting at a gate does not count) |
 | `optimizer/episodes.jsonl` | One line per attempt, proposal and outcome: applied overrides, candidate and incumbent evidence, metrics |
-| `D<n>_*/iteration-NN/` | The stage's files. D1: candidates, cutouts, `requirements.json`, `candidate-N/requirements_result.json`, `lower_part.png`, `qwen_review.json`. D2/D3: meshes, diagnostics, `measurements.json`, reviews. D8: paint views, verification views, `surface_review.png`. D9: delivered GLB |
+| `D<n>_*/iteration-NN/` | The stage's files. D1: candidates, cutouts, `requirements.json`, `candidate-N/requirements_result.json`, `lower_part.png`, `qwen_review.json`. D2/D3: meshes, diagnostics, `measurements.json`, reviews. D8: paint views, verification views, `surface_review.png`. D9: packaged GLB for static delivery. D10: `measurements.json` and `judge.json` when those checks ran |
 
 ### Trace span kinds
 
@@ -39,22 +38,37 @@ runs).
 
 | File | Contents |
 |---|---|
-| `manifest.json` | the plan, revision, hash of uncommitted changes, environment, start time |
+| `manifest.json` | the plan, revision, hash of the tracked diff from HEAD, environment, start time |
 | `workspace/studio/runs/<case>-<arm>-<n>/` | the runs, as above |
 | `results.csv` | one row per run: state, accepted, failed checks, GLB size, total and per-stage seconds, attempts, model calls and seconds, renders, triangles, needs-attention stages, optimizer corrections, error |
 | `summary.md` | per case and arm: accepted, completed, median seconds (per stage too), the optimizer on/off pairing, every run not accepted and why |
-| `share/` | `results.csv` and `summary.md` without error text |
+| `results.json` | full rows after the campaign loop finishes |
+| `share/` | copy of the CSV with its error field cleared, and a summary which can still contain failure or error text. Inspect both before sharing |
 
-Bundled plans: `stool-speed` (five warm stool runs), `static-props` (stool, crate, barrel, chair, sword) and
-`optimizer-ab` (optimizer on and off). Rerun with `--resume --out <campaign folder>` to continue.
+Run from an activated checkout with working live services. Start with a single repetition. The runner prints the generated campaign folder. Supply the **same plan and filters** and that exact folder on resume:
 
-"Accepted" is mechanical: delivered, every measured check on the delivered mesh passed, and the concept met the
-brief's counts. It is not a judgement of how good the asset looks.
+```bash
+text2model-forge campaign --plan stool-speed --repeat 1 --out results
+# Substitute the folder printed by the first command.
+text2model-forge campaign --plan stool-speed --repeat 1 --resume --out results/stool-speed-YYYYMMDD-HHMMSS-REV
+```
+
+`stool-speed` has five repetitions by default. `static-props` runs five cases once. `optimizer-ab` runs three cases with both arms over three repetitions, alternating arm order. Repetitions pair by case and index. A warm cache or a common generation seed is not guaranteed. The time budget is checked at stage boundaries. With the prior runner stopped, resume recovers runs interrupted mid-stage and continues them from the saved state. It skips existing completed runs and terminal failures or blocks outside that recovery. Use a fresh output folder for a changed experiment.
+
+**Interpreting `accepted`.** The campaign requires a completed run, a D9 candidate GLB, successful measurement, no explicitly failed selected-concept requirement and no failed non-minor measured check. An unknown or absent concept result can still qualify. So can an uncertain measurement, a flagged final gate or a human release hold. For visual quality and release decisions inspect the D10 review, selected evidence and the bundle's `approval` record. Command exit 0 means all returned runs completed, regardless of their individual acceptance.
 
 ## The judge bench
 
-`text2model-forge judge-bench --cases <folder> --out <folder>` writes `results.jsonl` (verdict and each check per case),
-`summary.md/.json/.csv`, cached renders, and its own `trace.jsonl` and `llm/`. See `--help` for strategies and models.
+The bench scores frozen meshes. To generate a synthetic fixture set from a checkout, run Blender in the project root (or use its full executable path). Then run the checklist against the local Ollama endpoint with the reviewer installed. Activate the project's Python environment first. Pass `--blender` with the executable path if there is no configured Blender worker.
+
+```bash
+blender --background --factory-startup --python-exit-code 1 --python scripts/judge_bench_assets.py -- results/judge-fixtures
+text2model-forge judge-bench --cases results/judge-fixtures --out results/judge-baseline --set full --strategy checklist --model qwen3.5:9b
+```
+
+The synthetic fixtures reproduce the method. The reported 22-case study also includes saved real meshes and separate concept references. Add another labelled `cases.json` directory using another `--cases`. Both `holistic` strategies need `--spec` pointing to a compiled asset spec JSON. `holistic_matched` uses a board built from front and three-quarter views. The checklist also uses measurements and can choose evidence per question.
+
+A new result directory holds `results.jsonl` (written case by case), `summary.md`, `summary.json`, `summary.csv`, and the render cache and model-call traces when applicable. `models.json` records the digest when Ollama exposes it. Repeat an interrupted command with `--resume` and the same options and inputs. Report cold rendering time separately from cached judging time.
 
 ## Answering the three questions
 
