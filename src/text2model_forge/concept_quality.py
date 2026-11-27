@@ -51,6 +51,8 @@ def assess_concept_image(
     edge_score = _clamp(edge_mean / 18.0)
 
     meaningful_alpha = False
+    span = 0.0
+    thin = False
     foreground_fraction = 1.0
     border_touch_fraction = 1.0
     center_offset = 1.0
@@ -78,15 +80,22 @@ def assess_concept_image(
                     mask.crop((rgba.width - 1, 1, rgba.width, max(2, rgba.height - 1))).tobytes()
                 )
                 border_touch_fraction = sum(value > 0 for value in border) / max(1, len(border))
-            meaningful_alpha = 0.05 <= foreground_fraction <= 0.90
+                span = max((x1 - x0) / rgba.width, (y1 - y0) / rgba.height)
+            # A sword or spear fills the frame lengthwise yet covers a few percent of it: of 30 single-sword pictures 29
+            # were rejected, and only two crossed swords were "big" enough.
+            thin = 0.01 <= foreground_fraction < 0.05 and span >= 0.6
+            meaningful_alpha = thin or 0.05 <= foreground_fraction <= 0.90
 
         size_score = _clamp(1.0 - abs(foreground_fraction - 0.42) / 0.42)
+        if thin:
+            size_score = max(size_score, _clamp(span))
         centered_score = _clamp(1.0 - center_offset / 0.35)
         isolation_score = _clamp(1.0 - border_touch_fraction / 0.08)
         layout_score = 0.45 * size_score + 0.35 * centered_score + 0.20 * isolation_score
         if not meaningful_alpha:
             reasons.append(
-                f"foreground occupies {foreground_fraction:.1%}; expected an isolated full asset between 5% and 90%"
+                f"foreground occupies {foreground_fraction:.1%}; expected an isolated full asset between 5% and 90% "
+                "(or a long thin one spanning most of the frame)"
             )
         if border_touch_fraction > 0.08:
             reasons.append("foreground touches too much of the image border and may be cropped")
