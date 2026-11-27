@@ -658,17 +658,20 @@ function Resolve-AiStack {
 }
 
 function Show-Doctor {
+    # -Workers adds every typed worker, research candidates included: useful to a developer, noise after an install.
+    param([switch]$Workers)
+    $comfyReady = Test-Url "http://127.0.0.1:8188/system_stats"
     Write-Host "`nText2Model Forge doctor" -ForegroundColor Cyan
     $checks = @(
         [pscustomobject]@{ Component = "Python 3.12+"; Ready = [bool](Find-Python); Detail = (Find-Python) },
         [pscustomobject]@{ Component = "Project environment"; Ready = (Test-PythonExecutable $script:VenvPython); Detail = $script:VenvPython },
         [pscustomobject]@{ Component = "Machine config"; Ready = (Test-Path -LiteralPath (Join-Path $script:RepoRoot "config.local.toml")); Detail = (Join-Path $script:RepoRoot "config.local.toml") },
         [pscustomobject]@{ Component = "Ollama reviewer"; Ready = (Test-Url "http://127.0.0.1:11434/api/tags"); Detail = "http://127.0.0.1:11434" },
-        [pscustomobject]@{ Component = "ComfyUI"; Ready = (Test-Url "http://127.0.0.1:8188/system_stats"); Detail = "http://127.0.0.1:8188" },
+        [pscustomobject]@{ Component = "ComfyUI"; Ready = $comfyReady; Detail = $(if ($comfyReady) { "http://127.0.0.1:8188" } else { "not running (Studio start launches it)" }) },
         [pscustomobject]@{ Component = "Blender"; Ready = [bool](Find-Blender); Detail = (Find-Blender) }
     )
     $checks | Format-Table -AutoSize | Out-Host
-    if (Test-PythonExecutable $script:VenvPython) {
+    if ($Workers -and (Test-PythonExecutable $script:VenvPython)) {
         Write-Host "`nTyped worker preflight:" -ForegroundColor Cyan
         try {
             $workerJson = (& $script:VenvPython -m text2model_forge workers) -join "`n"
@@ -702,7 +705,7 @@ function Show-Doctor {
 
 try {
     if ($Action -eq "doctor") {
-        $doctorReady = Show-Doctor
+        $doctorReady = Show-Doctor -Workers
         exit $(if ($doctorReady) { 0 } else { 1 })
     }
 
@@ -738,7 +741,9 @@ try {
     $smokeRoot = [IO.Path]::GetFullPath((Join-Path $smokeBase ([guid]::NewGuid().ToString("N"))))
     New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
     try {
-        Invoke-Native $script:VenvPython @("-m", "text2model_forge", "demo", "--workspace", $smokeRoot, "--run-id", "launcher.demo.v1")
+        # The demo prints its whole run record; only its exit code matters here, and errors still reach the screen.
+        & $script:VenvPython -m text2model_forge demo --workspace $smokeRoot --run-id "launcher.demo.v1" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "The offline smoke test failed with code $LASTEXITCODE" }
     }
     finally {
         $safePrefix = $smokeBase.TrimEnd("\") + "\"

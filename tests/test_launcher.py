@@ -263,3 +263,13 @@ def test_a_full_install_upgrades_the_core_only_config_the_launcher_itself_wrote(
     assert "Keeping the existing gitignored config.local.toml unchanged." in shell
     root = SHELL.parent
     assert "config.local.toml.core-backup" in (root / ".gitignore").read_text(encoding="utf-8")
+
+
+def test_an_install_ends_with_a_short_report_not_internal_dumps() -> None:
+    """A first install printed the demo's whole run record and every research worker with its internal notes."""
+    windows = POWERSHELL.read_text(encoding="utf-8")
+    unix = SHELL.read_text(encoding="utf-8")
+    assert 'demo --workspace $smokeRoot --run-id "launcher.demo.v1" | Out-Null' in windows
+    assert "--run-id launcher.demo.v1 >/dev/null" in unix
+    assert "if ($Workers -and" in windows and '"${1:-}" == workers' in unix
+    assert windows.count("Show-Doctor -Workers") == 1 and unix.count("show_doctor workers") == 1

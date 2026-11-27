@@ -729,7 +729,8 @@ doctor_row() {
 }
 
 show_doctor() {
-    local found_python="" found_ollama="" found_blender="" ready
+    # "workers" adds every typed worker, research candidates included: useful to a developer, noise after an install.
+    local found_python="" found_ollama="" found_blender="" ready comfy_detail="http://127.0.0.1:8188"
     printf '\nText2Model Forge doctor\n%-24s %-5s %s\n' COMPONENT READY DETAIL
     find_python && found_python="$PYTHON_BIN" || true
     doctor_row "Python 3.12+" "$([[ -n "$found_python" ]] && echo 1 || echo 0)" "${found_python:-not found}"
@@ -739,10 +740,11 @@ show_doctor() {
     url_ready "http://127.0.0.1:11434/api/tags" && ready=1 || ready=0
     doctor_row "Ollama reviewer" "$ready" "${found_ollama:-http://127.0.0.1:11434}"
     url_ready "http://127.0.0.1:8188/system_stats" && ready=1 || ready=0
-    doctor_row "ComfyUI" "$ready" "http://127.0.0.1:8188"
+    (( ready )) || comfy_detail="not running (Studio start launches it)"
+    doctor_row "ComfyUI" "$ready" "$comfy_detail"
     found_blender="$(find_blender || true)"
     doctor_row "Blender" "$([[ -n "$found_blender" ]] && echo 1 || echo 0)" "${found_blender:-not found}"
-    if python_is_compatible "$VENV_PYTHON"; then
+    if [[ "${1:-}" == workers ]] && python_is_compatible "$VENV_PYTHON"; then
         printf '\nTyped worker preflight:\n'
         "$VENV_PYTHON" -m text2model_forge workers || true
     fi
@@ -765,7 +767,8 @@ run_smoke() {
     write_step "Running the deterministic offline smoke test"
     mkdir -p -- "$smoke_base"
     smoke_root="$(mktemp -d "${smoke_base}/run.XXXXXX")"
-    "$VENV_PYTHON" -m text2model_forge demo --workspace "$smoke_root" --run-id launcher.demo.v1 || result=$?
+    # The demo prints its whole run record; only its exit code matters here, and errors still reach the screen.
+    "$VENV_PYTHON" -m text2model_forge demo --workspace "$smoke_root" --run-id launcher.demo.v1 >/dev/null || result=$?
     case "$smoke_root" in
         "$smoke_base"/*) rm -rf -- "$smoke_root" ;;
         *) die "refusing to clean an unexpected smoke-test path: $smoke_root" ;;
@@ -776,7 +779,7 @@ run_smoke() {
 main() {
     local selected_stack full_stack=0 install_only=0 ollama_bin="" studio_args=()
     if [[ "$ACTION" == doctor ]]; then
-        show_doctor
+        show_doctor workers
         return 0
     fi
     selected_stack="$(resolve_ai_stack)"
