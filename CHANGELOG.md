@@ -64,6 +64,8 @@ period, minor versions may change experimental worker and UI contracts.
   changes from a versioned repair playbook. The model names the check it targets and the episode records whether it
   was fixed. Seeds are drawn by code. A defect the concept caused (a hidden leg rebuilt as an extra one) can be routed
   back to D1 with what the new drawing must show. Software errors and reviewer outages no longer reach the optimizer.
+- Painting caps its sampler steps at 10 (`stages.D8.steps`): on a stool, crate and chair the bake took 19.5 s instead
+  of 28 s with no visible difference. The cap never raises a Turbo checkpoint's own count.
 - Native Windows: painting looked for its models in the Linux ComfyUI folder, so D8 always failed and **Set up**
   downloaded where ComfyUI does not read. The installer now unpacks ComfyUI with Windows' own `tar` (no 7-Zip, no
   administrator prompt), resumes interrupted downloads and no longer prints internal JSON and worker lists.

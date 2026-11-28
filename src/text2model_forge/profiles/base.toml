@@ -285,6 +285,12 @@ checklist = "decide"
 # How much the painter may repaint the flat semantic base colour. 0.44 painted a grainless wooden stool; 0.8 showed
 # grain and wear on the same mesh with the same coverage (one stool, 27 Nov). Animated characters keep 0.44.
 denoise = 0.8
+# At most this many paint sampler steps (0: no cap). It only lowers a checkpoint's own count (28 for SDXL base) and
+# never raises a Turbo/Lightning model's 7.
+# Replayed on 27 Nov 2026 (RTX 5090, SDXL base, denoise 0.8) on a stool, a crate and a chair: 28 steps took 28 s for
+# the whole bake, 16 took 22.5 s, 10 took 19.5 s, with no visible difference in grain or colour on the review boards
+# and a similar measured paint change (forge-bench/d8-replay-20261127).
+steps = 10
 
 [stages.D9]                           # WIRED -- delivery render (static/prop path)
 render_size = 768

@@ -126,6 +126,34 @@ def test_static_assets_are_painted_with_the_configured_denoise(tmp_path: Path) -
     assert bake[bake.index("--denoise") + 1] == "0.8"
 
 
+@pytest.mark.parametrize("own_steps, steps, expected", [
+    (28, 0, None),   # SDXL base, no cap
+    (28, 10, "10"),  # SDXL base, capped
+    (7, 10, None),   # a Turbo model keeps its own 7
+    (7, 5, "5"),
+])
+def test_paint_steps_cap_the_checkpoints_own_count(tmp_path: Path, monkeypatch, own_steps: int, steps: int,
+                                                   expected: str | None) -> None:
+    """The replayed speed lever (plan §3): 10 steps painted like 28 on SDXL base, 8 s faster."""
+    monkeypatch.setattr("text2model_forge.studio_pipeline.sampler_settings", lambda checkpoint: (own_steps, 6.0, "dpmpp_2m"))
+    scripts = FakeScriptRunner()
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: ChairQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        original = coordinator._stage_settings
+        coordinator._stage_settings = lambda run, stage_id: (
+            {**original(run, stage_id), "steps": steps} if stage_id == "D8" else original(run, stage_id))
+        store.create("steps", CHAIR_DESCRIPTION, {"autonomy": {"level": 3}})
+        coordinator.submit("steps")
+        wait_for_completion(store, "steps")
+
+    bake = next(command for command in scripts.commands if any(str(part).endswith("bake_surface.py") for part in command))
+    assert (bake[bake.index("--steps") + 1] if "--steps" in bake else None) == expected
+
+
 def test_fewer_measured_failures_beats_the_visual_referee() -> None:
     from types import SimpleNamespace
 

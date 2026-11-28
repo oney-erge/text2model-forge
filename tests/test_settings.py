@@ -61,6 +61,7 @@ def test_adapter_defaults_are_separate_from_live_stage_config():
 def test_d2_is_decided_by_the_checklist_in_every_profile():
     for profile in ("base", "simple", "advanced"):
         assert resolve_settings(profile=profile).get("stages.D2.review") == "checklist", profile
+        assert resolve_settings(profile=profile).get("stages.D8.steps") is not None, profile
 
 
 def test_unknown_profile_falls_back_to_base_only():

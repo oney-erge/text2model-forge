@@ -208,7 +208,7 @@ equal acceptance rate.
 | D1 | 15 s | Z-Image jobs and plan/review calls | one plan call, two candidates | 10 s |
 | D2 | 20 s per attempt (46 s median with false vetoes) | Hunyuan3D 17 s, render, review | measured verdict (§2.6) removes the false second attempt | 20 s |
 | D3 | 5 s | cleanup and renders | keep | 5 s |
-| D8 | 37 s | two SDXL base jobs at 28 steps (6 s + 12 s), Blender views, bake, projection (14 s), two review calls (4 s) | fewer steps or a distilled SDXL with a licence check; one review call | 12 s |
+| D8 | 37 s | two SDXL base jobs at 28 steps (6 s + 12 s), Blender views, bake, projection (14 s), two review calls (4 s) | **10 steps (done, `stages.D8.steps`):** replayed on a stool, crate and chair, the bake took 19.5 s against 28 s with no visible difference; next, fewer Blender launches and one review call | 12 s |
 | D9 + D10 | 8 s | renders and checklist | reuse renders by hash | 6 s |
 | **Total** | **88 s** | | | **≈ 56 s** |
 

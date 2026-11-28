@@ -82,6 +82,7 @@ from .studio_models import (
     utc_now,
     validate_stage_overrides,
 )
+from .sprites.overpaint import sampler_settings
 from .studio_qwen import ConceptCorrectionPlan, ConceptPlan, StudioQwen
 from .studio_store import StudioConflictError, StudioStore
 from .workers import WorkerManager
@@ -4576,6 +4577,10 @@ class StudioCoordinator(AutonomyMixin):
         ]
         if run.spec.behavior != "deformable_animated":
             command += ["--denoise", str(self._stage_settings(run, "D8").get("denoise", 0.8))]
+        # A cap on sampler steps: it only lowers a checkpoint's own count (28 for SDXL base), never raises a Turbo's 7.
+        paint_steps = int(self._stage_settings(run, "D8").get("steps", 0) or 0)
+        if 0 < paint_steps < sampler_settings(run.checkpoint)[0]:
+            command += ["--steps", str(paint_steps)]
         if latest_rejection is not None:
             command.append("--force")
         completed = self._run_script(command, timeout=3600)
