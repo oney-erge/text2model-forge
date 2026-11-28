@@ -2071,6 +2071,73 @@ class StudioCoordinator(AutonomyMixin):
             results=results,
         )
 
+    def _d2_checklist(
+        self, run: StudioRun, stage: StudioStageState, concept: Path, diagnostic: Path, folder: Path, measured: "_Measured",
+    ) -> tuple[StudioQwenReview, bool] | None:
+        """D2's verdict when every measured check passed: one narrow question, "same parts as the concept?".
+
+        The broad question ("a credible cleanup input?") about a four-view orthographic sheet vetoed 28 of 54 failed
+        attempts in the 27 November campaigns although every measured check passed; legs hiding behind each other in a
+        side view read as "missing leg". Only a "no" in both view orders rejects; an unsure answer is left for D10.
+        Returns None when no reviewer can answer narrow questions, so the broad review stays the fallback."""
+        qwen = self._qwen_factory(run)
+        if run.spec is None or not callable(getattr(qwen, "visual_checks", None)):
+            return None
+        check = next((item for item in build_checklist(run.spec.description, features=run.spec.locked_features)
+                      if item.id == "concept_parts"), None)
+        if check is None:
+            return None
+        views = {"concept": concept}
+        try:
+            from PIL import Image
+
+            with Image.open(diagnostic) as sheet:
+                # render_glb_diagnostic.py lays out 0°, 45°, 90° and 180° as a 2x2 sheet.
+                half_w, half_h = sheet.width // 2, sheet.height // 2
+                for name, box in (("front", (0, 0, half_w, half_h)), ("quarter", (half_w, 0, sheet.width, half_h))):
+                    path = folder / f"view_{name}.png"
+                    sheet.crop(box).save(path)
+                    views[name] = path
+        except Exception:
+            return None
+        self._progress(run, "D2", 0.88, "The reviewer is checking that the mesh has the concept's parts.")
+        try:
+            with trace.span("judge", "d2_checklist"):
+                visual = list(qwen.visual_checks([check], views))
+        except Exception as exc:  # unanswered is unknown, never a pass or a veto
+            visual = [CheckResult(check=check, result="unknown", detail=f"the reviewer did not answer: {exc}"[:300],
+                                  confidence=0.0)]
+        results = [*measured.results, *visual]
+        failed = [item for item in visual if item.result == "fail"]
+        unsure = [item for item in visual if item.result == "unknown"]
+        _write_json(folder / "checklist.json", {"results": [item.model_dump(mode="json") for item in results]})
+        self.store.evidence(
+            run, "D2", folder / "checklist.json", evidence_id=f"d2-i{stage.iteration:02d}-checklist",
+            label="Measured checks and the parts question", media_type="application/json",
+            metrics={"selectable": False, "role": "checklist", "failed": len(failed)},
+        )
+        evidence_id = f"d2-i{stage.iteration:02d}-diagnostic"
+        issues = [f"{item.check.description}: {item.detail[:240]}" for item in failed]
+        passed = not failed
+        summary = (f"All {len(measured.results)} measured checks passed and the mesh has the concept's parts."
+                   if passed and not unsure else
+                   f"All {len(measured.results)} measured checks passed; the parts question was not settled "
+                   "and is asked again on the delivered asset." if passed else
+                   "The mesh is missing or adds a major part of the concept: " + "; ".join(issues)[:600])
+        return StudioQwenReview(
+            review_id=f"d2.checklist.iteration-{stage.iteration:02d}",
+            stage_id="D2",
+            iteration=stage.iteration,
+            summary=summary,
+            issues=issues[:6],
+            recommended_changes=[] if passed else ["Reconstruct again; if the concept hides the part, revise the concept."],
+            candidate_ranking=[evidence_id],
+            recommended_evidence_id=evidence_id,
+            confidence=min((item.confidence for item in visual), default=0.0) if visual else 0.0,
+            hard_requirements_satisfied=passed,
+            request_human_review=False,
+        ), passed
+
     def _latest_selected_metrics(self, run: StudioRun, stage_id: str) -> dict[str, Any]:
         stage = run.stage(stage_id)
         approval = next((d for d in reversed(stage.human_decisions) if d.decision == "approve"), None)
@@ -3695,9 +3762,15 @@ class StudioCoordinator(AutonomyMixin):
         )
         measured = self._measure_stage(run, "D2", geometry_output, attempt_root)
         metrics.update(measured.metrics)
+        checklist = None
         if measured.failures:
             review, qwen_passed = measured.review(stage, "d2-i{:02d}-diagnostic".format(stage.iteration)), False
-        else:
+        elif measured.results and str(settings.get("review", "checklist")) == "checklist":
+            checklist = self._d2_checklist(run, stage, selected_concept, diagnostic, attempt_root, measured)
+        if checklist is not None:
+            review, qwen_passed = checklist
+            metrics["d2_review"] = "checklist"
+        elif not measured.failures:
             self._progress(run, "D2", 0.88, "Qwen is comparing the mesh against the approved identity and numeric gates.")
             qwen = self._qwen_factory(run)
             review, qwen_passed = qwen.review_geometry(run.spec, stage, selected_concept, diagnostic, metrics)

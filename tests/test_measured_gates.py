@@ -167,3 +167,70 @@ def test_the_d2_reviewer_is_not_given_topology_that_cleanup_repairs(tmp_path: Pa
     qwen.review_geometry(chair_spec(), StudioStageState(stage_id="D2", label="3D", gate_required=False, iteration=1), tmp_path / "a.png",
                          tmp_path / "a.png", {"watertight": False, "connected_components": 2027, "silhouette_iou": 0.8})
     assert "silhouette_iou" in sent[0] and "connected_components" not in sent[0] and "2027" not in sent[0]
+
+
+class BroadVetoQwen(ChairQwen):
+    """The broad D2 review says no to everything, as qwen3.5:9b did to sound three-legged stools."""
+
+    broad_reviews = 0
+    parts_answer = "pass"
+
+    def review_geometry(self, spec, stage, selected_concept, diagnostic, metrics):
+        self.broad_reviews += 1
+        review, _ = super().review_geometry(spec, stage, selected_concept, diagnostic, metrics)
+        return review.model_copy(update={"summary": "catastrophic geometry: missing leg"}), False
+
+    def visual_checks(self, checks, views):
+        assert [check.id for check in checks] == ["concept_parts"]
+        assert set(views) == {"concept", "front", "quarter"} and all(path.is_file() for path in views.values())
+        return [CheckResult(check=check, result=self.parts_answer, detail="the concept's parts", confidence=0.9)
+                for check in checks]
+
+
+def _run_d2_with(tmp_path: Path, monkeypatch, qwen: ChairQwen, name: str):
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.evaluate_measured",
+        lambda check, values: CheckResult(check=check, result="pass", detail="ok", confidence=0.99),
+    )
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: qwen, comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=FakeScriptRunner(), executor=executor,
+        )
+        coordinator.measured_gates = True
+        store.create(name, CHAIR_DESCRIPTION, {"autonomy": {"level": 2, "human_stages": ["D1", "D2"]},
+                                             "optimizer": {"enabled": False}})
+        coordinator.submit(name)
+        approve(store, coordinator, name, "D1")
+        return wait_for_gate(store, name, "D2")
+
+
+def test_a_measured_clean_mesh_is_decided_by_the_parts_question_not_the_broad_review(tmp_path: Path, monkeypatch) -> None:
+    qwen = BroadVetoQwen()
+    d2 = _run_d2_with(tmp_path, monkeypatch, qwen, "parts").stage("D2")
+
+    assert qwen.broad_reviews == 0
+    assert d2.iteration == 1 and d2.metrics["qwen_goal_satisfied"] is True
+    assert d2.metrics["d2_review"] == "checklist"
+    assert d2.qwen_reviews[-1].review_id == "d2.checklist.iteration-01"
+    assert any(item.metrics.get("role") == "checklist" for item in d2.evidence)
+
+
+def test_a_mesh_missing_a_concept_part_in_both_view_orders_is_rejected(tmp_path: Path, monkeypatch) -> None:
+    qwen = BroadVetoQwen()
+    qwen.parts_answer = "fail"
+    d2 = _run_d2_with(tmp_path, monkeypatch, qwen, "missing").stage("D2")
+
+    assert qwen.broad_reviews == 0
+    assert d2.metrics["qwen_goal_satisfied"] is False
+    assert d2.qwen_reviews[-1].issues[0].startswith("no major part of the concept is missing or added")
+
+
+def test_an_unsure_parts_answer_does_not_veto_a_measured_clean_mesh(tmp_path: Path, monkeypatch) -> None:
+    qwen = BroadVetoQwen()
+    qwen.parts_answer = "unknown"
+    d2 = _run_d2_with(tmp_path, monkeypatch, qwen, "unsure").stage("D2")
+
+    assert d2.iteration == 1 and d2.metrics["qwen_goal_satisfied"] is True
+    assert "asked again on the delivered asset" in d2.qwen_reviews[-1].summary

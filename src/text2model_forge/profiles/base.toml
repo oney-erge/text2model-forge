@@ -189,6 +189,12 @@ steps = 20
 cfg = 8.0
 octree_resolution = 256               # 128 is faster/coarser, 384 finer and slower
 seed = 7132026
+# How D2 decides once its measured checks pass. "checklist": one narrow question, "does the mesh have the concept's
+# parts?", on the front and 45-degree views; only a "no" in both view orders rejects. "broad": the older "is this a
+# credible cleanup input?" review. On 27 November 2026 the broad review vetoed 28 of 54 failed attempts although
+# every measured check passed (legs hiding behind each other read as "missing leg"). The broad review still runs when
+# the mesh cannot be measured.
+review = "checklist"
 timeout_seconds = 1800
 # Only read when backend is a subprocess worker, not for hunyuan3d:
 worker_id = "trellis2.4b"
