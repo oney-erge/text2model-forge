@@ -13,7 +13,7 @@ Studio stores short IDs such as `D3` with the labels in [studio_models.py](../sr
 | Clean the mesh | `D3` Cleanup | Studio submits `blender.repair` with `AssetStage.geometry` (`D2_geometry`). Standalone retopology requests can use `D4_topology`. |
 | Propose the skeleton | `D4` Canonical structure / skeleton | The biped rig proposal uses `AssetStage.rig` (`D5_rig`). The enum's `D3_anatomy` belongs to the compiler protocol. |
 
-Use the Studio stage ID when finding a gate or a run folder. Use the operation ID and typed stage expected by the adapter when constructing a worker request. Keep persisted enum values intact when reading old runs, lineage and approvals. [Planned compatibility work](plan.md#cross-stage-recovery-and-end-to-end-reliability)
+Use the Studio stage ID when finding a gate or a run folder. Use the operation ID and typed stage expected by the adapter when constructing a worker request. Keep persisted enum values intact when reading old runs, lineage and approvals. [Planned compatibility work](plan.md#6-models-as-settings-first-run-and-gates)
 
 ## Flow
 
@@ -49,7 +49,7 @@ A stage that does not apply to the asset (rig and motion for a prop) is `skipped
 4. **Verdict in code.** The model's answers are inputs, never the final word: `autonomy.evaluate_gate` decides who
    approves, and `StudioStore.decide()` records it.
 
-If a selected concept already failed its leg count or seat-shape check, D2/D3 can omit that inherited defect from their reconstruction checks. D10 measures the delivered static asset against the original brief again. Today a defect can travel this far. The [cross-stage recovery plan](plan.md#cross-stage-recovery-and-end-to-end-reliability) routes it back to its producer.
+If a selected concept already failed its leg count or seat-shape check, D2/D3 can omit that inherited defect from their reconstruction checks. D10 measures the delivered static asset against the original brief again. Today a defect can travel this far. The [cross-stage recovery plan](plan.md#24-levers-including-upstream) routes it back to its producer.
 
 For static delivery with measured gates enabled, `[stages.D10].checklist` controls final review:
 

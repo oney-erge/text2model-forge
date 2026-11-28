@@ -1,9 +1,9 @@
 # Text2Model Forge plan
 
-Updated 27 November 2026 · the single plan for this repository. It replaces the first-run and adoption plan and the judge and
-speed addendum (both kept in [docs/archive/](archive/) for their evidence), the work items that were in
-[ROADMAP.md](../ROADMAP.md), and the two earlier plan pages. Change this file instead of starting another plan, and
-date every number you add.
+Updated 27 November 2026, evening · the single plan for this repository. It replaces the first-run and adoption plan,
+the judge and speed addendum (both in [docs/archive/](archive/) with their evidence), the work items that were in
+[ROADMAP.md](../ROADMAP.md) and the earlier plan pages. Change this file instead of starting another plan, and date
+every number you add.
 
 ## What done means
 
@@ -11,275 +11,328 @@ date every number you add.
    a 3D mesh, cleanup, texture, and an optional rig and animation. The result is a GLB that reimports and matches the
    brief. A user can stop at a textured model or at a rig and add motion later without regenerating anything.
 2. **Fast on the machine it runs on.** On an RTX 5090, a stool goes from brief to judged, textured GLB in **under 60 s
-   warm**, then 30 s. A textured, rigged humanoid with one clip takes under 3 minutes. Cold start and model downloads are
-   reported separately and never hidden.
-3. **A local 9B judge that works.** Use `qwen3.5:9b` wherever a stage needs visual judgment or a typed correction. Let measurements settle geometric questions, ask the reviewer narrow questions with the evidence it needs, and compute the verdict in code. Qualify this configuration first on a held-out corpus.
-4. **The AI optimizes; the person chooses how often to be asked.** Autonomy 1 (guided), 2 (checkpoints), 3 (autopilot),
-   plus a documented hands-off setting that asks nothing at all. Every AI decision is recorded as the AI's.
-5. **Every model is a setting.** Concept, image-to-3D, texture, rig, motion and judge are config keys. Their defaults are
+   warm**, then 30 s. A textured, rigged humanoid with one clip takes under 3 minutes. Cold start and model downloads
+   are reported separately and never hidden.
+3. **A local 9B that repairs, not only judges.** `qwen3.5:9b` is the default everywhere a stage needs visual judgment
+   or a correction (27B is an optional setting, never a requirement). When a check fails, the model is told where in
+   the pipeline it is, which check failed with its numbers, what was already tried and what happened, and which inputs
+   can change. It answers with the next input change, and code verifies that the change fixed the failed check.
+4. **The person chooses how often to be asked.** Autonomy 1 (guided), 2 (checkpoints), 3 (autopilot), plus a
+   hands-off setting that asks nothing at all. Every AI decision is recorded as the AI's.
+5. **Every model is a setting.** Concept, image-to-3D, texture, rig, motion and judge are config keys. Defaults are
    chosen by measurement on the target hardware, with the licence checks that already exist.
 6. **A first run without friction.** One command installs everything, including the 9B, with real progress. A sample
    project opens before any download, and the README shows a real result.
-7. **Every run leaves data an AI can analyse.** One documented layout records time, model calls, renders, measurements,
-   decisions and environment, so an agent can find where to optimize without rerunning anything.
+7. **Every run leaves data an AI can analyse.** Time, model calls, renders, measurements, decisions, repairs and
+   environment in one documented layout, so an agent can find where to optimize without rerunning anything.
 
 ## Where it stands
 
-Evidence reviewed 27 November 2026, afternoon. "Accepted" is the campaign's mechanical rule (completed, a GLB, no failed measured check); judge verdicts are given separately and no person has judged these assets. The run IDs and paths refer to local records in the sibling `forge-bench/` directory. A fresh checkout can reproduce the *procedure* using the commands in [Setup](setup.md#fresh-machine-checks) and [Run data](run-data.md). The original run folders and model weights are outside Git.
+Evidence reviewed 27 November 2026. "Accepted" is the campaign's mechanical rule (completed, a GLB, no failed measured
+check); judge verdicts are reported separately and no person has judged these assets. Run IDs refer to local records
+in the sibling `forge-bench/` directory; the procedure is reproducible with [Setup](setup.md#fresh-machine-checks) and
+[Run data](run-data.md).
 
-| Area | Observed evidence | Remaining decision |
+| Area | Observed evidence | Open |
 |---|---|---|
-| First run | **Native Windows**, first full install: 43 min on one connection, about 40 GB (ComfyUI and models 30 GB, 9B 6.6 GB); a re-run takes 7 s. The first generation then failed at D8: painting looked for its models in the Linux ComfyUI folder (`d44d590`). After the fix, `doctor --deep` passed and the five-stool campaign ran natively. Fresh Ubuntu GPU install: stopped at 62 min on an interrupted download before the resume fix; not repeated since. | Repeat the full install on a fresh Ubuntu GPU machine. Time a Windows install on a machine without cached models. |
-| Geometry and speed | Native RTX 5090 `stool-speed` (`native-stool-speed-d44d590`): **5/5 accepted**, median **117 s**, best 87 s with one mesh attempt; judge 2 pass, 3 uncertain, 0 reject. Median stage seconds: D1 15, D2 46 (three of five needed a second mesh), D8 37. The same campaign in the WSL container: 5/5, 129 s; Blender's first frame costs 7-8 s there and 0.7 s natively. One further native stool had a hidden fourth leg behind a front-facing leg, caught at D2/D10. | Under 60 s needs D8 near 10 s and one mesh attempt. In the three retried runs the first mesh passed every measured check and the D2 reviewer rejected it (it calls different orthographic views inconsistent and flags raw-topology holes cleanup repairs). |
-| Live 9B | Fixed today from saved runs: the concept reviewer judged the green cut-out backdrop as a defect; a veto naming no defect regenerated sound concepts (seven in one run); a referee pick of an unoffered image crashed a run; props were prompted with character rules (a sword drawn held by a person); the leg count dropped a tripod's back leg (now 60/63 clear tripods pass, 7/7 four-leggers fail; before 52 and 6). The "every leg reaches the floor" check rejected 15/33 good concepts and caught 2/8 defects, so it was removed. | The final judge answers "uncertain" on most props and rejected one sound sword ("handle missing"). |
-| Five props | `static-props` after the fixes: barrel, chair, crate and stool accepted with clean images; sword accepted on its rerun (`sword-6bd548a`). Before them the sword was a green human silhouette (keyed away, floating sword and shield), the "oak" chair came out gray with a broken back post, and thin swords failed framing and the paint gate. | A person's verdicts. A broken post that stays attached is not measured. |
-| Live stack check | `doctor --deep` passed on native Windows and the WSL container. | Rerun `forge-bench/tools/run-long.sh smoke` after worker or launcher changes. |
-| 9B offline judge | On 22 labelled stools, the broad strategy approved 3/17 defective cases and rejected all five clean cases. The fixed-reference checklist approved 0/17 defective cases, passed **1/5** clean cases, rejected one and returned uncertain on three (2.14 s/case excluding rendering). Two clean and two defective cube/sphere development controls gave one clean pass, one clean uncertain and zero defect approvals. | Improve material evidence and validate on independently labelled source meshes before claiming general accuracy. Frozen fixture scores do not measure whole-pipeline latency. |
-| Runtime judge | Native launchers, catalog, base profile and judge bench use `qwen3.5:9b`. The `8gb` profile uses 4B. Compose's optional model pull and Studio config now agree on 9B. D1 records brief checks, D2/D3 use measurements, and D10 now defaults to `decide` on the static delivery path. | Exercise the measurement-unavailable fallback on live assets and validate on new asset families. [Pipeline behavior](pipeline.md) |
-| Optimizer and gates | Native `optimizer-ab` (stool, crate, chair x 3): accepted 8/9 with the optimizer, 7/9 without; paired better 2, worse 1, same 6 (p = 1.0). Judge: 0 pass, 7 uncertain, 2 reject with; 1, 6, 2 without. D1-D3 take typed corrections; D8 has no operations. | No measured benefit yet. Re-run with more pairs after the D2 reviewer is settled. |
-| Animation | First live characters. An unarmed green goblin lost its body to the green key and its sword was reconstructed, rigged and approved (now rejected at D1, `7eac968`). An armed goblin got a good concept and mesh, but the heuristic rig does not fit it: the judge rejected it twice, autonomy 3 kept it flagged, and motion failed with no hand to grip. Motion is built around exactly one right-hand weapon. The drawn goblin resembled a franchise character, which nothing checks. Characters need the donor clip, installed by hand. | Characters do not work end to end. Decide on a learned rigger (e.g. research license review of UniRig) before more rig work; a non-green backdrop for green subjects; a franchise-likeness check. |
-| Campaign and diagnostics | The resumable `campaign` command, bundled plans, stage measurements, `profile` and the [data dictionary](run-data.md) exist. | Distinguish mechanical acceptance, judge uncertainty, infrastructure failures and independent human acceptance in published results. |
+| Static props | Native Windows `stool-speed`: 5/5 accepted, median 117 s, best 87 s. Barrel, chair, crate and sword came out usable after the 27 November fixes. | A person's verdicts. |
+| Characters | Not working end to end. The heuristic rig does not fit generated characters; motion supports exactly one right-hand weapon; a green subject was keyed away with the green backdrop; a goblin resembled a franchise character and nothing checks for that. | §4 |
+| Speed | One mesh attempt: 88 s (D0 3, D1 15, D2 20, D3 5, D8 37, D9 3, D10 5). Three of five stools paid for a second mesh attempt the reviewer did not need (§1). | §3 |
+| Optimizer | Native on/off comparison: 8/9 vs 7/9 accepted, paired better 2, worse 1, same 6 (p = 1.0). No measurable benefit. Why: §1. | §2 |
+| Final judge (D10) | 28 final verdicts: 4 pass, 5 reject, 19 uncertain. Uncertainty comes from the two view orders disagreeing and from the "stray strands" measurement answering "unknown" on chairs and crates. Nothing fetches better evidence. | §2.6 |
+| First run | Native Windows full install: 43 min, about 40 GB, no administrator prompt; re-run 7 s. Fresh Ubuntu GPU install not repeated since the resume fix. | §6 |
+| Tests | Windows 748 passed, 6 skipped; Linux 737 passed, 13 skipped (4 more pass once a git repo and browser libraries exist). | |
 
-## 1. Speed: where the stool's 233 s went and how to reach 30 s
+## 1. Diagnosis: the AI vetoes, it does not repair
 
-`speed1` was before the cutout fix; `speed2` after it. Each lever is tested first as a stage replay on saved inputs,
-then end to end.
+**Question:** is the weakest link the measurements, a model, the workflow, or an AI that lacks context?
+**Answer, from 43 saved runs with optimizer logs (11 campaigns, 25–27 November):** the workflow around the AI. The
+9B is asked broad questions with the wrong evidence, its verdict is used as a reject switch, and when it is asked for a
+correction it gets unlabelled raw numbers, no account of where it is in the pipeline, and levers that do not reach the
+cause. The measurements are mostly right, and the 9B chose well on the few occasions it was given the right lever.
 
-| Stage | `speed1` | `speed2` | What the time was (`speed1`) | Lever | Target |
-|---|---:|---:|---|---|---:|
-| D0 brief | 7.8 s | 7.1 s | One free-text call took 6.5 s for 30 tokens, which is model load. | Load the 9B at run start, in parallel with ComfyUI, and keep it loaded. | 2 s |
-| D1 concept | 24.5 s | 22.8 s | Two Z-Image jobs took 12.9 s including load, and two plan calls 6.6 s. | Keep Z-Image loaded and make one plan call. Check the concept against the brief (leg count, single object, plain backdrop) **before** paying for D2. `speed2` shows this is the top quality fix as well. | 6 s |
-| D2 mesh | 92.9 s (3 tries) | 61.0 s (2 tries) | 3 Hunyuan3D jobs (50.6 s), 3 diagnostic renders (17.6 s), 15 model calls (21 s). | (a) One attempt: the cutout fix took this from three to two. (b) Measure the raw mesh (0.5 s) before any model call and reject it on measured defects. (c) ~~Fewer sampler steps or Hunyuan3D-2 Turbo~~ measured 27 Nov on saved three-leg cutouts: 10 and 5 steps lost legs (1 support), and Hunyuan3D-2mv Turbo took 11 s against 17 s but built four legs on both; not adopted. (d) TRELLIS.2 at 512³, a *textured* mesh in ~3 s on an H100 per its README, which would also remove D8 for props. | 5 s |
-| D3 cleanup | 42.3 s (3) | 39.2 s (2) | 27 renders took 23 s. | One attempt. Skip candidate renders while measured checks pass; render once for the final review. | 4 s |
-| D8 paint | 54.8 s | 55.0 s | Two SDXL paint jobs (22 s) and 30 verification renders (20 s). | One paint pass with measured underside coverage and fewer verification renders. Skip D8 when the D2 backend returns texture. | 8 s (0 with native texture) |
-| D9 delivery | 8.8 s | 8.3 s | Four source renders (7.5 s). | Reuse earlier renders by content hash; render the judge views once. | 2 s |
-| D10 review | 1.7 s | 1.9 s | One broad review call. | The checklist judge: measurements plus 2–3 narrow calls, about 2 s each when warm. Measure the live deciding checklist separately. | 5 s |
-| **Total** | **233 s** | **195 s** | 30 model calls (56.9 s), 50 renders (50.7 s); `speed2`: 24 calls (47.5 s), 46 renders (42.0 s) | | **≈ 32 s** |
-
-**Order.** (1) Keep the saved cutout regression and use `speed2` as the first post-fix baseline. (2) Keep models loaded: measure peak VRAM with Z-Image Turbo, the
-Hunyuan3D shape model, SDXL and the 9B together. If they fit in 32 GB with margin, a 5090 profile stops unloading
-between stages; if not, unload only the largest. (3) Measure first: no model call where a measurement already decides.
-(4) Replay D2 across steps, Turbo and TRELLIS.2 with [replay_hunyuan.py](../scripts/replay_hunyuan.py) and a matching
-TRELLIS replay, and rank by accepted meshes per attempt, then time per accepted mesh. (5) Single-pass paint or native texture. (6) Render
-reuse by hash across D3, D8, D9 and D10.
-
-**Done when** five matched warm stool runs have a median under 60 s and later under 30 s, all five are accepted by
-the checklist judge and a person agrees, and the trace accounts for every second. Cold start is reported beside it.
-
-## 2. The 9B judge: use it so it works
-
-On the frozen stool set, changing the questions and evidence changed the verdicts with the same 9B model. The following is the target review contract. The current wiring is in [Pipeline](pipeline.md).
-
-1. **Measure first.** [mesh_measures.py](../src/text2model_forge/mesh_measures.py) answers supports at ground level,
-   floating pieces, holes, thin sheets and strands, seat shape, uprightness and triangle budget in under 3 s. Each
-   measurement reports its assumptions, and an ambiguous measurement is reported as `unknown`, not `pass`.
-2. **Requirements come from the brief, once.** D0 writes a typed list: id, source text, severity, how it is verified
-   (measured or visual) and which evidence it needs. D1, D2, D3, D8 and D10 judge the same list. The written brief
-   outranks a generated concept: a three-legged brief with a four-legged concept fails at D1.
-3. **One narrow question per call.** Phrase it so "yes" means pass, put the observation field before the answer, and
-   allow `cant_tell`. Use temperature 0, hidden reasoning off, a strict JSON schema with a small enum answer, and about
-   300 answer tokens. Ask about palette, grain and parts separately, never "is it good?".
-4. **Give each question evidence that can answer it.**
-   - Leg count: an underside view and a three-quarter view.
-   - Sheets or fragments: a crop of the region the measurement flagged, marked, beside the same region unmarked.
-   - Material and grain: a native-resolution crop under even light.
-   - Parts against the concept: a render from the concept's camera angle.
-   - Every image is labelled with its view and scale.
-5. **Ask critical visual checks twice** in a different view order. Disagreement counts as `unknown`.
-6. **Code decides.** A failed critical or major check rejects, and an unknown required check is uncertain. For an
-   uncertain check, fetch better evidence once (another view, a crop, a measurement). If it is still unknown, follow the
-   autonomy setting: level 3 delivers the best attempt flagged *needs attention*, and levels 1–2 ask.
-7. **A verdict feeds the optimizer.** The failed check, its evidence and its numbers go into one typed correction (§3).
-
-**Target stage coverage.** D1 currently derives checks from the compiled brief. A single versioned D0 requirement list shared by every applicable stage remains open.
-
-| Stage | What it checks | What happens on failure |
+| What happens | Evidence (27 Nov) | Consequence |
 |---|---|---|
-| D0 | Extracts the requirement list (text only) | Chunked structured extraction, as today |
-| D1 | Concept against requirements: count visible, single object, plain backdrop, parts | Regenerate with a typed prompt correction before any 3D work |
-| D2 | Measured checks on the raw mesh, then one visual check against the concept | Seed, steps or octree correction, or back to D1 with "show all three legs clearly separated" |
-| D3 | Measured topology and the visual-change budget | Cleanup correction (as today) |
-| D8 | Measured paint coverage, then palette, grain and material on crops | Paint correction (new: denoise strength, material wording, an underside view) |
-| D4–D7 | Weight coverage, posed deformation, foot contact, equipment drift, measured first; narrow questions on posed renders | Rig or retarget parameter correction |
-| D10 | The full checklist on the reimported GLB | Deliver, deliver flagged, or ask, per autonomy |
+| **The D2 reviewer vetoes sound meshes.** It is asked "is this a credible cleanup input?" about a four-view orthographic render, where legs hide behind each other. | 54 of 71 D2 attempts failed; **28 of the 54 passed every measured check** and were vetoed only by the reviewer. Example: `native-stool-speed-d44d590/stool-default-3`, a clean three-legged stool, called "catastrophic geometry: missing leg", plus "excessive polygon count", which cleanup reduces anyway. | A second mesh attempt costs ~23 s; the retry is judged the same way. 24 of 29 retries made "no meaningful difference". |
+| **The optimizer gets raw numbers without labels.** It receives every stage metric (1,542 connected components, not watertight, 285k triangles) without being told which are failures, which are normal for a raw reconstruction, or which the next stage repairs. | **19 of 34 diagnoses** cite raw-mesh numbers that cleanup handles ("fragmented geometry", "687,962 faces"). | It "fixes" non-problems: reseeds and quality changes for meshes whose real verdict came from the reviewer. |
+| **The model is asked to invent numbers it cannot reason about.** A reseed asks the LLM for a seed. | It chose 42 eight times, 12345678 and 7236755 three times each. 14 of 29 D2 proposals were refused as "changes nothing" and fell back to a blind retry. | Half the optimizer calls produced nothing. |
+| **The levers do not reach the cause.** D1 offers reseed, more candidates and canvas size; D2 seed and quality; D3 cleanup settings. Nothing can change the concept's wording or viewpoint from D2 or D3. | A hidden fourth leg comes from a concept drawn with a leg toward the camera. 11 D3 failures were "4 supports"; the same defect survived every D2 retry, and D3 proposed "drop fragments", which cannot remove an attached leg. D1 proposals were reseeds (8 of 9) even when the diagnosis named the missing part ("the crate lacks its top lid"). | Defects found downstream are retried in the stage that cannot fix them. |
+| **History says what was tried, not what changed.** | `tried_corrections` lists the operation and an outcome label; the before/after values of the failed check are not given. | The model cannot learn, within a run, which change moved which check. |
+| **Software errors reach the optimizer as quality problems.** | A `FileExistsError` led to a manifold-policy change; a reviewer parsing error led to a concept reseed. | Wasted attempts and misleading records. |
+| **Unknown is final.** | 19 of 28 final verdicts were "uncertain"; no follow-up view, crop or measurement is fetched. | Autopilot delivers flagged results that a second look could settle. |
 
-**Model.** Hold `qwen3.5:9b` and its digest fixed while testing changes to the views, measurements and questions. Record quantization, renderer and cache state with each result. Benchmark another quantization only when the acceptance or latency target identifies a need.
+**When the lever matched the cause, it worked.** The barrel's thin-sheet failure got octree resolution 256 → 384 and
+the measured sheets went 1 → 0 (`static-props-d0c4f3f`); a crate went 2 → 0 the same way (`native-optimizer-ab`).
+Narrow questions with the right view work too: the leg-count question passes 60 of 63 clear tripods and fails 7 of 7
+four-leggers.
 
-**Qualification.** `decide` is the configured D10 default. A live `shadow` comparison records the checklist beside the broad review. For release qualification require:
+**Ranking of causes.**
+1. **Workflow and context (largest, affects every asset).** Broad veto at D2, raw unlabelled context, LLM-chosen seeds,
+   no upstream routing, no check that a fix fixed anything, no follow-up evidence. Fixable in code; §2.
+2. **Single-view reconstruction (model limit, props).** Hunyuan3D-2 invents geometry it cannot see. Handled by drawing
+   the concept so every counted part is visible, and by routing a count drift back to D1; a multi-view input
+   (Hunyuan3D-2mv) is a candidate to measure.
+3. **The heuristic rig (model limit, characters).** It does not fit generated characters. Needs a learned rigger; §4.
+4. **Measurement gaps (small).** Measures caught every hidden fourth leg. Gaps: "stray strands" answers "unknown" on
+   slatted props; an attached broken part (a kinked leg) is not measured.
+5. **The 9B's capacity (not the limit today).** Every failure above happened before capacity mattered.
 
-- smoke set: 0 critical defects approved, and hiding evidence must produce `uncertain`;
-- held-out set: at most 5% critical false approvals, at most 10% clean rejections, at least 90% decisive answers on
-  clearly observable checks, and under 3 s per warm call.
+## 2. The repair loop
 
-Freeze the cases, references, labels and model digest before scoring. Split by source mesh to prevent leakage. Report raw counts and denominators for false approvals, clean passes, clean rejections and abstentions by asset family and source. Report clean acceptance and the denominator for missing critical observations explicitly. Require at least 90% of objectively clean held-out assets to pass so abstaining on every clean asset cannot qualify the judge.
+What published work says, and what we take from it:
+- Self-correction without outside feedback makes answers worse as often as better; with real feedback (tool results,
+  verifiers) it helps ([Huang et al., ICLR 2024](https://arxiv.org/abs/2310.01798)). **Measurements are our feedback;
+  the model never repairs on its own opinion alone.**
+- Small models are weak open-ended optimizers ([Revisiting OPRO](https://arxiv.org/abs/2405.10276)). **Give the 9B a
+  short list of fitting changes and let it choose and word them; code generates numbers and seeds.**
+- Prompt optimization works when each requirement is a yes/no question and the optimizer sees past prompts with their
+  per-question scores ([OPT2I](https://arxiv.org/abs/2403.17804), [Idea2Img](https://arxiv.org/abs/2310.08541)).
+  **Requirement IDs from D0 travel with every check, and the history carries per-check results.**
+- Critic → targeted suggestion → verifier that the fix was applied ([LL3M](https://arxiv.org/abs/2508.08228),
+  [SceneCraft](https://arxiv.org/abs/2403.01248)). **Every correction names the check it targets and is kept only if
+  that check now passes.**
+- A playbook that grows by small, counted updates instead of rewritten summaries
+  ([ACE](https://arxiv.org/abs/2510.04618)). **A versioned repair playbook, updated from campaign results by code.**
+- A per-view judge misses multi-view problems, and small models do not read numbered marks reliably
+  ([Eval3D](https://arxiv.org/abs/2504.18509), [Set-of-Mark follow-up](https://arxiv.org/abs/2404.16375)). **Measure
+  multi-view facts; show the model crops and same-angle comparisons, not annotated overlays.**
 
-**Bench gaps to close first.**
-- Independently sourced references for held-out cases. The development stools already have procedural reference meshes.
-- Material crops.
-- Add crate, barrel, chair and sword families beyond the existing cube/sphere controls.
-- A held-out set grouped by source mesh.
-- Labels reviewed by a person who did not write the fixture.
+### 2.1 The loop, per failed attempt
 
-## 3. The optimizer loops
+1. **Detect.** Measured checks first, then narrow visual checks. Code computes the verdict.
+2. **Classify.** A software or infrastructure error (file, network, out of memory, parse) is retried or stopped with a
+   remedy, and never sent to the optimizer.
+3. **Build a failure card** (§2.2).
+4. **Shortlist.** The playbook (§2.3) maps each failed check to its likely causes and the levers that address them,
+   minus levers already tried with no effect.
+5. **Choose.** The 9B gets the card, the shortlist and one or two images chosen for the failed check. It returns
+   the check it targets, the cause, one lever from the shortlist, and any wording the lever needs. One call, structured
+   output, temperature 0, reasoning off.
+6. **Apply.** Code fills numbers and seeds, applies the lever in its owning stage (which may be an earlier one, §2.4)
+   and reruns.
+7. **Verify.** The correction is kept if the targeted check now passes and no other measured check got worse;
+   otherwise the best attempt so far stays. The record says *fixed*, *not fixed* or *regressed* per targeted check.
+8. **Curate.** After a campaign, code adds the per-lever counts to the playbook (§2.3). The model never rewrites it.
 
-- D1–D3 support typed corrections. When two attempts have the same gate status and different recorded counts of measured failures, the one with fewer wins before the visual referee is asked. The plateau limit is one. This comparison ranks two attempts at the same stage. Routing a defect to an earlier producer is the proposed work in §4.
-- **Add**, each with a stage that genuinely reads the value and a test:
-  - D1 prompt corrections driven by failed concept checks;
-  - D2 corrections driven by measured failures;
-  - D8 paint operations.
-- **Acceptance rule:** a correction is kept only if the failed check now passes and no other measured check gets
-  worse. The referee decides only visual-only comparisons.
-- **Benefit is a number:** the campaign runs optimizer-on and optimizer-off arms with the same seeds and reports
-  accepted assets per start, time per accepted asset, and checks fixed. A tie or loss is reported like a win.
+### 2.2 The failure card
 
-## 4. Gates and autonomy
+Small, structured, and only what the decision needs:
 
-Keep levels 1–3 and the `human_stages`/`ai_stages` overrides. The `hands-off` profile sets level 3 with
-`release_requires_human = false`. A successful hands-off run records the AI actor and can be release-eligible without human confirmation. Worker failures can still stop it. Ordinary level 3 retains the release hold by default.
+- **Where you are:** stage, what it produces, what came in, and what later stages repair (for D2: "cleanup removes
+  specks, holes and excess triangles; do not treat them as defects").
+- **Failed checks:** requirement ID, the brief's wording, measured value against the expected value, severity.
+- **Passed critical checks**, one line each, so a fix does not trade one for another.
+- **Upstream facts** that bear on the failure (the concept's own leg count and which way it was drawn).
+- **History digest:** for each earlier attempt, what changed and what each check did ("octree 256→384: sheets 2→0
+  fixed, supports 3 unchanged").
+- **Evidence:** the images the playbook names for that check (concept beside a render from the same angle, an
+  underside view, a crop of a flagged region).
 
-Test that level 3 and hands-off never block on input in Studio, the CLI or MCP. Test that levels 1 and 2 stop at exactly
-their gates. Test that the settings survive resume and reopening in another interface.
+### 2.3 The repair playbook (skills) and evidence recipes (hooks)
 
-### Cross-stage recovery and end-to-end reliability
+A versioned data file in the package. Each entry: stage, check ID, asset family, likely causes, ordered levers with
+their owning stage, the evidence to show, and counts of fixed/not fixed from campaigns. Seed entries come from the
+saved runs:
 
-A measured example of error propagation: in the 27 November campaign the approved concepts had the right leg count, but drew it front-on with one leg toward the camera. Reconstruction then invented a hidden fourth leg, and every later D2/D3 attempt on the same cutout repeated it. The defect shows at D2, but only D1 (a different viewpoint) can fix it, so another reconstruction is a poor use of the remaining budget. The wording now puts the single leg at the back (ten of ten later campaign stools were clean; one further stool still drew a front leg, and the mesh checks caught its fourth leg). A wrong count in the concept itself propagates the same way. For a character, a pauldron can look correct at rest and collide with a helmet when the arm rises. Carry the intended use, the evidence that supports it and the stage that can change it through the run.
-
-| Where to check | Shared requirement and evidence | Cheapest useful next action |
+| Failed check | Likely cause | Levers, in order |
 |---|---|---|
-| D0 → D1 → D2 | Store each required part, count, handedness, attachment and requested motion under a stable requirement ID. Use the motion requirements during generation. For a shield raise, keep the shoulder joint identifiable in the concept and allow clearance under the pauldron in the mesh. Check both outputs against the same requirement ID. | If the concept already has the wrong count, correct D1. If the concept passes and the mesh loses a part, change D2. Preserve the original brief as the authority. |
-| D2/D3 → D4–D7 | For an articulated brief, try an inexpensive proxy rig and two poses taken from the requested motion, e.g. a raised shield and a bent elbow. Record joint coverage, weight normalization, equipment attachment and collision evidence, with tolerances from the spec. | Bad landmarks go to D4, detached weights to D6, and geometry restricting a sound joint to D2/D3. Try a retarget edit at D7 only when the rest mesh and pose probes pass. |
-| D8/D9 → delivery | Reimport the selected mesh, rig, skin, material and clip together. Render the rest pose and the same stress poses with the final equipment and surface. Bind every check to the hashes it examined. | Repaint material drift at D8. A failed deformation or changed mesh reopens its owning stage. Reuse valid upstream evidence and rerun all checks that consumed a changed artifact. |
+| D2/D3 `supports` above the brief, concept passed its count | a counted part hidden in the concept | **back to D1:** revise the prompt so every counted part is separated and visible; D2 reseed |
+| D2 `sheets` | gaps between thin parts closed at low resolution | D2 quality: octree 384, 30 steps (fixed 2 of 2); reseed |
+| D3 `floating` | specks left by reconstruction | drop fragments; voxel remesh |
+| D3 `strands` | thin spikes | voxel remesh at a finer size; drop fragments |
+| D1 brief requirement | the prompt underweights the part | revise the prompt: put the missing part first, add a negative for the observed error; more candidates |
+| D8 material or colour | paint wording or strength | surface operations (new): material wording, denoise |
+| D4–D7 rig checks | heuristic rig cannot fit | learned rigger (§4) |
 
-**Smallest implementation.** Extend the existing typed spec, evidence and optimizer episode with requirement ID, producing stage, observed failure, candidate hashes and one allowlisted repair target. Start with count drift on the stool and equipment/arm clearance on one biped. Use the existing decision and invalidation mechanisms. Preserve earlier decisions and their hashes. Pause at any explicitly human-owned gate before replacing its approved candidate. Reject stale evidence after resume. Defer a general dependency scheduler until these two cases demonstrate a need.
+Evidence recipes say which images and measurements each check needs, so a stage gathers them when the check fails
+(and, for an unknown, fetches one better view before giving up).
 
-**Autopilot policy to compare.** Keep today's local retry as the control arm. The proposed arm may request a more informative observation for an unknown, apply one local typed correction for a localized defect, or route once to the earliest producer supported by evidence. Track repair attempts per requirement and the remaining run budget across stage changes. Prevent a repeated candidate/operation cycle, retain the best verified candidate, and stop with an explicit unresolved requirement on exhaustion. With `deliver_best` this may save a flagged candidate. With `fail` it stops. Neither outcome counts as a quality pass. Keep the human release policy independent.
+### 2.4 Levers, including upstream
 
-**Joint worker trial.** After the proxy check works, compare the sequential biped path with one optional worker that proposes topology, a skeleton and skin weights together. Require the existing worker response to identify all artifacts, coordinate system, vertex/weight correspondence and lineage. Promote the compatible set atomically after two pose probes and reimport. A partial output or a version mismatch leaves the previous set selected. Keep the same brief, evidence, evaluation poses and budget for both arms.
+- **Code draws seeds.** Reseed operations have no seed field.
+- **Prompt revision at D1** is a typed edit grounded in the brief: parts to put first, failures to forbid, and the
+  view (three-quarter, with every counted part separated). Whatever changes, the D1 brief checks still run.
+- **Upstream routing:** when the playbook names an earlier owning stage, the AI records a `rollback` to that stage with
+  its typed correction, through the same decision store a person uses. At levels 1–2 the person sees the
+  recommendation at the gate instead. One upstream route per requirement per run; the best attempt is kept.
+- **D8 operations** (new): denoise, material wording, an extra underside view.
 
-**How to measure propagation.** For a path with eight required stages, first-attempt end-to-end success is the product of the eight *conditional* probabilities of passing given that all preceding stages passed. If each is 90%, the illustrative yield is 43.0% (`0.9⁸`). This is not a measured Forge rate. Marginal pass rates, repeated attempts on the same mesh, and paths that skip rigging cannot be multiplied together. Measure each asset family and autonomy policy separately:
+### 2.5 The 9B's jobs and code's jobs
 
-- Record starts, first-pass yield, accepted deliveries per start within budget, time per accepted asset (including failed starts), and uncertainty. Keep infrastructure errors in the starts denominator and report their count separately.
-- Track the first stage where a defect existed, where it was detected, the chosen repair, retries, regressions and human verdict. Freeze briefs, seeds, model digests and budgets when comparing the local and routed policies.
-- Force three regressions before promotion: wrong concept count survives a locally faithful reconstruction, static armor passes while a posed arm clips, and an outage yields no verdict. Accept the new policy only if the correct producer reopens, stale evidence cannot approve delivery, human decisions survive, and the paired corpus improves human-accepted yield within the same budget. Report ties, losses and the sample size.
-
-**Contract migration.** Studio D3 is cleanup and D4 is canonical structure. The worker/compiler `AssetStage` enum persists `D3_anatomy` and `D4_topology`. Their ordinal suffixes cannot identify the same work across systems. Label the namespace in reports and MCP outputs, introduce an explicit role-based mapping for new events and requests, and round-trip old worker requests, approvals and resumable projects in tests before changing any wire values. [Current stage vocabularies](pipeline.md#stage-identifiers)
-
-## 5. From text to animation
-
-| Path | Stages |
+| The 9B | Code |
 |---|---|
-| Static prop | D0 brief → D1 concept → D2 mesh → D3 cleanup → D8 texture → D9 package → D10 review |
-| Character | adds D4 rig, D5/D6 skin and structure checks, and an optional D7 motion |
+| Answer one narrow visual question at a time | Measure, compute verdicts, apply thresholds |
+| Pick the cause and lever from a short list | Build the shortlist, refuse repeats |
+| Write prompt wording and correction comments | Draw seeds, fill numbers within bounds |
+| Name what is visibly wrong in a crop | Decide which stage owns the fix and verify it |
 
-Work, in order:
-1. **Texture before motion, and rig-only delivery.** A skinned, textured GLB with zero clips gets its own delivery role
-   and hash. "Add motion" works on that saved rig without regenerating mesh or texture.
-2. **A learned rig.** Qualify UniRig against the heuristic on 20 varied meshes for landmarks, normalized weights and
-   deformation in two poses. Confirm its licence on the repository before it enters the catalogue.
-3. **Motion.** The licensed donor-clip library stays the default. Qualify HY-Motion 1.0 Lite (text to motion, humanoid
-   only) as an option. Its Tencent community licence has territory terms, which the existing lineage checks must carry.
-4. **Judging motion:** measured foot contact, joint limits and equipment drift first, then narrow questions on posed
-   renders.
+### 2.6 D2 and D10 become checklist decisions
+
+- **D2** passes when every measured check passes and the "same parts as the concept" question is not answered "no"
+  in both view orders. The broad review no longer vetoes; it runs only when measurement is unavailable.
+- **D10** keeps its checklist. For an unknown, fetch one better view or crop and ask once more before "uncertain".
+
+### 2.7 How we know it works
+
+- **Repair bench (offline, minutes):** every saved failed attempt from the 27 November campaigns, replayed through the
+  old and new prompts with the live 9B. Scores: usable proposals, lever fits the failed check (hand-labelled by
+  check type), diagnoses that cite non-defects, seconds per call.
+- **Live A/B (GPU):** `optimizer-ab` on the same briefs, repair loop against plain retry, reporting accepted assets per
+  start, time per accepted asset, and targeted checks fixed per correction. Ties and losses are reported.
+
+**Done when** the bench shows the new loop picks a fitting lever for at least 80% of labelled failures with no
+non-defect diagnoses, and the live A/B shows more accepted assets per start or less time per accepted asset at an
+equal acceptance rate.
+
+## 3. Speed
+
+| Stage | Now (native, one mesh attempt) | What the time is | Lever | Target |
+|---|---:|---|---|---:|
+| D0 | 3 s | three short 9B calls | keep | 3 s |
+| D1 | 15 s | Z-Image jobs and plan/review calls | one plan call, two candidates | 10 s |
+| D2 | 20 s per attempt (46 s median with false vetoes) | Hunyuan3D 17 s, render, review | measured verdict (§2.6) removes the false second attempt | 20 s |
+| D3 | 5 s | cleanup and renders | keep | 5 s |
+| D8 | 37 s | two SDXL base jobs at 28 steps (6 s + 12 s), Blender views, bake, projection (14 s), two review calls (4 s) | fewer steps or a distilled SDXL with a licence check; one review call | 12 s |
+| D9 + D10 | 8 s | renders and checklist | reuse renders by hash | 6 s |
+| **Total** | **88 s** | | | **≈ 56 s** |
+
+Each lever is replayed on saved inputs first ([replay_hunyuan.py](../scripts/replay_hunyuan.py) and a D8 replay),
+then measured end to end. Earlier measurements: 10 and 5 Hunyuan steps lost legs; Hunyuan3D-2mv Turbo built four
+legs on a three-leg cutout. TRELLIS.2 (textured mesh, which would remove D8 for props) needs 24 GB and remains a
+candidate. **Done when** five matched warm stool runs have a median under 60 s, every speed change reports the
+accepted rate beside the time, and cold start is reported separately.
+
+## 4. Characters
+
+1. **A learned rigger.** [UniRig](https://github.com/VAST-AI-Research/UniRig) is MIT for code and weights (checked
+   27 November on GitHub and Hugging Face); [MagicArticulate](https://github.com/Seed3D/MagicArticulate) and
+   [Puppeteer](https://github.com/Seed3D/Puppeteer) code are Apache-2.0 (weights to confirm). Qualify UniRig against
+   the heuristic on 20 generated meshes: landmarks, normalized weights, deformation in two poses. Record its training
+   data licence in lineage.
+2. **Rig-only delivery before motion.** A skinned, textured GLB with no clips gets its own delivery role; "add motion"
+   works on the saved rig.
+3. **Motion beyond one right-hand weapon:** unarmed and two-handed donor clips; HY-Motion 1.0 Lite as an option (its
+   licence has territory terms the lineage checks carry).
+4. **Green subjects:** pick a backdrop colour far from the subject's colours (magenta for green), and key that colour.
+5. **Franchise likeness:** a D1 question for characters, "does this look like a well-known character? name it"; a
+   named match becomes a failed requirement, and the repair loop revises the prompt toward an original design.
+6. **Cross-stage checks for articulated briefs:** a proxy rig and two stress poses before texture, routed to the
+   owning stage when they fail (the repair loop's upstream routing).
 
 **Done when** an armoured humanoid from text, and one from a plain-background picture, each reimport as textured and
 skinned with zero clips, then gain one clip later, in under 3 minutes warm.
 
 ### Directional character sprites
 
-Render every requested direction and clip from the same rigged, textured master with the same equipment sockets, camera scale, pivot and animation time. The baked surface and locked master already support this. Sheet QA now compares visible pixels at every matched frame across directions and reports copied footage. East/west clips also get an advisory facing check. In a 27 November spot check of 24 existing sheets from two characters, both idle and walk pairs appeared to face the same way on the contact boards. The advisory flagged idle and walk on both characters. With cell dimensions and frame counts taken from their Unity import metadata, the existing baseline check also found up to 10 px of alpha-bound drift in 256 px cells using the default 1 px tolerance. The boards and hashed QA reports are listed under Sources. This spot check used existing sheets. Attachment side still needs socket evidence. [Renderer and QA behavior](sprite-renderer.md#directional-consistency)
+Render every requested direction and clip from the same rigged, textured master, with the same equipment sockets,
+camera scale, pivot and animation time. Sheet QA compares visible pixels at every matched frame across directions and
+reports copied footage; east/west clips get an advisory facing check. The 27 November spot check of 24 existing sheets
+flagged idle and walk on both characters and up to 10 px of alpha-bound drift in 256 px cells
+([renderer and QA](sprite-renderer.md#directional-consistency)). Next proof: one asymmetric biped with a one-sided
+feature in all four cardinal directions, with camera, frame time, master hash and projected sockets saved beside the
+sheets, qualified on a clean control, a swapped label, a copied view, a wrong-side attachment and a one-frame
+equipment slip.
 
-For a minimal next proof, use one asymmetric biped with a shield or other one-sided feature. Export the same idle, stride and contact poses in all four cardinal directions. Alongside the sheets save the camera orientation, frame time, master hash and projected socket/visibility for each view. Compare only visible landmarks at the same phase. An occluded hand is unknown, and a screen-side reversal can be correct when the camera rotates. Show source evidence and final cells side by side at gameplay size. Qualify on a clean control, a swapped view label, a copied view, a wrong-side attachment and a one-frame equipment slip. Require the expected finding with the affected direction and frame, and no failure on the clean or legitimately occluded controls. Re-render from the same master for a camera error and route a proven attachment defect back to its producer.
+## 5. The 9B judge contract
 
-## 6. Every model a setting, defaults by measurement
+1. **Measure first** ([mesh_measures.py](../src/text2model_forge/mesh_measures.py)); an ambiguous measurement is
+   `unknown`, never `pass`.
+2. **Requirements come from the brief, once,** as a typed list with IDs that every stage checks and every repair
+   names. The written brief outranks a generated concept.
+3. **One narrow question per call,** "yes" means pass, observation before answer, `cant_tell` allowed, temperature 0,
+   reasoning off, strict schema.
+4. **Evidence that can answer it:** an underside and a three-quarter view for counts, a crop for a flagged region,
+   a native-resolution crop for material, a render from the concept's angle for parts.
+5. **Ask critical visual checks twice** in a different view order; disagreement is `unknown`.
+6. **Code decides;** an unknown gets one better look (§2.6), then follows the autonomy setting.
+7. **A failure feeds the repair loop** (§2).
 
-| Step | Setting | Now | Candidates to measure | Licence note |
+**Qualification** for release: on the smoke set, 0 critical defects approved and hidden evidence gives `uncertain`;
+on a held-out set split by source mesh, at most 5% critical false approvals, at most 10% clean rejections, at least
+90% of clean assets passing, and under 3 s per warm call. Freeze cases, labels and the model digest before scoring.
+Gaps: independent references and labels, material crops, and crate, barrel, chair and sword families.
+
+## 6. Models as settings, first run, and gates
+
+| Step | Setting | Now | Candidates | Licence note |
 |---|---|---|---|---|
-| Concept | `studio.concept_backend` | Z-Image Turbo / SDXL turbo | Z-Image Turbo at 768 and 1024 px | Checked by lineage |
-| Image to 3D | `stages.D2.backend` | Hunyuan3D 2.0, 20 steps | TRELLIS.2 512³/1024³ (fewer steps and 2mv Turbo were measured and rejected, §1) | Hunyuan3D has territory exclusions; TRELLIS.2 is MIT per its model card and needs 24 GB or more |
-| Texture | `stages.D8.denoise` (static paint strength) | SDXL depth-guided paint, denoise 0.8 (0.44 painted wood flat; one stool) | denoise on non-wood props; single pass; native TRELLIS.2 texture | Checked by lineage |
-| Rig | D4 rig settings (backend selection planned) | heuristic | UniRig | Verify before use |
-| Motion | `stages.D7.donor_motion_id` | donor-clip retarget | HY-Motion 1.0 Lite | Community licence, territory terms |
-| Judge and optimizer | `studio.model` | `qwen3.5:9b` on the native stack | hold digest fixed during judge evaluation | Apache 2.0 |
+| Concept | `studio.concept_backend` | Z-Image Turbo | Z-Image Turbo at 768 and 1024 px | checked by lineage |
+| Image to 3D | `stages.D2.backend` | Hunyuan3D 2.0, 20 steps | TRELLIS.2; Hunyuan3D-2mv with generated side views | Hunyuan3D excludes EU, UK, South Korea; TRELLIS.2 MIT, 24 GB |
+| Texture | `stages.D8.*` | SDXL base + depth ControlNet, 28 steps | fewer steps; distilled SDXL; native TRELLIS.2 texture | checked by lineage |
+| Rig | D4 settings | heuristic | UniRig (MIT) | §4 |
+| Motion | `stages.D7.donor_motion_id` | CC0 donor clip | HY-Motion 1.0 Lite | territory terms |
+| Judge and optimizer | `studio.model` | `qwen3.5:9b` | 27B as an option | Apache 2.0 |
 
-Select defaults from comparable campaigns (§8) by human-accepted assets per start first and median time second. Lineage must permit
-the intended release. The 5090 profile and the 8 GB profile keep separate defaults, and each default records the
-campaign that chose it.
+Defaults are chosen from comparable campaigns by accepted assets per start first and median time second.
 
-## 7. First run and the user's experience
+**First run, still open:** a fresh Ubuntu GPU install through an interrupted download; Windows on a machine without
+cached models; Studio showing phase, attempt, the latest preview, the check that triggered a retry and the repair
+chosen; a finish page with the weakest check and one valid next action; five first-time users.
 
-Implemented (historical evidence in the archived plans):
-- setup form ownership and image-only start;
-- service-retry drafts and "budget unmeasured";
-- release status from standing approvals, and MCP attribution;
-- report path scrubbing;
-- depth ControlNet install and preflight.
+**Gates:** levels 1–3, `human_stages`/`ai_stages` overrides and hands-off stay. Tests: level 3 and hands-off never
+block in Studio, CLI or MCP; levels 1–2 stop at exactly their gates; settings survive resume. An upstream route at
+levels 1–2 is a recommendation shown at the gate, never an automatic rollback past a person's approval.
 
-Still open, in order:
-1. **Qualify the existing full-install command** on a fresh machine and through an interrupted download. Show bytes per file, collect licence choices before the download, and resume verified partial progress. Record the result of `doctor --deep` and a live worker smoke check before the first project. Keep the sample usable while models download.
-2. **The front door.**
-   - The empty dashboard now makes **Open offline walkthrough** its primary action. Test whether first-time users find it without guidance.
-   - The README now gives the recorded stool result and reproduction command. Publish a shareable concept, mesh preview and verdict together once provenance is checked.
-   - A real example is labelled *Recorded live run*; the tutorial is labelled *Synthetic walkthrough*.
-3. **While it works.** Studio and the CLI show phase, attempt, the latest preview, the check that triggered a retry,
-   and elapsed time. Progress never goes backwards.
-4. **When it finishes or stops.**
-   - Show the brief beside the final evidence, the weakest check with its crop, and one valid next action.
-   - Make the difference clear between a saved candidate, an AI-approved asset and a release-confirmed asset.
-   - Report the reason in plain words and keep the raw log expandable.
-5. **Clean installs on Windows 11 and macOS core mode,** timed for Studio, first concept and first GLB separately.
-6. **Five first-time users:** four of five find the example and explain its verdict within 60 s, unaided.
-7. *Optional:* "Inspect my GLB" — four views, triangle count, size and budget for a model the user already has.
+**Stage names:** Studio D3 is cleanup and D4 canonical structure, while the worker `AssetStage` enum persists
+`D3_anatomy` and `D4_topology`. Label the namespace in reports and MCP outputs before changing any wire value
+([stage identifiers](pipeline.md#stage-identifiers)).
 
-## 8. Tests and the data they leave
+## 7. Tests and the data they leave
 
 | Tier | What | Budget | When |
 |---|---|---|---|
-| T0 | Unit tests: verdict truth tables, missing images, stale caches, contracts | full suite ~3.5 min; judge rules in seconds | every change |
-| T1 | Judge smoke: 9B on cached renders, clean, defective, ambiguous and real cases | ~1 min | every prompt, schema or camera change |
-| T2 | Full judge set plus held-out set, view order repeated | ~5 min | before merging a judge change |
-| T3 | Stage replays from saved inputs: D2 (`replay_hunyuan.py`), D3 and D8 on frozen meshes, render benchmark | 10–60 s each | every performance change |
-| T4 | Campaign: five props (stool, crate, barrel, chair, sword) × optimizer on/off × 3 seeds, warm, one GPU job at a time | ~30 min at 1 min per run | nightly or on demand |
-| T5 | Clean container: cold install, then the default crate (pass `--brief` to test the stool) | download-bound | release candidates |
-| T6 | Browser walkthrough: tutorial, image start across a service outage, completion view at desktop and phone widths | ~5 min | user-interface changes |
+| T0 | Unit tests: verdict tables, repair-loop decisions, contracts | ~4 min | every change |
+| T1 | Judge smoke on cached renders | ~1 min | prompt, schema or camera change |
+| T1r | Repair bench on saved failures (§2.7) | ~5 min | optimizer, playbook or card change |
+| T2 | Full judge and held-out set | ~5 min | before merging a judge change |
+| T3 | Stage replays (D2, D3, D8) on saved inputs | 10–60 s each | performance change |
+| T4 | Campaign: five props × repair loop on/off × 3 | ~45 min | nightly or on demand |
+| T5 | Clean container: cold install, then the default crate | download-bound | release candidates |
+| T6 | Browser walkthrough at desktop and phone widths | ~5 min | interface change |
 
-The installed campaign runner ships `stool-speed` (five repetitions), `static-props` (five props once) and `optimizer-ab` (three props, two arms, three repetitions). T4 above is the target matrix. Bundled repetitions currently have no explicit shared seed. Use the [campaign commands, resume rules and acceptance definition](run-data.md#a-campaign) when reporting results.
+Every run writes its repairs to `optimizer/episodes.jsonl`: the failure card, shortlist, choice, and the targeted
+check before and after. [Run data](run-data.md) documents the fields.
 
-## 9. Documentation
+## 8. Order of work
 
-[Setup](setup.md) owns install commands, failure recovery and prerequisites. [Pipeline](pipeline.md) owns stage inputs, outputs and judge modes. [Run data](run-data.md) owns file locations and benchmark recipes. [Autonomy](autonomy-and-optimizer.md) owns gate and optimizer settings. Keep the [README](../README.md) example tied to an identified run and the [worker guide](worker-guide.md) tied to actual hardware qualification.
+1. **D2 decided by checks (§2.6).** Measured checks plus the parts question; the broad review no longer vetoes.
+2. **Repair loop core (§2.1–2.5):** error classification, failure card, playbook shortlist, code-drawn seeds, targeted
+   check and verification in the episode log.
+3. **Upstream routing** for count drift (D2/D3 → D1) with a prompt revision.
+4. **Repair bench** on saved failures, then a native `stool-speed` and `optimizer-ab` run.
+5. **D8 speed** replay (steps, distilled SDXL), then end to end.
+6. **D10 follow-up evidence** for unknowns; the strands measurement on slatted props.
+7. **Characters (§4):** UniRig qualification, backdrop colour, likeness question, rig-only delivery.
+8. **First use (§6)** on a fresh Ubuntu GPU machine, then first-time users.
 
-## 10. Order of work
+**Release exit criteria:** clean installs pass on Windows, Ubuntu and macOS core mode; the static-prop corpus yields
+valid textured GLBs for 8 of 10 prompts per supported GPU configuration; every published sample carries timings,
+peak VRAM, hashes, backend revisions, review decisions and licence lineage; no globally blocked model reaches a
+globally cleared release; archives and containers ship checksums, an SBOM and provenance.
 
-1. **Qualify the stool and the 9B verdict.** The wording and leg-count fixes are verified (5/5 accepted natively and in the container). Still open: median under 60 s (now 117 s native; D8 and a second mesh attempt dominate), a D2 reviewer that does not reject meshes every measured check passes, then a person's verdict on five matched generations. Report the first cold run separately.
-2. **Five props and optimizer benefit.** Both campaigns ran once on 27 November (see above). Add a person's verdicts, more optimizer pairs, and the first cross-stage repair on a wrong-count fixture (§4) before choosing backend defaults.
-3. **Prove first use.** On a clean Ubuntu GPU machine record the download, interruption/resume, service readiness, first concept, first GLB, bundle verification and release state. Time Windows and macOS core walkthroughs separately. Then test whether four of five first-time users can find the example and explain its verdict within 60 s (§7).
-4. **Qualify rigged and animated delivery.** Compare the sequential and joint biped paths with the pose and directional sprite tests in §§4–5. Reimport the textured rig, add a clip on the saved rig, and check weights, deformation, foot contact and preserved equipment for both text and image inputs (§5).
+**Non-goals:** training a foundation model; claiming generated output is automatically production-ready; hosting
+Studio as an unauthenticated public service; hiding model or territory restrictions behind the installer.
 
-**Release exit criteria** (from the roadmap):
-- Clean installs pass on Windows, Ubuntu and macOS core mode.
-- The static-prop corpus yields valid textured GLBs for 8 of 10 prompts per supported GPU configuration.
-- Every published sample carries timings, peak VRAM, hashes, backend revisions, review decisions and licence lineage.
-- No globally blocked model reaches a globally cleared release.
-- Archives and containers ship checksums, an SBOM and provenance.
-
-Later: optional Unity and Godot validation adapters, with glTF validation as the portable baseline.
-
-**Non-goals.**
-- Training a foundation model.
-- Claiming generated output is automatically production-ready.
-- Hosting Studio as an unauthenticated public service.
-- Hiding model or territory restrictions behind the installer.
-
-**Risks.**
-- Faster settings can lower quality, so every speed change reports the accepted-asset rate beside the time.
-- The synthetic labels have not been reviewed by anyone independent.
-- Hunyuan3D's territory licence and TRELLIS.2's memory floor may force different defaults per region and per card.
+**Risks:** faster settings can lower quality, so every speed change reports the accepted rate beside the time; the
+labels are not independently reviewed; a playbook fed by weak checks would learn the wrong lesson, so only measured
+outcomes update its counts; Hunyuan3D's territory licence and TRELLIS.2's memory floor may force different defaults
+per region and card.
 
 ## Sources
 
-- [Qwen3.5 model tags](https://ollama.com/library/qwen3.5/tags). Record the installed 9B digest with each comparison.
-- [TRELLIS.2 README](https://huggingface.co/microsoft/TRELLIS.2-4B/blob/main/README.md): 512³ ≈ 3 s, 1024³ ≈ 17 s on an H100; 24 GB minimum.
-- [FlashVDM](https://github.com/Tencent/FlashVDM) and its [paper](https://arxiv.org/abs/2503.16302): Hunyuan3D-2 Turbo shape in about 1 s.
-- [UniRig](https://github.com/VAST-AI-Research/UniRig) and the [Puppeteer paper](https://arxiv.org/abs/2508.10898): learned rigging candidates.
-- [HY-Motion 1.0](https://github.com/Tencent-Hunyuan/HY-Motion-1.0) and its [paper](https://arxiv.org/abs/2512.23464): text to motion, humanoid only, with a Lite model.
-- Local evidence: `forge-bench/judge/results/`, `forge-bench/stage-replay-20261126/`, `forge-bench/fresh-install-20261126/`, `forge-bench/campaigns/stool-speed-24edd66/`, `forge-bench/sprite-review-20261127-1b0b4e2b/`, and the archived plans.
+- Self-correction needs outside feedback: [Huang et al., 2024](https://arxiv.org/abs/2310.01798).
+- LLMs as optimizers and their small-model limits: [OPRO](https://arxiv.org/abs/2309.03409),
+  [Revisiting OPRO](https://arxiv.org/abs/2405.10276).
+- Prompt revision from per-requirement questions and history: [OPT2I](https://arxiv.org/abs/2403.17804),
+  [Idea2Img](https://arxiv.org/abs/2310.08541).
+- Critic and verifier loops for 3D: [LL3M](https://arxiv.org/abs/2508.08228),
+  [SceneCraft](https://arxiv.org/abs/2403.01248), [BlenderAlchemy](https://arxiv.org/abs/2404.17672).
+- Evolving playbooks: [ACE](https://arxiv.org/abs/2510.04618).
+- 3D evaluation and visual prompting: [Eval3D](https://arxiv.org/abs/2504.18509),
+  [Set-of-Mark](https://arxiv.org/abs/2310.11441), [its small-model follow-up](https://arxiv.org/abs/2404.16375).
+- Models: [Qwen3.5 tags](https://ollama.com/library/qwen3.5/tags),
+  [TRELLIS.2](https://huggingface.co/microsoft/TRELLIS.2-4B/blob/main/README.md),
+  [Hunyuan3D-2mv](https://huggingface.co/tencent/Hunyuan3D-2mv), [UniRig](https://github.com/VAST-AI-Research/UniRig),
+  [HY-Motion 1.0](https://github.com/Tencent-Hunyuan/HY-Motion-1.0).
+- Local evidence: `forge-bench/campaigns/` (the runs named above), `forge-bench/judge/results/`,
+  `forge-bench/stage-replay-20261126/`, and the archived plans.
