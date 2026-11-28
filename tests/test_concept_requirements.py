@@ -133,3 +133,35 @@ class VetoingQwen(CountingQwen):
 def test_a_veto_without_a_named_defect_does_not_outweigh_the_brief_checks(tmp_path: Path, issues, satisfied) -> None:
     run, _, _ = _run(tmp_path, VetoingQwen(issues), level=2)
     assert run.stage("D1").qwen_reviews[-1].hard_requirements_satisfied is satisfied
+
+
+class _NamingClient:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.questions: list[str] = []
+
+    def request(self, *, model, messages, response_model, **kwargs):
+        self.questions.append(messages[0]["content"][0]["text"])
+        return response_model.model_validate({"seen": "a small green creature with big ears", "name": self.name,
+                                              "confidence": 90})
+
+
+def test_a_generated_character_must_not_copy_a_named_character(tmp_path: Path) -> None:
+    """A goblin came out as a copy of a franchise character and nothing checked. Asked yes/no, the 9B also said no to a
+    generic goblin; asked to name the copied character, it wrote none for the goblin and named all six lookalikes."""
+    from text2model_forge.asset_judge import ChecklistJudge, build_concept_checks
+
+    assert "original_design" not in {check.id for check in build_concept_checks("A wooden stool with three legs")}
+    check = next(item for item in build_concept_checks("A small goblin adventurer", figure=True)
+                 if item.id == "original_design")
+    image = tmp_path / "concept.png"
+    from PIL import Image
+
+    Image.new("RGB", (8, 8), (20, 200, 40)).save(image)
+    for name, expected in (("Grogu", "fail"), ("none", "pass"), ("None.", "pass"), ("a goblin", "pass")):
+        judge = ChecklistJudge(model="test", client=_NamingClient(name), image_content=lambda path: {"type": "text", "text": "img"})
+        result = judge.visual(check, {"concept": image})
+        assert result.result == expected, name
+    assert "resembles Grogu" in ChecklistJudge(
+        model="test", client=_NamingClient("Grogu"), image_content=lambda path: {"type": "text", "text": "img"},
+    ).visual(check, {"concept": image}).detail

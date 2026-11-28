@@ -82,8 +82,9 @@ from .studio_models import (
     utc_now,
     validate_stage_overrides,
 )
+from .concept_quality import crop_to_subject
 from .sprites.overpaint import sampler_settings
-from .studio_qwen import ConceptCorrectionPlan, ConceptPlan, StudioQwen
+from .studio_qwen import ConceptCorrectionPlan, ConceptPlan, StudioQwen, _is_figure
 from .studio_store import StudioConflictError, StudioStore
 from .workers import WorkerManager
 from .geometry_metrics import adjust_cutout, silhouette_agreement
@@ -2718,9 +2719,11 @@ class StudioCoordinator(AutonomyMixin):
             plain_positive,
             plan.negative_prompt,
         )
-        # What the brief asks for, checked on every candidate before any 3D work is spent on it.
+        # What the brief asks for, checked on every candidate before any 3D work is spent on it. A generated
+        # character must also be an original design (a goblin came out as a copy of a franchise character).
         concept_checks = (
-            build_concept_checks(run.spec.description, features=run.spec.locked_features)
+            build_concept_checks(run.spec.description, features=run.spec.locked_features,
+                                 figure=_is_figure(run.spec))
             if callable(getattr(qwen, "visual_checks", None))
             else []
         )
@@ -4930,10 +4933,35 @@ class StudioCoordinator(AutonomyMixin):
         self._progress(run, "D10", 0.8, "The reviewer is answering the brief's visual checks.")
         try:
             with trace.span("judge", "visual_checks"):
-                return qwen.visual_checks(checks, views)
+                results = list(qwen.visual_checks(checks, views))
         except Exception as exc:  # unanswered is unknown, never a pass
             return [CheckResult(check=item, result="unknown", detail=f"the reviewer did not answer: {exc}"[:300],
                                 confidence=0.0) for item in checks]
+        return self._second_look(run, qwen, results, views)
+
+    def _second_look(self, run: StudioRun, qwen: Any, results: list, views: dict[str, Path]) -> list:
+        """An unsure answer gets one closer look before it counts as unknown (docs/plan.md §2.6): the renders cropped
+        to the asset so it fills the picture. Replayed on the 31 unsure answers of the 27 November final verdicts,
+        the closer views settled 18 (17 pass, 1 fail); the rest stay unknown and follow the autonomy setting."""
+        unsure = [item for item in results if item.result == "unknown" and item.check.kind == "visual"
+                  and not item.detail.startswith(("missing views", "the reviewer did not answer"))]
+        if not unsure:
+            return results
+        folder = self.store.run_root(run.run_id) / "D10_runtime" / f"iteration-{run.stage('D10').iteration:02d}" / "second_look"
+        closer = {name: (path if name == "concept" else crop_to_subject(path, folder / f"{name}_close.png"))
+                  for name, path in views.items()}
+        try:
+            with trace.span("judge", "second_look"):
+                again = {item.check.id: item for item in qwen.visual_checks([item.check for item in unsure], closer)}
+        except Exception:
+            return results
+        settled = []
+        for item in results:
+            second = again.get(item.check.id) if item in unsure else None
+            if second is not None and second.result != "unknown":
+                item = second.model_copy(update={"detail": f"second look, closer views: {second.detail}"[:600]})
+            settled.append(item)
+        return settled
 
     def _delivery_review(self, run: StudioRun, final_item, delivery_board: Path) -> StudioQwenReview:
         """Ask the reviewer to look at what is about to ship. A review that cannot run is recorded as unavailable, so

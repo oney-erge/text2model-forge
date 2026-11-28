@@ -60,10 +60,12 @@ check = "sheets"
 cause = "gaps between thin parts closed into webs at the reconstruction's resolution"
 operations = ["geometry.set_quality", "geometry.reseed"]
 evidence = "the four-view render"
-effect = "octree_resolution 256 -> 384 keeps narrow gaps open; costs about a third more time"
-fixed = 2
-not_fixed = 0
-sources = ["static-props-d0c4f3f/barrel (1 -> 0)", "native-optimizer-ab-d44d590/crate-optimizer-on-2 (2 -> 0)"]
+effect = "octree_resolution 256 -> 384 keeps narrow gaps open; on one crate the attempt took 85 s instead of 40 s"
+fixed = 3
+not_fixed = 1
+sources = ["static-props-d0c4f3f/barrel (1 -> 0)", "native-optimizer-ab-d44d590/crate-optimizer-on-2 (2 -> 0)",
+           "optimizer-ab-20261127-193804-699933f: crate-on-3 fixed, crate-on-2 not fixed"]
+note = "On slatted crates the gaps between planks also read as sheets; cleanup's remesh fixed one of those."
 
 [[lever]]
 stage = "D2"
@@ -149,8 +151,9 @@ operations = ["cleanup.set_voxel_remesh", "cleanup.set_component_policy"]
 evidence = "the cleaned four-view render"
 effect = "a voxel remesh at voxel_fraction 0.004-0.005 smooths threads thinner than one voxel"
 fixed = 0
-not_fixed = 1
-sources = ["armed-character-0a61b04"]
+not_fixed = 2
+sources = ["armed-character-0a61b04", "optimizer-ab-20261127-193804-699933f/crate-optimizer-on-1"]
+note = "On a slatted crate the three strands were plank-gap slivers and edge tabs, which a remesh does not change."
 
 [[lever]]
 stage = "D3"
@@ -158,9 +161,9 @@ check = "sheets"
 cause = "webs between thin parts inherited from the mesh"
 operations = ["cleanup.set_voxel_remesh"]
 evidence = "the cleaned four-view render"
-fixed = 0
+fixed = 1
 not_fixed = 1
-sources = ["static-props-ee48647/crate"]
+sources = ["static-props-ee48647/crate", "optimizer-ab-20261127-193804-699933f/crate-optimizer-on-2 (5 -> 0)"]
 note = "Webs are usually decided at D2; raising D2's octree resolution fixed them there."
 
 [[lever]]

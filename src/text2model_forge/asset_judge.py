@@ -43,8 +43,9 @@ class Check(StrictModel):
     expected: str | int | float | bool | None = None
     question: str | None = None
     views: list[str] = Field(default_factory=list)
-    # "count": the model counts and code compares with ``expected``; "yes_no": "yes" means pass.
-    answer: Literal["yes_no", "count"] = "yes_no"
+    # "count": the model counts and code compares with ``expected``; "yes_no": "yes" means pass; "name": the model
+    # names something (or writes none) and code fails the check on a name.
+    answer: Literal["yes_no", "count", "name"] = "yes_no"
 
 
 # Parts a brief can ask for by number. The key is the singular used in check ids and prompts.
@@ -128,8 +129,21 @@ def requirement_prompt(checks: list["Check"]) -> str:
     return " ".join(phrases)
 
 
-def build_concept_checks(brief: str, *, features: list[str] | None = None) -> list[Check]:
-    """What a concept picture must show before any 3D work is spent on it. The written brief wins over the picture."""
+# Asked as "name the character it copies, or write none", code failing only on a name. Asked as yes/no ("is it an
+# original design?"), qwen3.5:9b said no to a generic goblin as well. Named, on seven saved concepts it wrote none for
+# that goblin and named Yoda or Grogu for all six lookalikes, twice each (27 Nov 2026; one clean figure, so a small set).
+_LIKENESS_QUESTION = (
+    "Look at the character's head, face, body and outfit. If this design closely copies one specific, named character "
+    "from a film, TV series, game, cartoon or comic, write that character's name in name. A generic kind of creature "
+    "or person, such as a goblin, an elf, an orc or a knight, is not a named character: then write none. First "
+    "describe what you see in seen."
+)
+
+
+def build_concept_checks(brief: str, *, features: list[str] | None = None, figure: bool = False) -> list[Check]:
+    """What a concept picture must show before any 3D work is spent on it. The written brief wins over the picture.
+
+    ``figure``: a character or creature, which must also be an original design."""
     text = " ".join([brief, *(features or [])])
     checks = [
         Check(
@@ -149,6 +163,11 @@ def build_concept_checks(brief: str, *, features: list[str] | None = None) -> li
         checks.append(Check(
             id="seat_shape", kind="visual", severity="major", views=["concept"],
             description="the seat or top is round", question="Is the seat or top surface round (a disc, not square)?",
+        ))
+    if figure:
+        checks.append(Check(
+            id="original_design", kind="visual", severity="major", views=["concept"], answer="name",
+            description="an original design, not a copy of a well-known character", question=_LIKENESS_QUESTION,
         ))
     return checks
 
@@ -313,6 +332,16 @@ class VisualAnswer(StrictModel):
     confidence: float = Field(ge=0, le=100)
 
 
+class NameAnswer(StrictModel):
+    seen: str = Field(max_length=400)
+    name: str = Field(max_length=80)
+    confidence: float = Field(ge=0, le=100)
+
+
+# Answers that mean "nothing to name".
+_NO_NAME = {"", "none", "no", "n/a", "na", "null", "nobody", "original", "unknown", "generic"}
+
+
 class CountAnswer(StrictModel):
     seen: str = Field(max_length=600)
     count: int = Field(ge=0, le=100)
@@ -368,6 +397,8 @@ class ChecklistJudge:
             return CheckResult(check=check, result="unknown", detail="no pictures for this check", confidence=0.0)
         if check.answer == "count":
             return self._counted(check, images)
+        if check.answer == "name":
+            return self._named(check, images)
         try:
             answers = [self._ask(check, images)]
             if self.ask_twice and check.severity != "minor" and len(images) > 1:
@@ -398,6 +429,24 @@ class ChecklistJudge:
             return CheckResult(check=check, result="unknown", detail=f"the reviewer did not answer: {exc}"[:300], confidence=0.0)
         result: Result = "pass" if answer.count == check.expected else "fail"
         return CheckResult(check=check, result=result, detail=f"counted {answer.count}: {answer.seen}"[:600],
+                           confidence=_confidence(answer.confidence))
+
+    def _named(self, check: Check, images: list[tuple[str, Path]]) -> CheckResult:
+        messages = [{"role": "user", "content": [{"type": "text", "text": check.question or ""},
+                                                  *[self.image_content(path) for _, path in images]]}]
+        try:
+            answer = self.client.request(
+                model=self.model, messages=messages, response_model=NameAnswer, max_attempts=2, temperature=0.0,
+                max_tokens=self.max_tokens, reasoning_effort=self.reasoning_effort,
+            )
+        except Exception as exc:
+            return CheckResult(check=check, result="unknown", detail=f"the reviewer did not answer: {exc}"[:300], confidence=0.0)
+        name = answer.name.strip().strip(".").strip()
+        # "a goblin" is a kind of creature, not a named character.
+        if name.lower() in _NO_NAME or name.lower().startswith(("a ", "an ", "generic ")):
+            return CheckResult(check=check, result="pass", detail=f"no named character: {answer.seen}"[:600],
+                               confidence=_confidence(answer.confidence))
+        return CheckResult(check=check, result="fail", detail=f"resembles {name}: {answer.seen}"[:600],
                            confidence=_confidence(answer.confidence))
 
     def judge(self, checks: list[Check], measurements: Measurements | None, views: dict[str, Path]) -> JudgeReport:

@@ -97,3 +97,22 @@ def test_a_software_failure_never_reaches_the_optimizer(tmp_path: Path) -> None:
     error = FileExistsError("[WinError 183] Cannot create a file when that file already exists: 'cleaned.glb'")
     assert AutonomyMixin._recover_stage_failure(
         None, None, "D3", error, attempt_overrides={}, attempt_root=tmp_path, max_iterations=3) is False
+
+
+
+def test_a_correction_never_builds_on_an_attempt_a_rollback_discarded(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from text2model_forge.stage_optimizer import EpisodeLog
+    from text2model_forge.studio_autonomy import AutonomyMixin
+
+    log = EpisodeLog(tmp_path / "episodes.jsonl")
+    log.append({"kind": "attempt", "stage_id": "D2", "iteration": 1, "applied_overrides": {"octree_resolution": 384},
+                "outcome": "baseline", "candidate_evidence_id": "d2-i01-diagnostic",
+                "incumbent_evidence_id": "d2-i01-diagnostic"})
+    mixin = AutonomyMixin.__new__(AutonomyMixin)
+    optimizer = SimpleNamespace(log=log)
+    before = SimpleNamespace(iteration=1, evidence=[SimpleNamespace(evidence_id="d2-i01-diagnostic")])
+    after_rollback = SimpleNamespace(iteration=2, evidence=[])  # the rollback discarded attempt 1's evidence
+    assert mixin._correction_base(optimizer, "D2", before) == {"octree_resolution": 384}
+    assert mixin._correction_base(optimizer, "D2", after_rollback) == {}

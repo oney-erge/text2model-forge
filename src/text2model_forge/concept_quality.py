@@ -32,6 +32,29 @@ def _clamp(value: float) -> float:
 _MAXIMUM_SUBJECT_KEYED = 0.35
 
 
+def crop_to_subject(path: Path, out: Path, *, pad: float = 0.04) -> Path:
+    """The render cropped to its subject (by alpha, or by difference from the corner colour), so a small asset fills
+    the picture a reviewer looks at. A picture with nothing to crop is saved unchanged."""
+    from PIL import ImageChops
+
+    with Image.open(path) as image:
+        rgba = image.convert("RGBA")
+    alpha = rgba.getchannel("A")
+    if alpha.getextrema()[0] < 250:
+        box = alpha.point(lambda value: 255 if value > 8 else 0).getbbox()
+    else:
+        rgb = rgba.convert("RGB")
+        background = Image.new("RGB", rgb.size, rgb.getpixel((0, 0)))
+        box = ImageChops.difference(rgb, background).convert("L").point(lambda value: 255 if value > 14 else 0).getbbox()
+    if box:
+        margin = int(pad * max(rgba.size))
+        rgba = rgba.crop((max(0, box[0] - margin), max(0, box[1] - margin),
+                          min(rgba.width, box[2] + margin), min(rgba.height, box[3] + margin)))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rgba.save(out)
+    return out
+
+
 def keyed_subject_share(source: Path, cutout: Path) -> float:
     """How much of the subject the cut-out removed: removed pixels coloured like nothing on the frame's edge.
 

@@ -218,19 +218,23 @@ class AutonomyMixin:
         if proposal.overrides.get("route_to"):
             return {}  # a route is taken at the gate itself (_route_upstream), never applied to this stage
         self._remember_proposal(stage, proposal, applied=True)
-        return {**self._correction_base(optimizer, stage.stage_id), **proposal.overrides}
+        return {**self._correction_base(optimizer, stage.stage_id, stage), **proposal.overrides}
 
     # ----------------------------------------------------------------------------------------- the optimizer
 
     def _attempt_rows(self, optimizer: StageOptimizer, stage_id: str) -> list[dict[str, Any]]:
         return [row for row in optimizer.log.read(stage_id) if row.get("kind") == "attempt"]
 
-    def _correction_base(self, optimizer: StageOptimizer, stage_id: str) -> dict[str, Any]:
+    def _correction_base(
+        self, optimizer: StageOptimizer, stage_id: str, stage: StudioStageState | None = None,
+    ) -> dict[str, Any]:
         """The settings the next correction builds on, so fixes accumulate: the best attempt's, or with no best yet
         the last attempt that ran. Applied alone, each correction silently dropped the one before it, and a mesh that
         needed both a remesh and a fragment filter could never get both. A correction that could not run is never
-        built on."""
-        rows = [row for row in self._attempt_rows(optimizer, stage_id) if row.get("outcome") != "failed_to_run"]
+        built on, and neither is an attempt a rollback discarded."""
+        live = self._live_iterations(stage) if stage is not None else None
+        rows = [row for row in self._attempt_rows(optimizer, stage_id) if row.get("outcome") != "failed_to_run"
+                and (live is None or row.get("iteration") in live)]
         if not rows:
             return {}
         best_id = (optimizer.log.incumbent(stage_id) or {}).get("incumbent_evidence_id")
@@ -323,7 +327,7 @@ class AutonomyMixin:
             return proposal
         self._make_room_for_reviewer(run)
         settings = dict(self._stage_settings(run, stage.stage_id))
-        settings.update(self._correction_base(optimizer, stage.stage_id))
+        settings.update(self._correction_base(optimizer, stage.stage_id, stage))
         try:
             proposal = optimizer.propose(
                 stage_id=stage.stage_id,
@@ -532,7 +536,7 @@ class AutonomyMixin:
                 stage, f"the defect comes from {proposal.overrides['route_to']}; recommended: go back and "
                 f"{'; '.join(proposal.overrides.get('concept_show', []))[:160]}", incumbent, proposal)
         if run.optimizer.mode == "auto":
-            stage.pending_overrides = {**self._correction_base(optimizer, stage_id), **proposal.overrides}
+            stage.pending_overrides = {**self._correction_base(optimizer, stage_id, stage), **proposal.overrides}
             self._remember_proposal(stage, proposal, applied=True)
             return AttemptVerdict(
                 "retry",
@@ -744,7 +748,7 @@ class AutonomyMixin:
         if not optimizer.usable(proposal) or (proposal is not None and proposal.overrides.get("route_to")):
             return False
         assert proposal is not None
-        stage.pending_overrides = {**self._correction_base(optimizer, stage_id), **proposal.overrides}
+        stage.pending_overrides = {**self._correction_base(optimizer, stage_id, stage), **proposal.overrides}
         self._remember_proposal(stage, proposal, applied=True)
         stage.state = "rejected"
         stage.progress = 1
@@ -806,7 +810,7 @@ class AutonomyMixin:
                 "metrics": {"error": detail[:300]},
             }
         )
-        stage.pending_overrides = self._correction_base(optimizer, stage.stage_id)
+        stage.pending_overrides = self._correction_base(optimizer, stage.stage_id, stage)
         stage.error = None
         stage.progress = 1
         stage.finished_at = utc_now()

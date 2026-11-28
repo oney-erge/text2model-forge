@@ -262,3 +262,59 @@ def test_an_unsure_parts_answer_does_not_veto_a_measured_clean_mesh(tmp_path: Pa
 
     assert d2.iteration == 1 and d2.metrics["qwen_goal_satisfied"] is True
     assert "asked again on the delivered asset" in d2.qwen_reviews[-1].summary
+
+
+
+class SecondLookQwen:
+    """Unsure on the full renders, sure once they are cropped to the asset."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, str]] = []
+
+    def visual_checks(self, checks, views):
+        close = any(path.name.endswith("_close.png") for path in views.values())
+        self.calls.append({name: path.name for name, path in views.items()})
+        return [CheckResult(check=check, result="pass" if close else "unknown",
+                            detail="seen closer" if close else "not sure (cant_tell / yes)", confidence=0.9)
+                for check in checks]
+
+
+def test_an_unsure_final_answer_gets_one_closer_look(tmp_path: Path) -> None:
+    """19 of 28 final verdicts on 27 November were uncertain; replayed with renders cropped to the asset, 18 of 31
+    unsure answers were settled. An answer that is unknown for lack of views is not asked again."""
+    from PIL import Image
+
+    from text2model_forge.asset_judge import build_checklist
+
+    store = StudioStore(tmp_path)
+    run = store.create("closer", CHAIR_DESCRIPTION)
+    coordinator = StudioCoordinator(store, qwen_factory=lambda run: ChairQwen(), comfy_factory=lambda run: FakeComfy(),
+                                    worker_executor=FakeWorkerExecutor(), script_runner=FakeScriptRunner())
+    views = {}
+    for name in ("concept", "front", "quarter"):
+        image = Image.new("RGB", (400, 400), (24, 26, 31))
+        image.paste((180, 120, 60), (150, 100, 250, 330))
+        views[name] = tmp_path / f"{name}.png"
+        image.save(views[name])
+    parts, material = (next(c for c in build_checklist(CHAIR_DESCRIPTION, materials=["oak"]) if c.id == key)
+                       for key in ("concept_parts", "material"))
+    results = [CheckResult(check=parts, result="unknown", detail="not sure (cant_tell / yes)", confidence=0.4),
+               CheckResult(check=material, result="unknown", detail="missing views: quarter", confidence=0.0)]
+    qwen = SecondLookQwen()
+    settled = coordinator._second_look(run, qwen, results, views)
+
+    assert settled[0].result == "pass" and settled[0].detail.startswith("second look, closer views")
+    assert settled[1].result == "unknown"  # nothing better to look at
+    assert qwen.calls == [{"concept": "concept.png", "front": "front_close.png", "quarter": "quarter_close.png"}]
+
+
+def test_cropping_to_the_subject_makes_a_small_asset_fill_the_picture(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from text2model_forge.concept_quality import crop_to_subject
+
+    image = Image.new("RGB", (400, 400), (24, 26, 31))
+    image.paste((180, 120, 60), (180, 150, 220, 300))
+    image.save(tmp_path / "render.png")
+    with Image.open(crop_to_subject(tmp_path / "render.png", tmp_path / "close.png")) as cropped:
+        assert (cropped.width, cropped.height) == (72, 182)  # 40 x 150 plus 4% of 400 px on each side
