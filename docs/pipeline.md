@@ -49,6 +49,10 @@ A stage that does not apply to the asset (rig and motion for a prop) is `skipped
 4. **Verdict in code.** The model's answers are inputs, never the final word: `autonomy.evaluate_gate` decides who
    approves, and `StudioStore.decide()` records it.
 
+D1 checks every generated character or creature for franchise likeness: the 9B names the character the design
+copies, or writes none, and only a name fails the check. D10 gives an unsure visual answer one second look with
+the renders cropped to the asset before it counts as unknown.
+
 D2 is decided by its checks (`[stages.D2].review = "checklist"`, the default): the measured checks, then one narrow
 question, "does the mesh have the concept's parts?", on the front and 45-degree tiles of the four-view render. Only a
 "no" in both view orders rejects; an unsure answer passes and is asked again at D10. The broad "credible cleanup

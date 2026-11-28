@@ -35,11 +35,11 @@ in the sibling `forge-bench/` directory; the procedure is reproducible with [Set
 
 | Area | Observed evidence | Open |
 |---|---|---|
-| Static props | Native Windows `stool-speed`: 5/5 accepted, median 117 s, best 87 s. Barrel, chair, crate and sword came out usable after the 27 November fixes. | A person's verdicts. |
-| Characters | Not working end to end. The heuristic rig does not fit generated characters; motion supports exactly one right-hand weapon; a green subject was keyed away with the green backdrop; a goblin resembled a franchise character and nothing checks for that. | §4 |
-| Speed | One mesh attempt: 88 s (D0 3, D1 15, D2 20, D3 5, D8 37, D9 3, D10 5). Three of five stools paid for a second mesh attempt the reviewer did not need (§1). | §3 |
-| Optimizer | Native on/off comparison: 8/9 vs 7/9 accepted, paired better 2, worse 1, same 6 (p = 1.0). No measurable benefit. Why: §1. The repair loop (§2) is implemented; on 37 saved failures its choice fits the failed check 36 times against 23 for the old prompt. | live A/B |
-| Final judge (D10) | 28 final verdicts: 4 pass, 5 reject, 19 uncertain. Uncertainty comes from the two view orders disagreeing and from the "stray strands" measurement answering "unknown" on chairs and crates. Nothing fetches better evidence. | §2.6 |
+| Static props | Native `stool-speed` at `699933f` (`native-stool-speed-699933f`): **5/5 accepted, median 91.5 s** (117 s at `d44d590`), best 79 s, one mesh attempt in every run. Barrel, chair, crate and sword came out usable after the 27 November fixes. | A person's verdicts. |
+| Characters | Not working end to end. The heuristic rig does not fit generated characters; motion supports exactly one right-hand weapon; a green subject was keyed away with the green backdrop; a goblin resembled a franchise character (now checked at D1, §4). | §4 |
+| Speed | At `699933f`, stage medians D0 3, D1 16, D2 22, D3 5, D8 28, D9 3, D10 6 s; run median 91.5 s. Before: D2 46 s (three of five stools paid for a second mesh attempt the reviewer did not need, §1) and D8 37 s. | §3 |
+| Optimizer | Native on/off comparison: 8/9 vs 7/9 accepted, paired better 2, worse 1, same 6 (p = 1.0). No measurable benefit. Why: §1. The repair loop (§2) is implemented; on 37 saved failures its choice fits the failed check 36 times against 23 for the old prompt. Live at `699933f` (9 pairs): accepted 8/9 in both arms (better 1, worse 1, same 7, p = 1.0); 4 corrections, each naming its target: 2 fixed it, 2 did not; no unusable proposals (14 of 29 before). | §2.7 |
+| Final judge (D10) | 28 final verdicts: 4 pass, 5 reject, 19 uncertain. Uncertainty comes from the two view orders disagreeing and from the "stray strands" measurement answering "unknown" on chairs and crates. An unsure visual answer now gets a second look with renders cropped to the asset (it settled 18 of 31 saved unsure answers). | strands measurement |
 | First run | Native Windows full install: 43 min, about 40 GB, no administrator prompt; re-run 7 s. Fresh Ubuntu GPU install not repeated since the resume fix. | §6 |
 | Tests | Windows 748 passed, 6 skipped; Linux 737 passed, 13 skipped (4 more pass once a git repo and browser libraries exist). | |
 
@@ -170,7 +170,9 @@ Evidence recipes say which images and measurements each check needs, so a stage 
 
 - **D2** passes when every measured check passes and the "same parts as the concept" question is not answered "no"
   in both view orders. The broad review no longer vetoes; it runs only when measurement is unavailable.
-- **D10** keeps its checklist. For an unknown, fetch one better view or crop and ask once more before "uncertain".
+- **D10** keeps its checklist. An unsure visual answer gets one second look with the renders cropped to the asset
+  (done 27 November; replayed on the 31 unsure answers of that day's final verdicts it settled 18: 17 pass, 1 fail,
+  not yet hand-checked). An unknown measurement ("stray strands" on slats) still needs better evidence.
 
 ### 2.7 How we know it works
 
@@ -194,7 +196,16 @@ so this compares the context, not the operations:
 The old prompt sent five of nine thin-sheet failures back to the concept; the card chose the resolution change that
 fixed them in past runs (8 of 9). Both prompts routed extra legs to the concept (old 17 of 21, card 21 of 21) once
 that change existed, which suggests the missing lever mattered as much as the context. The fitting labels are the
-author's; the one card miss repeated settings already in place. The live A/B is next.
+author's; the one card miss repeated settings already in place.
+
+**First live A/B (27 November, `native-optimizer-ab-699933f`, stool, crate, chair × 3).** Accepted 8/9 with the
+repair loop and 8/9 without (better 1, worse 1, same 7, p = 1.0), so its acceptance benefit is still unmeasured: the
+D2 change removed most failures in both arms, leaving little to repair. What changed is how it repairs: 4 corrections,
+every one naming its target, 2 fixed it (crate thin sheets: once by D2 resolution, once by cleanup's remesh) and 2
+did not (a resolution change that cost 85 s on a crate, and a remesh against "strands" that were plank-gap slivers).
+No proposal was unusable. No stool drew a hidden leg, so `route.concept` was not exercised live. Both rejected
+assets were crates failing the strands or sheets measurement on slats, which points at the measurement (§8.1).
+Median seconds: stool 83.6 with, 100.6 without; chair 94.7 and 103.0; crate 217.5 and 160.7 (the 85 s correction).
 
 **Done when** the bench shows the new loop picks a fitting lever for at least 80% of labelled failures with no
 non-defect diagnoses, and the live A/B shows more accepted assets per start or less time per accepted asset at an
@@ -205,12 +216,12 @@ equal acceptance rate.
 | Stage | Now (native, one mesh attempt) | What the time is | Lever | Target |
 |---|---:|---|---|---:|
 | D0 | 3 s | three short 9B calls | keep | 3 s |
-| D1 | 15 s | Z-Image jobs and plan/review calls | one plan call, two candidates | 10 s |
-| D2 | 20 s per attempt (46 s median with false vetoes) | Hunyuan3D 17 s, render, review | measured verdict (§2.6) removes the false second attempt | 20 s |
+| D1 | 16 s | Z-Image jobs and plan/review calls | one plan call, two candidates | 10 s |
+| D2 | 22 s (46 s median before `85fc30f`) | Hunyuan3D 17 s, render, parts question | **done:** the measured verdict (§2.6) removed the false second attempt in 5 of 5 runs | 20 s |
 | D3 | 5 s | cleanup and renders | keep | 5 s |
-| D8 | 37 s | two SDXL base jobs at 28 steps (6 s + 12 s), Blender views, bake, projection (14 s), two review calls (4 s) | **10 steps (done, `stages.D8.steps`):** replayed on a stool, crate and chair, the bake took 19.5 s against 28 s with no visible difference; next, fewer Blender launches and one review call | 12 s |
+| D8 | 28 s (37 s before `699933f`) | two SDXL base jobs, now at 10 steps, Blender views, bake, projection (about 14 s), two review calls (4–5 s) | **10 steps (done, `stages.D8.steps`):** replayed on a stool, crate and chair, the bake took 19.5 s against 28 s with no visible difference; next, fewer Blender launches and one review call | 12 s |
 | D9 + D10 | 8 s | renders and checklist | reuse renders by hash | 6 s |
-| **Total** | **88 s** | | | **≈ 56 s** |
+| **Total** | **91.5 s** run median (stage medians sum to 83 s; the rest is between stages) | | | **≈ 56 s** |
 
 Each lever is replayed on saved inputs first ([replay_hunyuan.py](../scripts/replay_hunyuan.py) and a D8 replay),
 then measured end to end. Earlier measurements: 10 and 5 Hunyuan steps lost legs; Hunyuan3D-2mv Turbo built four
@@ -230,8 +241,10 @@ accepted rate beside the time, and cold start is reported separately.
 3. **Motion beyond one right-hand weapon:** unarmed and two-handed donor clips; HY-Motion 1.0 Lite as an option (its
    licence has territory terms the lineage checks carry).
 4. **Green subjects:** pick a backdrop colour far from the subject's colours (magenta for green), and key that colour.
-5. **Franchise likeness:** a D1 question for characters, "does this look like a well-known character? name it"; a
-   named match becomes a failed requirement, and the repair loop revises the prompt toward an original design.
+5. **Franchise likeness (done 27 November):** generated characters and creatures get a D1 check that asks the 9B to
+   name the character the design copies, or none; code fails it only on a name. Asked yes/no instead, it also
+   flagged a generic goblin. On seven saved concepts it wrote none for that goblin and named Yoda or Grogu for all six
+   lookalikes, twice each. A larger labelled set with more original characters is still needed.
 6. **Cross-stage checks for articulated briefs:** a proxy rig and two stress poses before texture, routed to the
    owning stage when they fail (the repair loop's upstream routing).
 
@@ -311,15 +324,20 @@ check before and after. [Run data](run-data.md) documents the fields.
 
 ## 8. Order of work
 
-1. **D2 decided by checks (§2.6).** Measured checks plus the parts question; the broad review no longer vetoes.
-2. **Repair loop core (§2.1–2.5):** error classification, failure card, playbook shortlist, code-drawn seeds, targeted
-   check and verification in the episode log.
-3. **Upstream routing** for count drift (D2/D3 → D1) with a prompt revision.
-4. **Repair bench** on saved failures, then a native `stool-speed` and `optimizer-ab` run.
-5. **D8 speed** replay (steps, distilled SDXL), then end to end.
-6. **D10 follow-up evidence** for unknowns; the strands measurement on slatted props.
-7. **Characters (§4):** UniRig qualification, backdrop colour, likeness question, rig-only delivery.
-8. **First use (§6)** on a fresh Ubuntu GPU machine, then first-time users.
+Done on 27 November: the D2 checklist decision, the repair loop core, upstream routing (unit- and pipeline-tested,
+not yet triggered live), the repair bench, native `stool-speed` and `optimizer-ab` runs, paint at 10 steps, the D10
+second look, and the likeness check. Next:
+
+1. **Slatted props:** the strands and sheets measurements read plank gaps as defects; both rejected crates in the A/B
+   failed only those. Give the measurement the asset family's expected gaps, or confirm a flagged region with a crop.
+2. **Exercise the route live:** a fixture concept with a leg toward the camera, through D2 to the rollback and back.
+3. **Curate the playbook from runs:** `scripts/curate_playbook.py` to count fixed/not fixed per change from
+   episode logs (done by hand this time) and to note each change's time cost.
+4. **Repair benefit with more pairs:** a campaign seeded with known failures (front-leg stools, slatted crates), so
+   the loop has something to repair; report accepted per start and time per accepted asset.
+5. **D8:** fewer Blender launches and one review call (the bake's remaining ~14 s is Blender work).
+6. **Characters (§4):** UniRig qualification, a second key colour measured on real renders, rig-only delivery.
+7. **First use (§6)** on a fresh Ubuntu GPU machine, then first-time users.
 
 **Release exit criteria:** clean installs pass on Windows, Ubuntu and macOS core mode; the static-prop corpus yields
 valid textured GLBs for 8 of 10 prompts per supported GPU configuration; every published sample carries timings,

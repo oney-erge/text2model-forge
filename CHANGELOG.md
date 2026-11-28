@@ -64,6 +64,9 @@ period, minor versions may change experimental worker and UI contracts.
   changes from a versioned repair playbook. The model names the check it targets and the episode records whether it
   was fixed. Seeds are drawn by code. A defect the concept caused (a hidden leg rebuilt as an extra one) can be routed
   back to D1 with what the new drawing must show. Software errors and reviewer outages no longer reach the optimizer.
+- Generated characters are checked for franchise likeness at D1 (the reviewer names the copied character or writes
+  none). An unsure final visual answer gets one second look with the renders cropped to the asset. After a
+  rollback, a correction no longer builds on settings from discarded attempts.
 - Painting caps its sampler steps at 10 (`stages.D8.steps`): on a stool, crate and chair the bake took 19.5 s instead
   of 28 s with no visible difference. The cap never raises a Turbo checkpoint's own count.
 - Native Windows: painting looked for its models in the Linux ComfyUI folder, so D8 always failed and **Set up**

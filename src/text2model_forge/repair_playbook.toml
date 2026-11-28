@@ -4,8 +4,9 @@
 # there, and a short list of changes that address the failed check. The model chooses from the list and words the
 # change; code fills seeds and numbers, applies it, and checks that the targeted check now passes.
 #
-# fixed / not_fixed count how often a change made its targeted check pass in recorded campaigns. Only measured
-# outcomes update them (scripts/curate_playbook.py), never the model, so a weak judgment cannot teach a wrong lesson.
+# fixed / not_fixed count how often a change made its targeted check pass in recorded campaigns (the episode log's
+# `verification`). Only measured outcomes update them, never the model, so a weak judgment cannot teach a wrong
+# lesson. They are updated by hand from campaign episodes until a curation script exists (docs/plan.md §8).
 # Every entry names the runs it came from.
 version = 1
 
