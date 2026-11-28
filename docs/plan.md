@@ -38,7 +38,7 @@ in the sibling `forge-bench/` directory; the procedure is reproducible with [Set
 | Static props | Native Windows `stool-speed`: 5/5 accepted, median 117 s, best 87 s. Barrel, chair, crate and sword came out usable after the 27 November fixes. | A person's verdicts. |
 | Characters | Not working end to end. The heuristic rig does not fit generated characters; motion supports exactly one right-hand weapon; a green subject was keyed away with the green backdrop; a goblin resembled a franchise character and nothing checks for that. | §4 |
 | Speed | One mesh attempt: 88 s (D0 3, D1 15, D2 20, D3 5, D8 37, D9 3, D10 5). Three of five stools paid for a second mesh attempt the reviewer did not need (§1). | §3 |
-| Optimizer | Native on/off comparison: 8/9 vs 7/9 accepted, paired better 2, worse 1, same 6 (p = 1.0). No measurable benefit. Why: §1. | §2 |
+| Optimizer | Native on/off comparison: 8/9 vs 7/9 accepted, paired better 2, worse 1, same 6 (p = 1.0). No measurable benefit. Why: §1. The repair loop (§2) is implemented; on 37 saved failures its choice fits the failed check 36 times against 23 for the old prompt. | live A/B |
 | Final judge (D10) | 28 final verdicts: 4 pass, 5 reject, 19 uncertain. Uncertainty comes from the two view orders disagreeing and from the "stray strands" measurement answering "unknown" on chairs and crates. Nothing fetches better evidence. | §2.6 |
 | First run | Native Windows full install: 43 min, about 40 GB, no administrator prompt; re-run 7 s. Fresh Ubuntu GPU install not repeated since the resume fix. | §6 |
 | Tests | Windows 748 passed, 6 skipped; Linux 737 passed, 13 skipped (4 more pass once a git repo and browser libraries exist). | |
@@ -179,6 +179,22 @@ Evidence recipes say which images and measurements each check needs, so a stage 
   check type), diagnoses that cite non-defects, seconds per call.
 - **Live A/B (GPU):** `optimizer-ab` on the same briefs, repair loop against plain retry, reporting accepted assets per
   start, time per accepted asset, and targeted checks fixed per correction. Ties and losses are reported.
+
+**First bench result (27 November, `forge-bench/repair-bench-20261127/`).** 37 saved D2/D3 failures with measured
+causes, `qwen3.5:9b`, one call per prompt. Both prompts were offered the new `route.concept` change and no seed field,
+so this compares the context, not the operations:
+
+| | Old prompt (raw metrics) | Failure card |
+|---|---:|---:|
+| Usable proposals | 37 | 36 |
+| Change fits the failed check | 23 | **36** |
+| Diagnoses mentioning raw-mesh numbers | 17 | 4 (3 of them describe the failed floating check in those words) |
+| Median seconds per call | 1.5 | 2.2 |
+
+The old prompt sent five of nine thin-sheet failures back to the concept; the card chose the resolution change that
+fixed them in past runs (8 of 9). Both prompts routed extra legs to the concept (old 17 of 21, card 21 of 21) once
+that change existed, which suggests the missing lever mattered as much as the context. The fitting labels are the
+author's; the one card miss repeated settings already in place. The live A/B is next.
 
 **Done when** the bench shows the new loop picks a fitting lever for at least 80% of labelled failures with no
 non-defect diagnoses, and the live A/B shows more accepted assets per start or less time per accepted asset at an

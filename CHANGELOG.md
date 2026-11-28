@@ -57,6 +57,13 @@ period, minor versions may change experimental worker and UI contracts.
   "needs attention"; the D2/D3 reviewer rejected untextured meshes for missing wood grain.
 - A small hole could lose a measured leg, and a thin seat read as separate regions.
 
+- D2 is decided by its measured checks and one "same parts as the concept" question. The broad review it replaces
+  vetoed 28 of 54 failed mesh attempts in the 27 November campaigns although every measured check passed.
+- The optimizer repairs instead of guessing: a failed check produces a labelled failure card (where the stage sits,
+  the failed check and its value, what is normal there, what earlier attempts changed and did) and a short list of
+  changes from a versioned repair playbook. The model names the check it targets and the episode records whether it
+  was fixed. Seeds are drawn by code. A defect the concept caused (a hidden leg rebuilt as an extra one) can be routed
+  back to D1 with what the new drawing must show. Software errors and reviewer outages no longer reach the optimizer.
 - Native Windows: painting looked for its models in the Linux ComfyUI folder, so D8 always failed and **Set up**
   downloaded where ComfyUI does not read. The installer now unpacks ComfyUI with Windows' own `tar` (no 7-Zip, no
   administrator prompt), resumes interrupted downloads and no longer prints internal JSON and worker lists.

@@ -108,7 +108,7 @@ def test_operation_parameters_are_bounded() -> None:
         GeometryPrepareInput(op="geometry.prepare_input", alpha_erosion_px=40, padding_fraction=0.0)
     model = proposal_model(CATALOGS["D3"])
     with pytest.raises(ValidationError):  # an operation from another stage is not in this stage's union
-        model.model_validate(proposal_payload({"op": "geometry.reseed", "seed": 1}))
+        model.model_validate(proposal_payload({"op": "geometry.reseed"}))
     with pytest.raises(ValidationError):  # nor can the model invent one
         model.model_validate(proposal_payload({"op": "cleanup.run_python", "code": "import os"}))
 
@@ -306,3 +306,63 @@ def test_a_review_that_reports_confidence_as_a_percentage_still_counts() -> None
         AutomaticAssessment.model_validate({**answer, "confidence": 150})
     assert AutomaticAssessment.model_json_schema()["properties"]["confidence"]["maximum"] == 1
 
+
+
+def test_the_model_is_never_asked_for_a_seed_and_code_draws_a_new_one(tmp_path: Path) -> None:
+    """Asked for one, the 9B chose 42 eight times and 12345678 three times in the 27 November runs."""
+    assert "seed" not in proposal_model(CATALOGS["D2"]).model_json_schema()["$defs"]["GeometryReseed"]["properties"]
+    reseed = proposal_payload({"op": "geometry.reseed"}, root_cause="fragmented_geometry")
+    client = ScriptedClient(reseed, dict(reseed))
+    opt = optimizer(tmp_path, client)
+    first = ask(opt, stage_id="D2", current_settings={"seed": 7132026})
+    second = ask(opt, stage_id="D2", current_settings={"seed": 7132026})
+    assert isinstance(first.overrides["seed"], int) and first.overrides["seed"] != 7132026
+    assert first.overrides["seed"] != second.overrides["seed"]
+
+
+def _card(failed: str = "sheets") -> dict:
+    return {
+        "stage": "D2",
+        "where_you_are": {"this_stage": "turns the approved concept image into a raw 3D mesh",
+                          "its_input": "the approved concept", "repaired_later": "cleanup removes specks"},
+        "failed_checks": [{"id": failed, "requirement": "no thin sheets or webs between parts", "severity": "critical",
+                           "observed": "2 thin sheet-like regions"}],
+        "passed_critical_checks": ["supports: measured 3 supports at ground level"],
+        "unsettled_checks": [],
+        "normal_here_not_defects": ["connected_components", "watertight"],
+        "upstream": {},
+        "history": ["attempt 1 (first attempt): failed sheets"],
+        "options": [{"operation": "geometry.set_quality", "for_check": failed, "cause": "gaps closed at low resolution",
+                     "record": "fixed the check 2 of 2 times in recorded campaigns"},
+                    {"operation": "geometry.reseed", "for_check": failed, "cause": "gaps closed at low resolution",
+                     "record": "no recorded outcome yet"}],
+    }
+
+
+def test_with_a_failure_card_the_model_chooses_among_fitting_changes_and_names_its_target(tmp_path: Path) -> None:
+    quality = {"op": "geometry.set_quality", "octree_resolution": 384, "steps": 30, "cfg": 7.5}
+    client = ScriptedClient(proposal_payload(quality, target_check="sheets", root_cause="noisy_surface"))
+    opt = optimizer(tmp_path, client)
+    proposal = ask(opt, stage_id="D2", current_settings={"octree_resolution": 256, "steps": 20, "cfg": 8.0},
+                   numeric={"connected_components": 1542, "watertight": False}, card=_card())
+
+    assert proposal.target_check == "sheets" and proposal.overrides["octree_resolution"] == 384
+    schema = client.calls[0]["schema"]
+    offered = {item["$ref"].split("/")[-1] for item in schema["properties"]["action"]["oneOf"]}
+    assert offered == {"GeometrySetQuality", "GeometryReseed"}  # not backend switching or input preparation
+    target = schema["properties"]["target_check"]
+    assert target.get("enum", [target.get("const")]) == ["sheets"]  # only a failed check can be targeted
+    prompt = client.calls[0]["messages"][0]["content"][0]["text"]
+    assert "normal_here_not_defects" in prompt and "fixed the check 2 of 2 times" in prompt
+    assert "numeric_diagnostics" not in prompt  # the raw, unlabelled metric dump is gone
+
+
+def test_a_route_back_to_the_concept_carries_what_the_new_drawing_must_show(tmp_path: Path) -> None:
+    route = {"op": "route.concept", "show": ["all three legs clearly separated, the single leg at the back"],
+             "avoid": ["a leg hidden behind another leg"]}
+    client = ScriptedClient(proposal_payload(route, target_check="supports", root_cause="hidden_in_concept"))
+    card = _card("supports")
+    card["options"] = [{"operation": "route.concept", "for_check": "supports", "cause": "a counted part hidden",
+                        "record": "no recorded outcome yet"}]
+    proposal = ask(optimizer(tmp_path, client), stage_id="D3", card=card)
+    assert proposal.overrides == {"route_to": "D1", "concept_show": route["show"], "concept_avoid": route["avoid"]}

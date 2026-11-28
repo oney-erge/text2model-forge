@@ -75,22 +75,46 @@ AI decision is never rewritten. `make --profile hands-off` selects level 3 and `
 
 ## The optimizer
 
-When a stage's attempt fails, the vision model is shown the evidence images, the numeric diagnostics, the
-reviewer's findings and the history of corrections already tried, and must answer with a proposal in a schema built
-for that stage:
+When a stage's attempt fails a recorded check, the vision model gets a **failure card** instead of the stage's raw
+metrics ([repair.py](../src/text2model_forge/repair.py)):
+
+- where the stage sits: what it produces, its input, and what later stages repair;
+- each failed check with the brief's wording and the measured value, and the critical checks that passed;
+- the numbers that are normal at this stage and must not be diagnosed (raw-mesh components, watertightness and
+  triangle counts at D2, which cleanup handles);
+- what the concept itself got right or wrong, for a failure found in the mesh;
+- one line per earlier attempt: what changed and what each check did ("octree_resolution 256->384: fixed sheets");
+- a short list of changes that address the failed check, from
+  [repair_playbook.toml](../src/text2model_forge/repair_playbook.toml), each with its likely cause and its record in
+  past campaigns. A change already tried in this run without fixing its check moves to the end.
+
+It answers with a proposal in a schema built for that stage and that card:
 
 ```
-diagnosis · root_cause · expected_effect · preserve · confidence · give_up · action
+target_check · diagnosis · root_cause · expected_effect · preserve · confidence · give_up · action
 ```
 
-`action` is a discriminated union of exactly that stage's operations, so the constrained decoding in Ollama cannot
-produce an operation that does not exist, and every parameter is range-checked.
+`action` is a discriminated union of the card's changes only, so the constrained decoding in Ollama cannot produce an
+operation that does not exist or does not address the failure; `target_check` must name one of the failed checks.
+Code draws seeds; the model never chooses one. After the next attempt the episode records whether the targeted check
+now passes (`fixed`, `not_fixed`, `regressed`). A stage whose checks are not recorded (D1 at a gate, or a mesh that
+could not be measured) still gets the older prompt over its metrics and the reviewer's findings.
 
 | Stage | Operations |
 |---|---|
 | D1 concept (at an AI-decided gate) | `concept.reseed`, `concept.more_candidates`, `concept.set_canvas` |
-| D2 geometry | `geometry.reseed`, `geometry.set_quality`, `geometry.switch_backend` (only when a second backend is configured), `geometry.prepare_input` |
-| D3 cleanup | `cleanup.set_manifold_policy`, `cleanup.set_voxel_remesh`, `cleanup.set_component_policy`, `cleanup.set_weld_distance` |
+| D2 geometry | `geometry.reseed`, `geometry.set_quality`, `geometry.switch_backend` (only when a second backend is configured), `geometry.prepare_input`, `route.concept` |
+| D3 cleanup | `cleanup.set_manifold_policy`, `cleanup.set_voxel_remesh`, `cleanup.set_component_policy`, `cleanup.set_weld_distance`, `route.concept` |
+
+**Routing a defect to the stage that caused it.** `route.concept` is for a defect the concept caused, such as a leg
+hidden behind another that the 3D model rebuilt as an extra leg; no mesh or cleanup setting can remove it. The model
+writes what the new drawing must show and what to avoid. The stage then opens its gate with that recommendation. When
+the AI judge owns both that gate and D1 (autopilot), it records a `rollback` to D1 carrying the correction, which D1
+puts first in its prompt (and the error into the negative prompt); the concept's brief checks run again on the new
+drawing. When a person owns either gate, the recommendation is shown in the gate's message and nothing is rolled
+back. One route per run; attempts a rollback discarded are not compared with or counted toward a plateau. If the card
+has no change this stage can make, the stage escalates and says which stage owns the fix rather than trying an
+unrelated one.
 
 D4 to D9 have no operations yet. For static assets `[stages.D8].denoise` sets paint strength. There is no typed D8 optimizer operation for it.
 
@@ -121,6 +145,8 @@ Rules the code enforces:
     judge or a person can still decide.
 11. **Failure is not fatal.** If the model server is unreachable or its answer is unusable, the stage falls back to
    the previous behaviour (re-roll the seed).
+12. **A software failure is not a defect of the asset.** An error such as `FileExistsError` or a parsing failure never
+    reaches the optimizer, and neither does a reviewer that failed to answer.
 
 A worker that fails its own hard gate (cleanup's component count, topology or visual-change budget) is treated the
 same way: the failure becomes evidence, the judge proposes a correction, and the stage retries. Timeouts,
@@ -139,9 +165,15 @@ min_confidence = 0.35
 
 ### The episode log
 
-When a supported stage records an episode, `optimizer/episodes.jsonl` contains each proposal, the settings an attempt actually ran with, its outcome
-(`baseline`, `material_improvement`, `regression`, `no_meaningful_difference`, `uncertain`, `failed_hard_gate`), and
-which attempt was the best afterwards. The loop changes generation settings during the run. Its episodes can support later evaluation or training. The shipped optimizer does not update the 9B model weights.
+When a supported stage records an episode, `optimizer/episodes.jsonl` contains each proposal (with the failure card
+it was shown under `card`), the settings an attempt actually ran with, its outcome (`baseline`,
+`material_improvement`, `regression`, `no_meaningful_difference`, `uncertain`, `failed_hard_gate`), which attempt was
+the best afterwards, the attempt's check results (`checks`), the change that produced it (`operation`,
+`target_check`) and whether that change fixed its target (`verification`).
+
+`scripts/repair_bench.py` replays saved failures through the older prompt and the failure card with the live model
+and counts usable proposals, changes that fit the failed check, diagnoses that blame non-defects, and seconds per
+call (test tier T1r in the [plan](plan.md#7-tests-and-the-data-they-leave)). The loop changes generation settings during the run. Its episodes can support later evaluation or training. The shipped optimizer does not update the 9B model weights.
 
 ### Measuring it
 

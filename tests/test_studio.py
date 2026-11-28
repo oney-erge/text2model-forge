@@ -1598,6 +1598,27 @@ def test_rollback_reopens_an_earlier_stage_and_invalidates_everything_after_it(t
     assert "gate_rolled_back" in event_types
 
 
+def test_a_rollback_parks_its_correction_on_the_stage_it_reopens(tmp_path: Path) -> None:
+    """The AI judge routes a defect back to the concept that caused it (docs/plan.md §2.4). Invalidation clears every
+    stale override first; only then is the rollback's own correction parked on the reopened stage, and on nothing
+    after it."""
+    store = StudioStore(tmp_path)
+    run = store.create("rollback-v3", DESCRIPTION)
+    run.stage("D1").state = "approved"
+    run.stage("D1").pending_overrides = {"seed": 5}  # stale: must not survive
+    store.save(run)
+    run, _ = _awaiting_stage_with_one_candidate(store, "rollback-v3", "D4")
+    correction = {"concept_show": ["all four legs clearly separated"], "concept_avoid": ["a hidden leg"]}
+    decided = store.decide(run.run_id, "D4", "rollback", "the concept hid a leg", None, overrides=correction,
+                           target_stage_id="D1", actor="ai_judge", judge={"model": "test", "autonomy_level": 3})
+    assert decided.stage("D1").pending_overrides == correction
+    assert decided.stage("D4").pending_overrides == {}
+    assert decided.stage("D4").human_decisions[-1].overrides == correction
+    with pytest.raises(ValueError, match="up to three short phrases"):
+        store.decide(run.run_id, "D4", "rollback", "x", None, overrides={"concept_show": "not a list"},
+                     target_stage_id="D1")
+
+
 def test_rollback_target_must_have_a_prior_decision(tmp_path: Path) -> None:
     store = StudioStore(tmp_path)
     run, item = _awaiting_stage_with_one_candidate(store, "rollback-v2", "D4")

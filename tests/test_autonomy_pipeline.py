@@ -360,7 +360,7 @@ def test_the_best_attempt_is_kept_and_is_what_cleanup_consumes(tmp_path: Path) -
     """Three attempts that all miss; the blinded referee says the newer ones are worse. The gate that opens points
     at attempt 1, and approving it makes D3 clean up attempt 1's mesh, not the newest."""
     client = ScriptedClient(
-        proposal_payload({"op": "geometry.reseed", "seed": 11}),
+        proposal_payload({"op": "geometry.reseed"}),
         proposal_payload({"op": "geometry.prepare_input", "alpha_erosion_px": 2, "padding_fraction": 0.05}),
     )
     # Fixed order (candidate first as A, then as B): a worse candidate loses as "b", then as "a".
@@ -562,7 +562,7 @@ def test_a_failure_the_correction_did_not_cause_still_fails_the_stage(tmp_path: 
 def test_a_correction_that_crashes_on_the_last_attempt_keeps_the_best_attempt_at_a_gate(tmp_path: Path) -> None:
     """Out of attempts, the work already done is handed to whoever owns the gate rather than lost."""
     client = ScriptedClient(
-        proposal_payload({"op": "geometry.reseed", "seed": 11}),
+        proposal_payload({"op": "geometry.reseed"}),
         proposal_payload({"op": "geometry.switch_backend", "backend": "trellis2.4b"}, root_cause="backend_weakness"),
     )
 
@@ -769,3 +769,70 @@ def test_hunyuan_cleanup_starts_with_remesh_fragment_removal_and_a_budget_sized_
     assert (first["manifold_policy"], first["component_policy"]) == ("if_needed", "drop_fragments")
     assert first["voxel_target_faces"] == 50_000 and first["voxel_fraction"] == 0.0048
     assert first["source_render_cache"].endswith("render_cache")
+
+
+ROUTE = {"op": "route.concept", "show": ["All four legs clearly separated and visible"],
+         "avoid": ["a leg hidden behind another leg"]}
+
+
+def test_a_defect_the_concept_caused_is_routed_back_to_the_concept(tmp_path: Path, monkeypatch) -> None:
+    """An extra leg rebuilt from a leg the concept hid cannot be fixed by a new seed or by cleanup; live, every D2
+    retry on the same cutout repeated it. At autopilot the AI rolls back to D1 with what the new drawing must show,
+    and the next mesh is measured again (docs/plan.md §2.4)."""
+    from text2model_forge.asset_judge import CheckResult
+
+    calls = {"supports": 0}
+
+    def measured(check, values):
+        if check.id == "supports":
+            calls["supports"] += 1
+            if calls["supports"] == 1:
+                return CheckResult(check=check, result="fail", detail="measured 5 supports at ground level", confidence=0.99)
+        return CheckResult(check=check, result="pass", detail="ok", confidence=0.99)
+
+    monkeypatch.setattr("text2model_forge.studio_pipeline.evaluate_measured", measured)
+    client = ScriptedClient(proposal_payload(ROUTE, target_check="supports", root_cause="hidden_in_concept"))
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        store, coordinator, _ = build(tmp_path, executor, optimizer_factory=optimizer_for(tmp_path, client))
+        coordinator.measured_gates = True
+        store.create("route", CHAIR_DESCRIPTION, {"autonomy": {"level": 3}})
+        coordinator.submit("route")
+        run = wait_for_completion(store, "route")
+
+    assert run.state == "completed", run.stage(run.current_stage).message
+    rollback = next(d for d in run.stage("D2").human_decisions if d.decision == "rollback")
+    assert rollback.actor == "ai_judge" and rollback.target_stage_id == "D1"
+    assert rollback.overrides["concept_show"] == ROUTE["show"]
+    plans = sorted((tmp_path / "studio" / "runs" / "route" / "D1_concept").glob("iteration-*/qwen_plan.json"))
+    first, last = (json.loads(path.read_text(encoding="utf-8"))["plan"] for path in (plans[0], plans[-1]))
+    assert len(plans) == 2 and not first["positive_prompt"].startswith("All four legs")
+    assert last["positive_prompt"].startswith("All four legs clearly separated and visible. ")
+    assert last["negative_prompt"].endswith(", a leg hidden behind another leg")
+    assert run.stage("D2").metrics["measured_failed"] == 0
+    episodes = [json.loads(line) for line in
+                (tmp_path / "studio" / "runs" / "route" / "optimizer" / "episodes.jsonl").read_text(encoding="utf-8").splitlines()]
+    routed = next(row for row in episodes if row.get("kind") == "proposal")
+    assert routed["card"]["failed_checks"][0]["id"] == "supports"
+    assert [item["operation"] for item in routed["card"]["options"]][0] == "route.concept"
+
+
+def test_a_route_is_only_a_recommendation_when_a_person_owns_the_concept(tmp_path: Path, monkeypatch) -> None:
+    from text2model_forge.asset_judge import CheckResult
+
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.evaluate_measured",
+        lambda check, values: CheckResult(check=check, result="fail" if check.id == "supports" else "pass",
+                                          detail="measured 5 supports at ground level", confidence=0.99),
+    )
+    client = ScriptedClient(proposal_payload(ROUTE, target_check="supports", root_cause="hidden_in_concept"))
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        store, coordinator, _ = build(tmp_path, executor, optimizer_factory=optimizer_for(tmp_path, client))
+        coordinator.measured_gates = True
+        store.create("advice", CHAIR_DESCRIPTION, {"autonomy": {"level": 3, "human_stages": ["D1", "D2"]}})
+        coordinator.submit("advice")
+        approve(store, coordinator, "advice", "D1")
+        run = wait_for_gate(store, "advice", "D2")
+
+    d2 = run.stage("D2")
+    assert not any(d.decision == "rollback" for d in d2.human_decisions)
+    assert "the defect comes from D1" in d2.message and "All four legs clearly separated" in d2.message

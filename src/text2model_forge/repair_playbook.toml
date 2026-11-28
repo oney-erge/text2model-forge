@@ -1,0 +1,174 @@
+# The repair playbook (docs/plan.md §2.3): what a failed check usually means at each stage and which change fixes it.
+#
+# repair.py turns this into the 9B's context when a stage fails: where the stage sits, which numbers are normal
+# there, and a short list of changes that address the failed check. The model chooses from the list and words the
+# change; code fills seeds and numbers, applies it, and checks that the targeted check now passes.
+#
+# fixed / not_fixed count how often a change made its targeted check pass in recorded campaigns. Only measured
+# outcomes update them (scripts/curate_playbook.py), never the model, so a weak judgment cannot teach a wrong lesson.
+# Every entry names the runs it came from.
+version = 1
+
+[stage.D1]
+role = "draws the concept image that every later stage builds from"
+inputs = "the written brief"
+repaired_later = "nothing: whatever the concept hides or gets wrong, the 3D model inherits"
+not_defects = []
+
+[stage.D2]
+role = "turns the approved concept image into a raw 3D mesh"
+inputs = "the approved concept, cut out from its green backdrop; the 3D model sees only this one view"
+repaired_later = "cleanup (D3) removes loose specks, closes small holes, welds seams and cuts the triangle count"
+# Raw reconstruction always has these; they are not failures at D2.
+not_defects = ["connected_components", "watertight", "largest_component_fraction", "degenerate_face_fraction",
+               "vertices", "faces", "scene_meshes", "silhouette_iou", "silhouette_aspect_error", "open_edges",
+               "floating_pieces", "pieces", "triangles"]
+
+[stage.D3]
+role = "cleans the raw mesh into one sound mesh without changing its shape"
+inputs = "the raw mesh approved at D2"
+repaired_later = "nothing geometric; painting (D8) changes only the surface"
+not_defects = ["vertices", "faces", "triangles"]
+
+# --- D2 -------------------------------------------------------------------------------------------------------------
+
+[[lever]]
+stage = "D2"
+check = "supports"
+cause = "a counted part hidden behind another in the concept; the 3D model invents geometry it cannot see"
+operations = ["route.concept", "geometry.reseed"]
+evidence = "the concept beside the four-view render"
+fixed = 0
+not_fixed = 0
+sources = ["stool-speed-24edd66 (3 of 4 runs)", "native-optimizer-ab-d44d590/stool-optimizer-on-1",
+           "smoke-19deec6", "smoke-d35580b"]
+note = "Reseeding the same cutout repeated the extra leg in every recorded run; only a new concept removed it."
+
+[[lever]]
+stage = "D2"
+check = "hanging"
+cause = "a part drawn behind another in the concept, rebuilt as a stub that stops above the floor"
+operations = ["route.concept", "geometry.reseed"]
+evidence = "the concept beside the four-view render"
+fixed = 0
+not_fixed = 0
+sources = []
+
+[[lever]]
+stage = "D2"
+check = "sheets"
+cause = "gaps between thin parts closed into webs at the reconstruction's resolution"
+operations = ["geometry.set_quality", "geometry.reseed"]
+evidence = "the four-view render"
+effect = "octree_resolution 256 -> 384 keeps narrow gaps open; costs about a third more time"
+fixed = 2
+not_fixed = 0
+sources = ["static-props-d0c4f3f/barrel (1 -> 0)", "native-optimizer-ab-d44d590/crate-optimizer-on-2 (2 -> 0)"]
+
+[[lever]]
+stage = "D2"
+check = "concept_parts"
+cause = "the reconstruction dropped or added a part the concept shows"
+operations = ["geometry.reseed", "geometry.set_quality", "route.concept"]
+evidence = "the concept beside the front and 45-degree views"
+fixed = 0
+not_fixed = 0
+sources = []
+note = "If the part is hard to see in the concept itself, a new concept helps more than a new seed."
+
+[[lever]]
+stage = "D2"
+check = "seat_present"
+cause = "the top surface was reconstructed thin or open"
+operations = ["geometry.set_quality", "geometry.reseed"]
+evidence = "the four-view render"
+fixed = 0
+not_fixed = 0
+sources = []
+
+[[lever]]
+stage = "D2"
+check = "upright"
+cause = "the reconstruction is tilted or upside down"
+operations = ["geometry.reseed", "geometry.prepare_input"]
+evidence = "the four-view render"
+fixed = 0
+not_fixed = 0
+sources = []
+
+[[lever]]
+stage = "D2"
+check = "seat_shape"
+cause = "the seat outline was reconstructed with the wrong shape"
+operations = ["geometry.reseed", "route.concept"]
+evidence = "the concept beside the four-view render"
+fixed = 0
+not_fixed = 0
+sources = []
+
+# --- D3 -------------------------------------------------------------------------------------------------------------
+
+[[lever]]
+stage = "D3"
+check = "supports"
+cause = "inherited from the mesh: an extra leg is attached geometry, which cleanup cannot remove"
+operations = ["route.concept"]
+evidence = "the concept beside the cleaned four-view render"
+fixed = 0
+not_fixed = 0
+sources = ["native-optimizer-ab-d44d590/stool-optimizer-on-1", "smoke-19deec6"]
+note = "Dropping fragments was proposed twice for an attached fourth leg and changed nothing."
+
+[[lever]]
+stage = "D3"
+check = "hanging"
+cause = "inherited from the mesh: a stub leg is attached geometry"
+operations = ["route.concept"]
+evidence = "the concept beside the cleaned four-view render"
+fixed = 0
+not_fixed = 0
+sources = []
+
+[[lever]]
+stage = "D3"
+check = "floating"
+cause = "specks or loose pieces left by reconstruction"
+operations = ["cleanup.set_component_policy", "cleanup.set_voxel_remesh"]
+evidence = "the cleaned four-view render"
+effect = "component_policy drop_fragments removes pieces under 1% of the faces and keeps real parts"
+fixed = 0
+not_fixed = 2
+sources = ["static-props-ee48647/sword", "static-props-ee48647/crate"]
+note = "Two pieces that each hold more than 1% of the faces survive drop_fragments; a remesh can join them."
+
+[[lever]]
+stage = "D3"
+check = "strands"
+cause = "thin spikes or threads left by reconstruction"
+operations = ["cleanup.set_voxel_remesh", "cleanup.set_component_policy"]
+evidence = "the cleaned four-view render"
+effect = "a voxel remesh at voxel_fraction 0.004-0.005 smooths threads thinner than one voxel"
+fixed = 0
+not_fixed = 1
+sources = ["armed-character-0a61b04"]
+
+[[lever]]
+stage = "D3"
+check = "sheets"
+cause = "webs between thin parts inherited from the mesh"
+operations = ["cleanup.set_voxel_remesh"]
+evidence = "the cleaned four-view render"
+fixed = 0
+not_fixed = 1
+sources = ["static-props-ee48647/crate"]
+note = "Webs are usually decided at D2; raising D2's octree resolution fixed them there."
+
+[[lever]]
+stage = "D3"
+check = "holes"
+cause = "open seams left after welding"
+operations = ["cleanup.set_manifold_policy", "cleanup.set_weld_distance"]
+evidence = "the cleaned four-view render"
+fixed = 0
+not_fixed = 0
+sources = []

@@ -600,6 +600,10 @@ class StudioStore:
             elif decision == "rollback":
                 assert target_index is not None
                 self._invalidate_from(run, target_index, f"Reopened by a rollback from {stage_id}.")
+                # A rollback may carry the correction for the stage it reopens (the AI judge routing a defect back to
+                # the concept that caused it); invalidation clears stale overrides first, then this one is parked.
+                if overrides:
+                    run.stages[target_index].pending_overrides = dict(overrides)
                 run.current_stage = target_stage_id
             self.save(run)
             return run

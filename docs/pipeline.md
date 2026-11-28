@@ -49,6 +49,12 @@ A stage that does not apply to the asset (rig and motion for a prop) is `skipped
 4. **Verdict in code.** The model's answers are inputs, never the final word: `autonomy.evaluate_gate` decides who
    approves, and `StudioStore.decide()` records it.
 
+D2 is decided by its checks (`[stages.D2].review = "checklist"`, the default): the measured checks, then one narrow
+question, "does the mesh have the concept's parts?", on the front and 45-degree tiles of the four-view render. Only a
+"no" in both view orders rejects; an unsure answer passes and is asked again at D10. The broad "credible cleanup
+input?" review runs only when the mesh cannot be measured or `review = "broad"` is set. On 27 November 2026 the
+broad review vetoed 28 of 54 failed D2 attempts although every measured check passed.
+
 If a selected concept already failed its leg count or seat-shape check, D2/D3 can omit that inherited defect from their reconstruction checks. D10 measures the delivered static asset against the original brief again. Today a defect can travel this far. The [cross-stage recovery plan](plan.md#24-levers-including-upstream) routes it back to its producer.
 
 For static delivery with measured gates enabled, `[stages.D10].checklist` controls final review:

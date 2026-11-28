@@ -2564,6 +2564,15 @@ class StudioCoordinator(AutonomyMixin):
             plan: ConceptPlan | ConceptCorrectionPlan = correction
         else:
             plan = qwen.concept_plan(run.spec, stage)
+        # A correction routed back from a later stage (docs/plan.md §2.4): what the new drawing must make visible goes
+        # first in the prompt, and the observed error into the negative prompt. The brief checks still run on it.
+        show = [str(item).strip() for item in stage_overrides.get("concept_show") or [] if str(item).strip()][:3]
+        avoid = [str(item).strip() for item in stage_overrides.get("concept_avoid") or [] if str(item).strip()][:3]
+        if (show or avoid) and isinstance(plan, ConceptPlan):
+            plan = plan.model_copy(update={
+                "positive_prompt": (" ".join(f"{item.rstrip('.')}." for item in show) + " " + plan.positive_prompt)[:1400],
+                "negative_prompt": ", ".join([plan.negative_prompt, *avoid])[:700],
+            })
         # A human "retry"/"edit" may pin the first seed for this one attempt, so
         # a candidate they liked can be re-rolled deterministically instead of
         # accepting whatever Qwen proposes next. The second seed stays Qwen's so

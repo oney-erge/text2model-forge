@@ -212,6 +212,13 @@ def validate_stage_overrides(overrides: dict[str, Any] | None) -> None:
             not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 150
         ):
             raise ValueError(f"the '{key}' override must be a whole number between 1 and 150")
+    for key in ("concept_show", "concept_avoid"):
+        value = overrides.get(key)
+        if value is not None and (
+            not isinstance(value, list) or len(value) > 3
+            or not all(isinstance(item, str) and 0 < len(item.strip()) <= 120 for item in value)
+        ):
+            raise ValueError(f"the '{key}' override must be up to three short phrases")
     concept_candidates = overrides.get("concept_candidates")
     if concept_candidates is not None and (
         not isinstance(concept_candidates, int)

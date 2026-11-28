@@ -39,8 +39,8 @@ from .schemas import AssetStage, StrictModel
 
 
 class GeometryReseed(StrictModel):
+    # No seed field: code draws it. Asked for one, the 9B chose 42 eight times and 12345678 three times.
     op: Literal["geometry.reseed"]
-    seed: int = Field(ge=0, le=2**31 - 1)
 
 
 class GeometrySetQuality(StrictModel):
@@ -98,7 +98,6 @@ class CleanupWeldDistance(StrictModel):
 
 class ConceptReseed(StrictModel):
     op: Literal["concept.reseed"]
-    seed: int = Field(ge=0, le=2**31 - 1)
 
 
 class ConceptMoreCandidates(StrictModel):
@@ -112,15 +111,36 @@ class ConceptSetCanvas(StrictModel):
     concept_height: Literal[640, 768, 896, 1024, 1152]
 
 
+_Phrase = Annotated[str, Field(min_length=3, max_length=120)]
+
+
+class RouteConcept(StrictModel):
+    """Go back to the concept (D1) and draw it again with these changes. For a defect the concept caused, such as a
+    leg hidden behind another that the 3D model then rebuilt as an extra leg: no mesh or cleanup setting can fix it.
+
+    ``show`` is put first in the concept prompt (what the new drawing must make visible); ``avoid`` is added to the
+    negative prompt. The concept's own brief checks still run on the new drawing."""
+
+    op: Literal["route.concept"]
+    show: list[_Phrase] = Field(min_length=1, max_length=3)
+    avoid: list[_Phrase] = Field(default_factory=list, max_length=3)
+
+
+def _route_overrides(action: RouteConcept) -> dict[str, Any]:
+    return {"route_to": "D1", "concept_show": list(action.show), "concept_avoid": list(action.avoid)}
+
+
 def _geometry_overrides(action: StrictModel) -> dict[str, Any]:
     if isinstance(action, GeometryReseed):
-        return {"seed": action.seed}
+        return {"seed": None}  # drawn by StageOptimizer._to_proposal
     if isinstance(action, GeometrySetQuality):
         return {"octree_resolution": action.octree_resolution, "steps": action.steps, "cfg": action.cfg}
     if isinstance(action, GeometrySwitchBackend):  # includes the narrowed subclasses
         return {"backend": action.backend, "worker_id": action.backend}
     if isinstance(action, GeometryPrepareInput):
         return {"alpha_erosion_px": action.alpha_erosion_px, "padding_fraction": action.padding_fraction}
+    if isinstance(action, RouteConcept):
+        return _route_overrides(action)
     raise TypeError(type(action).__name__)
 
 
@@ -138,12 +158,14 @@ def _cleanup_overrides(action: StrictModel) -> dict[str, Any]:
         return {"component_policy": action.component_policy}
     if isinstance(action, CleanupWeldDistance):
         return {"weld_distance": action.weld_distance}
+    if isinstance(action, RouteConcept):
+        return _route_overrides(action)
     raise TypeError(type(action).__name__)
 
 
 def _concept_overrides(action: StrictModel) -> dict[str, Any]:
     if isinstance(action, ConceptReseed):
-        return {"seed": action.seed}
+        return {"seed": None}  # drawn by StageOptimizer._to_proposal
     if isinstance(action, ConceptMoreCandidates):
         return {"concept_candidates": action.concept_candidates}
     if isinstance(action, ConceptSetCanvas):
@@ -181,28 +203,35 @@ CATALOGS: dict[str, StageCatalog] = {
         stage_id="D2",
         asset_stage=AssetStage.geometry,
         goal="a complete, coherent 3D shape whose silhouette and parts match the approved concept",
-        operations=(GeometryReseed, GeometrySetQuality, GeometrySwitchBackend, GeometryPrepareInput),
-        root_causes=("fragmented_geometry", "missing_parts", "wrong_proportions", "noisy_surface", "bad_input_cutout", "backend_weakness"),
+        operations=(GeometryReseed, GeometrySetQuality, GeometrySwitchBackend, GeometryPrepareInput, RouteConcept),
+        root_causes=("fragmented_geometry", "missing_parts", "wrong_proportions", "noisy_surface", "bad_input_cutout",
+                     "backend_weakness", "hidden_in_concept"),
         to_overrides=_geometry_overrides,
         operation_help={
             "geometry.reseed": "re-roll the generator with a new seed (use when the shape is plausible but flawed)",
             "geometry.set_quality": "raise octree resolution and diffusion steps for finer shapes (slower, more memory; only the native Hunyuan3D backend reads these)",
             "geometry.switch_backend": "try a different image-to-3D model; use when this backend keeps failing the same way",
             "geometry.prepare_input": "erode the cut-out edge and pad the subject; use when the input silhouette has halos or touches the frame",
+            "route.concept": "go back to the concept and draw it again so every counted part is separate and visible; "
+            "use when the concept hid a part and the 3D model invented it. Write show (what the drawing must make "
+            "visible, from the brief) and avoid (the error to forbid)",
         },
     ),
     "D3": StageCatalog(
         stage_id="D3",
         asset_stage=AssetStage.anatomy,
         goal="a clean single mesh that keeps the identity and thin parts of the geometry it was given",
-        operations=(CleanupManifoldPolicy, CleanupVoxelRemesh, CleanupComponentPolicy, CleanupWeldDistance),
-        root_causes=("non_manifold_surface", "fragmented_input", "fused_thin_parts", "lost_parts", "too_dense"),
+        operations=(CleanupManifoldPolicy, CleanupVoxelRemesh, CleanupComponentPolicy, CleanupWeldDistance, RouteConcept),
+        root_causes=("non_manifold_surface", "fragmented_input", "fused_thin_parts", "lost_parts", "too_dense",
+                     "hidden_in_concept"),
         to_overrides=_cleanup_overrides,
         operation_help={
             "cleanup.set_manifold_policy": "weld_only never touches topology; if_needed voxel-remeshes only broken meshes; always remeshes every time",
             "cleanup.set_voxel_remesh": "remesh at a voxel size (finer keeps thin parts apart) and decimate to a face budget",
             "cleanup.set_component_policy": "drop_fragments removes floating specks under 1% of faces and keeps real parts; keep_largest keeps only the biggest piece (can lose real detached parts); none keeps everything",
             "cleanup.set_weld_distance": "merge vertices closer than this distance (deformable assets only)",
+            "route.concept": "go back to the concept and draw it again; use when the defect is attached geometry the "
+            "concept caused (an extra leg), which cleanup cannot remove. Write show and avoid",
         },
     ),
 }
@@ -215,26 +244,29 @@ class StageProposalBase(StrictModel):
     confidence: float = Field(ge=0, le=1)
     # True when no available operation can plausibly fix this; the stage then escalates rather than guessing.
     give_up: bool = False
+    # The failed check this change is meant to fix; code verifies it after the next attempt.
+    target_check: str = Field(default="", max_length=40)
 
 
-_MODEL_CACHE: dict[tuple[str, tuple[str, ...]], type[StageProposalBase]] = {}
+_MODEL_CACHE: dict[tuple[Any, ...], type[StageProposalBase]] = {}
 
 
-def proposal_model(catalog: StageCatalog, allowed: tuple[type[StrictModel], ...] | None = None) -> type[StageProposalBase]:
-    """The response schema for one stage: a discriminated union over exactly its (available) operations."""
+def proposal_model(
+    catalog: StageCatalog, allowed: tuple[type[StrictModel], ...] | None = None, targets: tuple[str, ...] = (),
+) -> type[StageProposalBase]:
+    """The response schema for one stage: a discriminated union over exactly its (available) operations, and, when
+    the failed checks are known, a target that must name one of them."""
     operations = allowed or catalog.operations
     # Keyed on the classes, not their names: every narrowed switch-backend class is called GeometrySwitchBackend,
     # so a name key handed a schema offering one machine's backends to a run that cannot use them.
-    key = (catalog.stage_id, tuple(operations))
+    key = (catalog.stage_id, tuple(operations), tuple(targets))
     if key in _MODEL_CACHE:
         return _MODEL_CACHE[key]
     action: Any = operations[0] if len(operations) == 1 else Annotated[Union[operations], Field(discriminator="op")]
-    model = create_model(
-        f"{catalog.stage_id}Proposal",
-        __base__=StageProposalBase,
-        root_cause=(Literal[catalog.root_causes], ...),
-        action=(action, ...),
-    )
+    fields: dict[str, Any] = {"root_cause": (Literal[catalog.root_causes], ...), "action": (action, ...)}
+    if targets:
+        fields["target_check"] = (Literal[tuple(targets)], ...)
+    model = create_model(f"{catalog.stage_id}Proposal", __base__=StageProposalBase, **fields)
     _MODEL_CACHE[key] = model
     return model
 
@@ -256,9 +288,11 @@ class Proposal:
     preserve: list[str]
     give_up: bool
     signature: str
+    target_check: str = ""
 
     def as_record(self) -> dict[str, Any]:
         return {
+            "target_check": self.target_check,
             "operation_id": self.operation_id,
             "action": self.action,
             "overrides": self.overrides,
@@ -333,6 +367,79 @@ def combine_blinded(first: RefereeOutcome, second: RefereeOutcome) -> RefereeOut
     return RefereeOutcome.uncertain
 
 
+def _op_id(operation: type[StrictModel]) -> str:
+    return operation.model_fields["op"].annotation.__args__[0]
+
+
+def _free_instructions(
+    stage_id: str, catalog: StageCatalog, allowed_ids: list[str], spec_summary: dict[str, Any],
+    effective: dict[str, Any], numeric: dict[str, Any], review: dict[str, Any], history: list[dict[str, Any]],
+) -> str:
+    """The older prompt, kept for a stage whose checks are not recorded: free diagnosis over all its metrics."""
+    return (
+        f"You are the stage optimizer for the {stage_id} stage of Text2Model Forge. A deterministic attempt "
+        f"did not reach its goal: {catalog.goal}. Look at the evidence images and the numbers, diagnose the "
+        "most likely root cause, and choose exactly ONE allowed operation that would correct it.\n"
+        "Rules: the supplied numeric verdicts are authoritative. Never repeat a correction listed under "
+        "tried_corrections, and do not merely shrink its magnitude; change the approach. Prefer the smallest "
+        "intervention that addresses the cause. Keep everything in preserve unchanged. No operation can relax a "
+        "quality gate, so do not try. If no allowed operation can plausibly help, set give_up=true.\n\n"
+        "Allowed operations:\n"
+        + "\n".join(f"- {oid}: {catalog.operation_help.get(oid, '')}" for oid in allowed_ids)
+        + "\n\n"
+        + json.dumps(
+            {
+                "asset": spec_summary,
+                "current_settings": effective,
+                "numeric_diagnostics": numeric,
+                "reviewer": review,
+                "tried_corrections": [
+                    {
+                        "iteration": row.get("iteration"),
+                        "operation": (row.get("proposal") or {}).get("operation_id"),
+                        "overrides": row.get("applied_overrides"),
+                        "outcome": row.get("outcome"),
+                    }
+                    for row in history
+                ],
+            },
+            default=str,
+            separators=(",", ":"),
+        )
+    )
+
+
+def _card_instructions(
+    stage_id: str, catalog: StageCatalog, allowed_ids: list[str], card: dict[str, Any], effective: dict[str, Any],
+) -> str:
+    """The repair prompt: labelled facts, a short list of fitting changes, and one decision to make (docs/plan.md §2)."""
+    options = [item for item in card.get("options", []) if item["operation"] in allowed_ids]
+    lines = [
+        f"You are repairing one stage of a text-to-3D pipeline. Stage {stage_id} {card['where_you_are']['this_stage']}.",
+        f"Its input: {card['where_you_are']['its_input']}. After it: {card['where_you_are']['repaired_later']}.",
+        "",
+        "A measured or narrow visual check failed. The results under failed_checks are facts from measurement; do not "
+        "argue with them, and do not diagnose anything under normal_here_not_defects (later stages handle those).",
+        "Choose the ONE change below most likely to make a failed check pass without breaking a passed one. Name that "
+        "check in target_check. Prefer a change with a good record; avoid one already tried in this run without "
+        "effect. Code chooses random seeds itself. If no change below can help, set give_up=true.",
+        "",
+        "Changes you can make:",
+    ]
+    for item in options:
+        line = f"- {item['operation']}: {catalog.operation_help.get(item['operation'], '')} Addresses {item['for_check']}"
+        line += f" (likely cause: {item['cause']}; {item['record']})."
+        if item.get("effect"):
+            line += f" Effect: {item['effect']}."
+        if item.get("note"):
+            line += f" Note: {item['note']}"
+        lines.append(line)
+    facts = {key: value for key, value in card.items() if key not in {"options", "where_you_are"}}
+    facts["current_settings"] = effective
+    lines += ["", "FACTS=" + json.dumps(facts, default=str, separators=(",", ":"))]
+    return "\n".join(lines)
+
+
 # --------------------------------------------------------------------------------------------------------------
 # The optimizer
 
@@ -356,6 +463,8 @@ class StageOptimizer:
         self.client = client or LocalDeployStructuredClient(base_url=base_url, timeout_seconds=timeout_seconds)
         self.referee = referee or LocalDeployReferee(self.client, model=model)
         self.rng = rng or random.Random()
+        # Seeds for reseed corrections; separate from the A/B order so a scripted order does not fix the seeds.
+        self.seed_rng = random.Random()
 
     # -- availability ---------------------------------------------------------------------------------------
 
@@ -392,47 +501,36 @@ class StageOptimizer:
         history: list[dict[str, Any]],
         image_content: list[dict[str, Any]],
         available_backends: list[str] | None = None,
+        card: dict[str, Any] | None = None,
     ) -> Proposal | None:
-        """Ask the judge for one typed correction. Returns None when it declines or cannot produce a usable one."""
+        """Ask the judge for one typed correction. Returns None when it declines or cannot produce a usable one.
+
+        With a failure card (repair.failure_card) the model sees only labelled facts and chooses among the card's
+        options; without one it gets the older free diagnosis over the stage's metrics."""
         if not self.active_for(stage_id):
             return None
         catalog, operations = self.catalog_for(stage_id, available_backends=available_backends)
-        schema_model = proposal_model(catalog, operations)
+        targets: tuple[str, ...] = ()
+        if card is not None:
+            option_ids = [item["operation"] for item in card.get("options", [])]
+            narrowed = tuple(op for op in operations if _op_id(op) in option_ids)
+            operations = tuple(sorted(narrowed, key=lambda op: option_ids.index(_op_id(op)))) or operations
+            targets = tuple(item["id"] for item in card.get("failed_checks", []))
+        schema_model = proposal_model(catalog, operations, targets)
         tried = {row["signature"] for row in history if row.get("signature")}
         effective = {k: v for k, v in current_settings.items() if k in _setting_keys(catalog, operations)}
-        allowed_ids = [op.model_fields["op"].annotation.__args__[0] for op in operations]
-        instructions = (
-            f"You are the stage optimizer for the {stage_id} stage of Text2Model Forge. A deterministic attempt "
-            f"did not reach its goal: {catalog.goal}. Look at the evidence images and the numbers, diagnose the "
-            "most likely root cause, and choose exactly ONE allowed operation that would correct it.\n"
-            "Rules: the supplied numeric verdicts are authoritative. Never repeat a correction listed under "
-            "tried_corrections, and do not merely shrink its magnitude; change the approach. Prefer the smallest "
-            "intervention that addresses the cause. Keep everything in preserve unchanged. No operation can relax a "
-            "quality gate, so do not try. If no allowed operation can plausibly help, set give_up=true.\n\n"
-            "Allowed operations:\n"
-            + "\n".join(f"- {oid}: {catalog.operation_help.get(oid, '')}" for oid in allowed_ids)
-            + "\n\n"
-            + json.dumps(
-                {
-                    "asset": spec_summary,
-                    "current_settings": effective,
-                    "numeric_diagnostics": numeric,
-                    "reviewer": review,
-                    "tried_corrections": [
-                        {
-                            "iteration": row.get("iteration"),
-                            "operation": (row.get("proposal") or {}).get("operation_id"),
-                            "overrides": row.get("applied_overrides"),
-                            "outcome": row.get("outcome"),
-                        }
-                        for row in history
-                    ],
-                },
-                default=str,
-                separators=(",", ":"),
-            )
-        )
+        allowed_ids = [_op_id(op) for op in operations]
+        if card is not None:
+            instructions = _card_instructions(stage_id, catalog, allowed_ids, card, effective)
+        else:
+            instructions = _free_instructions(stage_id, catalog, allowed_ids, spec_summary, effective, numeric, review, history)
         content: list[dict[str, Any]] = [{"type": "text", "text": instructions}, *image_content]
+        return self._request_proposal(stage_id, catalog, schema_model, content, current_settings, tried, history)
+
+    def _request_proposal(
+        self, stage_id: str, catalog: StageCatalog, schema_model: type[StageProposalBase], content: list[dict[str, Any]],
+        current_settings: dict[str, Any], tried: set[str], history: list[dict[str, Any]],
+    ) -> Proposal | None:
         last_error = ""
         for semantic_attempt in range(2):
             try:
@@ -478,6 +576,8 @@ class StageOptimizer:
     ) -> Proposal:
         action: StrictModel = result.action  # type: ignore[attr-defined]
         overrides = catalog.to_overrides(action)
+        if "seed" in overrides and overrides["seed"] is None:
+            overrides["seed"] = self.seed_rng.randrange(1, 2**31 - 1)
         signature = overrides_signature(overrides)
         if not result.give_up:
             # Attempts carry their accumulated settings, so a correction also counts as tried when an earlier
@@ -501,6 +601,7 @@ class StageOptimizer:
             preserve=list(result.preserve),
             give_up=result.give_up,
             signature=signature,
+            target_check=str(result.target_check or ""),
         )
 
     def usable(self, proposal: Proposal | None) -> bool:

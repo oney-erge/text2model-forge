@@ -18,7 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from .autonomy import evaluate_gate, needs_extra_gate
+from . import repair
+from .autonomy import evaluate_gate, gate_owner, needs_extra_gate, review_unavailable
 from .referee import RefereeOutcome, plateau_reached
 from .stage_optimizer import (
     Proposal,
@@ -28,7 +29,8 @@ from .stage_optimizer import (
 )
 from .studio_models import StudioEvidence, StudioRun, StudioStageState, utc_now
 
-_ITERATION_IN_ID = re.compile(r"-i(\d+)-")
+_ITERATION_IN_ID = re.compile(r"-i(\d+)(?:-|$)")
+_OUTCOMES = frozenset(item.value for item in RefereeOutcome)
 
 
 @dataclass
@@ -117,6 +119,8 @@ class AutonomyMixin:
         if stage is None or not stage.gate_required:
             return False
         action = evaluate_gate(run.autonomy, stage)
+        if action.kind not in {"ask_human", "halt"} and self._route_upstream(run, stage):
+            return True
         if action.kind == "ask_human":
             return False
         if action.kind == "halt":
@@ -154,6 +158,54 @@ class AutonomyMixin:
             return False
         return True
 
+    def _route_upstream(self, run: StudioRun, stage: StudioStageState) -> bool:
+        """Send a defect back to the stage that caused it (docs/plan.md §2.4). True if a rollback was recorded.
+
+        Only when this stage asked for it, the reopened stage's gate also belongs to the AI (never past a person's
+        approval), and no route has been taken in this run yet."""
+        route = self._requested_route(stage)
+        if route is None:
+            return False
+        target = str(route["overrides"].get("route_to", ""))
+        if target not in {item.stage_id for item in run.stages} or gate_owner(run.autonomy, target) != "ai":
+            return False
+        if self._routes_taken(run):
+            return False
+        review = stage.qwen_reviews[-1] if stage.qwen_reviews else None
+        overrides = {key: route["overrides"][key] for key in ("concept_show", "concept_avoid") if route["overrides"].get(key)}
+        comment = (f"The AI judge routed this back to {target}: {route.get('diagnosis', '')} "
+                   f"Show: {'; '.join(overrides.get('concept_show', []))}.")[:900]
+        judge = {
+            "model": run.model,
+            "review_id": review.review_id if review else None,
+            "confidence": route.get("confidence"),
+            "needs_attention": False,
+            "autonomy_level": run.autonomy.level,
+        }
+        try:
+            self.store.decide(run.run_id, stage.stage_id, "rollback", comment, None, overrides=overrides or None,
+                              target_stage_id=target, actor="ai_judge", judge=judge)
+        except ValueError as exc:
+            self.store.event(self.store.load(run.run_id), "autonomy_decision_refused",
+                             {"stage_id": stage.stage_id, "error": str(exc)[:400]})
+            return False
+        return True
+
+    @staticmethod
+    def _requested_route(stage: StudioStageState) -> dict[str, Any] | None:
+        """The route the latest attempt's correction asked for, if any."""
+        if not stage.optimizer_proposals:
+            return None
+        latest = stage.optimizer_proposals[-1]
+        if latest.get("route") and int(latest.get("iteration", -1)) == stage.iteration:
+            return latest
+        return None
+
+    @staticmethod
+    def _routes_taken(run: StudioRun) -> int:
+        return sum(1 for item in run.stages for decision in item.human_decisions
+                   if decision.decision == "rollback" and decision.actor == "ai_judge")
+
     def _correction_overrides(self, run: StudioRun, stage: StudioStageState) -> dict[str, Any]:
         """Typed overrides for the next attempt when the judge rejects at a gate; {} when there is no proposal."""
         optimizer = self._optimizer_for(run, stage.stage_id)
@@ -163,6 +215,8 @@ class AutonomyMixin:
         if not optimizer.usable(proposal):
             return {}
         assert proposal is not None
+        if proposal.overrides.get("route_to"):
+            return {}  # a route is taken at the gate itself (_route_upstream), never applied to this stage
         self._remember_proposal(stage, proposal, applied=True)
         return {**self._correction_base(optimizer, stage.stage_id), **proposal.overrides}
 
@@ -257,6 +311,16 @@ class AutonomyMixin:
                 None,
             )
         history = self._attempt_rows(optimizer, stage.stage_id)
+        if review is not None and review_unavailable(review):
+            # The reviewer failed to answer; that is not a defect of the asset to correct (live, a parsing error was
+            # diagnosed as image "artifacts" and answered with a reseed).
+            return None
+        card = self._failure_card(run, stage, optimizer, history)
+        if card is not None and not card["options"]:
+            proposal = self._owned_elsewhere(stage, card)
+            optimizer.log.append({"kind": "proposal", "stage_id": stage.stage_id, "iteration": stage.iteration,
+                                  "proposal": proposal.as_record(), "signature": "", "card": card})
+            return proposal
         self._make_room_for_reviewer(run)
         settings = dict(self._stage_settings(run, stage.stage_id))
         settings.update(self._correction_base(optimizer, stage.stage_id))
@@ -279,6 +343,7 @@ class AutonomyMixin:
                 history=history,
                 image_content=self._context_images(run, stage, candidate),
                 available_backends=self._available_backends(run) if stage.stage_id == "D2" else None,
+                card=card,
             )
         except Exception as exc:  # the loop is an enhancement: a failure here falls back to the old retry
             optimizer.log.append(
@@ -286,10 +351,95 @@ class AutonomyMixin:
             )
             return None
         if proposal is not None:
-            optimizer.log.append(
-                {"kind": "proposal", "stage_id": stage.stage_id, "iteration": stage.iteration, "proposal": proposal.as_record(), "signature": proposal.signature}
-            )
+            record = {"kind": "proposal", "stage_id": stage.stage_id, "iteration": stage.iteration,
+                      "proposal": proposal.as_record(), "signature": proposal.signature}
+            if card is not None:
+                record["card"] = card  # what the model was shown, so a replay can ask again
+            optimizer.log.append(record)
         return proposal
+
+    # ------------------------------------------------------------------------------------ the repair card
+
+    def _attempt_check_records(self, run: StudioRun, stage: StudioStageState, iteration: int | None = None) -> list[dict[str, Any]]:
+        """The checks of one attempt (default: the current one), from its checklist or measurements file."""
+        iteration = stage.iteration if iteration is None else iteration
+        prefix = f"{stage.stage_id.lower()}-i{iteration:02d}"
+        for suffix in ("checklist", "measurements"):
+            item = self._find_evidence(stage, f"{prefix}-{suffix}")
+            if item is not None:
+                records = repair.read_check_results(self._evidence_path(run, item))
+                if records:
+                    return records
+        return []
+
+    def _upstream_facts(self, run: StudioRun, stage_id: str) -> dict[str, Any]:
+        """What the approved concept itself got right or wrong, for a failure found in the mesh."""
+        if stage_id not in {"D2", "D3"}:
+            return {}
+        try:
+            concept = self._latest_selected_metrics(run, "D1")  # type: ignore[attr-defined]
+        except Exception:
+            return {}
+        facts: dict[str, Any] = {}
+        if "requirements_ok" in concept:
+            facts["concept_met_the_brief_checks"] = concept.get("requirements_ok")
+        if concept.get("requirement_failed"):
+            facts["concept_failed"] = concept["requirement_failed"]
+        return facts
+
+    def _failure_card(
+        self, run: StudioRun, stage: StudioStageState, optimizer: StageOptimizer, history: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        """The labelled context for a failed attempt, or None when its checks are not recorded (then the older free
+        diagnosis runs)."""
+        records = self._attempt_check_records(run, stage)
+        failed = repair.failed_check_ids(records)
+        if not failed:
+            return None
+        _, operations = optimizer.catalog_for(
+            stage.stage_id, available_backends=self._available_backends(run) if stage.stage_id == "D2" else None)
+        available = [operation.model_fields["op"].annotation.__args__[0] for operation in operations]
+        options = repair.shortlist(stage.stage_id, failed, available, history)
+        card = repair.failure_card(
+            stage.stage_id, records, metrics=stage.metrics, history=repair.history_digest(history),
+            upstream=self._upstream_facts(run, stage.stage_id), options=options,
+        )
+        card["owned_elsewhere"] = repair.owned_elsewhere(stage.stage_id, failed, available)
+        return card
+
+    def _owned_elsewhere(self, stage: StudioStageState, card: dict[str, Any]) -> Proposal:
+        """No change this stage can make addresses the failure; say so instead of trying an unrelated one. Live,
+        cleanup proposed dropping fragments for an attached fourth leg, twice."""
+        failed = ", ".join(item["id"] for item in card["failed_checks"])
+        elsewhere = ", ".join(card.get("owned_elsewhere") or []) or "an earlier stage"
+        return Proposal(
+            stage_id=stage.stage_id, operation_id="", action={}, overrides={},
+            diagnosis=f"{failed} cannot be fixed at {stage.stage_id}; the playbook names {elsewhere}.",
+            root_cause="", expected_effect="", confidence=1.0, preserve=[], give_up=True, signature="",
+            target_check=card["failed_checks"][0]["id"],
+        )
+
+    @staticmethod
+    def _live_iterations(stage: StudioStageState) -> set[int]:
+        """Attempts whose evidence still exists. A rollback discards a stage's evidence, and its earlier attempts must
+        not be compared with, built on, or counted toward a plateau."""
+        found = {evidence_iteration(item.evidence_id) for item in stage.evidence}
+        found.add(stage.iteration)
+        return {item for item in found if item is not None}
+
+    @staticmethod
+    def _outcomes(rows: list[dict[str, Any]]) -> list[RefereeOutcome]:
+        return [RefereeOutcome(row["outcome"]) for row in rows if row.get("outcome") in _OUTCOMES]
+
+    @staticmethod
+    def _applied_correction(stage: StudioStageState) -> dict[str, Any] | None:
+        """The correction the current attempt ran with, if the optimizer applied one after the previous attempt."""
+        if not stage.optimizer_proposals:
+            return None
+        latest = stage.optimizer_proposals[-1]
+        if latest.get("applied") and int(latest.get("iteration", -1)) + 1 == stage.iteration:
+            return latest
+        return None
 
     def _remember_proposal(self, stage: StudioStageState, proposal: Proposal, *, applied: bool) -> None:
         stage.optimizer_proposals.append({**proposal.as_record(), "iteration": stage.iteration, "applied": applied})
@@ -318,11 +468,16 @@ class AutonomyMixin:
                 return AttemptVerdict("retry", legacy_retry_message, candidate)
             return self._escalate(stage, exhausted or "", candidate)
 
-        rows = self._attempt_rows(optimizer, stage_id)
-        incumbent_row = optimizer.log.incumbent(stage_id)
+        live = self._live_iterations(stage)
+        rows = [row for row in self._attempt_rows(optimizer, stage_id) if row.get("iteration") in live]
+        incumbent_row = next((row for row in reversed(rows) if row.get("incumbent_evidence_id")
+                              and self._find_evidence(stage, row["incumbent_evidence_id"]) is not None), None)
         outcome, incumbent_id = self._compare_with_incumbent(
             run, stage, optimizer, candidate=candidate, passed=passed, incumbent_row=incumbent_row
         )
+        checks = repair.compact_checks(self._attempt_check_records(run, stage))
+        applied = self._applied_correction(stage)
+        previous_checks = next((row.get("checks") for row in reversed(rows) if row.get("checks")), {}) or {}
         optimizer.log.append(
             {
                 "kind": "attempt",
@@ -335,6 +490,12 @@ class AutonomyMixin:
                 "candidate_evidence_id": candidate.evidence_id,
                 "incumbent_evidence_id": incumbent_id,
                 "metrics": _scalar_metrics(stage.metrics),
+                "checks": checks,
+                # What produced this attempt, and whether it fixed what it was aimed at (docs/plan.md §2.1, step 7).
+                "operation": (applied or {}).get("operation_id", ""),
+                "target_check": (applied or {}).get("target_check", ""),
+                "verification": repair.verification((applied or {}).get("target_check"), previous_checks, checks)
+                if applied and checks else "",
             }
         )
         incumbent = self._find_evidence(stage, incumbent_id) or candidate
@@ -344,7 +505,7 @@ class AutonomyMixin:
             return self._escalate(stage, exhausted, incumbent)
         if stage.iteration >= max_iterations:
             return self._escalate(stage, f"{max_iterations} attempts are preserved", incumbent)
-        outcomes = optimizer.log.outcomes(stage_id)
+        outcomes = [*self._outcomes(rows), RefereeOutcome(outcome)] if outcome in _OUTCOMES else self._outcomes(rows)
         if plateau_reached(outcomes, non_improvement_limit=run.optimizer.plateau_limit):
             return self._escalate(
                 stage,
@@ -357,6 +518,19 @@ class AutonomyMixin:
         if not optimizer.usable(proposal):
             return AttemptVerdict("retry", legacy_retry_message, incumbent)
         assert proposal is not None
+        if proposal.overrides.get("route_to"):
+            if self._routes_taken(run) or run.optimizer.mode != "auto":
+                # One route per run; after that the stage keeps its own attempts.
+                self._remember_proposal(stage, proposal, applied=False)
+                return AttemptVerdict("retry", legacy_retry_message, incumbent, proposal)
+            # The fix belongs to an earlier stage: open this stage's gate with the route attached. Whoever owns the
+            # gate decides; the AI judge takes the route only when it also owns the earlier stage (_route_upstream).
+            stage.optimizer_proposals.append({**proposal.as_record(), "iteration": stage.iteration, "applied": False,
+                                              "route": True})
+            del stage.optimizer_proposals[:-6]
+            return self._escalate(
+                stage, f"the defect comes from {proposal.overrides['route_to']}; recommended: go back and "
+                f"{'; '.join(proposal.overrides.get('concept_show', []))[:160]}", incumbent, proposal)
         if run.optimizer.mode == "auto":
             stage.pending_overrides = {**self._correction_base(optimizer, stage_id), **proposal.overrides}
             self._remember_proposal(stage, proposal, applied=True)
@@ -506,6 +680,10 @@ class AutonomyMixin:
         lowered = detail.lower()
         if any(token in lowered for token in ("timed_out=true", "cancelled=true", "out of memory", "cuda oom", "admission denied")):
             return False
+        if repair.is_software_error(detail):
+            # The software or the machine failed, not the asset: no setting of the stage can fix that. Live, a
+            # FileExistsError was answered with a manifold-policy change.
+            return False
         stage = run.stage(stage_id)
         optimizer = self._optimizer_for(run, stage_id)
         if optimizer is None or run.optimizer.mode != "auto":
@@ -563,7 +741,7 @@ class AutonomyMixin:
                 None,
             )
         proposal = self._propose(run, stage, optimizer, candidate=image_source)
-        if not optimizer.usable(proposal):
+        if not optimizer.usable(proposal) or (proposal is not None and proposal.overrides.get("route_to")):
             return False
         assert proposal is not None
         stage.pending_overrides = {**self._correction_base(optimizer, stage_id), **proposal.overrides}
