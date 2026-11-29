@@ -44,7 +44,7 @@ jobs:
           git archive --format=zip --prefix="${prefix}/" --output="dist/${prefix}.zip" HEAD
           docker build --build-arg "TEXT2MODEL_FORGE_SOURCE_REVISION=${GITHUB_SHA}" --tag "text2model-forge:${RELEASE_TAG}" .
       - name: Generate source SBOM
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
           artifact-name: text2model-forge-source.spdx.json
@@ -52,7 +52,7 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
       - name: Generate container SBOM
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: text2model-forge:${{ github.ref_name }}
           artifact-name: text2model-forge-container.spdx.json
