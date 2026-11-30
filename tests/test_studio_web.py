@@ -171,7 +171,7 @@ def test_dashboard_and_new_asset_pages_render(studio):
 
     status, body, _ = _get(studio, "/new")
     assert status == HTTPStatus.OK
-    assert "Describe one original asset" in body
+    assert "New project" in body
     # The form carries the server's CSRF token and the profile selector.
     assert studio.csrf in body
     assert 'name=profile' in body
@@ -182,7 +182,7 @@ def test_first_run_dashboard_offers_an_offline_walkthrough(studio):
     status, body, _ = _get(studio, "/")
 
     assert status == HTTPStatus.OK
-    assert body.count("Open offline walkthrough") == 1
+    assert body.count("Try sample project") == 1
     assert 'method=post action=/demo' in body
     assert "Configure and create" in body
     assert "Check this computer" in body
@@ -272,7 +272,7 @@ def test_review_workspace_focuses_evidence_and_the_human_gate(studio):
     status, body, _ = _get(studio, f"/run/{project.run_id}")
 
     assert status == HTTPStatus.OK
-    assert 'class=run-workspace' in body
+    assert 'class="run-workspace"' in body
     assert 'class=phase-list' in body
     assert 'class="evidence-grid"' in body
     assert 'id=human-decision' in body
@@ -280,7 +280,7 @@ def test_review_workspace_focuses_evidence_and_the_human_gate(studio):
     assert 'for=decision-comment' in body
     assert 'for=decision-overrides' in body
     assert "Request revision" in body
-    assert "More decision options" in body
+    assert "Technical controls" in body
     assert "Technical stages and project controls" in body
 
 
@@ -289,7 +289,7 @@ def test_new_asset_page_exposes_typed_text_to_2d_and_reviewer_choices(studio):
     assert status == HTTPStatus.OK
     assert 'name=concept_backend' in body
     assert "Qwen Image 2512" in body
-    assert "SDXL checkpoint" in body
+    assert "SDXL / custom checkpoint" in body
     assert 'name=checkpoint' in body
     assert 'name=model' in body
     assert 'name=spec_strategy' in body
@@ -301,12 +301,7 @@ def test_new_asset_page_exposes_typed_text_to_2d_and_reviewer_choices(studio):
 def test_new_asset_form_hides_advanced_options_for_the_simple_profile(
     studio, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The custom-checkpoint/device-policy panel used to render <details
-    ... open> unconditionally -- every field visible to every user
-    regardless of the profile they picked. It should stay closed by default
-    for "simple" and open for anything else; the user simple-recommended
-    machines had that panel show, but it must still be reachable, just not
-    shoved in front of a simple-profile user by default."""
+    """The profile stays easy to inspect without opening advanced options by default."""
     from types import SimpleNamespace
 
     monkeypatch.setattr(
@@ -322,7 +317,11 @@ def test_new_asset_form_hides_advanced_options_for_the_simple_profile(
         lambda hardware: SimpleNamespace(profile="advanced"),
     )
     _, body, _ = _get(studio, "/new")
+    assert "<details class=options>" in body
+    assert "Finer mesh settings and more review stops" in body
+    _, body, _ = _get(studio, "/new?reviewer=anthropic")
     assert "<details class=options open>" in body
+    assert "<option value=\"anthropic\" selected>" in body
 
 
 def test_new_asset_form_explains_advanced_fields_with_hints_not_permanent_paragraphs(
@@ -362,6 +361,22 @@ def test_creating_a_run_records_text_to_2d_and_reviewer_overrides(studio):
     assert run.spec_strategy == "chunked"
     assert run.concept_steps == 24
     assert run.concept_cfg == 5.5
+
+
+def test_model_parameters_are_project_scoped_and_reach_the_stage_worker(studio):
+    body = {
+        "csrf": studio.csrf, "description": DESCRIPTION, "profile": "simple",
+        "model_parameters": "[stages.D2]\noctree_resolution = 192\n",
+    }
+    status, _ = _post(studio, "/runs", body)
+    assert status == HTTPStatus.SEE_OTHER
+    run = studio.store.load(_only_run_id(studio))
+    assert run.stage_parameters == {"D2": {"octree_resolution": 192}}
+    assert studio.coordinator._stage_settings(run, "D2")["octree_resolution"] == 192
+    status, error = _post(studio, "/runs", {**body, "model_parameters": "[stages.D2]\ncheckpoint='unsafe'\n"})
+    assert status == HTTPStatus.BAD_REQUEST
+    assert "outside the model parameter editor" in error
+    assert len(studio.store.list()) == 1
 
 
 def test_unknown_text_to_2d_backend_is_rejected_before_a_run_is_created(studio):
@@ -537,7 +552,7 @@ def test_failed_geometry_review_does_not_label_evidence_as_a_pick():
     stage = SimpleNamespace(stage_id="D2", iteration=3, state="awaiting_review", qwen_reviews=[review], evidence=[item],
                             metrics={"qwen_goal_satisfied": False})
     body, _ = _evidence(SimpleNamespace(run_id="run"), stage)
-    assert "Qwen pick" not in body
+    assert "AI pick" not in body
 
 
 def test_ai_recommendation_requires_confirmation_and_records_its_review_id(studio):
@@ -549,8 +564,8 @@ def test_ai_recommendation_requires_confirmation_and_records_its_review_id(studi
 
     status, body, _ = _get(studio, f"/run/{run.run_id}")
     assert status == HTTPStatus.OK
-    assert "AI review recommendation" in body
-    assert "Confirm AI recommendation" in body
+    assert "AI suggestion" in body
+    assert "Accept AI pick" in body
     assert review.review_id in body
     assert studio.store.load(run.run_id).stage("D1").human_decisions == []
 
@@ -639,7 +654,7 @@ def test_setup_options_api_returns_discovered_models_without_blocking_the_form(
             "reviewer": {"ready": True, "detail": "HTTP 200"},
         },
     }
-    monkeypatch.setattr("text2model_forge.studio_web._setup_options", lambda profile: payload)
+    monkeypatch.setattr("text2model_forge.studio_web._setup_options", lambda profile, provider: payload)
     status, body, headers = _get(studio, "/api/setup/options?profile=simple")
     assert status == HTTPStatus.OK
     assert headers["Content-Type"].startswith("application/json")
@@ -683,13 +698,16 @@ def test_setup_options_reports_offline_services_in_plain_language(
         return None, "URLError: <urlopen error timed out>"
 
     monkeypatch.setattr("text2model_forge.studio_web._json_get", offline)
+    def unavailable(url):
+        raise OSError("not reachable")
+    monkeypatch.setattr("text2model_forge.studio_web.reviewer_models", unavailable)
     options = _setup_options("simple")
 
     for service in ("comfyui", "reviewer"):
         assert options["services"][service]["ready"] is False
         detail = options["services"][service]["detail"]
         assert "urlopen error" not in detail
-        assert "/doctor" in detail
+        assert "start" in detail.lower()
 
 
 def _green_screen_png() -> bytes:
@@ -905,7 +923,7 @@ def test_stage_detail_page_keeps_a_decided_stages_record_reachable(studio):
     assert status == HTTPStatus.OK
     # the human record, the Qwen review, and the image evidence all survive
     assert "The shield reads at sprite scale." in body
-    assert "Qwen reviews" in body
+    assert "AI reviews" in body
     assert candidate.relative_path.rsplit("/", 1)[-1] in body
     # and the run page links to it rather than stranding it
     _, run_body, _ = _get(studio, f"/run/{run.run_id}")
@@ -977,8 +995,9 @@ def test_evidence_is_grouped_by_attempt_so_superseded_candidates_are_labelled(st
     second = wait_for(studio.store, run.run_id, "awaiting_review")
     assert second.stage("D1").iteration == 2
     _, body, _ = _get(studio, f"/run/{run.run_id}")
-    assert "Attempt 2" in body and "current attempt" in body
-    assert "Attempt 1" in body and "superseded" in body
+    assert "<summary>Previous version 1</summary>" in body
+    assert "current attempt" not in body
+    assert f'value="{candidate.evidence_id}"' not in body
 
 
 def test_stage_page_shows_the_duration_that_was_always_recorded_but_never_shown(studio):
@@ -996,7 +1015,7 @@ def test_stage_page_shows_the_duration_that_was_always_recorded_but_never_shown(
 
     # the run page's hero also shows the *current* stage's elapsed/duration badge
     _, run_body, _ = _get(studio, f"/run/{run.run_id}")
-    assert "created " in run_body
+    assert "Timing and GPU" in run_body and "stage-elapsed" in run_body
 
 
 def test_a_completed_runs_final_evidence_is_reachable_from_its_stage_page(
@@ -1043,12 +1062,12 @@ def test_a_completed_runs_final_evidence_is_reachable_from_its_stage_page(
             assert any(item.relative_path.endswith(".glb") for item in run.stage("D2").evidence)
             status, d2_body, _ = _get(running, "/run/chair-page-v1/stage/D2")
             assert status == HTTPStatus.OK
-            assert "data-glb-src=" in d2_body
-            assert "Download original GLB" in d2_body
+            assert "<model-viewer " in d2_body
+            assert "Download GLB" in d2_body
 
             status, body, _ = _get(running, "/run/chair-page-v1/stage/D10")
             assert status == HTTPStatus.OK
-            assert "Open evidence" in body or "<img" in body
+            assert "View file" in body or "<img" in body
             for item in run.stage("D10").evidence:
                 assert item.relative_path.rsplit("/", 1)[-1] in body
                 # _get() decodes the body as UTF-8 text; the delivery board is
@@ -1078,17 +1097,22 @@ def test_static_studio_js_is_served_same_origin_under_the_existing_csp(studio):
     assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
 
 
-def test_dependency_free_glb_viewer_is_served_same_origin(studio):
-    status, body, headers = _get(studio, "/static/glb-viewer.js")
+def test_webgl_viewer_is_served_same_origin_and_loaded_only_for_models(studio):
+    script = "/static/model-viewer-4.4.0.min.js"
+    status, body, headers = _get(studio, script)
     assert status == HTTPStatus.OK
     assert headers["Content-Type"].startswith("text/javascript")
-    assert "Only GLB 2.0 is supported" in body
-    assert "data-glb-src" in body
+    assert "immutable" in headers["Cache-Control"]
+    assert "Three.js Authors" in body
 
-    status, page, headers = _get(studio, "/")
-    assert status == HTTPStatus.OK
-    assert '<script src="/static/glb-viewer.js" defer>' in page
+    _, page, headers = _get(studio, "/")
+    assert script not in page
     assert "default-src 'self'" in headers["Content-Security-Policy"]
+    _post(studio, "/demo", {"csrf": studio.csrf})
+    run_id = _only_run_id(studio)
+    _, page, _ = _get(studio, f"/run/{run_id}")
+    assert f'<script type=module src="{script}">' in page
+    assert "<model-viewer " in page
 
 
 def test_run_page_embeds_the_polling_script_only_while_busy(studio):
@@ -1305,7 +1329,7 @@ def test_a_run_is_never_created_while_a_required_service_is_down(
         {"csrf": studio.csrf, "description": DESCRIPTION, "profile": "simple"},
     )
     assert status == HTTPStatus.OK
-    assert "Start your local AI services first" in body
+    assert "Finish AI setup" in body
     assert "ollama serve" in body
     # The description survives so retrying costs one click, not retyping.
     assert html.escape(DESCRIPTION, quote=True) in body
@@ -1333,7 +1357,7 @@ def test_the_empty_dashboard_has_one_primary_action_the_sample(tmp_path: Path) -
 
     page = _dashboard(StudioStore(tmp_path), "token")
     assert page.count("button primary") + page.count('class="primary block"') == 1
-    assert "Synthetic walkthrough" in page and "Open offline walkthrough" in page
+    assert "Synthetic walkthrough" in page and "Try sample project" in page
 
 
 def test_a_flagged_completion_says_which_check_failed(tmp_path: Path) -> None:

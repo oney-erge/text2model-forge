@@ -17,6 +17,7 @@ import threading
 import time
 from typing import Any, Protocol
 import urllib.error
+import urllib.parse
 import urllib.request
 from text2model_forge.paths import resource_root
 
@@ -49,6 +50,7 @@ from .hashing import sha256_file
 from .manifests import load_manifests
 from .mesh_metrics import face_component_sizes
 from . import trace
+from .reviewer_provider import cloud_provider, reviewer_models
 from .env_snapshot import record_environment
 from .gpu_drawing import wsl_gpu_drawing_environment
 from .model_installer import models_root
@@ -525,6 +527,8 @@ class _VramHandoff:
     @staticmethod
     @trace.timed("vram", "free_reviewer")
     def _free_llm(localdeploy_url: str, model: str) -> None:
+        if cloud_provider(localdeploy_url):
+            return
         # Ollama's own endpoint, not the OpenAI-compatible one: keep_alive=0
         # is how a model is asked to unload immediately.
         root = localdeploy_url.rstrip("/")
@@ -536,7 +540,24 @@ class _VramHandoff:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        urllib.request.urlopen(request, timeout=20).close()
+        try:
+            urllib.request.urlopen(request, timeout=20).close()
+        except urllib.error.HTTPError as exc:
+            # LocalDeploy's OpenAI endpoint can proxy Ollama, but its unload
+            # API lives on the gateway rather than under Ollama's /api.
+            endpoint = urllib.parse.urlparse(root)
+            if exc.code != 404 or endpoint.hostname not in {"127.0.0.1", "::1", "localhost"} or endpoint.port == 11434:
+                raise
+            request = urllib.request.Request(
+                root + "/models/stop",
+                data=json.dumps({"model": model}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=20) as response:
+                stopped = json.load(response)
+            if not stopped.get("success"):
+                raise RuntimeError("The reviewer gateway could not unload the selected model.")
 
     @staticmethod
     def _admission_advice(original: str, required_gb: float, margin_gb: float) -> str:
@@ -673,6 +694,8 @@ class _VramHandoff:
                 return attribute
 
             def wrapped(*args: Any, **kwargs: Any) -> Any:
+                if self._service == "qwen" and cloud_provider(self._run.localdeploy_url):
+                    return attribute(*args, **kwargs)
                 heavyweight = self._service == "qwen" or name == "generate"
                 if not heavyweight:
                     return attribute(*args, **kwargs)
@@ -1133,13 +1156,19 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         wanted: list[tuple[str, str, str, str]] = []
         if self._real_qwen:
             reviewer = str(settings.get("localdeploy_url", "")).rstrip("/")
-            if reviewer:
+            if cloud_provider(reviewer):
+                try:
+                    reviewer_models(reviewer)
+                except Exception:
+                    return [{"name": "Cloud reviewer", "url": reviewer,
+                             "remedy": "Check the connection and API key in Setup."}]
+            elif reviewer:
                 wanted.append(
                     (
                         "Reviewer model",
                         reviewer,
                         f"{reviewer}/models",
-                        "Start Ollama (it serves the reviewer): ollama serve",
+                        "Start the configured reviewer in LocalDeploy or Ollama, or choose a cloud reviewer.",
                     )
                 )
         if self._real_comfy:
@@ -3611,9 +3640,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         try:
             resolved = resolve_settings(profile=run.profile)
         except FileNotFoundError:
-            return {}
+            return dict(run.stage_parameters.get(stage_id, {}))
         section = resolved.values.get("stages", {}).get(stage_id)
-        return dict(section) if isinstance(section, dict) else {}
+        return {**(section if isinstance(section, dict) else {}), **run.stage_parameters.get(stage_id, {})}
 
     def _run_script(self, command: list[str], *, timeout: float):
         """Run one resources/adapters/ helper script. Goes through the injected
@@ -4684,11 +4713,11 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             raise RuntimeError(f"configured Blender executable does not exist: {executable}")
         return executable
 
-    def _require_registered_surface_models(self, run: StudioRun) -> None:
+    def _require_registered_surface_models(self, run: StudioRun, checkpoint: str | None = None) -> None:
         """D8's gate refuses a surface whose model hashes are not recorded; find that out before painting, not after."""
         missing = ensure_registered(
             self.store.workspace,
-            [("checkpoints", run.checkpoint), ("controlnet", DEPTH_CONTROLNET)],
+            [("checkpoints", checkpoint or run.checkpoint), ("controlnet", DEPTH_CONTROLNET)],
             models_root(),
         )
         if missing:
@@ -4706,8 +4735,15 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         # A repair chosen by the optimizer: what to show and avoid for the failed requirement, strength and seed.
         paint_show = [str(item).strip() for item in overrides.get("surface_show") or [] if str(item).strip()][:3]
         paint_avoid = [str(item).strip() for item in overrides.get("surface_avoid") or [] if str(item).strip()][:3]
+        checkpoint = run.checkpoint
         if self._real_comfy:
-            self._require_registered_surface_models(run)
+            # The catalog's standard painting model works when the default
+            # concept checkpoint is absent, such as with a Z-Image install.
+            installed = self._comfy_factory(run).checkpoints()
+            if (checkpoint == StudioRun.model_fields["checkpoint"].default and checkpoint not in installed
+                    and "sd_xl_base_1.0.safetensors" in installed):
+                checkpoint = "sd_xl_base_1.0.safetensors"
+            self._require_registered_surface_models(run, checkpoint)
         stage = run.stage("D8")
         attempt_root = self.store.run_root(run.run_id) / "D8_surface" / f"iteration-{stage.iteration:02d}"
         if run.spec.behavior == "deformable_animated":
@@ -4773,7 +4809,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             "--comfy-url",
             run.comfy_url,
             "--checkpoint",
-            run.checkpoint,
+            checkpoint,
             "--timeout-seconds",
             "1200",
         ]
@@ -4783,7 +4819,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             command += ["--seed", str(int(overrides["seed"]))]
         # A cap on sampler steps: it only lowers a checkpoint's own count (28 for SDXL base), never raises a Turbo's 7.
         paint_steps = int(self._stage_settings(run, "D8").get("steps", 0) or 0)
-        if 0 < paint_steps < sampler_settings(run.checkpoint)[0]:
+        if 0 < paint_steps < sampler_settings(checkpoint)[0]:
             command += ["--steps", str(paint_steps)]
         if latest_rejection is not None or overrides:
             command.append("--force")

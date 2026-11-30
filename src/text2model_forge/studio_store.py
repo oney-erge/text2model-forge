@@ -400,6 +400,7 @@ class StudioStore:
             downstream.qwen_reviews = []
             downstream.requirement_results = []
             downstream.pending_overrides = {}
+            downstream.revision_request = None
             downstream.optimizer_proposals = []
             downstream.error = None
             downstream.progress_phase = "waiting"
@@ -601,6 +602,8 @@ class StudioStore:
             elif decision == "rollback":
                 assert target_index is not None
                 self._invalidate_from(run, target_index, f"Reopened by a rollback from {stage_id}.")
+                if actor == "human" and comment.strip():
+                    run.stages[target_index].revision_request = record
                 # A rollback may carry the correction for the stage it reopens (the AI judge routing a defect back to
                 # the concept that caused it); invalidation clears stale overrides first, then this one is parked.
                 if overrides:

@@ -18,6 +18,7 @@ from .studio_models import (
     StudioAssetSpec,
     StudioQwenReview,
     StudioStageState,
+    latest_correction,
     utc_now,
 )
 
@@ -293,6 +294,7 @@ def _history(stage: StudioStageState) -> str:
             "current_metrics": stage.metrics,
             "iteration_ledger": iterations,
             "ordered_human_decisions": decisions,
+            "downstream_revision_request": short(stage.revision_request.comment) if stage.revision_request else "",
         },
         separators=(",", ":"),
         sort_keys=True,
@@ -617,6 +619,8 @@ USER_DESCRIPTION={description}
             for item in stage.human_decisions
             if item.decision in CORRECTION_DECISIONS and item.comment
         ]
+        if stage.revision_request:
+            rejected.append(stage.revision_request.comment)
         failed_seeds = (
             sorted(
                 {
@@ -706,10 +710,8 @@ DRAFT={draft.model_dump_json()}
         source_handling: Literal["new_text_to_image", "replace_layout_style", "revise_existing_image"],
     ) -> QwenImageEditInstruction:
         """Rewrite a generic concept plan into one instruction appropriate for Qwen Image Edit."""
-        latest_rejection = next(
-            (item.comment for item in reversed(stage.human_decisions) if item.decision in CORRECTION_DECISIONS),
-            "none",
-        )
+        correction = latest_correction(stage)
+        latest_rejection = correction.comment if correction else "none"
         source_rule = (
             "No input image is supplied. Compose the complete original asset from the structured brief rather than "
             "describing an editing operation."
@@ -808,10 +810,8 @@ NUMERICAL_AND_DECISION_HISTORY={_history(stage)}
         candidate_ids: list[str],
         comparison_board: Path | None = None,
     ) -> ConceptCorrectionPlan:
-        latest_rejection = next(
-            (item.comment for item in reversed(stage.human_decisions) if item.decision in CORRECTION_DECISIONS),
-            "",
-        )
+        correction = latest_correction(stage)
+        latest_rejection = correction.comment if correction else ""
         failed_seeds = sorted(
             {
                 int(item.metrics["seed"])
@@ -974,10 +974,8 @@ DRAFT={draft.model_dump_json()}
     ) -> StudioQwenReview:
         if not 1 <= len(images) <= 2:
             raise ValueError("the qualified Qwen profile accepts one or two concept images")
-        latest_rejection = next(
-            (item.comment for item in reversed(stage.human_decisions) if item.decision in CORRECTION_DECISIONS),
-            "none",
-        )
+        correction = latest_correction(stage)
+        latest_rejection = correction.comment if correction else "none"
         content: list[dict[str, object]] = [
             {
                 "type": "text",

@@ -80,6 +80,7 @@ text2model_forge = ["profiles/*.toml", "repair_playbook.toml", "repair_outcomes.
 "share/text2model-forge/motion_library" = ["resources/motion_library/*.example.json"]
 "share/text2model-forge/presets" = ["resources/presets/*.json"]
 "share/text2model-forge/assets" = ["resources/assets/*.json"]
+"share/text2model-forge/static" = ["resources/static/*.js", "resources/static/*.LICENSE"]
 "share/text2model-forge/configs" = ["resources/configs/*.json"]
 "share/text2model-forge/characters" = ["resources/characters/*.json"]
 "share/text2model-forge/creatures" = ["resources/creatures/*.json"]

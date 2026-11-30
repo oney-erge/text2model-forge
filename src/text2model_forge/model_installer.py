@@ -65,16 +65,26 @@ _HF = "https://huggingface.co"
 
 CATALOG: tuple[CatalogModel, ...] = (
     CatalogModel(
+        model_id="reviewer-qwen3-vl-4b",
+        label="Qwen3-VL 4B reviewer",
+        role="reviewer",
+        description="The compact vision reviewer selected by the 8 GB profile.",
+        license_name="Apache-2.0",
+        license_url="https://ollama.com/library/qwen3-vl:4b-instruct",
+        ollama_model="qwen3-vl:4b-instruct",
+        ollama_size=3_300_000_000,
+        minimum_vram_gb=6,
+    ),
+    CatalogModel(
         model_id="reviewer-qwen3-5-9b",
         label="Qwen 3.5 9B reviewer",
         role="reviewer",
-        description="The local vision model that reads the brief, judges every stage and proposes corrections. Required for live runs.",
+        description="Local vision reviewer for the brief, stage checks, and targeted corrections.",
         license_name="Apache-2.0 (upstream model card)",
         license_url="https://ollama.com/library/qwen3.5",
         ollama_model="qwen3.5:9b",
         ollama_size=6_550_825_550,
         minimum_vram_gb=8,
-        speed_note="fits an 8 GB card",
     ),
     CatalogModel(
         model_id="reviewer-qwen3-6-27b",
@@ -132,6 +142,21 @@ CATALOG: tuple[CatalogModel, ...] = (
         ),
         minimum_vram_gb=24,
         speed_note="about 10 min per image",
+    ),
+    CatalogModel(
+        model_id="concept-dreamshaper-xl-turbo",
+        label="DreamShaper XL v2 Turbo (SDXL)",
+        role="concept",
+        description="The default SDXL checkpoint for generating concept images.",
+        license_name="CreativeML Open RAIL++-M",
+        license_url=f"{_HF}/Lykon/dreamshaper-xl-v2-turbo",
+        needs_acceptance=True,
+        files=(
+            ModelFile(f"{_HF}/Lykon/dreamshaper-xl-v2-turbo/resolve/main/DreamShaperXL_Turbo_v2.safetensors",
+                      "checkpoints/dreamshaper_xl_v2_turbo.safetensors", 6_939_220_250,
+                      "4726d3bab1876f5c23734c871c47901fde305115e15fbfa3f33354ac45b11c67"),
+        ),
+        minimum_vram_gb=8,
     ),
     CatalogModel(
         model_id="surface-sdxl-base",
@@ -212,7 +237,10 @@ def catalog_model(model_id: str) -> CatalogModel:
 
 def recommended_models(vram_gb: float | None) -> list[str]:
     """What a first-time user should tick: the fast path. Qwen Image 2512 is offered but never pre-ticked (30 GB)."""
-    return ["reviewer-qwen3-5-9b", "concept-z-image-turbo", "surface-sdxl-base", "surface-depth-controlnet",
+    reviewer, concept = ("reviewer-qwen3-vl-4b", "concept-dreamshaper-xl-turbo") if vram_gb and vram_gb <= 8.5 else (
+        "reviewer-qwen3-5-9b", "concept-z-image-turbo",
+    )
+    return [reviewer, concept, "surface-sdxl-base", "surface-depth-controlnet",
             "geometry-hunyuan3d-2"]
 
 

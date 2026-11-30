@@ -1619,6 +1619,22 @@ def test_a_rollback_parks_its_correction_on_the_stage_it_reopens(tmp_path: Path)
                      target_stage_id="D1")
 
 
+def test_a_final_revision_gives_the_reopened_stage_the_original_human_note(tmp_path):
+    from text2model_forge.studio_models import awaiting_correction, latest_correction
+
+    store = StudioStore(tmp_path)
+    run = store.create("final-revision", DESCRIPTION)
+    run.stage("D1").state = "approved"
+    store.save(run)
+    _awaiting_stage_with_one_candidate(store, run.run_id, "D10")
+    store.decide(run.run_id, "D10", "rollback", "Keep the shield larger", None, target_stage_id="D1")
+    updated = store.load(run.run_id)
+    target = updated.stage("D1")
+    assert target.human_decisions == []
+    assert awaiting_correction(target)
+    assert latest_correction(target) == updated.stage("D10").human_decisions[-1]
+
+
 def test_a_rollback_discards_the_requirement_verdicts_built_on_what_it_reopens(tmp_path: Path) -> None:
     from text2model_forge.requirements import RequirementResult
 
@@ -2404,7 +2420,7 @@ def test_a_static_prop_runs_the_whole_chain_end_to_end(
     assert "Download final GLB" in completion
     assert final_glb.relative_path in completion
     assert "Selected concept" in completion
-    assert "Finished model" in completion
+    assert '<model-viewer class=glb-preview' in completion
 
 
 def test_static_delivery_rejects_an_invalid_glb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

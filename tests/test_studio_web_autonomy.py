@@ -139,7 +139,7 @@ def test_confirming_a_release_needs_the_csrf_token_and_an_approved_final_gate(st
 
 def test_a_picture_alone_starts_a_project(studio) -> None:
     _, form, _ = _get(studio, "/new")
-    assert "this blank" in form
+    assert "A description or reference image is enough" in form
     fields = {"csrf": csrf_token(studio), "description": "", "profile": "simple"}
     status, _, _ = post_multipart(studio, "/runs", fields, {"source_image": ("chair.png", png_bytes(), "image/png")})
     assert status == 303

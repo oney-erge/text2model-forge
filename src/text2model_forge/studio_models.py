@@ -166,7 +166,7 @@ CORRECTION_DECISIONS = frozenset({"reject", "edit"})
 
 def latest_correction(stage: "StudioStageState") -> "StudioHumanDecision | None":
     """The most recent decision carrying a correction for the next attempt."""
-    return next(
+    recent = next(
         (
             item
             for item in reversed(stage.human_decisions)
@@ -174,13 +174,20 @@ def latest_correction(stage: "StudioStageState") -> "StudioHumanDecision | None"
         ),
         None,
     )
+    requested = stage.revision_request
+    if requested and (recent is None or requested.created_at > recent.created_at):
+        return requested
+    return recent
 
 
 def awaiting_correction(stage: "StudioStageState") -> bool:
     """True when this stage's most recent decision asked for another attempt
     with a correction, rather than approving, skipping, or plain-retrying."""
+    previous = stage.human_decisions[-1] if stage.human_decisions else None
+    requested = stage.revision_request
     return bool(
-        stage.human_decisions and stage.human_decisions[-1].decision in CORRECTION_DECISIONS
+        (requested and (previous is None or requested.created_at > previous.created_at))
+        or (previous and previous.decision in CORRECTION_DECISIONS)
     )
 
 
@@ -321,6 +328,9 @@ class StudioStageState(StrictModel):
     # Set by a retry or edit decision; consumed and cleared by the next run
     # of this stage. Empty for an ordinary approve/reject-driven attempt.
     pending_overrides: dict[str, Any] = Field(default_factory=dict)
+    # The original rollback decision from a downstream gate. The target
+    # reads the note without adding a second decision to its own history.
+    revision_request: StudioHumanDecision | None = None
     # The optimizer's recent typed proposals for this stage (newest last, capped), shown to a reviewer next to
     # the evidence so a person can see what the judge would change and why. Cleared with the rest of the
     # stage's evidence when an upstream decision invalidates it.
@@ -365,6 +375,7 @@ class StudioRun(StrictModel):
     model: str = "qwen3.5:9b"
     comfy_url: str = "http://127.0.0.1:8188"
     localdeploy_url: str = "http://127.0.0.1:11434/v1"
+    stage_parameters: dict[str, dict[str, int | float]] = Field(default_factory=dict)
     # "auto" prefers native Qwen Image 2512 text-to-image generation when its
     # model trio is present in ComfyUI, while keeping the existing SDXL route
     # usable on a machine that has not installed Qwen yet.

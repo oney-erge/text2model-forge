@@ -8,6 +8,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from . import trace
+from .reviewer_provider import cloud_completion, cloud_provider
 
 
 def _usage(envelope: dict[str, Any]) -> dict[str, Any]:
@@ -42,7 +43,7 @@ def _reasoning_exhausted(envelope: dict[str, Any]) -> bool:
 
 class StructuredResponseError(RuntimeError):
     def __init__(self, errors: list[str]):
-        super().__init__("LocalDeploy did not return a schema-valid response: " + " | ".join(errors))
+        super().__init__("The reviewer did not return a schema-valid response: " + " | ".join(errors))
         self.errors = errors
 
 
@@ -66,6 +67,8 @@ class LocalDeployStructuredClient(Generic[T]):
 
     def _send_http(self, payload: dict[str, Any]) -> dict[str, Any]:
         with httpx.Client(timeout=self.timeout_seconds) as client:
+            if provider := cloud_provider(self.base_url):
+                return cloud_completion(client, provider, payload)
             response = client.post(
                 f"{self.base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {self.api_key}"},

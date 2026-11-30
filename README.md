@@ -6,7 +6,7 @@ Build a local 3D asset from a text brief or a reference image. Studio shows the 
 
 ## Try Studio
 
-From a checkout containing this preview, run `./run.sh` on Linux or macOS, or `.\run.bat` on Windows. In Studio, choose **Open offline walkthrough**. You can inspect the sample, its stage evidence and approval history without downloading any models. The walkthrough uses synthetic evidence.
+From a checkout containing this preview, run `./run.sh` on Linux or macOS, or `.\run.bat` on Windows. In Studio, choose **Try sample project** to explore a completed synthetic build and rotate its GLB without downloading any models.
 
 ## Try a real asset
 
@@ -91,8 +91,14 @@ in Studio downloads the models:
 | Step | What happens |
 |---|---|
 | `./run.sh` | Python environment, hash-locked dependencies, offline walkthrough, Studio. Rerun any time; it is idempotent. |
-| **Set up** page | Lists each model with its size, licence and what it is for. One button downloads the ticked ones with one progress bar per file, speed and time left. Direct catalog downloads resume and are verified against their pinned SHA-256. Ollama manages the reviewer pull. |
+| **Set up** page | Search models by task or name. Select downloads and follow file progress. Direct catalog downloads resume and are verified against their pinned SHA-256. Ollama manages its reviewer downloads. |
 | `./run.sh install --ai-stack qwen` | Installs the live worker stack, including Ollama, ComfyUI and Blender. Start its services afterward as shown in the setup guide. Add `--accept-sdxl-license --accept-hunyuan-license --non-interactive` to run unattended. |
+
+Choose the reviewer in **New project → Options**. LocalDeploy provides a UI for managing local models and serves a vision model through `http://127.0.0.1:8000/v1`. Studio also accepts Ollama directly. [LocalDeploy setup](https://github.com/oney-erge/LocalDeploy)
+
+To use OpenAI or Claude, connect an API key in **Set up** and choose a model with image and tool-call support. Studio sends the brief and evidence images used by the reviewer to that provider. The key entered in Studio lasts for the current process. For unattended or container runs, provide `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the Studio process environment. Render and mesh workers still run through the configured local stack.
+
+**Intended use** supplies default triangle and GLB file-size targets. Review cadence is a separate setting. **Options → Model parameters (TOML)** lets you override reconstruction, mesh cleanup, and painting values for one project. During review, approve the result or request a revision. At final review, choose the earlier stage that needs to change. **Reviewer workflow** under the project’s technical controls shows recorded prompts, repair skills and optimizer outcomes.
 
 Measured on clean container images on an ~11 MB/s connection (a normal user with sudo, only git, curl and the distribution's own Python):
 

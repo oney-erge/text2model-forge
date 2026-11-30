@@ -4,7 +4,17 @@ Everything beyond the quick start in the [README](../README.md): launcher option
 
 ## Launcher details
 
-The core install opens Studio. Choose **Open offline walkthrough** on the first-run page to create a completed sample without downloading models.
+The core install opens Studio. Choose **Try sample project** to view a completed example without downloading models.
+
+## AI setup in Studio
+
+Use **Set up** to choose a reviewer and find model weights by name or task. LocalDeploy manages local models and exposes a model endpoint. Ollama also works directly. For a cloud reviewer, connect an OpenAI or Claude API key and choose a vision-capable model ID that supports tools in **New project → Options**. The provider receives the brief and images used for review. [LocalDeploy setup](https://github.com/oney-erge/LocalDeploy)
+
+Keys entered into a loopback Studio session are held by that process. Set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the Studio process environment for container and unattended runs.
+
+Choose a concept model, a reconstruction model, and the required painting weights from the catalog. The page shows sizes, terms, and download progress. To use an existing ComfyUI installation, start ComfyUI and point Studio’s catalog at its models directory with `TEXT2MODEL_FORGE_COMFY_MODELS`. The native launcher installs the worker stack and sets up the Blender binding.
+
+## Launcher commands
 
 The root launchers expose the same operational vocabulary everywhere:
 `run` (the default), `doctor`, `repair`, `docker`, `logs`, and `stop`. On

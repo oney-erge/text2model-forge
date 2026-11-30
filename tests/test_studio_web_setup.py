@@ -85,7 +85,7 @@ def token(studio) -> str:
 def test_the_setup_page_shows_every_model_its_size_terms_and_a_tick_for_the_recommended_ones(studio) -> None:
     status, page = get(studio, "/setup")
     assert status == 200
-    assert "Set up your local AI models" in page and "Free model" in page and "Gated model" in page
+    assert "AI setup" in page and "Free model" in page and "Gated model" in page
     assert 'name=models value="free" checked' in page  # the recommended model is pre-ticked
     assert 'name=models value="gated">' in page  # a model that is not recommended is not
     assert "I accept the terms" in page and "example.test/g" in page  # gated terms need an explicit tick
@@ -175,5 +175,5 @@ def test_install_remove_and_cancel_each_submit_to_their_own_route(studio, instal
     assert owners["models"] == "/setup/install" and owners["accept"] == "/setup/install"
     assert owners["model_id"] == "/setup/remove"
     buttons = [action for tag, _, action in parser.controls if tag == "button"]
-    assert buttons == ["/setup/remove", "/setup/install", "/setup/cancel"]
+    assert buttons == ["/setup/reviewer", "/setup/remove", "/setup/install", "/setup/cancel"]
     assert "Selected: 0.0 GB" in page  # the only recommended model is already installed

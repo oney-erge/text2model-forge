@@ -51,6 +51,7 @@ from .motion_library import (
     resolve_donor_motion_path,
 )
 from .paths import resource_root
+from .reviewer_provider import cloud_provider, reviewer_models
 from .schemas import StrictModel
 from .settings import resolve_settings, studio_overrides
 
@@ -87,6 +88,8 @@ _D2_REQUIRED_NODES: dict[str, tuple[str, ...]] = {
 
 
 def check_reviewer_fits(hardware: HardwareProfile, settings: dict[str, Any]) -> Check:
+    if cloud_provider(str(settings.get("localdeploy_url", ""))):
+        return Check(name="reviewer fits in VRAM", status="skip", detail="Cloud reviewer uses provider hardware")
     model = str(settings.get("model", ""))
     total = hardware.vram_total_gb
     if total is None:
@@ -265,6 +268,13 @@ def check_llm_endpoint(settings: dict[str, Any]) -> Check:
     model = str(settings.get("model", ""))
     if not url:
         return Check(name="LLM endpoint", status="skip", detail="no localdeploy_url configured")
+    if cloud_provider(url):
+        try:
+            reviewer_models(url)
+        except Exception:
+            return Check(name="LLM endpoint", status="fail", detail="Cloud reviewer is unavailable",
+                         remedy="Check the API key and model access in Studio Setup.")
+        return Check(name="LLM endpoint", status="ok", detail=f"Connected to {url}")
     payload = _http_json(url + "/models")
     if payload is None:
         return Check(
@@ -310,6 +320,8 @@ def check_reviewer_context(settings: dict[str, Any]) -> Check:
     """
     url = str(settings.get("localdeploy_url", "")).rstrip("/")
     model = str(settings.get("model", ""))
+    if cloud_provider(url):
+        return Check(name="reviewer context window", status="skip", detail="Cloud provider manages the context window")
     if not url or not model:
         return Check(name="reviewer context window", status="skip", detail="no endpoint configured")
     root = url[: -len("/v1")] if url.endswith("/v1") else url
