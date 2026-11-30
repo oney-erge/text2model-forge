@@ -18,6 +18,7 @@ import json
 import os
 import threading
 import time
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -31,6 +32,7 @@ MARKER = "TEXT2MODEL_FORGE_TRACE "
 _active: contextvars.ContextVar["Trace | None"] = contextvars.ContextVar("text2model_trace", default=None)
 _parent: contextvars.ContextVar[str | None] = contextvars.ContextVar("text2model_trace_parent", default=None)
 _ids = itertools.count(1)
+_calls = itertools.count(1)
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
 
@@ -56,10 +58,12 @@ class Trace:
             pass
 
     def next_llm_path(self) -> Path:
+        # Judging runs in parallel and runs are resumed, so a name counted from the folder's files collided: 195 calls
+        # once left 184 files, two of them unreadable. Time, process, counter and a random tail never repeat, and the
+        # names still sort in the order the calls were made.
         folder = self.path.parent / "llm"
         folder.mkdir(parents=True, exist_ok=True)
-        index = len(list(folder.glob("*.json"))) + 1
-        return folder / f"{index:04d}.json"
+        return folder / f"{time.time_ns() // 1_000_000:013d}-{os.getpid()}-{next(_calls):05d}-{uuid.uuid4().hex[:6]}.json"
 
 
 def current() -> Trace | None:
@@ -230,7 +234,9 @@ def save_llm_call(payload: dict[str, Any]) -> str | None:
         return None
     try:
         path = trace.next_llm_path()
-        path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+        partial = path.with_suffix(".partial")
+        partial.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+        os.replace(partial, path)  # a reader never sees half a record
         return path.name
     except OSError:
         return None

@@ -25,6 +25,7 @@ from .manifests import load_manifests, preflight
 from .studio_application import StudioApplication
 from .studio_models import StudioRun
 from .studio_pipeline import StudioCoordinator
+from .requirements import summarize
 from .studio_store import StudioStore
 
 SERVER_NAME = "text2model-forge"
@@ -241,6 +242,8 @@ def tool_get_status(ctx: Context, args: dict[str, Any]) -> list[dict[str, Any]]:
             "run_id": run.run_id,
             "title": run.title,
             "state": run.state,
+            "requirements": summarize(run.requirements, run.stages),
+            "repairs": [item.model_dump(mode="json") for item in run.repairs],
             "current_stage": run.current_stage,
             "autonomy_level": run.autonomy.level,
             "optimizer_enabled": run.optimizer.enabled,

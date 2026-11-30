@@ -228,7 +228,10 @@ def build_checklist(
     measured("floating", "critical", "no pieces float apart from the model", "floating")
     measured("holes", "major", "the surface has no holes", "holes")
     if not _THIN_BY_DESIGN.search(text):
-        measured("sheets", "critical", "no thin sheets or webs between parts", "sheets")
+        # The sheet detector has only separated clean from defective on legged furniture (a web between the legs). On
+        # 28 crates and barrels it found sheet regions on every one, clean or not, so elsewhere it only reports.
+        measured("sheets", "critical" if has_top or count is not None else "minor",
+                 "no thin sheets or webs between parts", "sheets")
         measured("strands", "major", "no thin stray strands", "strands")
     if max_triangles:
         measured("budget", "minor", f"at most {max_triangles:,} triangles", "budget", int(max_triangles))
@@ -303,7 +306,8 @@ def evaluate_measured(check: Check, m: Measurements) -> CheckResult:
     if check.measure == "floating":
         return done(m.floating_pieces == 0, f"{m.floating_pieces} floating pieces")
     if check.measure == "sheets":
-        return done(m.sheet_regions == 0, f"{m.sheet_regions} thin sheet-like regions")
+        where = f" near (x, z, height) {m.thin_locations[:3]}" if m.sheet_regions and m.thin_locations else ""
+        return done(m.sheet_regions == 0, f"{m.sheet_regions} thin sheet-like regions{where}")
     if check.measure == "strands":
         if m.strand_regions == 0 and m.ambiguous_strand_regions:
             return done(None, f"{m.ambiguous_strand_regions} ambiguous small thin regions may be corners or strands")

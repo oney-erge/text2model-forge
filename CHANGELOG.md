@@ -17,6 +17,35 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **The run checklist now steers the whole run.** Requirements keep positions ("on the front", "around the middle"),
+  your words correct the model's list, and two system rows (one object, nothing floating) are added. The judge no longer
+  sees the whole brief, counts by locating parts, judges small colors and materials on a crop, and keeps verdicts per
+  candidate. Reviews are written from those verdicts instead of broad model reviews. Every applied repair is recorded,
+  verified, and stopped after two ineffective tries; `[optimizer].chooser` runs the model, preset or retry arm.
+  Studio, the report and MCP list the repairs; `scripts/scorecard.py` scores the judge on a labelled set.
+- **Faster painting and diagnostics.** Painting skips the atlas bake whose output the vertex colors replaced; vertex
+  projection runs in NumPy (4.1 s to 0.8 s on a 180k-vertex chest, same colors); the geometry diagnostic renders shared
+  views once (6.5 s to 4.8 s, same pictures); ComfyUI is polled every 0.25 s.
+- From the first live runs of the checklist: part questions quote your words for that part (parts of crates were not
+  recognised without them); painted features such as stripes are no longer judged on bare 3D shape; "no back panel" no
+  longer also asks for a panel at the back; objects are placed from boxes alone (the head question left them empty);
+  "middle" means the middle; a part named with a material is checked for it; a floating piece fails only the item on
+  its side.
+- A stripe whose requested color covers under 8% of the object now fails (faint scratches had passed), a stopper that
+  is not tan or brown is not cork, and "at one end" is asked as where, with a look from above.
+- **Motion limits are said at intake**: an animated asset without exactly one right-hand weapon is warned at D0.
+- Fixed: a correction applied at an AI-decided gate was recorded on a discarded copy of the run, so it was never
+  verified. Concurrent model calls no longer overwrite each other's records.
+
+- **Faster 3D step.** The launchers install a vectorized surface-net node into ComfyUI; the same Hunyuan3D mesh
+  comes out and the shape job takes about half as long.
+- **Your requirements are judged one by one.** D0 lists what the brief asks for (parts, counts, materials, colors,
+  which hand, shapes, states, absences), each quoting your words. D1, D2, D3, D8 and D10 judge every requirement they
+  can show with the brief, measured numbers and chosen pictures; a failure rejects the attempt, and the optimizer
+  words the repair, repaints (`surface.repaint`) or routes the defect from the final check back to the concept, 3D or
+  paint. Verdicts per stage appear in Studio, the run report, `make`, campaigns and MCP status. A green asset is now
+  drawn on a magenta or blue backdrop instead of being keyed away with a green one, and painting starts from the
+  requested color.
 - **Autonomy levels 1 to 3** (`[autonomy]`): who signs off at each gate. AI-judge decisions use the same append-only,
   hash-bound record, tagged `actor = "ai_judge"`; an AI-approved final asset is not releasable until a person runs
   `confirm-release`. See `docs/autonomy-and-optimizer.md`.
@@ -63,7 +92,12 @@ period, minor versions may change experimental worker and UI contracts.
   the failed check and its value, what is normal there, what earlier attempts changed and did) and a short list of
   changes from a versioned repair playbook. The model names the check it targets and the episode records whether it
   was fixed. Seeds are drawn by code. A defect the concept caused (a hidden leg rebuilt as an extra one) can be routed
-  back to D1 with what the new drawing must show. Software errors and reviewer outages no longer reach the optimizer.
+  back to D1, with the playbook wording what the new drawing must show (never for a supplied picture). Software errors
+  and reviewer outages no longer reach the optimizer.
+- The thin-sheet and strand measurements no longer count the corners of solid parts (a plain cube reported four to
+  ten "ambiguous strands"). Measuring a cleaned mesh takes 0.5 s instead of 2.4 s.
+- The repair shortlist shows what each change actually did in saved runs, with plain retry as the baseline.
+- The surface mediator runs only when the surface review raises a problem.
 - Generated characters are checked for franchise likeness at D1 (the reviewer names the copied character or writes
   none). An unsure final visual answer gets one second look with the renders cropped to the asset. After a
   rollback, a correction no longer builds on settings from discarded attempts.

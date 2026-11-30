@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, TextIO
 
 from .autonomy import release_status
+from .requirements import summarize
 from .export_bundle import NothingToExport, export_bundle
 from .settings import resolve_settings, studio_overrides
 from .studio_models import StudioRun, StudioStageState
@@ -339,6 +340,11 @@ def _finish(store: StudioStore, run: StudioRun, out: Path | None, tell: Callable
         message += f" (nothing to export: {exc})"
     if status["needs_attention_stages"]:
         message += f"\n  Needs attention: {', '.join(status['needs_attention_stages'])} (the AI judge shipped a best-effort result there)."
+    asked = summarize(run.requirements, run.stages)
+    if asked:
+        unmet = [row["requirement"] for row in asked if row["latest"] != "pass"]
+        message += f"\n  Your requirements: {len(asked) - len(unmet)} of {len(asked)} confirmed."
+        message += f" Not confirmed: {'; '.join(unmet[:6])}." if unmet else ""
     if status["final_approved"] and not status["release_eligible"]:
         reason = str(status["reason"])
         message += f"\n  {reason[:1].upper()}{reason[1:]}: text2model-forge confirm-release {run.run_id} --by \"Your Name\""

@@ -23,9 +23,13 @@ class OptimizerPolicy(StrictModel):
 
     enabled: bool = True
     mode: Literal["advise", "auto"] = "auto"
+    # Who picks among the playbook's changes: the model, the first change listed (preset), or nobody (retry). The
+    # three arms of the repair trial (docs/plan.md §2.7): the model keeps its job only where it beats the preset.
+    chooser: Literal["model", "preset", "retry"] = "model"
     # Stages whose loop is active. D2/D3 are the stages where a person otherwise tunes the same few knobs by hand;
-    # D1 acts at an AI-decided gate. D8 has no typed operations yet because the surface bake exposes no parameters.
-    stages: list[str] = Field(default_factory=lambda: ["D1", "D2", "D3"])
+    # D1 and D8 act at an AI-decided gate, D8 by repainting; D10 sends a missed requirement back to the stage that
+    # can change it.
+    stages: list[str] = Field(default_factory=lambda: ["D1", "D2", "D3", "D8", "D10"])
     # How many corrective proposals one stage may apply before it escalates.
     max_attempts: int = Field(default=3, ge=1, le=8)
     # Stop proposing after this many consecutive attempts without a material improvement.
@@ -73,6 +77,13 @@ def effective_output_budget(policy: BudgetPolicy, intended_use: str | None) -> d
             policy.max_glb_megabytes if policy.max_glb_megabytes is not None else defaults.get("max_glb_megabytes")
         ),
     }
+
+
+def bounded_voxel_faces(requested: int, cap: int) -> int:
+    """Zero selects the run cap, or unlimited when both values are zero."""
+    if not cap:
+        return requested
+    return min(requested, cap) if requested else cap
 
 
 def budget_report(

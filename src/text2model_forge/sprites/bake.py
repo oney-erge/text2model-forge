@@ -177,6 +177,9 @@ def bake_texture_master(
     denoise = float(block.get("denoise", 0.5))
     control_strength = float(block.get("control_strength", style.get("control_strength", 0.65)))
     view_count = int(block.get("views", 8))
+    # A caller that colors the mesh itself from the painted views (vertex colors) needs neither the Cycles atlas bake
+    # nor the icons rendered from it.
+    project = bool(block.get("project_bake", True))
     positive = str(style.get("prompt", "")).strip()
     positive = f"{positive}. {STYLE_SUFFIX}" if positive else STYLE_SUFFIX
     negative = str(style.get("negative", "")).strip()
@@ -193,6 +196,7 @@ def bake_texture_master(
         "unit": unit,
         "master_sha256": sha256_file(master),
         "bake_script_sha256": sha256_file(BAKE_SCRIPT),
+        "project_bake": project,
         "views": view_count,
         "extra_views": block.get("extra_views"),
         "view_size": int(block.get("view_size", 768)),
@@ -313,9 +317,10 @@ def bake_texture_master(
         painted.save(painted_path, "PNG")
         painted_hashes[painted_path.name] = sha256_file(painted_path)
 
-    _run_blender(blender, master, "project-bake", config_path, work, repo_root, output=baked)
-    if not baked.is_file():
-        raise ForgeError(f"Projection bake reported success but no baked master exists: {baked}")
+    if project:
+        _run_blender(blender, master, "project-bake", config_path, work, repo_root, output=baked)
+        if not baked.is_file():
+            raise ForgeError(f"Projection bake reported success but no baked master exists: {baked}")
 
     icons_value = str(block.get("icons_output") or "").strip()
     icons_folder = (
@@ -323,10 +328,10 @@ def bake_texture_master(
         if icons_value
         else work / "icons"
     )
-    if block.get("icons", True):
+    if project and block.get("icons", True):
         _run_blender(blender, baked, "icons", config_path, work, repo_root, output=icons_folder)
 
-    manifest = json.loads((work / "bake-manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads((work / "bake-manifest.json").read_text(encoding="utf-8")) if project else {"objects": []}
     provenance = {
         "schema_version": 1,
         "stage": "texture-master-bake",
@@ -335,7 +340,7 @@ def bake_texture_master(
         "master": str(master),
         "master_sha256": sha256_file(master),
         "baked_master": str(baked),
-        "baked_sha256": sha256_file(baked),
+        "baked_sha256": sha256_file(baked) if project else "",
         "views": view_count,
         "checkpoint": checkpoint,
         "checkpoint_sha256": model_hash(checkpoint),

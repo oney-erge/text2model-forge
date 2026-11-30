@@ -177,3 +177,39 @@ def test_rejecting_the_reference_falls_back_to_generating_concepts(tmp_path: Pat
     operations = {item.metrics.get("operation_id") for item in gate.stage("D1").evidence if item.metrics.get("iteration") == 2}
     assert "source_image" not in operations and operations & {"regenerate_complete_asset", None}
     assert gate.stage("D1").iteration == 2
+
+
+def test_a_supplied_picture_is_never_routed_back_to_the_concept(tmp_path: Path, monkeypatch) -> None:
+    """Going back to D1 would only take the same picture in again, so the change is not even offered."""
+    import json
+
+    from test_autonomy_pipeline import optimizer_for
+    from test_stage_optimizer import ScriptedClient, proposal_payload
+    from text2model_forge.asset_judge import CheckResult
+
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.evaluate_measured",
+        lambda check, values: CheckResult(check=check, result="fail" if check.id == "supports" else "pass",
+                                          detail="measured 5 supports at ground level", confidence=0.99),
+    )
+    ReferenceQwen.briefs = []
+    chair = gradient_background((200, 280))
+    ImageDraw.Draw(chair).rectangle([50, 40, 150, 250], fill=(110, 70, 35))
+    reseed = proposal_payload({"op": "geometry.reseed"}, target_check="supports", root_cause="backend_weakness")
+    client = ScriptedClient(*[dict(reseed) for _ in range(6)])
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        store, coordinator, _ = build(tmp_path, executor, qwen=ReferenceQwen(),
+                                      optimizer_factory=optimizer_for(tmp_path, client))
+        coordinator.measured_gates = True
+        store.create("img-route", CHAIR_DESCRIPTION, {"source_image": "source/reference.png",
+                                                      "autonomy": {"level": 3}})
+        save(chair, store.run_root("img-route") / "source" / "reference.png")
+        coordinator.submit("img-route")
+        run = wait_for_completion(store, "img-route")
+
+    episodes = [json.loads(line) for line in (tmp_path / "studio" / "runs" / "img-route" / "optimizer" /
+                                              "episodes.jsonl").read_text(encoding="utf-8").splitlines()]
+    offered = [item["operation"] for row in episodes if row.get("kind") == "proposal" and row.get("card")
+               for item in row["card"]["options"]]
+    assert offered and set(offered) == {"geometry.reseed"}
+    assert not any(d.decision == "rollback" for stage in run.stages for d in stage.human_decisions)

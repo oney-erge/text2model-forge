@@ -83,6 +83,7 @@ def assess_concept_image(
     alpha_source: Path | None,
     *,
     minimum_score: float,
+    backdrop: str = "green",
 ) -> ConceptQualityAssessment:
     """Score a concept without claiming to understand its semantic content."""
 
@@ -153,8 +154,8 @@ def assess_concept_image(
         keyed_share = keyed_subject_share(source, alpha_source)
         if keyed_share > _MAXIMUM_SUBJECT_KEYED:
             reasons.append(
-                f"the cut-out removed {keyed_share:.0%} of the subject: its colour is too close to the green backdrop. "
-                "Describe it in a colour other than green"
+                f"the cut-out removed {keyed_share:.0%} of the subject: its colour is too close to the {backdrop} "
+                f"backdrop. Describe it in a colour other than {backdrop}"
             )
         if border_touch_fraction > 0.08:
             reasons.append("foreground touches too much of the image border and may be cropped")

@@ -1619,6 +1619,51 @@ def test_a_rollback_parks_its_correction_on_the_stage_it_reopens(tmp_path: Path)
                      target_stage_id="D1")
 
 
+def test_a_rollback_discards_the_requirement_verdicts_built_on_what_it_reopens(tmp_path: Path) -> None:
+    from text2model_forge.requirements import RequirementResult
+
+    store = StudioStore(tmp_path)
+    run = store.create("rollback-verdicts", DESCRIPTION)
+    for stage_id in ("D1", "D2", "D3"):
+        run.stage(stage_id).state = "approved"
+    for stage_id in ("D2", "D3"):
+        run.stage(stage_id).requirement_results = [
+            RequirementResult(requirement_id="req_part_shield", stage_id=stage_id, result="pass")]
+    store.save(run)
+    run, _ = _awaiting_stage_with_one_candidate(store, "rollback-verdicts", "D4")
+    decided = store.decide(run.run_id, "D4", "rollback", "the shield is gone", None, target_stage_id="D3")
+
+    # What the reopened stage and later ones judged is discarded; what earlier stages saw still stands.
+    assert decided.stage("D3").requirement_results == []
+    assert [item.result for item in decided.stage("D2").requirement_results] == ["pass"]
+
+
+def test_a_rollback_keeps_the_repair_ledger_and_the_verdicts_of_stages_it_does_not_reopen(tmp_path: Path) -> None:
+    """The ledger stops a repair that did nothing from being tried again after the rollback that follows it."""
+    from text2model_forge.requirements import RequirementResult
+    from text2model_forge.studio_requirements import note_repair
+
+    store = StudioStore(tmp_path)
+    run = store.create("ledger-rollback", DESCRIPTION)
+    run.stage("D1").state = "approved"
+    run.stage("D1").requirement_results = [RequirementResult(requirement_id="req_part_armrest", stage_id="D1",
+                                                             result="pass", iteration=1)]
+    run.stage("D3").requirement_results = [RequirementResult(requirement_id="req_part_armrest", stage_id="D3",
+                                                             result="fail", iteration=1)]
+    note_repair(run, target="req_part_armrest", stage_id="D3", operation="route.geometry", iteration=1, owner="D2")
+    run.stage("D2").state = "approved"
+    store.save(run)
+    run, item = _awaiting_stage_with_one_candidate(store, "ledger-rollback", "D4")
+
+    decided = store.decide(run.run_id, "D4", "rollback", "rebuild the shape", None, target_stage_id="D2")
+
+    assert [(record.target, record.operation, record.outcome) for record in decided.repairs] == [
+        ("req_part_armrest", "route.geometry", "pending")]
+    assert decided.stage("D3").requirement_results == []
+    assert [entry.result for entry in decided.stage("D1").requirement_results] == ["pass"]
+    assert StudioStore(tmp_path).load(run.run_id).repairs == decided.repairs
+
+
 def test_rollback_target_must_have_a_prior_decision(tmp_path: Path) -> None:
     store = StudioStore(tmp_path)
     run, item = _awaiting_stage_with_one_candidate(store, "rollback-v2", "D4")

@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 import trimesh
 
 from text2model_forge.mesh_measures import measure
@@ -72,3 +73,56 @@ def test_a_leg_that_stops_in_mid_air_is_a_hanging_part(tmp_path: Path) -> None:
     values = measure(_tall_stool(tmp_path / "stub.glb", stub=True))
     assert values.supports == 3 and values.hanging_parts == 1
     assert measure(_tall_stool(tmp_path / "clean.glb")).hanging_parts == 0
+
+
+def _extruded(path: Path, rectangles: list[tuple[int, int, int, int]], *, yaw: float = 0.0, cell: float = 0.01) -> Path:
+    """A watertight solid from rectangles drawn on a floor grid (i0, i1, j0, j1), extruded to a height of 1."""
+    grid = np.zeros((100, 100), bool)
+    for i0, i1, j0, j1 in rectangles:
+        grid[i0:i1, j0:j1] = True
+    vertices: list = []
+    faces: list = []
+
+    def quad(*points) -> None:
+        base = len(vertices)
+        vertices.extend(points)
+        faces.extend([[base, base + 1, base + 2], [base, base + 2, base + 3]])
+
+    for i, j in np.argwhere(grid):
+        x0, x1, z0, z1 = i * cell, (i + 1) * cell, j * cell, (j + 1) * cell
+        quad((x0, 1, z0), (x0, 1, z1), (x1, 1, z1), (x1, 1, z0))
+        quad((x0, 0, z0), (x1, 0, z0), (x1, 0, z1), (x0, 0, z1))
+        if i == 0 or not grid[i - 1, j]:
+            quad((x0, 0, z0), (x0, 0, z1), (x0, 1, z1), (x0, 1, z0))
+        if i == 99 or not grid[i + 1, j]:
+            quad((x1, 0, z0), (x1, 1, z0), (x1, 1, z1), (x1, 0, z1))
+        if j == 0 or not grid[i, j - 1]:
+            quad((x0, 0, z0), (x0, 1, z0), (x1, 1, z0), (x1, 0, z0))
+        if j == 99 or not grid[i, j + 1]:
+            quad((x0, 0, z1), (x1, 0, z1), (x1, 1, z1), (x0, 1, z1))
+    mesh = trimesh.Trimesh(vertices=np.array(vertices, float), faces=np.array(faces))
+    mesh.merge_vertices()
+    if yaw:
+        mesh.apply_transform(trimesh.transformations.rotation_matrix(np.radians(yaw), [0, 1, 0]))
+    mesh.export(path)
+    return path
+
+
+@pytest.mark.parametrize("yaw", [0.0, 30.0])
+def test_the_corners_of_solid_parts_are_not_stray_strands(tmp_path: Path, yaw: float) -> None:
+    """A square post's corners survive no morphological opening: a cube reported four to ten "strands", so box-shaped
+    props answered "unknown" at the final gate (85 of 206 saved meshes)."""
+    for name, rectangles in {
+        "block": [(0, 100, 0, 100)],
+        "walls": [(0, 15, 0, 100), (85, 100, 0, 100), (0, 100, 0, 15), (0, 100, 85, 100)],
+    }.items():
+        values = measure(_extruded(tmp_path / f"{name}.glb", rectangles, yaw=yaw))
+        assert (values.sheet_regions, values.strand_regions, values.ambiguous_strand_regions) == (0, 0, 0), name
+
+
+@pytest.mark.parametrize("yaw", [0.0, 30.0])
+def test_a_web_between_parts_and_a_thin_spike_are_still_found(tmp_path: Path, yaw: float) -> None:
+    web = measure(_extruded(tmp_path / "web.glb", [(0, 30, 35, 65), (70, 100, 35, 65), (30, 70, 49, 51)], yaw=yaw))
+    assert web.sheet_regions >= 1
+    spike = measure(_extruded(tmp_path / "spike.glb", [(0, 50, 25, 75), (50, 85, 49, 51)], yaw=yaw))
+    assert spike.sheet_regions + spike.strand_regions >= 1

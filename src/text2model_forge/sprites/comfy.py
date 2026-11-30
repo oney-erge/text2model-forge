@@ -213,7 +213,7 @@ class ComfyClient:
             raise ForgeError(f"ComfyUI did not return prompt_id: {response}")
         return str(prompt_id)
 
-    def wait(self, prompt_id: str, timeout_seconds: float = 600.0, poll_seconds: float = 1.0) -> dict[str, Any]:
+    def wait(self, prompt_id: str, timeout_seconds: float = 600.0, poll_seconds: float = 0.25) -> dict[str, Any]:
         with trace.span("comfy", "wait") as span:
             entry = self._wait(prompt_id, timeout_seconds, poll_seconds)
             span.update(trace.comfy_history_timing(entry))

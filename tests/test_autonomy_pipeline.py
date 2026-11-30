@@ -360,8 +360,9 @@ def test_the_best_attempt_is_kept_and_is_what_cleanup_consumes(tmp_path: Path) -
     """Three attempts that all miss; the blinded referee says the newer ones are worse. The gate that opens points
     at attempt 1, and approving it makes D3 clean up attempt 1's mesh, not the newest."""
     client = ScriptedClient(
-        proposal_payload({"op": "geometry.reseed"}),
-        proposal_payload({"op": "geometry.prepare_input", "alpha_erosion_px": 2, "padding_fraction": 0.05}),
+        proposal_payload(QUALITY, root_cause="noisy_surface"),
+        proposal_payload({"op": "geometry.prepare_input", "alpha_erosion_px": 2, "padding_fraction": 0.05},
+                         root_cause="bad_input_cutout"),
     )
     # Fixed order (candidate first as A, then as B): a worse candidate loses as "b", then as "a".
     referee = ScriptedReferee("b", "a", "b", "a")
@@ -392,6 +393,7 @@ def test_the_best_attempt_is_kept_and_is_what_cleanup_consumes(tmp_path: Path) -
     attempts = [row for row in rows if row["kind"] == "attempt" and row["stage_id"] == "D2"]
     assert [row["outcome"] for row in attempts] == ["baseline", "regression", "regression"]
     assert {row["incumbent_evidence_id"] for row in attempts} == {"d2-i01-diagnostic"}
+    assert [row["parent_iteration"] for row in attempts] == [None, 1, 1]
     assert run.stage("D3").state == "approved"
 
 
@@ -771,8 +773,8 @@ def test_hunyuan_cleanup_starts_with_remesh_fragment_removal_and_a_budget_sized_
     assert first["source_render_cache"].endswith("render_cache")
 
 
-ROUTE = {"op": "route.concept", "show": ["All four legs clearly separated and visible"],
-         "avoid": ["a leg hidden behind another leg"]}
+ROUTE = {"op": "route.concept"}
+ROUTE_SHOW = "Every leg stands apart and is fully visible, none in front of another."
 
 
 def test_a_defect_the_concept_caused_is_routed_back_to_the_concept(tmp_path: Path, monkeypatch) -> None:
@@ -802,12 +804,12 @@ def test_a_defect_the_concept_caused_is_routed_back_to_the_concept(tmp_path: Pat
     assert run.state == "completed", run.stage(run.current_stage).message
     rollback = next(d for d in run.stage("D2").human_decisions if d.decision == "rollback")
     assert rollback.actor == "ai_judge" and rollback.target_stage_id == "D1"
-    assert rollback.overrides["concept_show"] == ROUTE["show"]
+    assert rollback.overrides["concept_show"] == [ROUTE_SHOW]
     plans = sorted((tmp_path / "studio" / "runs" / "route" / "D1_concept").glob("iteration-*/qwen_plan.json"))
     first, last = (json.loads(path.read_text(encoding="utf-8"))["plan"] for path in (plans[0], plans[-1]))
-    assert len(plans) == 2 and not first["positive_prompt"].startswith("All four legs")
-    assert last["positive_prompt"].startswith("All four legs clearly separated and visible. ")
-    assert last["negative_prompt"].endswith(", a leg hidden behind another leg")
+    assert len(plans) == 2 and not first["positive_prompt"].startswith("Every leg stands apart")
+    assert last["positive_prompt"].startswith(ROUTE_SHOW + " ")
+    assert last["negative_prompt"].endswith("a leg hidden behind another leg, an extra leg or support")
     assert run.stage("D2").metrics["measured_failed"] == 0
     episodes = [json.loads(line) for line in
                 (tmp_path / "studio" / "runs" / "route" / "optimizer" / "episodes.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -835,4 +837,4 @@ def test_a_route_is_only_a_recommendation_when_a_person_owns_the_concept(tmp_pat
 
     d2 = run.stage("D2")
     assert not any(d.decision == "rollback" for d in d2.human_decisions)
-    assert "the defect comes from D1" in d2.message and "All four legs clearly separated" in d2.message
+    assert "the defect comes from D1" in d2.message and "Every leg stands apart" in d2.message

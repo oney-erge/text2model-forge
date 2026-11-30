@@ -26,9 +26,7 @@ After [full stack setup](docs/setup.md#first-run-setup-models-and-blender), leav
 
 Open `stool.bundle/report.html` and inspect the result against the brief. For an image, use `make --image reference.png --autonomy 2` to pick the concept and review the final asset. To run the full recorded stool brief with timing and stage evidence, use the [single-repetition campaign](docs/run-data.md#a-campaign).
 
-**Recorded live run, 26 November 2026.** A three-legged wooden stool with a worn round seat went from brief to packaged GLB in **181 seconds of pipeline work** on an RTX 5090 with Qwen3.5 9B (`speed4`). The final reviewer flagged intersecting or floating legs and missing wood grain. Autopilot saved the 14.4 MB candidate with **needs attention** and held release for a person. This run used the shadow checklist. Running the same brief today exercises the current judge settings. [Measurements and earlier attempts](docs/plan.md#where-it-stands)
-
-On 27 November a five-run campaign used the deciding checklist on the same GPU. Four runs finished in the saved snapshot. One passed the campaign's measured checks, three delivered flagged four-support stools, and the fifth was interrupted at D2. Median time for the four completions was 169.6 s. Human acceptance is still open. [How to read campaign results](docs/run-data.md#a-campaign)
+**Recorded on an RTX 5090 with local Qwen3.5 9B, 27 November.** Five stool runs produced packaged GLBs and passed the campaign’s measured checks. Median pipeline time was **91.5 seconds**. That clock excludes installation and model downloads. Independent visual acceptance is still open. [Campaign results and limitations](docs/plan.md#where-it-stands)
 
 ## How it judges
 
@@ -38,11 +36,7 @@ Geometry checks measure features such as ground contacts, disconnected pieces an
 
 ### 1. Typed corrections at D1–D3
 
-At a supported stage, when an attempt misses its goal, the vision model sees the evidence and the numbers, diagnoses the cause, and chooses
-exactly **one** allowed operation for that stage, for example *"remesh at voxel 0.003 and decimate to 100k faces"*
-for a fragmented mesh. The stage retries with it, and a **blinded A/B referee** (asked twice, with the options
-swapped) decides whether the new attempt beat the best one so far. A stage never hands on something worse than it
-already had.
+When a measured mesh check fails, the local reviewer receives the brief, labelled views, the failing observation, prior attempts and a shortlist of controls. It chooses one change and names the check it expects to improve. Forge executes usable changes in auto mode and measures the result. Hard gates, measured failure counts and, when needed, a blinded visual comparison determine which candidate advances.
 
 - Every correction is an allowlisted operation with pydantic-bounded parameters. The model's output is
   constrained to that stage's operations by the JSON schema itself; it cannot emit code, paths, or an operation
@@ -51,17 +45,16 @@ already had.
 - Every proposal, applied value and outcome is logged to `optimizer/episodes.jsonl` in the run.
 - Turn it off with `[optimizer] enabled = false` (or `--no-optimizer`) to get a plain seed re-roll instead.
 
-Measured, on one real example: given a cleanup that left 148 fragments, Qwen3-VL 8B proposed a 0.003 voxel
-remesh with a 100k face budget in 6.8 seconds, which is the correction a person had tuned by hand. That is a
-demonstration of the interface, not a benchmark. To measure the loop on a corpus:
+In a live stool, crate and chair comparison, **8 of 9 assets passed the campaign checks in each arm**. Two of four applied corrections fixed their targeted measurement. On one crate a cleanup remesh cleared five detected sheet-like regions. Human visual preference and a general acceptance gain remain unverified. [Optimizer evidence](docs/plan.md#27-how-we-know-it-works)
+
+To compare both settings on your own machine:
 
 ```bash
 text2model-forge experiment --out results/ --cases cargo-crate,oak-barrel --max-run-minutes 45
 ```
 
 It runs every prompt with the optimizer off and on, compares them case by case, and writes a blinded
-`preference.html` so a person can judge without knowing which arm made which asset. No result is published here
-until someone has run it.
+`preference.html` so a person can judge without knowing which arm made which asset.
 
 ### 2. You choose how often you are asked
 
@@ -187,8 +180,8 @@ waits for you; `make --resume ID --max-minutes N` raises it.
 - [Use it from an AI agent (MCP)](docs/mcp.md)
 - [Experimental 8 GB local stack](docs/8gb-local-stack.md)
 - [Worker guide](docs/worker-guide.md) · [Sprite renderer](docs/sprite-renderer.md) · [Review rubric](docs/review-rubric.md)
-- [Packaging and releases](docs/packaging.md) · [Public-readiness assessment](docs/public-readiness.md)
-- [Plan and roadmap](docs/plan.md), [support matrix](SUPPORT.md), and [security policy](SECURITY.md)
+- [Packaging and releases](docs/packaging.md)
+- [Plan, roadmap and release gates](docs/plan.md), [support matrix](SUPPORT.md), and [security policy](SECURITY.md)
 
 Studio has no accounts and must not be exposed to a network. It binds to loopback by default.
 

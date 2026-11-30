@@ -154,6 +154,30 @@ def test_paint_steps_cap_the_checkpoints_own_count(tmp_path: Path, monkeypatch, 
     assert (bake[bake.index("--steps") + 1] if "--steps" in bake else None) == expected
 
 
+def test_discarded_attempt_cannot_lower_the_bar_for_the_next_candidate(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from text2model_forge.stage_optimizer import EpisodeLog
+    from text2model_forge.studio_autonomy import AutonomyMixin
+
+    mixin = AutonomyMixin()
+    log = EpisodeLog(tmp_path / "episodes.jsonl")
+    evidence = [SimpleNamespace(evidence_id=f"d2-i{i:02d}-diagnostic") for i in (1, 2, 3)]
+    for i, failures in ((1, 1), (2, 3)):
+        log.append({"kind": "attempt", "stage_id": "D2", "iteration": i, "passed": False,
+                    "candidate_evidence_id": evidence[i - 1].evidence_id, "incumbent_evidence_id": evidence[0].evidence_id,
+                    "metrics": {"measured_failed": failures}})
+    stage = SimpleNamespace(stage_id="D2", evidence=evidence, iteration=3, metrics={"measured_failed": 2}, optimizer_proposals=[])
+    run = SimpleNamespace(stage=lambda stage_id: stage)
+    monkeypatch.setattr(mixin, "_optimizer_for", lambda *args: SimpleNamespace(log=log))
+    monkeypatch.setattr(mixin, "_run_budget_exhausted", lambda run: None)
+    monkeypatch.setattr(mixin, "_attempt_check_records", lambda *args: [])
+    verdict = mixin._judge_attempt(run, "D2", candidate=evidence[2], passed=False, attempt_overrides={},
+                                  max_iterations=3, legacy_retry_message="", retry_scheduled_message="")
+    assert verdict.incumbent is evidence[0]
+    assert log.read("D2")[-1]["outcome"] == "regression"
+
+
 def test_fewer_measured_failures_beats_the_visual_referee() -> None:
     from types import SimpleNamespace
 

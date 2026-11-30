@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 import time
 from typing import Any
@@ -612,6 +613,14 @@ class StudioComfyClient:
             raise StudioComfyError("ComfyUI health response was not an object")
         return value
 
+    def has_node(self, class_type: str) -> bool:
+        """Whether this ComfyUI has a node, such as the launcher-installed surface net."""
+        try:
+            value = self._json(f"/object_info/{urllib.parse.quote(class_type)}")
+        except StudioComfyError:
+            return False
+        return isinstance(value, dict) and class_type in value
+
     def checkpoints(self) -> list[str]:
         return self.models("checkpoints")
 
@@ -695,7 +704,7 @@ class StudioComfyClient:
                 if status.get("completed") is True:
                     history = candidate
                     break
-            time.sleep(0.75)
+            time.sleep(0.25)
         if history is None:
             raise StudioComfyError(f"ComfyUI timed out after {timeout_seconds}s")
         span.update(trace.comfy_history_timing(history))
@@ -746,13 +755,15 @@ def hunyuan3d_workflow(
     cfg: float = 8.0,
     octree_resolution: int = 256,
     latent_resolution: int = 3072,
+    fast_mesher: bool = False,
 ) -> dict[str, Any]:
     """Single-image to 3D mesh using ComfyUI's NATIVE Hunyuan3D-2 support.
 
     This is the free, 8GB-class replacement for TRELLIS.2-4B, which needs
     16-24GB and therefore cannot run on a consumer laptop GPU at all. The
     mini checkpoint needs roughly 5GB for shape generation; the standard one
-    about 6GB. No custom nodes are required -- ComfyUI ships these classes.
+    about 6GB. No custom nodes are required -- ComfyUI ships these classes; ``fast_mesher`` swaps in our own
+    surface net (resources/comfy_nodes), which gives the same mesh in milliseconds instead of seconds.
 
     `image` is the name returned by ComfyClient.upload_image(), so the mesh
     is generated from an image the human already approved rather than from a
@@ -819,7 +830,11 @@ def hunyuan3d_workflow(
         # "surface net" produces a connected surface; the "basic" algorithm
         # emits per-voxel triangles that arrive as tens of thousands of
         # disconnected components and fail every downstream topology gate.
+        # T2MFSurfaceNet (resources/comfy_nodes) gives the same surface net without a Python loop over every cell.
         "8": {
+            "class_type": "T2MFSurfaceNet",
+            "inputs": {"voxel": ["7", 0], "threshold": 0.6},
+        } if fast_mesher else {
             "class_type": "VoxelToMesh",
             "inputs": {"voxel": ["7", 0], "algorithm": "surface net", "threshold": 0.6},
         },
@@ -905,11 +920,42 @@ def _enclosed_backdrop(rgb: np.ndarray, background: np.ndarray, greenish: np.nda
     return found
 
 
+# A subject in the backdrop's own color is cut away with it: a dark green chest lost 23 of 24 concepts on the green
+# screen (29 November). The backdrop is the first of these the brief does not ask for.
+BACKDROPS: dict[str, tuple[str, str]] = {
+    "green": ("#00ff00", r"green|emerald|olive|lime|teal|jade|moss|goblin|orc|frog|plant|leaf|leaves|cactus|turtle"),
+    "magenta": ("#ff00ff", r"magenta|pink|purple|violet|fuchsia|lilac"),
+    "blue": ("#0000ff", r"blue|navy|cobalt|azure|sapphire|teal"),
+}
+
+
+def backdrop_for(words: str) -> str:
+    """The backdrop color for a brief, from the words it uses for the asset."""
+    for name, (_, clash) in BACKDROPS.items():
+        if not re.search(rf"\b(?:{clash})\w*", words, re.I):
+            return name
+    return "green"
+
+
+def _keyed_pixels(rgb: np.ndarray, key: str) -> np.ndarray:
+    red, green, blue = rgb[:, :, 0].astype(np.float64), rgb[:, :, 1].astype(np.float64), rgb[:, :, 2].astype(np.float64)
+    if key == "magenta":
+        return (red >= green * 1.20) & (blue >= green * 1.20)
+    if key == "blue":
+        return (blue >= red * 1.20) & (blue >= green * 1.20)
+    # Green-over-BLUE is the reliable discriminator, and green-over-red only has to be near-neutral. Measured on
+    # a real SDXL knight render: backdrop pixels ran g/b 1.24-2.08 (including vignetted corners as dark as
+    # (30,30,16)), while plate armour ran g/b 0.98-1.32 and the red surcoat far below on g/r. Requiring
+    # g >= r * 1.18, as this once did, rejected those dark corners -- half the backdrop survived into the mesh.
+    return (green >= blue * 1.20) & (green >= red * 0.95)
+
+
 def make_chroma_alpha(
     source: Path,
     output: Path,
     *,
     tolerance: int = 46,
+    key: str = "green",
 ) -> dict[str, float | int | bool]:
     """Isolate the subject by growing the background inward from the border.
 
@@ -932,14 +978,10 @@ def make_chroma_alpha(
     """
     with Image.open(source).convert("RGB") as image:
         width, height = image.size
-        # Green-over-BLUE is the reliable discriminator, and green-over-red only has to be near-neutral. Measured on
-        # a real SDXL knight render: backdrop pixels ran g/b 1.24-2.08 (including vignetted corners as dark as
-        # (30,30,16)), while plate armour ran g/b 0.98-1.32 and the red surcoat far below on g/r. Requiring
-        # g >= r * 1.18, as this once did, rejected those dark corners -- half the backdrop survived into the mesh.
-        # Edge connectivity is the safety mechanism, not a detail: the same render has strongly green bounce-light on
-        # the armour -- (20,79,2) and (50,68,21) -- which any purely per-pixel colour test would cut holes through.
+        # Edge connectivity is the safety mechanism, not a detail: a real knight render had strongly green
+        # bounce-light on the armour -- (20,79,2) and (50,68,21) -- which a per-pixel test would cut holes through.
         rgb = np.asarray(image)
-        greenish = (rgb[:, :, 1] >= rgb[:, :, 2] * 1.20) & (rgb[:, :, 1] >= rgb[:, :, 0] * 0.95)
+        greenish = _keyed_pixels(rgb, key)
         labels = _components(greenish)
         border = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
         removed = np.isin(labels, border[border > 0])
@@ -975,6 +1017,6 @@ def make_chroma_alpha(
         if not metrics["meaningful_alpha"]:
             output.unlink(missing_ok=True)
             raise StudioComfyError(
-                "geometry seed did not produce a safe edge-connected green screen; refusing opaque TRELLIS input"
+                f"geometry seed did not produce a safe edge-connected {key} screen; refusing opaque TRELLIS input"
             )
         return metrics

@@ -398,6 +398,7 @@ class StudioStore:
         for downstream in run.stages[index:]:
             downstream.evidence = []
             downstream.qwen_reviews = []
+            downstream.requirement_results = []
             downstream.pending_overrides = {}
             downstream.optimizer_proposals = []
             downstream.error = None

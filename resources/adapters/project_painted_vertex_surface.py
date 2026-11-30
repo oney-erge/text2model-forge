@@ -12,6 +12,7 @@ import traceback
 
 import bpy
 from mathutils import Vector
+import numpy as np
 
 
 ATTRIBUTE = "Text2ModelPaint"
@@ -76,7 +77,9 @@ def _load_views(metadata: dict[str, object], folder: Path):
     for record in metadata["views"]:
         index = int(record["index"])
         image = bpy.data.images.load(str(folder / f"painted_{index:02d}.png"), check_existing=False)
-        pixels = list(image.pixels[:])
+        width, height = int(image.size[0]), int(image.size[1])
+        pixels = np.empty(width * height * 4, dtype=np.float32)
+        image.pixels.foreach_get(pixels)
         loaded.append(
             {
                 "right": Vector(record["right"]),
@@ -84,30 +87,26 @@ def _load_views(metadata: dict[str, object], folder: Path):
                 "forward": Vector(record["forward"]),
                 "camera": Vector(record["camera_location"]),
                 "scale": float(record["ortho_scale"]),
-                "width": int(image.size[0]),
-                "height": int(image.size[1]),
-                "pixels": pixels,
+                "width": width,
+                "height": height,
+                "pixels": pixels.reshape(height, width, 4),
             }
         )
     return loaded
 
 
-def _sample(view, position: Vector, normal: Vector):
-    facing = max(float(normal.dot(-view["forward"])), 0.0)
-    if facing <= 0.01:
-        return None
-    relative = position - view["camera"]
-    u = float(relative.dot(view["right"]) / view["scale"] + 0.5)
-    v = float(relative.dot(view["up"]) / view["scale"] + 0.5)
-    if not 0.002 <= u <= 0.998 or not 0.002 <= v <= 0.998:
-        return None
-    x = min(view["width"] - 1, max(0, round(u * (view["width"] - 1))))
-    y = min(view["height"] - 1, max(0, round(v * (view["height"] - 1))))
-    offset = (y * view["width"] + x) * 4
-    rgba = tuple(float(value) for value in view["pixels"][offset : offset + 4])
-    if rgba[3] < 0.2:
-        return None
-    return facing**4, rgba
+def _sample(view, positions: np.ndarray, normals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For every vertex: how face-on this view sees it (0 when it does not) and the color it would take."""
+    facing = np.maximum(normals @ -np.asarray(view["forward"], dtype=np.float64), 0.0)
+    relative = positions - np.asarray(view["camera"], dtype=np.float64)
+    u = relative @ np.asarray(view["right"], dtype=np.float64) / view["scale"] + 0.5
+    v = relative @ np.asarray(view["up"], dtype=np.float64) / view["scale"] + 0.5
+    seen = (facing > 0.01) & (u >= 0.002) & (u <= 0.998) & (v >= 0.002) & (v <= 0.998)
+    x = np.clip(np.rint(u * (view["width"] - 1)), 0, view["width"] - 1).astype(np.int64)
+    y = np.clip(np.rint(v * (view["height"] - 1)), 0, view["height"] - 1).astype(np.int64)
+    rgba = view["pixels"][y, x]
+    seen &= rgba[:, 3] >= 0.2
+    return np.where(seen, facing**4, 0.0), rgba
 
 
 def _project_object(obj, views) -> dict[str, float | int]:
@@ -120,54 +119,56 @@ def _project_object(obj, views) -> dict[str, float | int]:
     if len(evaluated_mesh.vertices) != len(obj.data.vertices):
         evaluated.to_mesh_clear()
         raise RuntimeError(f"evaluated topology changed for {obj.name}")
-    normal_matrix = evaluated.matrix_world.to_3x3().inverted().transposed()
-    colors = []
-    confidence = []
     try:
-        for vertex in evaluated_mesh.vertices:
-            position = evaluated.matrix_world @ vertex.co
-            normal = (normal_matrix @ vertex.normal).normalized()
-            samples = [result for view in views if (result := _sample(view, position, normal)) is not None]
-            if samples:
-                # Choose the most face-on view. This avoids averaging opposite-side
-                # texture details and keeps the result deterministic.
-                weight, rgba = max(samples, key=lambda item: item[0])
-                colors.append(rgba)
-                confidence.append(weight)
-            else:
-                colors.append(None)
-                confidence.append(0.0)
+        count = len(evaluated_mesh.vertices)
+        local = np.empty(count * 3, dtype=np.float32)
+        evaluated_mesh.vertices.foreach_get("co", local)
+        direction = np.empty(count * 3, dtype=np.float32)
+        evaluated_mesh.vertices.foreach_get("normal", direction)
     finally:
         evaluated.to_mesh_clear()
+    matrix = np.array(evaluated.matrix_world, dtype=np.float64)
+    positions = local.reshape(-1, 3).astype(np.float64) @ matrix[:3, :3].T + matrix[:3, 3]
+    normals = direction.reshape(-1, 3).astype(np.float64) @ np.linalg.inv(matrix[:3, :3])
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
 
-    # Vertices no camera saw (counted above, and gated) take the mean painted colour rather than a marker colour,
+    # The most face-on view wins; averaging opposite sides would smear details and make the result depend on order.
+    confidence = np.zeros(count)
+    colors = np.zeros((count, 4), dtype=np.float32)
+    for view in views:
+        weight, rgba = _sample(view, positions, normals)
+        better = weight > confidence
+        confidence[better] = weight[better]
+        colors[better] = rgba[better]
+
+    # Vertices no camera saw (counted below, and gated) take the mean painted colour rather than a marker colour,
     # which showed as green blotches in the delivered asset.
-    seen = [rgba for rgba in colors if rgba is not None]
-    fill = tuple(sum(rgba[channel] for rgba in seen) / len(seen) for channel in range(3)) + (1.0,) if seen else (0.5, 0.5, 0.5, 1.0)
-    colors = [fill if rgba is None else rgba for rgba in colors]
+    covered = confidence > 0
+    fill = [*colors[covered, :3].mean(axis=0), 1.0] if covered.any() else [0.5, 0.5, 0.5, 1.0]
+    colors[~covered] = np.asarray(fill, dtype=np.float32)
 
     existing = obj.data.color_attributes.get(ATTRIBUTE)
     if existing is not None:
         obj.data.color_attributes.remove(existing)
     attribute = obj.data.color_attributes.new(name=ATTRIBUTE, type="BYTE_COLOR", domain="CORNER")
-    luminance = []
-    for loop in obj.data.loops:
-        rgba = colors[loop.vertex_index]
-        # The painted PNG pixels are sRGB-encoded. ``.color`` takes linear values, so writing them there encoded
-        # them twice and the delivered model came out pale and washed out.
-        attribute.data[loop.index].color_srgb = rgba
-        luminance.append(0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2])
+    vertex_of_loop = np.empty(len(obj.data.loops), dtype=np.int32)
+    obj.data.loops.foreach_get("vertex_index", vertex_of_loop)
+    corners = colors[vertex_of_loop]
+    # The painted PNG pixels are sRGB-encoded. ``color`` takes linear values, so writing them there encoded them
+    # twice and the delivered model came out pale and washed out.
+    attribute.data.foreach_set("color_srgb", corners.ravel())
+    luminance = corners[:, :3] @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
     obj.data.materials.clear()
     obj.data.materials.append(_paint_material(f"Text2Model Projected {obj.name}"))
     obj["text2model_surface_projection"] = "comfyui_multiview_vertex_color_v1"
     return {
         "vertices": len(obj.data.vertices),
         "loops": len(obj.data.loops),
-        "mean_confidence": sum(confidence) / max(len(confidence), 1),
-        "uncovered_vertices": sum(value == 0.0 for value in confidence),
-        "minimum_luminance": min(luminance, default=0.0),
-        "mean_luminance": sum(luminance) / max(len(luminance), 1),
-        "maximum_luminance": max(luminance, default=0.0),
+        "mean_confidence": float(confidence.mean()) if count else 0.0,
+        "uncovered_vertices": int(count - covered.sum()),
+        "minimum_luminance": float(luminance.min()) if len(luminance) else 0.0,
+        "mean_luminance": float(luminance.mean()) if len(luminance) else 0.0,
+        "maximum_luminance": float(luminance.max()) if len(luminance) else 0.0,
     }
 
 

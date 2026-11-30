@@ -28,6 +28,7 @@ from .env_snapshot import snapshot
 from .experiment import compare_arms, summarize_run
 from .make import build_overrides
 from .paths import resource_root
+from .requirements import current_results
 from .run_policy import effective_output_budget
 from .run_profile import profile_run
 from .schemas import StrictModel
@@ -109,6 +110,10 @@ def _acceptance(store: StudioStore, run: StudioRun) -> dict[str, Any]:
     concept = next((item.metrics for item in run.stage("D1").evidence
                     if approval and item.evidence_id == approval.selected_evidence_id), {})
     failed = [f"concept: {concept['requirement_failures']}"] if concept.get("requirements_ok") is False else []
+    final = {item.requirement_id: item.result for item in current_results(run.stage("D10"))}
+    severity = {item.id: (item.severity, item.text) for item in run.requirements}
+    failed += [f"requirement: {severity[key][1]}" for key, value in final.items()
+               if value == "fail" and key in severity and severity[key][0] != "minor"]
     glb = _evidence_path(store, run, "D9", "candidate_runtime_glb")
     measured_ran = False
     if glb is not None and run.spec is not None:
@@ -129,6 +134,9 @@ def _acceptance(store: StudioStore, run: StudioRun) -> dict[str, Any]:
     return {
         "accepted": accepted,
         "failed_checks": "; ".join(failed)[:600],
+        "requirements": len(run.requirements),
+        "requirements_met": sum(value == "pass" for value in final.values()),
+        "requirements_unsure": sum(value == "unknown" for value in final.values()),
         "glb_mb": round(glb.stat().st_size / 1e6, 2) if glb is not None else None,
     }
 

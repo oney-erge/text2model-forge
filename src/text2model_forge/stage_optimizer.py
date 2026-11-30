@@ -29,9 +29,10 @@ from typing import Annotated, Any, Callable, Literal, Union
 
 from pydantic import Field, ValidationError, create_model
 
+from . import repair
 from .localdeploy import LocalDeployStructuredClient, StructuredResponseError
 from .referee import LocalDeployReferee, RefereeDecision, RefereeEvidence, RefereeOutcome, unblind_referee
-from .run_policy import OptimizerPolicy
+from .run_policy import OptimizerPolicy, bounded_voxel_faces
 from .schemas import AssetStage, StrictModel
 
 # --------------------------------------------------------------------------------------------------------------
@@ -111,23 +112,59 @@ class ConceptSetCanvas(StrictModel):
     concept_height: Literal[640, 768, 896, 1024, 1152]
 
 
-_Phrase = Annotated[str, Field(min_length=3, max_length=120)]
-
-
 class RouteConcept(StrictModel):
-    """Go back to the concept (D1) and draw it again with these changes. For a defect the concept caused, such as a
-    leg hidden behind another that the 3D model then rebuilt as an extra leg: no mesh or cleanup setting can fix it.
+    """Go back to the concept (D1) and draw it again. For a defect the concept caused, such as a leg hidden behind
+    another that the 3D model then rebuilt as an extra leg: no mesh or cleanup setting can fix it.
 
-    ``show`` is put first in the concept prompt (what the new drawing must make visible); ``avoid`` is added to the
-    negative prompt. The concept's own brief checks still run on the new drawing."""
+    No free text: the playbook words what the new drawing must show for the targeted check. Asked to write it, the 9B
+    put identifiers ("three_legs"), two viewing angles, the brief and even these instructions into the image prompt."""
 
     op: Literal["route.concept"]
-    show: list[_Phrase] = Field(min_length=1, max_length=3)
-    avoid: list[_Phrase] = Field(default_factory=list, max_length=3)
 
 
-def _route_overrides(action: RouteConcept) -> dict[str, Any]:
-    return {"route_to": "D1", "concept_show": list(action.show), "concept_avoid": list(action.avoid)}
+class ConceptEmphasize(StrictModel):
+    """Redraw the concept with the failed requirement put first in the image prompt and the error in the negative
+    prompt. Code writes the words from the requirement itself."""
+
+    op: Literal["concept.emphasize"]
+
+
+class SurfaceRepaint(StrictModel):
+    """Paint the surface again with the failed requirement put into the paint prompt, at a chosen strength."""
+
+    op: Literal["surface.repaint"]
+    denoise: float = Field(ge=0.5, le=0.95)
+
+
+class RouteSurface(StrictModel):
+    """Go back to painting (D8) for a color or surface requirement the final asset misses."""
+
+    op: Literal["route.surface"]
+
+
+class RouteGeometry(StrictModel):
+    """Go back to 3D generation (D2) for a part the concept showed and the model lost."""
+
+    op: Literal["route.geometry"]
+
+
+# The parameters the preset arm uses for a change that takes some: the middle of what has worked, never an extreme.
+_PRESETS: dict[str, dict[str, Any]] = {
+    "geometry.set_quality": {"octree_resolution": 256, "steps": 30, "cfg": 5.5},
+    "geometry.prepare_input": {"alpha_erosion_px": 1, "padding_fraction": 0.05},
+    "cleanup.set_manifold_policy": {"manifold_policy": "if_needed"},
+    "cleanup.set_voxel_remesh": {"voxel_fraction": 0.0035, "voxel_target_faces": 100000},
+    "cleanup.set_component_policy": {"component_policy": "drop_fragments"},
+    "cleanup.set_weld_distance": {"weld_distance": 1e-4},
+    "concept.more_candidates": {"concept_candidates": 4},
+    "concept.set_canvas": {"concept_width": 768, "concept_height": 1024},
+    "surface.repaint": {"denoise": 0.8},
+}
+
+
+def _route_overrides(action: StrictModel) -> dict[str, Any]:
+    target = {"route.concept": "D1", "route.geometry": "D2", "route.surface": "D8"}[action.op]  # type: ignore[attr-defined]
+    return {"route_to": target}  # the wording for the targeted check is added in _to_proposal
 
 
 def _geometry_overrides(action: StrictModel) -> dict[str, Any]:
@@ -170,6 +207,22 @@ def _concept_overrides(action: StrictModel) -> dict[str, Any]:
         return {"concept_candidates": action.concept_candidates}
     if isinstance(action, ConceptSetCanvas):
         return {"concept_width": action.concept_width, "concept_height": action.concept_height}
+    if isinstance(action, ConceptEmphasize):
+        return {"seed": None, "concept_show": [], "concept_avoid": []}  # filled from the requirement
+    raise TypeError(type(action).__name__)
+
+
+def _surface_overrides(action: StrictModel) -> dict[str, Any]:
+    if isinstance(action, SurfaceRepaint):
+        return {"denoise": round(action.denoise, 2), "seed": None, "surface_show": [], "surface_avoid": []}
+    if isinstance(action, RouteConcept):
+        return _route_overrides(action)
+    raise TypeError(type(action).__name__)
+
+
+def _final_overrides(action: StrictModel) -> dict[str, Any]:
+    if isinstance(action, (RouteConcept, RouteGeometry, RouteSurface)):
+        return _route_overrides(action)
     raise TypeError(type(action).__name__)
 
 
@@ -190,13 +243,15 @@ CATALOGS: dict[str, StageCatalog] = {
         stage_id="D1",
         asset_stage=AssetStage.concept,
         goal="a clean, full-body, single-subject concept image that matches the brief and can be cut out for 3D",
-        operations=(ConceptReseed, ConceptMoreCandidates, ConceptSetCanvas),
+        operations=(ConceptEmphasize, ConceptReseed, ConceptMoreCandidates, ConceptSetCanvas),
         root_causes=("wrong_subject", "bad_framing", "missing_features", "artifacts", "low_variety"),
         to_overrides=_concept_overrides,
         operation_help={
             "concept.reseed": "draw new candidates with a different random seed",
             "concept.more_candidates": "generate more candidates for the reviewer to choose from",
             "concept.set_canvas": "change the image size, e.g. taller for a standing figure",
+            "concept.emphasize": "redraw with the failed requirement first in the image prompt and the error in the "
+            "negative prompt",
         },
     ),
     "D2": StageCatalog(
@@ -213,8 +268,7 @@ CATALOGS: dict[str, StageCatalog] = {
             "geometry.switch_backend": "try a different image-to-3D model; use when this backend keeps failing the same way",
             "geometry.prepare_input": "erode the cut-out edge and pad the subject; use when the input silhouette has halos or touches the frame",
             "route.concept": "go back to the concept and draw it again so every counted part is separate and visible; "
-            "use when the concept hid a part and the 3D model invented it. Write show (what the drawing must make "
-            "visible, from the brief) and avoid (the error to forbid)",
+            "use when the concept hid a part and the 3D model invented it",
         },
     ),
     "D3": StageCatalog(
@@ -227,11 +281,41 @@ CATALOGS: dict[str, StageCatalog] = {
         to_overrides=_cleanup_overrides,
         operation_help={
             "cleanup.set_manifold_policy": "weld_only never touches topology; if_needed voxel-remeshes only broken meshes; always remeshes every time",
-            "cleanup.set_voxel_remesh": "remesh at a voxel size (finer keeps thin parts apart) and decimate to a face budget",
+            "cleanup.set_voxel_remesh": (
+                "voxel_fraction controls sampling: a smaller fraction can resolve a narrow gap, a larger one can "
+                "smooth a protrusion or close a gap. A positive voxel_face_cap limits every face request including "
+                "zero. When that cap is 60000 or lower all offered face counts have the same effect."
+            ),
             "cleanup.set_component_policy": "drop_fragments removes floating specks under 1% of faces and keeps real parts; keep_largest keeps only the biggest piece (can lose real detached parts); none keeps everything",
             "cleanup.set_weld_distance": "merge vertices closer than this distance (deformable assets only)",
             "route.concept": "go back to the concept and draw it again; use when the defect is attached geometry the "
-            "concept caused (an extra leg), which cleanup cannot remove. Write show and avoid",
+            "concept caused (an extra leg), which cleanup cannot remove",
+        },
+    ),
+    "D8": StageCatalog(
+        stage_id="D8",
+        asset_stage=AssetStage.surface,
+        goal="a painted surface whose colors and materials match the brief on the approved shape",
+        operations=(SurfaceRepaint, RouteConcept),
+        root_causes=("wrong_color", "wrong_material", "weak_detail", "hidden_in_concept"),
+        to_overrides=_surface_overrides,
+        operation_help={
+            "surface.repaint": "paint again with the failed requirement in the paint prompt; a higher denoise "
+            "(0.8-0.95) changes more of the surface, a lower one (0.5-0.7) keeps more of the previous look",
+            "route.concept": "go back to the concept; use when the concept itself shows the wrong color or material",
+        },
+    ),
+    "D10": StageCatalog(
+        stage_id="D10",
+        asset_stage=AssetStage.export,
+        goal="a delivered asset that meets every requirement of the brief",
+        operations=(RouteConcept, RouteGeometry, RouteSurface),
+        root_causes=("missing_from_concept", "lost_in_reconstruction", "lost_in_paint", "wrong_in_concept"),
+        to_overrides=_final_overrides,
+        operation_help={
+            "route.concept": "redraw the concept with the requirement made clear, then rebuild the asset",
+            "route.geometry": "rebuild the 3D shape from the same concept with a new seed",
+            "route.surface": "paint the same shape again with the requirement in the paint prompt",
         },
     ),
 }
@@ -301,6 +385,7 @@ class Proposal:
             "expected_effect": self.expected_effect,
             "confidence": self.confidence,
             "give_up": self.give_up,
+            "preserve": self.preserve,
         }
 
 
@@ -411,6 +496,7 @@ def _free_instructions(
 
 def _card_instructions(
     stage_id: str, catalog: StageCatalog, allowed_ids: list[str], card: dict[str, Any], effective: dict[str, Any],
+    asset: dict[str, Any],
 ) -> str:
     """The repair prompt: labelled facts, a short list of fitting changes, and one decision to make (docs/plan.md §2)."""
     options = [item for item in card.get("options", []) if item["operation"] in allowed_ids]
@@ -418,8 +504,9 @@ def _card_instructions(
         f"You are repairing one stage of a text-to-3D pipeline. Stage {stage_id} {card['where_you_are']['this_stage']}.",
         f"Its input: {card['where_you_are']['its_input']}. After it: {card['where_you_are']['repaired_later']}.",
         "",
-        "A measured or narrow visual check failed. The results under failed_checks are facts from measurement; do not "
-        "argue with them, and do not diagnose anything under normal_here_not_defects (later stages handle those).",
+        "Use the brief and locked features to interpret each failed observation. A measurement reports what its "
+        "detector found. A visual observation is a reviewer answer. The listed cause is a hypothesis. "
+        "Later stages handle the metrics under normal_here_not_defects.",
         "Choose the ONE change below most likely to make a failed check pass without breaking a passed one. Name that "
         "check in target_check. Prefer a change with a good record; avoid one already tried in this run without "
         "effect. Code chooses random seeds itself. If no change below can help, set give_up=true.",
@@ -434,7 +521,10 @@ def _card_instructions(
         if item.get("note"):
             line += f" Note: {item['note']}"
         lines.append(line)
-    facts = {key: value for key, value in card.items() if key not in {"options", "where_you_are"}}
+    facts = {key: value for key, value in card.items() if key not in {"options", "where_you_are", "wording"}}
+    if "checklist" in facts:
+        facts.pop("your_requirements", None)  # the checklist says the same, with the verdicts
+    facts["asset"] = asset
     facts["current_settings"] = effective
     lines += ["", "FACTS=" + json.dumps(facts, default=str, separators=(",", ":"))]
     return "\n".join(lines)
@@ -507,29 +597,72 @@ class StageOptimizer:
 
         With a failure card (repair.failure_card) the model sees only labelled facts and chooses among the card's
         options; without one it gets the older free diagnosis over the stage's metrics."""
-        if not self.active_for(stage_id):
+        if not self.active_for(stage_id) or self.policy.chooser == "retry":
             return None
         catalog, operations = self.catalog_for(stage_id, available_backends=available_backends)
         targets: tuple[str, ...] = ()
+        pairs: set[tuple[str, str]] = set()
         if card is not None:
-            option_ids = [item["operation"] for item in card.get("options", [])]
+            failed = {item["id"] for item in card.get("failed_checks", [])}
+            options = [item for item in card.get("options", []) if item["for_check"] in failed]
+            option_ids = [item["operation"] for item in options]
             narrowed = tuple(op for op in operations if _op_id(op) in option_ids)
-            operations = tuple(sorted(narrowed, key=lambda op: option_ids.index(_op_id(op)))) or operations
-            targets = tuple(item["id"] for item in card.get("failed_checks", []))
+            if not narrowed:
+                return None
+            operations = tuple(sorted(narrowed, key=lambda op: option_ids.index(_op_id(op))))
+            allowed = {_op_id(op) for op in operations}
+            pairs = {(item["operation"], item["for_check"]) for item in options if item["operation"] in allowed}
+            card = {**card, "options": options}
+            targets = tuple(sorted({check for _, check in pairs}))
+        if card is None:
+            operations = tuple(op for op in operations if op is not ConceptEmphasize)
         schema_model = proposal_model(catalog, operations, targets)
         tried = {row["signature"] for row in history if row.get("signature")}
+        if self.policy.chooser == "preset":
+            return None if card is None else self._preset(
+                stage_id, catalog, schema_model, operations, card, current_settings, tried, history)
         effective = {k: v for k, v in current_settings.items() if k in _setting_keys(catalog, operations)}
         allowed_ids = [_op_id(op) for op in operations]
         if card is not None:
-            instructions = _card_instructions(stage_id, catalog, allowed_ids, card, effective)
+            instructions = _card_instructions(stage_id, catalog, allowed_ids, card, effective, spec_summary)
         else:
             instructions = _free_instructions(stage_id, catalog, allowed_ids, spec_summary, effective, numeric, review, history)
         content: list[dict[str, Any]] = [{"type": "text", "text": instructions}, *image_content]
-        return self._request_proposal(stage_id, catalog, schema_model, content, current_settings, tried, history)
+        return self._request_proposal(stage_id, catalog, schema_model, content, current_settings, tried, history, pairs,
+                                      wording=(card or {}).get("wording") or {})
+
+    def _preset(
+        self, stage_id: str, catalog: StageCatalog, schema_model: type[StageProposalBase],
+        operations: tuple[type[StrictModel], ...], card: dict[str, Any], current_settings: dict[str, Any],
+        tried: set[str], history: list[dict[str, Any]],
+    ) -> Proposal | None:
+        """The first change the playbook lists that has not been tried, with fixed parameters. No model call."""
+        by_id = {_op_id(op): op for op in operations}
+        for option in card.get("options", []):
+            operation = by_id.get(option["operation"])
+            if operation is None:
+                continue
+            action = {"op": option["operation"], **_PRESETS.get(option["operation"], {})}
+            if "backend" in operation.model_fields:
+                action["backend"] = operation.model_fields["backend"].annotation.__args__[0]
+            try:
+                result = schema_model.model_validate({
+                    "diagnosis": f"preset: the first change listed for {option['for_check']}",
+                    "expected_effect": option.get("effect") or "the targeted check passes", "confidence": 1.0,
+                    "root_cause": catalog.root_causes[0], "action": action, "target_check": option["for_check"],
+                })
+                return self._to_proposal(
+                    stage_id, catalog, result, current_settings, tried,
+                    [row.get("applied_overrides") or {} for row in history], wording=card.get("wording") or {},
+                )
+            except (ProposalRejected, ValidationError):
+                continue
+        return None
 
     def _request_proposal(
         self, stage_id: str, catalog: StageCatalog, schema_model: type[StageProposalBase], content: list[dict[str, Any]],
         current_settings: dict[str, Any], tried: set[str], history: list[dict[str, Any]],
+        pairs: set[tuple[str, str]], *, wording: dict[str, Any] | None = None,
     ) -> Proposal | None:
         last_error = ""
         for semantic_attempt in range(2):
@@ -546,9 +679,12 @@ class StageOptimizer:
                 last_error = str(exc)
                 return None
             try:
+                if pairs and not result.give_up and (result.action.op, result.target_check) not in pairs:
+                    raise ProposalRejected(f"{result.action.op} is not offered for {result.target_check}. "
+                                           "Choose an operation listed for its target.")
                 return self._to_proposal(
                     stage_id, catalog, result, current_settings, tried,
-                    [row.get("applied_overrides") or {} for row in history],
+                    [row.get("applied_overrides") or {} for row in history], wording=wording,
                 )
             except ProposalRejected as exc:
                 last_error = str(exc)
@@ -572,10 +708,31 @@ class StageOptimizer:
         result: StageProposalBase,
         current_settings: dict[str, Any],
         tried: set[str],
-        tried_settings: list[dict[str, Any]],
+        tried_settings: list[dict[str, Any]], *, wording: dict[str, Any] | None = None,
     ) -> Proposal:
         action: StrictModel = result.action  # type: ignore[attr-defined]
         overrides = catalog.to_overrides(action)
+        target = str(result.target_check or "")
+        words = (wording or {}).get(target)
+        if words is not None and not target.startswith(("req_", "count_")) and repair.has_route_wording(stage_id, target):
+            words = None  # a measured check keeps its own wording ("every leg stands apart")
+        show = list((words or {}).get("show") or [])[:3]
+        avoid = list((words or {}).get("avoid") or [])[:3]
+        if overrides.get("route_to"):
+            if words is None:
+                generic = repair.route_wording(stage_id, target)
+                show, avoid = generic["concept_show"], generic["concept_avoid"]
+            prefix = "surface" if overrides["route_to"] == "D8" else "concept"
+            if overrides["route_to"] != "D2":
+                overrides.update({f"{prefix}_show": show, f"{prefix}_avoid": avoid})
+            else:
+                overrides["seed"] = None
+            if words is not None:
+                overrides["route_check"] = target
+        elif "concept_show" in overrides:
+            overrides.update({"concept_show": show, "concept_avoid": avoid})
+        elif "surface_show" in overrides:
+            overrides.update({"surface_show": show, "surface_avoid": avoid})
         if "seed" in overrides and overrides["seed"] is None:
             overrides["seed"] = self.seed_rng.randrange(1, 2**31 - 1)
         signature = overrides_signature(overrides)
@@ -587,6 +744,16 @@ class StageOptimizer:
                 for applied in tried_settings
             ):
                 raise ProposalRejected("that exact correction was already tried")
+            if action.op == "cleanup.set_voxel_remesh" and current_settings.get("voxel_remesh_applied") is True:
+                cap = int(current_settings.get("voxel_face_cap") or 0)
+                faces = bounded_voxel_faces(overrides["voxel_target_faces"], cap)
+                if (faces == current_settings.get("voxel_target_faces")
+                        and overrides["voxel_fraction"] == current_settings.get("voxel_fraction")):
+                    hint = ("All allowed face counts reach the same cap. Choose a different voxel_fraction between "
+                            "0.002 and 0.008, or give up." if 0 < cap <= 60000 else
+                            "Choose a different voxel_fraction or an effective face count that will change.")
+                    raise ProposalRejected(f"The incumbent already ran voxel_fraction={overrides['voxel_fraction']} "
+                                           f"at {faces} effective target faces. {hint}")
             if all(current_settings.get(key) == value for key, value in overrides.items()):
                 raise ProposalRejected("it changes nothing about the current settings")
         return Proposal(
@@ -653,14 +820,18 @@ def _setting_keys(catalog: StageCatalog, operations: tuple[type[StrictModel], ..
         keys.update(fields)
     if catalog.stage_id == "D2":
         keys.update({"backend", "worker_id"})
+    if catalog.stage_id == "D8":
+        keys.update({"denoise", "steps"})
     if catalog.stage_id == "D3":
-        keys.update({"manifold_policy", "voxel_fraction", "voxel_target_faces"})
+        keys.update({"manifold_policy", "voxel_fraction", "voxel_target_faces", "voxel_face_cap", "voxel_remesh_applied"})
     return keys
 
 
-def spec_summary(spec: Any) -> dict[str, Any]:
+def spec_summary(spec: Any, *, brief: str = "", must_have: str | None = None) -> dict[str, Any]:
     """The few spec fields that matter to a correction, small enough for an 8B model's context."""
     return {
+        "brief": (brief or spec.description)[:1000],
+        "must_have": (must_have or "")[:500],
         "title": spec.title,
         "kind": spec.asset_kind,
         "behavior": spec.behavior,

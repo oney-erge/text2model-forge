@@ -81,6 +81,10 @@ def test_verification_is_about_the_targeted_check() -> None:
     assert repair.verification("sheets", before, {"sheets": "fail", "supports": "pass"}) == "not_fixed"
     assert repair.verification("sheets", before, {"sheets": "pass", "supports": "fail"}) == "regressed"
     assert repair.verification(None, before, before) == "untargeted"
+    assert repair.verification("sheets", before, {"sheets": "pass"}) == "inconclusive"
+    assert repair.verification("sheets", before, {"sheets": "unknown", "supports": "pass"}) == "inconclusive"
+    assert repair.verification("sheets", {"sheets": "pass"}, {"sheets": "pass"}) == "inconclusive"
+    assert repair.verification("sheets", {}, {"sheets": "pass"}) == "inconclusive"
 
 
 def test_software_failures_are_told_apart_from_asset_failures() -> None:
@@ -116,3 +120,33 @@ def test_a_correction_never_builds_on_an_attempt_a_rollback_discarded(tmp_path: 
     after_rollback = SimpleNamespace(iteration=2, evidence=[])  # the rollback discarded attempt 1's evidence
     assert mixin._correction_base(optimizer, "D2", before) == {"octree_resolution": 384}
     assert mixin._correction_base(optimizer, "D2", after_rollback) == {}
+
+
+def test_unresolved_observations_stay_visible_in_the_next_attempt():
+    rows = [{"iteration": 1, "checks": {"supports": "pass", "strands": "unknown"}}]
+    digest = repair.history_digest(rows)[0]
+    assert "unknown: strands" in digest
+    assert "every check passed" not in digest
+
+
+def test_a_shared_lever_can_address_each_of_its_documented_targets():
+    options = repair.shortlist("D2", ["sheets", "supports"], sorted(_op_ids("D2")))
+    assert {item["for_check"] for item in options if item["operation"] == "geometry.reseed"} == {"sheets", "supports"}
+
+
+def test_history_reports_the_target_measurement_even_when_both_attempts_failed():
+    rows = [
+        {"iteration": 1, "checks": {"sheets": "fail"}, "observations": {"sheets": "1 sheet-like region"}},
+        {"iteration": 2, "operation": "geometry.set_quality", "target_check": "sheets",
+         "applied_overrides": {"octree_resolution": 384}, "checks": {"sheets": "fail"},
+         "observations": {"sheets": "4 sheet-like regions"}},
+    ]
+    last = repair.history_digest(rows)[-1]
+    assert "geometry.set_quality" in last
+    assert "1 sheet-like region -> 4 sheet-like regions" in last
+
+    # The third correction was built from the first candidate, after the second was discarded.
+    rows.append({"iteration": 3, "parent_iteration": 1, "operation": "geometry.set_quality", "target_check": "sheets",
+                 "checks": {"sheets": "pass"}, "observations": {"sheets": "0 regions"}})
+    last = repair.history_digest(rows)[-1]
+    assert "parent attempt 1" in last and "1 sheet-like region -> 0 regions" in last

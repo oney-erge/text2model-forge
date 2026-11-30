@@ -20,6 +20,7 @@ from text2model_forge.stage_optimizer import (
     overrides_signature,
     proposal_model,
 )
+from text2model_forge import repair
 from text2model_forge.localdeploy import StructuredResponseError
 
 
@@ -339,6 +340,21 @@ def _card(failed: str = "sheets") -> dict:
     }
 
 
+def test_the_preset_arm_takes_the_first_listed_change_without_asking_the_model(tmp_path: Path) -> None:
+    client = ScriptedClient()
+    opt = optimizer(tmp_path, client, chooser="preset")
+    proposal = ask(opt, stage_id="D2", current_settings={"octree_resolution": 384, "steps": 20, "cfg": 8.0}, card=_card())
+
+    assert proposal.operation_id == "geometry.set_quality" and proposal.target_check == "sheets"
+    assert proposal.overrides == {"octree_resolution": 256, "steps": 30, "cfg": 5.5}
+    assert client.calls == [] and opt.usable(proposal)
+    # Tried once, the next listed change is taken.
+    again = ask(opt, stage_id="D2", current_settings={"octree_resolution": 256, "steps": 30, "cfg": 5.5},
+                history=[{"applied_overrides": proposal.overrides, "signature": proposal.signature}], card=_card())
+    assert again.operation_id == "geometry.reseed"
+    assert ask(optimizer(tmp_path, client, chooser="retry"), stage_id="D2", card=_card()) is None
+
+
 def test_with_a_failure_card_the_model_chooses_among_fitting_changes_and_names_its_target(tmp_path: Path) -> None:
     quality = {"op": "geometry.set_quality", "octree_resolution": 384, "steps": 30, "cfg": 7.5}
     client = ScriptedClient(proposal_payload(quality, target_check="sheets", root_cause="noisy_surface"))
@@ -358,11 +374,55 @@ def test_with_a_failure_card_the_model_chooses_among_fitting_changes_and_names_i
 
 
 def test_a_route_back_to_the_concept_carries_what_the_new_drawing_must_show(tmp_path: Path) -> None:
-    route = {"op": "route.concept", "show": ["all three legs clearly separated, the single leg at the back"],
-             "avoid": ["a leg hidden behind another leg"]}
+    """The model chooses to go back; the playbook words the drawing. Asked to write it, the 9B put identifiers, two
+    viewing angles and its own instructions into the image prompt."""
+    route = {"op": "route.concept"}
+    assert set(proposal_model(CATALOGS["D3"]).model_json_schema()["$defs"]["RouteConcept"]["properties"]) == {"op"}
     client = ScriptedClient(proposal_payload(route, target_check="supports", root_cause="hidden_in_concept"))
     card = _card("supports")
     card["options"] = [{"operation": "route.concept", "for_check": "supports", "cause": "a counted part hidden",
                         "record": "no recorded outcome yet"}]
     proposal = ask(optimizer(tmp_path, client), stage_id="D3", card=card)
-    assert proposal.overrides == {"route_to": "D1", "concept_show": route["show"], "concept_avoid": route["avoid"]}
+    assert proposal.overrides == {"route_to": "D1", **repair.route_wording("D3", "supports")}
+    assert "none in front of another" in proposal.overrides["concept_show"][0]
+
+
+def test_repair_context_keeps_the_brief_and_binds_an_operation_to_its_target(tmp_path: Path) -> None:
+    card = _card()
+    card["failed_checks"].append({"id": "supports", "requirement": "four posts", "severity": "critical",
+                                  "observed": "two extra posts"})
+    card["options"].append({"operation": "route.concept", "for_check": "supports", "cause": "occluded post",
+                            "record": "no recorded outcome yet"})
+    quality = {"op": "geometry.set_quality", "octree_resolution": 384, "steps": 30, "cfg": 7.5}
+    client = ScriptedClient(proposal_payload(quality, target_check="supports", root_cause="noisy_surface"),
+                            proposal_payload(quality, target_check="sheets", root_cause="noisy_surface"))
+    proposal = ask(optimizer(tmp_path, client), stage_id="D2", card=card,
+                   spec_summary={"brief": "a crate with four posts and intentional slat gaps"})
+    assert proposal.target_check == "sheets"
+    assert len(client.calls) == 2
+    assert "intentional slat gaps" in client.calls[0]["messages"][0]["content"][0]["text"]
+
+
+def test_empty_repair_shortlist_cannot_offer_unrelated_operations(tmp_path: Path) -> None:
+    card = _card()
+    card["options"] = []
+    client = ScriptedClient()
+    assert ask(optimizer(tmp_path, client), stage_id="D2", card=card) is None
+    assert not client.calls
+
+
+def test_remesh_that_already_ran_at_the_face_cap_requires_a_real_change(tmp_path: Path) -> None:
+    # Both 300k and 100k become 50k. if_needed already voxelized this non-manifold crate.
+    same = {**VOXEL, "voxel_fraction": 0.0048, "voxel_target_faces": 300000}
+    client = ScriptedClient(proposal_payload(same), proposal_payload(VOXEL))
+    settings = {"manifold_policy": "if_needed", "voxel_remesh_applied": True, "voxel_fraction": 0.0048,
+                "voxel_target_faces": 50000, "voxel_face_cap": 50000}
+    chosen = ask(optimizer(tmp_path, client), current_settings=settings)
+    assert len(client.calls) == 2
+    assert chosen.overrides["voxel_fraction"] == 0.003
+    assert "voxel_face_cap" in client.calls[0]["messages"][0]["content"][0]["text"]
+
+    # On an already-manifold input, forcing the first remesh really does change the work.
+    settings["voxel_remesh_applied"] = False
+    client = ScriptedClient(proposal_payload(same))
+    assert ask(optimizer(tmp_path, client), current_settings=settings).overrides["voxel_fraction"] == 0.0048

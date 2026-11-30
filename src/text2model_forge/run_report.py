@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from .autonomy import release_status
+from .requirements import summarize
 from .run_policy import budget_report
 from .studio_models import StudioRun, StudioStageState
 
@@ -140,6 +141,47 @@ def _stage_card(run: StudioRun, stage: StudioStageState, asset_url: Callable[[st
     )
 
 
+_VERDICT_WORDS = {"pass": "yes", "fail": "NO", "unknown": "unsure", "not_judged": "not judged"}
+
+
+def requirements_block(run: StudioRun) -> str:
+    """Each thing the user asked for and what the judge saw at every stage that can show it."""
+    rows = summarize(run.requirements, run.stages)
+    if not rows:
+        return ""
+    stages = [stage.stage_id for stage in run.stages if any(stage.stage_id in row["stages"] for row in rows)]
+    head = "".join(f"<th>{_e(stage_id)}</th>" for stage_id in stages)
+    body = []
+    for row in rows:
+        cells = "".join(
+            f"<td>{_VERDICT_WORDS.get(row['stages'][s], '') if s in row['stages'] else '–'}</td>" for s in stages)
+        note = f"<br><small>{_e(row['detail'][:200])}</small>" if row["latest"] != "pass" and row["detail"] else ""
+        body.append(f"<tr><td>{_e(row['requirement'])}{note}</td><td><strong>{_VERDICT_WORDS[row['latest']]}</strong></td>"
+                    f"{cells}</tr>")
+    return (
+        "<h2>Your requirements</h2><div class='scroll'><table><tr><th>You asked for</th><th>Latest</th>"
+        f"{head}</tr>{''.join(body)}</table></div>"
+    )
+
+
+_REPAIR_WORDS = {"fixed": "fixed it", "not_fixed": "did not fix it", "inconclusive": "could not tell",
+                 "pending": "not checked yet"}
+
+
+def repairs_block(run: StudioRun) -> str:
+    """Every change made because a check failed, and what the next look found."""
+    if not run.repairs:
+        return ""
+    wanted = {item.id: item.text for item in run.requirements}
+    rows = "".join(
+        f"<tr><td>{_e(wanted.get(item.target, item.target))}</td><td>{_e(item.stage_id)}</td>"
+        f"<td>{_e(item.operation)}{f' (at {_e(item.owner)})' if item.owner else ''}</td>"
+        f"<td>{_REPAIR_WORDS[item.outcome]}</td></tr>"
+        for item in run.repairs)
+    return ("<h2>What was changed and why</h2><div class='scroll'><table><tr><th>Failed check</th><th>Seen at</th>"
+            f"<th>Change</th><th>Result</th></tr>{rows}</table></div>")
+
+
 def _delivery_facts(run: StudioRun) -> dict[str, object]:
     delivery = next((item for item in reversed(run.stage("D9").evidence) if item.metrics.get("role") == "candidate_runtime_glb"), None)
     if delivery is None:
@@ -190,7 +232,9 @@ def build_run_report(run: StudioRun, asset_url: Callable[[str], str] | None = No
         f"<title>{_e(run.title)} · run report</title><style>{_CSS}</style></head><body><main>"
         f"<header><h1>{_e(run.title)}</h1><p class=sub>{_e(run.description)}</p>"
         f"<p class=sub>{summary} · run {_e(run.run_id)} · model {_e(run.model)} · source {_e((run.source_revision or 'unknown')[:10])}</p><div>{''.join(badges)}</div></header>"
-        f"{release}{budget_html}{stages}"
+        f"{release}{budget_html}"
+        f"{f'<div class=card>{requirements_block(run)}</div>' if run.requirements else ''}"
+        f"{f'<div class=card>{repairs_block(run)}</div>' if run.repairs else ''}{stages}"
         f"<footer class=sub>Generated {generated}. Evidence is hash-bound in the run record; decisions are append-only.</footer>"
         "</main></body></html>"
     )

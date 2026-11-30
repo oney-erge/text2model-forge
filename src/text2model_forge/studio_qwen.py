@@ -385,7 +385,8 @@ def _critic_history(stage: StudioStageState) -> str:
 
 
 _BACKDROP_NOTE = (
-    "The flat green background is the pipeline's own cut-out backdrop and is removed before 3D: it is never a defect "
+    "The flat single-colour background (green, magenta or blue) is the pipeline's own cut-out backdrop and is removed "
+    "before 3D: it is never a defect "
     "or a missing feature, whatever the description says about presentation, background or lighting."
 )
 
@@ -485,6 +486,23 @@ class StudioQwen:
 
         judge = ChecklistJudge(model=self.model, client=self.client)
         return [judge.visual(check, views) for check in checks]
+
+    def extract_requirements(self, brief: str, *, asset_kind: str) -> list:
+        """The user's requirements as typed entries, each quoting the user's words (see requirements.py)."""
+        from .requirements import ExtractedRequirements, extraction_prompt
+
+        result = self.client.request(
+            model=self.model,
+            messages=[{"role": "user", "content": extraction_prompt(brief, asset_kind=asset_kind)}],
+            response_model=ExtractedRequirements, max_attempts=2, temperature=0.0, max_tokens=1600,
+        )
+        return result.requirements
+
+    def judge_requirements(self, requirements: list, views: dict[str, Path], context) -> list:
+        """One narrow question per requirement, with the brief, the measured numbers and chosen pictures."""
+        from .requirement_judge import RequirementJudge
+
+        return RequirementJudge(model=self.model, client=self.client).judge(requirements, views, context)
 
     def describe_reference(self, image_path: Path) -> str:
         """What a reference image shows, for a 3D modeller, in plain words.

@@ -4,7 +4,8 @@ The 27 November campaigns gave the optimizer every raw stage metric without sayi
 diagnoses were about numbers cleanup repairs anyway ("1,542 connected components"). This module builds the small,
 labelled context instead: where the stage sits, which checks failed with their measured values, which numbers are
 normal here, what earlier attempts changed and what that did, and a short list of changes that address the failed
-check, taken from ``repair_playbook.toml``.
+check, taken from ``repair_playbook.toml``, each with what it actually did in saved runs
+(``repair_outcomes.json``, written by ``scripts/curate_playbook.py``).
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 PLAYBOOK_PATH = Path(__file__).with_name("repair_playbook.toml")
+OUTCOMES_PATH = Path(__file__).with_name("repair_outcomes.json")
 
 
 @dataclass(frozen=True)
@@ -28,13 +30,6 @@ class Lever:
     evidence: str = ""
     effect: str = ""
     note: str = ""
-    fixed: int = 0
-    not_fixed: int = 0
-
-    @property
-    def record(self) -> str:
-        total = self.fixed + self.not_fixed
-        return f"fixed the check {self.fixed} of {total} times in recorded campaigns" if total else "no recorded outcome yet"
 
 
 @lru_cache(maxsize=4)
@@ -43,19 +38,74 @@ def load_playbook(path: str = str(PLAYBOOK_PATH)) -> dict[str, Any]:
         return tomllib.load(stream)
 
 
+@lru_cache(maxsize=4)
+def load_outcomes(path: str = str(OUTCOMES_PATH)) -> dict[tuple[str, str, str], dict[str, Any]]:
+    """(stage, check, change) -> what that change did to that check in saved runs; empty when none were curated."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return {(item["stage"], item["check"], item["operation"]): item for item in data.get("entries", [])}
+
+
+def record_text(stage_id: str, check_id: str, operation: str,
+                outcomes: dict[tuple[str, str, str], dict[str, Any]] | None = None) -> str:
+    """What this change did to this check before, with a plain retry as the baseline it has to beat."""
+    outcomes = load_outcomes() if outcomes is None else outcomes
+
+    def counted(name: str) -> tuple[int, int] | None:
+        item = outcomes.get((stage_id, check_id, name))
+        if not item:
+            return None
+        total = item["fixed"] + item["not_fixed"] + item.get("regressed", 0)
+        return (item["fixed"], total) if total else None
+
+    mine = counted(operation)
+    text = f"fixed the check {mine[0]} of {mine[1]} times in recorded runs" if mine else "no recorded outcome yet"
+    if mine and (item := outcomes[(stage_id, check_id, operation)]).get("median_seconds"):
+        text += f", about {item['median_seconds']} s per try"
+    baseline = counted("retry")
+    if baseline:
+        text += f" (retrying without a change: {baseline[0]} of {baseline[1]})"
+    return text
+
+
+def skills_for(check_ids: list[str], playbook: dict[str, Any] | None = None) -> list[dict[str, str]]:
+    """The skills that handle any of the failed checks, in the words the failure card shows."""
+    found = []
+    for skill in (playbook or load_playbook()).get("skill", []):
+        handles = set(skill.get("handles", []))
+        if any(handles & set(_check_names(check)) for check in check_ids):
+            found.append({key: str(skill.get(key, "")) for key in ("name", "evidence", "verification", "cost")})
+    return found
+
+
 def stage_context(stage_id: str, playbook: dict[str, Any] | None = None) -> dict[str, Any]:
     return dict((playbook or load_playbook()).get("stage", {}).get(stage_id, {}))
 
 
+def _check_names(check_id: str) -> tuple[str, ...]:
+    """The playbook names a check can be listed under. A requirement (``req_<kind>_...``) and a concept count
+    (``count_<part>``) differ per brief, so they are listed by kind."""
+    if check_id.startswith("req_"):
+        kind = check_id.split("_")[1]
+        return (check_id, f"requirement:{kind}", "requirement:any")
+    if check_id.startswith("count_"):
+        return (check_id, "requirement:count", "requirement:any")
+    return (check_id,)
+
+
 def levers_for(stage_id: str, check_id: str, playbook: dict[str, Any] | None = None) -> list[Lever]:
+    entries = (playbook or load_playbook()).get("lever", [])
+    name = next((name for name in _check_names(check_id)
+                 if any(e.get("stage") == stage_id and e.get("check") == name for e in entries)), check_id)
     found = []
-    for entry in (playbook or load_playbook()).get("lever", []):
-        if entry.get("stage") == stage_id and entry.get("check") == check_id:
+    for entry in entries:
+        if entry.get("stage") == stage_id and entry.get("check") == name:
             found.append(Lever(
                 stage=stage_id, check=check_id, cause=str(entry.get("cause", "")),
                 operations=tuple(entry.get("operations", ())), evidence=str(entry.get("evidence", "")),
                 effect=str(entry.get("effect", "")), note=str(entry.get("note", "")),
-                fixed=int(entry.get("fixed", 0)), not_fixed=int(entry.get("not_fixed", 0)),
             ))
     return found
 
@@ -93,6 +143,7 @@ def read_check_results(path: Path | None) -> list[dict[str, Any]]:
             "kind": str(check.get("kind", "")),
             "result": str(item.get("result", "")),
             "detail": str(item.get("detail", ""))[:240],
+            "method": str(item.get("method", "")),
         })
     return [item for item in records if item["id"]]
 
@@ -121,12 +172,19 @@ def _settings_change(previous: dict[str, Any], current: dict[str, Any]) -> str:
 def history_digest(rows: list[dict[str, Any]]) -> list[str]:
     """One line per earlier attempt: what changed and what each failed check did, oldest first."""
     lines: list[str] = []
-    previous_settings: dict[str, Any] = {}
-    previous_checks: dict[str, str] = {}
+    completed: dict[int, dict[str, Any]] = {}
+    last_complete: dict[str, Any] = {}
     for row in rows:
         iteration = row.get("iteration")
+        parent_iteration = row.get("parent_iteration")
+        has_recorded_parent = "parent_iteration" in row and bool(row.get("operation"))
+        parent = completed.get(parent_iteration, {}) if has_recorded_parent else last_complete
+        previous_checks = parent.get("checks") or {}
+        previous_observations = parent.get("observations") or {}
         settings = dict(row.get("applied_overrides") or {})
-        change = "first attempt" if not lines else _settings_change(previous_settings, settings)
+        change = "first attempt" if not lines else _settings_change(parent.get("applied_overrides") or {}, settings)
+        if parent_iteration is not None:
+            change = f"parent attempt {parent_iteration}, {change}"
         if row.get("outcome") in {"failed_to_run", "failed_hard_gate"}:
             lines.append(f"attempt {iteration} ({change}): did not complete")
             continue
@@ -134,46 +192,64 @@ def history_digest(rows: list[dict[str, Any]]) -> list[str]:
         failing = sorted(key for key, value in checks.items() if value == "fail")
         fixed = sorted(key for key, value in previous_checks.items() if value == "fail" and checks.get(key) == "pass")
         broke = sorted(key for key, value in checks.items() if value == "fail" and previous_checks.get(key) == "pass")
-        verdict = f"failed {', '.join(failing)}" if failing else (
-            "every check passed" if checks else ("passed" if row.get("passed") else "rejected"))
+        unknown = sorted(key for key, value in checks.items() if value == "unknown")
+        verdict = "passed" if row.get("passed") else "rejected"
+        if checks:
+            findings = []
+            if failing:
+                findings.append("failed " + ", ".join(failing))
+            if unknown:
+                findings.append("unknown: " + ", ".join(unknown))
+            verdict = "; ".join(findings) or "every check passed"
         line = f"attempt {iteration} ({change}): {verdict}"
         if fixed:
             line += f"; fixed {', '.join(fixed)}"
         if broke:
             line += f"; broke {', '.join(broke)}"
+        target = row.get("target_check")
+        observations = row.get("observations") or {}
+        if target and row.get("operation"):
+            line += f"; {row['operation']} targeted {target}"
+            if target in previous_observations and target in observations:
+                comparison = "parent to candidate" if parent_iteration is not None else "successive observations"
+                line += f" ({comparison}: {previous_observations[target]} -> {observations[target]})"
         lines.append(line)
-        previous_settings, previous_checks = settings, checks or previous_checks
+        if iteration is not None:
+            completed[iteration] = row
+        last_complete = row
     return lines
 
 
 def shortlist(
     stage_id: str, failed: list[str], available: list[str], rows: list[dict[str, Any]] | None = None,
-    playbook: dict[str, Any] | None = None,
+    playbook: dict[str, Any] | None = None, outcomes: dict[tuple[str, str, str], dict[str, Any]] | None = None,
 ) -> list[dict[str, str]]:
     """The changes that address the failed checks, best first. A change already tried in this run without fixing its
     check moves to the end; one that is not available here (another stage owns it) is left out."""
-    tried_without_fix = set()
+    tried_without_fix: set[tuple[str, str]] = set()
     for row in rows or []:
         operation = row.get("operation")
         if operation and row.get("verification") in {"not_fixed", "regressed"}:
-            tried_without_fix.add(operation)
+            tried_without_fix.add((row.get("target_check") or "", operation))
     items: list[dict[str, str]] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for check in failed:
         for lever in levers_for(stage_id, check, playbook):
             for operation in lever.operations:
-                if operation in seen or operation not in available:
+                if (check, operation) in seen or operation not in available:
                     continue
-                seen.add(operation)
-                item = {"operation": operation, "for_check": check, "cause": lever.cause, "record": lever.record}
+                seen.add((check, operation))
+                item = {"operation": operation, "for_check": check, "cause": lever.cause,
+                        "record": record_text(stage_id, check, operation, outcomes)}
                 if lever.effect:
                     item["effect"] = lever.effect
                 if lever.note:
                     item["note"] = lever.note
-                if operation in tried_without_fix:
+                if (check, operation) in tried_without_fix or ("", operation) in tried_without_fix:
                     item["note"] = (item.get("note", "") + " Tried in this run without fixing it.").strip()
                 items.append(item)
-    items.sort(key=lambda item: item["operation"] in tried_without_fix)
+    items.sort(key=lambda item: (item["for_check"], item["operation"]) in tried_without_fix
+               or ("", item["operation"]) in tried_without_fix)
     return items
 
 
@@ -184,6 +260,25 @@ def owned_elsewhere(stage_id: str, failed: list[str], available: list[str], play
         for lever in levers_for(stage_id, check, playbook):
             others.extend(op for op in lever.operations if op not in available and op not in others)
     return others
+
+
+_ROUTE_FALLBACK = (["every part separate and clearly visible, none hidden behind another"],
+                   ["a part hidden behind another part"])
+
+
+def has_route_wording(stage_id: str, check_id: str, playbook: dict[str, Any] | None = None) -> bool:
+    """Whether the playbook words a redraw for this check specifically."""
+    return any(entry.get("stage") == stage_id and entry.get("check") == check_id and entry.get("show")
+               for entry in (playbook or load_playbook()).get("lever", []))
+
+
+def route_wording(stage_id: str, check_id: str, playbook: dict[str, Any] | None = None) -> dict[str, list[str]]:
+    """What a concept redrawn for this failed check must show and avoid, from the playbook's route entry."""
+    for entry in (playbook or load_playbook()).get("lever", []):
+        if entry.get("stage") == stage_id and entry.get("check") == check_id and entry.get("show"):
+            return {"concept_show": [str(item) for item in entry["show"]][:3],
+                    "concept_avoid": [str(item) for item in entry.get("avoid", [])][:3]}
+    return {"concept_show": list(_ROUTE_FALLBACK[0]), "concept_avoid": list(_ROUTE_FALLBACK[1])}
 
 
 def failure_card(
@@ -217,15 +312,22 @@ def failure_card(
         "normal_here_not_defects": [key for key in context.get("not_defects", []) if key in metrics],
         "upstream": upstream,
         "history": history[-4:],
+        "skills": skills_for([item["id"] for item in failed], playbook),
         "options": options,
     }
 
 
 def verification(target: str | None, before: dict[str, str], after: dict[str, str]) -> str:
-    """Did the change fix what it targeted? fixed, not_fixed, regressed (another check broke), or untargeted."""
+    """Verify the named failure and previously passing checks on the selected parent and candidate."""
     if not target:
         return "untargeted"
-    broke = [key for key, value in after.items() if value == "fail" and before.get(key) == "pass" and key != target]
-    if broke:
+    protected = [key for key, value in before.items() if value == "pass"]
+    if any(after.get(key) == "fail" for key in protected):
         return "regressed"
-    return "fixed" if after.get(target) == "pass" else "not_fixed"
+    if before.get(target) != "fail" or after.get(target) not in {"fail", "pass"}:
+        return "inconclusive"
+    if after[target] == "fail":
+        return "not_fixed"
+    if any(after.get(key) != "pass" for key in protected):
+        return "inconclusive"
+    return "fixed"

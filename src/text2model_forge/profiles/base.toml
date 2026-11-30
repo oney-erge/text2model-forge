@@ -99,7 +99,10 @@ release_requires_human = true
 # the best one so far. Set enabled = false to get the older behaviour: re-roll the seed and retry.
 enabled = true
 mode = "auto"                         # auto applies the proposal; advise records it and changes nothing
-stages = ["D1", "D2", "D3"]           # D1 acts at an AI-decided gate; D2 and D3 act inside the stage
+chooser = "model"                     # model | preset (first playbook change, no model call) | retry (change nothing)
+# D1 and D8 act at an AI-decided gate (D8 repaints); D2 and D3 act inside the stage; D10 sends a requirement the
+# final asset misses back to D1, D2 or D8.
+stages = ["D1", "D2", "D3", "D8", "D10"]
 max_attempts = 3
 # Stop after this many corrections in a row without a material improvement. In the clean-machine runs no correction
 # after a first non-improvement ever improved, and each cost a full attempt.

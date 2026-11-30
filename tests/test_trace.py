@@ -72,6 +72,14 @@ def test_a_model_call_keeps_prompt_answer_and_cost(tmp_path: Path) -> None:
     assert "look" in stored and "AAAA" not in stored  # the image is kept as a digest, not inline
 
 
+def test_calls_recorded_at_the_same_time_never_share_a_file(tmp_path: Path) -> None:
+    """Requirements are judged four at a time: numbering files by counting them gave two calls one name, and one
+    record was lost."""
+    with trace.activate(tmp_path / "trace.jsonl") as active:
+        first, second = active.next_llm_path(), active.next_llm_path()
+    assert first != second and first.parent == tmp_path / "llm"
+
+
 def test_a_run_records_every_stage_and_its_profile_accounts_for_them(tmp_path: Path) -> None:
     with ThreadPoolExecutor(max_workers=1) as executor:
         store, coordinator, worker = build(tmp_path, executor)

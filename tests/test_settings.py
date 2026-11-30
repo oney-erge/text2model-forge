@@ -251,6 +251,13 @@ def test_speed_defaults_resolve_in_every_profile_that_does_not_override_them():
         assert resolved.get("stages.D3.manifold_policy") == "auto", profile
         assert resolved.get("optimizer.plateau_limit") == 1, profile
         assert resolved.get("autonomy.retry_escalated_gates") is False, profile
+        # A missed requirement is repainted at D8 and routed back from D10.
+        assert resolved.get("optimizer.stages") == ["D1", "D2", "D3", "D8", "D10"], profile
+
+
+def test_the_repair_chooser_is_a_setting():
+    for profile in ("simple", "advanced"):
+        assert resolve_settings(profile=profile).get("optimizer.chooser") == "model", profile
 
 
 def test_the_hands_off_profile_never_asks_and_releases_without_a_person():

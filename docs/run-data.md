@@ -11,11 +11,23 @@ This is for a person or an AI agent looking for where to optimize. The files a r
 | `run.json` | The typed run: brief, compiled `spec`, settings, and per stage its `state`, `iteration`, `metrics`, `evidence` (every file with its role, hash and metrics), `qwen_reviews`, `human_decisions` (also AI decisions, with `actor`) and optimizer proposals |
 | `events.jsonl` | Append-only history: `event_type`, `occurred_at`, `stage_id`, `payload`, `sequence` |
 | `trace.jsonl` | Timed spans (below). `parent` gives nesting; a span's own time is its `seconds` minus its children's |
-| `llm/NNNN.json` | One reviewer or planner call: `purpose` (the response schema), `model`, `messages` (images as hash and size), and `attempts` with token counts, `finish_reason`, `reasoning_chars`, the raw `answer` and any schema `error` |
+| `llm/<time>-<pid>-<n>-<id>.json` | One reviewer or planner call (older runs: `NNNN.json`): `purpose` (the response schema), `model`, `messages` (images as hash and size), and `attempts` with token counts, `finish_reason`, `reasoning_chars`, the raw `answer` and any schema `error` |
 | `env.json` | Written once by real runs: platform, container/WSL, `gpu_drawing`, GPU and driver, memory, ComfyUI version and flags, reviewer model and digest, git commit and dirty flag, key settings |
 | `active_time.json` | Pipeline seconds spent (waiting at a gate does not count) |
 | `optimizer/episodes.jsonl` | One line per attempt, proposal and outcome: applied overrides, candidate and incumbent evidence, metrics |
-| `D<n>_*/iteration-NN/` | The stage's files. D1: candidates, cutouts, `requirements.json`, `candidate-N/requirements_result.json`, `lower_part.png`, `qwen_review.json`. D2/D3: meshes, diagnostics, `measurements.json`, reviews. D8: paint views, verification views, `surface_review.png`. D9: packaged GLB for static delivery. D10: `measurements.json` and `judge.json` when those checks ran |
+| `D<n>_*/iteration-NN/` | The stage's files. D1: candidates, cutouts, `requirements.json` (the picture checks), `candidate-N/requirements_result.json`, `lower_part.png`, `qwen_review.json`. D2/D3: meshes, diagnostics, `measurements.json`, `views/` (single shape views), reviews. D8: paint views, verification views, `surface_review.png`. D9: packaged GLB for static delivery. D10: `measurements.json` and `judge.json` when those checks ran. `requirements_D<n>.json` wherever your requirements were judged: result, detail, confidence and method (`judge`, `measured`, `check`, `none`) per requirement |
+| `D0_brief/requirements.json` | Your requirements as typed entries, what was dropped, corrected from your words, or cannot be verified |
+
+`run.json` also holds `repairs`: each change made because a check failed (`target`, `stage_id` where it was seen,
+`operation`, `owner` when it acts on an earlier stage) and its `outcome` (`fixed`, `not_fixed`, `inconclusive`,
+`pending`). `requirement_results` on a stage keep every attempt's verdicts with the `iteration` and `artifact` they
+describe. Events `intent_compiled`, `candidate_selected`, `repair_verified` and `capability_warning` mark those points.
+
+### Trace one proposed repair
+
+Find the proposal's `card`, `target_check` and operation in `optimizer/episodes.jsonl`. Then find the corresponding **executed attempt**, its overrides, `checks`, optional `observations` and `verification`. A proposal in advise mode or a worker failure does not establish an applied, verified change. Use the worker request to check effective bounds such as the face budget.
+
+For an applied correction, use `parent_iteration` and `parent_evidence_id` to locate the retained candidate. A later discarded attempt may sit between it and the new result. Compare the same check on both candidates in their stage `measurements.json` files. Verification records `inconclusive` when the original failure or a required follow-up observation cannot be established. The curator reports these cases separately from fixed and still-failed outcomes. Confirm the input and selected candidate using `run.json` evidence IDs and artifact hashes, especially after a rollback. Older episodes can lack targets or observations. Keep missing outcomes unknown. A targeted fix, a campaign acceptance, and a person's visual preference answer three different questions. [Evaluation plan](plan.md#27-how-we-know-it-works)
 
 ### Trace span kinds
 

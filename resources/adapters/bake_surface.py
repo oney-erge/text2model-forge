@@ -181,6 +181,9 @@ def _config(
             "icons_output": str(output / "icons"),
             # Nothing downstream reads icons; skipping them saves a Blender launch.
             "icons": False,
+            # The delivered surface is the vertex colors projected below, which overwrite the same file: an atlas baked
+            # first was thrown away.
+            "project_bake": False,
         },
     }
     if animated:
@@ -410,11 +413,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         before_folder=output / "work" / "views",
         after_folder=verification / "views",
     )
-    manifest = json.loads((output / "work" / "bake-manifest.json").read_text(encoding="utf-8"))
-
     atlas_records: list[dict[str, Any]] = []
     failures: list[str] = []
-    for record in manifest.get("objects", []):
+    for record in provenance.get("atlases") or []:
         atlas = Path(str(record["atlas"])).resolve()
         if not atlas.is_file():
             failures.append(f"missing_atlas:{record.get('object')}")
@@ -431,7 +432,6 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 "production_eligible": atlas_luminance >= 2.0,
             }
         )
-    objects = {str(record["object"]) for record in atlas_records}
     rejected_atlases = [record["object"] for record in atlas_records if not record["production_eligible"]]
     if image_metrics["mean_absolute_paint_delta"] < MINIMUM_PAINT_DELTA:
         failures.append("paint_did_not_materially_change_surface")

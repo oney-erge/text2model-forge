@@ -1,5 +1,11 @@
+import importlib.util
+import json
 from pathlib import Path
 import runpy
+
+import pytest
+
+from text2model_forge.surface_review import SurfaceMediatorDecision, SurfaceReviewDecision
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,8 +70,8 @@ def test_painted_colours_are_written_as_srgb() -> None:
     """Writing sRGB pixel values into Blender's linear ``.color`` washed out every painted surface. Verified in
     Blender 4.5: (0.42, 0.29, 0.19) written to .color is stored as (0.68, 0.58, 0.48)."""
     source = (ROOT / "resources/adapters/project_painted_vertex_surface.py").read_text(encoding="utf-8")
-    assert "attribute.data[loop.index].color_srgb = rgba" in source
-    assert "attribute.data[loop.index].color = rgba" not in source
+    assert 'attribute.data.foreach_set("color_srgb", corners.ravel())' in source
+    assert 'foreach_set("color",' not in source
 
 
 def test_text2model_surface_runtime_config_keeps_paint_on_one_master(tmp_path: Path) -> None:
@@ -206,3 +212,104 @@ def test_a_thin_object_that_was_painted_is_not_reported_unchanged(tmp_path: Path
         (after_folder / f"view_{index:02d}.png").write_bytes((before_folder / f"view_{index:02d}.png").read_bytes())
     _, metrics = namespace["_review_board"](tmp_path, records, before_folder=before_folder, after_folder=after_folder)
     assert metrics["mean_absolute_paint_delta"] < namespace["MINIMUM_PAINT_DELTA"]
+
+
+
+@pytest.mark.parametrize("defects, overall, asked", [
+    ([], "ready_for_final_render", False),
+    (["a seam on the back"], "ready_for_final_render", True),
+    ([], "needs_one_bounded_revision", True),
+])
+def test_the_surface_mediator_is_asked_only_about_a_claimed_problem(tmp_path: Path, monkeypatch, defects, overall, asked) -> None:
+    """71 saved reviews that raised nothing were all confirmed by the mediator; it now runs only on a claim."""
+    spec = importlib.util.spec_from_file_location("review_surface_master", ROOT / "resources/adapters/review_surface_master.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    calls = []
+
+    class Reviewer:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        def review(self, **kwargs):
+            return SurfaceReviewDecision(
+                identity_preserved="yes", material_readability="good", feature_consistency="good",
+                cross_view_consistency="good", visible_defects=defects, overall=overall, allowed_revision="none",
+                confidence="high", unconstrained_strategy_analysis="keep it",
+            )
+
+        def mediate(self, **kwargs):
+            calls.append(kwargs)
+            return SurfaceMediatorDecision(critic_supported=True, corrected_overall="ready_for_final_render",
+                                           reason="checked", recommend_more_iteration=False)
+
+    monkeypatch.setattr(module, "LocalDeploySurfaceReviewer", Reviewer)
+    (tmp_path / "surface_review.png").write_bytes(b"png")
+    report = {key: "x" for key in ("source_master_sha256", "checkpoint", "checkpoint_sha256", "controlnet",
+                                    "controlnet_sha256", "surface_master_sha256")}
+    report.update(seed=1, views=6, atlases=[], image_metrics={}, hard_failures=[], automatic_gate_passed=True)
+    (tmp_path / "surface_validation.json").write_text(json.dumps(report), encoding="utf-8")
+
+    assert module.main(["--surface-directory", str(tmp_path)]) == 0
+    assert bool(calls) is asked
+    record = json.loads((tmp_path / "qwen_surface_mediator.json").read_text(encoding="utf-8"))
+    assert record["corrected_overall"] == "ready_for_final_render"
+    assert record["reason"].startswith("Not asked") is not asked
+
+
+def test_painting_for_vertex_colors_skips_the_atlas_bake(tmp_path: Path, monkeypatch) -> None:
+    """The vertex projection overwrites the baked file, so a Cycles atlas baked first was thrown away."""
+    import json
+
+    from PIL import Image
+
+    from text2model_forge.sprites import bake
+
+    master = tmp_path / "input.blend"
+    master.write_bytes(b"blend")
+    config = tmp_path / "surface_config.json"
+    config.write_text(json.dumps({
+        "id": "crate", "source": str(master), "overpaint": {"prompt": "a crate", "checkpoint": "paint.safetensors"},
+        "texture_master": {"enabled": True, "baked_source": str(tmp_path / "baked.blend"),
+                           "work_root": str(tmp_path / "work"), "views": 2, "grid_cell": 32, "project_bake": False},
+    }), encoding="utf-8")
+    modes: list[str] = []
+
+    def blender(executable, blend, mode, config_path, work, repo_root, output=None, **extra):
+        modes.append(mode)
+        (work / "views").mkdir(parents=True, exist_ok=True)
+        for index in range(2):
+            for kind in ("view", "depth"):
+                Image.new("RGBA", (32, 32), (90, 60, 30, 255)).save(work / "views" / f"{kind}_{index:02d}.png")
+        (work / "views.json").write_text(json.dumps(
+            {"resolution": 32, "views": [{"index": 0}, {"index": 1}]}), encoding="utf-8")
+
+    class Painter:
+        def __init__(self, base_url):
+            pass
+
+        def checkpoints(self):
+            return ["paint.safetensors"]
+
+        def upload_image(self, name, data):
+            return name
+
+        def submit(self, workflow):
+            return "job"
+
+        def wait(self, prompt_id, timeout_seconds=600.0):
+            return {}
+
+        def download_outputs(self, history, folder):
+            out = folder / "painted.png"
+            Image.new("RGB", (96, 32), (120, 80, 40)).save(out)
+            return [out]
+
+    monkeypatch.setattr(bake, "_run_blender", blender)
+    monkeypatch.setattr(bake, "ComfyClient", Painter)
+
+    provenance = bake.bake_texture_master(config, tmp_path, "blender")
+
+    assert modes == ["render-views"]
+    assert provenance["atlases"] == [] and provenance["baked_sha256"] == ""
+    assert (tmp_path / "work" / "views" / "painted_01.png").is_file()

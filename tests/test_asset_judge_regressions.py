@@ -2,6 +2,7 @@ from pathlib import Path
 import json
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import trimesh
 from PIL import Image
@@ -146,11 +147,49 @@ def test_summary_separates_unknown_from_rejections() -> None:
     assert summary["by_source"]["checklist / 9b"]["real"]["uncertain"] == 1
 
 
-def test_cube_corners_are_not_definite_strands(tmp_path: Path) -> None:
+def _strand_verdict(mesh: Path):
+    checks = [check for check in build_checklist("A solid cube") if check.id == "strands"]
+    return ChecklistJudge(model="-", image_content=lambda path: {}).judge(checks, measure(mesh), {})
+
+
+def test_cube_corners_are_not_strands_at_all(tmp_path: Path) -> None:
+    """The corners used to read as four "ambiguous" strands, which made every box-shaped prop uncertain."""
     mesh = tmp_path / "cube.glb"
     trimesh.creation.box().export(mesh)
-    checks = [check for check in build_checklist("A solid cube") if check.id == "strands"]
-    report = ChecklistJudge(model="-", image_content=lambda path: {}).judge(checks, measure(mesh), {})
+    report = _strand_verdict(mesh)
+    assert report.verdict == "pass"
+    assert "ambiguous" not in report.results[0].detail
+
+
+def test_a_hair_thin_thread_stays_uncertain(tmp_path: Path) -> None:
+    """A thread a few cells across is too small to call either way: the check stays unknown, not a pass."""
+    solid = np.zeros((200, 60, 200), bool)
+    solid[:, :4, :] = True  # a base slab joins the block and the thread into one piece
+    solid[10:90, :, 60:140] = True  # a block
+    solid[160, :, 100] = True  # a half-percent-wide thread standing apart from it
+    triangles = []
+    for axis, sign in ((a, s) for a in range(3) for s in (-1, 1)):
+        neighbour = np.roll(solid, -sign, axis=axis)
+        edge = [slice(None)] * 3
+        edge[axis] = -1 if sign == 1 else 0
+        neighbour[tuple(edge)] = False
+        u, v = [a for a in range(3) if a != axis]
+        for index in np.argwhere(solid & ~neighbour):
+            corners = []
+            for du, dv in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                point = index.astype(float)
+                point[axis] += 1 if sign == 1 else 0
+                point[u] += du
+                point[v] += dv
+                corners.append(point * 0.005)
+            quad = corners if (sign == 1) == (axis != 1) else corners[::-1]
+            triangles += [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]]
+    triangles = np.array(triangles)
+    mesh = trimesh.Trimesh(vertices=triangles.reshape(-1, 3), faces=np.arange(len(triangles) * 3).reshape(-1, 3))
+    mesh.merge_vertices()
+    mesh.export(tmp_path / "thread.glb")
+
+    report = _strand_verdict(tmp_path / "thread.glb")
     assert report.verdict == "uncertain"
     assert "ambiguous" in report.results[0].detail
 

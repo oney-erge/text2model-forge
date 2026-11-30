@@ -73,20 +73,50 @@ text2model-forge confirm-release RUN_ID --by "Your Name"
 (or the button on the run page; there is deliberately no MCP tool for it). The confirmation is a separate event; the
 AI decision is never rewritten. `make --profile hands-off` selects level 3 and `release_requires_human = false`. The actor remains visible and model lineage rules still apply.
 
+## Your requirements
+
+At D0 the local model lists what you asked for: parts, counts, materials, colors, which side, hand or place ("on the
+front", "around the middle"), shapes, states such as a closed lid, things that must be absent, and the style. Each entry
+must quote your own words or it is dropped, and the words win over the model where they disagree. Code adds counts,
+sided equipment, stated positions and absences, keeps every must-have, and adds two rows of its own: only the requested
+object, and no part floating apart. A part named with its material ("a cork stopper") is also checked for that material.
+A vague shade with no hue ("dark"), or the "back" of an object that has no defined back, is reported but cannot be
+verified, so it is never repaired. Painted features (a stripe, a logo) are judged only where there is paint: on the
+concept, after painting and on the final asset. The list, with what was corrected or cannot be verified, is evidence (`D0_brief/requirements.json`).
+
+Every stage that can show a requirement judges it: D1 on the concept, D2 and D3 on single views of the bare 3D shape
+(front, three-quarter, side, back, top), D8 on the painted views, D10 on the final renders. The model is told the kind
+of object, one requirement, the measured numbers for that output and pictures chosen for it, and for a part your words
+for that part, not the whole brief, which it would read back as an observation. Code decides from the answer: it counts the parts the model locates, reads which
+side from where the item and head are, matches color and material words (a small part on a crop of it), and asks which
+way a part faces for front and back. A failure is asked a second time with other pictures; disagreement is "unsure",
+never a pass. Measurements answer what they can instead of the model: leg counts, seat shape, floating or separate
+pieces, round or square bases, whether a stripe has any of its color, and whether a stopper is cork-colored. Each verdict is kept with the candidate it describes, so choosing an earlier
+candidate reads that candidate's verdicts.
+
+With requirements judged this way, code writes each stage's review from the verdicts and the broad "is this good?"
+reviews are not asked.
+
+A failed critical or major requirement rejects the attempt and goes to the optimizer with that requirement's words.
+Every change that is applied is recorded and checked when the same stage looks again; after two changes that did not fix
+a check, none further is tried and a person is asked. The report and Studio list each change and its result.
+An unsure critical one is flagged for a look, and at D10 it is not a pass. Studio, the run report, `make` and campaigns
+show the verdict per requirement and stage. The 9B judge's accuracy on your own labels has not been measured yet
+([plan §8](plan.md#8-order-of-work)).
+
 ## The optimizer
 
-When a stage's attempt fails a recorded check, the vision model gets a **failure card** instead of the stage's raw
-metrics ([repair.py](../src/text2model_forge/repair.py)):
+At D2 and D3 the coordinator builds a **failure card** when it has recorded checks. The request carries the user's brief, must-have features and compact asset specification alongside the card. [Card construction](../src/text2model_forge/repair.py)
 
-- where the stage sits: what it produces, its input, and what later stages repair;
-- each failed check with the brief's wording and the measured value, and the critical checks that passed;
-- the numbers that are normal at this stage and must not be diagnosed (raw-mesh components, watertightness and
-  triangle counts at D2, which cleanup handles);
-- what the concept itself got right or wrong, for a failure found in the mesh;
-- one line per earlier attempt: what changed and what each check did ("octree_resolution 256->384: fixed sheets");
-- a short list of changes that address the failed check, from
-  [repair_playbook.toml](../src/text2model_forge/repair_playbook.toml), each with its likely cause and its record in
-  past campaigns. A change already tried in this run without fixing its check moves to the end.
+- The card describes the stage's responsibility, failed requirements and observations, critical passes to preserve, and upstream concept findings when available.
+- The request labels the attached concept reference and candidate diagnostic by role. Region crops and joint overlays are planned evidence collectors.
+- The history gives the change and the measured detail for its target when available. A count can go from one sheet-like region to four while both verdicts read `fail`. Unknown checks remain visible.
+- The playbook lists likely causes and available controls for each failed check. A previous unsuccessful change for the same check moves down the list. Observed counts from past campaigns are hypotheses about what may work on this asset. [Packaged playbook](../src/text2model_forge/repair_playbook.toml)
+
+The card also carries the whole requirement checklist with its verdicts, the changes already tried in the run and
+their results, and the matching skill (evidence, tools, how a fix is verified, cost). `[optimizer].chooser` picks who
+chooses among the offered changes: `model` (default), `preset` (the first change listed, with fixed parameters and no
+model call) or `retry` (no change), the three arms of the repair trial.
 
 It answers with a proposal in a schema built for that stage and that card:
 
@@ -94,36 +124,41 @@ It answers with a proposal in a schema built for that stage and that card:
 target_check · diagnosis · root_cause · expected_effect · preserve · confidence · give_up · action
 ```
 
-`action` is a discriminated union of the card's changes only, so the constrained decoding in Ollama cannot produce an
-operation that does not exist or does not address the failure; `target_check` must name one of the failed checks.
-Code draws seeds; the model never chooses one. After the next attempt the episode records whether the targeted check
-now passes (`fixed`, `not_fixed`, `regressed`). A stage whose checks are not recorded (D1 at a gate, or a mesh that
-could not be measured) still gets the older prompt over its metrics and the reviewer's findings.
+The generated schema restricts `action` to available operations and `target_check` to offered failures. Code also checks the specific operation/target pair and asks once for a corrected proposal on a mismatch. A card with no runnable pair yields no proposal. Code draws generation seeds. D1 can use the review-and-metrics prompt when its gate has no recorded stage checklist.
 
 | Stage | Operations |
 |---|---|
-| D1 concept (at an AI-decided gate) | `concept.reseed`, `concept.more_candidates`, `concept.set_canvas` |
+| D1 concept (at an AI-decided gate) | `concept.emphasize` (failed requirement first in the prompt, the error in the negative prompt), `concept.reseed`, `concept.more_candidates`, `concept.set_canvas` |
 | D2 geometry | `geometry.reseed`, `geometry.set_quality`, `geometry.switch_backend` (only when a second backend is configured), `geometry.prepare_input`, `route.concept` |
 | D3 cleanup | `cleanup.set_manifold_policy`, `cleanup.set_voxel_remesh`, `cleanup.set_component_policy`, `cleanup.set_weld_distance`, `route.concept` |
+| D8 paint (at an AI-decided gate) | `surface.repaint` (failed requirement in the paint prompt, strength 0.5–0.95, new seed), `route.concept` |
+| D10 final | `route.concept`, `route.geometry`, `route.surface`: only the places that can change the failed requirement, from what each earlier stage saw |
 
 **Routing a defect to the stage that caused it.** `route.concept` is for a defect the concept caused, such as a leg
 hidden behind another that the 3D model rebuilt as an extra leg; no mesh or cleanup setting can remove it. The model
-writes what the new drawing must show and what to avoid. The stage then opens its gate with that recommendation. When
+chooses the route and says why; the playbook words what the new drawing must show and avoid for the failed check
+(asked to write it, `qwen3.5:9b` put identifiers, two viewing angles and its own instructions into the image
+prompt). It is not offered for a supplied picture, which D1 would only take in again. The stage then opens its gate
+with that recommendation. When
 the AI judge owns both that gate and D1 (autopilot), it records a `rollback` to D1 carrying the correction, which D1
 puts first in its prompt (and the error into the negative prompt); the concept's brief checks run again on the new
 drawing. When a person owns either gate, the recommendation is shown in the gate's message and nothing is rolled
-back. One route per run; attempts a rollback discarded are not compared with or counted toward a plateau. If the card
+back. A requirement the final asset misses is routed the same way, from D10 to the concept, the 3D step or paint.
+One route per run, and one more for a different requirement; attempts a rollback discarded are not compared with or
+counted toward a plateau. If the card
 has no change this stage can make, the stage escalates and says which stage owns the fix rather than trying an
 unrelated one.
 
-D4 to D9 have no operations yet. For static assets `[stages.D8].denoise` sets paint strength. There is no typed D8 optimizer operation for it.
+D4 to D7 and D9 have no operations yet. For static assets `[stages.D8].denoise` sets paint strength; before painting,
+the base coat takes the color asked for the whole object. The concept is drawn on a green, magenta or blue backdrop,
+whichever the asset's colors do not use, so a green asset is not cut away with its background.
 
 Rules the code enforces:
 
 1. **No operation relaxes a gate.** Visual-change budgets, topology limits, licence and lineage checks are not
    parameters of any operation, and a test asserts it.
 2. **No repeats.** A proposal whose settings equal one already tried, or that changes nothing, is rejected and
-   asked again once.
+   asked again once. For a voxel remesh on a recorded Blender incumbent, the check uses the run’s face cap and whether the worker actually remeshed. A 300,000-face request under a 50,000-face cap can repeat the existing mesh exactly.
 3. **Hard numbers outrank the referee.** An attempt that clears the hard gates the incumbent failed is an improvement
    without a vote. One that fails a gate the incumbent cleared is a regression. When both attempts have the same gate status and both record a measured-failure count, the lower count wins before a visual comparison.
 4. **Blinded and position-independent.** Otherwise a new attempt is compared with the incumbent by the referee,
@@ -156,7 +191,8 @@ cancellations and out-of-memory failures are not parameter problems and keep usi
 [optimizer]
 enabled = true
 mode = "auto"              # auto applies the proposal; advise records it and changes nothing
-stages = ["D1", "D2", "D3"]
+chooser = "model"          # model | preset | retry
+stages = ["D1", "D2", "D3", "D8", "D10"]
 max_attempts = 3
 plateau_limit = 1
 blinded_comparison = true
@@ -169,11 +205,11 @@ When a supported stage records an episode, `optimizer/episodes.jsonl` contains e
 it was shown under `card`), the settings an attempt actually ran with, its outcome (`baseline`,
 `material_improvement`, `regression`, `no_meaningful_difference`, `uncertain`, `failed_hard_gate`), which attempt was
 the best afterwards, the attempt's check results (`checks`), the change that produced it (`operation`,
-`target_check`) and whether that change fixed its target (`verification`).
+`target_check`) and the observed verification result (`verification`). New attempt rows also carry `observations`, a mapping from measured check IDs to short values in words. When a correction runs, `parent_iteration` and `parent_evidence_id` identify the candidate whose settings it inherited. A `fixed` result requires a previously failed target to pass while all previously passing checks still pass. Lost evidence produces `inconclusive` when it prevents verifying a fix. Earlier rows may contain only verdicts. Use the stage’s `measurements.json` for full values and the evidence ID of the accepted candidate for comparisons across a rollback.
 
 `scripts/repair_bench.py` replays saved failures through the older prompt and the failure card with the live model
-and counts usable proposals, changes that fit the failed check, diagnoses that blame non-defects, and seconds per
-call (test tier T1r in the [plan](plan.md#7-tests-and-the-data-they-leave)). The loop changes generation settings during the run. Its episodes can support later evaluation or training. The shipped optimizer does not update the 9B model weights.
+using the reference approved at the time of the attempt and recoverable worker/ComfyUI settings. It counts usable proposals, changes that fit the failed check, diagnoses mentioning raw mesh metrics, and seconds per
+call (test tier T1r in the [plan](plan.md#7-tests-and-the-data-they-leave)). The replay also scores `first_choice`, the first offered operation and target without a model call. That baseline has no numeric parameters or generated asset. The loop changes generation settings during the run. Its episodes can support later evaluation or training. The shipped optimizer does not update the 9B model weights.
 
 ### Measuring it
 

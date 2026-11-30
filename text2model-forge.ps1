@@ -437,7 +437,20 @@ function Ensure-ComfyUI {
     }
 }
 
+function Install-ComfyNodes {
+    # Our own ComfyUI nodes (the vectorized surface net); copied on every start so an update is picked up.
+    $target = Join-Path $script:ComfyRoot "ComfyUI\custom_nodes"
+    $source = Join-Path $script:RepoRoot "resources\comfy_nodes"
+    if (-not (Test-Path -LiteralPath $target) -or -not (Test-Path -LiteralPath $source)) { return }
+    foreach ($node in Get-ChildItem -LiteralPath $source -Directory) {
+        $destination = Join-Path $target $node.Name
+        New-Item -ItemType Directory -Force -Path $destination | Out-Null
+        Copy-Item -Path (Join-Path $node.FullName "*.py") -Destination $destination -Force
+    }
+}
+
 function Start-ComfyUI {
+    Install-ComfyNodes
     if (Test-Url "http://127.0.0.1:8188/system_stats") { return }
     $python = Join-Path $script:ComfyRoot "python_embeded\python.exe"
     if (-not (Test-Path -LiteralPath $python)) {

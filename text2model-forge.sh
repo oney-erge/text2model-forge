@@ -508,8 +508,20 @@ comfy_flag_supported() {
     "$COMFY_PYTHON" "${COMFY_ROOT}/main.py" --help 2>&1 | grep -q -- "$1"
 }
 
+# Our own ComfyUI nodes (the vectorized surface net); copied on every start so an update is picked up.
+install_comfy_nodes() {
+    local node
+    [[ -d "${COMFY_ROOT}/custom_nodes" ]] || return 0
+    for node in "${REPO_ROOT}"/resources/comfy_nodes/*/; do
+        [[ -d "$node" ]] || continue
+        mkdir -p -- "${COMFY_ROOT}/custom_nodes/$(basename -- "$node")"
+        cp -f -- "$node"*.py "${COMFY_ROOT}/custom_nodes/$(basename -- "$node")/"
+    done
+}
+
 start_comfyui() {
     local gpu_mode args=()
+    install_comfy_nodes
     url_ready "http://127.0.0.1:8188/system_stats" && return 0
     if [[ ! -x "$COMFY_PYTHON" || ! -f "${COMFY_ROOT}/main.py" ]]; then
         printf 'No managed ComfyUI runtime is installed; expecting an existing service on port 8188.\n' >&2

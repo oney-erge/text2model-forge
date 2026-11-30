@@ -35,6 +35,16 @@ class Measurements:
     # Leg-like sections between 45% and 75% of the height beyond those that reach the ground: parts hanging above the
     # floor. Meaningful only where the top is the seat or table top (on a chair the backrest is up there).
     hanging_parts: int = 0
+    # The largest piece not joined to the main body, as a share of all faces (a lantern that floats below its hand).
+    largest_floating_share: float = 0.0
+    # Where that piece is sideways, from the main body's middle, as a share of its width (the front faces +Z).
+    floating_offset: float = 0.0
+    # Separate large pieces whose box does not touch the main body's: another object delivered with the asset.
+    separate_objects: int = 0
+    # Outline of the bottom: circle 0.79, square 1.0 (a "square plinth").
+    base_roundness: float | None = None
+    # Where thin walls or strands persist, as (x, z, height) fractions, so a reviewer can look there.
+    thin_locations: list[list[float]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -89,20 +99,29 @@ def _section_points(triangles: np.ndarray, height: float, up: int) -> np.ndarray
 
 
 def _label(mask: np.ndarray) -> np.ndarray:
-    """4-connected components of a boolean grid; 0 is background."""
-    labels = np.where(mask, np.arange(1, mask.size + 1).reshape(mask.shape), 0)
-    while True:
-        grown = labels.copy()
-        for axis, shift in ((0, 1), (0, -1), (1, 1), (1, -1)):
-            neighbour = np.roll(labels, shift, axis=axis)
-            if axis == 0:
-                neighbour[0 if shift == 1 else -1, :] = 0
-            else:
-                neighbour[:, 0 if shift == 1 else -1] = 0
-            grown = np.where(mask & (neighbour > grown), neighbour, grown)
-        if np.array_equal(grown, labels):
-            return labels
-        labels = grown
+    """4-connected components of a boolean grid; 0 is background.
+
+    Pointer jumping, as in ``_face_labels``: growing labels one cell per round took a long thin region hundreds of
+    rounds (176 ms for a 256-cell ring against 1.3 ms here), and measuring one mesh took 2.4 s."""
+    index = np.arange(mask.size).reshape(mask.shape)
+    across = mask[:, :-1] & mask[:, 1:]
+    down = mask[:-1] & mask[1:]
+    a = np.concatenate([index[:, :-1][across], index[:-1][down]])
+    b = np.concatenate([index[:, 1:][across], index[1:][down]])
+    labels = np.arange(mask.size)
+    while len(a):
+        low = np.minimum(labels[a], labels[b])
+        before = labels.copy()
+        np.minimum.at(labels, labels[a], low)
+        np.minimum.at(labels, labels[b], low)
+        while True:
+            jumped = labels[labels]
+            if np.array_equal(jumped, labels):
+                break
+            labels = jumped
+        if np.array_equal(before, labels):
+            break
+    return np.where(mask, labels.reshape(mask.shape) + 1, 0)
 
 
 def _outline(segments: np.ndarray, low: np.ndarray, span: float) -> np.ndarray:
@@ -158,11 +177,33 @@ def _dilate(mask: np.ndarray, radius: int) -> np.ndarray:
     return out
 
 
+def _near(mask: np.ndarray, reach: int) -> np.ndarray:
+    """``mask`` grown by ``reach`` cells in all eight directions."""
+    out = mask.copy()
+    for _ in range(reach):
+        rows = out.copy()
+        rows[1:] |= out[:-1]
+        rows[:-1] |= out[1:]
+        out = rows.copy()
+        out[:, 1:] |= rows[:, :-1]
+        out[:, :-1] |= rows[:, 1:]
+    return out
+
+
 def _thin_parts(mask: np.ndarray) -> np.ndarray:
-    """Cells of a section narrower than about 3.5% of the width: what disappears under a morphological opening."""
+    """Cells of a section narrower than about 3.5% of the width: what disappears under a morphological opening.
+
+    The opening also shaves every sharp corner of a solid part. Those leftovers lie within two cells of what survived,
+    so a thin region counts only if some of it reaches further: kept whole when it does, dropped when it does not. A
+    plain cube used to report four stray strands (one per corner), and box-shaped props came out "unknown"."""
     radius = 4
     opened = _dilate(_erode(mask, radius), radius + 1)
-    return mask & ~opened
+    residue = mask & ~opened
+    beyond = residue & ~_near(opened, 2)
+    if not beyond.any():
+        return beyond
+    labels = _label(residue)
+    return residue & np.isin(labels, np.unique(labels[beyond]))
 
 
 def _regions(mask: np.ndarray) -> list[dict[str, float]]:
@@ -219,8 +260,10 @@ def _roundness(segments: np.ndarray) -> float | None:
     return round(area / best, 3) if best else None
 
 
-def _persistent(per_height: list[list[dict[str, float]]], keep, *, run: int = 3) -> int:
-    """Regions matching ``keep`` that show up at roughly the same place over ``run`` consecutive heights."""
+def _persistent(per_height: list[list[dict[str, float]]], keep, *, run: int = 3,
+                places: list[tuple[float, float, int]] | None = None) -> int:
+    """Regions matching ``keep`` that show up at roughly the same place over ``run`` consecutive heights. ``places``
+    receives (x, z, last height index) of each."""
     chains: list[tuple[float, float, int, int]] = []  # x, z, length, last index
     longest: list[int] = []
     for index, regions in enumerate(per_height):
@@ -232,6 +275,8 @@ def _persistent(per_height: list[list[dict[str, float]]], keep, *, run: int = 3)
             else:
                 chains.append((region["x"], region["z"], 1, index))
     longest = [length for _, _, length, _ in chains if length >= run]
+    if places is not None:
+        places.extend((x, z, last) for x, z, length, last in chains if length >= run)
     return len(longest)
 
 
@@ -241,6 +286,24 @@ def measure(path: Path, *, up: int = 1) -> Measurements:
     labels = _face_labels(mesh)
     ids, counts = np.unique(labels, return_counts=True)
     main = labels == ids[np.argmax(counts)]
+    others = np.delete(counts, np.argmax(counts))
+    largest_floating_share = float(others.max() / counts.sum()) if len(others) else 0.0
+    separate = 0
+    floating_offset = 0.0
+    if len(others):
+        body = triangles[main].reshape(-1, 3)
+        body_low, body_high = body.min(axis=0), body.max(axis=0)
+        gap = 0.02 * float(max(body_high - body_low))
+        rest = np.argsort(-np.where(ids == ids[np.argmax(counts)], 0, counts))[0]
+        largest = triangles[labels == ids[rest]].reshape(-1, 3)
+        floating_offset = float(((largest[:, 0].min() + largest[:, 0].max()) / 2 - (body_low[0] + body_high[0]) / 2)
+                                / max(body_high[0] - body_low[0], 1e-9))
+        for identifier, count in zip(ids, counts):
+            if identifier == ids[np.argmax(counts)] or count < 0.10 * counts.sum():
+                continue
+            piece = triangles[labels == identifier].reshape(-1, 3)
+            if np.any(piece.min(axis=0) > body_high + gap) or np.any(piece.max(axis=0) < body_low - gap):
+                separate += 1
     # Floating pieces are counted separately and kept out of the shape measurements.
     triangles = triangles[main]
     low3, high3 = triangles.reshape(-1, 3).min(axis=0), triangles.reshape(-1, 3).max(axis=0)
@@ -276,9 +339,12 @@ def measure(path: Path, *, up: int = 1) -> Measurements:
     hanging = max(0, middle - supports) if supports else 0
 
     sampled = [_regions(_thin_parts(section(float(fraction)))) for fraction in np.linspace(0.22, 0.82, 16)]
-    sheets = _persistent(sampled, lambda r: r["long"] > 0.12)
+    places: list[tuple[float, float, int]] = []
+    sheets = _persistent(sampled, lambda r: r["long"] > 0.12, places=places)
     strand_candidate = lambda r: 0.004 < r["long"] < 0.04 and r["area"] > 3 / GRID**2
-    strands = _persistent(sampled, lambda r: strand_candidate(r) and r["area"] > 8 / (GRID - 3)**2)
+    strands = _persistent(sampled, lambda r: strand_candidate(r) and r["area"] > 8 / (GRID - 3)**2, places=places)
+    heights = np.linspace(0.22, 0.82, 16)
+    thin_locations = [[round(float(x), 3), round(float(z), 3), round(float(heights[last]), 3)] for x, z, last in places][:8]
     ambiguous_strands = _persistent(sampled, lambda r: strand_candidate(r) and r["area"] <= 8 / (GRID - 3)**2)
 
     floating = int(len(ids) - 1)
@@ -297,7 +363,8 @@ def measure(path: Path, *, up: int = 1) -> Measurements:
         high = triangles[:, :, up].mean(axis=1) > low3[up] + 0.85 * height
         top_area_ratio = float(areas[upward & high].sum() / hull_area) if hull_area else 0.0
     edges = np.sort(np.asarray(mesh.faces)[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1)
-    open_edges = int(np.sum(np.unique(edges, axis=0, return_counts=True)[1] == 1))
+    keys = edges[:, 0].astype(np.int64) * len(mesh.vertices) + edges[:, 1]  # one integer per edge: sorting rows is slow
+    open_edges = int(np.sum(np.unique(keys, return_counts=True)[1] == 1))
     return Measurements(
         triangles=int(len(mesh.faces)),
         supports=supports,
@@ -314,4 +381,9 @@ def measure(path: Path, *, up: int = 1) -> Measurements:
         notes=["Very small thin regions may be rasterized corners or fine strands."] if ambiguous_strands else [],
         ambiguous_strand_regions=ambiguous_strands,
         hanging_parts=hanging,
+        largest_floating_share=round(largest_floating_share, 4),
+        floating_offset=round(floating_offset, 3),
+        separate_objects=separate,
+        base_roundness=_roundness(_section_points(triangles, low3[up] + 0.02 * height, up)),
+        thin_locations=thin_locations,
     )

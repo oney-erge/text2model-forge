@@ -9,6 +9,7 @@ from pydantic import Field, model_validator
 from text2model_forge.paths import source_revision
 
 from .autonomy import AutonomyPolicy
+from .requirements import Requirement, RequirementResult
 from .run_policy import BudgetPolicy, OptimizerPolicy
 from .schemas import StrictModel
 
@@ -313,6 +314,8 @@ class StudioStageState(StrictModel):
     evidence: list[StudioEvidence] = Field(default_factory=list)
     metrics: dict[str, float | int | bool | str | None] = Field(default_factory=dict)
     qwen_reviews: list[StudioQwenReview] = Field(default_factory=list)
+    # This attempt's verdict on each of the user's requirements it can show (requirement_judge).
+    requirement_results: list[RequirementResult] = Field(default_factory=list)
     human_decisions: list[StudioHumanDecision] = Field(default_factory=list)
     error: str | None = None
     # Set by a retry or edit decision; consumed and cleared by the next run
@@ -322,6 +325,18 @@ class StudioStageState(StrictModel):
     # the evidence so a person can see what the judge would change and why. Cleared with the rest of the
     # stage's evidence when an upstream decision invalidates it.
     optimizer_proposals: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RepairRecord(StrictModel):
+    """One change made because a check failed, and whether the same check passed afterwards. The run keeps every
+    record across rollbacks: this is what stops the loop from repeating a repair that does nothing."""
+
+    target: str = Field(min_length=1, max_length=60)
+    stage_id: str = Field(pattern=r"^D(?:10|[0-9])$")  # where the failure was seen and is verified
+    operation: str = Field(min_length=1, max_length=60)
+    iteration: int = Field(default=0, ge=0)  # the attempt that failed
+    owner: str = Field(default="", max_length=8)  # the stage the change acts on, when it is an earlier one
+    outcome: Literal["pending", "fixed", "not_fixed", "inconclusive"] = "pending"
 
 
 class StudioRun(StrictModel):
@@ -410,6 +425,9 @@ class StudioRun(StrictModel):
     release_confirmed_by: str | None = None
     release_confirmed_at: datetime | None = None
     spec: StudioAssetSpec | None = None
+    # What the user asked for, one typed entry each, extracted at D0 and judged at every stage that can show it.
+    requirements: list[Requirement] = Field(default_factory=list, max_length=16)
+    repairs: list[RepairRecord] = Field(default_factory=list, max_length=200)
     stages: list[StudioStageState]
     event_count: int = 0
     # A visibility flag only -- hides a run from the dashboard's default view.

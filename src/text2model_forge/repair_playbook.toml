@@ -4,10 +4,10 @@
 # there, and a short list of changes that address the failed check. The model chooses from the list and words the
 # change; code fills seeds and numbers, applies it, and checks that the targeted check now passes.
 #
-# fixed / not_fixed count how often a change made its targeted check pass in recorded campaigns (the episode log's
-# `verification`). Only measured outcomes update them, never the model, so a weak judgment cannot teach a wrong
-# lesson. They are updated by hand from campaign episodes until a curation script exists (docs/plan.md §8).
-# Every entry names the runs it came from.
+# What a change actually did to a check in saved runs is not written here: scripts/curate_playbook.py counts it from
+# the runs' own check files into repair_outcomes.json. Only measured outcomes go there, never the model's opinion,
+# so a weak judgment cannot teach a wrong lesson. This file holds the hand-written part: likely causes, which
+# changes address them and in what order, and notes.
 version = 1
 
 [stage.D1]
@@ -31,6 +31,40 @@ inputs = "the raw mesh approved at D2"
 repaired_later = "nothing geometric; painting (D8) changes only the surface"
 not_defects = ["vertices", "faces", "triangles"]
 
+# Skills (docs/plan.md §2.8): for a kind of defect, the evidence that shows it, the changes that can act on it, how a
+# fix is confirmed, what has to be rebuilt, and the cost. The failure card carries the matching ones; code, not the
+# model, collects the evidence and verifies.
+
+[[skill]]
+name = "part_missing_or_miscounted"
+handles = ["requirement:part", "requirement:count", "supports", "hanging"]
+evidence = "the concept close up beside the front, quarter and top views; each instance located and counted by code"
+tools = ["concept.emphasize", "route.concept", "route.geometry", "geometry.reseed", "geometry.switch_backend"]
+verification = "the same row passes at the same stage and no passing row starts to fail"
+rebuilds = "the stage that is changed and everything after it"
+cost = "a redraw about 15 s; a new reconstruction about 30 s"
+fallback = "after two ineffective changes, a person decides"
+
+[[skill]]
+name = "wrong_side_or_loose"
+handles = ["requirement:placement", "requirement:attached", "requirement:single", "floating", "single_object"]
+evidence = "front and back views with the head and the item located; the share of the surface that floats apart"
+tools = ["concept.emphasize", "route.concept", "route.geometry"]
+verification = "the side is read from the located boxes and attachment from the mesh"
+rebuilds = "the concept or the reconstruction and everything after it"
+cost = "a redraw about 15 s; a new reconstruction about 30 s"
+fallback = "after two ineffective changes, a person decides"
+
+[[skill]]
+name = "surface_color_or_material"
+handles = ["requirement:color", "requirement:material", "material", "palette", "texture"]
+evidence = "painted views under the same light at D8 and D10, with a crop of the part and its main colors"
+tools = ["surface.repaint", "route.surface", "route.concept"]
+verification = "the row passes on the repainted surface with the shape unchanged"
+rebuilds = "painting and delivery"
+cost = "one repaint about 20 s"
+fallback = "after two ineffective changes, a person decides"
+
 # --- D2 -------------------------------------------------------------------------------------------------------------
 
 [[lever]]
@@ -38,11 +72,9 @@ stage = "D2"
 check = "supports"
 cause = "a counted part hidden behind another in the concept; the 3D model invents geometry it cannot see"
 operations = ["route.concept", "geometry.reseed"]
+show = ["Every leg stands apart and is fully visible, none in front of another."]
+avoid = ["a leg hidden behind another leg", "an extra leg or support"]
 evidence = "the concept beside the four-view render"
-fixed = 0
-not_fixed = 0
-sources = ["stool-speed-24edd66 (3 of 4 runs)", "native-optimizer-ab-d44d590/stool-optimizer-on-1",
-           "smoke-19deec6", "smoke-d35580b"]
 note = "Reseeding the same cutout repeated the extra leg in every recorded run; only a new concept removed it."
 
 [[lever]]
@@ -50,10 +82,9 @@ stage = "D2"
 check = "hanging"
 cause = "a part drawn behind another in the concept, rebuilt as a stub that stops above the floor"
 operations = ["route.concept", "geometry.reseed"]
+show = ["Every part reaches the floor or joins the rest, none drawn behind another."]
+avoid = ["a part hidden behind another", "a stub that stops in mid-air"]
 evidence = "the concept beside the four-view render"
-fixed = 0
-not_fixed = 0
-sources = []
 
 [[lever]]
 stage = "D2"
@@ -62,10 +93,6 @@ cause = "gaps between thin parts closed into webs at the reconstruction's resolu
 operations = ["geometry.set_quality", "geometry.reseed"]
 evidence = "the four-view render"
 effect = "octree_resolution 256 -> 384 keeps narrow gaps open; on one crate the attempt took 85 s instead of 40 s"
-fixed = 3
-not_fixed = 1
-sources = ["static-props-d0c4f3f/barrel (1 -> 0)", "native-optimizer-ab-d44d590/crate-optimizer-on-2 (2 -> 0)",
-           "optimizer-ab-20261127-193804-699933f: crate-on-3 fixed, crate-on-2 not fixed"]
 note = "On slatted crates the gaps between planks also read as sheets; cleanup's remesh fixed one of those."
 
 [[lever]]
@@ -73,10 +100,9 @@ stage = "D2"
 check = "concept_parts"
 cause = "the reconstruction dropped or added a part the concept shows"
 operations = ["geometry.reseed", "geometry.set_quality", "route.concept"]
+show = ["Every part of the object is separate and clearly visible."]
+avoid = ["parts overlapping or hidden behind each other"]
 evidence = "the concept beside the front and 45-degree views"
-fixed = 0
-not_fixed = 0
-sources = []
 note = "If the part is hard to see in the concept itself, a new concept helps more than a new seed."
 
 [[lever]]
@@ -85,9 +111,6 @@ check = "seat_present"
 cause = "the top surface was reconstructed thin or open"
 operations = ["geometry.set_quality", "geometry.reseed"]
 evidence = "the four-view render"
-fixed = 0
-not_fixed = 0
-sources = []
 
 [[lever]]
 stage = "D2"
@@ -95,19 +118,15 @@ check = "upright"
 cause = "the reconstruction is tilted or upside down"
 operations = ["geometry.reseed", "geometry.prepare_input"]
 evidence = "the four-view render"
-fixed = 0
-not_fixed = 0
-sources = []
 
 [[lever]]
 stage = "D2"
 check = "seat_shape"
 cause = "the seat outline was reconstructed with the wrong shape"
 operations = ["geometry.reseed", "route.concept"]
+show = ["The whole seat is seen so that its outline is clear."]
+avoid = ["the seat hidden or cut off"]
 evidence = "the concept beside the four-view render"
-fixed = 0
-not_fixed = 0
-sources = []
 
 # --- D3 -------------------------------------------------------------------------------------------------------------
 
@@ -116,10 +135,9 @@ stage = "D3"
 check = "supports"
 cause = "inherited from the mesh: an extra leg is attached geometry, which cleanup cannot remove"
 operations = ["route.concept"]
+show = ["Every leg stands apart and is fully visible, none in front of another."]
+avoid = ["a leg hidden behind another leg", "an extra leg or support"]
 evidence = "the concept beside the cleaned four-view render"
-fixed = 0
-not_fixed = 0
-sources = ["native-optimizer-ab-d44d590/stool-optimizer-on-1", "smoke-19deec6"]
 note = "Dropping fragments was proposed twice for an attached fourth leg and changed nothing."
 
 [[lever]]
@@ -127,10 +145,9 @@ stage = "D3"
 check = "hanging"
 cause = "inherited from the mesh: a stub leg is attached geometry"
 operations = ["route.concept"]
+show = ["Every part reaches the floor or joins the rest, none drawn behind another."]
+avoid = ["a part hidden behind another", "a stub that stops in mid-air"]
 evidence = "the concept beside the cleaned four-view render"
-fixed = 0
-not_fixed = 0
-sources = []
 
 [[lever]]
 stage = "D3"
@@ -139,9 +156,6 @@ cause = "specks or loose pieces left by reconstruction"
 operations = ["cleanup.set_component_policy", "cleanup.set_voxel_remesh"]
 evidence = "the cleaned four-view render"
 effect = "component_policy drop_fragments removes pieces under 1% of the faces and keeps real parts"
-fixed = 0
-not_fixed = 2
-sources = ["static-props-ee48647/sword", "static-props-ee48647/crate"]
 note = "Two pieces that each hold more than 1% of the faces survive drop_fragments; a remesh can join them."
 
 [[lever]]
@@ -151,9 +165,6 @@ cause = "thin spikes or threads left by reconstruction"
 operations = ["cleanup.set_voxel_remesh", "cleanup.set_component_policy"]
 evidence = "the cleaned four-view render"
 effect = "a voxel remesh at voxel_fraction 0.004-0.005 smooths threads thinner than one voxel"
-fixed = 0
-not_fixed = 2
-sources = ["armed-character-0a61b04", "optimizer-ab-20261127-193804-699933f/crate-optimizer-on-1"]
 note = "On a slatted crate the three strands were plank-gap slivers and edge tabs, which a remesh does not change."
 
 [[lever]]
@@ -162,9 +173,6 @@ check = "sheets"
 cause = "webs between thin parts inherited from the mesh"
 operations = ["cleanup.set_voxel_remesh"]
 evidence = "the cleaned four-view render"
-fixed = 1
-not_fixed = 1
-sources = ["static-props-ee48647/crate", "optimizer-ab-20261127-193804-699933f/crate-optimizer-on-2 (5 -> 0)"]
 note = "Webs are usually decided at D2; raising D2's octree resolution fixed them there."
 
 [[lever]]
@@ -173,6 +181,77 @@ check = "holes"
 cause = "open seams left after welding"
 operations = ["cleanup.set_manifold_policy", "cleanup.set_weld_distance"]
 evidence = "the cleaned four-view render"
-fixed = 0
-not_fixed = 0
-sources = []
+
+# --- Requirements the user asked for (docs/plan.md §5) --------------------------------------------------------------
+# A requirement's id differs per brief (req_part_shield), so these are listed by kind; "requirement:any" is the
+# fallback. The words a new concept or repaint must show come from the requirement itself, not from here.
+
+[stage.D8]
+role = "paints the cleaned shape's surface from the brief"
+inputs = "the cleaned mesh and a paint prompt built from the brief"
+repaired_later = "nothing: the delivery renders show this paint"
+not_defects = []
+
+[stage.D10]
+role = "judges the delivered asset"
+inputs = "the final renders and the per-stage verdicts of every requirement"
+repaired_later = "nothing: the fix is made by going back to the stage that caused it"
+not_defects = []
+
+[[lever]]
+stage = "D1"
+check = "requirement:any"
+cause = "the image model left the requirement out or drew it differently"
+operations = ["concept.emphasize", "concept.reseed", "concept.more_candidates"]
+evidence = "the concept candidates"
+
+[[lever]]
+stage = "D1"
+check = "requirement:count"
+cause = "the image model drew a different number of the part"
+operations = ["concept.reseed", "concept.more_candidates", "concept.emphasize"]
+evidence = "the concept candidates"
+
+[[lever]]
+stage = "D1"
+check = "single_object"
+cause = "the image shows several objects or views"
+operations = ["concept.reseed", "concept.more_candidates"]
+evidence = "the concept candidates"
+
+[[lever]]
+stage = "D1"
+check = "seat_shape"
+cause = "the seat or top was drawn with another shape"
+operations = ["concept.reseed", "concept.more_candidates"]
+evidence = "the concept candidates"
+
+[[lever]]
+stage = "D1"
+check = "original_design"
+cause = "the design copies a known character"
+operations = ["concept.reseed", "concept.more_candidates"]
+evidence = "the concept candidates"
+
+[[lever]]
+stage = "D2"
+check = "requirement:any"
+cause = "the reconstruction lost or changed what the concept shows"
+operations = ["geometry.reseed", "geometry.set_quality", "route.concept"]
+evidence = "the concept beside the shape views"
+note = "If the part is hidden or tiny in the concept itself, a new concept helps more than a new seed."
+
+[[lever]]
+stage = "D3"
+check = "requirement:any"
+cause = "inherited from the mesh, or cleanup removed a small part"
+operations = ["cleanup.set_component_policy", "route.concept"]
+evidence = "the concept beside the cleaned shape views"
+note = "Cleanup cannot add a part. component_policy none keeps pieces that drop_fragments removed."
+
+[[lever]]
+stage = "D8"
+check = "requirement:any"
+cause = "the paint did not carry the color or material"
+operations = ["surface.repaint", "route.concept"]
+evidence = "the painted views"

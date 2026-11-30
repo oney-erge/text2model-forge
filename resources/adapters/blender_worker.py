@@ -2034,7 +2034,8 @@ def _render_diagnostics(
     ]
     if judge_views:
         # A leg directly behind another is invisible from straight on; a three-quarter and a bottom view show it.
-        views += [("quarter", Vector((1.0, -1.0, 0.85)).normalized()), ("bottom", Vector((0, 0, -1)))]
+        views += [("quarter", Vector((1.0, -1.0, 0.85)).normalized()), ("top", Vector((0, 0, 1))),
+                  ("bottom", Vector((0, 0, -1)))]
         camera_data.ortho_scale = max(extents) * 1.35
     for view_name, direction in views:
         if view_name == "bottom":
@@ -2749,7 +2750,10 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
         "source_components": int(source_analysis["connected_components"]),
         "source_finite": bool(source_analysis["finite_coordinates"]),
     }
-    if operation_id == "blender.propose_short_biped_rig":
+    if operation_id == "blender.repair":
+        diagnostics.update(manifold_policy=manifold_policy, voxel_remesh_applied=remesh_report is not None,
+                           voxel_fraction=voxel_fraction, voxel_target_faces=voxel_target_faces)
+    elif operation_id == "blender.propose_short_biped_rig":
         diagnostics.update(probe_diagnostics)
     elif operation_id == "blender.author_short_biped_motion":
         diagnostics.update(motion_diagnostics)

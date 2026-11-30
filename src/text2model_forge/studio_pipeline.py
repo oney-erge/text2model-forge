@@ -5,6 +5,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import io
+import re
 import shutil
 import json
 import os
@@ -67,6 +68,8 @@ from .studio_comfy import (
     hunyuan3d_workflow,
     inpaint_workflow,
     make_chroma_alpha,
+    BACKDROPS,
+    backdrop_for,
     make_humanoid_openpose_guide,
     qwen_image_2512_workflow,
     z_image_turbo_workflow,
@@ -89,8 +92,11 @@ from .studio_store import StudioConflictError, StudioStore
 from .workers import WorkerManager
 from .geometry_metrics import adjust_cutout, silhouette_agreement
 from .source_image import alpha_statistics, extract_subject_cutout
-from .run_policy import budget_report, effective_output_budget
+from .run_policy import bounded_voxel_faces, budget_report, effective_output_budget
 from .studio_autonomy import AutonomyMixin, evidence_iteration
+from .studio_requirements import RequirementsMixin, composed_concept_plan
+from .requirement_judge import mesh_facts
+from .requirements import RequirementResult, base_color_for, current_results, without_negations
 
 
 
@@ -365,18 +371,25 @@ def _whole_asset_prompt_guard(
     return guarded_positive, guarded_negative
 
 
-def _geometry_ready_backdrop_guard(positive: str, negative: str) -> tuple[str, str]:
+def _geometry_ready_backdrop_guard(positive: str, negative: str, key: str = "green") -> tuple[str, str]:
     """Request a background that can be removed deterministically before D2.
 
     D1's hard gate measures the resulting alpha instead of trusting this text,
     but every image backend must receive the same explicit production contract.
     """
+    if key != "green":
+        # The planner is told to write a green screen; for a green asset that wording must name the other color, and
+        # nothing may ask the image model to avoid green.
+        positive = re.sub(r"\b(chroma[- ]?key[\s-]+)green\b", rf"\1{key}", positive, flags=re.I)
+        positive = re.sub(r"\bgreen(?=[\s-]+(?:chroma[- ]?key|screen|background|backdrop))", key, positive, flags=re.I)
+        positive = re.sub(r"#00ff00|RGB near 0,\s*177,\s*64", BACKDROPS[key][0], positive, flags=re.I)
+        negative = ", ".join(item.strip() for item in negative.split(",") if "green" not in item.lower())
     return (
         positive
-        + " Isolated against one flat, evenly lit chroma-key green (#00ff00) background, "
+        + f" Isolated against one flat, evenly lit chroma-key {key} ({BACKDROPS[key][0]}) background, "
         "with a clean silhouette and no cast shadow.",
-        "complex background, scenery, floor line, horizon, cast shadow, green clothing, "
-        "green material, green reflections, "
+        f"complex background, scenery, floor line, horizon, cast shadow, {key} clothing, "
+        f"{key} material, {key} reflections, "
         + negative,
     )
 
@@ -451,6 +464,7 @@ class _Measured:
     failures: list[str] = field(default_factory=list)
     metrics: dict[str, Any] = field(default_factory=dict)
     results: list = field(default_factory=list)
+    values: Any = None
 
     def review(self, stage: StudioStageState, evidence_id: str) -> StudioQwenReview:
         passed = not self.failures
@@ -975,7 +989,7 @@ _SOURCE_LABELS = {
 
 
 
-class StudioCoordinator(AutonomyMixin):
+class StudioCoordinator(AutonomyMixin, RequirementsMixin):
     """Runs one GPU-heavy Studio stage at a time and stops at every human gate."""
 
     def __init__(
@@ -1705,9 +1719,11 @@ class StudioCoordinator(AutonomyMixin):
                 ),
                 defer_shield=False,
             )
+            backdrop = self._backdrop(run)
             direct_positive, direct_negative = _geometry_ready_backdrop_guard(
                 direct_positive,
                 direct_negative,
+                backdrop,
             )
             # ConceptPlan gives the existing Qwen prompt rewriter the same
             # typed contract as a pipeline-authored candidate.  Pad terse but
@@ -1740,6 +1756,7 @@ class StudioCoordinator(AutonomyMixin):
                     effective_prompt, effective_negative = _geometry_ready_backdrop_guard(
                         effective_prompt,
                         effective_negative,
+                        backdrop,
                     )
                 except Exception as exc:
                     instruction_error = f"{type(exc).__name__}: {exc}"
@@ -1842,7 +1859,7 @@ class StudioCoordinator(AutonomyMixin):
             alpha_preview = attempt_root / "candidate-1" / "geometry_ready_rgba.png"
             alpha_error = ""
             try:
-                alpha_metrics = make_chroma_alpha(image, alpha_preview)
+                alpha_metrics = make_chroma_alpha(image, alpha_preview, key=backdrop)
             except Exception as exc:
                 alpha_metrics = {"meaningful_alpha": False}
                 alpha_error = f"{type(exc).__name__}: {exc}"
@@ -1882,6 +1899,7 @@ class StudioCoordinator(AutonomyMixin):
                     "operation_id": "human_direct_qwen_image_prompt",
                     "workflow_strategy": "qwen_image_2512_manual_prompt_v1",
                     "concept_backend": "qwen_image_2512",
+                    "backdrop": backdrop,
                     "human_prompt": True,
                     "qwen_prompt_rewritten": instruction is not None,
                     "equipment_conformance_ok": equipment.conforms,
@@ -2059,6 +2077,7 @@ class StudioCoordinator(AutonomyMixin):
         except Exception as exc:  # a measurement that cannot run leaves the model review in charge
             return _Measured(metrics={"measurement_error": f"{type(exc).__name__}: {exc}"[:200]})
         results = [evaluate_measured(check, values) for check in checks]
+        self._verify(run, stage_id, {item.check.id: item.result for item in results})
         failures = [item for item in results if item.result == "fail" and item.check.severity != "minor"]
         path = folder / "measurements.json"
         _write_json(path, {"measurements": values.to_dict(), "results": [item.model_dump(mode="json") for item in results]})
@@ -2068,6 +2087,7 @@ class StudioCoordinator(AutonomyMixin):
             metrics={"selectable": False, "role": "measurements", "failed": len(failures)},
         )
         return _Measured(
+            values=values,
             failures=[f"{item.check.description}: {item.detail}" for item in failures],
             metrics={"measured_checks": len(results), "measured_failed": len(failures)},
             results=results,
@@ -2146,36 +2166,124 @@ class StudioCoordinator(AutonomyMixin):
         selected = approval.selected_evidence_id if approval else None
         return next((dict(item.metrics) for item in stage.evidence if item.evidence_id == selected), {})
 
+    @staticmethod
+    def _seen_on_this_shape(run: StudioRun, folder: Path) -> dict[str, RequirementResult]:
+        """The shape and state D2 passed on a mesh cleanup left almost untouched (under 0.5% of the picture): D3 does
+        not ask again. Small parts, counts, sides and attachment are always looked at on the cleaned mesh: losing one
+        changes very few pixels."""
+        report = folder / "blender" / "comparison_report.json"
+        try:
+            changed = float(json.loads(report.read_text(encoding="utf-8"))["maximum_material_change_fraction"])
+        except (OSError, ValueError, KeyError):
+            return {}
+        if changed > 0.005:
+            return {}
+        whole = {item.id for item in run.requirements if item.kind in {"shape", "state"}}
+        return {
+            item.requirement_id: item.model_copy(update={
+                "stage_id": "D3", "method": "check",
+                "detail": f"seen at D2 on this shape; cleanup changed {changed:.1%} of the picture"})
+            for item in current_results(run.stage("D2")) if item.result == "pass" and item.requirement_id in whole
+        }
+
+    def _judge_shape(
+        self, run: StudioRun, stage_id: str, mesh: Path | None, folder: Path, measured: "_Measured", *, views: Path,
+        known: dict[str, RequirementResult] | None = None,
+    ) -> list:
+        """D2/D3: every shape requirement judged on single views of the untextured mesh, with its measurements."""
+        applicable = [item for item in run.requirements if item.applies_to(stage_id)]
+        if not applicable or mesh is None:
+            return []
+        known = {**(known or {}), **self._known_from_checks(run, stage_id, measured.results)}
+        if not self._shape_views(views) and Path(mesh).is_file() and any(item.id not in known for item in applicable):
+            script = resource_root() / "adapters" / "render_glb_diagnostic.py"
+            self._run_script([sys.executable, str(script), "--input", str(mesh), "--output",
+                              str(folder / "requirement_views.png"), "--views-dir", str(views)], timeout=300)
+        qwen = self._qwen_factory(run)
+        self._progress(run, stage_id, 0.92, "The reviewer is checking each of your requirements on the 3D shape.")
+        results = self._judge_requirements(
+            run, qwen, stage_id, self._shape_views(views), folder, known=known,
+            facts=mesh_facts(measured.values) if measured.values is not None else (), untextured=True,
+            values=measured.values,
+        )
+        self._record_requirements(run, stage_id, results, folder,
+                                  artifact=sha256_file(mesh) if Path(mesh).is_file() else "")
+        return results
+
+    @staticmethod
+    def _backdrop(run: StudioRun) -> str:
+        """The concept backdrop for this run: one the asset's own colors do not use."""
+        words = [run.description, run.must_have_features or ""]
+        if run.spec is not None:
+            words += [run.spec.description, run.spec.creative_direction, *run.spec.materials, *run.spec.locked_features]
+        return backdrop_for(" ".join(words))
+
+    def _record_concept_verdicts(
+        self, run: StudioRun, stage: StudioStageState, folder: Path, checks: list, results: list, *,
+        artifact: str = "", others: dict[str, list] | None = None,
+    ) -> None:
+        """The chosen concept's checks and requirement verdicts, in the files the repair loop reads; the other
+        candidates' verdicts stay with them, so choosing one of those later reads its own."""
+        self._verify(run, "D1", {item.check.id: item.result for item in checks})
+        if checks:
+            path = folder / "checklist.json"
+            _write_json(path, {"results": [item.model_dump(mode="json") for item in checks]})
+            self.store.evidence(
+                run, "D1", path, evidence_id=f"d1-i{stage.iteration:02d}-checklist", label="Checks on the chosen concept",
+                media_type="application/json", metrics={"selectable": False, "role": "checklist"},
+            )
+        self._record_requirements(run, "D1", results, folder, artifact=artifact, others=others)
+        if artifact:
+            self._selected(run, "D1", artifact)
+
     def _check_concept_requirements(
         self, run: StudioRun, qwen: Any, checks: list, image: Path, cutout: Path | None, folder: Path,
-        *, evidence_id: str, iteration: int,
-    ) -> dict[str, Any]:
-        """``requirements_ok`` True/False (None: not verifiable) and the failures, with the answers kept as evidence."""
-        if not checks:
-            return {}
+        *, evidence_id: str, iteration: int, usable: bool = True,
+    ) -> tuple[dict[str, Any], list, list]:
+        """``requirements_ok`` True/False (None: not verifiable) and the failures, with the answers kept as evidence;
+        also the concept check results and the verdict on each of the user's requirements for this candidate."""
+        judged = bool(run.requirements) and callable(getattr(qwen, "judge_requirements", None))
+        if not checks and not judged:
+            return {}, [], []
         views = {"concept": image}
-        try:
-            if cutout is not None:
-                views["concept_lower"] = lower_part(image, cutout, folder / "lower_part.png")
-            results = qwen.visual_checks(checks, views)
-        except Exception as exc:
-            return {"requirements_ok": None, "requirement_failures": f"check failed: {type(exc).__name__}: {exc}"[:300]}
+        results: list = []
+        if checks:
+            try:
+                if cutout is not None:
+                    views["concept_lower"] = lower_part(image, cutout, folder / "lower_part.png")
+                results = list(qwen.visual_checks(checks, views))
+            except Exception as exc:
+                return {"requirements_ok": None,
+                        "requirement_failures": f"check failed: {type(exc).__name__}: {exc}"[:300]}, [], []
+        # A concept that already failed a cheap gate can never be approved: no judge calls for it.
+        wanted = self._judge_requirements(
+            run, qwen, "D1", {"concept": image}, folder, known=self._known_from_checks(run, "D1", results),
+            cutout=cutout,
+        ) if usable else []
         path = folder / "requirements_result.json"
-        _write_json(path, {"results": [item.model_dump(mode="json") for item in results]})
+        _write_json(path, {"results": [item.model_dump(mode="json") for item in results],
+                           "requirements": [item.model_dump(mode="json") for item in wanted]})
+        texts = {item.id: item.text for item in run.requirements}
+        severity = {item.id: item.severity for item in run.requirements}
         failed = [item for item in results if item.result == "fail" and item.check.severity != "minor"]
+        unmet = [item for item in self._failed_requirements(run, wanted) if item.method == "judge"]
         unknown = [item for item in results if item.result == "unknown" and item.check.severity == "critical"]
-        outcome = False if failed else None if unknown else True
+        unsure = [item for item in wanted if item.result == "unknown" and severity.get(item.requirement_id) == "critical"]
+        outcome = False if failed or unmet else None if unknown or unsure or (judged and not usable) else True
         self.store.evidence(
             run, "D1", path, evidence_id=f"{evidence_id}-requirements", label=f"Brief requirements, {evidence_id}",
             media_type="application/json",
             metrics={"iteration": iteration, "selectable": False, "role": "concept_requirements",
                      "requirements_ok": outcome},
         )
+        described = [f"{item.check.description} ({item.detail[:120]})" for item in failed or unknown]
+        described += [f"{texts[item.requirement_id]} ({item.detail[:120]})" for item in unmet or ([] if failed else unsure)]
         return {
             "requirements_ok": outcome,
-            "requirement_failed": ",".join(item.check.id for item in failed),
-            "requirement_failures": "; ".join(f"{item.check.description} ({item.detail[:120]})" for item in failed or unknown)[:500],
-        }
+            "requirement_failed": ",".join([*(item.check.id for item in failed), *(item.requirement_id for item in unmet)]),
+            "requirement_failures": "; ".join(described)[:500],
+            "requirements_unmet": len(failed) + len(unmet),
+        }, results, wanted
 
     def _ingest_candidate_image(self, run: StudioRun, image_bytes: bytes, filename: str, *, source: bool = False) -> None:
         """Turn one supplied image into the D1 candidate under review: alpha, quality, conformance, evidence,
@@ -2255,7 +2363,7 @@ class StudioCoordinator(AutonomyMixin):
             else []
         )
         # A supplied picture is checked and reported, never regenerated: it is the user's reference.
-        requirement_metrics = self._check_concept_requirements(
+        requirement_metrics, check_results, requirement_results = self._check_concept_requirements(
             run, qwen, concept_checks, image, alpha_preview, attempt_root, evidence_id=evidence_id, iteration=iteration,
         )
         metrics = _image_metrics(image)
@@ -2305,12 +2413,16 @@ class StudioCoordinator(AutonomyMixin):
         )
         self._progress(run, "D1", 0.82, labels["reviewing"])
         try:
-            review = qwen.review_concepts(
-                run.spec,
-                stage,
-                candidates,
-                comparison_board=comparison_board,
-            )
+            if requirement_results and self._checklist_decides(run, qwen):
+                review = self._verdict_review(run, stage, "D1", requirement_results, evidence_id,
+                                              note="Your picture was checked against your requirements.")
+            else:
+                review = qwen.review_concepts(
+                    run.spec,
+                    stage,
+                    candidates,
+                    comparison_board=comparison_board,
+                )
         except Exception as exc:
             review = StudioQwenReview(
                 review_id=f"d1.{labels['review_prefix']}.unavailable-{iteration:02d}",
@@ -2325,6 +2437,10 @@ class StudioCoordinator(AutonomyMixin):
                 hard_requirements_satisfied=False,
                 request_human_review=True,
             )
+        if requirement_results:
+            self._record_concept_verdicts(run, stage, attempt_root, check_results, requirement_results,
+                                          artifact=evidence_id)
+            review = self._apply_requirements(run, review, requirement_results)
         stage.qwen_reviews.append(review)
         review_path = attempt_root / "qwen_review.json"
         _write_json(review_path, review.model_dump(mode="json"))
@@ -2378,6 +2494,7 @@ class StudioCoordinator(AutonomyMixin):
         spec = qwen.compile_spec(brief)
         run.spec = spec
         run.title = spec.title
+        self._extract_requirements(run, qwen)
         root = self.store.run_root(run.run_id)
         spec_path = root / "D0_brief" / "asset_spec.json"
         _write_json(spec_path, spec.model_dump(mode="json"))
@@ -2445,10 +2562,21 @@ class StudioCoordinator(AutonomyMixin):
                 item.category == "shield" and item.side == "left" for item in spec.equipment
             ),
         }
+        # What cannot be delivered is said now, not after minutes of generation (docs/plan.md §4).
+        weapons = [item for item in spec.equipment if item.category == "weapon"]
+        unsupported = ""
+        if spec.behavior == "deformable_animated" and run.stage("D7").applicable and (
+                len(weapons) != 1 or weapons[0].side == "left"):
+            unsupported = (f"Motion clips need exactly one weapon in the right hand (this asset has {len(weapons)}): "
+                           "the run will stop at motion and keep the mesh and rig.")
+            stage.metrics["motion_unsupported"] = True
         stage.progress = 1
         stage.state = "approved"
         stage.finished_at = utc_now()
         stage.message = "Description compiled into a typed asset contract and deterministic constraints passed."
+        if unsupported:
+            stage.message = f"{unsupported} {stage.message}"
+            self.store.event(run, "capability_warning", {"stage_id": "D0", "warning": unsupported})
         self.store.event(run, "automatic_gate_passed", {"stage_id": "D0", "metrics": stage.metrics})
 
     def _run_d1(self, run: StudioRun) -> None:
@@ -2497,120 +2625,10 @@ class StudioCoordinator(AutonomyMixin):
                 },
             )
             return
-        stage_overrides = self._begin(
-            run, "D1", "Qwen is planning the next two concept candidates from the full history."
-        )
+        stage_overrides = self._begin(run, "D1", "Preparing the next concept candidates.")
         if run.spec is None:
             raise RuntimeError("D1 requires the compiled D0 specification")
-        qwen = self._qwen_factory(run)
-        correction: ConceptCorrectionPlan | None = None
-        is_rejected_retry = awaiting_correction(stage)
-        if is_rejected_retry:
-            all_selectable = [
-                item
-                for item in stage.evidence
-                if item.media_type.startswith("image/")
-                and item.metrics.get("selectable") is not False
-                and "candidate" in item.evidence_id
-            ]
-            latest_evidence_iteration = max(
-                (int(item.metrics.get("iteration", 0)) for item in all_selectable),
-                default=0,
-            )
-            visible_candidates = [
-                item
-                for item in all_selectable
-                if int(item.metrics.get("iteration", 0)) == latest_evidence_iteration
-            ]
-            latest_rejection = latest_correction(stage)
-            visible_ids = {item.evidence_id for item in visible_candidates}
-            if latest_rejection and latest_rejection.selected_evidence_id:
-                visible_ids.add(latest_rejection.selected_evidence_id)
-            candidate_ids = sorted(visible_ids)
-            comparison_item = next(
-                (
-                    item
-                    for item in reversed(stage.evidence)
-                    if item.evidence_id.endswith("comparison-board")
-                ),
-                None,
-            )
-            comparison_path = (
-                self.store.artifact_path(run.run_id, comparison_item.relative_path)
-                if comparison_item is not None
-                else None
-            )
-            if comparison_path is None and visible_candidates:
-                comparison_path = _concept_comparison_board(
-                    self.store,
-                    run,
-                    stage,
-                    [
-                        (
-                            item.evidence_id,
-                            self.store.artifact_path(run.run_id, item.relative_path),
-                            dict(item.metrics),
-                        )
-                        for item in visible_candidates
-                    ],
-                    self.store.run_root(run.run_id)
-                    / "D1_concept"
-                    / f"correction_history_before_i{stage.iteration:02d}.png",
-                )
-            correction = qwen.concept_correction_plan(
-                run.spec,
-                stage,
-                candidate_ids,
-                comparison_board=comparison_path,
-            )
-            plan: ConceptPlan | ConceptCorrectionPlan = correction
-        else:
-            plan = qwen.concept_plan(run.spec, stage)
-        # A correction routed back from a later stage (docs/plan.md §2.4): what the new drawing must make visible goes
-        # first in the prompt, and the observed error into the negative prompt. The brief checks still run on it.
-        show = [str(item).strip() for item in stage_overrides.get("concept_show") or [] if str(item).strip()][:3]
-        avoid = [str(item).strip() for item in stage_overrides.get("concept_avoid") or [] if str(item).strip()][:3]
-        if (show or avoid) and isinstance(plan, ConceptPlan):
-            plan = plan.model_copy(update={
-                "positive_prompt": (" ".join(f"{item.rstrip('.')}." for item in show) + " " + plan.positive_prompt)[:1400],
-                "negative_prompt": ", ".join([plan.negative_prompt, *avoid])[:700],
-            })
-        # A human "retry"/"edit" may pin the first seed for this one attempt, so
-        # a candidate they liked can be re-rolled deterministically instead of
-        # accepting whatever Qwen proposes next. The second seed stays Qwen's so
-        # the attempt still offers a genuine alternative to compare against.
-        pinned_seed = stage_overrides.get("seed")
-        if pinned_seed is not None:
-            # Shape already enforced at decision time by
-            # studio_models.validate_stage_overrides, so the human got an
-            # immediate error rather than an asynchronously failed stage.
-            validate_stage_overrides(stage_overrides)
-            other = next((item for item in plan.seeds if item != pinned_seed), pinned_seed + 1)
-            plan.seeds = [pinned_seed, other]
-        candidate_budget = int(stage_overrides.get("concept_candidates", run.concept_candidates))
-        if gate_owner(run.autonomy, "D1") == "ai" and "concept_candidates" not in stage_overrides:
-            # Only the reviewer chooses, and it looks at concept_review_limit images: rendering more is wasted.
-            candidate_budget = max(2, min(candidate_budget, run.concept_review_limit))
-        concept_width = int(stage_overrides.get("concept_width", run.concept_width))
-        concept_height = int(stage_overrides.get("concept_height", run.concept_height))
-        candidate_seeds = list(plan.seeds)
-        while len(candidate_seeds) < candidate_budget:
-            # Golden-ratio Weyl sequence: deterministic, non-repeating within
-            # this bounded list, and far enough apart to avoid adjacent-seed
-            # correlation without asking the small planner for a larger JSON.
-            candidate = (candidate_seeds[-1] + 0x9E3779B97F4A7C15) % (2**63 - 1)
-            if candidate not in candidate_seeds:
-                candidate_seeds.append(candidate)
-        attempt_root = self.store.run_root(run.run_id) / "D1_concept" / f"iteration-{stage.iteration:02d}"
-        _write_json(
-            attempt_root / "qwen_plan.json",
-            {
-                "plan": plan.model_dump(mode="json"),
-                "mode": "targeted_correction" if correction else "new_generation",
-                "history_iteration": stage.iteration,
-            },
-        )
-        self._progress(run, "D1", 0.12, "Qwen plan is ready; selecting the installed ComfyUI concept backend.")
+        # Which concept model draws decides how the prompt is written, so the backend is chosen first.
         comfy = self._comfy_factory(run)
         self._register_comfy(run.run_id, comfy)
         controlnet_provider = getattr(comfy, "controlnets", None)
@@ -2672,6 +2690,127 @@ class StudioCoordinator(AutonomyMixin):
         use_generator_model = use_qwen_image_generation or use_z_image_generation
         if not use_generator_model and run.checkpoint not in comfy.checkpoints():
             raise RuntimeError(f"required ComfyUI checkpoint is not installed: {run.checkpoint}")
+        qwen = self._qwen_factory(run)
+        correction: ConceptCorrectionPlan | None = None
+        is_rejected_retry = awaiting_correction(stage)
+        # A person's written correction needs the planner to interpret it. Otherwise the generator-model backends
+        # get a prompt written by code from the requirements: they run without a negative prompt, so a planner
+        # naming what to avoid draws it, and its two calls cost about five seconds each.
+        note = latest_correction(stage)
+        composed = use_generator_model and bool(run.requirements) and not (
+            is_rejected_retry and note is not None and note.actor == "human" and note.comment.strip())
+        if composed:
+            plan: ConceptPlan | ConceptCorrectionPlan = composed_concept_plan(run, stage)
+        elif is_rejected_retry:
+            all_selectable = [
+                item
+                for item in stage.evidence
+                if item.media_type.startswith("image/")
+                and item.metrics.get("selectable") is not False
+                and "candidate" in item.evidence_id
+            ]
+            latest_evidence_iteration = max(
+                (int(item.metrics.get("iteration", 0)) for item in all_selectable),
+                default=0,
+            )
+            visible_candidates = [
+                item
+                for item in all_selectable
+                if int(item.metrics.get("iteration", 0)) == latest_evidence_iteration
+            ]
+            latest_rejection = latest_correction(stage)
+            visible_ids = {item.evidence_id for item in visible_candidates}
+            if latest_rejection and latest_rejection.selected_evidence_id:
+                visible_ids.add(latest_rejection.selected_evidence_id)
+            candidate_ids = sorted(visible_ids)
+            comparison_item = next(
+                (
+                    item
+                    for item in reversed(stage.evidence)
+                    if item.evidence_id.endswith("comparison-board")
+                ),
+                None,
+            )
+            comparison_path = (
+                self.store.artifact_path(run.run_id, comparison_item.relative_path)
+                if comparison_item is not None
+                else None
+            )
+            if comparison_path is None and visible_candidates:
+                comparison_path = _concept_comparison_board(
+                    self.store,
+                    run,
+                    stage,
+                    [
+                        (
+                            item.evidence_id,
+                            self.store.artifact_path(run.run_id, item.relative_path),
+                            dict(item.metrics),
+                        )
+                        for item in visible_candidates
+                    ],
+                    self.store.run_root(run.run_id)
+                    / "D1_concept"
+                    / f"correction_history_before_i{stage.iteration:02d}.png",
+                )
+            correction = qwen.concept_correction_plan(
+                run.spec,
+                stage,
+                candidate_ids,
+                comparison_board=comparison_path,
+            )
+            plan = correction
+        else:
+            plan = qwen.concept_plan(run.spec, stage)
+        # A correction routed back from a later stage (docs/plan.md §2.4): what the new drawing must make visible goes
+        # first in the prompt, and the observed error into the negative prompt. The brief checks still run on it.
+        show = [str(item).strip() for item in stage_overrides.get("concept_show") or [] if str(item).strip()][:3]
+        avoid = [str(item).strip() for item in stage_overrides.get("concept_avoid") or [] if str(item).strip()][:3]
+        absent = [item.subject for item in run.requirements if item.kind == "absent"]
+        if absent:
+            plan = plan.model_copy(update={"positive_prompt": without_negations(plan.positive_prompt, absent)})
+        if show or avoid:
+            plan = plan.model_copy(update={
+                "positive_prompt": (" ".join(f"{item.rstrip('.')}." for item in show) + " " + plan.positive_prompt)[:1400],
+                "negative_prompt": ", ".join([plan.negative_prompt, *avoid])[:700],
+            })
+        # A human "retry"/"edit" may pin the first seed for this one attempt, so
+        # a candidate they liked can be re-rolled deterministically instead of
+        # accepting whatever Qwen proposes next. The second seed stays Qwen's so
+        # the attempt still offers a genuine alternative to compare against.
+        pinned_seed = stage_overrides.get("seed")
+        if pinned_seed is not None:
+            # Shape already enforced at decision time by
+            # studio_models.validate_stage_overrides, so the human got an
+            # immediate error rather than an asynchronously failed stage.
+            validate_stage_overrides(stage_overrides)
+            other = next((item for item in plan.seeds if item != pinned_seed), pinned_seed + 1)
+            plan.seeds = [pinned_seed, other]
+        candidate_budget = int(stage_overrides.get("concept_candidates", run.concept_candidates))
+        if gate_owner(run.autonomy, "D1") == "ai" and "concept_candidates" not in stage_overrides:
+            # Only the reviewer chooses, and it looks at concept_review_limit images: rendering more is wasted.
+            candidate_budget = max(2, min(candidate_budget, run.concept_review_limit))
+        concept_width = int(stage_overrides.get("concept_width", run.concept_width))
+        concept_height = int(stage_overrides.get("concept_height", run.concept_height))
+        candidate_seeds = list(plan.seeds)
+        while len(candidate_seeds) < candidate_budget:
+            # Golden-ratio Weyl sequence: deterministic, non-repeating within
+            # this bounded list, and far enough apart to avoid adjacent-seed
+            # correlation without asking the small planner for a larger JSON.
+            candidate = (candidate_seeds[-1] + 0x9E3779B97F4A7C15) % (2**63 - 1)
+            if candidate not in candidate_seeds:
+                candidate_seeds.append(candidate)
+        attempt_root = self.store.run_root(run.run_id) / "D1_concept" / f"iteration-{stage.iteration:02d}"
+        self._progress(run, "D1", 0.12, "The concept prompt is ready.")
+        _write_json(
+            attempt_root / "qwen_plan.json",
+            {
+                "plan": plan.model_dump(mode="json"),
+                "mode": "composed_from_requirements" if composed
+                        else "targeted_correction" if correction else "new_generation",
+                "history_iteration": stage.iteration,
+            },
+        )
         pose_guided = not use_generator_model and run.spec.anatomy_family == "humanoid" and (
             correction is None or correction.operation_id == "regenerate_complete_asset"
         )
@@ -2695,9 +2834,11 @@ class StudioCoordinator(AutonomyMixin):
             plan.negative_prompt,
             defer_shield=not use_generator_model,
         )
+        backdrop = self._backdrop(run)
         effective_positive, effective_negative = _geometry_ready_backdrop_guard(
             effective_positive,
             effective_negative,
+            backdrop,
         )
         applied_loras: list[tuple[str, float]] = [
             (name, strength)
@@ -2718,6 +2859,7 @@ class StudioCoordinator(AutonomyMixin):
         plain_positive, plain_negative = _geometry_ready_backdrop_guard(
             plain_positive,
             plan.negative_prompt,
+            backdrop,
         )
         # What the brief asks for, checked on every candidate before any 3D work is spent on it. A generated
         # character must also be an original design (a goblin came out as a copy of a franchise character).
@@ -2770,7 +2912,7 @@ class StudioCoordinator(AutonomyMixin):
         qwen_instruction_error = ""
         qwen_edit_prompt = effective_positive
         qwen_edit_negative = " " if use_qwen_image_generation else effective_negative
-        if use_qwen_image_generation:
+        if use_qwen_image_generation and not composed:
             rewriter = getattr(qwen, "image_edit_instruction", None)
             if callable(rewriter):
                 try:
@@ -2786,6 +2928,7 @@ class StudioCoordinator(AutonomyMixin):
                     qwen_edit_prompt, qwen_edit_negative = _geometry_ready_backdrop_guard(
                         qwen_edit_prompt,
                         qwen_edit_negative,
+                        backdrop,
                     )
                     instruction_path = attempt_root / "qwen_image_edit_instruction.json"
                     _write_json(instruction_path, qwen_edit_instruction.model_dump(mode="json"))
@@ -2870,6 +3013,7 @@ class StudioCoordinator(AutonomyMixin):
             },
         )
         candidates: list[tuple[str, Path, dict[str, object]]] = []
+        verdicts: dict[str, tuple[list, list]] = {}
         source_upload = None
         mask_upload = None
         correction_source: Path | None = None
@@ -2925,7 +3069,8 @@ class StudioCoordinator(AutonomyMixin):
         qwen_supports_vision_presence = callable(getattr(qwen, "visual_presence", None))
         ai_chooses = gate_owner(run.autonomy, "D1") == "ai" and "concept_candidates" not in stage_overrides
         planned = len(candidate_seeds)
-        if concept_checks:
+        checked = bool(concept_checks) or (bool(run.requirements) and callable(getattr(qwen, "judge_requirements", None)))
+        if checked:
             limit = max(planned, int(self._stage_settings(run, "D1").get("requirement_max_candidates", 6)))
             while len(candidate_seeds) < limit:
                 candidate = (candidate_seeds[-1] + 0x9E3779B97F4A7C15) % (2**63 - 1)
@@ -2934,7 +3079,7 @@ class StudioCoordinator(AutonomyMixin):
         for index, seed in enumerate(candidate_seeds, start=1):
             met = any(item[2].get("selectable") is True and item[2].get("requirements_ok") is True for item in candidates)
             # The judge needs one candidate that meets the brief; a person gets the configured number to compare.
-            if concept_checks and met and (ai_chooses or index > planned):
+            if checked and met and (ai_chooses or index > planned):
                 break
             evidence_id = f"d1-i{stage.iteration:02d}-candidate-{index}"
             self._progress(
@@ -3112,7 +3257,7 @@ class StudioCoordinator(AutonomyMixin):
             alpha_preview = attempt_root / f"candidate-{index}" / "geometry_ready_rgba.png"
             alpha_error = ""
             try:
-                alpha_metrics = make_chroma_alpha(image, alpha_preview)
+                alpha_metrics = make_chroma_alpha(image, alpha_preview, key=backdrop)
             except Exception as exc:
                 alpha_metrics = {"meaningful_alpha": False}
                 alpha_error = f"{type(exc).__name__}: {exc}"
@@ -3121,6 +3266,7 @@ class StudioCoordinator(AutonomyMixin):
                 image,
                 alpha_preview,
                 minimum_score=run.concept_min_quality_score,
+                backdrop=backdrop,
             )
             if alpha_preview is not None:
                 self.store.evidence(
@@ -3163,10 +3309,12 @@ class StudioCoordinator(AutonomyMixin):
                     "quality_gate_passed": quality.hard_requirements_satisfied,
                 },
             )
-            requirement_metrics = self._check_concept_requirements(
+            requirement_metrics, check_results, wanted_results = self._check_concept_requirements(
                 run, qwen, concept_checks, image, alpha_preview, attempt_root / f"candidate-{index}",
                 evidence_id=evidence_id, iteration=stage.iteration,
+                usable=equipment_conformance.conforms and quality.hard_requirements_satisfied,
             )
+            verdicts[evidence_id] = (check_results, wanted_results)
             metrics = _image_metrics(image)
             metrics.update(
                 {
@@ -3185,6 +3333,7 @@ class StudioCoordinator(AutonomyMixin):
                         equipment_conformance.conforms and quality.hard_requirements_satisfied
                     ),
                     "operation_id": correction.operation_id if correction else "regenerate_complete_asset",
+                    "backdrop": backdrop,
                     "base_evidence_id": correction.base_evidence_id if correction else "",
                     "workflow_strategy": workflow_strategy,
                     "concept_backend": (
@@ -3274,12 +3423,20 @@ class StudioCoordinator(AutonomyMixin):
             )
         else:
             try:
-                review = qwen.review_concepts(
-                    run.spec,
-                    stage,
-                    review_candidates,
-                    comparison_board=comparison_board,
-                )
+                first = (meeting or review_candidates)[0][0]
+                judged_first = verdicts.get(first, ([], []))[1]
+                if judged_first and self._checklist_decides(run, qwen):
+                    review = self._verdict_review(
+                        run, stage, "D1", judged_first, first, ranking=[item[0] for item in review_candidates],
+                        note=f"{len(meeting)} of {len(candidates)} candidates meet every checked requirement.",
+                    )
+                else:
+                    review = qwen.review_concepts(
+                        run.spec,
+                        stage,
+                        review_candidates,
+                        comparison_board=comparison_board,
+                    )
             except Exception as exc:
                 review = StudioQwenReview(
                     review_id=f"d1.qwen.unavailable-{stage.iteration:02d}",
@@ -3297,7 +3454,7 @@ class StudioCoordinator(AutonomyMixin):
                     hard_requirements_satisfied=False,
                     request_human_review=True,
                 )
-        if concept_checks and review_candidates and not meeting:
+        if checked and review_candidates and not meeting:
             # The checks decide: a critic that liked a four-legged stool for a three-legged brief is overruled.
             failures = [str(review_candidates[0][2].get("requirement_failures") or "the brief's counts could not be verified")]
             review = review.model_copy(update={
@@ -3311,6 +3468,14 @@ class StudioCoordinator(AutonomyMixin):
             # A veto that names no defect does not outweigh passing every check from the brief: in a live run the
             # broad critic vetoed six good tripods this way, each costing another generation.
             review = review.model_copy(update={"hard_requirements_satisfied": True})
+        chosen = review.recommended_evidence_id or (review_candidates[0][0] if review_candidates else "")
+        check_results, wanted_results = verdicts.get(chosen, ([], []))
+        if wanted_results or check_results:
+            self._record_concept_verdicts(
+                run, stage, attempt_root, check_results, wanted_results, artifact=chosen,
+                others={key: value[1] for key, value in verdicts.items()},
+            )
+            review = self._apply_requirements(run, review, wanted_results)
         stage.qwen_reviews.append(review)
         review_path = attempt_root / "qwen_review.json"
         _write_json(review_path, review.model_dump(mode="json"))
@@ -3343,7 +3508,8 @@ class StudioCoordinator(AutonomyMixin):
         }
         stage.progress = 1
         stage.finished_at = utc_now()
-        automatically_retry = (
+        judged_miss = bool(wanted_results) and any(item[2].get("selectable") is True for item in candidates)
+        automatically_retry = not judged_miss and (
             not any(item[2].get("selectable") is True for item in candidates)
             or (
                 is_rejected_retry
@@ -3574,7 +3740,8 @@ class StudioCoordinator(AutonomyMixin):
             shutil.copyfile(self.store.artifact_path(run.run_id, cutout.relative_path), rgba_seed)
             alpha_metrics = alpha_statistics(rgba_seed)
         else:
-            alpha_metrics = make_chroma_alpha(selected_concept, rgba_seed)
+            alpha_metrics = make_chroma_alpha(
+                selected_concept, rgba_seed, key=str(concept_evidence.metrics.get("backdrop") or "green"))
         # Optimizer operation geometry.prepare_input: some backends fail on a cut-out with halo pixels or a
         # subject that touches the frame. Applied here, deterministically, and recorded with the evidence.
         erosion_px = int(settings.get("alpha_erosion_px", 0) or 0)
@@ -3626,6 +3793,7 @@ class StudioCoordinator(AutonomyMixin):
                 steps=int(settings.get("steps", 50)),
                 cfg=float(settings.get("cfg", 5.0)),
                 octree_resolution=int(settings.get("octree_resolution", 256)),
+                fast_mesher=bool(getattr(comfy, "has_node", None)) and comfy.has_node("T2MFSurfaceNet"),
             )
             produced = comfy.generate(
                 workflow=workflow,
@@ -3698,10 +3866,10 @@ class StudioCoordinator(AutonomyMixin):
         self._progress(run, "D2", 0.78, "Building deterministic four-view geometry evidence.")
         diagnostic = attempt_root / "geometry_diagnostic.png"
         script = resource_root() / "adapters" / "render_glb_diagnostic.py"
-        completed = self._run_script(
-            [sys.executable, str(script), "--input", str(geometry_output), "--output", str(diagnostic)],
-            timeout=300,
-        )
+        command = [sys.executable, str(script), "--input", str(geometry_output), "--output", str(diagnostic)]
+        if run.requirements:
+            command += ["--views-dir", str(attempt_root / "views")]
+        completed = self._run_script(command, timeout=300)
         if completed.returncode != 0 or not diagnostic.is_file():
             raise RuntimeError(f"geometry diagnostic failed: {completed.stderr[-2000:]}")
         import trimesh
@@ -3776,17 +3944,28 @@ class StudioCoordinator(AutonomyMixin):
         measured = self._measure_stage(run, "D2", geometry_output, attempt_root)
         metrics.update(measured.metrics)
         checklist = None
+        judged_by_row = self._checklist_decides(run, self._qwen_factory(run)) and str(
+            settings.get("review", "checklist")) == "checklist"
         if measured.failures:
             review, qwen_passed = measured.review(stage, "d2-i{:02d}-diagnostic".format(stage.iteration)), False
+        elif judged_by_row:
+            checklist = self._verdict_review(run, stage, "D2", [], f"d2-i{stage.iteration:02d}-diagnostic",
+                                             note="The measured checks passed."), True
+            metrics["d2_review"] = "requirements"
         elif measured.results and str(settings.get("review", "checklist")) == "checklist":
             checklist = self._d2_checklist(run, stage, selected_concept, diagnostic, attempt_root, measured)
         if checklist is not None:
             review, qwen_passed = checklist
-            metrics["d2_review"] = "checklist"
+            metrics.setdefault("d2_review", "checklist")
         elif not measured.failures:
             self._progress(run, "D2", 0.88, "Qwen is comparing the mesh against the approved identity and numeric gates.")
             qwen = self._qwen_factory(run)
             review, qwen_passed = qwen.review_geometry(run.spec, stage, selected_concept, diagnostic, metrics)
+        wanted = self._judge_shape(run, "D2", geometry_output, attempt_root, measured, views=attempt_root / "views")
+        if wanted:
+            review = self._apply_requirements(run, review, wanted)
+            qwen_passed = qwen_passed and not self._failed_requirements(run, wanted)
+            metrics["requirements_failed"] = len(self._failed_requirements(run, wanted))
         stage.qwen_reviews.append(review)
         _write_json(attempt_root / "qwen_geometry_review.json", review.model_dump(mode="json"))
         hard_passed = bool(metrics["hard_gate_passed"])
@@ -3963,12 +4142,22 @@ class StudioCoordinator(AutonomyMixin):
             # the measured checks; the broad model question here rejected clean meshes for parts hidden behind others.
             review = measured.review(stage, "d3-i{:02d}-diagnostic".format(stage.iteration))
             qwen_passed = not measured.failures
+        elif self._checklist_decides(run, self._qwen_factory(run)):
+            review = self._verdict_review(run, stage, "D3", [], f"d3-i{stage.iteration:02d}-diagnostic",
+                                          note="Cleanup passed its hard gates.")
+            qwen_passed = True
         else:
             self._progress(run, "D3", 0.86, "Qwen is checking the cleaned shape against the numeric cleanup gates.")
             qwen = self._qwen_factory(run)
             review, qwen_passed = qwen.review_cleanup(
                 run.spec, stage, selected_concept, diagnostic, dict(response.diagnostics),
             )
+        wanted = self._judge_shape(run, "D3", cleaned, attempt_root, measured, views=attempt_root / "views",
+                                   known=self._seen_on_this_shape(run, attempt_root))
+        if wanted:
+            review = self._apply_requirements(run, review, wanted)
+            qwen_passed = qwen_passed and not self._failed_requirements(run, wanted)
+            measured.metrics["requirements_failed"] = len(self._failed_requirements(run, wanted))
         stage.qwen_reviews.append(review)
         _write_json(attempt_root / "qwen_cleanup_review.json", review.model_dump(mode="json"))
         stage.metrics = {
@@ -4512,7 +4701,11 @@ class StudioCoordinator(AutonomyMixin):
     def _run_d8(self, run: StudioRun) -> None:
         if run.spec is None:
             raise RuntimeError("D8 requires the compiled asset specification")
-        self._begin(run, "D8", "Preparing semantic materials, painting canonical views, and baking one stable master.")
+        overrides = self._begin(
+            run, "D8", "Preparing semantic materials, painting canonical views, and baking one stable master.")
+        # A repair chosen by the optimizer: what to show and avoid for the failed requirement, strength and seed.
+        paint_show = [str(item).strip() for item in overrides.get("surface_show") or [] if str(item).strip()][:3]
+        paint_avoid = [str(item).strip() for item in overrides.get("surface_avoid") or [] if str(item).strip()][:3]
         if self._real_comfy:
             self._require_registered_surface_models(run)
         stage = run.stage("D8")
@@ -4541,7 +4734,13 @@ class StudioCoordinator(AutonomyMixin):
         original_spec = self._latest_evidence_path(run, "D0", media_type="application/json")
         spec_value = json.loads(original_spec.read_text(encoding="utf-8"))
         latest_rejection = latest_correction(stage)
-        if latest_rejection is not None:
+        base_color = base_color_for(run.requirements, run.description)
+        if base_color:
+            spec_value["base_color"] = base_color
+        if paint_show or paint_avoid:
+            spec_value["description"] = " ".join([*paint_show, str(spec_value.get("description", ""))]).strip()
+            spec_value["negative_constraints"] = list(spec_value.get("negative_constraints", [])) + paint_avoid
+        elif latest_rejection is not None:
             qwen = self._qwen_factory(run)
             revision = qwen.revision_plan(run.spec, stage)
             spec_value["creative_direction"] = (
@@ -4578,13 +4777,15 @@ class StudioCoordinator(AutonomyMixin):
             "--timeout-seconds",
             "1200",
         ]
-        if run.spec.behavior != "deformable_animated":
-            command += ["--denoise", str(self._stage_settings(run, "D8").get("denoise", 0.8))]
+        if run.spec.behavior != "deformable_animated" or "denoise" in overrides:
+            command += ["--denoise", str(overrides.get("denoise", self._stage_settings(run, "D8").get("denoise", 0.8)))]
+        if overrides.get("seed") is not None:
+            command += ["--seed", str(int(overrides["seed"]))]
         # A cap on sampler steps: it only lowers a checkpoint's own count (28 for SDXL base), never raises a Turbo's 7.
         paint_steps = int(self._stage_settings(run, "D8").get("steps", 0) or 0)
         if 0 < paint_steps < sampler_settings(run.checkpoint)[0]:
             command += ["--steps", str(paint_steps)]
-        if latest_rejection is not None:
+        if latest_rejection is not None or overrides:
             command.append("--force")
         completed = self._run_script(command, timeout=3600)
         if completed.returncode != 0:
@@ -4656,12 +4857,23 @@ class StudioCoordinator(AutonomyMixin):
             # An AI approval carries this onto the result as "needs attention", so a clean surface must not raise it.
             request_human_review=not (passed and mediator.get("corrected_overall") == "ready_for_final_render"),
         )
+        wanted = []
+        if any(item.applies_to("D8") for item in run.requirements):
+            self._progress(run, "D8", 0.92, "The reviewer is checking each color and material you asked for.")
+            wanted = self._judge_requirements(
+                run, self._qwen_factory(run), "D8", self._surface_views(surface), attempt_root)
+            self._record_requirements(run, "D8", wanted, attempt_root,
+                                      artifact=str(report.get("surface_master_sha256", ""))[:80])
+            review = self._apply_requirements(run, review, wanted)
         stage.qwen_reviews.append(review)
         stage.metrics = {
             "automatic_gate_passed": report.get("automatic_gate_passed", False),
             "surface_master_sha256": report.get("surface_master_sha256", ""),
             "qwen_mediator": mediator.get("corrected_overall", "uncertain"),
         }
+        if self._failed_requirements(run, wanted):
+            stage.metrics = {**stage.metrics, "requirements_failed": len(self._failed_requirements(run, wanted)),
+                             "qwen_goal_satisfied": False}
         stage.progress = 1
         stage.state = "awaiting_review"
         stage.finished_at = utc_now()
@@ -4757,10 +4969,12 @@ class StudioCoordinator(AutonomyMixin):
                 for output in response.outputs
                 if output.media_type.startswith("image/")
             ]
-            board = _image_board([item for item in records if item[0] not in ("source_quarter", "source_bottom")],
+            board = _image_board([item for item in records
+                                  if item[0] not in ("source_quarter", "source_bottom", "source_top")],
                                  attempt_root / "delivery_board.png", columns=4)
             for role, path in records:
-                if role in ("source_front", "source_quarter"):
+                if role in ("source_front", "source_quarter", "source_back", "source_right", "source_top",
+                            "source_bottom"):
                     self.store.evidence(
                         run, "D9", path, evidence_id=f"d9-i{stage.iteration:02d}-{role.replace('_', '-')}",
                         label=f"Delivery {role.split('_')[1]} view", media_type="image/png",
@@ -4859,14 +5073,11 @@ class StudioCoordinator(AutonomyMixin):
         collapse triangulates them, so a budget of N triangles is a target of N // 2 faces.
         """
         limit = effective_output_budget(run.budgets, run.intended_use)["max_triangles"]
-        if not limit:
-            return configured
-        cap = int(limit) // 2
-        return min(configured, cap) if configured else cap
+        return bounded_voxel_faces(configured, int(limit or 0) // 2)
 
     def _judge_delivery(
         self, run: StudioRun, final_item, delivery_board: Path, glb: Path, mode: str,
-    ) -> tuple[StudioQwenReview | None, dict[str, Any]]:
+    ) -> tuple[StudioQwenReview | None, dict[str, Any], "_Measured"]:
         """The delivered asset's verdict. ``decide`` (default): measured checks plus narrow visual questions decide
         (``asset_judge``). ``shadow``: the broad review decides, measured failures overrule it, the questions are only
         recorded. ``off``: broad review with the measured veto. The broad question alone rejected every clean stool on
@@ -4877,7 +5088,10 @@ class StudioCoordinator(AutonomyMixin):
         # The final asset must meet the brief even where the concept did not.
         measured = self._measure_stage(run, "D10", glb, folder, ignore_concept_failures=False)
         visual = self._visual_delivery_checks(run) if mode != "off" else []
-        if visual:
+        # With every requirement judged on its own, measurements decide even when no keyword question is left to ask.
+        by_row = mode == "decide" and self._checklist_decides(run, self._qwen_factory(run))
+        if visual or (by_row and measured.results):
+            self._verify(run, "D10", {item.check.id: item.result for item in visual})
             report = judge_verdict([*measured.results, *visual])
             _write_json(folder / "judge.json", {
                 "mode": mode, "verdict": report.verdict, "results": [item.model_dump(mode="json") for item in report.results],
@@ -4887,7 +5101,7 @@ class StudioCoordinator(AutonomyMixin):
                 label=f"Checklist judge ({mode})", media_type="application/json",
                 metrics={"selectable": False, "role": "checklist", "verdict": report.verdict},
             )
-        if mode == "decide" and visual and measured.results:
+        if mode == "decide" and (visual or by_row) and measured.results:
             failed = [f"{item.check.description}: {item.detail[:200]}" for item in report.results if item.result != "pass"]
             passed = sum(item.result == "pass" for item in report.results)
             return StudioQwenReview(
@@ -4903,7 +5117,7 @@ class StudioCoordinator(AutonomyMixin):
                 confidence=report.confidence,
                 hard_requirements_satisfied=report.verdict == "pass",
                 request_human_review=report.verdict != "pass",
-            ), measured.metrics
+            ), measured.metrics, measured
         review = self._delivery_review(run, final_item, delivery_board)
         if measured.failures:
             review = review.model_copy(update={
@@ -4911,7 +5125,7 @@ class StudioCoordinator(AutonomyMixin):
                 "summary": ("Measured checks failed: " + "; ".join(measured.failures))[:900],
                 "issues": [*measured.failures, *review.issues][:6],
             })
-        return review, measured.metrics
+        return review, measured.metrics, measured
 
     def _visual_delivery_checks(self, run: StudioRun) -> list:
         """The narrow visual questions about the delivered asset, or [] when no judge can answer them."""
@@ -4930,6 +5144,10 @@ class StudioCoordinator(AutonomyMixin):
             pass
         checks = [item for item in build_checklist(run.spec.description, features=run.spec.locked_features,
                                                    materials=run.spec.materials) if item.kind == "visual"]
+        if self._checklist_decides(run, qwen):
+            # Each part, color and material the user asked for is judged by itself; these keyword questions duplicate
+            # them, and asking "same parts?" again can only disagree with the row that names the part.
+            checks = [item for item in checks if item.id not in {"material", "palette", "texture", "concept_parts"}]
         self._progress(run, "D10", 0.8, "The reviewer is answering the brief's visual checks.")
         try:
             with trace.span("judge", "visual_checks"):
@@ -5081,18 +5299,37 @@ class StudioCoordinator(AutonomyMixin):
             )
         mode = str(self._stage_settings(run, "D10").get("checklist", "decide"))
         measured_metrics: dict[str, Any] = {}
+        measured = _Measured()
         review = None
         if run.spec.behavior == "static" and self.measured_gates:
-            review, measured_metrics = self._judge_delivery(run, final_item, delivery_board, candidate, mode)
+            review, measured_metrics, measured = self._judge_delivery(run, final_item, delivery_board, candidate, mode)
         if review is None:
             review = self._delivery_review(run, final_item, delivery_board)
         stage = run.stage("D10")
+        wanted: list = []
+        if any(item.applies_to("D10") for item in run.requirements):
+            folder = self._stage_folder(run, stage, "D10_runtime")
+            folder.mkdir(parents=True, exist_ok=True)
+            self._progress(run, "D10", 0.85, "The reviewer is checking each of your requirements on the final asset.")
+            wanted = self._judge_requirements(
+                run, self._qwen_factory(run), "D10", self._delivery_views(run), folder,
+                known=self._known_from_checks(run, "D10", measured.results),
+                facts=mesh_facts(measured.values) if measured.values is not None else (),
+                values=measured.values, surface_views=self._painted_views(run),
+            )
+            self._record_requirements(run, "D10", wanted, folder,
+                                      artifact=sha256_file(candidate) if run.spec.behavior == "static" else "")
+            review = self._apply_requirements(run, review, wanted, final=True)
         stage.qwen_reviews.append(review)
         stage.metrics = {"automatic_gate_passed": True, "runtime_manifest_sha256": sha256_file(runtime_manifest),
                          **measured_metrics}
+        if wanted:
+            stage.metrics["requirements_failed"] = len(self._failed_requirements(run, wanted))
         stage.progress = 1
         stage.state = "awaiting_review"
         stage.finished_at = utc_now()
         stage.message = "Final runtime review evidence is ready for explicit human ship approval."
         run.state = "awaiting_review"
+        if self._failed_requirements(run, wanted):
+            self._propose_final_repair(run, stage)
         self.store.event(run, "human_gate_ready", {"stage_id": "D10", "iteration": stage.iteration})
