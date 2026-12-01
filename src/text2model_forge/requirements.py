@@ -408,6 +408,12 @@ def build_requirements(
     dropped: list[str] = []
 
     def add(item: Requirement) -> None:
+        if (item.kind == "shape" and item.subject == noun
+                and item.value in {"small", "large", "big", "tiny", "huge", "enormous", "miniature"}):
+            item = item.model_copy(update={
+                "verifier": "none",
+                "unverifiable": "relative overall size has no reliable scale or comparison in the asset views",
+            })
         for index, existing in enumerate(out):
             same = (existing.kind, existing.subject, existing.value, existing.side) == (
                 item.kind, item.subject, item.value, item.side)

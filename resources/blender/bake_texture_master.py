@@ -50,6 +50,8 @@ def parse_args():
     parser.add_argument("--repo-root", required=True)
     parser.add_argument("--output", help="baked .blend destination (project-bake) or icon folder (icons)")
     parser.add_argument("--beauty-only", action="store_true", help="render-views without depth maps (verification)")
+    parser.add_argument("--albedo", action="store_true", help="render the persistent vertex colours without lighting")
+    parser.add_argument("--view-index", type=int, help="render only this orbit view")
     return parser.parse_args(raw)
 
 
@@ -253,6 +255,26 @@ def render_views(args, config):
 
     apply_bake_pose(config)
     scene, camera = flat_scene(resolution)
+    if args.albedo:
+        # Preserve the material's actual base-color graph, including UV
+        # textures or vertex colors; replacing all materials with a vertex
+        # attribute would render PBR-textured assets black.
+        for obj in visible_meshes():
+            for material in obj.data.materials:
+                if material is None or not material.use_nodes:
+                    raise RuntimeError("Unlit colour measurement requires node materials")
+                nodes, links = material.node_tree.nodes, material.node_tree.links
+                principled = next((node for node in nodes if node.bl_idname == "ShaderNodeBsdfPrincipled"), None)
+                output = next((node for node in nodes if node.bl_idname == "ShaderNodeOutputMaterial" and node.is_active_output), None)
+                if principled is None or output is None:
+                    raise RuntimeError(f"Cannot measure base colour for material {material.name}")
+                base = principled.inputs["Base Color"]
+                emission = nodes.new("ShaderNodeEmission")
+                if base.is_linked:
+                    links.new(base.links[0].from_socket, emission.inputs["Color"])
+                else:
+                    emission.inputs["Color"].default_value = base.default_value
+                links.new(emission.outputs["Emission"], output.inputs["Surface"])
     # "bounds" frames every view from the mesh itself. A static asset's mesh is in the generator's units, not the spec's
     # metres, and framing from the spec cut off the seat and feet: a quarter of the vertices were never painted.
     fit = block.get("view_fit") == "bounds"
@@ -292,6 +314,8 @@ def render_views(args, config):
     for extra in block.get("extra_views", [{"yaw": 210.0, "elevation": 58.0}, {"yaw": 330.0, "elevation": 58.0}]):
         specs.append((float(extra["yaw"]), float(extra["elevation"])))
     for index, (yaw, view_elevation) in enumerate(specs):
+        if args.view_index is not None and index != args.view_index:
+            continue
         if fit:
             ortho_scale = fitted_scale(extents, view_elevation)
         orbit_camera(camera, yaw, view_elevation, distance, target, ortho_scale)
@@ -692,19 +716,20 @@ def main():
         render_icons(args, config)
 
 
-try:
-    main()
-except Exception:
-    # Microsoft Store Blender does not forward background stdout/stderr through its
-    # app-execution alias. Persist the traceback beside the stage so orchestrators can
-    # still diagnose a failed, resumable bake.
-    import traceback
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        # Microsoft Store Blender does not forward background stdout/stderr through its
+        # app-execution alias. Persist the traceback beside the stage so orchestrators can
+        # still diagnose a failed, resumable bake.
+        import traceback
 
-    raw = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    if "--work" in raw:
-        folder = os.path.abspath(raw[raw.index("--work") + 1])
-        os.makedirs(folder, exist_ok=True)
-        mode = raw[raw.index("--mode") + 1] if "--mode" in raw else "unknown"
-        with open(os.path.join(folder, f"blender-{mode}-error.txt"), "w", encoding="utf-8") as handle:
-            handle.write(traceback.format_exc())
-    raise
+        raw = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+        if "--work" in raw:
+            folder = os.path.abspath(raw[raw.index("--work") + 1])
+            os.makedirs(folder, exist_ok=True)
+            mode = raw[raw.index("--mode") + 1] if "--mode" in raw else "unknown"
+            with open(os.path.join(folder, f"blender-{mode}-error.txt"), "w", encoding="utf-8") as handle:
+                handle.write(traceback.format_exc())
+        raise

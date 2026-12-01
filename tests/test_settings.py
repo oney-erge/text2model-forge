@@ -62,12 +62,33 @@ def test_d2_is_decided_by_the_checklist_in_every_profile():
     for profile in ("base", "simple", "advanced"):
         assert resolve_settings(profile=profile).get("stages.D2.review") == "checklist", profile
         assert resolve_settings(profile=profile).get("stages.D8.steps") is not None, profile
+        assert resolve_settings(profile=profile).get("stages.D8.reference_flatten") == "palette", profile
+        assert resolve_settings(profile=profile).get("stages.D8.reference_edge_px") == 3, profile
+        assert resolve_settings(profile=profile).get("stages.D8.reference_facing") == 0.35, profile
+        assert resolve_settings(profile=profile).get("stages.D8.backend") == "views", profile
+        assert resolve_settings(profile=profile).get("stages.D8.trellis2_command") == [], profile
 
 
 def test_unknown_profile_falls_back_to_base_only():
     resolved = resolve_settings(profile="does-not-exist")
     assert resolved.get("studio.model") == "qwen3.5:9b"
     assert resolved.origin["studio.model"] == "base"
+
+
+def test_surface_backend_selection_requires_a_configured_worker(tmp_path, monkeypatch):
+    from text2model_forge.studio_models import new_studio_run
+    from text2model_forge.studio_web import _new_run_overrides
+
+    config = tmp_path / "config.toml"
+    config.write_text('schema_version = 1\nworkspace_root = "runs"\n', encoding="utf-8")
+    monkeypatch.setattr("text2model_forge.settings._default_machine_path", lambda: config)
+    with pytest.raises(ValueError, match="configured TRELLIS"):
+        _new_run_overrides({"surface_backend": "trellis2"}, "simple")
+    config.write_text('schema_version = 1\nworkspace_root = "runs"\n'
+                      '[stage_defaults.D8]\ntrellis2_command = ["texture-worker"]\n', encoding="utf-8")
+    overrides = _new_run_overrides({"surface_backend": "trellis2"}, "simple")
+    run = new_studio_run("backend-test", "a small statue", overrides)
+    assert run.stage_parameters["D8"]["backend"] == "trellis2"
 
 
 def test_run_overrides_win_over_profile():

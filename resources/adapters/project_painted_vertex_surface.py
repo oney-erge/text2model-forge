@@ -80,6 +80,15 @@ def _load_views(metadata: dict[str, object], folder: Path):
         width, height = int(image.size[0]), int(image.size[1])
         pixels = np.empty(width * height * 4, dtype=np.float32)
         image.pixels.foreach_get(pixels)
+        depth_path = folder / f"depth_{index:02d}.png"
+        if not depth_path.is_file():
+            raise RuntimeError(f"Cannot safely project view {index}: its depth map is missing: {depth_path}")
+        depth_image = bpy.data.images.load(str(depth_path), check_existing=False)
+        depth_image.colorspace_settings.name = "Non-Color"
+        if tuple(depth_image.size) != (width, height):
+            raise RuntimeError(f"Depth map dimensions do not match view {index}")
+        depth_pixels = np.empty(width * height * 4, dtype=np.float32)
+        depth_image.pixels.foreach_get(depth_pixels)
         loaded.append(
             {
                 "right": Vector(record["right"]),
@@ -90,8 +99,26 @@ def _load_views(metadata: dict[str, object], folder: Path):
                 "width": width,
                 "height": height,
                 "pixels": pixels.reshape(height, width, 4),
+                "depth": depth_pixels.reshape(height, width, 4)[:, :, 0],
+                "depth_from_min": float(record["depth_from_min"]),
+                "depth_from_max": float(record["depth_from_max"]),
+                "depth_encoding": metadata.get("depth_encoding", "linear"),
             }
         )
+    reference = metadata.get("reference_projection", {})
+    if reference.get("status") == "registered":
+        index = int(reference["view_index"])
+        view = dict(loaded[index])
+        image = bpy.data.images.load(str(folder / "reference_registered.png"), check_existing=False)
+        width, height = int(image.size[0]), int(image.size[1])
+        if (width, height) != (view["width"], view["height"]):
+            raise RuntimeError("Registered reference dimensions do not match its camera")
+        pixels = np.empty(width * height * 4, dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+        view["pixels"] = pixels.reshape(height, width, 4)
+        view["reference"] = True
+        view["reference_facing"] = float(reference.get("facing", 0.35))
+        loaded.append(view)
     return loaded
 
 
@@ -101,11 +128,30 @@ def _sample(view, positions: np.ndarray, normals: np.ndarray) -> tuple[np.ndarra
     relative = positions - np.asarray(view["camera"], dtype=np.float64)
     u = relative @ np.asarray(view["right"], dtype=np.float64) / view["scale"] + 0.5
     v = relative @ np.asarray(view["up"], dtype=np.float64) / view["scale"] + 0.5
-    seen = (facing > 0.01) & (u >= 0.002) & (u <= 0.998) & (v >= 0.002) & (v <= 0.998)
+    threshold = view.get("reference_facing", 0.35) if view.get("reference") else 0.01
+    seen = (facing >= threshold) & (u >= 0.002) & (u <= 0.998) & (v >= 0.002) & (v <= 0.998)
     x = np.clip(np.rint(u * (view["width"] - 1)), 0, view["width"] - 1).astype(np.int64)
     y = np.clip(np.rint(v * (view["height"] - 1)), 0, view["height"] - 1).astype(np.int64)
     rgba = view["pixels"][y, x]
-    seen &= rgba[:, 3] >= 0.2
+    seen &= rgba[:, 3] >= (0.99 if view.get("reference") else 0.2)
+    # The renderer writes near=1 and far=0; a nearer surface has a *larger*
+    # depth value. Compare in that encoding, with the same quantization and
+    # rasterisation tolerance used by the atlas projection material.
+    stored_depth = view["depth"][y, x]
+    if view["depth_encoding"] == "srgb":
+        stored_depth = np.power(stored_depth, 2.2)
+    elif view["depth_encoding"] != "linear":
+        raise RuntimeError(f"Unknown depth encoding: {view['depth_encoding']}")
+    distance = relative @ np.asarray(view["forward"], dtype=np.float64)
+    depth_range = view["depth_from_max"] - view["depth_from_min"]
+    if depth_range <= 0:
+        raise RuntimeError("Invalid depth range")
+    expected_depth = 1.0 - (distance - view["depth_from_min"]) / depth_range
+    # Concept colours must not leak through a nearby front surface. The
+    # reference mask also removes depth edges, allowing a tighter tolerance
+    # than the legacy generated-view projector's 0.03.
+    depth_tolerance = 1.5 / 255 if view.get("reference") else 0.03
+    seen &= (stored_depth > 0) & (stored_depth - expected_depth < depth_tolerance)
     return np.where(seen, facing**4, 0.0), rgba
 
 
@@ -135,11 +181,15 @@ def _project_object(obj, views) -> dict[str, float | int]:
     # The most face-on view wins; averaging opposite sides would smear details and make the result depend on order.
     confidence = np.zeros(count)
     colors = np.zeros((count, 4), dtype=np.float32)
+    reference_vertices = 0
     for view in views:
         weight, rgba = _sample(view, positions, normals)
-        better = weight > confidence
+        # A safe, visible concept pixel always wins over a generated view.
+        better = weight > 0 if view.get("reference") else weight > confidence
         confidence[better] = weight[better]
         colors[better] = rgba[better]
+        if view.get("reference"):
+            reference_vertices += int(np.count_nonzero(better))
 
     # Vertices no camera saw (counted below, and gated) take the mean painted colour rather than a marker colour,
     # which showed as green blotches in the delivered asset.
@@ -163,6 +213,7 @@ def _project_object(obj, views) -> dict[str, float | int]:
     obj["text2model_surface_projection"] = "comfyui_multiview_vertex_color_v1"
     return {
         "vertices": len(obj.data.vertices),
+        "reference_vertices": reference_vertices,
         "loops": len(obj.data.loops),
         "mean_confidence": float(confidence.mean()) if count else 0.0,
         "uncovered_vertices": int(count - covered.sum()),

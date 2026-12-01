@@ -11,6 +11,32 @@ from text2model_forge.surface_review import SurfaceMediatorDecision, SurfaceRevi
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_projection_rejects_a_surface_hidden_behind_the_first_depth_hit(monkeypatch) -> None:
+    """A rear-facing-in-world surface can still face the camera through an opening or wall."""
+    import sys
+    from types import ModuleType
+    import numpy as np
+
+    monkeypatch.setitem(sys.modules, "bpy", ModuleType("bpy"))
+    mathutils = ModuleType("mathutils")
+    mathutils.Vector = lambda value: value
+    monkeypatch.setitem(sys.modules, "mathutils", mathutils)
+    module = runpy.run_path(str(ROOT / "resources/adapters/project_painted_vertex_surface.py"))
+    view = {"forward": [0, 0, 1], "right": [1, 0, 0], "up": [0, 1, 0],
+            "camera": [0, 0, 0], "scale": 2, "width": 5, "height": 5,
+            "pixels": np.ones((5, 5, 4)), "depth": np.full((5, 5), 0.75),
+            "depth_from_min": 0.0, "depth_from_max": 4.0, "depth_encoding": "linear"}
+    weights, _ = module["_sample"](view, np.array([[0, 0, 1], [0, 0, 2]]),
+                                    np.array([[0, 0, -1], [0, 0, -1]]))
+    assert weights[0] > 0
+    assert weights[1] == 0
+    view["reference"] = True
+    close_weights, _ = module["_sample"](view, np.array([[0, 0, 1], [0, 0, 1.05]]),
+                                          np.array([[0, 0, -1], [0, 0, -1]]))
+    assert close_weights[0] > 0
+    assert close_weights[1] == 0
+
+
 def test_surface_uses_the_approved_reference_for_paint_and_review(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
@@ -64,6 +90,105 @@ def test_reference_mismatch_cannot_be_approved_by_a_broad_surface_review(tmp_pat
     result = json.loads((tmp_path / "qwen_surface_mediator.json").read_text(encoding="utf-8"))
     assert result["corrected_overall"] == "needs_one_bounded_revision"
     assert result["recommend_more_iteration"] is True
+
+
+def test_surface_reviewer_receives_the_actual_existing_mesh_backend(tmp_path: Path, monkeypatch) -> None:
+    spec = importlib.util.spec_from_file_location("review_surface_master_context", ROOT / "resources/adapters/review_surface_master.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class Reviewer:
+        def __init__(self, **kwargs):
+            pass
+
+        def review(self, **kwargs):
+            assert kwargs["numeric_history"]["operation"]["name"] == "image_conditioned_existing_mesh_texturing"
+            return SurfaceReviewDecision(identity_preserved="yes", material_readability="good", feature_consistency="good",
+                                         cross_view_consistency="good", visible_defects=[], overall="ready_for_final_render",
+                                         allowed_revision="none", confidence="high", unconstrained_strategy_analysis="good")
+
+    monkeypatch.setattr(module, "LocalDeploySurfaceReviewer", Reviewer)
+    (tmp_path / "surface_review.png").write_bytes(b"board")
+    report = {key: "x" for key in ("source_master_sha256", "checkpoint", "checkpoint_sha256", "controlnet",
+                                    "controlnet_sha256", "surface_master_sha256")}
+    report.update(surface_backend="trellis2_existing_mesh", seed=1, views=6, atlases=[], image_metrics={},
+                  hard_failures=[], automatic_gate_passed=True)
+    (tmp_path / "surface_validation.json").write_text(json.dumps(report), encoding="utf-8")
+    assert module.main(["--surface-directory", str(tmp_path)]) == 0
+    assert json.loads((tmp_path / "qwen_surface_mediator.json").read_text(encoding="utf-8"))["corrected_overall"] == "ready_for_final_render"
+
+
+def test_appearance_review_sees_the_current_albedo_not_the_before_after_board(tmp_path: Path, monkeypatch) -> None:
+    import base64
+    from text2model_forge.surface_review import SurfaceAppearanceDecision
+
+    spec = importlib.util.spec_from_file_location("review_surface_current_only", ROOT / "resources/adapters/review_surface_master.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class Reviewer:
+        def __init__(self, **kwargs):
+            pass
+
+        def compare_appearance(self, images):
+            encoded = [item["image_url"]["url"].split(",", 1)[1] for item in images if item.get("type") == "image_url"]
+            assert [base64.b64decode(item) for item in encoded] == [b"concept", b"albedo"]
+            return SurfaceAppearanceDecision(reference_colors=["brown stool"], result_colors=["brown stool"],
+                                             match="yes", difference="")
+
+        def review(self, **kwargs):
+            return SurfaceReviewDecision(identity_preserved="yes", material_readability="good", feature_consistency="good",
+                                         cross_view_consistency="good", visible_defects=[], overall="ready_for_final_render",
+                                         allowed_revision="none", confidence="high", unconstrained_strategy_analysis="good")
+
+    monkeypatch.setattr(module, "LocalDeploySurfaceReviewer", Reviewer)
+    (tmp_path / "surface_review.png").write_bytes(b"board")
+    reference, albedo = tmp_path / "reference.png", tmp_path / "albedo.png"
+    reference.write_bytes(b"concept")
+    albedo.write_bytes(b"albedo")
+    report = {key: "x" for key in ("source_master_sha256", "checkpoint", "checkpoint_sha256", "controlnet",
+                                    "controlnet_sha256", "surface_master_sha256")}
+    report.update(albedo_front=str(albedo), seed=1, views=6, atlases=[], image_metrics={}, hard_failures=[],
+                  automatic_gate_passed=True)
+    (tmp_path / "surface_validation.json").write_text(json.dumps(report), encoding="utf-8")
+    assert module.main(["--surface-directory", str(tmp_path), "--reference-image", str(reference)]) == 0
+    assert json.loads((tmp_path / "surface_appearance_review.json").read_text(encoding="utf-8"))["match"] == "yes"
+
+
+def test_damaged_chroma_cutout_does_not_cause_a_confident_appearance_rejection(tmp_path: Path, monkeypatch) -> None:
+    from text2model_forge.surface_review import SurfaceAppearanceDecision
+
+    spec = importlib.util.spec_from_file_location("review_surface_bad_key", ROOT / "resources/adapters/review_surface_master.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class Reviewer:
+        def __init__(self, **kwargs):
+            pass
+
+        def compare_appearance(self, images):
+            return SurfaceAppearanceDecision(reference_colors=["greenish brown"], result_colors=["brown"],
+                                             match="no", difference="The greenish reference is brown in the result.")
+
+        def review(self, **kwargs):
+            return SurfaceReviewDecision(identity_preserved="yes", material_readability="good", feature_consistency="good",
+                                         cross_view_consistency="good", visible_defects=[], overall="ready_for_final_render",
+                                         allowed_revision="none", confidence="high", unconstrained_strategy_analysis="good")
+
+    monkeypatch.setattr(module, "LocalDeploySurfaceReviewer", Reviewer)
+    (tmp_path / "surface_review.png").write_bytes(b"board")
+    reference = tmp_path / "reference.png"
+    reference.write_bytes(b"concept")
+    report = {key: "x" for key in ("source_master_sha256", "checkpoint", "checkpoint_sha256", "controlnet",
+                                    "controlnet_sha256", "surface_master_sha256")}
+    report.update(seed=1, views=6, atlases=[], image_metrics={}, hard_failures=[], automatic_gate_passed=True,
+                  reference_quality={"source": "generated", "backdrop": "green", "keyed_subject_share": 0.13,
+                                     "key_requested": False})
+    (tmp_path / "surface_validation.json").write_text(json.dumps(report), encoding="utf-8")
+    assert module.main(["--surface-directory", str(tmp_path), "--reference-image", str(reference)]) == 0
+    mediator = json.loads((tmp_path / "qwen_surface_mediator.json").read_text(encoding="utf-8"))
+    assert mediator["corrected_overall"] == "uncertain"
+    assert not mediator["recommend_more_iteration"]
 
 def test_surface_cache_requires_current_registered_model_hashes(tmp_path: Path) -> None:
     namespace = runpy.run_path(str(ROOT / "resources/adapters/bake_surface.py"))

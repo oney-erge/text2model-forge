@@ -206,6 +206,14 @@ def validate_stage_overrides(overrides: dict[str, Any] | None) -> None:
     """
     if not overrides:
         return
+    if overrides.get("reference_flatten", "palette") not in ("palette", "none"):
+        raise ValueError("reference_flatten must be palette or none")
+    edge = overrides.get("reference_edge_px", 3)
+    if not isinstance(edge, int) or isinstance(edge, bool) or not 3 <= edge <= 12:
+        raise ValueError("reference_edge_px must be an integer between 3 and 12")
+    facing = overrides.get("reference_facing", 0.35)
+    if not isinstance(facing, (int, float)) or isinstance(facing, bool) or not 0.35 <= facing <= 0.85:
+        raise ValueError("reference_facing must be between 0.35 and 0.85")
     component_policy = overrides.get("component_policy")
     if component_policy is not None and component_policy not in ("auto", "none", "drop_fragments", "keep_largest"):
         raise ValueError("the 'component_policy' override must be auto, none, drop_fragments, or keep_largest")
@@ -375,7 +383,7 @@ class StudioRun(StrictModel):
     model: str = "qwen3.5:9b"
     comfy_url: str = "http://127.0.0.1:8188"
     localdeploy_url: str = "http://127.0.0.1:11434/v1"
-    stage_parameters: dict[str, dict[str, int | float]] = Field(default_factory=dict)
+    stage_parameters: dict[str, dict[str, int | float | str]] = Field(default_factory=dict)
     # "auto" prefers native Qwen Image 2512 text-to-image generation when its
     # model trio is present in ComfyUI, while keeping the existing SDXL route
     # usable on a machine that has not installed Qwen yet.

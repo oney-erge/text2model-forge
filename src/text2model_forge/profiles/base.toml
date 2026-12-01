@@ -285,6 +285,20 @@ donor_motion_id = ""
 checklist = "decide"
 
 [stages.D8]                           # WIRED -- surface painting (static assets)
+  # "views" uses the existing ComfyUI painter; "trellis2" textures the current mesh using the approved concept.
+  # TRELLIS.2 is experimental, requires a configured worker and is currently limited to static assets.
+  backend = "views"
+  # Executable and fixed arguments for resources/adapters/trellis2_texture_worker.py or its WSL launcher.
+  # Set in machine-local config; model weights, DINO access and dependency licenses must be reviewed there.
+  trellis2_command = []
+  trellis2_resolution = 512
+  trellis2_texture_size = 1024
+  # Preserve concept colours directly on visible geometry; palette reduces painted lighting, none preserves pixels.
+  reference_flatten = "palette"
+  # Guard pixels near silhouette and depth edges; the optimizer may only make this guard more conservative.
+  reference_edge_px = 3
+  # Require the surface to face the reference camera; repairs may only raise this threshold.
+  reference_facing = 0.35
 # How much the painter may repaint the flat semantic base colour. 0.44 painted a grainless wooden stool; 0.8 showed
 # grain and wear on the same mesh with the same coverage (one stool, 27 Nov). Animated characters keep 0.44.
 denoise = 0.8

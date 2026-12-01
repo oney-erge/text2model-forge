@@ -19,6 +19,7 @@ from .run_policy import budget_report
 from .run_report import build_run_report
 from .studio_models import StudioEvidence, StudioRun
 from .studio_store import StudioStore
+from .studio_autonomy import evidence_iteration
 
 BUNDLE_KIND = "text2model-forge.bundle"
 
@@ -116,6 +117,35 @@ def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_nam
         suffix = Path(concept.relative_path).suffix or ".png"
         concept_entry = add(store.artifact_path(run_id, concept.relative_path), f"concept{suffix}")
 
+    # Keep the selected texture worker's actual model and encoder provenance with
+    # the asset. Later retries may belong to a discarded surface candidate.
+    surface_provenance = None
+    surface = run.stage("D8")
+    selected = next((decision.selected_evidence_id for decision in reversed(surface.human_decisions)
+                     if decision.decision == "approve" and decision.selected_evidence_id), None)
+    selected_iteration = evidence_iteration(selected) if selected else None
+    if quality == "delivered":
+        receipts = [item for item in surface.evidence if item.metrics.get("role") == "texture_worker_receipt"]
+        if selected_iteration is not None:
+            receipts = [item for item in receipts if evidence_iteration(item.evidence_id) == selected_iteration]
+        if receipts:
+            item = receipts[-1]
+            source = store.artifact_path(run_id, item.relative_path)
+            if _sha256(source) != item.sha256:
+                raise ValueError("Selected surface model provenance no longer matches its recorded hash")
+            # A third-party worker may include local paths: retain the original
+            # receipt's identity while removing local paths from the portable copy.
+            receipt = json.loads(source.read_text(encoding="utf-8"))
+            portable = _without_local_paths(json.dumps(receipt, indent=2, sort_keys=True), store.workspace)
+            provenance_path = destination / "surface-provenance.json"
+            provenance_path.write_text(portable, encoding="utf-8")
+            entry = {"path": provenance_path.name, "sha256": _sha256(provenance_path),
+                     "bytes": provenance_path.stat().st_size}
+            files.append(entry)
+            surface_provenance = {"file": entry["path"], "source_sha256": item.sha256,
+                                  "selected_iteration": selected_iteration or evidence_iteration(item.evidence_id),
+                                  "license_status": "not_evaluated"}
+
     # Evidence images the report shows, copied beside it so the report works offline.
     copied: dict[str, str] = {}
     for stage in run.stages:
@@ -174,6 +204,7 @@ def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_nam
             "reviewer_model": run.model,
             "autonomy_level": run.autonomy.level,
             "optimizer_enabled": run.optimizer.enabled,
+            "surface_provenance": surface_provenance,
         },
         "files": sorted(files, key=lambda item: item["path"]),
     }

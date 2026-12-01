@@ -1,0 +1,6 @@
+name = "surface.reproject"
+stage = "D8"
+operation = "surface.reproject"
+evidence = ["selected_concept", "registered_camera", "depth_mask", "unlit_color"]
+invalidates = ["D8", "D9", "D10"]
+verification = "same requirement on the same selected concept lineage"

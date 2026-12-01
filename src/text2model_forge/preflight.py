@@ -957,6 +957,27 @@ def deep_blender_checks(stages: dict[str, Any], repo_root: Path) -> list[Check]:
     return checks
 
 
+def check_reference_texture_setup(stages: dict[str, Any]) -> Check:
+    """Check local configuration without claiming that gated model access works."""
+    surface = stages.get("D8") or {}
+    backend = surface.get("backend", "views")
+    if backend == "views":
+        return Check(name="reference texture worker", status="skip", detail="The view painter is selected")
+    remedy = "See the experimental TRELLIS.2 setup in docs/worker-guide.md and set [stage_defaults.D8]."
+    if backend != "trellis2":
+        return Check(name="reference texture worker", status="fail", detail=f"Unknown surface backend {backend!r}", remedy=remedy)
+    command = surface.get("trellis2_command")
+    if not isinstance(command, list) or not command or not all(isinstance(arg, str) and arg for arg in command):
+        return Check(name="reference texture worker", status="fail", detail="No valid texture worker command is configured", remedy=remedy)
+    if not (Path(command[0]).is_file() or shutil.which(command[0])):
+        return Check(name="reference texture worker", status="fail", detail="Texture worker executable was not found", remedy=remedy)
+    if surface.get("trellis2_resolution", 512) not in (512, 1024) or surface.get("trellis2_texture_size", 1024) not in (1024, 2048, 4096):
+        return Check(name="reference texture worker", status="fail", detail="Unsupported resolution or texture size", remedy=remedy)
+    return Check(name="reference texture worker", status="warn",
+                 detail="Command is configured; GPU, weights, gated model access and dependency terms are not verified",
+                 remedy=remedy)
+
+
 def run_preflight(
     *,
     profile: str = "simple",
@@ -987,6 +1008,7 @@ def run_preflight(
             pool.submit(check_comfy_checkpoints, settings, stages),
             pool.submit(check_z_image_turbo_models, settings),
             pool.submit(check_comfy_depth_controlnet, settings),
+            pool.submit(check_reference_texture_setup, stages),
             pool.submit(check_voxel_vs_grip, stages, asset_height_m),
             pool.submit(check_donor_motion, stages, root, Path(config.workspace_root) if config else None),
         ]

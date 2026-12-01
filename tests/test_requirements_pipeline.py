@@ -103,6 +103,23 @@ def test_every_requirement_gets_a_verdict_at_every_stage_that_shows_it(tmp_path:
     assert (store.run_root(run.run_id) / "D0_brief" / "requirements.json").is_file()
 
 
+def test_configured_existing_mesh_texturer_reaches_the_surface_adapter(tmp_path: Path, monkeypatch) -> None:
+    original = StudioCoordinator._stage_settings
+
+    def stage_settings(coordinator, run, stage):
+        settings = original(coordinator, run, stage)
+        if stage == "D8":
+            return {**settings, "backend": "trellis2", "trellis2_command": ["texture-worker"]}
+        return settings
+
+    monkeypatch.setattr(StudioCoordinator, "_stage_settings", stage_settings)
+    _, run, _, scripts = run_chair(tmp_path, RequirementQwen())
+    assert run.state == "completed", run.stage(run.current_stage).message
+    bake = next(command for command in scripts.commands if any(str(part).endswith("bake_surface.py") for part in command))
+    assert bake[bake.index("--texture-backend") + 1] == "trellis2"
+    assert json.loads(bake[bake.index("--texture-command") + 1]) == ["texture-worker"]
+
+
 def test_a_concept_missing_a_requirement_is_redrawn_with_it_emphasized(tmp_path: Path) -> None:
     def verdict(requirement, stage, seen):
         # Every concept of the first round lacks the armrest.

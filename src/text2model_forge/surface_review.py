@@ -59,10 +59,10 @@ class LocalDeploySurfaceReviewer:
                 "content": [{
                     "type": "text",
                     "text": (
-                        "Compare the approved concept with the AFTER column of the 3D surface board. "
+                        "The first image is the approved concept; the second shows the current 3D surface only. "
                         "List the dominant visible colors of recognizable parts in each image, then decide "
-                        "if those colors and their locations match. Compare the same parts across front, side, "
-                        "and back views as well. Ignore lighting and 3D view differences. If a prominent "
+                        "if those colors and their locations match on visible parts. Do not infer unseen views. "
+                        "Ignore lighting and 3D view differences. If a prominent "
                         "colored part changes color in another view, answer no. If you cannot see it, answer uncertain."
                     ),
                 }, *image_content],

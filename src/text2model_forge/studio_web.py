@@ -2026,6 +2026,11 @@ def _new_form(csrf: str, preset_description: str = "", provider: str = "") -> st
         f'<div><label for=checkpoint>SDXL / custom checkpoint{_hint("Only read when the backend above is SDXL. Leave blank to use the profile default.")}</label>'
         f'<input id=checkpoint name=checkpoint list=installed-checkpoints maxlength=300 placeholder="Profile default: {checkpoint_default}">'
         '<datalist id=installed-checkpoints></datalist></div>'
+        '<div><label for=surface-backend>Surface painting</label>'
+        '<select id=surface-backend name=surface_backend>'
+        '<option value="">Profile default</option><option value=views>Multiview painter</option>'
+        '<option value=trellis2>Reference-matched texture (experimental)</option></select>'
+        '<p class=field-hint>Reference-matched texturing needs a configured TRELLIS.2 worker. Static assets only.</p></div>'
         f'<div><label for=review-model>Reviewer model{_hint("The vision model that compares D1 candidates and drives every later review gate. Leave blank to use the profile default.")}</label>'
         f'<input id=review-model name=model list=installed-review-models maxlength=300 placeholder="Default: {model_default}">'
         '<datalist id=installed-review-models></datalist></div>'
@@ -2137,6 +2142,13 @@ def _new_run_overrides(values: dict[str, str], profile: str) -> dict[str, Any]:
         raise ValueError("Choose a vision-capable model ID for your cloud reviewer.")
     if values.get("model_parameters", "").strip():
         result["stage_parameters"] = parse_stage_parameters(values["model_parameters"])
+    surface_backend = values.get("surface_backend", "").strip()
+    if surface_backend:
+        if surface_backend not in {"views", "trellis2"}:
+            raise ValueError("Unknown surface painter.")
+        if surface_backend == "trellis2" and not resolve_settings(profile=profile).get("stages.D8.trellis2_command"):
+            raise ValueError("Reference-matched texturing needs a configured TRELLIS.2 worker. See the worker guide.")
+        result.setdefault("stage_parameters", {}).setdefault("D8", {})["backend"] = surface_backend
     for key, extra in _policy_overrides(values).items():
         result[key] = {**result.get(key, {}), **extra}
     backend = values.get("concept_backend", "").strip()
@@ -2923,7 +2935,7 @@ def build_server(
                                         "autonomy", "optimizer",
                                         "concept_backend", "spec_strategy", "device_policy", "checkpoint",
                                         "model", "concept_steps", "concept_cfg", "concept_candidates",
-                                        "reviewer_provider", "model_parameters",
+                                        "reviewer_provider", "model_parameters", "surface_backend",
                                     ) if values.get(key, "").strip()
                                 },
                                 pending_image=pending_image,

@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import io
 import json
 from pathlib import Path
 import sys
+
+from PIL import Image
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -18,6 +21,30 @@ def _image(path: Path) -> dict[str, object]:
         "type": "image_url",
         "image_url": {"url": "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")},
     }
+
+
+def _appearance_images(surface: Path, board: Path, reference: Path, report: dict) -> list[dict[str, object]]:
+    """Show the approved concept and only the current surface to the appearance observer."""
+    candidate = report.get("albedo_front")
+    current = None
+    if isinstance(candidate, str) and candidate:
+        path = Path(candidate).resolve()
+        if path.is_relative_to(surface) and path.is_file():
+            current = _image(path)
+    if current is None:
+        try:
+            with Image.open(board) as source:
+                after = source.convert("RGB").crop((source.width // 2, 0, source.width, source.height))
+                data = io.BytesIO()
+                after.save(data, "PNG")
+            current = {"type": "image_url", "image_url": {"url": "data:image/png;base64,"
+                       + base64.b64encode(data.getvalue()).decode("ascii")}}
+        except OSError:
+            # Legacy or malformed boards are still shown with an explicit
+            # label; the review remains advisory and can return uncertain.
+            current = _image(board)
+    return [{"type": "text", "text": "Approved concept."}, _image(reference),
+            {"type": "text", "text": "Current surface only; if this is a comparison board, use its right side."}, current]
 
 
 def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
@@ -42,7 +69,9 @@ def main(argv: list[str] | None = None) -> int:
             "surface_state": "source 3D master before surface projection",
         },
         "operation": {
-            "name": "depth_locked_multiview_projection_bake",
+            "name": ("image_conditioned_existing_mesh_texturing"
+                     if report.get("surface_backend") == "trellis2_existing_mesh"
+                     else "depth_locked_multiview_projection_bake"),
             "checkpoint": report["checkpoint"],
             "checkpoint_sha256": report["checkpoint_sha256"],
             "controlnet": report["controlnet"],
@@ -58,6 +87,9 @@ def main(argv: list[str] | None = None) -> int:
             "surface_storage": report.get("surface_storage"),
             "projection_method": report.get("projection_method"),
             "projection_metrics": report.get("projection_metrics"),
+            "front_color_fidelity": report.get("front_color_fidelity"),
+            "reference_registration": report.get("reference_registration"),
+            "part_color_observations": report.get("part_color_observations"),
             **report["image_metrics"],
             "hard_failures": report["hard_failures"],
             "automatic_gate_passed": report["automatic_gate_passed"],
@@ -76,7 +108,21 @@ def main(argv: list[str] | None = None) -> int:
             _image(args.reference_image),
         ])
     try:
-        appearance = reviewer.compare_appearance(images) if args.reference_image is not None else None
+        appearance = (reviewer.compare_appearance(_appearance_images(surface, board, args.reference_image, report))
+                      if args.reference_image is not None else None)
+        quality = report.get("reference_quality") or {}
+        if (appearance is not None and appearance.match == "no" and quality.get("source") == "generated"
+                and quality.get("backdrop") == "green" and not quality.get("key_requested")
+                and isinstance(quality.get("keyed_subject_share"), (int, float))
+                and quality["keyed_subject_share"] >= 0.10):
+            # The reference mask has removed a substantial fraction of the
+            # subject, so a mismatch may originate in the reference itself.
+            # Escalate uncertainty; never silently turn a failed review into a pass.
+            appearance = appearance.model_copy(update={
+                "match": "uncertain",
+                "difference": ("The concept cutout may have lost subject pixels to the green background; "
+                               + appearance.difference)[:300],
+            })
         if appearance is not None:
             (surface / "surface_appearance_review.json").write_text(
                 appearance.model_dump_json(indent=2), encoding="utf-8"

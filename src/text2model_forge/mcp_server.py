@@ -80,6 +80,11 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": _schema({"run_id": _RUN_ID}, ["run_id"]),
     },
     {
+        "name": "explain_run",
+        "description": "Read the selected-lineage requirement history, continuity findings, evidence hashes and repairs for a run.",
+        "inputSchema": _schema({"run_id": _RUN_ID}, ["run_id"]),
+    },
+    {
         "name": "list_projects",
         "description": "Recent runs, newest first.",
         "inputSchema": _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
@@ -265,6 +270,11 @@ def tool_list_projects(ctx: Context, args: dict[str, Any]) -> list[dict[str, Any
     )
 
 
+def tool_explain_run(ctx: Context, args: dict[str, Any]) -> list[dict[str, Any]]:
+    from .dossier import build_dossier
+    return _text(build_dossier(_load(ctx, str(args.get("run_id", "")))).model_dump(mode="json"))
+
+
 def tool_list_gates(ctx: Context, args: dict[str, Any]) -> list[dict[str, Any]]:
     runs = [_load(ctx, str(args["run_id"]))] if args.get("run_id") else ctx.application.list_projects()
     gates = [
@@ -336,6 +346,7 @@ def tool_list_backends(ctx: Context, args: dict[str, Any]) -> list[dict[str, Any
 HANDLERS: dict[str, Callable[[Context, dict[str, Any]], list[dict[str, Any]]]] = {
     "create_asset": tool_create_asset,
     "get_status": tool_get_status,
+    "explain_run": tool_explain_run,
     "list_projects": tool_list_projects,
     "list_gates": tool_list_gates,
     "get_evidence": tool_get_evidence,

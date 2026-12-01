@@ -1,6 +1,6 @@
 # Text2Model Forge plan
 
-Updated 30 November 2026 · **the only plan for this repository.** It absorbs the earlier plans, the roadmap and the
+Updated 1 December 2026 · **the only plan for this repository.** It absorbs the earlier plans, the roadmap and the
 public-readiness execution order (their full text is in Git history). Change this file instead of starting another
 plan, and date every number you add.
 
@@ -44,10 +44,90 @@ judgement. Run IDs are local records in the sibling `forge-bench/` folder.
 | Your requirements | Judged per requirement at D1, D2, D3, D8 and D10 since 29 November. Calibration on 29 finished assets in §5.2 (judge before the run-checklist change): reliable for parts, materials, states and absences; weak for counts of repeated parts (14/18), shades and colours on lit renders (10/13) and attachment. Intent lost something in 10 of 17 brief families, mostly positions. |
 | Run checklist (29 November, later) | Built: positions and corrections from the user's words, system rows, the observer no longer sees the brief, located counts, part crops, mesh checks for floating, separate pieces and base shape, verdicts per candidate, reviews written from the verdicts, a repair ledger with verification and a stop after two ineffective changes, composed concept prompts for generator backends, skills on the failure card, a `chooser` setting. 30 November: scorecard in §5.2; ten briefs rebuilt in 1699 s (2292 s before) with 73 rows against 41. **Biggest gap:** D8 paints vertical lines for a horizontal stripe and cannot give one part its own colour (a cork stopper stays purple) although the concept shows both. |
 | Thin-sheet detector | Flags all 28 meshes of the detector set, including the 12 that two labellers call clean; misses the four crates with junk inside (§5.2). |
-| Tests | Windows working tree, 29 November: 834 passed, 7 skipped; offline demo completes D10. Earlier Linux snapshot: 737 passed. |
-| Repository | Large uncommitted working tree from two authors on `work/first-run-ux`. Commit it before the next change (§10). |
+| Tests | Windows working tree, 1 December: 889 passed, 7 skipped; offline demo completes D10. Earlier Linux snapshot: 737 passed. |
+| Repository | Work is on `work/first-run-ux`; keep checkpoints focused and preserve machine-local configuration (§10). |
 
 ## Next: paint that matches the concept, and one supervisor that sees the whole run (30 November)
+
+### Implementation checkpoint: selected concept and surface fidelity
+
+This work is **in progress**, not an exit-pass claim. The projection now uses the rendered depth map and rejects
+hidden surfaces. It records the registered camera and overlap, protects silhouette/depth edges, and can compare a
+registered concept with an unlit albedo render. A derived dossier records current-lineage findings and the optimizer
+can request a bounded reprojection. Concept part anchors are hash-bound to the selected D1 image. These components
+were exercised on four existing controls and a live run, with the limitations recorded below; this is not a
+calibrated accuracy or speed qualification.
+
+The saved mage exposed a material limitation: the old baker's first orbit camera sees the character's back. Its
+front is the yaw-zero camera. On the saved mage, front silhouette overlap is about **0.735** and a global alignment
+puts the reference face and shield only approximately on the mesh. The current guard declines concept projection
+below 0.80, so this mage falls back to the existing generated-view painter; overlap alone does not establish semantic
+correspondence. Do not claim that the mage's surface is fixed by the projection. Complete part-aware registration,
+calibrate it on the four controls, and retain an explicit unknown/escalation when no mapping is reliable.
+
+The dossier and narrow supervisor are initial integrations: the full typed hook set, all role-specific contexts,
+calibration of D8/D10 part measurements, `surface.recolor_part`, hidden-side and exclusion repairs remain open. The existing
+grid painter and broad review remain in place until measured alternatives and repair verification work. The planned
+under-15-second D8 target is not yet measured or achieved.
+
+Microsoft's [TRELLIS.2 existing-mesh texturing example](https://github.com/microsoft/TRELLIS.2/blob/main/example_texturing.py)
+is a relevant alternative for the specific request to paint an **existing** mesh using the reference image. The local
+TRELLIS.2 environment and most weights already exist; its additional shape encoder was downloaded for a single mage
+probe. Its output normalizes and unwraps the mesh, so any integration must restore coordinates, preserve the original
+rig/topology or transfer colors back safely, and pass the same lineage and visual checks. Its upstream model and code
+are MIT licensed, while dependencies retain their own terms; do not infer export eligibility from the model license.
+
+The first mage probe produced a noticeably closer shield and palette in a Blender render. It took 86.1 s cold,
+including 32.7 s loading the model, at 512 resolution; this is one observation, not a benchmark. A vectorized exact
+triangle/corner UV transfer matched all 360,000 triangles back to the unchanged original mesh in about one second;
+the naive Blender nearest-surface transfer was stopped after more than 100 s. The guarded adapter rejects unmatched
+or ambiguous triangles. An experimental, explicitly configured D8 backend is wired; do not treat it as qualified
+for animated masters, fast by default, or a replacement for the four controls. Record the gated DINOv3 encoder and
+its terms separately from the MIT TRELLIS.2 weights.
+
+The integrated mage surface run now passes its geometry and silhouette checks, and exports a textured GLB without
+modifying the saved project. The worker spent 27.8 s loading and 34.2 s on inference and its remaining work; total D8
+wall time includes Blender and review. The initial exporter silently split 180,002 vertices into 1,079,446 because of
+flat normals; the fixed temporary export keeps 180,002 while leaving the master untouched. A fresh text-to-model run
+also exposed two cross-stage failures: a scale-free "small" requirement caused a useless D3 retry, and the optimizer
+offered the view painter's reprojection operation to the TRELLIS.2 backend. Those cases now have targeted fixes and
+regression tests. The in-flight run started before those fixes, so its retries do not verify them.
+
+That fresh run reached D10 and produced a GLB in about 7 min 40 s, but it is **not a clean acceptance**: D3 and D8
+were marked needs-attention, 10 of 11 requirements were confirmed, and final approval was AI-made. The first
+TRELLIS.2 stool paint added gray rings to a brown wooden seat; the broad appearance reviewer correctly noticed it.
+The run made two more D8 attempts using the pre-fix optimizer, including an unsupported reprojection proposal. This
+confirms the remaining part-specific correction and measured-verification work is essential, not merely polish.
+
+**1 December control review.** The frozen potion, mug and lantern each completed one TRELLIS.2 D8 replay with
+unchanged silhouettes. The potion has a distinct cork and the mug has two horizontal bands in the saved review
+boards. The lantern's selected concept is a solid glass globe, so it does **not** exercise the specified open-window
+occlusion case; its light globe is also noticeably paler than the concept. The worker's measured model-load/work
+times were 30.6/40.0 s (potion), 31.4/69.8 s (mug), and 28.6/26.1 s (lantern), with other work and renders extra.
+These are individual cold runs while other work was active, not warm averages. Calibrated numerical per-part
+acceptance remains open.
+
+Unlit front renders now support both vertex-color and PBR materials. Hash-bound, model-located part-color observations
+are recorded for D8 and shown to the reviewer and optimizer as **advisory** until localization is calibrated. On the
+saved mage, a gray rim initially dominated the shield crop and caused a false color failure. Comparing the concept's
+blue against its share of the crop instead reported 38.7% matching pixels and ΔE 6.55 for that located area; this is
+one diagnostic, not proof that the full shield or hidden side matches. The same advisory check now renders and
+measures the actual exported D9 GLB at D10; Blender and the local 9B were exercised on a copy of the latest run.
+The selected surface model and encoder receipt is included in portable bundles, with its source hash and explicit
+`not_evaluated` license status. Studio approval is not a substitute for a model-license export-policy evaluation.
+Planted-regression repair and independent open-window coverage are still required.
+
+**Release-policy gap:** the Studio D9 bridge constructs its worker input lineage as `user-authored` and
+`project-generated` without carrying the actual concept, reconstruction, texture and image-encoder dependencies
+through the lineage policy. Before claiming a globally or commercially cleared export, propagate the selected
+hash-bound dependency lineage into D9/D10 and the bundle, evaluate each model and its territory terms with the existing
+export-policy machinery, and fail closed on missing or unevaluated terms. Preserve the separate person-versus-AI
+approval record; it answers a different question from license eligibility.
+
+The 1 December live run took 6 min 49 s, including three D8 attempts, and produced a GLB with D8 flagged and 9 of
+11 brief requirements confirmed. D3 passed without the former scale-free-size retry. A replay of the surface reviewer
+also exposed green-screen subject loss in the selected concept; affected comparisons now stay uncertain and request
+attention rather than becoming a confident rejection. This run predates that reviewer fix and the D10 albedo wiring.
 
 **This comes before the rest of §8.** The shapes are right; the paint is not. In the 30 November rebuilds, the
 potion's concept shows a brown cork and the delivered GLB has a purple one. The mug's concept shows two clean red

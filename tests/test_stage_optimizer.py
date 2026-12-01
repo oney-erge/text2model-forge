@@ -39,6 +39,52 @@ class ScriptedClient:
         return response_model.model_validate(payload)
 
 
+def test_reprojection_is_bounded_and_maps_to_live_surface_settings():
+    from text2model_forge.stage_optimizer import SurfaceReproject, _surface_overrides
+    action = SurfaceReproject(op="surface.reproject", flatten="none", edge_px=4, facing=0.5)
+    assert _surface_overrides(action) == {"reference_flatten": "none", "reference_edge_px": 4,
+                                          "reference_facing": 0.5}
+    with pytest.raises(ValidationError):
+        SurfaceReproject(op="surface.reproject", flatten="none", edge_px=0, facing=0.1)
+
+
+def test_supervisor_cannot_choose_an_unoffered_finding_operation_pair():
+    from text2model_forge.supervisor import choose_repair
+
+    class Client:
+        def request(self, *, response_model, **kwargs):
+            return response_model.model_validate({"target": "req_color_shield_blue",
+                                                   "operation": "route.concept", "reason": "try"})
+    options = [{"for_check": "req_color_shield_blue", "operation": "surface.reproject"},
+               {"for_check": "req_part_shield", "operation": "route.concept"}]
+    assert choose_repair(Client(), "local", options, {"findings": []}, []) is None
+
+
+def test_optimizer_free_diagnosis_only_offers_the_active_painters_operations(tmp_path):
+    client = ScriptedClient(proposal_payload({"op": "surface.retexture"}, root_cause="wrong_color"))
+    optimizer = StageOptimizer(policy=OptimizerPolicy(), episode_path=tmp_path / "episodes.jsonl", model="local",
+                               base_url="http://localhost", client=client)
+    proposal = optimizer.propose(stage_id="D8", spec_summary={}, current_settings={}, numeric={}, review={},
+                                 history=[], image_content=[], allowed_operations={"surface.retexture"})
+    assert proposal.operation_id == "surface.retexture"
+    schema = json.dumps(client.calls[0]["schema"])
+    assert "surface.reproject" not in schema
+    assert "surface.repaint" not in schema
+
+
+def test_supervisor_context_is_bounded_valid_json_and_keeps_choices():
+    from text2model_forge.context import supervisor_context
+
+    options = [{"for_check": "req_color_shield_blue", "operation": "surface.reproject", "note": "x" * 10000}]
+    context = {"findings": [{"requirement_id": "req_color_shield_blue", "detail": "y" * 10000}],
+               "repairs": ["z" * 10000] * 30}
+    encoded = supervisor_context(options, context, max_chars=1800)
+    assert len(encoded) <= 1800
+    parsed = json.loads(encoded)
+    assert parsed["options"][0]["operation"] == "surface.reproject"
+    assert parsed["context"]["findings"][0]["requirement_id"] == "req_color_shield_blue"
+
+
 class ScriptedReferee:
     def __init__(self, *preferences) -> None:
         self.preferences = list(preferences)

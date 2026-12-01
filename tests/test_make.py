@@ -141,6 +141,35 @@ def test_exporting_a_run_with_no_geometry_is_refused_clearly(tmp_path: Path) -> 
         export_bundle(store, "empty", tmp_path / "out")
 
 
+def test_bundle_keeps_the_selected_surface_worker_provenance(tmp_path: Path) -> None:
+    import json
+    from text2model_forge.studio_models import StudioHumanDecision
+    from text2model_forge.studio_store import StudioStore
+
+    store = StudioStore(tmp_path / "ws")
+    run = store.create("provenance", CHAIR_DESCRIPTION)
+    root = store.run_root(run.run_id)
+    glb = root / "asset.glb"
+    glb.write_bytes(b"candidate")
+    store.evidence(run, "D9", glb, evidence_id="d9-i01-candidate-glb", label="GLB",
+                   media_type="model/gltf-binary", metrics={"role": "candidate_runtime_glb"})
+    for iteration in (1, 2):
+        receipt = root / f"receipt-{iteration}.json"
+        receipt.write_text(json.dumps({"backend": "trellis2_existing_mesh", "model_revision": f"revision-{iteration}",
+                                       "license_sources": {"encoder": "https://example.org/encoder"}}), encoding="utf-8")
+        store.evidence(run, "D8", receipt, evidence_id=f"d8-i{iteration:02d}-texture-worker", label="provenance",
+                       media_type="application/json", metrics={"role": "texture_worker_receipt"})
+    run.stage("D8").human_decisions.append(StudioHumanDecision(decision_id="d", decision="approve",
+                                                               selected_evidence_id="d8-i01-surface-board"))
+    store.save(run)
+    bundle = tmp_path / "bundle"
+    manifest = export_bundle(store, run.run_id, bundle)
+    provenance = manifest["generator"]["surface_provenance"]
+    assert provenance["selected_iteration"] == 1
+    assert json.loads((bundle / provenance["file"]).read_text(encoding="utf-8"))["model_revision"] == "revision-1"
+    assert any(item["path"] == provenance["file"] for item in manifest["files"])
+
+
 def test_export_refuses_to_overwrite_a_folder_that_is_not_a_bundle(tmp_path: Path) -> None:
     with ThreadPoolExecutor(max_workers=1) as executor:
         store, _, result, _ = run_make(

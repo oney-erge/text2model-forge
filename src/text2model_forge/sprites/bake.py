@@ -26,6 +26,7 @@ from typing import Any
 from PIL import Image, ImageFilter
 
 from .. import trace
+from ..surface_registration import register_reference
 from .comfy import ComfyClient
 from .core import ForgeError, package_root, sha256_file, sha256_json, utc_now, write_json
 from .overpaint import (
@@ -184,6 +185,10 @@ def bake_texture_master(
     positive = f"{positive}. {STYLE_SUFFIX}" if positive else STYLE_SUFFIX
     reference_value = str(block.get("reference_image") or "").strip()
     reference = Path(reference_value).resolve() if reference_value else None
+    edge_px = int(block.get("reference_edge_px", 3))
+    facing = float(block.get("reference_facing", 0.35))
+    if not 3 <= edge_px <= 12 or not 0.35 <= facing <= 0.85:
+        raise ForgeError("Reference projection requires an edge guard of 3-12 pixels and facing of 0.35-0.85")
     if reference is not None:
         if not reference.is_file():
             raise ForgeError(f"Approved surface reference is missing: {reference}")
@@ -222,6 +227,10 @@ def bake_texture_master(
         "positive": positive,
         "negative": negative,
         "reference_sha256": sha256_file(reference) if reference else None,
+        "reference_flatten": block.get("reference_flatten", "palette"),
+        "reference_edge_px": edge_px,
+        "reference_facing": facing,
+        "reference_registration_version": 1,
         "anchor_sha256": sha256_file(anchor_path) if anchor_path.is_file() else None,
     })
 
@@ -244,6 +253,43 @@ def bake_texture_master(
             views.append(source.convert("RGBA"))
         with Image.open(views_folder / f"depth_{index:02d}.png") as source:
             depths.append(source.convert("RGB"))
+
+    # Imported glTF +Z becomes Blender -Y. The camera at yaw 0 sees that
+    # side; the first orbit camera is at yaw 180 and sees the opposite side.
+    # Silhouette similarity alone cannot distinguish a front from a back.
+    registration = {"status": "not_requested", "version": 1}
+    if reference is not None:
+        try:
+            front_index = min(range(len(metadata["views"])),
+                              key=lambda i: abs((float(metadata["views"][i]["yaw_deg"]) + 180) % 360 - 180))
+            with Image.open(reference) as source:
+                aligned = register_reference(source, [views[front_index]], flatten=str(block.get("reference_flatten", "palette")),
+                                             edge_px=edge_px)
+            registration = {"status": "registered" if aligned.iou >= 0.8 else "insufficient_overlap",
+                            "version": 1, "view_index": front_index, "iou": aligned.iou,
+                            "scale": aligned.scale, "offset": list(aligned.offset),
+                            "camera": metadata["views"][front_index],
+                            "flatten": str(block.get("reference_flatten", "palette")),
+                            "edge_px": edge_px, "facing": facing}
+            aligned.agreement.save(views_folder / "reference_agreement.png")
+            if registration["status"] == "registered":
+                # Guard both silhouettes and abrupt depth boundaries. The depth map
+                # is in camera space and does not need to be inferred from the image.
+                depth = depths[front_index].convert("L")
+                import numpy as np
+                high = np.asarray(depth.filter(ImageFilter.MaxFilter(2 * edge_px + 1)), dtype=np.int16)
+                low = np.asarray(depth.filter(ImageFilter.MinFilter(2 * edge_px + 1)), dtype=np.int16)
+                safe = np.asarray(aligned.agreement).copy()
+                safe[(high - low) > 12] = 0
+                aligned.image.putalpha(Image.fromarray(safe, "L"))
+                aligned.image.save(views_folder / "reference_registered.png")
+                registration["safe_pixels"] = int(np.count_nonzero(safe))
+                if not registration["safe_pixels"]:
+                    registration["status"] = "no_safe_pixels"
+        except (ValueError, OSError) as exc:
+            registration = {"status": "unavailable", "version": 1, "reason": str(exc)}
+    metadata["reference_projection"] = registration
+    write_json(work / "views.json", metadata)
 
     client = ComfyClient(base_url)
     available = client.checkpoints()
@@ -379,6 +425,11 @@ def bake_texture_master(
         "anchor_sha256": sha256_file(anchor_path),
         "anchor_created": anchor_created,
         "reference_sha256": sha256_file(reference) if reference else None,
+        "reference_registration_version": 1,
+        "reference_registration": registration,
+        "reference_flatten": block.get("reference_flatten", "palette"),
+        "reference_edge_px": edge_px,
+        "reference_facing": facing,
         "painted_views_sha256": painted_hashes,
         "atlases": manifest.get("objects", []),
         "icons": str(icons_folder),

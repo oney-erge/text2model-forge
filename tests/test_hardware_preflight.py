@@ -363,3 +363,17 @@ def test_preflight_says_where_to_get_the_animation_clip(tmp_path: Path):
     donor.parent.mkdir(parents=True)
     donor.write_bytes(b"glb")
     assert check_donor_motion({}, tmp_path, tmp_path).status == "ok"
+def test_reference_texture_preflight_names_missing_setup_and_invalid_options(tmp_path):
+    from text2model_forge.preflight import check_reference_texture_setup
+
+    assert check_reference_texture_setup({"D8": {"backend": "views"}}).status == "skip"
+    missing = check_reference_texture_setup({"D8": {"backend": "trellis2"}})
+    assert missing.status == "fail" and missing.remedy
+    invalid = check_reference_texture_setup({"D8": {"backend": "trellis2", "trellis2_command": ["python"],
+                                                      "trellis2_resolution": 300}})
+    assert invalid.status == "fail" and invalid.remedy
+    executable = tmp_path / "python"
+    executable.write_text("placeholder", encoding="utf-8")
+    configured = check_reference_texture_setup({"D8": {"backend": "trellis2", "trellis2_command": [str(executable)],
+                                                         "trellis2_resolution": 512, "trellis2_texture_size": 1024}})
+    assert configured.status == "warn" and "access" in configured.detail.lower()

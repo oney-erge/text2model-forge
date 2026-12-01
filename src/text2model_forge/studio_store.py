@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -190,7 +191,7 @@ class StudioStore:
                 for attempt in range(attempts):
                     try:
                         temporary.replace(path)
-                        return
+                        break
                     except PermissionError:
                         if attempt == attempts - 1:
                             raise
@@ -203,7 +204,16 @@ class StudioStore:
                 except OSError:
                     pass
                 raise
-
+            # A derived snapshot is never a second source of truth. Write it
+            # only after run.json commits, including after invalidation saves.
+            try:
+                from .dossier import build_dossier
+                dossier = self.run_root(run.run_id) / "dossier.json"
+                temporary = dossier.with_suffix(".json.tmp")
+                temporary.write_text(build_dossier(run).model_dump_json(indent=2) + "\n", encoding="utf-8")
+                os.replace(temporary, dossier)
+            except Exception:
+                logging.getLogger(__name__).exception("Could not write derived dossier for %s", run.run_id)
     def list(self) -> list[StudioRun]:
         with self._lock:
             runs = []
@@ -337,7 +347,6 @@ class StudioStore:
                 except OSError:
                     pass
                 raise
-
     def read_events(self, run_id: str) -> list[dict[str, Any]]:
         path = self.run_root(run_id) / "events.jsonl"
         if not path.is_file():

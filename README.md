@@ -100,7 +100,14 @@ To use OpenAI or Claude, connect an API key in **Set up** and choose a model wit
 
 **Intended use** supplies default triangle and GLB file-size targets. Review cadence is a separate setting. **Options → Model parameters (TOML)** lets you override reconstruction, mesh cleanup, and painting values for one project. During review, approve the result or request a revision. At final review, choose the earlier stage that needs to change. **Reviewer workflow** under the project’s technical controls shows recorded prompts, repair skills and optimizer outcomes.
 
-D8 uses the approved concept as a color reference for its paint prompt and multiview anchor. A separate appearance review compares the painted result with that concept before the stage advances. Fine details and surfaces hidden in the concept still require inspection.
+D8 uses the approved concept as a color reference and checks whether a safe, visible projection is possible. An
+experimental TRELLIS.2 option can texture an existing static mesh from that concept while preserving the original
+mesh; it requires a separately configured worker and model access. See the [worker guide](docs/worker-guide.md).
+Fine details, hidden surfaces and reference matching still require inspection.
+When part anchors are available, D8 and the delivered static GLB at D10 also receive unlit renders and experimental
+per-part color observations; the model-located boxes are advisory until calibrated and do not override review gates.
+For the experimental painter, exported bundles include the selected attempt's model and encoder provenance. License
+eligibility is not automatically evaluated by this receipt or by Studio's approval status.
 
 Measured on clean container images on an ~11 MB/s connection (a normal user with sudo, only git, curl and the distribution's own Python):
 
@@ -171,7 +178,7 @@ waits for you; `make --resume ID --max-minutes N` raises it.
 | Typed pipeline, gates, invalidation, lineage, packaging | covered by deterministic tests |
 | AI judge at the final gate | On 22 labelled stools the 9B checklist approved 0/17 defective examples. Of five clean examples it passed one, rejected one and returned uncertain on three. Independent qualification remains open. [Judge evidence](docs/plan.md#where-it-stands) |
 | Autonomy levels, AI-judge decisions, release confirmation | beta; deterministic tests, live Qwen proposals checked |
-| Optimizer loop at D1 (gates), D2, D3 | beta; typed, bounded, tested with fakes and exercised in live runs. A first on/off comparison (9 pairs) showed no measurable benefit. D8 has no operations yet |
+| Optimizer loop at D1, D2, D3, D8 and D10 | beta; typed, bounded corrections and routing. A first on/off comparison (9 pairs) showed no measurable benefit. Part-specific surface repair is not yet implemented. |
 | Image-first projects | beta; cutout and pipeline tested, one live description and cutout checked |
 | Installer, Set up page, pinned Blender | beta; clean-machine core install measured; native Windows full install measured once (43 min, about 40 GB); see [docs/setup.md](docs/setup.md#fresh-machine-checks) |
 | `make`, `export`, `report`, MCP server | beta; `make` delivered GLBs on native Windows and in WSL; MCP driven with fakes |

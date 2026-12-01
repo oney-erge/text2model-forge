@@ -136,6 +136,20 @@ class SurfaceRepaint(StrictModel):
     denoise: float = Field(ge=0.5, le=0.95)
 
 
+class SurfaceReproject(StrictModel):
+    """Reproject the approved reference using stricter visibility and a chosen colour treatment."""
+
+    op: Literal["surface.reproject"]
+    flatten: Literal["palette", "none"]
+    edge_px: int = Field(ge=3, le=12)
+    facing: float = Field(ge=0.35, le=0.85)
+
+
+class SurfaceRetexture(StrictModel):
+    """Retry image-conditioned texturing of the same mesh and concept with a new seed."""
+    op: Literal["surface.retexture"]
+
+
 class RouteSurface(StrictModel):
     """Go back to painting (D8) for a color or surface requirement the final asset misses."""
 
@@ -159,6 +173,7 @@ _PRESETS: dict[str, dict[str, Any]] = {
     "concept.more_candidates": {"concept_candidates": 4},
     "concept.set_canvas": {"concept_width": 768, "concept_height": 1024},
     "surface.repaint": {"denoise": 0.8},
+    "surface.reproject": {"flatten": "none", "edge_px": 3, "facing": 0.35},
 }
 
 
@@ -213,6 +228,11 @@ def _concept_overrides(action: StrictModel) -> dict[str, Any]:
 
 
 def _surface_overrides(action: StrictModel) -> dict[str, Any]:
+    if isinstance(action, SurfaceRetexture):
+        return {"seed": None}
+    if isinstance(action, SurfaceReproject):
+        return {"reference_flatten": action.flatten, "reference_edge_px": action.edge_px,
+                "reference_facing": round(action.facing, 2)}
     if isinstance(action, SurfaceRepaint):
         return {"denoise": round(action.denoise, 2), "seed": None, "surface_show": [], "surface_avoid": []}
     if isinstance(action, RouteConcept):
@@ -296,12 +316,14 @@ CATALOGS: dict[str, StageCatalog] = {
         stage_id="D8",
         asset_stage=AssetStage.surface,
         goal="a painted surface whose colors and materials match the brief on the approved shape",
-        operations=(SurfaceRepaint, RouteConcept),
+        operations=(SurfaceRepaint, SurfaceReproject, SurfaceRetexture, RouteConcept),
         root_causes=("wrong_color", "wrong_material", "weak_detail", "hidden_in_concept"),
         to_overrides=_surface_overrides,
         operation_help={
             "surface.repaint": "paint again with the failed requirement in the paint prompt; a higher denoise "
             "(0.8-0.95) changes more of the surface, a lower one (0.5-0.7) keeps more of the previous look",
+            "surface.reproject": "reproject the approved reference, preserving pixels or using its palette; increase edge or facing thresholds to avoid leakage",
+            "surface.retexture": "retry the same mesh and approved reference with a new image-conditioned texture seed",
             "route.concept": "go back to the concept; use when the concept itself shows the wrong color or material",
         },
     ),
@@ -591,6 +613,7 @@ class StageOptimizer:
         history: list[dict[str, Any]],
         image_content: list[dict[str, Any]],
         available_backends: list[str] | None = None,
+        allowed_operations: set[str] | None = None,
         card: dict[str, Any] | None = None,
     ) -> Proposal | None:
         """Ask the judge for one typed correction. Returns None when it declines or cannot produce a usable one.
@@ -600,11 +623,30 @@ class StageOptimizer:
         if not self.active_for(stage_id) or self.policy.chooser == "retry":
             return None
         catalog, operations = self.catalog_for(stage_id, available_backends=available_backends)
+        if allowed_operations is not None:
+            operations = tuple(item for item in operations if _op_id(item) in allowed_operations)
+            if not operations:
+                return None
         targets: tuple[str, ...] = ()
         pairs: set[tuple[str, str]] = set()
         if card is not None:
             failed = {item["id"] for item in card.get("failed_checks", [])}
             options = [item for item in card.get("options", []) if item["for_check"] in failed]
+            if (self.policy.chooser == "model" and card.get("continuity_findings")
+                    and card.get("concept_anchors") and options):
+                from .supervisor import choose_repair
+                choice = choose_repair(self.client, self.model, options, {
+                    "findings": card["continuity_findings"],
+                    "anchors": card.get("concept_anchors", []),
+                    "part_color_observations": card.get("part_color_observations", []),
+                    "checklist": card.get("checklist", []),
+                    "repairs": card.get("repairs_tried", []),
+                    "budget": card.get("repair_budget", {}),
+                }, image_content)
+                if choice is None:
+                    self.log.append({"kind": "supervisor_escalated", "stage_id": stage_id})
+                    return None
+                options = [item for item in options if (item["for_check"], item["operation"]) == choice]
             option_ids = [item["operation"] for item in options]
             narrowed = tuple(op for op in operations if _op_id(op) in option_ids)
             if not narrowed:
@@ -625,6 +667,10 @@ class StageOptimizer:
         allowed_ids = [_op_id(op) for op in operations]
         if card is not None:
             instructions = _card_instructions(stage_id, catalog, allowed_ids, card, effective, spec_summary)
+            if allowed_ids == ["surface.reproject"]:
+                from importlib.resources import files
+                instructions += "\n\nCHOSEN SKILL:\n" + files("text2model_forge").joinpath(
+                    "skills", "surface.reproject", "SKILL.md").read_text(encoding="utf-8")
         else:
             instructions = _free_instructions(stage_id, catalog, allowed_ids, spec_summary, effective, numeric, review, history)
         content: list[dict[str, Any]] = [{"type": "text", "text": instructions}, *image_content]

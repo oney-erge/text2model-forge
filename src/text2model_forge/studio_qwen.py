@@ -457,6 +457,20 @@ class StudioQwen:
         self.spec_strategy = spec_strategy
         self.last_spec_trace: list[dict[str, object]] = []
 
+    def locate_part(self, subject: str, image_path: Path) -> list[int] | None:
+        """Locate one visible part without asking the model to judge the whole asset."""
+        from .requirement_judge import LocateAnswer
+
+        answer = self.client.request(
+            model=self.model,
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": f"Find the {subject} in the picture. Give one tight box as "
+                 "[x1,y1,x2,y2] using coordinates 0 to 1000. Set visible false if uncertain."},
+                _image_content(image_path),
+            ]}], response_model=LocateAnswer, max_attempts=2, temperature=0.0, max_tokens=300,
+        )
+        return answer.box if answer.visible else None
+
     def visual_presence(self, image_path: Path, question: str, *, max_tokens: int = 40) -> bool:
         """One bounded yes/no question about an already-prepared image,
         typically a small crop.

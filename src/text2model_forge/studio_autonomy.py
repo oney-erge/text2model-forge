@@ -313,9 +313,44 @@ class AutonomyMixin:
     def _find_evidence(self, stage: StudioStageState, evidence_id: str | None) -> StudioEvidence | None:
         return next((item for item in stage.evidence if item.evidence_id == evidence_id), None)
 
-    def _context_images(self, run: StudioRun, stage: StudioStageState, candidate: StudioEvidence | None) -> list[dict[str, Any]]:
+    def _context_images(self, run: StudioRun, stage: StudioStageState, candidate: StudioEvidence | None,
+                        card: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         from .studio_qwen import _image_content
 
+        # Prefer a matched pair of hash-checked part crops when the failure
+        # card can identify one. Older runs or uncertain locations use the
+        # original concept and review board instead.
+        if stage.stage_id in {"D8", "D10"} and card:
+            try:
+                from .hashing import sha256_file
+                observations = card.get("part_color_observations") or []
+                anchors = card.get("concept_anchors") or []
+                d1 = run.stage("D1")
+                selected = next((item.selected_evidence_id for item in reversed(d1.human_decisions)
+                                 if item.decision == "approve" and item.selected_evidence_id), None)
+                anchor_evidence = next((item for item in d1.evidence if item.metrics.get("role") == "concept_anchors"
+                                        and item.metrics.get("source_evidence_id") == selected), None)
+                observed_evidence = next((item for item in reversed(stage.evidence)
+                                          if item.metrics.get("role") == "surface_part_observations"
+                                          and item.metrics.get("iteration") == stage.iteration), None)
+                if anchor_evidence and observed_evidence:
+                    for observed in observations:
+                        anchor = next((item for item in anchors if observed.get("requirement_id")
+                                       in item.get("requirement_ids", [])), None)
+                        if not anchor or not anchor.get("crop_sha256") or not observed.get("target_crop_sha256"):
+                            continue
+                        anchor_root = self._evidence_path(run, anchor_evidence).parent.resolve()
+                        observed_root = self._evidence_path(run, observed_evidence).parent.resolve()
+                        left = (anchor_root / str(anchor.get("crop", ""))).resolve()
+                        right = (observed_root / str(observed.get("target_crop", ""))).resolve()
+                        if (left.is_relative_to(anchor_root) and right.is_relative_to(observed_root)
+                                and left.is_file() and right.is_file()
+                                and sha256_file(left) == anchor["crop_sha256"]
+                                and sha256_file(right) == observed["target_crop_sha256"]):
+                            return [{"type": "text", "text": "Selected concept part"}, _image_content(left),
+                                    {"type": "text", "text": "Same part on the current unlit surface"}, _image_content(right)]
+            except (OSError, ValueError, KeyError):
+                pass
         images: list[dict[str, Any]] = []
         try:
             concept_stage = run.stage("D1")
@@ -423,8 +458,13 @@ class AutonomyMixin:
                     else {}
                 ),
                 history=history,
-                image_content=self._context_images(run, stage, candidate),
+                image_content=self._context_images(run, stage, candidate, card),
                 available_backends=self._available_backends(run) if stage.stage_id == "D2" else None,
+                allowed_operations=(
+                    {"surface.retexture", "route.concept"}
+                    if self._stage_settings(run, "D8").get("backend", "views") == "trellis2"
+                    else {"surface.repaint", "surface.reproject", "route.concept"}
+                ) if stage.stage_id == "D8" else None,
                 card=card,
             )
         except Exception as exc:  # the loop is an enhancement: a failure here falls back to the old retry
@@ -491,6 +531,24 @@ class AutonomyMixin:
         _, operations = optimizer.catalog_for(
             stage.stage_id, available_backends=self._available_backends(run) if stage.stage_id == "D2" else None)
         available = [operation.model_fields["op"].annotation.__args__[0] for operation in operations]
+        if stage.stage_id == "D8":
+            backend = self._stage_settings(run, "D8").get("backend", "views")
+            if backend == "trellis2":
+                available = [name for name in available if name not in {"surface.repaint", "surface.reproject"}]
+            else:
+                available = [name for name in available if name != "surface.retexture"]
+        if "surface.reproject" in available:
+            # A projection repair cannot fix missing geometry, and needs the
+            # selected concept's cutout to exist on the current lineage.
+            selected_id = next((decision.selected_evidence_id for decision in reversed(run.stage("D1").human_decisions)
+                                if decision.decision == "approve" and decision.selected_evidence_id), None)
+            has_cutout = any(item.metrics.get("role") == "geometry_ready_alpha"
+                             and item.metrics.get("source_evidence_id") == selected_id
+                             for item in run.stage("D1").evidence)
+            color_failure = any(item.id in failed and item.kind in {"color", "material"}
+                                for item in run.requirements)
+            if not has_cutout or not color_failure:
+                available.remove("surface.reproject")
         if run.source_image:
             # The concept is the user's own picture: going back to D1 would only take the same picture in again.
             available = [name for name in available if name != "route.concept"]
@@ -515,6 +573,53 @@ class AutonomyMixin:
         if run.repairs:
             card["repairs_tried"] = [f"{item.operation} for {item.target} at {item.stage_id}: {item.outcome}"
                                      for item in run.repairs[-6:]]
+        card["repair_budget"] = {"configured_attempts": run.optimizer.max_attempts,
+                                 "plateau_limit": run.optimizer.plateau_limit,
+                                 "exhausted_targets": sorted(spent)}
+        from .dossier import build_dossier
+        continuity = build_dossier(run).findings
+        if continuity:
+            card["continuity_findings"] = [item.model_dump(mode="json") for item in continuity
+                                           if item.requirement_id in failed][:8]
+        d1 = run.stage("D1")
+        selected = next((item.selected_evidence_id for item in reversed(d1.human_decisions)
+                         if item.decision == "approve" and item.selected_evidence_id), None)
+        concept = self._find_evidence(d1, selected)
+        anchor = next((item for item in d1.evidence if item.metrics.get("role") == "concept_anchors"
+                       and item.metrics.get("source_evidence_id") == selected), None)
+        if concept and anchor:
+            try:
+                import hashlib
+                from .anchors import ConceptAnchors
+                content = self._evidence_path(run, anchor).read_bytes()
+                if hashlib.sha256(content).hexdigest() == anchor.sha256:
+                    anchors = ConceptAnchors.model_validate_json(content)
+                    if anchors.image_sha256 == concept.sha256:
+                        card["concept_anchors"] = [part.model_dump(mode="json") for part in anchors.parts
+                                                   if set(part.requirement_ids) & set(failed)][:8]
+            except (OSError, ValueError):
+                pass  # Missing or invalid evidence is unknown, never trusted.
+        if concept and stage.stage_id in {"D8", "D10"}:
+            observation = next((item for item in reversed(stage.evidence)
+                                if item.metrics.get("role") == "surface_part_observations"
+                                and item.metrics.get("iteration") == stage.iteration), None)
+            albedo = next((item for item in reversed(stage.evidence)
+                           if item.metrics.get("role") == "surface_albedo"
+                           and item.metrics.get("iteration") == stage.iteration), None)
+            if observation and albedo:
+                try:
+                    import hashlib
+                    from .surface_part_measurements import SurfacePartObservations
+                    content = self._evidence_path(run, observation).read_bytes()
+                    image = self._evidence_path(run, albedo).read_bytes()
+                    facts = SurfacePartObservations.model_validate_json(content)
+                    if (hashlib.sha256(content).hexdigest() == observation.sha256
+                            and hashlib.sha256(image).hexdigest() == albedo.sha256
+                            and facts.albedo_sha256 == albedo.sha256 and facts.reference_sha256 == concept.sha256):
+                        card["part_color_observations"] = [part.model_dump(mode="json") for part in facts.parts
+                                                           if part.requirement_id in failed][:8]
+                except (OSError, ValueError):
+                    pass
         if spent & set(failed):
             card["no_further_repairs"] = sorted(spent & set(failed))
         return card

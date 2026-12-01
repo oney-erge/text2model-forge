@@ -49,6 +49,13 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--reference-image", type=Path, help="Approved concept cutout for surface appearance.")
+    parser.add_argument("--reference-flatten", choices=["palette", "none"], default="palette")
+    parser.add_argument("--reference-edge-px", type=int, choices=range(3, 13), default=3)
+    parser.add_argument("--reference-facing", type=float, default=0.35)
+    parser.add_argument("--texture-backend", choices=["views", "trellis2"], default="views")
+    parser.add_argument("--texture-command", default="[]", help="JSON array for the configured TRELLIS.2 worker")
+    parser.add_argument("--trellis2-resolution", type=int, choices=[512, 1024], default=512)
+    parser.add_argument("--trellis2-texture-size", type=int, choices=[1024, 2048, 4096], default=1024)
     parser.add_argument("--blender", type=Path, required=True)
     parser.add_argument("--repo-root", type=Path, default=repo)
     parser.add_argument("--comfy-url", default="http://127.0.0.1:8188")
@@ -177,6 +184,9 @@ def _config(
             "grid_cell": 512,
             "grid_columns": 3,
             "denoise": denoise,
+            "reference_flatten": getattr(args, "reference_flatten", "palette"),
+            "reference_edge_px": getattr(args, "reference_edge_px", 3),
+            "reference_facing": getattr(args, "reference_facing", 0.35),
             "control_strength": 0.72,
             "work_root": str(work),
             "icons_output": str(output / "icons"),
@@ -284,6 +294,22 @@ def _review_board(
     }
 
 
+def _render_front_albedo(blender: Path, baked: Path, config_path: Path, output: Path, repo: Path,
+                         views: list[dict[str, Any]]) -> Path:
+    if not views:
+        raise ValueError("Cannot render albedo without camera metadata")
+    front = min(views, key=lambda item: abs((float(item["yaw_deg"]) + 180) % 360 - 180))
+    view_index = int(front["index"])
+    folder = output / "albedo"
+    with trace.span("surface", "albedo_render"):
+        run_bake_blender(str(blender), baked, "render-views", config_path, folder, repo,
+                         extra=("--beauty-only", "--albedo", "--view-index", str(view_index)))
+    result = folder / "views" / f"view_{view_index:02d}.png"
+    if not result.is_file():
+        raise RuntimeError("The unlit surface render was not produced")
+    return result
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
     repo = args.repo_root.resolve()
     master = args.master.resolve()
@@ -345,6 +371,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         json.dumps(_config(args, output, baseline, baked, spec), indent=2) + "\n", encoding="utf-8"
     )
 
+    if args.texture_backend == "trellis2":
+        from bake_reference_surface import run_reference_surface
+        return run_reference_surface(args, master=master, baseline=baseline, baked=baked, output=output,
+                                     config_path=config_path, repo=repo, blender=blender,
+                                     prior_board_hash=prior_board_hash)
+
     provenance_path = output / "surface_provenance.json"
     painted_metadata = output / "work" / "views.json"
     provenance = None
@@ -362,6 +394,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             and candidate.get("reference_sha256") == (
                 _sha256(args.reference_image) if args.reference_image is not None else None
             )
+            and candidate.get("reference_registration_version") == 1
+            and candidate.get("reference_flatten") == args.reference_flatten
+            and candidate.get("reference_edge_px") == args.reference_edge_px
+            and candidate.get("reference_facing") == args.reference_facing
             and _cached_models_match_registry(candidate, config_path, args.checkpoint, DEPTH_CONTROLNET)
         ):
             provenance = candidate
@@ -422,6 +458,17 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         before_folder=output / "work" / "views",
         after_folder=verification / "views",
     )
+    registration = metadata.get("reference_projection", {})
+    color_fidelity = {"status": "unavailable", "reason": registration.get("status", "no_reference")}
+    albedo_front = None
+    if args.reference_image is not None:
+        albedo_front = _render_front_albedo(blender, baked, config_path, output, repo, list(metadata["views"]))
+    if registration.get("status") == "registered":
+        from text2model_forge.surface_color import measure_front
+        with Image.open(output / "work" / "views" / "reference_registered.png") as ref_image:
+            with Image.open(albedo_front) as rendered_image:
+                color_fidelity = measure_front(ref_image, rendered_image)
+        color_fidelity["silhouette_iou"] = registration["iou"]
     atlas_records: list[dict[str, Any]] = []
     failures: list[str] = []
     for record in provenance.get("atlases") or []:
@@ -479,6 +526,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "seed": provenance.get("seed"),
         "workflow_run_signature": provenance.get("run_signature"),
         "image_metrics": image_metrics,
+        "reference_registration": registration,
+        "front_color_fidelity": color_fidelity,
+        "albedo_front": str(albedo_front) if albedo_front else None,
         "hard_failures": failures,
         "automatic_gate_passed": not failures,
         "human_approval_required": True,

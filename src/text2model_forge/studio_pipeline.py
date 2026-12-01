@@ -3793,6 +3793,30 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             media_type="image/png",
             metrics=alpha_metrics,
         )
+        # Anchor the selected concept once, after the gate has chosen it. The
+        # narrow locator can fail or be unavailable; such parts stay unknown.
+        if run.requirements:
+            anchor_id = f"{concept_evidence.evidence_id}-anchors"
+            existing = next((item for item in run.stage("D1").evidence if item.evidence_id == anchor_id), None)
+            if existing is None:
+                reviewer = self._qwen_factory(run)
+                locator = getattr(reviewer, "locate_part", None)
+                if callable(locator):
+                    from .anchors import capture_anchors
+                    original_cutout = next((item for item in run.stage("D1").evidence
+                                            if item.metrics.get("role") == "geometry_ready_alpha"
+                                            and item.metrics.get("source_evidence_id") == concept_evidence.evidence_id), None)
+                    if original_cutout:
+                        anchor_cutout = self.store.artifact_path(run.run_id, original_cutout.relative_path)
+                        folder = selected_concept.parent / "anchors"
+                        with trace.span("judge", "concept_anchors"):
+                            anchors = capture_anchors(selected_concept, anchor_cutout, run.requirements, folder, locator)
+                        anchor_file = folder / "d1-anchors.json"
+                        anchor_file.write_text(anchors.model_dump_json(indent=2) + "\n", encoding="utf-8")
+                        self.store.evidence(run, "D1", anchor_file, evidence_id=anchor_id,
+                                            label="Selected concept part anchors", media_type="application/json",
+                                            metrics={"role": "concept_anchors", "source_evidence_id": concept_evidence.evidence_id,
+                                                     "located": sum(part.status == "located" for part in anchors.parts)})
         backend = str(settings.get("backend", "hunyuan3d"))
         configured_seed = int(settings.get("seed", 7132026))
         geometry_seed = configured_seed + max(0, stage.iteration - 1) * 104729
@@ -4727,6 +4751,110 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                 f"--file <path to the file ComfyUI loads> --by \"Your Name\" --workspace {self.store.workspace}"
             )
 
+    def _capture_part_observations(self, run: StudioRun, stage_id: str, folder: Path, albedo: Path) -> dict | None:
+        """Measure model-located parts without treating their boxes as calibrated gates."""
+        from .anchors import ConceptAnchors
+        from .surface_part_measurements import measure_parts
+
+        if not run.requirements:
+            return None
+        albedo = albedo.resolve()
+        if not albedo.is_file() or not albedo.is_relative_to(folder.resolve()):
+            raise ValueError("The unlit render is missing or outside this attempt")
+        concept = self._selected_evidence(run, "D1")
+        anchor = next((item for item in run.stage("D1").evidence
+                       if item.metrics.get("role") == "concept_anchors"
+                       and item.metrics.get("source_evidence_id") == concept.evidence_id), None)
+        if anchor is None:
+            return None
+        anchor_path = self.store.artifact_path(run.run_id, anchor.relative_path)
+        concept_path = self.store.artifact_path(run.run_id, concept.relative_path)
+        if sha256_file(anchor_path) != anchor.sha256 or sha256_file(concept_path) != concept.sha256:
+            raise ValueError("Concept anchor evidence no longer matches its recorded hash")
+        anchors = ConceptAnchors.model_validate_json(anchor_path.read_text(encoding="utf-8"))
+        if anchors.image_sha256 != concept.sha256:
+            raise ValueError("Concept anchors refer to a different selected image")
+        reviewer = self._qwen_factory(run)
+        locate = getattr(reviewer, "locate_part", None)
+        if not callable(locate):
+            return None
+        with trace.span("judge", "surface_part_observations", stage=stage_id):
+            observations = measure_parts(anchors, run.requirements, albedo, locate, crop_directory=folder / "part_crops")
+        path = folder / "part_color_observations.json"
+        result = observations.model_dump(mode="json")
+        _write_json(path, result)
+        stage = run.stage(stage_id)
+        self.store.evidence(run, stage_id, albedo, evidence_id=f"{stage_id.lower()}-i{stage.iteration:02d}-front-albedo",
+                            label="Unlit front surface", media_type="image/png",
+                            metrics={"iteration": stage.iteration, "role": "surface_albedo", "selectable": False})
+        self.store.evidence(run, stage_id, path, evidence_id=f"{stage_id.lower()}-i{stage.iteration:02d}-part-color-observations",
+                            label="Part color observations (experimental)", media_type="application/json",
+                            metrics={"iteration": stage.iteration, "role": "surface_part_observations",
+                                     "selectable": False, "authoritative": False,
+                                     "matching_parts": sum(item.result == "pass" for item in observations.parts),
+                                     "mismatching_parts": sum(item.result == "fail" for item in observations.parts),
+                                     "uncertain_parts": sum(item.result == "unknown" for item in observations.parts)})
+        return result
+
+    def _capture_surface_observations(self, run: StudioRun, surface: Path, report_path: Path) -> None:
+        if not report_path.is_file():
+            return
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            concept = self._selected_evidence(run, "D1")
+            keyed_share = concept.metrics.get("keyed_subject_share")
+            backdrop = concept.metrics.get("backdrop")
+            if run.source_image is None and backdrop and isinstance(keyed_share, (int, float)):
+                requested = " ".join([run.description, run.must_have_features or "",
+                                      " ".join(run.spec.materials) if run.spec else ""])
+                report["reference_quality"] = {
+                    "source": "generated", "backdrop": backdrop, "keyed_subject_share": float(keyed_share),
+                    "key_requested": bool(re.search(r"\b(green|greenish|olive|lime|emerald|teal|viridian|moss)\b",
+                                                    requested, re.IGNORECASE)),
+                }
+                _write_json(report_path, report)
+            albedo_value = report.get("albedo_front")
+            if not isinstance(albedo_value, str) or not albedo_value:
+                return
+            result = self._capture_part_observations(run, "D8", surface, Path(albedo_value))
+            if result is not None:
+                report["part_color_observations"] = result
+                _write_json(report_path, report)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.store.event(run, "surface_observations_unavailable", {"error": str(exc)[:400]})
+
+    def _capture_delivery_observations(self, run: StudioRun, candidate: Path) -> None:
+        """Measure the delivered GLB itself, rather than reusing the earlier D8 picture."""
+        if not any(item.kind in {"color", "material"} for item in run.requirements):
+            return
+        try:
+            concept = self._selected_evidence(run, "D1")
+            if not any(item.metrics.get("role") == "concept_anchors"
+                       and item.metrics.get("source_evidence_id") == concept.evidence_id
+                       for item in run.stage("D1").evidence):
+                return
+            master = self._latest_evidence_path(run, "D8", role="surface_master")
+            surface = master.parent
+            config = surface / "surface_config.json"
+            metadata = json.loads((surface / "verification/views.json").read_text(encoding="utf-8"))["views"]
+            if not config.is_file() or not metadata:
+                return
+            front = min(metadata, key=lambda item: abs((float(item["yaw_deg"]) + 180) % 360 - 180))
+            index = int(front["index"])
+            stage = run.stage("D10")
+            folder = self._stage_folder(run, stage, "D10_runtime")
+            work = folder / "albedo"
+            blender = self._configured_blender()
+            script = resource_root() / "adapters/render_delivery_albedo.py"
+            result = self._run_script([str(blender), "--background", "--python-exit-code", "1", "--python", str(script),
+                                       "--", "--glb", str(candidate), "--config", str(config), "--work", str(work),
+                                       "--view-index", str(index)], timeout=300)
+            if result.returncode != 0:
+                raise RuntimeError(f"Could not render the final model's albedo: {(result.stderr or '')[-500:]}")
+            self._capture_part_observations(run, "D10", folder, work / "views" / f"view_{index:02d}.png")
+        except (OSError, ValueError, RuntimeError, KeyError) as exc:
+            self.store.event(run, "delivery_observations_unavailable", {"error": str(exc)[:400]})
+
     def _run_d8(self, run: StudioRun) -> None:
         if run.spec is None:
             raise RuntimeError("D8 requires the compiled asset specification")
@@ -4735,8 +4863,14 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         # A repair chosen by the optimizer: what to show and avoid for the failed requirement, strength and seed.
         paint_show = [str(item).strip() for item in overrides.get("surface_show") or [] if str(item).strip()][:3]
         paint_avoid = [str(item).strip() for item in overrides.get("surface_avoid") or [] if str(item).strip()][:3]
+        surface_settings = self._stage_settings(run, "D8")
+        texture_backend = str(surface_settings.get("backend", "views"))
+        if texture_backend not in {"views", "trellis2"}:
+            raise ValueError("D8 backend must be views or trellis2")
+        if texture_backend == "trellis2" and not surface_settings.get("trellis2_command"):
+            raise RuntimeError("TRELLIS.2 texturing needs stages.D8.trellis2_command in the machine configuration")
         checkpoint = run.checkpoint
-        if self._real_comfy:
+        if self._real_comfy and texture_backend == "views":
             # The catalog's standard painting model works when the default
             # concept checkpoint is absent, such as with a Z-Image install.
             installed = self._comfy_factory(run).checkpoints()
@@ -4844,6 +4978,15 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         ]
         if surface_reference is not None:
             command += ["--reference-image", str(surface_reference)]
+            for key, default in (("reference_flatten", "palette"), ("reference_edge_px", 3), ("reference_facing", 0.35)):
+                command += ["--" + key.replace("_", "-"), str(overrides.get(key, surface_settings.get(key, default)))]
+        if texture_backend == "trellis2":
+            if surface_reference is None:
+                raise RuntimeError("TRELLIS.2 texturing requires a selected concept with a transparent cutout")
+            command += ["--texture-backend", "trellis2", "--texture-command",
+                        json.dumps(surface_settings["trellis2_command"]), "--trellis2-resolution",
+                        str(surface_settings.get("trellis2_resolution", 512)), "--trellis2-texture-size",
+                        str(surface_settings.get("trellis2_texture_size", 1024))]
         if run.spec.behavior != "deformable_animated" or "denoise" in overrides:
             command += ["--denoise", str(overrides.get("denoise", self._stage_settings(run, "D8").get("denoise", 0.8)))]
         if overrides.get("seed") is not None:
@@ -4857,6 +5000,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         completed = self._run_script(command, timeout=3600)
         if completed.returncode != 0:
             raise RuntimeError(f"D8 surface bake failed: {(completed.stdout + completed.stderr)[-5000:]}")
+        self._capture_surface_observations(run, surface, surface / "surface_validation.json")
         review_script = resource_root() / "adapters" / "review_surface_master.py"
         review_command = [
             sys.executable, str(review_script), "--surface-directory", str(surface), "--model", run.model,
@@ -4915,6 +5059,23 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                 media_type=media_type,
                 metrics={"iteration": stage.iteration, "selectable": False, "role": role},
             )
+        for suffix, label, path, media_type, role in (
+            ("reference-agreement", "Reference and mesh silhouette agreement", surface / "work/views/reference_agreement.png", "image/png", "reference_agreement"),
+            ("registered-reference", "Registered reference pixels", surface / "work/views/reference_registered.png", "image/png", "registered_reference"),
+            ("texture-worker", "Existing-mesh texture model provenance", surface / "trellis_texture_worker.json", "application/json", "texture_worker_receipt"),
+            ("texture-transfer", "Original-mesh UV transfer verification", surface / "texture_uv_transfer.json", "application/json", "texture_transfer_receipt"),
+        ):
+            if path.is_file():
+                self.store.evidence(run, "D8", path, evidence_id=f"d8-i{stage.iteration:02d}-{suffix}",
+                                    label=label, media_type=media_type,
+                                    metrics={"iteration": stage.iteration, "selectable": False, "role": role})
+        albedo_value = report.get("albedo_front")
+        if isinstance(albedo_value, str) and albedo_value:
+            albedo_path = Path(albedo_value).resolve()
+            if albedo_path.is_file() and albedo_path.is_relative_to(surface.resolve()):
+                self.store.evidence(run, "D8", albedo_path, evidence_id=f"d8-i{stage.iteration:02d}-front-albedo",
+                                    label="Unlit front surface", media_type="image/png",
+                                    metrics={"iteration": stage.iteration, "role": "surface_albedo", "selectable": False})
         passed = bool(report.get("automatic_gate_passed")) and mediator.get("corrected_overall") in {
             "ready_for_final_render",
             "uncertain",
@@ -5329,6 +5490,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                     label="Static GLB candidate", media_type="model/gltf-binary",
                     metrics={"iteration": stage.iteration, "selectable": False, "role": "final_runtime_glb"},
                 )
+                self._capture_delivery_observations(run, candidate)
             _write_json(
                 runtime_manifest,
                 {

@@ -168,6 +168,19 @@ _REPAIR_WORDS = {"fixed": "fixed it", "not_fixed": "did not fix it", "inconclusi
                  "pending": "not checked yet"}
 
 
+def continuity_block(run: StudioRun) -> str:
+    from .dossier import build_dossier
+    findings = build_dossier(run).findings
+    if not findings:
+        return ""
+    names = {item.id: item.text for item in run.requirements}
+    rows = "".join(f"<tr><td>{_e(names.get(item.requirement_id, item.requirement_id))}</td>"
+                   f"<td>{_e(item.kind)}</td><td>{_e(item.owner)}</td>"
+                   f"<td>{_e(item.detail)}</td></tr>" for item in findings)
+    return ("<h2>Where requirements changed</h2><div class='scroll'><table><tr>"
+            f"<th>Requirement</th><th>Finding</th><th>First failing stage</th><th>Evidence</th></tr>{rows}</table></div>")
+
+
 def repairs_block(run: StudioRun) -> str:
     """Every change made because a check failed, and what the next look found."""
     if not run.repairs:
@@ -226,6 +239,7 @@ def build_run_report(run: StudioRun, asset_url: Callable[[str], str] | None = No
         f' <span class="sub">({_e(budget["budget_max_triangles"] or "no")} triangles, {_e(budget["budget_max_glb_megabytes"] or "no")} MB limit)</span></div>'
     )
     stages = "".join(_stage_card(run, stage, asset_url) for stage in run.stages)
+    continuity = continuity_block(run)
     generated = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
     return (
         "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -234,6 +248,7 @@ def build_run_report(run: StudioRun, asset_url: Callable[[str], str] | None = No
         f"<p class=sub>{summary} · run {_e(run.run_id)} · model {_e(run.model)} · source {_e((run.source_revision or 'unknown')[:10])}</p><div>{''.join(badges)}</div></header>"
         f"{release}{budget_html}"
         f"{f'<div class=card>{requirements_block(run)}</div>' if run.requirements else ''}"
+        f"{f'<div class=card>{continuity}</div>' if continuity else ''}"
         f"{f'<div class=card>{repairs_block(run)}</div>' if run.repairs else ''}{stages}"
         f"<footer class=sub>Generated {generated}. Evidence is hash-bound in the run record; decisions are append-only.</footer>"
         "</main></body></html>"

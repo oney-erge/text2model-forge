@@ -22,6 +22,15 @@ from text2model_forge.requirement_judge import (
 from text2model_forge.requirements import ExtractedRequirement, build_requirements, emphasis, summarize
 
 
+def test_unscaled_relative_size_is_not_an_automatic_failure():
+    extracted = [ExtractedRequirement(source="a small stool", kind="shape", subject="stool", value="small",
+                                      count=0, side="none")]
+    requirements, _ = build_requirements("a small stool", extracted, title="Stool")
+    size = next(item for item in requirements if item.kind == "shape" and item.value == "small")
+    assert size.verifier == "none"
+    assert "scale" in size.unverifiable
+
+
 def extracted(source: str, kind: str, subject: str, value: str = "", count: int = 0, side: str = "none"):
     return ExtractedRequirement(source=source, kind=kind, subject=subject, value=value, count=count, side=side)
 

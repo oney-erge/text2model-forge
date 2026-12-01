@@ -253,5 +253,5 @@ note = "Cleanup cannot add a part. component_policy none keeps pieces that drop_
 stage = "D8"
 check = "requirement:any"
 cause = "the paint did not carry the color or material"
-operations = ["surface.repaint", "route.concept"]
+operations = ["surface.repaint", "surface.reproject", "surface.retexture", "route.concept"]
 evidence = "the painted views"
