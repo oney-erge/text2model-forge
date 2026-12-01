@@ -492,3 +492,25 @@ def test_painting_for_vertex_colors_skips_the_atlas_bake(tmp_path: Path, monkeyp
     assert modes == ["render-views"]
     assert provenance["atlases"] == [] and provenance["baked_sha256"] == ""
     assert (tmp_path / "work" / "views" / "painted_01.png").is_file()
+def test_reprojection_is_offered_only_after_verified_registration(tmp_path: Path) -> None:
+    from text2model_forge.studio_pipeline import StudioCoordinator
+    from text2model_forge.studio_store import StudioStore
+
+    store = StudioStore(tmp_path)
+    run = store.create("registration", "A blue shield")
+    stage = run.stage("D8")
+    stage.iteration = 1
+    coordinator = object.__new__(StudioCoordinator)
+    coordinator.store = store
+    coordinator._stage_settings = lambda *_: {"backend": "views"}
+    assert "surface.reproject" not in coordinator._surface_allowed_operations(run, stage)
+    report = store.run_root(run.run_id) / "surface_validation.json"
+    report.write_text(json.dumps({"reference_registration": {"status": "insufficient_overlap"}}), encoding="utf-8")
+    store.evidence(run, "D8", report, evidence_id="d8-i01-validation", label="report",
+                   media_type="application/json", metrics={"role": "surface_validation"})
+    assert "surface.reproject" not in coordinator._surface_allowed_operations(run, stage)
+    report.write_text(json.dumps({"reference_registration": {"status": "registered"}}), encoding="utf-8")
+    assert "surface.reproject" not in coordinator._surface_allowed_operations(run, stage)  # tampered evidence
+    store.evidence(run, "D8", report, evidence_id="d8-i01-validation", label="report",
+                   media_type="application/json", metrics={"role": "surface_validation"})
+    assert "surface.reproject" in coordinator._surface_allowed_operations(run, stage)

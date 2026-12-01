@@ -44,7 +44,7 @@ judgement. Run IDs are local records in the sibling `forge-bench/` folder.
 | Your requirements | Judged per requirement at D1, D2, D3, D8 and D10 since 29 November. Calibration on 29 finished assets in §5.2 (judge before the run-checklist change): reliable for parts, materials, states and absences; weak for counts of repeated parts (14/18), shades and colours on lit renders (10/13) and attachment. Intent lost something in 10 of 17 brief families, mostly positions. |
 | Run checklist (29 November, later) | Built: positions and corrections from the user's words, system rows, the observer no longer sees the brief, located counts, part crops, mesh checks for floating, separate pieces and base shape, verdicts per candidate, reviews written from the verdicts, a repair ledger with verification and a stop after two ineffective changes, composed concept prompts for generator backends, skills on the failure card, a `chooser` setting. 30 November: scorecard in §5.2; ten briefs rebuilt in 1699 s (2292 s before) with 73 rows against 41. **Biggest gap:** D8 paints vertical lines for a horizontal stripe and cannot give one part its own colour (a cork stopper stays purple) although the concept shows both. |
 | Thin-sheet detector | Flags all 28 meshes of the detector set, including the 12 that two labellers call clean; misses the four crates with junk inside (§5.2). |
-| Tests | Windows working tree, 1 December: 889 passed, 7 skipped; offline demo completes D10. Earlier Linux snapshot: 737 passed. |
+| Tests | Windows working tree, 1 December: 891 passed, 7 skipped; offline demo completes D10. Earlier Linux snapshot: 737 passed. |
 | Repository | Work is on `work/first-run-ux`; keep checkpoints focused and preserve machine-local configuration (§10). |
 
 ## Next: paint that matches the concept, and one supervisor that sees the whole run (30 November)
@@ -113,6 +113,9 @@ saved mage, a gray rim initially dominated the shield crop and caused a false co
 blue against its share of the crop instead reported 38.7% matching pixels and ΔE 6.55 for that located area; this is
 one diagnostic, not proof that the full shield or hidden side matches. The same advisory check now renders and
 measures the actual exported D9 GLB at D10; Blender and the local 9B were exercised on a copy of the latest run.
+Color similarity no longer presents itself as a material verdict: a brown pixel is not evidence that a surface is
+wood. Reprojection is offered only when the current attempt's hash-checked registration succeeded; changing its
+paint settings cannot fix a silhouette registration that failed.
 The selected surface model and encoder receipt is included in portable bundles, with its source hash and explicit
 `not_evaluated` license status. Studio approval is not a substitute for a model-license export-policy evaluation.
 Planted-regression repair and independent open-window coverage are still required.
@@ -943,7 +946,7 @@ module layout alone have no speed target.
 
 **Done on 29 November, tested offline only.** M1: unique atomic call records, selected-candidate verdicts, extraction validation, the run checklist, positions and relations in the schema, verification of every applied repair, escalation, broad critics skipped when requirements are judged. Corrections applied at a gate had never been recorded; fixed. M2: located counts, part crops, mesh checks for floating and separate pieces and base shape; the sheet detector now only reports outside legged furniture. M3: the preset and retry arms exist. M4: atlas bake skipped where vertex colors replace it, vectorized projection, shared diagnostic views, faster polling. M5: the intake warning. M6: repairs shown in the report, Studio and MCP. `optimizer.py` stays: the biped rig adapter imports it.
 
-**Still open, in one list.** First: rescore and rebuild with the last measured checks (stripe colour and band, cork colour), which have not all run live. M1: replay the anvil and lantern runs. M2: contact evidence for "held", a located thin-sheet finding, new families labelled. M3: run the three-arm trial. M4: D1 candidate screening, single-job painting, then re-profile (§3.2–3.4); the renderer still runs as a separate process, and measurements are not cached because each run measures three different files. M5: characters, blocked on **[you]** allowing the SkinTokens setup. M6: fresh installs, the remaining Studio status pages, first-use trials, release gates.
+**Still open, in one list.** First: rescore and rebuild with the last measured checks (stripe colour and band, cork colour), which have not all run live. M1: replay the anvil and lantern runs. M2: contact evidence for "held", a located thin-sheet finding, new families labelled. M3: run the three-arm trial. M4: D1 candidate screening, single-job painting, then re-profile (§3.2–3.4); the renderer still runs as a separate process, and measurements are not cached because each run measures three different files. M5: character rigging and motion remain unqualified; evaluate the SkinTokens setup and its access and license terms. M6: fresh installs, the remaining Studio status pages, first-use trials, release gates.
 
 **Approved-concept surface continuity.** On 30 November, D8 started feeding the approved cutout to its colour
 description, its multiview anchor and an independent appearance review. A comparison marked mismatched or uncertain

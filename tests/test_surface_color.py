@@ -58,6 +58,23 @@ def test_part_measurement_does_not_confuse_a_gray_rim_with_the_blue_field(tmp_pa
     assert observation.matching_color_share > 0.3
 
 
+def test_color_measurement_cannot_claim_a_material_is_verified(tmp_path):
+    from PIL import Image
+    from text2model_forge.anchors import capture_anchors
+    from text2model_forge.requirements import Requirement
+    from text2model_forge.surface_part_measurements import measure_parts
+
+    reference, target = tmp_path / "reference.png", tmp_path / "target.png"
+    Image.new("RGBA", (64, 64), (110, 65, 30, 255)).save(reference)
+    Image.new("RGBA", (64, 64), (110, 65, 30, 255)).save(target)
+    req = Requirement(id="req_material_stool_wood", kind="material", text="wooden stool", subject="stool", value="wood")
+    anchors = capture_anchors(reference, reference, [req], tmp_path / "anchors", lambda *_: [0, 0, 1000, 1000])
+    observed = measure_parts(anchors, [req], target, lambda *_: [0, 0, 1000, 1000]).parts[0]
+    assert observed.delta_e_2000 == pytest.approx(0.0)
+    assert observed.result == "unknown"
+    assert "material" in observed.reason.lower()
+
+
 def test_coordinator_attaches_hash_bound_advisory_part_observations(tmp_path):
     import json
     from PIL import Image

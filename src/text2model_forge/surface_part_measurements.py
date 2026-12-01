@@ -108,10 +108,17 @@ def measure_parts(anchors: ConceptAnchors, requirements: list[Requirement], rend
                 continue
             result = ("pass" if matching_share >= 0.25 and delta <= 12 else
                       "fail" if matching_share < 0.1 and delta >= 20 else "unknown")
+            reason = "Model-located bounding boxes are not yet calibrated for automatic gating."
+            if requested[requirement_id].kind == "material":
+                # A matching brown color, for example, does not distinguish
+                # wood from brown plastic. Keep the useful color measurement
+                # without claiming that it verifies the material itself.
+                result = "unknown"
+                reason = "Color similarity does not establish material; the located box is also uncalibrated."
             observations.append(PartColorObservation(
                 **values, target_box=tuple(box), observed_lab=tuple(round(float(x), 2) for x in seen_lab),
                 target_crop=crop_path, target_crop_sha256=crop_hash,
                 delta_e_2000=round(delta, 2), matching_color_share=round(matching_share, 4), result=result,
-                reason="Model-located bounding boxes are not yet calibrated for automatic gating."))
+                reason=reason))
     digest = hashlib.sha256(render.read_bytes()).hexdigest()
     return SurfacePartObservations(reference_sha256=anchors.image_sha256, albedo_sha256=digest, parts=observations)

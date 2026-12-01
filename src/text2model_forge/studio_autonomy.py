@@ -12,6 +12,8 @@ Studio resumes mid-loop exactly where it was.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -399,6 +401,24 @@ class AutonomyMixin:
             pass
         return backends
 
+    def _surface_allowed_operations(self, run: StudioRun, stage: StudioStageState) -> set[str]:
+        """Offer only repairs that can affect this backend and this attempt."""
+        if self._stage_settings(run, "D8").get("backend", "views") == "trellis2":
+            return {"surface.retexture", "route.concept"}
+        allowed = {"surface.repaint", "route.concept"}
+        report = self._find_evidence(stage, f"d8-i{stage.iteration:02d}-validation")
+        if report is None or report.metrics.get("role") != "surface_validation":
+            return allowed
+        try:
+            raw = self._evidence_path(run, report).read_bytes()
+            if hashlib.sha256(raw).hexdigest() == report.sha256:
+                registration = json.loads(raw).get("reference_registration", {})
+                if registration.get("status") == "registered":
+                    allowed.add("surface.reproject")
+        except (OSError, ValueError, AttributeError):
+            pass  # Missing, changed or malformed evidence cannot justify a retry.
+        return allowed
+
     def _propose(
         self,
         run: StudioRun,
@@ -460,11 +480,7 @@ class AutonomyMixin:
                 history=history,
                 image_content=self._context_images(run, stage, candidate, card),
                 available_backends=self._available_backends(run) if stage.stage_id == "D2" else None,
-                allowed_operations=(
-                    {"surface.retexture", "route.concept"}
-                    if self._stage_settings(run, "D8").get("backend", "views") == "trellis2"
-                    else {"surface.repaint", "surface.reproject", "route.concept"}
-                ) if stage.stage_id == "D8" else None,
+                allowed_operations=self._surface_allowed_operations(run, stage) if stage.stage_id == "D8" else None,
                 card=card,
             )
         except Exception as exc:  # the loop is an enhancement: a failure here falls back to the old retry
@@ -532,11 +548,8 @@ class AutonomyMixin:
             stage.stage_id, available_backends=self._available_backends(run) if stage.stage_id == "D2" else None)
         available = [operation.model_fields["op"].annotation.__args__[0] for operation in operations]
         if stage.stage_id == "D8":
-            backend = self._stage_settings(run, "D8").get("backend", "views")
-            if backend == "trellis2":
-                available = [name for name in available if name not in {"surface.repaint", "surface.reproject"}]
-            else:
-                available = [name for name in available if name != "surface.retexture"]
+            allowed = self._surface_allowed_operations(run, stage)
+            available = [name for name in available if name in allowed]
         if "surface.reproject" in available:
             # A projection repair cannot fix missing geometry, and needs the
             # selected concept's cutout to exist on the current lineage.
