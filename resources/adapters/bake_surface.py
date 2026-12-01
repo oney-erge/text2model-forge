@@ -48,6 +48,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
         help="Text2Model Studio asset_spec.json used for material semantics and paint prompts.",
     )
     parser.add_argument("--output-directory", type=Path, required=True)
+    parser.add_argument("--reference-image", type=Path, help="Approved concept cutout for surface appearance.")
     parser.add_argument("--blender", type=Path, required=True)
     parser.add_argument("--repo-root", type=Path, default=repo)
     parser.add_argument("--comfy-url", default="http://127.0.0.1:8188")
@@ -186,6 +187,9 @@ def _config(
             "project_bake": False,
         },
     }
+    reference = getattr(args, "reference_image", None)
+    if reference is not None:
+        config["texture_master"]["reference_image"] = str(reference.resolve())
     if animated:
         config["animation_object"] = "Text2ModelShortBipedRig"
         config["texture_master"].update({"pose_action": "idle", "pose_frame": 1})
@@ -299,6 +303,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         raise FileNotFoundError(master)
     if not blender.is_file():
         raise FileNotFoundError(blender)
+    if args.reference_image is not None and not args.reference_image.is_file():
+        raise FileNotFoundError(args.reference_image)
     output.mkdir(parents=True, exist_ok=True)
     baseline = output / "semantic_surface_baseline.blend"
     baseline_report = output / "semantic_surface_baseline.json"
@@ -353,6 +359,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             painted_complete
             and candidate.get("master_sha256") == _sha256(baseline)
             and candidate.get("checkpoint") == args.checkpoint
+            and candidate.get("reference_sha256") == (
+                _sha256(args.reference_image) if args.reference_image is not None else None
+            )
             and _cached_models_match_registry(candidate, config_path, args.checkpoint, DEPTH_CONTROLNET)
         ):
             provenance = candidate

@@ -4770,25 +4770,54 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         original_spec = self._latest_evidence_path(run, "D0", media_type="application/json")
         spec_value = json.loads(original_spec.read_text(encoding="utf-8"))
         latest_rejection = latest_correction(stage)
+        approved_concept = self._selected_evidence(run, "D1")
+        cutout = next(
+            (item for item in run.stage("D1").evidence
+             if item.metrics.get("role") == "geometry_ready_alpha"
+             and item.metrics.get("source_evidence_id") == approved_concept.evidence_id),
+            None,
+        )
+        if cutout is not None:
+            surface_reference = self.store.artifact_path(run.run_id, cutout.relative_path)
+        else:
+            # Older runs may only have the D2 input cutout.
+            seed_evidence = next(
+                (item for item in reversed(run.stage("D2").evidence)
+                 if item.evidence_id.endswith("-rgba-seed")),
+                None,
+            )
+            surface_reference = (
+                self.store.artifact_path(run.run_id, seed_evidence.relative_path)
+                if seed_evidence else None
+            )
+        if surface_reference is not None:
+            reviewer = self._qwen_factory(run)
+            if hasattr(reviewer, "describe_surface_palette"):
+                try:
+                    palette = reviewer.describe_surface_palette(surface_reference, run.spec.materials)
+                    colors = ", ".join(f"{item.color} {item.part}" for item in palette.colors)
+                    if colors:
+                        spec_value["creative_direction"] += ". Approved concept colors: " + colors
+                    if run.spec.asset_kind in {"character", "creature"} and palette.main_material:
+                        materials = spec_value.get("materials", [])
+                        main = next((item for item in materials
+                                     if item.casefold() == palette.main_material.casefold()), None)
+                        if main is not None:
+                            spec_value["materials"] = [main] + [item for item in materials if item != main]
+                except (RuntimeError, ValueError, OSError) as exc:
+                    self.store.event(run, "surface_palette_unavailable", {"error": str(exc)[:500]})
         base_color = base_color_for(run.requirements, run.description)
         if base_color:
             spec_value["base_color"] = base_color
         if paint_show or paint_avoid:
             spec_value["description"] = " ".join([*paint_show, str(spec_value.get("description", ""))]).strip()
             spec_value["negative_constraints"] = list(spec_value.get("negative_constraints", [])) + paint_avoid
-        elif latest_rejection is not None:
-            qwen = self._qwen_factory(run)
-            revision = qwen.revision_plan(run.spec, stage)
+        if latest_rejection is not None and latest_rejection.comment:
             spec_value["creative_direction"] = (
                 str(spec_value["creative_direction"])
-                + " Human surface correction: "
+                + " Requested surface correction: "
                 + latest_rejection.comment
-                + " Qwen bounded changes: "
-                + "; ".join(revision.changes)
             )
-            spec_value["negative_constraints"] = list(spec_value.get("negative_constraints", [])) + [
-                latest_rejection.comment
-            ]
         effective_spec = attempt_root / "effective_asset_spec.json"
         _write_json(effective_spec, spec_value)
         blender = self._configured_blender()
@@ -4813,6 +4842,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             "--timeout-seconds",
             "1200",
         ]
+        if surface_reference is not None:
+            command += ["--reference-image", str(surface_reference)]
         if run.spec.behavior != "deformable_animated" or "denoise" in overrides:
             command += ["--denoise", str(overrides.get("denoise", self._stage_settings(run, "D8").get("denoise", 0.8)))]
         if overrides.get("seed") is not None:
@@ -4827,11 +4858,13 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         if completed.returncode != 0:
             raise RuntimeError(f"D8 surface bake failed: {(completed.stdout + completed.stderr)[-5000:]}")
         review_script = resource_root() / "adapters" / "review_surface_master.py"
-        reviewed = self._run_script(
-            [sys.executable, str(review_script), "--surface-directory", str(surface), "--model", run.model,
-             "--base-url", run.localdeploy_url, "--asset-spec", str(effective_spec)],
-            timeout=300,
-        )
+        review_command = [
+            sys.executable, str(review_script), "--surface-directory", str(surface), "--model", run.model,
+            "--base-url", run.localdeploy_url, "--asset-spec", str(effective_spec),
+        ]
+        if surface_reference is not None:
+            review_command += ["--reference-image", str(surface_reference)]
+        reviewed = self._run_script(review_command, timeout=300)
         if reviewed.returncode != 0:
             raise RuntimeError(f"D8 surface review failed: {(reviewed.stdout + reviewed.stderr)[-3000:]}")
         board = surface / "surface_review.png"
@@ -4843,6 +4876,10 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                 raise RuntimeError(f"D8 did not publish required evidence: {required}")
         report = json.loads(report_path.read_text(encoding="utf-8"))
         mediator = json.loads(mediator_path.read_text(encoding="utf-8"))
+        critic_path = surface / "qwen_surface_review.json"
+        critic = json.loads(critic_path.read_text(encoding="utf-8")) if critic_path.is_file() else {}
+        appearance_path = surface / "surface_appearance_review.json"
+        appearance = json.loads(appearance_path.read_text(encoding="utf-8")) if appearance_path.is_file() else {}
         board_item = self.store.evidence(
             run,
             "D8",
@@ -4863,8 +4900,12 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         for evidence_id, label, path, media_type, role in (
             (f"d8-i{stage.iteration:02d}-master", "Persistent painted Blender master", master_output, "application/x-blender", "surface_master"),
             (f"d8-i{stage.iteration:02d}-validation", "Surface numeric and provenance validation", report_path, "application/json", "surface_validation"),
-            (f"d8-i{stage.iteration:02d}-mediator", "Qwen surface mediator", mediator_path, "application/json", "surface_mediator"),
+            (f"d8-i{stage.iteration:02d}-mediator", "AI surface review", mediator_path, "application/json", "surface_mediator"),
+            (f"d8-i{stage.iteration:02d}-appearance", "Approved concept appearance comparison", appearance_path,
+             "application/json", "surface_appearance_review"),
         ):
+            if role == "surface_appearance_review" and not path.is_file():
+                continue
             self.store.evidence(
                 run,
                 "D8",
@@ -4884,7 +4925,10 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             iteration=stage.iteration,
             summary=str(mediator.get("reason", "Surface evidence is ready for human review.")),
             strengths=[],
-            issues=[str(item) for item in mediator.get("unsupported_or_overstated_claims", [])],
+            issues=[str(item) for item in critic.get("visible_defects", [])]
+            + [str(item) for item in mediator.get("unsupported_or_overstated_claims", [])]
+            + ([str(appearance.get("difference"))] if appearance.get("match") == "no"
+               and appearance.get("difference") else []),
             candidate_ranking=[board_item.evidence_id],
             recommended_evidence_id=board_item.evidence_id,
             recommended_changes=[],
@@ -4906,6 +4950,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             "automatic_gate_passed": report.get("automatic_gate_passed", False),
             "surface_master_sha256": report.get("surface_master_sha256", ""),
             "qwen_mediator": mediator.get("corrected_overall", "uncertain"),
+            "qwen_goal_satisfied": mediator.get("corrected_overall") == "ready_for_final_render",
         }
         if self._failed_requirements(run, wanted):
             stage.metrics = {**stage.metrics, "requirements_failed": len(self._failed_requirements(run, wanted)),

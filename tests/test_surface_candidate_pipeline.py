@@ -11,6 +11,60 @@ from text2model_forge.surface_review import SurfaceMediatorDecision, SurfaceRevi
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_surface_uses_the_approved_reference_for_paint_and_review(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    reference = tmp_path / "approved.png"
+    reference.write_bytes(b"approved image")
+    args = SimpleNamespace(master=tmp_path / "input.blend", checkpoint="sdxl.safetensors", seed=42,
+                           reference_image=reference)
+    namespace = runpy.run_path(str(ROOT / "resources/adapters/bake_surface.py"))
+    spec = {"asset_id": "sample", "title": "Sample", "description": "a sample", "materials": ["metal"]}
+    config = namespace["_config"](args, tmp_path / "surface", tmp_path / "base.blend", tmp_path / "out.blend", spec)
+    assert config["texture_master"]["reference_image"] == str(reference.resolve())
+    review = runpy.run_path(str(ROOT / "resources/adapters/review_surface_master.py"))
+    parsed = review["_arguments"](["--surface-directory", ".", "--reference-image", str(reference)])
+    assert parsed.reference_image == reference
+
+
+def test_reference_mismatch_cannot_be_approved_by_a_broad_surface_review(tmp_path: Path, monkeypatch) -> None:
+    from text2model_forge.surface_review import SurfaceAppearanceDecision
+
+    spec = importlib.util.spec_from_file_location("review_surface_master", ROOT / "resources/adapters/review_surface_master.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class Reviewer:
+        def __init__(self, **kwargs):
+            pass
+
+        def compare_appearance(self, images):
+            assert len(images) == 4
+            return SurfaceAppearanceDecision(
+                reference_colors=["blue shield"], result_colors=["brown shield"], match="no",
+                difference="The shield changed from blue to brown.",
+            )
+
+        def review(self, **kwargs):
+            return SurfaceReviewDecision(
+                identity_preserved="yes", material_readability="good", feature_consistency="good",
+                cross_view_consistency="good", visible_defects=[], overall="ready_for_final_render",
+                allowed_revision="none", confidence="high", unconstrained_strategy_analysis="good",
+            )
+
+    monkeypatch.setattr(module, "LocalDeploySurfaceReviewer", Reviewer)
+    (tmp_path / "surface_review.png").write_bytes(b"board")
+    reference = tmp_path / "concept.png"
+    reference.write_bytes(b"reference")
+    report = {key: "x" for key in ("source_master_sha256", "checkpoint", "checkpoint_sha256", "controlnet",
+                                    "controlnet_sha256", "surface_master_sha256")}
+    report.update(seed=1, views=6, atlases=[], image_metrics={}, hard_failures=[], automatic_gate_passed=True)
+    (tmp_path / "surface_validation.json").write_text(json.dumps(report), encoding="utf-8")
+    assert module.main(["--surface-directory", str(tmp_path), "--reference-image", str(reference)]) == 0
+    result = json.loads((tmp_path / "qwen_surface_mediator.json").read_text(encoding="utf-8"))
+    assert result["corrected_overall"] == "needs_one_bounded_revision"
+    assert result["recommend_more_iteration"] is True
+
 def test_surface_cache_requires_current_registered_model_hashes(tmp_path: Path) -> None:
     namespace = runpy.run_path(str(ROOT / "resources/adapters/bake_surface.py"))
     registry = tmp_path / "models" / "model-registry.json"

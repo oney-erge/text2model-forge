@@ -193,6 +193,18 @@ gitignored; copy `machine.example.toml` to get one.
   actually ran it against real Blender/ComfyUI/GPU/Unity, and say so in the
   handoff. Do not claim a live-worker check ran without observed evidence.
 
+## Work Budget
+
+- The owner's direction (30 November 2026): spend effort on holistic implementation, not on testing. Build the whole
+  of a planned step in `docs/plan.md`, then verify it once. Verification means the unit tests for its new contracts,
+  the suite and demo above, one replay on frozen inputs and one live end-to-end run.
+- Do not start campaigns, batches of live briefs, scorecard reruns or multi-arm trials unless the owner asks, or a
+  decision in `docs/plan.md` cannot be made without one. In that case, name the decision first.
+- AI-pipeline structure: one coordinator writes. The local model works in narrow roles (observer, planner,
+  supervisor). Each role gets its context from one shared run record, built by code to a token budget. Behaviour
+  that must always happen is a hook in code, not an instruction in a prompt. Repairs are typed skills that code
+  validates, applies and re-measures (`docs/plan.md`, "Next").
+
 ## Git and Safety
 
 - Preserve unrelated changes and keep commits focused.

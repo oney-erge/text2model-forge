@@ -1,6 +1,6 @@
 # Text2Model Forge plan
 
-Updated 29 November 2026 · **the only plan for this repository.** It absorbs the earlier plans, the roadmap and the
+Updated 30 November 2026 · **the only plan for this repository.** It absorbs the earlier plans, the roadmap and the
 public-readiness execution order (their full text is in Git history). Change this file instead of starting another
 plan, and date every number you add.
 
@@ -11,6 +11,10 @@ The roadmap’s priorities are in §8, and the public-readiness gates are in §9
 **The priority is to preserve the user's intent and the evidence for each selected candidate from brief to export.** The per-requirement 9B judge and repair actions are wired into the static pipeline. The 29 November audit found that a quoted requirement can be interpreted incorrectly, a selected candidate can inherit another attempt's verdict, and parallel calls can overwrite their own logs. Fix those hand-offs first, then qualify accuracy and the optimizer on labelled assets, then remove measured work from the critical path. Run rig-only qualification alongside this work on frozen inputs.
 
 A second audit the same evening profiled 13 runs end to end, built ten new briefs and labelled 29 finished assets blind (§1.4 rows 5–9, §3.4, §5.2). Its main finding is holistic: **the loop spends most of its extra time chasing requirements it cannot verify, and nothing remembers that.** Ten new briefs used 41 extra stage attempts. The six repairs that were verified all failed, and concept, paint and final-stage repairs were never verified. The order stays: hand-offs and one run checklist first, then accuracy, then speed.
+
+**30 November: the next work is [paint that matches the concept and one run-wide supervisor](#next-paint-that-matches-the-concept-and-one-supervisor-that-sees-the-whole-run-30-november).** The painter
+never used the concept's pixels, and the optimizer had neither a record of what earlier stages saw nor levers that
+could act on paint.
 
 ## What done means
 
@@ -42,6 +46,234 @@ judgement. Run IDs are local records in the sibling `forge-bench/` folder.
 | Thin-sheet detector | Flags all 28 meshes of the detector set, including the 12 that two labellers call clean; misses the four crates with junk inside (§5.2). |
 | Tests | Windows working tree, 29 November: 834 passed, 7 skipped; offline demo completes D10. Earlier Linux snapshot: 737 passed. |
 | Repository | Large uncommitted working tree from two authors on `work/first-run-ux`. Commit it before the next change (§10). |
+
+## Next: paint that matches the concept, and one supervisor that sees the whole run (30 November)
+
+**This comes before the rest of §8.** The shapes are right; the paint is not. In the 30 November rebuilds, the
+potion's concept shows a brown cork and the delivered GLB has a purple one. The mug's concept shows two clean red
+bands; the GLB has dripping vertical red streaks. Compare `D1_concept/.../geometry_ready_rgba.png` with
+`D9_delivery/.../source_front.png` in `forge-bench/implement-live-20261130/ws/studio/runs/potion3` and `mug4`. The
+optimizer saw these failures and could not fix them. Each problem has one root cause.
+
+### N.1 Why the paint does not match
+
+1. **The concept's pixels never reach the surface.** D8 renders the mesh. SDXL img2img (10 steps, denoise 0.8, depth
+   ControlNet) then repaints every view in one grid. It works from a *text* prompt over a semantic base coat
+   (`sprites/bake.py`, `resources/adapters/bake_surface.py`), so colours, stripes and part colours are re-imagined
+   from words. The uncommitted 30 November change puts the concept cutout in the grid's first cell and its colour
+   names in the prompt. That cell is not aligned with the mesh and is repainted too, so it only nudges the palette.
+2. **The one projection tried had no camera registration and no occlusion test.** It coloured the mage correctly
+   but painted the lantern's open window wrongly, and was removed.
+3. **Nothing measures colour against the concept.** D8 asks the 9B about lit renders. Colour on lit renders is the
+   judge's weakest kind (10/13, §5.2), and a purple cork passed as cork.
+4. **The repair levers cannot act.** D8 offers `surface.repaint` (the same text painter at a higher denoise) and
+   `route.concept`. Neither can put the concept's brown on the cork. D10's `route.surface` reruns the same painter.
+
+### N.2 The new painter: the concept is the colour source
+
+For each surface point, the first source that covers it wins:
+
+| Source | Where it applies | How |
+|---|---|---|
+| 1. The concept, projected | Surface the concept camera sees nearly head-on | Register the concept camera to the mesh, then project with a depth test |
+| 2. The reconstruction's own colour | Everywhere, if the D2 backend generates colour (TRELLIS.2, Pixal3D: N.6) | Carry it through D3 by closest-surface transfer |
+| 3. Symmetry | The hidden side of a symmetric object (mug, potion, barrel, stool) | Mirror or rotate the projected side, chosen by a symmetry measurement on the mesh |
+| 4. Generated | Hidden surface not covered above | SDXL + depth ControlNet *inpainting* only the uncovered pixels of each view. Prompt it with the concept's measured palette; start from colour grown outward from the seen surface |
+| 5. Semantic base coat | Last resort | Today's base coat |
+
+1. **Register the concept camera** (code, about 0.5 s). Extend `geometry_metrics.silhouette_agreement` from its four
+   axis-aligned guesses to a small search: facing axis, yaw ±20°, elevation 0–35° (the mug concept looks down at
+   about 20°), orthographic or a 30–50° field of view. Then fit scale and offset by silhouette IoU against the
+   concept's alpha. Save the camera, the IoU and a per-pixel agreement mask as D8 evidence. Below an IoU of 0.80
+   (initial value), project only where the masks agree locally.
+2. **Flatten the reference** (code). Concepts carry outlines and painted highlights, and the potion has both. Cluster
+   the cutout's colours in Lab (k≈8) and replace each pixel with its cluster's colour, which removes painted
+   highlights. Then remove thin dark outline strokes. Setting: `stages.D8.reference_flatten = "palette" | "none"`.
+3. **Project with occlusion.** Extend `project_painted_vertex_surface.py`, which is already vectorized. A surface
+   point takes the concept's colour only when all of these hold:
+   - it is the first hit from the registered camera (depth test);
+   - it faces the camera (cos ≥ 0.35);
+   - it lies at least 3 px from a depth or silhouette edge, which removes window rims and outline bleed;
+   - the concept's alpha there is solid.
+
+   Weight by cos⁴, as ComfyUI's `BakeTextureFromViews` does, and record a confidence for each point.
+4. **Fill the rest** with sources 2–5. SDXL repaints only pixels below the confidence threshold, never projected ones.
+5. **Deliver vertex colours as today.** Add an atlas path later with ComfyUI's native `UnwrapMesh` and
+   `BakeTextureFromViews` (both in the installed 0.46.0) when detail needs it.
+6. **Judge colour on unlit renders.** Render the albedo (emission only) from the registered camera and from front,
+   side and back. Lit renders remain for the person.
+
+Expected D8 time is about 8–12 s warm against 31 s today: registration 0.5 s, projection about 1 s, symmetry or growth
+0.5 s, optional inpainting about 5 s, renders 3 s. That alone moves the stool most of the way to 60 s.
+
+### N.3 Measured colour fidelity: code decides, and the 9B looks only where code cannot
+
+- **Front fidelity.** Compute CIEDE2000 between the flattened concept and the unlit render from the registered
+  camera, over the agreed mask eroded by a few pixels. Report the median ΔE and the share of pixels above 15.
+- **Per part.** Do this for every colour, material and painted-part requirement:
+  - The anchor (N.4 item 2) gives the part's box and its dominant Lab colour in the concept.
+  - The same box, projected through the registered camera, gives the painted part's dominant colour.
+  - The row's result follows from ΔE: pass at 12 or less, fail at 20 or more, unknown in between. These are initial
+    values, to be set from the four controls in N.7.
+- **Hidden side.** Measure the share of back and side pixels whose nearest concept-palette colour is within ΔE 15.
+  Below 0.8, ask the 9B one narrow question with the front albedo beside the back albedo: does the back carry the
+  front's colours and pattern?
+- **Seams and leakage.** Measure the colour gradient along projection boundaries. Projected colour on surface the
+  concept camera cannot see is a hard failure; the lantern control tests this.
+- **Replaced.** These checks replace the broad surface critic and the free-text appearance review added on
+  30 November. The 9B never overrules a measured row (§5 rule 7).
+
+### N.4 The run-wide supervisor: one record, hooks, skills, roles
+
+**Decision: one coordinator that writes, one shared run record, and the 9B in narrow roles with role-specific
+context. Not a team of free agents.** The evidence for this:
+
+- Agents acting on partial context make conflicting implicit decisions. Writes should stay single-threaded, and
+  context should be shared as a compressed record (Cognition 2025, 2026 follow-up).
+- Most multi-agent failures come from design, misalignment between agents and missing verification, not from model
+  weakness (MAST, NeurIPS 2025).
+- Start from fixed workflows and an evaluator–optimizer loop. Keep the context window small and high-signal, with
+  notes outside it and retrieval when needed (Anthropic, 2024–2025).
+- Skills should be loaded by name and description first, and in full only once chosen (Agent Skills standard,
+  December 2025).
+- Our own §5.2 result agrees: the observer judges better without the brief, while the optimizer needs all of it.
+- With an 8k context the 9B cannot read raw run JSON. It reads a compact table that code builds.
+
+What exists today: the failure card already carries a requirement × stage verdict table
+(`studio_autonomy._failure_card`). It has three gaps:
+- It is built only when the *current* stage fails a check.
+- It does not record *what* each earlier pass saw.
+- Its levers cannot act on what it finds.
+
+The pieces:
+
+1. **Run dossier** (`dossier.py`). It is derived from `StudioRun`, saved as `dossier.json` at every hook for replay,
+   and read by Studio, the report and MCP.
+   - Rows are the requirements plus system rows. Columns are the stages on the selected lineage.
+   - Each cell holds the result, the method, the evidence IDs and the measurement against the anchor (ΔE, count, side).
+   - Per stage it records the selected artifact and hash, the effective settings and backend, what changed since the
+     previous attempt, and the time taken. It also holds the repair ledger and the remaining budget.
+   - It is a view over records that already exist, not a second source of truth. Only the anchors are new.
+2. **Anchors** (new D1 evidence `d1-anchors.json`, hash-bound to the approved concept or uploaded picture). For each
+   requirement, an anchor holds what the concept established: the part's box and crop, its dominant Lab colour,
+   material class and count. Anchors reuse the boxes the D1 judge already draws. A locate call runs only where no box
+   exists (in parallel, about 1 s). Every later stage is compared against the anchors, not only against the brief's
+   words.
+3. **Hooks** (`hooks.py`). The coordinator emits typed events: `intent_compiled`, `candidate_selected`,
+   `stage_completed`, `check_failed`, `repair_applied`, `repair_verified`, `run_resumed`, `run_finished`. Built-in
+   handlers: `capture_anchors` on D1 selection, `measure_surface` on each D8 attempt, `continuity` on every
+   `stage_completed`, `write_dossier`, and `budget_guard`. Hooks are code: they collect evidence and append events.
+   They never approve gates or run arbitrary commands (the §2.8 rule stands). Anything that must always happen is a
+   hook, not a sentence in a prompt.
+4. **Continuity findings** (`continuity.py`, pure code).
+   - A *regression* is a requirement that passed at an earlier stage of the selected lineage and later fails or drifts
+     past its tolerance. Its first failing stage owns it. For example, "concept: shield blue (ΔE 0); D8: shield brown
+     (ΔE 31)" becomes finding F1, owned by D8, verifiable, with both crops attached.
+   - A *gap* is a requirement no stage passed. The earliest stage that can show it owns it.
+   - Unverifiable rows are reported and never repaired (§2.8).
+5. **Skills** (`src/text2model_forge/skills/<name>/SKILL.md` in the open Agent Skills format, plus a `skill.toml` for
+   the typed parts).
+   - Each skill states when to use it, its evidence recipe, its operations and their bounds, the measured effect it
+     expects, how it is verified, what it invalidates, its cost and its fallback.
+   - Skills replace the three `[[skill]]` entries. The playbook's per-check levers stay.
+   - First set:
+     - `surface.reproject`: flatten mode, edge erosion, facing threshold.
+     - `surface.recolor_part`: sets one requirement's anchored region to the anchor colour, then blends it.
+     - `surface.fill_hidden`: symmetry, growth or generation.
+     - `surface.exclude_region`.
+     - The existing `geometry.*`, `concept.*` and `route.*` operations.
+   - Each skill maps to override keys its stage reads (the AGENTS.md optimizer invariant). The text-only
+     `surface.repaint` is retired.
+6. **Supervisor role** (`supervisor.py`): the existing optimizer generalised from one stage to the whole run. The
+   `continuity` hook calls it when findings exist, and it runs once at D10. It makes two short calls, which fit in 8k:
+   1. Input: the digest table, the findings, the names and one-line descriptions of the skills code shortlisted, and
+      the anchor crop beside the current crop. Output: `{finding, skill | route | accept_flagged | escalate, reason}`.
+   2. Input: only the chosen skill's body and its operation schema. Output: bounded arguments.
+
+   Code validates the decision and applies it in the owning stage. It re-measures the same cell and records fixed,
+   not fixed or regressed. After two ineffective repairs, a finding escalates (already the rule).
+7. **One context builder** (`context.py`). Every model call gets its context from one place, by role and within a
+   token budget:
+   - observer: the object type, one requirement and the evidence chosen for it, with no brief;
+   - planner: the brief, the requirements and the anchors;
+   - supervisor: the dossier digest, findings, repair ledger and budget.
+
+   The 38 call sites move to it, starting with the optimizer and D8/D10 judging.
+
+What the supervisor reads (text under 1k tokens, plus two images):
+
+```
+RUN potion · static prop · 64 s used of 90 · repairs left 3
+ROW                      D1            D2    D3    D8                 D10
+cork stopper (material)  pass brown    pass  pass  FAIL ΔE 34 purple  -
+purple glass (colour)    pass purple   -     -     pass ΔE 7          -
+F1 regression at D8: cork stopper. Concept brown Lab(48,14,33), paint purple Lab(58,30,-31).
+   Part box 40-60% x, 12-26% y. The concept camera sees it (IoU 0.91).
+SKILLS for F1: surface.recolor_part · surface.reproject   (route.concept not offered: D1 passed)
+TRIED: nothing
+```
+
+### N.5 Faster as well as more accurate
+
+- Projection replaces the full SDXL repaint for everything the concept shows.
+- Anchors reuse the D1 boxes.
+- The supervisor is called only when there are findings.
+- Measured rows replace two broad critics and the appearance review.
+
+Expected effect: D8 drops from 31 s to about 10 s. Fewer D10 routes are needed, because D8 regressions are fixed
+where they happen.
+
+### N.6 Backends that paint while they build (second step)
+
+ComfyUI 0.46.0 on this machine already ships native TRELLIS.2 and Pixal3D nodes (`comfy_extras/nodes_trellis2.py`).
+It also has `PaintMesh`, `BakeTextureFromVoxel`, `RenderMesh`, `UnwrapMesh` and `BakeTextureFromViews`
+(`nodes_mesh_postprocess.py`). Their weights are not installed.
+
+- **TRELLIS.2** generates colour together with the shape, from the image. It is MIT-licensed and needs at least 24 GB.
+  Official figures on an H100: about 3 s at 512³ and 17 s at 1024³.
+- **Pixal3D** builds on TRELLIS.2 and aligns the mesh to the input pixels, which would make concept projection exact.
+  Its weights' licence is reported as custom; read it before making Pixal3D a default.
+
+Add both as `stages.D2.backend` options and carry their colour through D3 by closest-surface transfer. Choose the
+default per GPU profile using the four controls in N.7 plus the stool, crate and chair. Hunyuan3D 2.0 with projection
+remains the path for the 8 GB profile.
+
+If hidden sides are still poor after N.2, fall back to image-conditioned multiview texturing:
+- MV-Adapter ig2mv: Apache-2.0, about 14 GB.
+- Hunyuan3D-2.1 Paint: 21 GB, territory-limited.
+
+### N.7 Order, exit and the testing budget
+
+1. **N-a Painter** (N.2, N.3), with D8's new typed operations. Keep the `--reference-image` plumbing from the
+   30 November tree. Drop the grid anchor cell and the free-text appearance review once the measured rows run.
+2. **N-b Dossier, anchors, hooks, continuity** (N.4 items 1–4), shown in the report, Studio and MCP (`explain run`).
+3. **N-c Skills, supervisor and context builder** (N.4 items 5–7). D10's `route.surface` then applies a surface
+   skill instead of a text repaint.
+4. **N-d Native-colour backends** (N.6).
+
+**Testing budget (the owner's direction, 30 November): implementation first.** For each step:
+- unit tests for its new contracts:
+  - registration recovers a known camera on a synthetic mesh;
+  - the depth test leaves a hidden face uncoloured;
+  - continuity finds a planted regression;
+  - the supervisor schema refuses an unlisted skill;
+- the existing suite and the demo;
+- **one** D8 replay on four frozen concepts:
+  - potion (cork);
+  - mug (two bands);
+  - lantern (open window);
+  - an equipped figure whose shield has its own colour (the 29 November knight, or a new concept if its shield colour
+    is not distinct);
+- one live end-to-end run.
+
+No campaigns, scorecard reruns or multi-arm trials until N-a to N-c are in.
+
+*Exit:*
+- On the four controls, every colour or material row the concept shows passes by measurement at D8 and D10.
+- No projected colour lands on surface the concept cannot see.
+- A planted D8 regression (shield painted brown) is found as a D8 finding and fixed by a surface skill without a
+  concept redraw.
+- D8 takes under 15 s warm.
 
 ## 1. Why it is slow and why it is not accurate enough
 
@@ -514,7 +746,7 @@ Thin-sheet detector set (28 crate and barrel meshes): labelled blind by Claude, 
 |---|---|---|---|---|
 | Concept | `studio.concept_backend` | Z-Image Turbo | other resolutions; view control | lineage |
 | Image to 3D | `stages.D2.backend` | Hunyuan3D 2.0, 20 steps | TRELLIS.2; Hunyuan3D-2mv with generated views | Hunyuan3D excludes EU, UK, South Korea; TRELLIS.2 MIT, 24 GB |
-| Texture | `stages.D8.*` | SDXL base + depth ControlNet, 10 steps | distilled SDXL; native textured mesh | lineage |
+| Texture | `stages.D8.*` | SDXL base + depth ControlNet, 10 steps, from text | registered concept projection + inpainted hidden sides (Next, N.2); colour from TRELLIS.2 or Pixal3D (N.6); MV-Adapter ig2mv | MV-Adapter Apache-2.0; Hunyuan3D-2.1 Paint territory-limited; Pixal3D weights' licence unread |
 | Rig | D4 settings | heuristic | SkinTokens, UniRig | §4 |
 | Motion | `stages.D7.donor_motion_id` | CC0 donor clip | HY-Motion 1.0 Lite | territory terms |
 | Judge and optimizer | `studio.model` | `qwen3.5:9b` | 27B as an option | Apache 2.0 |
@@ -631,7 +863,14 @@ module layout alone have no speed target.
 
 **Done on 29 November, tested offline only.** M1: unique atomic call records, selected-candidate verdicts, extraction validation, the run checklist, positions and relations in the schema, verification of every applied repair, escalation, broad critics skipped when requirements are judged. Corrections applied at a gate had never been recorded; fixed. M2: located counts, part crops, mesh checks for floating and separate pieces and base shape; the sheet detector now only reports outside legged furniture. M3: the preset and retry arms exist. M4: atlas bake skipped where vertex colors replace it, vectorized projection, shared diagnostic views, faster polling. M5: the intake warning. M6: repairs shown in the report, Studio and MCP. `optimizer.py` stays: the biped rig adapter imports it.
 
-**Still open, in one list.** First: rescore and rebuild with the last measured checks (stripe colour and band, cork colour), which have not all run live. Then the painter: it should carry the approved concept onto the visible side instead of painting from text and depth alone. M1: replay the anvil and lantern runs. M2: contact evidence for "held", a located thin-sheet finding, new families labelled. M3: run the three-arm trial. M4: D1 candidate screening, single-job painting, then re-profile (§3.2–3.4); the renderer still runs as a separate process, and measurements are not cached because each run measures three different files. M5: characters, blocked on **[you]** allowing the SkinTokens setup. M6: fresh installs, the remaining Studio status pages, first-use trials, release gates. Repository: **[you]** decide how to commit the two-author tree.
+**Still open, in one list.** First: rescore and rebuild with the last measured checks (stripe colour and band, cork colour), which have not all run live. M1: replay the anvil and lantern runs. M2: contact evidence for "held", a located thin-sheet finding, new families labelled. M3: run the three-arm trial. M4: D1 candidate screening, single-job painting, then re-profile (§3.2–3.4); the renderer still runs as a separate process, and measurements are not cached because each run measures three different files. M5: characters, blocked on **[you]** allowing the SkinTokens setup. M6: fresh installs, the remaining Studio status pages, first-use trials, release gates.
+
+**Approved-concept surface continuity.** On 30 November, D8 started feeding the approved cutout to its colour
+description, its multiview anchor and an independent appearance review. A comparison marked mismatched or uncertain
+cannot receive an unflagged AI approval. A live mage trial using approximate front projection restored colour, but a
+lantern trial transferred colour into an open window, so that projection was removed. The prompt and anchor changes
+did not establish reference fidelity. They are superseded by registered, occlusion-tested projection, measured
+fidelity and the run-wide supervisor ([Next](#next-paint-that-matches-the-concept-and-one-supervisor-that-sees-the-whole-run-30-november), N-a to N-d), which come first.
 
 ## 9. Release and openness
 
@@ -665,8 +904,12 @@ and issue templates as part of the linked release checklist.
   `forge-bench/snapshot-after-codex-20261128-1614/`. AGENTS.md applies: no assistant trailers or attribution.
 - **One writer at a time.** If more than one agent works here, check `git status` and file times first, snapshot before
   building on another's uncommitted work, and don't edit while a campaign runs.
+- **Implementation before testing (the owner, 30 November).** Build the whole of a planned step, then verify it with
+  its unit tests, the suite and demo, one replay on frozen inputs and one live run. Do not start campaigns, batches of
+  live briefs or multi-arm trials unless the owner asks, or unless a decision in this plan cannot be made without
+  one. In that case, name the decision.
 - A detector, prompt or model change needs the scorecard (§7); a speed change needs the profile; neither may pass by
-  weakening a check.
+  weakening a check. Run them once per finished step, not after every edit.
 - Never commit `config.local.toml`.
 
 ## Appendix: evidence log (dated, compact)
@@ -707,6 +950,14 @@ defaults per region and card.
 [SceneCraft](https://arxiv.org/abs/2403.01248) · [ACE](https://arxiv.org/abs/2510.04618) ·
 [Eval3D](https://arxiv.org/abs/2504.18509) · [Set-of-Mark](https://arxiv.org/abs/2310.11441) ·
 [Qwen3.5 tags](https://ollama.com/library/qwen3.5/tags) ·
+[Cognition: Don't build multi-agents](https://cognition.ai/blog/dont-build-multi-agents) ·
+[MAST: why multi-agent LLM systems fail](https://arxiv.org/abs/2503.13657) ·
+[Anthropic: context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) ·
+[Agent Skills](https://agentskills.io/) ·
+[ComfyUI TRELLIS.2 and Pixal3D](https://blog.comfy.org/p/trellis2-and-pixal3d-are-now-native) ·
+[TRELLIS.2 texturing](https://huggingface.co/microsoft/TRELLIS.2-4B/blob/main/texturing_pipeline.json) ·
+[Pixal3D](https://github.com/TencentARC/Pixal3D) · [MV-Adapter](https://huggingface.co/huanngzh/mv-adapter) ·
+[Hunyuan3D 2.1](https://arxiv.org/html/2506.15442v1) ·
 [TRELLIS.2](https://huggingface.co/microsoft/TRELLIS.2-4B/blob/main/README.md) ·
 [Hunyuan3D-2mv](https://huggingface.co/tencent/Hunyuan3D-2mv) · [HY-Motion 1.0](https://github.com/Tencent-Hunyuan/HY-Motion-1.0) ·
 [W3C status messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html)

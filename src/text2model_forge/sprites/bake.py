@@ -182,6 +182,12 @@ def bake_texture_master(
     project = bool(block.get("project_bake", True))
     positive = str(style.get("prompt", "")).strip()
     positive = f"{positive}. {STYLE_SUFFIX}" if positive else STYLE_SUFFIX
+    reference_value = str(block.get("reference_image") or "").strip()
+    reference = Path(reference_value).resolve() if reference_value else None
+    if reference is not None:
+        if not reference.is_file():
+            raise ForgeError(f"Approved surface reference is missing: {reference}")
+        positive += ". Match the colors and materials of the approved reference in the first cell."
     negative = str(style.get("negative", "")).strip()
     negative = f"{NEGATIVE}, {negative}" if negative else NEGATIVE
 
@@ -215,6 +221,7 @@ def bake_texture_master(
         "control_strength": control_strength,
         "positive": positive,
         "negative": negative,
+        "reference_sha256": sha256_file(reference) if reference else None,
         "anchor_sha256": sha256_file(anchor_path) if anchor_path.is_file() else None,
     })
 
@@ -275,7 +282,22 @@ def bake_texture_master(
     # The persistent anchor keeps the bake in the same visual family as everything the
     # unit has ever shown the owner.  Create it from the front view when absent.
     anchor_created = False
-    if anchor_path.is_file():
+    if reference is not None:
+        with Image.open(reference) as source:
+            cutout = source.convert("RGBA")
+        bounds = cutout.getchannel("A").getbbox()
+        if bounds is None:
+            raise ForgeError("The approved surface reference has no visible pixels.")
+        cutout = cutout.crop(bounds)
+        cutout.thumbnail((int(cell * 0.85), int(cell * 0.85)), Image.Resampling.LANCZOS)
+        anchor_image = Image.new("RGB", (cell, cell), BACKGROUND)
+        anchor_image.paste(cutout, ((cell - cutout.width) // 2, (cell - cutout.height) // 2), cutout)
+        anchor_depth = depths[0].resize((cell, cell), Image.Resampling.LANCZOS)
+        anchors_folder.mkdir(parents=True, exist_ok=True)
+        anchor_image.save(anchor_path, "PNG")
+        anchor_depth.save(anchor_depth_path, "PNG")
+        anchor_created = True
+    elif anchor_path.is_file():
         anchor_image = Image.open(anchor_path).convert("RGB")
         anchor_depth = (
             Image.open(anchor_depth_path).convert("RGB")
@@ -356,6 +378,7 @@ def bake_texture_master(
         "anchor": str(anchor_path),
         "anchor_sha256": sha256_file(anchor_path),
         "anchor_created": anchor_created,
+        "reference_sha256": sha256_file(reference) if reference else None,
         "painted_views_sha256": painted_hashes,
         "atlases": manifest.get("objects", []),
         "icons": str(icons_folder),

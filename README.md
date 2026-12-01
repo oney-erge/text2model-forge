@@ -100,6 +100,8 @@ To use OpenAI or Claude, connect an API key in **Set up** and choose a model wit
 
 **Intended use** supplies default triangle and GLB file-size targets. Review cadence is a separate setting. **Options → Model parameters (TOML)** lets you override reconstruction, mesh cleanup, and painting values for one project. During review, approve the result or request a revision. At final review, choose the earlier stage that needs to change. **Reviewer workflow** under the project’s technical controls shows recorded prompts, repair skills and optimizer outcomes.
 
+D8 uses the approved concept as a color reference for its paint prompt and multiview anchor. A separate appearance review compares the painted result with that concept before the stage advances. Fine details and surfaces hidden in the concept still require inspection.
+
 Measured on clean container images on an ~11 MB/s connection (a normal user with sudo, only git, curl and the distribution's own Python):
 
 | Machine | Source checkout to Studio running | Second start |

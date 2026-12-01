@@ -26,6 +26,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--model", default="qwen3.5:9b")
     parser.add_argument("--base-url", default="http://127.0.0.1:11434/v1")
     parser.add_argument("--asset-spec", type=Path)
+    parser.add_argument("--reference-image", type=Path)
     return parser.parse_args(argv)
 
 
@@ -65,13 +66,24 @@ def main(argv: list[str] | None = None) -> int:
         "maximum_useful_iterations": 3,
     }
     reviewer = LocalDeploySurfaceReviewer(model=args.model, base_url=args.base_url)
+    images = [
+        {"type": "text", "text": "Labeled before/current multi-view surface board."},
+        _image(board),
+    ]
+    if args.reference_image is not None:
+        images.extend([
+            {"type": "text", "text": "Approved concept. Compare its colors and materials to the current surface."},
+            _image(args.reference_image),
+        ])
     try:
+        appearance = reviewer.compare_appearance(images) if args.reference_image is not None else None
+        if appearance is not None:
+            (surface / "surface_appearance_review.json").write_text(
+                appearance.model_dump_json(indent=2), encoding="utf-8"
+            )
         critic = reviewer.review(
             numeric_history=numeric_history,
-            image_content=[
-                {"type": "text", "text": "Labeled before/current multi-view surface board."},
-                _image(board),
-            ],
+            image_content=images,
         )
         critic_path = surface / "qwen_surface_review.json"
         critic_path.write_text(critic.model_dump_json(indent=2), encoding="utf-8")
@@ -80,10 +92,7 @@ def main(argv: list[str] | None = None) -> int:
             mediator = reviewer.mediate(
                 numeric_history=numeric_history,
                 critic=critic,
-                image_content=[
-                    {"type": "text", "text": "Blinded referee board: same before/current evidence."},
-                    _image(board),
-                ],
+                image_content=images,
             )
         else:
             # The mediator checks the review's claims against the board; with no defect claimed there is nothing to
@@ -92,6 +101,12 @@ def main(argv: list[str] | None = None) -> int:
                 critic_supported=True, corrected_overall="ready_for_final_render", recommend_more_iteration=False,
                 reason="Not asked: the review raised no defect and found the surface ready.",
             )
+        if appearance is not None and appearance.match != "yes":
+            mediator = mediator.model_copy(update={
+                "corrected_overall": "needs_one_bounded_revision" if appearance.match == "no" else "uncertain",
+                "reason": "Approved concept appearance: " + (appearance.difference or appearance.match),
+                "recommend_more_iteration": appearance.match == "no",
+            })
         mediator_path = surface / "qwen_surface_mediator.json"
         mediator_path.write_text(mediator.model_dump_json(indent=2), encoding="utf-8")
         critic_summary = f"`{critic.overall}` ({critic.confidence})"

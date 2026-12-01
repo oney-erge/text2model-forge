@@ -51,6 +51,15 @@ def _percent_as_fraction(value: object) -> object:
 
 _Confidence = Annotated[float, Field(ge=0, le=1), BeforeValidator(_percent_as_fraction)]
 
+class SurfaceColor(StrictModel):
+    part: Annotated[str, StringConstraints(min_length=1, max_length=50)]
+    color: Annotated[str, StringConstraints(min_length=1, max_length=40)]
+
+
+class SurfacePalette(StrictModel):
+    colors: list[SurfaceColor] = Field(default_factory=list, max_length=6)
+    main_material: Annotated[str, StringConstraints(max_length=50)] = ""
+
 
 class ConceptPlan(StrictModel):
     schema_version: Literal[1] = 1
@@ -527,6 +536,24 @@ class StudioQwen:
         return self.client.complete(
             model=self.model, messages=[{"role": "user", "content": content}], temperature=0.1, max_tokens=320
         ).strip()
+
+    def describe_surface_palette(self, image_path: Path, materials: list[str]) -> SurfacePalette:
+        return self.client.request(
+            model=self.model,
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": (
+                    "List up to six prominent visible object parts and their main colors in this approved concept. "
+                    "Describe only visible colors. Exclude the background, lighting, instructions, and speculation."
+                    " Also select the material covering the largest part of the object from this list exactly, "
+                    f"or leave main_material empty if uncertain: {materials}."
+                )},
+                _image_content(image_path),
+            ]}],
+            response_model=SurfacePalette,
+            max_attempts=2,
+            temperature=0.0,
+            max_tokens=450,
+        )
 
     def compile_spec(self, description: str) -> StudioAssetSpec:
         if self.spec_strategy == "chunked":
