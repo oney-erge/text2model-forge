@@ -1052,6 +1052,83 @@ The supplied universal articulation proposal is a research roadmap, not a comple
 Learned, component-first and adaptive approaches must remain separately benchmarkable providers; their code and
 weights need independent availability and license checks. None is qualified by the work below.
 
+##### Four methodologies and the comparisons we owe
+
+The goal is an editable, animation-ready asset from a brief, image or existing mesh, with optional reference
+motion. This work must produce **actual artifacts and visual results**, not mock renders, model-shaped placeholders,
+or a success report based only on installation or inference completing. Treat hidden anatomy, fused surfaces,
+joint limits, contacts and ambiguous motion as explicit hypotheses. The three main construction strategies below
+are distinct; video-guided reconstruction is a fourth, optional motion provider that can be paired with any of them.
+
+| Method | What it must actually do | Current status and evidence |
+| --- | --- | --- |
+| **A. Learned geometry and articulation** | Run Rigel3D from an image to a mesh, skeleton and skin weights; convert and inspect its graph, render joints/weights and test motion. If unavailable, report the existing geometry plus UniRig skeleton/skin as a separately labelled fallback, not joint geometry generation. Check model and asset terms. | Real UniRig fallback inference produced a 34-bone skeleton and skin weights on the unchanged-topology frozen warrior, then an unqualified single-joint GLB reimported with moving vertices. It did not generate the geometry, identify fingers individually, validate grip or demonstrate a full action. The earlier 28-bone simplified-mesh trial damaged topology and remains diagnostic only. Rigel3D has not yet been run. |
+| **B. Component-first construction** | Generate or segment separately controlled body/equipment/membrane components; establish semantic correspondence, register their coordinate frames, fit and bind the deformable body, attach rigid parts, and test representative motion. PartCrafter is an experimental geometry provider, not a complete rigging solution. | Real PartCrafter inference ran twice on the same saved warrior concept: three parts in **34.9 s** and four parts in **59.4 s**, excluding setup and rendering. Both are unqualified static geometry. The first has a very small, detached head; the second has separated body/leg pieces and unclear weapon fidelity. Four-view renders and original outputs are in `C:/Users/oneye/t2mf-native/amms-three-methods/`. |
+| **C. Adaptive mechanical synthesis** | Infer and refine a semantic mechanical graph, constraints and skinning; compile a bounded motion program, run controlled probes and optimize candidates using numerical evidence and a structured local VLM. Revisit the graph or source component when the failure is structural; keep hard checks authoritative. | The shared kernel, sampled contact/target search, reviewer-guided restart and deformation diagnostics exist. A single-shoulder diagnostic generated renders and an **unqualified** animated GLB, reimported with 21 bones and moving vertices. The rig was manually fitted, its axis is unverified, and this is not a full action or automatic character rig. |
+| **D. Video-guided inverse motion** | Given a separately sourced motion video and a qualified or explicitly experimental rig, track time-aligned landmarks with confidence, handle camera/occlusion ambiguity, fit constrained 3D trajectories, and retarget/verify. Compare it as a motion provider with C and donor clips on the same rig. | Planned; no video tracking, fitted animation or video-guided local test has been completed. Do not present generated reference video as ground truth or infer unique 3D movement from a single view. |
+
+**Source-quality blocker observed in this comparison.** The saved warrior concept itself contains large missing
+regions around the legs and a green background patch before the new PartCrafter attempts. That can propagate into
+geometry and motion. Preserve the original image and its mask; investigate source/cutout quality separately, repair
+or regenerate it as a new version when supported, and repeat with both the unchanged original and corrected input.
+Do not attribute every bad body part to the downstream provider without this control. A single concept and one seed
+cannot establish the comparative quality of either provider.
+
+**9B review failure.** A five-image local `qwen3.5:9b` comparison recommended rejecting both component candidates,
+but also claimed that the source image lacked a head and sword, both plainly visible in the input. Its diagnosis
+therefore cannot establish which observed defects belong to which image. Preserve `component-review-9b.json`, test
+single-image grounding and labelled multiview ordering, and fix or route uncertain evidence before letting this
+review trigger automatic changes. Its proposed regeneration is a hypothesis, not validated improvement.
+
+**Learned-provider preprocessing failure.** Reducing the frozen warrior from 203,568 to 50,000 faces using the
+UniRig-style simplification produced 203 duplicate triangles and 271 connected components from a single watertight
+source; Blender warned about the exported mesh. The original 100,925-vertex mesh remains unchanged. The experiment
+now records source/result topology and rejects new duplicate faces, lost watertightness or increased component count.
+The subsequent original-topology UniRig trial retained one watertight component and no duplicate faces; its 31-frame
+single-joint probe had a worst-frame `0.313%` measured rest-edge-length share above 2×. The reimported GLB contained
+34 bones and moving vertices. A separate, manually authored six-joint walk-like diagnostic on the same rig reimported
+with moving vertices; it is not a learned or verified walk. Across its 31 samples, a manually marked blade core had
+a worst rigid-fit RMS residual of `0.025%` of its bounding-box diagonal, while the marked back panel reached `0.86%`.
+The blade is not exactly rigid and the panel is visibly more deformable by this measure; these masks and thresholds
+are not independently qualified. These measurements do not qualify motion, fingers, contact or appearance. Do not
+compare the 50k-face result or this original-mesh trial numerically against the manually fitted adaptive rig as
+though their joint axes and pose programs were identical.
+
+**Experimental protocol and deliverables**
+
+1. Freeze the source image, source mesh, reference video or motion, concept/requirements, provider and model revisions,
+   seed, settings, hardware, and licenses. Store input and output hashes, exact commands, timings, peak VRAM, logs,
+   all candidate reports and reasons for rejection. Do not overwrite the user's existing run or approved assets.
+2. **Controlled rig/motion track:** use the same frozen mesh and a known-good rig where a method supports them;
+   separately compare geometry-to-rig fallback, component repair and adaptive probes. Rigel3D generates its own
+   geometry, so it cannot be represented as a same-mesh test; label that distinction explicitly. Video tests use
+   the same target rig and a pinned, legally usable reference clip.
+3. **Image-to-asset track:** provide the same image and brief to A, B and C where supported, and retain every
+   regenerated geometry. Use the video provider on compatible resulting rigs rather than pretending it is an
+   independent image-to-mesh generator. Include the incumbent as a separately labelled baseline.
+4. Start with the frozen warrior plus a known-good controllable rig and one nonhuman or mechanical control; then
+   expand to warrior, rat, dragon, spider and an unseen creature, three seeds and three requested motions per
+   family. That is 45 cases per applicable strategy, or 180 for four applicable strategies before the additional
+   baseline and ablations. Record unsupported cases instead of replacing them with fabricated outputs.
+5. For each real output, provide the reference image, comparable front/side/back views, skeleton and influence
+   overlays, hand/prop close-ups, a frame strip and playable motion where motion exists, the editable asset and a
+   reimported GLB, plus a compact scorecard. Render every strategy with documented cameras, time samples and
+   normalization; do not imply independently generated shapes have vertex correspondence.
+6. Measure actual skeleton and landmark errors where labelled truth exists, coverage and uncertainty, rigid-part
+   residual, edge/triangle distortion, weight leakage, grip, joint limits, self-intersection, contact/foot slip,
+   action adherence, texture and identity preservation, runtime, memory and reviewer calls. Calibrate thresholds
+   on positive and negative controls; report unmeasured checks as **unknown**. Evaluate actual exported frames,
+   including intermediate poses, and independently inspect video, hands and attachments.
+7. Supply the 9B reviewer with synchronized views, target/action, camera and coordinate context, localized metrics,
+   concise attempt history, accepted constraints and available typed operations. Require it to propose a bounded
+   causal change or a structural escalation; preserve its diagnosis, rejected/accepted attempts and evidence.
+   Run deterministic checks on each candidate, never let the model relax hard limits, and compare reviewer on/off
+   against the same budgets. An independently evaluated improvement, not a model's own approval, is the result.
+8. Report baseline and ablations separately: known rig versus inferred rig, original versus corrected source,
+   fixed versus region-constrained binding, donor versus adaptive versus video motion, and reviewer on versus off.
+   Use independent visual labels and held-out assets; do not claim universal movement, finger accuracy, physical
+   plausibility or faster accepted results until measured. Preserve static assets as linked animated revisions.
+
 **Built 1 December:** a typed, bounded cross-entropy search over explicitly supplied revolute/prismatic joints,
 smooth single-transition trajectories, sampled world-position contacts and numerical position goals. Every
 candidate, constraint residual, input digest and seed is recorded. A structured reviewer can suggest a restart
@@ -1060,7 +1137,8 @@ only if it improves the deterministic comparison. Reference linear-blend skinnin
 help measure known geometry and weights; single-joint probes report stretch and supplied rigid-region residuals
 without inventing pass thresholds. The Blender adapter can extract rest-bone transforms, with joint types,
 axes and limits fixed or explicitly provided; it does not infer or certify anatomy. The command-line control and
-optimizer are experimental and do not export GLB, assess motion appearance or change Studio's D4–D7 gates.
+optimizer are experimental and do not qualify GLB or motion appearance or change Studio's D4–D7 gates. A separate
+diagnostic renderer can export an explicitly unqualified single-joint GLB and render a frame strip for inspection.
 
 **Quick evidence:** an artificial one-hinge control reached its target; an impossible contact was rejected. On
 the existing manually refitted warrior, the Blender adapter exported 21 bones and, for one diagnostic shoulder
@@ -1417,8 +1495,8 @@ Follow `AGENTS.md`: implement a complete planned step, then verify once with its
 one frozen-input replay and one live trial. Extend only where a named unresolved decision warrants it. Maintain
 held-out labelled examples and blind human/agent visual labels for critical defects, report unknown and false-pass
 rates and timings including failures, and calibrate targets before advertising them. The saved-warrior audit above
-qualifies the observed failure on that diagnostic rig. The shared articulation package and replacements for the
-live rig and motion workers are still planned.
+qualifies the observed failure on that diagnostic rig. The shared articulation prototype exists; qualified
+replacements for the live rig and motion workers remain to be built and tested.
 
 ### Directional character sprites
 
