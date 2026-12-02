@@ -48,6 +48,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--repo-root", type=Path, default=repo)
     parser.add_argument("--model", default="qwen3.5:9b")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     parser.add_argument("--comfy-url", default="http://127.0.0.1:8188")
     parser.add_argument("--surface-checkpoint", default="dreamshaper_xl_v2_turbo.safetensors")
     parser.add_argument("--timeout-seconds", type=int, default=900)
@@ -403,6 +404,8 @@ def run(args: argparse.Namespace) -> dict[str, object]:
                 str(evidence),
                 "--model",
                 args.model,
+                "--base-url",
+                args.base_url,
             ],
             cwd=repo,
             timeout=args.timeout_seconds,
@@ -480,6 +483,8 @@ def run(args: argparse.Namespace) -> dict[str, object]:
                 str(surface),
                 "--model",
                 args.model,
+                "--base-url",
+                args.base_url,
             ],
             cwd=repo,
             timeout=args.timeout_seconds,
@@ -592,6 +597,8 @@ def run(args: argparse.Namespace) -> dict[str, object]:
                 str(retarget_report),
                 "--model",
                 args.model,
+                "--base-url",
+                args.base_url,
             ],
             cwd=repo,
             timeout=args.timeout_seconds,

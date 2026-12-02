@@ -54,6 +54,7 @@ dev = [
 [project.scripts]
 text2model-forge = "text2model_forge.cli:main"
 text2model-sprites = "text2model_forge.sprites.cli:main"
+forge-amms = "text2model_forge.articulation.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/oney-erge/text2model-forge"

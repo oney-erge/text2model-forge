@@ -352,9 +352,17 @@ class FakeWorkerExecutor:
             "neutral_comparison_report",
             "rigged_export_validation",
         ):
+            report = _synthetic_report(output_root / f"{role}.json", role=role)
+            if role == "landmarks_contract":
+                report.write_text(json.dumps({
+                    "gate_passed": True, "method": "bounded_short_biped_proportions_v1",
+                    "bounds": {"extents": [1.0, 0.5, 2.0]},
+                    "landmarks": {"wrist_l": [0.0, 0.0, 1.0]},
+                    "surface_landmarks": {"palm_l": {"proposal_distance": 0.1}},
+                }), encoding="utf-8")
             outputs.append(
                 ExternalWorkerOutput(
-                    path=str(_synthetic_report(output_root / f"{role}.json", role=role)),
+                    path=str(report),
                     media_type="application/json",
                     role=role,
                 )
@@ -443,7 +451,7 @@ class FakeScriptRunner:
             _synthetic_image(review / f"{name}_front_keyposes.png")
         (retarget / "quaternius_retargeted_candidate.blend").write_bytes(b"synthetic-retargeted")
         (retarget / "retarget_validation.json").write_text(
-            json.dumps({"automatic_gate_passed": True}), encoding="utf-8"
+            json.dumps({"retarget_gate_passed": True, "clips": {}}), encoding="utf-8"
         )
         (review / "qwen_retarget_mediator.json").write_text(
             json.dumps({"corrected_overall": "ready_for_human_gate", "reason": "Motion is clean."}),
@@ -886,6 +894,38 @@ def _run_d0_only(spec: StudioAssetSpec, run_id: str, tmp_path: Path) -> StudioRu
     coordinator._run_d0(run)
     store.save(run)
     return store.load(run_id)
+
+
+def test_quadruped_is_not_silently_sent_to_the_biped_rigger(tmp_path: Path) -> None:
+    spec = footman_spec().model_copy(update={"asset_kind": "creature", "anatomy_family": "quadruped"})
+    store = StudioStore(tmp_path)
+    run = store.create("quadruped-warning", DESCRIPTION)
+    coordinator = StudioCoordinator(store, qwen_factory=lambda run: _SpecQwen(spec))
+    coordinator._run_d0(run)
+    assert run.stage("D0").metrics["rig_unsupported"] is True
+    assert "quadruped" in run.stage("D0").message
+    with pytest.raises(RuntimeError, match="does not yet support anatomy family 'quadruped'"):
+        coordinator._run_d4(run)
+
+
+def test_warrior_without_shield_does_not_receive_a_shield_prompt() -> None:
+    from text2model_forge.studio_pipeline import _whole_asset_prompt_guard
+
+    spec = footman_spec()
+    spec = spec.model_copy(update={"equipment": [item for item in spec.equipment if item.category != "shield"]})
+    positive, _ = _whole_asset_prompt_guard(spec, "One warrior holding a sword.", "")
+    assert "shield" not in positive.lower()
+
+
+def test_static_delivery_choice_overrides_a_character_motion_spec(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run = store.create("static-character", DESCRIPTION, {"delivery_mode": "static"})
+    coordinator = StudioCoordinator(store, qwen_factory=lambda run: _SpecQwen(footman_spec()))
+    coordinator._run_d0(run)
+    assert run.spec.behavior == "static"
+    assert run.spec.animations == []
+    assert all(run.stage(stage).state == "skipped" for stage in ("D4", "D5", "D6", "D7"))
+    assert run.stage("D8").applicable
 
 
 def test_static_prop_skips_only_rig_and_motion_stages(tmp_path: Path) -> None:
@@ -2975,6 +3015,11 @@ def test_d4_retry_overrides_reach_the_blender_rig_worker(tmp_path: Path) -> None
         _approve_gate(store, coordinator, "d4-override-v1", "D1")
         run = wait_for(store, "d4-override-v1", "awaiting_review")
         assert run.current_stage == "D4"
+        rig_evidence = next(item for item in run.stage("D4").evidence if item.metrics.get("role") == "rig_evidence")
+        report = json.loads(store.artifact_path(run.run_id, rig_evidence.relative_path).read_text(encoding="utf-8"))
+        assert report["assessment"] == "needs_review"
+        assert report["finger_landmarks_present"] is False
+        assert run.stage("D4").metrics["joint_detail"] == "finger landmarks unverified"
         candidate = next(
             item for item in run.stage("D4").evidence if item.metrics.get("selectable") is True
         )

@@ -24,6 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--retarget-report", type=Path)
     parser.add_argument("--model", default="qwen3.5:9b")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     args = parser.parse_args(argv)
     package = args.package.resolve()
     manifest = json.loads((package / "candidate_unit_manifest.json").read_text(encoding="utf-8"))
@@ -49,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
             "the current candidate exposes its declared anatomical socket and grip metrics",
         ]
     sheet = package / manifest["review_sheet"]
-    reviewer = LocalDeploySpriteReviewer(model=args.model)
+    reviewer = LocalDeploySpriteReviewer(model=args.model, base_url=args.base_url)
     critic = reviewer.review(
         numeric_summary=summary,
         image_content=[{"type": "text", "text": "Image 1: south/east strips for all four clips."}, _image(sheet)],

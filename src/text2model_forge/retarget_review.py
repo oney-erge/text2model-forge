@@ -42,8 +42,8 @@ class RetargetMediatorDecision(StrictModel):
 
 
 class LocalDeployRetargetReviewer:
-    def __init__(self, *, model: str = "qwen3.5:9b") -> None:
-        self.client: LocalDeployStructuredClient[Any] = LocalDeployStructuredClient()
+    def __init__(self, *, model: str = "qwen3.5:9b", base_url: str = "http://127.0.0.1:8000/v1") -> None:
+        self.client: LocalDeployStructuredClient[Any] = LocalDeployStructuredClient(base_url=base_url)
         self.model = model
 
     def review(
@@ -59,6 +59,8 @@ class LocalDeployRetargetReviewer:
                     "You are Text2Model Forge Text2Model's broad motion-retarget critic. This is a manual pipeline check, "
                     "not a request for perfection. Review only the supplied donor-to-target idle, walk, attack, "
                     "and death key poses plus exact numerical history. Pay special attention to hips, knees, ankles, "
+                    "The all-frame edge strain identifies the worst frame, which may not be shown in a key-pose strip. "
+                    "Large stretched-edge shares need review; the metric has no calibrated pass threshold. "
                     "shoulders, elbows, and whether attack/death read at game scale. You have wide diagnostic freedom "
                     "to judge declared equipment semantics, weapon-side consistency, held-item silhouette, and whether the "
                     "weapon makes the attack's wind-up/contact/recovery readable. Treat source-hand motion/rest-X "
@@ -98,6 +100,7 @@ class LocalDeployRetargetReviewer:
                 "text": (
                     "You are the independent referee for a prior retarget critic. Verify each material claim against "
                     "the exact numbers and image sheet. Do not invent a new improvement plan and do not prefer more "
+                    "When all-frame edge strain identifies substantial stretching, do not assume unsampled frames are sound. "
                     "iteration by default. The purpose is to stop when the retarget is usable enough for a human to "
                     "judge. Static strips cannot prove foot sliding or animation timing. Recommend one more revision "
                     "only for a clearly visible or numerically supported critical failure. Verify that the dominant "

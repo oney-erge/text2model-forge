@@ -35,7 +35,10 @@ MAX_REQUIREMENTS = 16
 _FUNCTIONAL_STATES = {"closed", "open", "shut", "sealed", "lit", "unlit", "folded", "unfolded", "raised", "lowered",
                       "empty", "full", "sheathed", "drawn", "locked", "unlocked"}
 # Words about how the picture is presented rather than what the asset is.
-_PRESENTATION = re.compile(r"\b(presentation|background|lighting|camera|studio|render(?:ed|ing)?|viewpoint)\b", re.I)
+_PRESENTATION = re.compile(
+    r"\b(presentation|background|lighting|camera|studio|render(?:ed|ing)?|viewpoint|evenly\s+(?:lit|illuminated))\b",
+    re.I,
+)
 
 # Which stages can show a requirement. Geometry stages are untextured, so material and color wait for paint.
 STAGES: dict[str, tuple[str, ...]] = {
@@ -445,6 +448,12 @@ def build_requirements(
         if not _quoted(item.source, text):
             dropped.append(f"{label}: \"{item.source}\" is not in the brief")
             continue
+        if _singular(item.subject or "") in {"animation", "motion", "clip"} and item.kind in {
+            "part", "count", "style", "state"
+        }:
+            # Clips belong to the D7 motion contract, not the D1 still-image checklist.
+            dropped.append(f"{label}: motion belongs to the animation contract, not the still-image checklist")
+            continue
         if _PRESENTATION.search(item.source) and item.kind in {"style", "state", "shape", "part"}:
             dropped.append(f"{label}: about the picture, not the asset")
             continue
@@ -523,7 +532,8 @@ def build_requirements(
         add(_requirement("state", noun or "object", value="empty", source="empty", origin="code", figure=figure))
 
     # A must-have the model did not turn into anything still has to be judged.
-    for phrase in [p.strip(" .") for p in re.split(r"[;\n]", must_have or "") if p.strip(" .")]:
+    visible_must_have = re.sub(r"\bAnimation clips required\s*:[^.;\n]*\.?", "", must_have or "", flags=re.I)
+    for phrase in [p.strip(" .") for p in re.split(r"[;\n]", visible_must_have) if p.strip(" .")]:
         if not any(_norm(r.source) and (_norm(r.source) in _norm(phrase) or _norm(phrase) in _norm(r.source))
                    for r in out):
             add(Requirement(id=f"req_part_{_slug(phrase)}"[:40].rstrip("_"), kind="part", subject=_slug(phrase)[:40],

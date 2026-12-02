@@ -35,6 +35,13 @@ _DETACHED = 0.003
 _MAX_FAILED_REPAIRS = 2
 
 
+def concept_retry_emphasis(requirements: list[Requirement], results: list[RequirementResult], *, figure: bool) -> str:
+    """Turn the last candidate's failed brief requirements into a bounded next prompt prefix."""
+    failed = {item.requirement_id for item in results if item.result == "fail"}
+    phrases = [emphasis(item, figure=figure)[0].strip().rstrip(". ") for item in requirements if item.id in failed]
+    return " ".join(f"{phrase}." for phrase in phrases[:4] if phrase)
+
+
 def composed_concept_plan(run: StudioRun, stage: StudioStageState) -> ConceptPlan:
     """The concept prompt written by code: what the last attempt missed and which side things are on (image models
     often mirror them), then the user's own words. Counted parts are put in front by the pipeline's measured count

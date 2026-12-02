@@ -187,6 +187,29 @@ waits for you; `make --resume ID --max-minutes N` raises it.
 | Motion | retargeting of a CC0 clip, only for a character with exactly one right-hand weapon; it has not completed on a live character |
 | TRELLIS.2 | works in WSL2 with manual setup; no container worker yet |
 
+## Experimental articulation research
+
+The optional articulation kernel can run a deterministic kinematic control or optimize joint positions on an
+explicitly supplied mechanical graph. It records all candidates and sampled contact errors. It is not yet a
+Studio rigging backend and does not generate or qualify an animated GLB.
+
+```powershell
+python -m text2model_forge.articulation.cli benchmark --out ./hinge-control.json
+python -m text2model_forge.articulation.cli optimize --rig ./graph.json --request ./request.json --out ./search.json
+python -m text2model_forge.articulation.cli probe --rig ./graph.json --mesh ./mesh.npz --edges ./edges.npz --joint shoulder --value 0 --value 0.5 --out ./probe.json
+```
+
+For `probe`, the mesh NPZ contains `rest` coordinates, vertex-by-joint `weights` and joint `names`; the edge NPZ
+contains an `edges` index array. Mesh and graph must use the same coordinates. Optional `--regions` supplies
+named boolean masks for rigid-region measurements; these masks need independent evidence.
+
+To ask a locally configured OpenAI-compatible reviewer for one bounded restart, add
+`--review-model qwen3.5:9b --review-url http://127.0.0.1:11434/v1`. For an authenticated provider, supply
+`--api-key-env NAME` using an environment variable. The output retains both attempts; a review failure is reported
+with exit code 3. The reviewer cannot change contact tolerances, joint limits or targets. The graph extractor
+`resources/adapters/export_articulation_graph.py` records Blender rest bones; axes and limits require explicit
+evidence-backed overrides. See the [implementation status and remaining work](docs/plan.md#adaptive-mechanical-synthesis-implementation-status-and-remaining-work).
+
 ## Documentation
 
 - [Setup and operation](docs/setup.md)

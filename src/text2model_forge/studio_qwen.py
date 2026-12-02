@@ -616,7 +616,9 @@ USER_DESCRIPTION={description}
     def _validate_explicit_handedness(description: str, spec: StudioAssetSpec) -> None:
         if spec.asset_kind not in {"character", "creature"}:
             return
-        normalized = re.sub(r"\s+", " ", description.lower())
+        from .requirements import without_negations
+
+        normalized = re.sub(r"\s+", " ", without_negations(description, ["shield", "sword"]).lower())
         right_sword_requested = "sword" in normalized and (
             "right hand" in normalized or "sword at the right" in normalized or "sword in the right" in normalized
         )

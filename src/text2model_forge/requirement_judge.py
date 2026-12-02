@@ -353,9 +353,16 @@ _VIEW_NAMES = {
 
 def prompt_text(requirement: Requirement, context: JudgeContext, names: list[str]) -> str:
     whole = requirement.subject.split()[-1] in {context.noun, "object", "asset", "body"}
-    question, _ = question_for(requirement, figure=context.figure, whole=whole)
+    # A geometry render cannot show a requested pigment or material. Ask for the physical part here;
+    # its separate color/material requirements are evaluated on the painted output.
+    appearance_value = any(word in _COLOR_OK for word in requirement.value.lower().split()) or bool(
+        material_class(requirement.value.lower())
+    )
+    geometry_part = context.untextured and requirement.kind == "part" and appearance_value
+    queried = requirement.model_copy(update={"text": f"has {requirement.subject.replace('_', ' ')}"}) if geometry_part else requirement
+    question, _ = question_for(queried, figure=context.figure, whole=whole)
     lines = [f"You are looking at pictures of a 3D {context.noun or 'object'} ({context.asset_kind})."]
-    if requirement.kind == "part" and requirement.source:
+    if requirement.kind == "part" and requirement.source and not geometry_part:
         # Named alone, parts of a crate were not recognised: 19 of 29 labelled parts right, against 28 with the user's
         # words for that part. Only these words, never the brief; of 94 parts an asset lacked, none was then claimed.
         # The side is its own row: left in, it made the model see the shield and answer no.

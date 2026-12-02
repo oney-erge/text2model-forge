@@ -12,9 +12,12 @@ The roadmap’s priorities are in §8, and the public-readiness gates are in §9
 
 A second audit the same evening profiled 13 runs end to end, built ten new briefs and labelled 29 finished assets blind (§1.4 rows 5–9, §3.4, §5.2). Its main finding is holistic: **the loop spends most of its extra time chasing requirements it cannot verify, and nothing remembers that.** Ten new briefs used 41 extra stage attempts. The six repairs that were verified all failed, and concept, paint and final-stage repairs were never verified. The order stays: hand-offs and one run checklist first, then accuracy, then speed.
 
-**30 November: the next work is [paint that matches the concept and one run-wide supervisor](#next-paint-that-matches-the-concept-and-one-supervisor-that-sees-the-whole-run-30-november).** The painter
-never used the concept's pixels, and the optimizer had neither a record of what earlier stages saw nor levers that
-could act on paint.
+**1 December: start with [detail levels and reference fidelity](#n0-detail-levels-and-reference-fidelity-1-december).**
+The realistic character run exposed a shared D2–D10 failure. Reconstruction passed without proving that the
+important regions could be aligned, the painter skipped the reference projection, and the reviewer could only
+reroll the paint. N.0 defines what geometry, paint, and the optimizer must hand to one another and what users can
+control in Studio. The rest of [the surface and supervisor work](#next-paint-that-matches-the-concept-and-one-supervisor-that-sees-the-whole-run-30-november)
+supplies the underlying contracts.
 
 ## What done means
 
@@ -132,25 +135,234 @@ The 1 December live run took 6 min 49 s, including three D8 attempts, and produc
 also exposed green-screen subject loss in the selected concept; affected comparisons now stay uncertain and request
 attention rather than becoming a confident rejection. This run predates that reviewer fix and the D10 albedo wiring.
 
-**This comes before the rest of §8.** The shapes are right; the paint is not. In the 30 November rebuilds, the
+**This comes before the rest of §8.** The 30 November prop rebuilds exposed paint errors on usable meshes. The
 potion's concept shows a brown cork and the delivered GLB has a purple one. The mug's concept shows two clean red
 bands; the GLB has dripping vertical red streaks. Compare `D1_concept/.../geometry_ready_rgba.png` with
 `D9_delivery/.../source_front.png` in `forge-bench/implement-live-20261130/ws/studio/runs/potion3` and `mug4`. The
-optimizer saw these failures and could not fix them. Each problem has one root cause.
+optimizer saw these failures and could not fix them. Realistic characters also expose reconstruction and alignment
+errors, so the order below checks both.
 
-### N.1 Why the paint does not match
+### N.0 Detail levels and reference fidelity (1 December)
 
-1. **The concept's pixels never reach the surface.** D8 renders the mesh. SDXL img2img (10 steps, denoise 0.8, depth
+**1 December, sorceress follow-up.** The saved request `asset-20261201-174759-61a03` asked for a staff and
+sword. Its D1 check reported both present, while the owner observed that the sword was absent. Five concept
+iterations were produced and the run later failed at D7 because the existing retargeter accepts exactly one
+right-hand weapon. Keep the D6 rig and existing decisions intact. The Brief stage now displays the original
+request, the new-project form offers a static model, and a failed requirement can be emphasized in the next
+candidate within the same D1 attempt. The texture-size selector now configures the existing reference-matched
+worker. An accurate independent equipment check remains necessary when the
+reviewer incorrectly claims a missing object is present.
+
+**Editing and animation follow-up.** Add an edit path which starts from the selected concept, records the
+requested change and selected source hash, supports a localized mask, and compares the edit with the original
+for both requested change and preservation. Evaluate the existing local Qwen Image Edit worker alongside
+masked inpainting. Qwen's published edit model supports image-conditioned edits, and ComfyUI documents a
+targeted inpainting workflow. [Qwen Image 2.1](https://github.com/QwenLM/Qwen-Image-2.1),
+[ComfyUI inpainting](https://docs.comfy.org/tutorials/basic/inpaint).
+
+For multiple weapons, add explicit left and right attachment contracts, skin-weight and grip verification,
+clip compatibility, and movement/clearance tests. Preserve both requested items and keep the existing gate until
+the new worker passes. For static-to-animation conversion, create a linked project revision from the selected
+geometry and surface, validate its rig suitability, generate a rig and clips without mutating the original,
+and recheck equipment, paint and export. A static mesh is not necessarily rig-ready, so report reconstruction
+or topology changes when required. Expose the conversion and retained-source comparison in Studio.
+
+#### What the saved realistic character shows
+
+Read-only inspection of `asset-20261201-155431-4faf6` on 1 December. Its selected concept shows a near-black
+robe with light runes, a separate brown belt, warm skin and hair, and an open book. The cleaned mesh keeps the book
+and broad robe folds, while the saved diagnostic view gives a different apparent head and book angle. Compare
+the geometry from the fitted reference camera before deciding how much of that discrepancy comes from shape.
+
+| Evidence | Finding | Consequence |
+|---|---|---|
+| D1 requirements and selected image | The brief asked for a realistic mage, a book and an intimidating pose. The extracted list has the book, a pose/style row and two system checks. It has no robe color, rune or belt contrast row. | D1's selected image needs its own appearance commitments, with provenance and a way to override them. The original brief alone cannot detect this regression. |
+| D2 and D3 | Hunyuan3D 2.0 at octree resolution 256 passed. D2 recorded silhouette IoU **0.6965** for its mirrored-front comparison. D3 voxel remeshed and passed, and its saved front view shows the book and robe. | The existing checks say the mesh can proceed mechanically. They do not say that the face, shoulder and book line up well enough to transfer their appearance. D2's comparison and D8's overlap below use different methods. |
+| D8 attempts 1–3 | All used SDXL Base and recorded **0.7353** overlap, below the current **0.80** global projection guard. All three took the generated-view path and passed the mechanical gate. The saved unlit third attempt shows a mottled brown robe and loses the clear rune pattern. | The brown drift is present in base color before delivery lighting. The guard should stay conservative. The next decision needs to distinguish local alignment from actual shape error. |
+| D8 repair and D10 | The appearance review reported a mismatch on all three attempts. The first two replies changed the seed and raised denoise from **0.80 → 0.85 → 0.90**. Both recorded empty `surface_show` and `surface_avoid`. A person selected D8's third attempt and D10 was awaiting review when inspected. | The 9B found the defect twice before approval. The correction changed how much of the whole surface was regenerated, with no region to fix or measurement to improve. |
+
+Treat the earlier stylized character's brown shoulder as a separate frozen acceptance case, including the trim next to
+the shoulder. The current advisory part check can pass a crop when only **25%** of its pixels lie near the expected
+color and then compute its median using the matching subset. This can show that a color is present but cannot
+certify that the intended panel is painted correctly. Keep that statistic as diagnostic evidence only.
+
+#### Studio controls and quality policy
+
+Put two controls on the creation screen beside the reference. **Look** is Auto, Stylized or Realistic. **Detail**
+is Fast, Balanced or High. Auto can recommend both from the reference and request, with a short reason and an
+editable choice. Look governs how material and lighting are interpreted. Detail governs the cost and granularity
+allowed at each stage. A detailed stylized figure can use High and a simple realistic prop can use Fast. Intended
+use continues to set delivery limits. Review cadence and optimizer permission stay separate.
+
+These are starting policies proposed on 1 December. Backend resolution values use different units and scales.
+Preflight resolves each tier against the installed capabilities, observed GPU memory,
+explicit user choices and export limits. Never present the maximum as an already qualified default.
+
+| Detail | Shape at D2 and D3 | Surface at D8 and D10 |
+|---|---|---|
+| **Fast** | Start with the supported low-memory geometry path, such as Hunyuan3D 2.0 at octree 256. Check outline, equipment, holes and material boundaries that matter to the reference. | Preserve trusted visible colors and broad boundaries. Use corner colors for broad fields or a 1K atlas when markings need it. Complete uncovered areas with a constrained palette and reuse the same surface across views. |
+| **Balanced** | Use the same early checks and raise geometry resolution for a measured missing detail. Prefer a camera-aware backend when setup and budgets allow and alignment is the bottleneck. | Start with a 2K atlas, separate material regions and use reference-guided completion for unknown areas. Preserve trusted markings and check the same regions after export. |
+| **High** | Prefer the pixel-aligned route, with a proposed Pixal3D 1024 starting point and 1536 available after GPU admission. Prefer a second real reference when a critical shape is hidden or ambiguous. Preserve attachment, silhouette and gaps through cleanup before adding local detail. | Start with a 2K atlas where sufficient and allow 4K for a measured shortage of texels on a priority region. Separate base color, normals and roughness/metallic as supported. Refine visible markings locally at source resolution. Run a neutral relighting comparison for apparent material defects. |
+
+Stylized jobs preserve deliberate color blocks, gradients, outlines and important emblems. Palette simplification
+is optional and region-specific. Realistic jobs preserve small albedo details and estimate lighting and material
+channels separately. If a shadow and dark pigment are indistinguishable, keep that region uncertain and prefer a
+second image or supplied material map. A larger atlas cannot restore detail the source image never resolved.
+
+For D2–D8, the new-project form currently exposes a D8 backend choice and its TOML allowlist covers D2 octree/steps/CFG,
+D3 voxel size/face target and D8 steps/denoise. Today it cannot express D2 worker selection or the texture worker's
+resolution/atlas settings. Extend the existing form, project settings and review flow as follows.
+
+| Where | Controls and behavior |
+|---|---|
+| **Options → Geometry** | Backend with availability and setup action, backend-specific reconstruction resolution, steps/guidance and seed where supported, optional front/side/back references and alignment status, D3 cleanup policy and mesh budget. Use a **Restart from geometry** action when the geometry settings or input views change. |
+| **Options → Surface** | Painter, atlas size, reference mode, part mask source, visible detail pass, generated-area method and requested PBR maps. Reveal inference resolution, steps, guidance, denoise and seed only for workers that consume them. Denoise and blend strength affect eligible generated areas. Trusted texels stay locked. Surface settings offer **Repaint this mesh**. A targeted retry offers **Repair this part** with a reference/mesh overlay or editable mask. |
+| **Options → Attempts** | Show the current cap and allowed changes. A user can pin the geometry, painter or a setting, set the overall time/attempt budget, and enable or disable automatic switching among installed eligible backends. In review, show the proposed change, before/after measurements and which stages are rerun. |
+| **Advanced TOML** | Generate the form, editor, server validation and optimizer bounds from one typed capability description. Each parameter states what consumes it, its units, allowed values, defaults and whether AI may change it. Serialize typed values with a stable round trip across UI, CLI and MCP. Keep worker commands, paths and credentials in machine setup. |
+
+Apply the hardware profile first, then the look/detail policy, explicit project settings and permitted attempt
+overrides. Explicit pins and machine/resource limits constrain the last step. Record resolved values,
+their source, backend and model digests for every attempt. A profile edit or resumed run must not silently change
+the chosen candidate's evidence. Show one effective summary such as “High detail · Pixel-aligned mesh · 2K PBR,”
+the selected reference and current preview. Show unavailable choices with a reason and a setup action. Do not
+silently select a lower tier or switch a pinned backend. Core/sample mode must remain usable without extra models.
+Show estimated time and memory only when the exact configuration has measurements. A setup card names model
+downloads and dependencies for an unavailable worker. If an installed worker cannot use a control, show why
+beside the effective value.
+
+#### Use published work where it fits
+
+| Candidate | Role and decision |
+|---|---|
+| **Pixal3D, improved TRELLIS.2 branch** | First D2 comparison for detailed references. It back-projects image features and publishes a separate multi-view route that requires camera metadata and its own weights. It should improve the chances that the book, hands and shoulders land in the right places. It cannot guarantee exact pixel placement on the final D3 mesh. Pin the actual code/weights and evaluate dependencies separately. [Official implementation](https://github.com/TencentARC/Pixal3D) |
+| **SUPRA-Tex, existing-mesh mode** | First research candidate for High D8. It separates reference material estimation, visible surface alignment and completion. It accepts supplied material maps and has depth filtering and optional visible-detail refinement. Its exporter can change topology and UVs. Compare its paint on the same approved master using verified surface transfer or adapt its output into Forge's own atlas. The published Qwen material adapter is for noncommercial research and the model card warns of deployment issues. Check availability and terms for the exact path before making it a selectable production backend. [Paper](https://arxiv.org/abs/2610.22352), [existing-mesh guide](https://github.com/Supra-3D/SUPRA-Tex/blob/main/docs/texturing.md), [upstream terms](https://github.com/Supra-3D/SUPRA-Tex#license), [model card](https://huggingface.co/supra3d/supra-tex) |
+| **TRELLIS.2 texturing and Hunyuan3D-Paint 2.1** | Keep the existing-mesh TRELLIS.2 adapter as the comparison and an eligible fill backend. Add Hunyuan as the multiview PBR comparison only where its terms and hardware fit. Its official guide lists **21 GB** for paint. Evaluate both as proposals for incomplete areas of the same mesh. Neither qualifies a local repair without measured preservation. [TRELLIS.2 example](https://github.com/microsoft/TRELLIS.2/blob/main/example_texturing.py), [Hunyuan guide](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1) |
+| **Text2Tex, SAM 3, GLOSS and SuperFine3D** | Text2Tex's texel status and masked fill give a baseline for coverage. SAM 3 supplies candidate part masks, which need independent boundary checks. GLOSS informs geometry-aware local texture fill and its repository lists training code and checkpoints as pending. SuperFine3D informs localized D2 refinement after the coarse shape passes and stays a research comparison. Neither paper result supplies a Forge quality guarantee. [Text2Tex](https://arxiv.org/abs/2303.11396), [SAM 3](https://arxiv.org/abs/2511.16719), [GLOSS](https://github.com/ChenyueCai/GLOSS), [SuperFine3D](https://arxiv.org/abs/2611.29630) |
+
+Qualify on the exact runtime, assets and dependency revisions before changing defaults. The literature supplies
+aligners, mask proposals and painters. Forge needs a repair contract that preserves approved regions through
+cleanup and export, can switch workers when evidence calls for it, and proves a local change without a global
+reroll. Implement that contract with the following small algorithm before considering training a new model.
+
+#### Forge algorithm for local alignment, painting and repair
+
+1. **Preserve reference commitments at D1.** Keep the approved image, its full-resolution foreground, crop
+   transform, and optional views. Use the 9B to propose a short list of named visible parts and markings, then
+   acquire masks by a user stroke, known mesh component or segmenter proposal with positive and negative clicks.
+   Save separately sourced rows for brief requirements and visible appearance commitments. Each commitment
+   includes the anchor image, mask and hashes, side, reference palette distribution, material hypothesis or
+   provided map, required edge/marking and confidence. Review the masks or mark them uncertain if they disagree.
+   For the realistic case, separate robe fabric, rune strokes, belt, skin, hair and book. A brown belt is expected
+   and must survive a robe repair. Generated extra views stay labelled as inference.
+2. **Make geometry answer “can this part be painted?” at D2/D3.** Start with the backend's camera if available,
+   then fit yaw, pitch, roll, field of view, framing and scale against alpha and trustworthy shape landmarks.
+   Report per-part overlap, landmark residual, thin-gap and accessory checks, and the change from D2 to D3 using
+   the same frame. Use independent stage evidence for reference landmarks. Restoring a pose, separated pages, open
+   gaps or raised trim is geometry work. Printed runes and cloth weave are surface work. Reroute an absent or
+   distorted part to D2, or to D3 if cleanup lost it. Try a finer setting only when sampling was demonstrably
+   too coarse. A second real view or a different eligible camera-aware backend is the next step when the pose is
+   ambiguous. Carry a high-resolution master to export and keep its rig and export derivatives linked separately.
+3. **Map observed pixels to a part-owned UV atlas.** Fit the global camera once per mesh/reference pair and permit only small, bounded
+   per-part correspondence corrections with stable landmarks. Rasterize nearest triangle ID, barycentric
+   coordinates, float depth and normal into each reference view. Lift accepted pixels into UV space only where
+   foreground, part masks, view angle and visibility agree. Reject mismatched depth/part boundaries, ambiguous
+   overlapping UVs and filtering footprints that cross an excluded edge. Compare image depth near occlusions only
+   where independently reliable. Keep direct observations, corroborated observations, generated fill and unknown
+   texels separate with hashes and confidence. A real view weighs more than generated views. Keep inconsistent
+   observations pending if they disagree about the same texel. A weak global fit can admit a well-supported local patch only after
+   this local check is calibrated. Never lower the 0.80 global guard as a substitute.
+4. **Paint coarse to fine.** Lock trusted visible texels. Start with a distinct per-part base coat, then add
+   supported shape-consistent albedo detail and PBR channels. Use the chosen generation backend only for holes,
+   unreliable areas and unseen sides. Validate colour continuity at seams and blend within the edited island.
+   Give protective padding at atlas gutters without writing into another part. First prefer corroborated user
+   views for hidden sides, then symmetry only where the geometry and material are symmetric, then generated fill.
+   Adapt atlas resolution and source crops to the smallest visible priority marking. Route a lighting or color-space
+   issue to material interpretation or export.
+5. **Repair on the retained master and prove locality.** Implement `surface.recolor_part` first for a verified
+   mask on an existing base-color atlas. The bounded operation matches the anchored color distribution within
+   the wrong region while preserving luminance detail where appropriate, existing markings and separate material
+   channels. For the first version, match robust Lab palette centers and contrast between source and target
+   inside the mask. Exclude rune and trim masks from the fit and taper the correction inside its boundary.
+   Add a localized `surface.transfer_detail` for trusted reference edges/markings and
+   `surface.fill_hidden` for uncovered masks after the first repair passes. Freeze all other atlas texels,
+   geometry, UV coordinates and rig, with a verified ownership mask and hash-bound input/output. In case of
+   shared UVs or a mask that changes across views, preserve the parent and surface the ambiguity. Verify that
+   rendered changes outside the edit and its declared filtering margin stay within the measured tolerance.
+   A Stage D10 comparison reimports the actual exported GLB and checks the same appearance commitments against
+   D1 and D8. A regression introduced by compression, UV transfer or color-space conversion belongs to export.
+
+#### The 9B chooses the next useful attempt
+
+Use the existing dossier, failure card, bounded skill schema and repair ledger. Feed the 9B a reference crop,
+matched albedo and a labeled overlay for the specific part, plus the current and earlier measurements, worker
+settings, protected regions and remaining budget. The observer names what differs. The supervisor picks one
+applicable typed action. The coordinator validates the action and runs the worker. Code compares against the
+retained best candidate, records the actual settings and promotes only an improvement that preserves protected
+requirements and existing hard gates.
+
+| Failure signature | First allowed change | Stop or escalate |
+|---|---|---|
+| The geometry exists and a different camera fits the region | Fit camera/registration again. Reuse D3 geometry. | If the same landmarks still disagree, stop repainting and route to D2/D3 or request a better view. |
+| Required silhouette feature or gap is missing | D2 higher supported resolution, vetted alternative backend or new real view. D3 preservation repair if it was present at D2. | Run D8 only after the affected geometry check improves. |
+| Brown on one shoulder or robe panel, with trusted correspondence | Recolor that verified atlas region. Preserve trim, skin, runes and other passing parts. | Keep the parent if the target does not improve or surrounding parts change. A seed retry cannot substitute for a targeted mask. |
+| Color correct but symbols are blurred or absent | Transfer the aligned visible detail. Change texel density only if the effective density is too low. | Mark unresolvable if the source is too small or the marking lies behind another surface. |
+| Back or side disagrees with the visible material | Fill the uncovered region using an additional reference, verified symmetry or a masked backend. | Keep front reference texels fixed. Distinguish generated backside detail from observed detail. |
+| D8 matches but delivered GLB changes | Compare the same unlit camera, reimported material channels and UV bindings. Repair export, then remeasure at D10. | Keep the earlier evidence and report the failed export. |
+
+Start with one candidate and the lowest-cost action that can move the failed metric. Reserve a full painter change
+for global drift or uncovered-area quality where a local edit cannot address the finding. Permit an exploratory
+seed only for an identified stochastic failure, with a measurable target and remaining budget. After two
+ineffective changes for the same finding, keep the best candidate and report the decision or missing evidence
+under the existing autonomy policy. A hands-off result can be delivered with a fidelity exception and its
+location. Mechanical validity and clean visual acceptance are separate. When the optimizer is off, keep the same
+measurements and give the person the same manual repair choices. Reuse evidence during a retry only when its
+inputs are unchanged. Record the failing region, backend and applied settings in the ledger to prevent loops
+of identical actions.
+
+#### Implementation order and later acceptance
+
+1. Add reference-derived commitments and freeze the saved realistic and stylized cases. Record plain-language
+   reasons and original stage hashes. Wire the typed detail and capability contract into Studio and the D2/D3/D8
+   workers before adding many controls. Keep existing project configuration valid.
+2. Carry camera and per-part paintability evidence across D2 and D3. Implement local UV observation and the first
+   color-only repair on a retained mesh. Connect the 9B action to verification and show the repaired crop and the
+   difference overlay. Use existing workers for this first slice.
+3. Compare a pinned Pixal3D D2 path with the existing geometry path on the same references, and a pinned
+   SUPRA-Tex D8 research path with the existing painter on the same mesh where viable. Introduce additional
+   backends, an optional extra view and detail passes only when they address a measured failure and pass preflight.
+4. Measure the same locked and generated regions at D10. Expand to hidden-side fill, directional consistency
+   and rig-aware surfaces after the static repair path is proved. Cache the camera, masks, render buffers and
+   UV footprints against their input hashes. Profile time to an accepted asset and avoid repeated model loads
+   when residency fits the memory policy. Keep the warm fast-prop target distinct from High-detail timings.
+
+Use the existing N.7 evaluation budget when implementation begins. Keep the four frozen D8 replay controls and
+use the realistic black robe, runes and brown belt as the saved baseline for the one live end-to-end case.
+Freeze and label the source masks and expected geometry ownership before judging. The realistic case needs registered face/book
+alignment and visible robe/rune fidelity. The stylized case needs clean panel boundaries and an unchanged trim.
+On an aligned part, score color over the **whole** verified observation mask using median and tail ΔE and the
+fraction that drifts into another region's palette. Measure mark/edge overlap and visibility coverage separately.
+Report under-covered parts as unknown. Check material channels, seams, normal/roughness response and multiview
+consistency separately from color. Use independently labeled clean cases to calibrate thresholds before making a
+measurement authoritative. Initial proposed exit criteria are zero protected texel changes before export, zero
+reference-paint leakage in the window control, and a planted brown-region defect improved by one local repair
+with the bright runes/trim, legitimate brown belt, silhouette and rig/UV contract preserved. Recheck the same
+regions on the final GLB. Record time, VRAM, backend selection, accepted improvements and cases where the 9B
+correctly stopped. This planning revision uses saved evidence only.
+
+### N.1 Why the paint did not match in the 30 November baseline
+
+1. **When registration fails, the concept's pixels never reach the surface.** D8 renders the mesh. SDXL img2img (10 steps, denoise 0.8, depth
    ControlNet) then repaints every view in one grid. It works from a *text* prompt over a semantic base coat
    (`sprites/bake.py`, `resources/adapters/bake_surface.py`), so colours, stripes and part colours are re-imagined
-   from words. The uncommitted 30 November change puts the concept cutout in the grid's first cell and its colour
+   from words. The 30 November change puts the concept cutout in the grid's first cell and its colour
    names in the prompt. That cell is not aligned with the mesh and is repainted too, so it only nudges the palette.
 2. **The one projection tried had no camera registration and no occlusion test.** It coloured the mage correctly
    but painted the lantern's open window wrongly, and was removed.
-3. **Nothing measures colour against the concept.** D8 asks the 9B about lit renders. Colour on lit renders is the
-   judge's weakest kind (10/13, §5.2), and a purple cork passed as cork.
-4. **The repair levers cannot act.** D8 offers `surface.repaint` (the same text painter at a higher denoise) and
-   `route.concept`. Neither can put the concept's brown on the cork. D10's `route.surface` reruns the same painter.
+3. **The old review relied on lit views and a broad question.** Colour on lit renders was one of its weakest
+   categories (10/13, §5.2), and a purple cork passed as cork. The new advisory albedo measurement still needs
+   verified part masks.
+4. **The repair levers cannot act on one part.** Repainting increases denoise, reprojection needs adequate
+   alignment, and retexturing changes the seed. The retained mesh needs a local operation for the cork.
 
 ### N.2 The new painter: the concept is the colour source
 
@@ -158,9 +370,9 @@ For each surface point, the first source that covers it wins:
 
 | Source | Where it applies | How |
 |---|---|---|
-| 1. The concept, projected | Surface the concept camera sees nearly head-on | Register the concept camera to the mesh, then project with a depth test |
-| 2. The reconstruction's own colour | Everywhere, if the D2 backend generates colour (TRELLIS.2, Pixal3D: N.6) | Carry it through D3 by closest-surface transfer |
-| 3. Symmetry | The hidden side of a symmetric object (mug, potion, barrel, stool) | Mirror or rotate the projected side, chosen by a symmetry measurement on the mesh |
+| 1. Registered reference views | Surface an approved reference camera sees reliably | Register each real view, check per-part correspondence and depth, then lock the accepted texels |
+| 2. The reconstruction's own colour | Uncovered regions after verifying the D2 material candidate | Carry it through D3 with a bounded surface transfer that records rejected correspondences and preserves existing observations |
+| 3. Symmetry | The hidden side of a symmetric shape with a symmetric design | Mirror or rotate accepted surface samples only where the geometry and material pattern support the same transform |
 | 4. Generated | Hidden surface not covered above | SDXL + depth ControlNet *inpainting* only the uncovered pixels of each view. Prompt it with the concept's measured palette; start from colour grown outward from the seen surface |
 | 5. Semantic base coat | Last resort | Today's base coat |
 
@@ -168,10 +380,11 @@ For each surface point, the first source that covers it wins:
    axis-aligned guesses to a small search: facing axis, yaw ±20°, elevation 0–35° (the mug concept looks down at
    about 20°), orthographic or a 30–50° field of view. Then fit scale and offset by silhouette IoU against the
    concept's alpha. Save the camera, the IoU and a per-pixel agreement mask as D8 evidence. Below an IoU of 0.80
-   (initial value), project only where the masks agree locally.
-2. **Flatten the reference** (code). Concepts carry outlines and painted highlights, and the potion has both. Cluster
-   the cutout's colours in Lab (k≈8) and replace each pixel with its cluster's colour, which removes painted
-   highlights. Then remove thin dark outline strokes. Setting: `stages.D8.reference_flatten = "palette" | "none"`.
+   keep global projection disabled. The N.0 algorithm can admit independently verified local patches after calibration.
+2. **Prepare the reference** (code). For the simple painter, optionally simplify painted highlights with a small
+   Lab palette while preserving intentional outlines and markings. For detailed or realistic references, use
+   full-resolution material estimates or original pixels where the appearance mode and confidence support it.
+   The existing `stages.D8.reference_flatten` remains compatible.
 3. **Project with occlusion.** Extend `project_painted_vertex_surface.py`, which is already vectorized. A surface
    point takes the concept's colour only when all of these hold:
    - it is the first hit from the registered camera (depth test);
@@ -193,18 +406,16 @@ Expected D8 time is about 8–12 s warm against 31 s today: registration 0.5 s, 
 
 - **Front fidelity.** Compute CIEDE2000 between the flattened concept and the unlit render from the registered
   camera, over the agreed mask eroded by a few pixels. Report the median ΔE and the share of pixels above 15.
-- **Per part.** Do this for every colour, material and painted-part requirement:
-  - The anchor (N.4 item 2) gives the part's box and its dominant Lab colour in the concept.
-  - The same box, projected through the registered camera, gives the painted part's dominant colour.
-  - The row's result follows from ΔE: pass at 12 or less, fail at 20 or more, unknown in between. These are initial
-    values, to be set from the four controls in N.7.
+- **Per part.** Apply the N.0 whole-mask, coverage and detail metrics to reference commitments and brief
+  requirements. Box-based observations and the earlier ΔE 12/20 thresholds remain advisory starting points.
+  Material identity uses separate material-channel and relighting evidence.
 - **Hidden side.** Measure the share of back and side pixels whose nearest concept-palette colour is within ΔE 15.
   Below 0.8, ask the 9B one narrow question with the front albedo beside the back albedo: does the back carry the
   front's colours and pattern?
 - **Seams and leakage.** Measure the colour gradient along projection boundaries. Projected colour on surface the
   concept camera cannot see is a hard failure; the lantern control tests this.
-- **Replaced.** These checks replace the broad surface critic and the free-text appearance review added on
-  30 November. The 9B never overrules a measured row (§5 rule 7).
+- **Replace broad review after qualification.** Use measured checks for calibrated rows and give the 9B narrow
+  visual tasks for ambiguous regions. The 9B never overrules a measured hard gate (§5 rule 7).
 
 ### N.4 The run-wide supervisor: one record, hooks, skills, roles
 
@@ -288,7 +499,7 @@ What the supervisor reads (text under 1k tokens, plus two images):
 ```
 RUN potion · static prop · 64 s used of 90 · repairs left 3
 ROW                      D1            D2    D3    D8                 D10
-cork stopper (material)  pass brown    pass  pass  FAIL ΔE 34 purple  -
+cork stopper (color)     pass brown    -     -     FAIL ΔE 34 purple  -
 purple glass (colour)    pass purple   -     -     pass ΔE 7          -
 F1 regression at D8: cork stopper. Concept brown Lab(48,14,33), paint purple Lab(58,30,-31).
    Part box 40-60% x, 12-26% y. The concept camera sees it (IoU 0.91).
@@ -299,7 +510,7 @@ TRIED: nothing
 ### N.5 Faster as well as more accurate
 
 - Projection replaces the full SDXL repaint for everything the concept shows.
-- Anchors reuse the D1 boxes.
+- Reuse D1 location proposals to seed part masks, then reuse verified masks and projections across eligible retries.
 - The supervisor is called only when there are findings.
 - Measured rows replace two broad critics and the appearance review.
 
@@ -308,18 +519,19 @@ where they happen.
 
 ### N.6 Backends that paint while they build (second step)
 
-ComfyUI 0.46.0 on this machine already ships native TRELLIS.2 and Pixal3D nodes (`comfy_extras/nodes_trellis2.py`).
-It also has `PaintMesh`, `BakeTextureFromVoxel`, `RenderMesh`, `UnwrapMesh` and `BakeTextureFromViews`
-(`nodes_mesh_postprocess.py`). Their weights are not installed.
+The 30 November inspection found native TRELLIS.2 and Pixal3D nodes in ComfyUI 0.46.0
+(`comfy_extras/nodes_trellis2.py`) and mesh paint, unwrap and bake nodes in `nodes_mesh_postprocess.py`.
+ComfyUI model readiness is separate from the TRELLIS.2 weights already used by the WSL texture adapter.
 
 - **TRELLIS.2** generates colour together with the shape, from the image. It is MIT-licensed and needs at least 24 GB.
   Official figures on an H100: about 3 s at 512³ and 17 s at 1024³.
-- **Pixal3D** builds on TRELLIS.2 and aligns the mesh to the input pixels, which would make concept projection exact.
-  Its weights' licence is reported as custom; read it before making Pixal3D a default.
+- **Pixal3D** is the D2 alignment candidate in N.0. Its improved branch uses TRELLIS.2 and a separate multi-view
+  checkpoint. The source code is MIT. Verify the exact weights and component terms separately, and remeasure
+  alignment after cleanup. [Official implementation](https://github.com/TencentARC/Pixal3D)
 
-Add both as `stages.D2.backend` options and carry their colour through D3 by closest-surface transfer. Choose the
-default per GPU profile using the four controls in N.7 plus the stool, crate and chair. Hunyuan3D 2.0 with projection
-remains the path for the 8 GB profile.
+Expose qualified workers as `stages.D2.backend` options and carry their colour through D3 with the N.0
+correspondence contract. Select defaults by fidelity and cost on the target GPU and asset class. Retain the
+Hunyuan3D 2.0 route for the 8 GB profile, with projection when measured alignment permits it.
 
 If hidden sides are still poor after N.2, fall back to image-conditioned multiview texturing:
 - MV-Adapter ig2mv: Apache-2.0, about 14 GB.
@@ -327,12 +539,15 @@ If hidden sides are still poor after N.2, fall back to image-conditioned multivi
 
 ### N.7 Order, exit and the testing budget
 
-1. **N-a Painter** (N.2, N.3), with D8's new typed operations. Keep the `--reference-image` plumbing from the
-   30 November tree. Drop the grid anchor cell and the free-text appearance review once the measured rows run.
-2. **N-b Dossier, anchors, hooks, continuity** (N.4 items 1–4), shown in the report, Studio and MCP (`explain run`).
-3. **N-c Skills, supervisor and context builder** (N.4 items 5–7). D10's `route.surface` then applies a surface
-   skill instead of a text repaint.
-4. **N-d Native-colour backends** (N.6).
+N.0 defines implementation order across these milestones. Ship the smallest vertical slice that can preserve and
+repair one named region, then expand coverage and qualify optional backends.
+
+1. **N-a Painter** (N.2, N.3), with D8's new typed operations and existing `--reference-image` plumbing.
+   Keep the old review and painter fallback until the replacement's checks are calibrated.
+2. **N-b Dossier, anchors, hooks, continuity** (N.0, N.4 items 1–4), shown in the report, Studio and MCP (`explain run`).
+3. **N-c Skills, supervisor and context builder** (N.4 items 5–7). Link D10 findings to the owning surface or
+   export skill and verify the resulting GLB.
+4. **N-d Native-colour backends and detail tiers** (N.0, N.6).
 
 **Testing budget (the owner's direction, 30 November): implementation first.** For each step:
 - unit tests for its new contracts:
@@ -345,18 +560,19 @@ If hidden sides are still poor after N.2, fall back to image-conditioned multivi
   - potion (cork);
   - mug (two bands);
   - lantern (open window);
-  - an equipped figure whose shield has its own colour (the 29 November knight, or a new concept if its shield colour
-    is not distinct);
-- one live end-to-end run.
+  - the equipped stylized figure with the reported brown shoulder, with its trim and distinct shield color locked;
+- one live end-to-end run, using the saved realistic mage as the baseline for the cross-stage detail slice.
 
 No campaigns, scorecard reruns or multi-arm trials until N-a to N-c are in.
 
 *Exit:*
-- On the four controls, every colour or material row the concept shows passes by measurement at D8 and D10.
+- On the four controls, check reference-derived parts and details at D8 and D10. Use calibrated color, marking
+  and geometry evidence. Judge material identity separately and report unsupported or unseen regions as unknown.
 - No projected colour lands on surface the concept cannot see.
 - A planted D8 regression (shield painted brown) is found as a D8 finding and fixed by a surface skill without a
   concept redraw.
-- D8 takes under 15 s warm.
+- Fast simple-prop D8 targets under 15 s warm. Report separate Balanced and High latency and peak VRAM alongside
+  reference coverage and repair success.
 
 ## 1. Why it is slow and why it is not accurate enough
 
@@ -725,8 +941,484 @@ Native code: nothing measured justifies C or Rust now. The keyer (0.25 s), quali
    labelled set with original characters.
 7. Cross-stage checks: proxy rig and stress poses before texturing, routed to the owning stage when they fail.
 
-**Done when** an unarmed and an equipped biped, one from text and one from a plain-background picture, each reimport
-textured and skinned with zero clips, then gain one clip later, in under 3 minutes warm.
+The warm-time figure above is an aspirational target, not a measured guarantee. Character qualification and the
+broader joint and motion work now follow the plan below; do not treat two bipeds as proof for every asset family.
+
+### General-purpose joints, deformation and motion: 1 December priority addendum
+
+**Goal.** Preserve the approved asset while producing a useful, editable, anatomically or mechanically appropriate
+rig, including fingers where the source geometry supports them. Start with reliable joints and deformation; then
+add compatible existing motions, motion editing and a bounded AI-guided improvement loop. Support non-humanoid
+creatures and rigid articulated objects as distinct families, without forcing a human skeleton onto them. A single
+image can hide joints and fingers; infer only candidates, mark uncertainty, and provide a correction or an explicit
+unavailable result rather than claiming to recover invisible detail perfectly.
+
+**Implementation checkpoint, 1 December.** D4 now writes typed joint-proposal evidence and sends its limitations to
+the reviewer, including normalized surface-proposal distances, unverified fingers and possible equipment-in-bounds.
+These are diagnostic observations, not a qualified joint detector or deformation gate. The biped worker refuses
+unsupported deformable anatomy instead of silently applying its skeleton. Motion and sprite review use the configured
+reviewer endpoint, and the motion catalog supports action/family search, optional metadata and SHA-256 validation.
+Detailed finger placement, compatible non-biped rigging, dual-weapon motion, motion import UI, the repair loop and
+the sorceress end-to-end result remain open below; do not describe this checkpoint as their completion.
+
+**Articulation kernel checkpoint.** The first version now has typed joint hierarchy and motion-contact contracts,
+CPU forward kinematics for fixed, revolute and prismatic joints, and edge-strain measurements. Blender's rig probes
+record those measurements and the retarget adapter scans every integer frame and renders the worst measured frame.
+A replay on the saved diagnostic
+warrior found 14,605 edges beyond twice their rest length at attack frame 15, matching the independent audit. These
+metrics are diagnostic and their acceptance thresholds remain uncalibrated. Joint fitting, region-aware binding,
+ball-joint solving, actual motion optimization, nonhuman workers, and a successful end-to-end run remain open.
+
+**Warrior weight-smoothing probe.** A copy of the diagnostic nearest-bone rig was smoothed for 20 iterations and
+compared with the original at the same shoulder/elbow pose. Edges stretched beyond twice their rest length increased
+from 7,199 to 8,649, while their share of total rest edge length increased from 2.43% to 2.50%. The 99th percentile
+of absolute edge-length change fell from 5.20 to 2.21 and compressed faces fell from 20 to 6. Both images still show
+large sheets of visibly stretched geometry. Smoothing is not a qualified fix. The two diagnostic checkpoints,
+`rig-comparison.json` and `rig-weight-comparison.png` remain in the warrior test workspace. The saved Studio run
+remains failed at D4. A region-aware binding or qualified learned rig proposal remains necessary.
+
+**Warrior part and joint fitting probe.** The next controlled replay marked the blade, back panel, hand grip and
+shoulder attachment on calibrated front and side renders. The blade and panel share a connected surface with the
+torso on the raw and cleaned mesh. With the annotated attachment areas excluded, neither part seed had a mesh path
+to the protected torso seed. This local test supports independent ownership for those two region cores. It leaves
+the accuracy of the attachment boundaries and other possible bridges open. The binding code expands the seeds up to
+the attachment and rejects a region that reaches protected body. It holds the resulting 2,740 blade vertices to the
+hand and 3,798 back-panel vertices to the chest while blending the remaining weights along mesh edges. A second
+variant also refits the skeleton using manually marked joint centers. All variants use the same source mesh and
+linear skinning. The relinked diagnostic matched the saved rest coordinates within `1e-7` mesh units.
+
+| Test | Original fallback | Region binding, same joints | Refitted joints and region binding |
+| --- | ---: | ---: | ---: |
+| Shoulder and elbow | 2.430% | 2.226% | 1.225% |
+| Hip and knee | 0.719% | 0.386% | 0.067% |
+| Idle, worst frame | 0.584% | — | 0.003% |
+| Walk, worst frame | 2.257% | — | 0.345% |
+| Attack, worst frame | 5.077% | — | 2.863% |
+| Fall, worst frame | 4.773% | — | 1.927% |
+
+Values are the share of measured rest edge length stretched beyond twice rest length in the worst evaluated frame.
+At attack frame 15 no edge wholly inside either locked region doubled, and each region's maximum edge ratio was
+below `1.00005`. Grip and torso transitions still distort in the motion preview. This is a one-mesh diagnostic using
+manual marks, provisional joint locations, and the existing donor. It omits the production grip check. The combined
+variant changed the initial body weights as well as joint positions, so the improvement cannot be assigned to joint
+placement alone. See `rig-part-probe/warrior-comparison.png`, `bind-comparison.json`, `ownership-check.json` and
+`motion/diagnostic_report.json` in the saved warrior workspace.
+
+**Production decision.** Carry a hash-bound part and attachment map from D2 through D7. For animation-ready briefs
+keep identifiable equipment and rigid parts separate where generation permits. When a source arrives fused, locate
+the intended attachments on calibrated views, expand trusted surface seeds, and flag paths beyond those attachments.
+Repair a real bridge locally or ask for a corrected boundary, then preserve part boundaries during weld and remesh.
+Fit the skeleton from independent joint observations on those parts and solve weights subject to ownership and allowed
+influences. Run shoulder, wrist/grip and leg probes before retargeting. A failed pose produces a located request for
+reconstruction, joint fitting, binding, or contact repair according to the evidence. Keep learned riggers and the
+reviewer as proposal sources. Use measured rest shape, rigid-part integrity, contact, and deformation checks to select
+the result. Automatic part and joint observations, boundary repair, and grip/foot-contact solving are still required
+before replacing the live D4 worker.
+
+**Warrior live attempt, 1 December.** The text-generated reference was inspected and reused in a guided run after
+brief/requirement bugs caused spurious retries. InstantMesh produced a fragmented, incorrectly oriented mesh;
+the same reference with TRELLIS.2 produced a recognizable body and sword with an extra back panel. Blender cleanup
+iteration 2 passed the topology gate, but D4 failed: bone-heat weighting assigned no usable weights. An isolated
+nearest-bone diagnostic produced normalized weights and passed the current numerical stress checks, yet the shoulder
+stress visibly stretched geometry into sheets. The normal D7 grip check then failed because it found no geometry past
+the weapon-hand bone. A separate unqualified motion probe, with no approved export and without grip validation,
+rendered idle, walk, attack and death samples; attack and death visibly deform badly even though the weak retarget
+numeric check reported true. Fix joint fitting, segmentation, skinning and independent deformation evidence before
+claiming end-to-end animation. Evidence and local logs are in `t2mf-native/warrior-motion-test-20261201`, including
+`rig-diagnostic`, `motion-diagnostic.log` and `motion-probe/UNQUALIFIED_motion_keyposes.png`.
+
+**Why this is a priority.** The saved sorceress `asset-20261201-174759-61a03` contains a staff and a sword in its
+saved D3 and selected D4 previews. D7 is blocked by the existing one-right-hand-weapon contract. In diagnostic
+replays made before this plan, simply allowing two weapons led the grip heuristic to interpret large mesh branches
+as fingers; another candidate passed numerical checks but produced visibly twisted attack and collapsed death
+poses. The 9B visual review and mediator also rated the visibly bad poses favourably. Reducing motion amplitude
+made them less extreme but did not establish a correct rig. The selected rig's approximate 1.96 m height and
+reported palm/toe proposal distances of about 0.23/0.44 m merit investigation; the reports do not by themselves
+prove the corresponding joint locations are wrong. Equipment influencing overall bounds, uncertain landmarks,
+rest-frame/retarget mismatch and skin ownership are plausible interacting causes to isolate, not yet individually
+proven causes. Preserve the D3–D6 assets and decisions; do not turn off the existing D7 restriction until a
+replacement is qualified. An unvalidated experimental relaxation was removed.
+
+A separate fresh humanoid trial did not reach rigging: after a D2 review routed it back, its latest concept
+candidates were all unselectable because of cutout failures, and it stopped awaiting review. This is an independent
+end-to-end blocker: bounded retries must change the relevant cause or stop with a useful recovery action, rather
+than consume attempts and then present no selectable result. The existing motion-review client also needs to use
+the configured endpoint; do not assume a 9B model is reachable at a hard-coded server address.
+
+#### Adaptive mechanical synthesis: implementation status and remaining work
+
+The supplied universal articulation proposal is a research roadmap, not a completed feature. Keep the existing
+`text2model_forge.articulation` package as the shared kernel instead of introducing a duplicate AMMS representation.
+Learned, component-first and adaptive approaches must remain separately benchmarkable providers; their code and
+weights need independent availability and license checks. None is qualified by the work below.
+
+**Built 1 December:** a typed, bounded cross-entropy search over explicitly supplied revolute/prismatic joints,
+smooth single-transition trajectories, sampled world-position contacts and numerical position goals. Every
+candidate, constraint residual, input digest and seed is recorded. A structured reviewer can suggest a restart
+center; it cannot change the rig, joint bounds, target, contact tolerances or budget, and its candidate is selected
+only if it improves the deterministic comparison. Reference linear-blend skinning and rigid-transform residuals
+help measure known geometry and weights; single-joint probes report stretch and supplied rigid-region residuals
+without inventing pass thresholds. The Blender adapter can extract rest-bone transforms, with joint types,
+axes and limits fixed or explicitly provided; it does not infer or certify anatomy. The command-line control and
+optimizer are experimental and do not export GLB, assess motion appearance or change Studio's D4–D7 gates.
+
+**Quick evidence:** an artificial one-hinge control reached its target; an impossible contact was rejected. On
+the existing manually refitted warrior, the Blender adapter exported 21 bones and, for one diagnostic shoulder
+rotation, joint positions agreed with Blender within `3.1e-7` scene units. A target generated from that same graph
+was reached within `7e-6` units, and the local `qwen3.5:9b` returned a valid restart that did not improve the
+numeric result. Reference skinning agreed with Blender for all 100,925 vertices in that pose within `1.5e-7`
+scene units. The same shoulder probe recorded `0.244%` of measured rest-edge length above twice its rest length;
+the manually marked blade and panel cores remained rigid. These are consistency controls on an unqualified rig,
+not independent proof of joint locations, skinning, physical contacts, visual quality, or a successful end-to-end
+animation. The raw evidence is under `C:/Users/oneye/t2mf-native/warrior-motion-test-20261201/rig-part-probe/amms-kernel-check-20261201/`;
+the saved source asset remains unchanged.
+
+**Remaining milestones**, in dependency order:
+
+1. Freeze real inputs, establish repeatable per-region deformation, grip, collision, performance and independent
+   visual baselines; create known-good rigid, biped and non-biped controls. Keep negative and ambiguous examples.
+2. Complete the mechanical contract: explicit frames and scale, bounded ball joints, semantic parts, attachments,
+   graph/weight hashes, uncertainty, collision proxies, motion phases and contact semantics.
+3. Build calibrated multiview anatomical/part evidence, candidate graph fitting and active individual-joint probes.
+   Fit body and equipment jointly; do not treat manually annotated diagnostic masks as automatic perception.
+4. Connect region-constrained binding, actual Blender weights and rigid attachment transforms to a frozen mesh;
+   test rest preservation, forbidden influence leakage, grip and multi-view stress poses, including fingers.
+5. Integrate one licensed and locally runnable learned geometry/rig provider and a separately measured fallback;
+   implement component-first assembly as another real provider, checking correspondence and fused components.
+6. Extend motion programs beyond one transition: phase/spline/oscillator primitives, compatible motion retrieval,
+   retargeting, contacts and IK. Diagnose structural versus trajectory failures, preserve all evidence, and compare
+   bounded reviewer edits against independent measurements rather than the optimizing reviewer alone.
+7. Add optional physics and video-reference providers after the kinematic path works; verify geometry, collision,
+   contact, reimported GLB and engine compatibility independently. Dynamic simulation cannot itself prove them.
+8. Only after reliable baseline optimization, evaluate morphology-conditioned learned control and reinforcement
+   learning as research, with held-out morphologies and explicit training budgets; do not imply a trained policy exists.
+9. Wire qualified providers and evidence into Studio, preserve lineage and static-to-animated revisions, then
+   compare baseline, learned, component-first and adaptive approaches on controlled and end-to-end tracks. Deliver
+   and inspect the saved two-prop sorceress and a fresh asset before claiming a working animation workflow.
+
+#### Decision: build a shared articulation and motion kernel
+
+**Root cause.** D3 qualifies topology and appearance in one pose. It does not establish that the mesh has usable
+limb boundaries, joint centers or freedom of movement. The warrior's best reconstruction is recognizable and its
+cleaned export has one watertight component. It also has rough local geometry and an invented back panel. Earlier
+InstantMesh attempts were sideways and fragmented, so reconstruction is a separate failure mode. The first confirmed
+blocker on the selected warrior is D4, where Blender's bone-heat solver yielded zero influences. The diagnostic rig
+substituted proximity weights and stretched visibly under a shoulder-only probe **before any donor motion**. That
+isolates a rig/deformation failure upstream of retargeting. The normal donor adapter separately failed its grip check.
+The evidence does not isolate the relative contributions of incorrect joint placement, fused surfaces, weight leakage
+and source/target axis mapping. We can isolate them by freezing the mesh and changing one of those factors at a time.
+
+The architectural gap is the missing shared representation of **what moves, how it can move, and which geometry
+follows it**. The D4 proposal places a symmetric, proportion-based biped from whole-mesh bounds. D5 and D6 adopt
+the same worker's results. D7 adds grip-related anatomy using distal mesh branches, and imports a fixed donor set
+with no shared per-joint degrees of freedom, contact schedule or validated body/prop ownership. The deformation
+probe checks for collapse and the retarget gate checks finite joint transforms and clip names. A stretched triangle
+can have positive area and valid transforms. Adding fingers in D7, changing clip amplitude, or passing a different
+model's opinion through the same gate cannot resolve that missing contract.
+
+**Quick measurement on the saved warrior.** In Blender 4.5.17, evaluated all 189 integer frames of the four saved
+diagnostic clips against the same rest mesh. Used 305,026 edges, excluding 326 whose rest length was below 10% of
+the median nonzero length. A pure rigid rotation and translation control changed no edge beyond floating-point
+noise. The bind-pose vertex delta was about `4.5e-8` mesh units, so rest accuracy alone also would have missed the
+failure. Each clip row reports the frame with the largest **rest edge-length share** that stretched beyond twice
+rest length. This ratio is a diagnostic here. Calibrate release bounds by region, motion and asset family.
+
+| Saved diagnostic clip | Frames | Worst frame by affected length | Edges over 2× at that frame | Affected rest edge length |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 61 | 47 | 2,011 | 0.58% |
+| Walk | 33 | 18 | 6,538 | 2.26% |
+| Attack | 37 | 15 | 14,605 | 5.08% |
+| Death | 58 | 23 | 14,560 | 4.77% |
+
+The attack's worst frame was between the prior rendered samples. The old retarget check returned true on this
+diagnostic even though the grip check had failed separately. The audit took 2.81 seconds including the saved Blender
+file load, excluding Blender process startup. Treat it as evidence for inexpensive geometry checks on this mesh,
+not a runtime promise or proof that an edge metric alone can qualify a rig. Local files are `motion-probe/edge_strain_audit.py`,
+`motion-probe/edge_strain_audit.json` and `motion-probe/UNQUALIFIED_pose_comparison.png` in the warrior workspace.
+
+**What to reuse.** The closest published architecture is [3AGameFactory-Motion](https://arxiv.org/html/2611.30013v1).
+It derives a rig hierarchy from calibrated views, constrains skinning by part, probes deformation, and compiles a
+motion program into trajectories and IK targets. Its reference comparison uses stronger agents and its own data.
+Inspect the [project repository](https://github.com/OpenDCAI/GameFactory-3A) for a reusable executor and verify
+which version, code and model assets are actually available and licensed before committing to an integration.
+Reuse the interface and evidence pattern even if the executor cannot be integrated. The table records what each
+alternative would be responsible for in Forge.
+
+| Published approach | Adoption decision |
+| --- | --- |
+| [UniRig](https://arxiv.org/abs/2504.12451) and [SkinTokens](https://arxiv.org/abs/2602.04805) | Compare these as skeleton/weight proposal backends. Start with one locally usable pinned worker and the incumbent. Check original vertex correspondence, fingers, rigid equipment and pose quality on frozen inputs before selecting a default. |
+| [OpenPose](https://arxiv.org/abs/1812.08008), [multiview hand landmarks](https://arxiv.org/abs/1704.07809) and [SMPL-X](https://smpl-x.is.tue.mpg.de/) | Use human body/hand keypoints as observations on calibrated renders and actual reference images. A fitted human template is an optional prior for stylized bipeds. Check the specific model artifact's terms. |
+| [Geodesic voxel binding](https://diglib.eg.org/items/3d3458d9-bdf2-41c7-8b84-5da16b5cd637) and [bounded biharmonic weights](https://doi.org/10.1145/2010324.1964973) | Use length-through-shape distances and constrained smooth weights within an allowed region. Compare on a working proxy and transfer to the master with material and topology correspondence. Disallow diffusion across identified body/prop and finger boundaries. |
+| [Articulate-Anything](https://articulate-anything.github.io/), [Ditto](https://openaccess.thecvf.com/content/CVPR2022/html/Jiang_Ditto_Building_Digital_Twins_of_Articulated_Objects_From_Interaction_CVPR_2022_paper.html) and [MuJoCo](https://mujoco.readthedocs.io/en/stable/computation/) | Use rigid links, joint frames and constraint residuals for boxes, hinges and sliders. A true before/after observation helps identify an axis. Use MuJoCo as an optional mechanical validator where dynamics matter. The first version can use forward kinematics and geometry checks. |
+| [Gleicher's constrained retargeting](https://graphics.cs.wisc.edu/Papers/1998/Gle98/), [Motion2Motion](https://lhchen.top/Motion2Motion/) and [MoCapAnything](https://arxiv.org/abs/2512.10881) | Start with same-family donor motion plus target-specific constraints. Compare cross-topology transfer and video-driven motion after rig qualification. Motion2Motion uses sparse correspondence and target examples. MoCapAnything expects a rigged target. |
+| [AnimaX](https://arxiv.org/abs/2506.19851) and [Animate3D](https://arxiv.org/abs/2407.11398) | Try same-asset, multiview pose/video evidence as an optional source of motion intent. AnimaX is a close precedent for pose triangulation and IK. A generated moving image can still hide contacts or change geometry. |
+| [Rigel3D](https://arxiv.org/abs/2605.13129) and [Kinematify](https://arxiv.org/abs/2511.01294) | Research alternatives for briefs known to require motion: generate with a rig-aware shape prior or search over part and joint hypotheses. Compare support and source fidelity before using either as an upstream backend. |
+
+**Package boundary.** Build `text2model_forge.articulation` in the existing repository. Keep it independently
+testable on the CPU and callable through the current worker protocol. Reuse numerical libraries, rig proposal models,
+Blender I/O, the motion catalog, settings and the existing optimizer. Keep Blender, learned workers and any optional
+rigid-body simulator behind adapters. The original implementation we need to own is the common contract, bounded
+solver, evidence and repair loop for the *same* asset. Start with four responsibilities and split modules only as needed.
+
+| Responsibility | Inputs and durable outputs |
+| --- | --- |
+| Contracts | `ArticulationSpec` stores source hashes, scale/axes, rest and bind transforms, stable part/joint IDs, parent links, types, axis frames, limits, attachments, mesh ownership, optional collision proxies and evidence/confidence. Dense weights and masks go in hash-bound binary sidecars. `MotionProgram` stores the rig hash, clip provenance, time units, event phases, root policy, effectors, contact intervals and allowed joints. |
+| Fitting and binding | `fit` consumes real rendered views with camera transforms, mesh topology/regions, optional model proposals and user corrections. It returns candidate graphs, allowed weight sets and unresolved evidence. `bind` keeps rigid regions one-owner, solves deformable weights only within allowed regions, and records any local geometry repair as a new revision. |
+| Motion | `solve` maps a compatible donor or explicit targets into the target's local joint coordinates, solves limits and contacts over time, and records unsatisfied constraints. Keep the source clip and original rig independently recoverable. |
+| Evaluation | `evaluate` checks controlled bends, rigid parts, contacts and interpolation on the evaluated mesh. It returns localized residuals and evidence that Studio and the 9B can both use, including worst frames and affected joint/part IDs. |
+
+**One mathematical representation, several asset families.** Each link has a local bind transform `B_i`, and a
+joint transform `J_i(q_i)` parameterized by its allowed degrees of freedom. In a consistent mesh coordinate frame
+with column vectors, `T_i(q) = T_parent(q) B_i J_i(q_i)`. A vertex with homogeneous rest position `v` moves by
+`v(q) = Σ_i w_vi T_i(q) T_i(0)^−1 v`. Implement revolute, prismatic, fixed and bounded ball joints first.
+Represent ball-joint limits as swing/twist bounds in explicit local frames, with a separate calibrated root and
+optional coupled axes. Use metres, radians and seconds internally. Rigid armor and props get one owning link and a
+constant local transform. Deformable regions require nonnegative normalized weights, limited support and
+smoothness inside the region. A foot can move relative to the pelvis and be stationary relative to the world during
+stance. Represent both rules explicitly. When two hands hold one prop, close the loop through a contact constraint
+on the second hand and keep one authoritative prop transform. Standard GLB carries the baked skin and clips.
+Preserve richer authoring constraints in the companion contract and verify the reimported result. [glTF specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html)
+
+| Family | First useful articulation and proof |
+| --- | --- |
+| Humanoid | Pelvis/spine, clavicles and limb joints, feet/toes, wrists and individual digit chains where supported. Fit thumb opposition and finger flexion separately, with local ownership and hand/prop contact tests. With fused or hidden fingers, expose a coarse hand and a precise reason. A bind-pose grip can be retained without silently claiming independent finger movement. |
+| Duck or other bird | Torso, neck, legs, foot/toe contacts, wings and optional bill pivot. Validate a waddle with ground contacts and a separate wing probe. A walking motion does not automatically flap the wings. |
+| Snake | Segmented centerline with region-specific bend/twist limits and weights along surface/volume distance. Verify a traveling bend, length preservation and self-clearance. A chain resolution setting controls smoothness and runtime cost. |
+| Box with an arm | Fixed base, arm link chain, hinge/slider axes and limits, sweep-clearance checks. For unknown mechanisms, prefer a second observed state, a user anchor or explicit alternatives over a confident guessed pivot. |
+
+**Fit, bind and solve as a coupled problem.** At D2–D3, add a motion-readiness preflight alongside mesh checks.
+Register observed joints and candidate part boundaries to the actual surface using calibrated projections, depth and
+visibility. Use a robust reprojection term plus soft anatomical priors and local geometry constraints. Record which
+observations disagree. Evaluate a probe grid of allowed bends after skinning. If the same region stretches in a
+single-joint probe, revisit joint placement, ownership or weights before selecting a clip. For compatible geometry,
+test one region-aware bind with locked props and compare against the incumbent under the exact same joint poses.
+Allow an intentional garment influence band near an attachment. A welded sword/body junction or missing finger
+surface can be an upstream geometry constraint, even with a watertight mesh. Route that defect by location and
+preserve the approved mesh, UVs and materials in history. Use a segmented remesh proxy only where it improves
+deformation and verified transfer back to the original master is possible.
+
+For a clip, initialize from the donor or key poses, then solve over a short time window for pose and root trajectory.
+Minimize style/pose deviation, end-effector residuals and temporal acceleration while enforcing joint ranges, active
+contacts, fixed-part transforms and collision bounds. Return residuals for unreachable targets. Use phase/contact
+events to distinguish request semantics from shape quality. A walk needs alternating stance and swing, plausible
+foot travel and loop closure. A stylized action needs the requested phases, pose contrast and held props staying
+rigid in hand. A mechanical opening needs a stationary base, its named axis/range and clear swept volume. A clip
+with no meaningful movement cannot pass simply because it avoids deformation. Check per-frame kinematics, use
+vectorized mesh probes throughout short clips, and render the worst frame plus relevant adjacent frames and close-ups.
+
+**Retain the same character when using two concepts.** A standing and a walking image can constrain pose targets.
+Generate motion references from the approved asset's actual camera views and part IDs or accept user references.
+Track matching landmarks, identity, scale and prop ownership. Then fit contact and pose targets to the existing rig.
+Two independent renders do not determine foot contact timing, back-side geometry or hidden fingers. Use a short
+calibrated sequence or donor/contact prior when those matter. Compare the resulting 3D motion across views. Route
+to D1/D2 only if geometry genuinely prevents the requested motion. Favor a localized fix or part-level reconstruction
+with preservation checks. Avoid a fresh concept on every motion failure.
+
+For new animated briefs, request the intended appendages and props with visible separation, articulated-friendly
+silhouette and a usable pose before D2. Where geometry is generated as independent parts, record their bind
+transforms and relationship to the approved concept. Compare this with the imported-static-asset route. Static
+projects can keep the existing geometry-first path and opt into articulation as a linked revision.
+
+**The 9B optimizer chooses the repair.** Use existing typed optimizer operations and the run record. The observer
+gets original intent, candidate hash, annotated joint/region crops, before/after poses and numerical failure cards.
+The planner returns one operation, target joint/region IDs, a bounded parameter change, supporting evidence IDs
+and expected measurable deltas. Initial operations: refit a joint against cited observations, change a region's
+allowed influences, rigid-bind a confirmed separate prop, fix a rest-frame mapping, switch to a compatible clip,
+adjust contact timing/target, or route a fused region to geometry. Code rejects absent evidence, unknown IDs,
+duplicate repairs, invalid parameters and any request to relax checks. Re-run the relevant probe and compare with
+the prior best. Accept only measured improvement with no preservation or required-motion regression. Give the 9B
+a compact history of failed actions. Cap automated corrections at two per localized cause in the first trial, then
+report the unresolved finding. Compare against a deterministic same-budget repair preset before enabling autonomy.
+
+**Implementation order and first exit.** This sequence owns M5's rig acceptance. The following sections retain
+stage integration, equipment, Studio and delivery details.
+
+1. **Turn the quick audit into a reusable regression probe.** Reproduce the saved warrior's false pass and run a
+   rigid positive control and a deliberately leaking bind. Use per-region strain percentiles and length-weighted
+   affected shares, rigid edge error, collisions and contact drift. Check mode, topology, preserved rest geometry,
+   actual joint excursion, and measured presence of fingers/props where required. Record thresholds against labeled
+   controls. Keep the current warrior failure visible until the repaired candidate passes the probe.
+2. **Implement the contract, FK and bind oracle.** Start with a box/hinge, a known hand with separate fingers and a
+   held rigid prop, and a simple multi-segment chain. Require reproducible local axes, rest identity within a
+   scale-normalized tolerance, zero cross-part influences on rigid parts, and expected motion under a known angle.
+   Exercise incorrect axes, locked fingers, a missing prop contact and a fused digit as explicit negative controls.
+3. **Replay the frozen warrior in a copy of the run.** Add 2D/3D evidence for wrists, hips, knees and ankles. Use
+   hand crops and visible grip segmentation. Compare three counterfactuals separately: fitter alone on a controlled
+   pose, region-aware binding with fixed joints, and retargeting with fixed verified weights. Produce one neutral,
+   one shoulder/hand and one leg probe before testing idle/walk. Attempt the held-prop action only after grip and
+   clearance qualify. If the mesh cannot deform, return the exact places requiring localized geometry repair. Then
+   test the sorceress and both props on the same contract. Keep last valid geometry and decision history.
+4. **Prove breadth and the optimizer.** Qualify the box arm and either a duck waddle or a snake bend as separate
+   family checks, then add the other family. Compare deterministic repair with the local 9B on a known deforming
+   defect and a wrong contact. Measure verified fixes, false passes, unknowns, calls and elapsed time. A target of
+   seconds for CPU probes is reasonable to evaluate from the audit, while model loading/rig inference and full
+   generation get separate measurements. Use one fresh end-to-end humanoid run after the frozen target qualifies.
+   Deliver a reimportable animated GLB, actual playback and labeled comparisons. Report support by family and clip.
+
+#### One connected contract from intent to delivery
+
+1. At D0, record asset family, desired range of motion, required detail, moving parts and their relationships,
+   requested clips, equipment and confidence. Classify as deformable, rigid articulated, mixed, or static;
+   retain an unknown/other path and allow corrections. A dragon, spider, bird or robot is not a biped just because
+   it has limbs. Check source topology and policy before promising a rig or a motion. Save the original prompt and
+   selected image/asset hashes as the invariant intent.
+2. At D2–D3, retain the source master, materials, textures and transforms. Identify the body, accessories, connected
+   or fused parts, clothing and probable moving regions; distinguish what was detected from what was inferred.
+   Use visible source views, actual rendered views, mesh structure and the brief together. Mark occlusions and
+   fused, missing or too-coarse fingers; do not invent geometry or delete a prop in order to satisfy a skeleton.
+   Feed intended animation requirements back before expensive paint, since a static-looking mesh may be impossible
+   to deform well. Route a confirmed geometry defect upstream with a proposed localized change and a preservation
+   comparison; request attention when that change cannot be made safely.
+3. At D4 propose an editable joint graph, coordinate frames, rest pose and attachments with confidence and evidence
+   per joint. D5 creates the appropriate armature, rigid hinges or a combination; D6 binds deformable regions and
+   validates ownership. D7 selects, retargets and validates motions on that *same* qualified asset. D8–D10 preserve
+   texture, rig, attachments, requested motion and lineage through delivery. Use the existing Studio stages and
+   worker contracts; serialized `AssetStage` IDs remain unchanged.
+4. Keep a versioned typed run context linking original intent, selected artifacts and hashes, asset family,
+   reference cameras, joint graph and confidences, mesh/part ownership, rest transforms, weights, attachments,
+   motion constraints, failures, attempted actions and outcomes. Give the 9B concise role-specific slices plus
+   selected image crops and numerical summaries. Code enforces invariant hooks; typed skills describe real,
+   bounded operations. Never let a model invent an unsupported operation, approve a hard-gate failure, or turn
+   an unknown observation into a pass.
+
+#### Find and place the actual joints, including fingers
+
+- **Gather evidence before fitting.** Use the original concept or photo, calibrated renders of the selected mesh
+  from several real viewpoints, part masks, depth and occlusion. Record camera transforms, object scale, handedness
+  and axis conventions. A 2D pose detector such as OpenPose is one candidate for visible keypoints, not a 3D rig:
+  it cannot reliably establish depth or hidden joints from one view. Evaluate a suitable whole-body and hand
+  detector locally alongside mesh/3D-aware proposals and existing learned riggers; compare their licenses, model
+  availability, hardware, supported families and failures before choosing defaults. Do not assume OpenPose or a
+  particular 3D rigger is installed or works well on stylized/non-human geometry. Generated views are hypotheses,
+  not independent ground truth.
+- **Fit a family-specific graph.** For a human-like character propose pelvis, multiple spine joints, neck/head,
+  clavicles, upper and lower arms, wrists and hands, hips, knees, ankles, feet and toes. When supported, represent
+  each finger separately with joints for its segments, including the thumb and appropriate palm/metacarpal options;
+  higher-detail face and toe rigs are optional. For quadrupeds, wings, tails, tentacles, extra limbs, claws and
+  mechanical pivots use appropriate graph templates or a constrained discovered hierarchy, not a human template.
+  Expose semantic labels, parentage and local axes; classify a low-confidence extra limb as unknown until resolved.
+- **Make the geometry drive placement.** Combine 2D reprojection, 3D surface and topology evidence, plausible
+  segment lengths and orientations, contact, family-specific constraints and soft symmetry. Fit a small number of
+  candidates; use symmetry only as a weak prior, never as proof. Exclude separate or identified equipment from
+  body bounds, while retaining its original placement. Infer joints inside the body where possible; attach
+  uncertainty to each position and to the camera or mesh observations supporting it. Support arbitrary starting
+  poses, nonuniform scaling and transformed assets, and explicitly resolve bind/rest axes instead of silently
+  assuming a T-pose. A fitted skeleton must not alter the source mesh at rest.
+- **Handle fine detail honestly.** Finger-level joints require identifiable separate fingers or other usable
+  geometry. Detect fused fingers, mittens, hand-held props fused to hands, self-intersections and missing/occluded
+  digits. Offer a coarse hand rig or a user-approved localized geometry repair where fine deformation is unsupported;
+  preserve the textured master and report the distinction. More bones alone do not create usable digits. Provide
+  per-joint confidence, an overlay and editable joint markers in Studio, with front/side/3D views and undo.
+
+#### Bind without deforming the original asset
+
+- Separate semantic ownership of deformable body, fingers, clothing, rigid armour and props before assigning
+  weights. Identify genuinely separate mesh components; for fused geometry, use reviewed segmentation and
+  spatial/topological evidence rather than assuming every branch belongs to a hand. Preserve visible shape and
+  materials at rest. Never silently detach, remesh or replace the user's sword, staff or other equipment.
+- Compare a qualified learned rigger and bounded heat/distance or other existing weighting methods on frozen inputs;
+  choose by evidence and keep the fallback visible. Normalize finite weights, cap influences to the export target,
+  ensure every deforming vertex has an owner and validate bone hierarchy and transforms. Use appropriate deformation
+  methods for the mesh and format; investigate dual-quaternion versus linear skinning where supported rather than
+  promising either eliminates artifacts. Rigid accessories attach via sockets or bounded rigid weights with their
+  original bind transforms. Where segmentation is ambiguous, surface the uncertainty.
+- Verify rest-pose image and geometry preservation, finger bends/spreads, wrist and shoulder movement, limbs, spine,
+  floor contact, tail/wing or hinge motions as applicable, including occluded views. Measure local volume loss,
+  surface displacement/stretch, extreme weights, intersections, detached pieces, self-collision and movement of
+  rigid equipment. Per-family and scale-normalized thresholds start as calibration hypotheses, not validated
+  guarantees. Pair these with independent visual review and explicit unknowns; finite matrices and clip names are
+  necessary but insufficient. Never bypass existing topology, visual-change, lineage or approval gates.
+
+#### Equipment and motion as constraints, not special cases
+
+- Represent zero, one or many props, sockets, grip sides, handedness, stowed state and optional two-hand contacts
+  explicitly. The saved sorceress requires independent staff and sword ownership and transforms; avoid automatically
+  reshaping her hands or substituting a different weapon. Support compatible unarmed, single-, dual- and two-handed
+  actions incrementally. A clip that needs another grip is incompatible until adapted; report the mismatch and offer
+  a compatible clip or a deliberate edit instead of silently switching equipment or weakening a gate.
+- Build a searchable local motion catalog that can also import user-provided and separately downloaded free motions.
+  Each entry records provenance, license and attribution/redistribution terms, checksum, skeleton family, joint
+  mapping, pose and axes, frame rate, length, root-motion convention, contacts, required props, and action tags.
+  Preview before selection. Check rights and compatibility before download, import or export; not every free motion
+  is redistributable. Reuse the existing motion-library catalog and lineage policy. Search and source integrations
+  are future work; no online discovery or license verification was performed for this addendum.
+- Retarget with explicit source/target rest frames, semantic bone maps and scale, then use constrained IK/contact
+  correction for hand grips, foot planting, floor, joint limits and prop paths. Preserve intentional root motion and
+  timing; keep original and adapted clips as separate artifacts. Account for a character's family and number of
+  limbs: only offer a cross-family conversion when a mapping and validation exist. Provide editable clip trim,
+  speed, keyframes, hand/foot targets, blending and equipment timing; never present a generic four-clip donor set
+  as proof it matches the requested action.
+
+#### The 9B as an optimizer, with independent checks
+
+Use the local vision-capable 9B by default when available, with the existing configurable provider rather than a
+model-specific hard dependency. Its job is to diagnose and propose the next *bounded* adjustment, not just reject
+or assert that motion looks good. A larger model is optional and must earn its cost through evaluation.
+
+For each unsuccessful attempt, produce a compact, typed failure card containing the intended action and required
+equipment; family, rest pose and mapped joints; relevant contact/weight/geometry metrics and confidence; a short
+history of attempted changes and outcomes; and synchronized front/side/close-up keyframes plus a short motion
+preview. A planner proposes an operation from a stage's validated catalog, affected joints or frames, bounded
+parameters, expected effect and measurable success criterion. Examples: adjust a wrist landmark from supported
+evidence; change the hand-to-prop attachment; correct source/target rest axes; select a grip-compatible donor;
+constrain a foot contact; or route an irreparable fused hand back to geometry. Require a real implementation and
+reader for each override. Do not retry the same configuration as if it were an informed repair.
+
+After applying one change, run deterministic constraints and compare against both the prior candidate and the
+approved source. Independently assess action semantics, requested props and visual preservation with relevant views
+and frame sampling across the *whole* clip, not just a thumbnail or a few favourable frames. Measure whether
+the requested motion is recognizable and whether the change introduced new defects. Keep the best valid candidate,
+record regressions and stop after bounded ineffective attempts or resource limits with a specific next action.
+When evidence conflicts or visibility is inadequate, report unknown and ask for correction according to the
+configured autonomy level. The reviewer and planner need independently qualified prompts/evidence; the 9B's prior
+false approval demonstrates why its verdict alone cannot override measurements or establish accuracy.
+
+#### Studio, recovery and practical performance
+
+- Show a simple progression: **Prepare asset → Find joints → Check movement → Choose motion → Export**. Preview
+  the textured asset with an optional joint/weight overlay, side labels and low-confidence markers. Provide hand
+  close-ups, pose scrubbing, saved source-versus-posed views, individual joint adjustments and clear undo. Basic
+  mode should make a sensible choice; advanced mode exposes model, mapping, constraints, prompts/skills/hooks,
+  iterations and validated configuration. Show actual work and progress, not invented accuracy or time estimates.
+- A static asset can become animated through a linked revision from its approved geometry and surface; preserve
+  the original, lineage and approvals, then evaluate whether its topology is rig-ready. Support continuing the
+  saved sorceress from its approved upstream artifacts after the new D4–D7 contracts and gates are qualified;
+  do not regenerate or overwrite the existing run just to bypass D7.
+- Cache source renders, segmentation, joint evidence and compatible motion metadata by input/model/config hashes.
+  Recompute only affected joints, frames or stages after a change. Prefer lightweight deterministic screens before
+  expensive model calls, batch views where supported, and use the GPU for models or geometry operations only after
+  profiling and memory checks. Schedule competing GPU work to avoid out-of-memory failures. Track per-stage and
+  per-attempt wall time, GPU/CPU utilization, cache hits, retries and quality alongside total time to an accepted
+  asset. Profile native-code opportunities before proposing C/Rust; quality and whole-run correctness take priority.
+
+#### Stage integration and delivery checks
+
+1. **Evidence and safeguards.** Freeze the saved sorceress artifacts and distorted replays; document endpoint routing,
+   anatomy/equipment uncertainty and the fresh-run concept/cutout blocker. Add typed joint/part/motion evidence and
+   a rest-pose preservation check. Keep current restrictions until replacement checks work.
+2. **General joint proposal.** Integrate and compare candidate local detectors/riggers on frozen assets, including
+   hands. Add family-specific graph and confidence contracts, rig overlays and manual correction. Unknown family or
+   invisible fingers must remain unknown; prove that source appearance is unchanged at rest.
+3. **Binding and attachments.** Validate body/prop ownership and granular weights with an unarmed character and the
+   saved two-prop sorceress, then generalize to at least one non-humanoid and one rigid or mixed articulated case.
+   Check both hands and representative appendages in stress poses and from multiple views; fail safely on fused or
+   insufficient geometry. A working skeleton without deformation tests does not complete this milestone.
+4. **Motion and repair.** Qualify one compatible clip on each supported family before expanding coverage. Add catalog
+   import, retargeting and typed AI-guided edits with independent per-frame checks, comparison and bounded retries.
+   Demonstrate that a deliberately damaged grip or rest-axis mapping is diagnosed and corrected without losing
+   the approved asset. Route unsupported motions or semantic uncertainty to a clear recovery path.
+5. **Complete flow.** Resume a copy or linked revision of the actual sorceress, producing an animated reimportable
+   GLB retaining both weapons, textures, intended action and approval history. Then run one fresh humanoid brief
+   end to end and record any concept, geometry, rig, motion or delivery failures; a stopped attempt is not success.
+   Independently inspect resulting motion, including continuous playback and hand close-ups. Track supported
+   non-human families separately and do not claim universal animal or object motion from a single example.
+
+Follow `AGENTS.md`: implement a complete planned step, then verify once with its relevant contracts, suite/demo,
+one frozen-input replay and one live trial. Extend only where a named unresolved decision warrants it. Maintain
+held-out labelled examples and blind human/agent visual labels for critical defects, report unknown and false-pass
+rates and timings including failures, and calibrate targets before advertising them. The saved-warrior audit above
+qualifies the observed failure on that diagnostic rig. The shared articulation package and replacements for the
+live rig and motion workers are still planned.
 
 ### Directional character sprites
 
@@ -828,15 +1520,15 @@ Thin-sheet detector set (28 crate and barrel meshes): labelled blind by Claude, 
 | Step | Setting | Now | Candidates to measure on the scorecard | Licence note |
 |---|---|---|---|---|
 | Concept | `studio.concept_backend` | Z-Image Turbo | other resolutions; view control | lineage |
-| Image to 3D | `stages.D2.backend` | Hunyuan3D 2.0, 20 steps | TRELLIS.2; Hunyuan3D-2mv with generated views | Hunyuan3D excludes EU, UK, South Korea; TRELLIS.2 MIT, 24 GB |
-| Texture | `stages.D8.*` | SDXL base + depth ControlNet, 10 steps, from text | registered concept projection + inpainted hidden sides (Next, N.2); colour from TRELLIS.2 or Pixal3D (N.6); MV-Adapter ig2mv | MV-Adapter Apache-2.0; Hunyuan3D-2.1 Paint territory-limited; Pixal3D weights' licence unread |
+| Image to 3D | `stages.D2.backend` | Hunyuan3D 2.0, 20 steps by default | Pixal3D and TRELLIS.2 for higher detail and alignment; multi-view input where available (N.0) | Check each checkpoint and dependency against the requested use and territory |
+| Texture | `stages.D8.*` | SDXL base + depth ControlNet with guarded projection; optional TRELLIS.2 existing-mesh texturing | Locked reference texels plus masked completion (N.0, N.2); SUPRA-Tex research comparison; Hunyuan3D-Paint 2.1 for multiview PBR | Check the painter, material estimator and image encoder individually |
 | Rig | D4 settings | heuristic | SkinTokens, UniRig | §4 |
 | Motion | `stages.D7.donor_motion_id` | CC0 donor clip | HY-Motion 1.0 Lite | territory terms |
 | Judge and optimizer | `studio.model` | `qwen3.5:9b` | 27B as an option | Apache 2.0 |
 
-Compare image-to-3D workers on the same crate, a handled mug and an asymmetric prop. Defaults are chosen by
-human-accepted assets per start, then median time; the 5090 and 8 GB profiles keep separate defaults, each recording
-the campaign that chose it.
+Compare image-to-3D workers on the same reference inputs. Defaults are chosen by human-accepted assets per start
+and reference fidelity, then median time. Keep separate defaults for different GPU capabilities and the three
+detail levels, each linked to the evidence that supports it. See N.0 for the geometry, surface and attempt controls.
 
 **First run, still open**
 - A fresh Ubuntu GPU install through an interrupted download; Windows without cached models; macOS core mode. Record
@@ -929,7 +1621,8 @@ opportunities after those changes. Use §3.2 for the calibration baseline, §3.3
 *Exit:* under 60 s median for five matched warm stools with equal or stronger acceptance, plus timing for the
 crate and equipped cases and a separate cold result.
 
-**M5 — Qualify characters and directional sprites.** In parallel with M1–M4 on frozen inputs, check capabilities
+**M5 — Qualify characters and directional sprites.** Follow the [shared articulation and motion kernel](#decision-build-a-shared-articulation-and-motion-kernel)
+in §4, including its staged support for non-humanoid and articulated assets. In parallel with M1–M4 on frozen inputs, check capabilities
 at intake, compare a learned rig with the heuristic, and deliver an unarmed and an equipped textured rig. Reimport
 each with zero clips, verify weights, joints, attachment and clearance in two poses, then attach a compatible
 clip without regenerating the geometry. Render matched directional frames from that same rig and validate

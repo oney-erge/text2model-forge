@@ -109,7 +109,8 @@ def test_configured_existing_mesh_texturer_reaches_the_surface_adapter(tmp_path:
     def stage_settings(coordinator, run, stage):
         settings = original(coordinator, run, stage)
         if stage == "D8":
-            return {**settings, "backend": "trellis2", "trellis2_command": ["texture-worker"]}
+            return {**settings, "backend": "trellis2", "trellis2_command": ["texture-worker"],
+                    "trellis2_texture_size": 2048}
         return settings
 
     monkeypatch.setattr(StudioCoordinator, "_stage_settings", stage_settings)
@@ -118,6 +119,7 @@ def test_configured_existing_mesh_texturer_reaches_the_surface_adapter(tmp_path:
     bake = next(command for command in scripts.commands if any(str(part).endswith("bake_surface.py") for part in command))
     assert bake[bake.index("--texture-backend") + 1] == "trellis2"
     assert json.loads(bake[bake.index("--texture-command") + 1]) == ["texture-worker"]
+    assert bake[bake.index("--trellis2-texture-size") + 1] == "2048"
 
 
 def test_a_concept_missing_a_requirement_is_redrawn_with_it_emphasized(tmp_path: Path) -> None:
@@ -173,6 +175,33 @@ def test_a_color_the_paint_missed_is_repainted(tmp_path: Path) -> None:
     assert bakes[1][bakes[1].index("--denoise") + 1] == "0.85" and "--seed" in bakes[1]
     spec = json.loads(Path(bakes[1][bakes[1].index("--asset-spec") + 1]).read_text(encoding="utf-8"))
     assert spec["description"].startswith("A clearly dark red chair. ")
+
+
+def test_concept_retry_emphasizes_only_failed_requested_parts():
+    from text2model_forge.requirements import Requirement, RequirementResult
+    from text2model_forge.studio_requirements import concept_retry_emphasis
+
+    requirements = [
+        Requirement(id="req_part_sword", kind="part", subject="sword", text="has a sword"),
+        Requirement(id="req_part_staff", kind="part", subject="staff", text="has a staff"),
+    ]
+    results = [RequirementResult(requirement_id="req_part_sword", stage_id="D1", result="fail", method="judge"),
+               RequirementResult(requirement_id="req_part_staff", stage_id="D1", result="pass", method="judge")]
+    prefix = concept_retry_emphasis(requirements, results, figure=True)
+    assert "sword" in prefix.lower()
+    assert "staff" not in prefix.lower()
+    assert concept_retry_emphasis(requirements, [], figure=True) == ""
+
+
+def test_next_concept_candidate_focuses_on_failed_requirement(tmp_path: Path) -> None:
+    qwen = RequirementQwen(lambda requirement, stage, seen:
+                           "fail" if requirement.id == "req_part_armrest" and stage == "D1" and seen == 0 else "pass")
+    _, run, _, _ = run_chair(tmp_path, qwen)
+    candidates = [item for item in run.stage("D1").evidence
+                  if item.evidence_id in {"d1-i01-candidate-1", "d1-i01-candidate-2"}]
+    assert len(candidates) == 2
+    assert candidates[0].metrics["retry_focus"] == ""
+    assert "armrest" in candidates[1].metrics["retry_focus"].lower()
 
 
 def test_a_requirement_missing_from_the_final_asset_is_routed_back(tmp_path: Path) -> None:

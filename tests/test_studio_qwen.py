@@ -9,6 +9,16 @@ from text2model_forge.studio_qwen import GateAssessment, _validated_concept_sele
 IDS = ["d1-i01-candidate-1", "d1-i01-candidate-2"]
 
 
+def test_negated_shield_is_not_required_by_handedness_check():
+    from test_studio import footman_spec
+    from text2model_forge.studio_qwen import StudioQwen
+
+    spec = footman_spec().model_copy(update={"equipment": []})
+    StudioQwen._validate_explicit_handedness("A warrior without a shield.", spec)
+    with pytest.raises(ValueError, match="left-shield contract"):
+        StudioQwen._validate_explicit_handedness("A warrior carrying a shield.", spec)
+
+
 def _assessment(**updates) -> GateAssessment:
     values = {
         "summary": "Both candidates visibly miss a locked feature.",

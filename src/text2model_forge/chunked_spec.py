@@ -181,6 +181,19 @@ class _EquipmentList(StrictModel):
     items: list[_EquipmentItem] = Field(min_length=1, max_length=8)
 
 
+def _equipment_placement(item: _EquipmentItem) -> tuple[str, str, str, str]:
+    """Do not turn named forearm armour into shields just because both sit on an arm."""
+    side, socket, grip = _PLACEMENT[item.held_in]
+    words = f"{item.name} {item.description}".lower()
+    kind = item.kind
+    if (kind == "shield" and re.search(r"\b(?:gauntlets?|bracers?|vambraces?)\b", words)
+            and not re.search(r"\b(?:shields?|bucklers?|targes?)\b", words)):
+        kind = "armor"
+        socket = f"forearm_{side}.armor" if side in {"left", "right"} else "torso.mount"
+        grip = "none"
+    return kind, side, socket, grip
+
+
 class _MovablePart(StrictModel):
     name: str = Field(min_length=1)
     connection: str = Field(min_length=1)
@@ -395,7 +408,7 @@ class ChunkedSpecCompiler:
                 )
                 seen: set[str] = set()
                 for index, item in enumerate(listed.items, start=1):
-                    side, socket, grip = _PLACEMENT[item.held_in]
+                    category, side, socket, grip = _equipment_placement(item)
                     equipment_id = _slug(item.name, f"equipment_{index}")
                     while equipment_id in seen:
                         equipment_id = f"{equipment_id}_{index}"
@@ -403,7 +416,7 @@ class ChunkedSpecCompiler:
                     equipment.append(
                         StudioEquipment(
                             equipment_id=equipment_id,
-                            category=item.kind,
+                            category=category,
                             side=side,
                             socket=socket,
                             grip=grip,

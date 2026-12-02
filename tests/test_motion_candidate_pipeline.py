@@ -42,6 +42,20 @@ def test_motion_candidate_pipeline_compiles_and_has_resumable_stage_markers() ->
     assert "surface_master_sha256" in source
 
 
+def test_motion_review_clients_use_the_configured_endpoint() -> None:
+    from text2model_forge.retarget_review import LocalDeployRetargetReviewer
+    from text2model_forge.sprite_review import LocalDeploySpriteReviewer
+
+    url = "http://127.0.0.1:11434/v1"
+    assert LocalDeployRetargetReviewer(base_url=url).client.base_url == url
+    assert LocalDeploySpriteReviewer(base_url=url).client.base_url == url
+    args = runpy.run_path(str(PIPELINE))["_arguments"]([
+        "--target", "target.glb", "--motion-source", "source.glb",
+        "--output-root", "output", "--base-url", url,
+    ])
+    assert args.base_url == url
+
+
 def test_failed_sprite_manifest_is_never_resumed_as_an_approved_candidate(tmp_path: Path) -> None:
     approved_manifest = runpy.run_path(str(PIPELINE))["_approved_automatic_candidate_manifest"]
     manifest_path = tmp_path / "candidate_manifest.json"

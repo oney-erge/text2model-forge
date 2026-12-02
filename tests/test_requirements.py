@@ -35,6 +35,46 @@ def extracted(source: str, kind: str, subject: str, value: str = "", count: int 
     return ExtractedRequirement(source=source, kind=kind, subject=subject, value=value, count=count, side=side)
 
 
+def test_even_lighting_is_presentation_but_a_lit_lantern_is_an_asset_state():
+    brief = "A warrior holding a lit lantern, evenly lit against a plain background."
+    requirements, dropped = build_requirements(brief, [
+        extracted("lit lantern", "state", "lantern", "lit"),
+        extracted("evenly lit", "state", "warrior", "evenly lit"),
+    ], figure=True, title="Warrior")
+    assert any(item.subject == "lantern" and item.value == "lit" for item in requirements)
+    assert not any(item.value == "evenly lit" for item in requirements)
+    assert any("about the picture" in item for item in dropped)
+
+
+def test_motion_clips_are_not_demanded_as_visible_parts_of_a_still_image():
+    brief = "A warrior holding a sword, with idle and walk animation."
+    requirements, dropped = build_requirements(brief, [
+        extracted("sword", "part", "sword"),
+        extracted("idle", "part", "animation"),
+        extracted("walk", "style", "animation", "walk animation"),
+    ], figure=True, title="Warrior", must_have="red cloak; Animation clips required: idle, walk.")
+    assert any(item.subject == "sword" for item in requirements)
+    assert not any(item.subject == "animation" for item in requirements)
+    assert any(item.text == "red cloak" for item in requirements)
+    assert not any("Animation clips required" in item.text for item in requirements)
+    assert sum("motion belongs" in item for item in dropped) == 2
+
+
+def test_unpainted_geometry_asks_for_the_part_without_its_color_or_material():
+    from text2model_forge.requirement_judge import prompt_text
+
+    brief = "A warrior with brown leather armor."
+    requirements, _ = build_requirements(brief, [
+        extracted("brown leather armor", "part", "armor", "brown leather"),
+    ], figure=True, title="Warrior")
+    armor = next(item for item in requirements if item.kind == "part" and item.subject == "armor")
+    geometry = prompt_text(armor, JudgeContext(stage_id="D2", noun="warrior", figure=True, untextured=True), ["front"])
+    painted = prompt_text(armor, JudgeContext(stage_id="D1", noun="warrior", figure=True, untextured=False), ["concept"])
+    assert "is this present: armor?" in geometry
+    assert "brown leather armor" not in geometry
+    assert "brown leather armor" in painted
+
+
 KNIGHT = ("A knight with a shield in the left hand and a closed leather satchel. Three iron bands on the shield. "
           "No helmet. Neutral studio presentation.")
 

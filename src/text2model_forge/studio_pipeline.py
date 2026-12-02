@@ -94,9 +94,10 @@ from .studio_store import StudioConflictError, StudioStore
 from .workers import WorkerManager
 from .geometry_metrics import adjust_cutout, silhouette_agreement
 from .source_image import alpha_statistics, extract_subject_cutout
+from .rig_evidence import summarize_rig_evidence
 from .run_policy import bounded_voxel_faces, budget_report, effective_output_budget
 from .studio_autonomy import AutonomyMixin, evidence_iteration
-from .studio_requirements import RequirementsMixin, composed_concept_plan
+from .studio_requirements import RequirementsMixin, composed_concept_plan, concept_retry_emphasis
 from .requirement_judge import mesh_facts
 from .requirements import RequirementResult, base_color_for, current_results, without_negations
 
@@ -340,7 +341,8 @@ def _whole_asset_prompt_guard(
         f"production concept on a plain studio background. The same person wears {materials}. "
         + (
             f"(the character's right hand firmly gripping the hilt of {right_text}, clearly extended away from "
-            "the body and away from the shield-side arm:1.4). "
+            + ("the body and away from the shield-side arm:1.4). " if left_has_forearm_shield
+               else "the body and the other arm:1.4). ")
             if right_text
             else ""
         )
@@ -2521,6 +2523,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             if seen.strip():
                 brief = f"{brief}\n\nWhat the reference image shows: {seen.strip()}"
         spec = qwen.compile_spec(brief)
+        if run.delivery_mode == "static":
+            spec = type(spec).model_validate({**spec.model_dump(mode="python"), "behavior": "static", "animations": []})
         run.spec = spec
         run.title = spec.title
         self._extract_requirements(run, qwen)
@@ -2594,9 +2598,15 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         # What cannot be delivered is said now, not after minutes of generation (docs/plan.md §4).
         weapons = [item for item in spec.equipment if item.category == "weapon"]
         unsupported = ""
+        if spec.behavior == "deformable_animated" and spec.anatomy_family not in {"humanoid", "short_biped"}:
+            unsupported = (
+                f"Automatic rigging does not yet support {spec.anatomy_family!r} anatomy; "
+                "the geometry can be kept as a static asset or rigged externally. "
+            )
+            stage.metrics["rig_unsupported"] = True
         if spec.behavior == "deformable_animated" and run.stage("D7").applicable and (
                 len(weapons) != 1 or weapons[0].side == "left"):
-            unsupported = (f"Motion clips need exactly one weapon in the right hand (this asset has {len(weapons)}): "
+            unsupported += (f"Motion clips need exactly one weapon in the right hand (this asset has {len(weapons)}): "
                            "the run will stop at motion and keep the mesh and rig.")
             stage.metrics["motion_unsupported"] = True
         stage.progress = 1
@@ -3105,6 +3115,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                 candidate = (candidate_seeds[-1] + 0x9E3779B97F4A7C15) % (2**63 - 1)
                 if candidate not in candidate_seeds:
                     candidate_seeds.append(candidate)
+        retry_focus = ""
         for index, seed in enumerate(candidate_seeds, start=1):
             met = any(item[2].get("selectable") is True and item[2].get("requirements_ok") is True for item in candidates)
             # The judge needs one candidate that meets the brief; a person gets the configured number to compare.
@@ -3123,7 +3134,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             )
             if use_qwen_image_generation:
                 workflow = qwen_image_2512_workflow(
-                    prompt=qwen_edit_prompt,
+                    prompt=(retry_focus + " " + qwen_edit_prompt).strip()[:1400],
                     negative_prompt=qwen_edit_negative,
                     seed=seed,
                     prefix=f"Text2ModelStudio/{run.run_id}/concept/i{stage.iteration:02d}_{index}",
@@ -3133,7 +3144,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                 )
             elif use_z_image_generation:
                 workflow = z_image_turbo_workflow(
-                    prompt=plain_positive,
+                    prompt=(retry_focus + " " + plain_positive).strip()[:1400],
                     negative_prompt=plain_negative,
                     seed=seed,
                     prefix=f"Text2ModelStudio/{run.run_id}/concept/i{stage.iteration:02d}_{index}",
@@ -3149,7 +3160,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             ):
                 workflow = inpaint_workflow(
                     checkpoint=run.checkpoint,
-                    positive=plain_positive,
+                    positive=(retry_focus + " " + plain_positive).strip()[:1400],
                     negative=plain_negative,
                     seed=seed,
                     prefix=f"Text2ModelStudio/{run.run_id}/concept/i{stage.iteration:02d}_{index}",
@@ -3162,7 +3173,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             else:
                 workflow = concept_workflow(
                     checkpoint=run.checkpoint,
-                    positive=effective_positive if pose_guided else plain_positive,
+                    positive=(retry_focus + " " + (effective_positive if pose_guided else plain_positive)).strip()[:1400],
                     negative=effective_negative if pose_guided else plain_negative,
                     seed=seed,
                     prefix=f"Text2ModelStudio/{run.run_id}/concept/i{stage.iteration:02d}_{index}",
@@ -3348,6 +3359,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             metrics.update(
                 {
                     **requirement_metrics,
+                    "retry_focus": retry_focus,
                     "seed": seed,
                     "iteration": stage.iteration,
                     # A candidate with a detected equipment duplicate must
@@ -3393,6 +3405,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                 metrics=metrics,
             )
             candidates.append((evidence_id, image, metrics))
+            retry_focus = concept_retry_emphasis(
+                run.requirements, wanted_results, figure=run.spec.asset_kind in {"character", "creature"}
+            )
         ranked_candidates = sorted(
             candidates,
             key=lambda item: (
@@ -4260,6 +4275,12 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
     def _run_d4(self, run: StudioRun) -> None:
         if run.spec is None:
             raise RuntimeError("D4 requires the compiled asset specification")
+        if run.spec.behavior == "deformable_animated" and run.spec.anatomy_family not in {"humanoid", "short_biped"}:
+            raise RuntimeError(
+                f"Automatic deformable rigging does not yet support anatomy family {run.spec.anatomy_family!r}. "
+                "The current rig worker is designed for bipeds; the approved geometry is preserved. "
+                "Use a supported external rig or deliver the asset as static until a compatible worker is available."
+            )
         source = self._latest_evidence_path(
             run,
             "D3",
@@ -4354,8 +4375,11 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                 "blender", request, timeout_seconds=d4_settings.get("timeout_seconds", 1200)
             )
             stress_records: list[tuple[str, Path]] = []
+            landmark_path: Path | None = None
             for output in response.outputs:
                 path = Path(output.path)
+                if output.role == "landmarks_contract":
+                    landmark_path = path
                 evidence_id = f"d4-i{stage.iteration:02d}-{output.role.replace('_', '-')}"
                 self.store.evidence(
                     run,
@@ -4372,6 +4396,23 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                 )
                 if output.media_type.startswith("image/") and output.role.startswith("rig_"):
                     stress_records.append((output.role, path))
+            rig_metrics = dict(response.diagnostics)
+            rig_context = dict(rig_metrics)
+            if landmark_path is not None:
+                contract = json.loads(landmark_path.read_text(encoding="utf-8"))
+                rig_evidence = summarize_rig_evidence(contract, has_equipment=bool(run.spec.equipment))
+                evidence_path = attempt_root / "rig_evidence.json"
+                _write_json(evidence_path, rig_evidence.model_dump(mode="json"))
+                self.store.evidence(
+                    run, "D4", evidence_path, evidence_id=f"d4-i{stage.iteration:02d}-rig-evidence",
+                    label="Joint proposal evidence and limitations", media_type="application/json",
+                    metrics={"iteration": stage.iteration, "selectable": False, "role": "rig_evidence"},
+                )
+                rig_metrics.update({
+                    "joint_detail": "finger landmarks present" if rig_evidence.finger_landmarks_present else "finger landmarks unverified",
+                    "joint_evidence": "review required",
+                })
+                rig_context = {**rig_metrics, "joint_proposal_evidence": rig_evidence.model_dump(mode="json")}
             stress_board = _image_board(
                 stress_records,
                 attempt_root / "rig_stress_board.png",
@@ -4385,7 +4426,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                 label="Neutral and critical-joint deformation board",
                 media_type="image/png",
                 metrics={
-                    **response.diagnostics,
+                    **rig_metrics,
                     "iteration": stage.iteration,
                     "selectable": True,
                     "role": "rig_stress_board",
@@ -4396,11 +4437,11 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                 stage,
                 selected_concept,
                 stress_board,
-                dict(response.diagnostics),
+                rig_context,
             )
             review.recommended_evidence_id = board_item.evidence_id
             stage.qwen_reviews.append(review)
-            stage.metrics = dict(response.diagnostics)
+            stage.metrics = rig_metrics
         stage.progress = 1
         stage.state = "awaiting_review"
         stage.finished_at = utc_now()
@@ -4603,6 +4644,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             str(resource_root()),
             "--model",
             run.model,
+            "--base-url",
+            run.localdeploy_url,
             "--comfy-url",
             run.comfy_url,
             "--surface-checkpoint",
@@ -4696,7 +4739,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                         metrics={"iteration": stage.iteration, "selectable": False},
                     )
             mediator = json.loads(mediator_path.read_text(encoding="utf-8"))
-            passed = mediator.get("corrected_overall") == "ready_for_human_gate"
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            passed = (mediator.get("corrected_overall") == "ready_for_human_gate"
+                      and report.get("retarget_gate_passed") is True)
             review = StudioQwenReview(
                 review_id=f"d7.motion-mediator.iteration-{stage.iteration:02d}",
                 stage_id="D7",
@@ -4712,11 +4757,16 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                 request_human_review=not passed,
             )
             stage.qwen_reviews.append(review)
-            report = json.loads(report_path.read_text(encoding="utf-8"))
+            strain_shares = [
+                clip.get("edge_strain_all_frames", {}).get("edge_length_share_over_twice_rest_length")
+                for clip in report.get("clips", {}).values()
+                if isinstance(clip.get("edge_strain_all_frames"), dict)
+            ]
             stage.metrics = {
-                "actions": len(report.get("actions", [])),
-                "automatic_gate_passed": report.get("automatic_gate_passed", True),
+                "actions": len(report.get("clips", {})),
+                "automatic_gate_passed": bool(report.get("retarget_gate_passed")),
                 "qwen_mediator_passed": passed,
+                "maximum_stretched_edge_share": max(strain_shares) if strain_shares else None,
             }
         stage.progress = 1
         stage.state = "awaiting_review"

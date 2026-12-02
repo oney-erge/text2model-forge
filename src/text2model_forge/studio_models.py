@@ -371,6 +371,7 @@ class StudioRun(StrictModel):
     run_mode: Literal["production", "tutorial"] = "production"
     source_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
     description: str = Field(min_length=1)
+    delivery_mode: Literal["auto", "static"] = "auto"
     intended_use: str | None = Field(default=None, max_length=120)
     must_have_features: str | None = Field(default=None, max_length=1000)
     title: str = "New Text2Model Forge asset"

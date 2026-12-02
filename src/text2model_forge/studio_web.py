@@ -1188,6 +1188,10 @@ def _stage_page(store: StudioStore, run_id: str, stage_id: str) -> str:
     )
     gate = "Stops for your decision" if stage.gate_required else "Runs automatically"
     error = _error_block(stage)
+    original_request = (
+        f'<section class="card"><h2>Original request</h2><p>{html.escape(run.description)}</p></section>'
+        if stage.stage_id == "D0" else ""
+    )
     live = (
         f'<p><a class="button primary" href="/run/{quote(run_id)}">This stage is waiting for your '
         "decision — open the review gate</a></p>"
@@ -1209,7 +1213,7 @@ def _stage_page(store: StudioStore, run_id: str, stage_id: str) -> str:
         f'{_progress_bar(stage.progress, label=f"{stage.stage_id} progress")} '
         f"<p>{html.escape(_stage_message(stage))}</p>{error}{live}"
         f"{_timeline(run, active=stage.stage_id)}</section>"
-        '<div class=grid style="margin-top:16px">'
+        f'{original_request}<div class=grid style="margin-top:16px">'
         f'<section class=card><h2>Human decisions</h2>{_decision_history(stage)}</section>'
         '<section class=card><h2>Stage metrics</h2>'
         f'<pre>{html.escape(json.dumps(stage.metrics, indent=2, default=str))}</pre></section></div>'
@@ -1437,6 +1441,12 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         if run.run_mode == "tutorial"
         else ""
     )
+    motion_notice = (
+        '<div class="notice"><strong>Motion support is limited.</strong> '
+        'This character’s equipment is not supported by the current motion worker. '
+        'A static model can be selected when creating a project.</div>'
+        if run.stage("D0").metrics.get("motion_unsupported") and run.stage("D7").applicable else ""
+    )
     event_html = "".join(
         f'<div class=event><strong>{html.escape(item["event_type"])}</strong> '
         f'<span class=muted>{html.escape(item["occurred_at"])}</span><br>'
@@ -1501,10 +1511,7 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         f'{review_notes}<h2>Run history</h2><div class=events>{event_html}</div></details>'
     )
     run_state = "Waiting for review" if run.state == "awaiting_review" else run.state.replace("_", " ").capitalize()
-    headline_detail = (
-        f'<p class=lede>{html.escape(run.description)}</p>'
-        if not completion else ""
-    )
+    headline_detail = f'<p class=lede>{html.escape(run.description)}</p>'
     progress = (
         '<div class=progress-label><span>Whole pipeline</span>'
         f'<span id=overall-run-label>{overall_label}</span></div>'
@@ -1523,7 +1530,7 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         + (' <span class=badge>Archived</span>' if run.archived else "")
         + '</p>'
         f'{progress}'
-        f'{tutorial_notice}</div></section>'
+        f'{tutorial_notice}{motion_notice}</div></section>'
         f'<div class="run-workspace{" delivery-layout" if completion else ""}"><aside class=stage-rail>{_phase_rail(run, stage.stage_id)}</aside>'
         f'<div class=workspace-main>{active_card}{evidence_block}</div>'
         f'<aside class=review-panel>{review}</aside></div>'
@@ -1981,6 +1988,10 @@ def _new_form(csrf: str, preset_description: str = "", provider: str = "") -> st
         '<p class=field-hint>A description or reference image is enough to start.</p>'
         '<label for=source-image>Reference image <span class=muted>(optional)</span></label>'
         '<input id=source-image name=source_image type=file accept="image/png,image/jpeg,image/webp">'
+        '<label for=delivery-mode>Asset delivery</label><select id=delivery-mode name=delivery_mode>'
+        '<option value=auto>Choose from my request</option>'
+        '<option value=static>Static model</option></select>'
+        '<p class=field-hint>Choose a static model to finish without rigging or motion.</p>'
         '<div class=form-grid><div><label for=autonomy>How often should Studio ask you?</label>'
         '<select id=autonomy name=autonomy>'
         '<option value="">Profile default</option>'
@@ -2031,6 +2042,10 @@ def _new_form(csrf: str, preset_description: str = "", provider: str = "") -> st
         '<option value="">Profile default</option><option value=views>Multiview painter</option>'
         '<option value=trellis2>Reference-matched texture (experimental)</option></select>'
         '<p class=field-hint>Reference-matched texturing needs a configured TRELLIS.2 worker. Static assets only.</p></div>'
+        '<div><label for=texture-size>Texture detail</label>'
+        '<select id=texture-size name=texture_size><option value="">Profile default</option>'
+        '<option value=1024>1K</option><option value=2048>2K</option><option value=4096>4K</option></select>'
+        '<p class=field-hint>For reference-matched texturing. Larger textures need more memory and time.</p></div>'
         f'<div><label for=review-model>Reviewer model{_hint("The vision model that compares D1 candidates and drives every later review gate. Leave blank to use the profile default.")}</label>'
         f'<input id=review-model name=model list=installed-review-models maxlength=300 placeholder="Default: {model_default}">'
         '<datalist id=installed-review-models></datalist></div>'
@@ -2135,6 +2150,10 @@ def _new_run_overrides(values: dict[str, str], profile: str) -> dict[str, Any]:
     the advanced controls were added.
     """
     result = studio_overrides(resolve_settings(profile=profile))
+    delivery_mode = values.get("delivery_mode", "auto").strip() or "auto"
+    if delivery_mode not in {"auto", "static"}:
+        raise ValueError("Unknown asset delivery choice.")
+    result["delivery_mode"] = delivery_mode
     result["localdeploy_url"] = _reviewer_endpoint(
         values.get("reviewer_provider", "").strip(), str(result.get("localdeploy_url", "")),
     )
@@ -2149,6 +2168,11 @@ def _new_run_overrides(values: dict[str, str], profile: str) -> dict[str, Any]:
         if surface_backend == "trellis2" and not resolve_settings(profile=profile).get("stages.D8.trellis2_command"):
             raise ValueError("Reference-matched texturing needs a configured TRELLIS.2 worker. See the worker guide.")
         result.setdefault("stage_parameters", {}).setdefault("D8", {})["backend"] = surface_backend
+    texture_size = values.get("texture_size", "").strip()
+    if texture_size:
+        if texture_size not in {"1024", "2048", "4096"}:
+            raise ValueError("Texture detail must be 1K, 2K, or 4K.")
+        result.setdefault("stage_parameters", {}).setdefault("D8", {})["trellis2_texture_size"] = int(texture_size)
     for key, extra in _policy_overrides(values).items():
         result[key] = {**result.get(key, {}), **extra}
     backend = values.get("concept_backend", "").strip()
@@ -2935,7 +2959,7 @@ def build_server(
                                         "autonomy", "optimizer",
                                         "concept_backend", "spec_strategy", "device_policy", "checkpoint",
                                         "model", "concept_steps", "concept_cfg", "concept_candidates",
-                                        "reviewer_provider", "model_parameters", "surface_backend",
+                                        "reviewer_provider", "model_parameters", "surface_backend", "delivery_mode", "texture_size",
                                     ) if values.get(key, "").strip()
                                 },
                                 pending_image=pending_image,

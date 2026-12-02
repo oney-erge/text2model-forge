@@ -25,6 +25,28 @@ import pytest
 from text2model_forge.studio_pipeline import StudioCoordinator
 from text2model_forge.studio_web import _run_progress, build_server
 
+
+def test_brief_stage_keeps_original_prompt_visible_and_escaped(tmp_path: Path) -> None:
+    from text2model_forge.studio_store import StudioStore
+    from text2model_forge.studio_web import _stage_page
+
+    store = StudioStore(tmp_path)
+    store.create("original-prompt", "A sorceress with a staff & sword <original>")
+    page = _stage_page(store, "original-prompt", "D0")
+    assert "Original request" in page
+    assert "A sorceress with a staff &amp; sword &lt;original&gt;" in page
+
+
+def test_static_delivery_choice_is_saved_from_the_form():
+    from text2model_forge.studio_web import _new_run_overrides
+
+    assert _new_run_overrides({"delivery_mode": "static"}, "simple")["delivery_mode"] == "static"
+    with pytest.raises(ValueError, match="delivery"):
+        _new_run_overrides({"delivery_mode": "unknown"}, "simple")
+    assert _new_run_overrides({"texture_size": "2048"}, "simple")["stage_parameters"]["D8"]["trellis2_texture_size"] == 2048
+    with pytest.raises(ValueError, match="Texture detail"):
+        _new_run_overrides({"texture_size": "1234"}, "simple")
+
 from test_studio import (
     CHAIR_DESCRIPTION,
     DESCRIPTION,

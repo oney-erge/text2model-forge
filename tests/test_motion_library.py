@@ -9,6 +9,7 @@ from text2model_forge.motion_library import (
     find_motion_clip,
     load_motion_library,
     resolve_donor_motion_path,
+    search_motion_clips,
 )
 
 
@@ -82,3 +83,23 @@ def test_load_motion_library_reads_the_bundled_example_catalog():
     assert library.clips[0].clip_id == "example_walk_cycle"
     # the example is explicitly a template with no downloaded file yet
     assert library.clips[0].local_path is None
+
+
+def test_catalog_search_requires_matching_family_and_known_action():
+    library = MotionLibrary(clips=[
+        _clip(action_tags=["Walk"]),
+        _clip(clip_id="untagged"),
+        _clip(clip_id="animal_walk", compatible_anatomy_family="quadruped", action_tags=["walk"]),
+    ])
+    assert [clip.clip_id for clip in search_motion_clips(library, anatomy_family="SHORT_BIPED", action="walk")] == ["walk_v1"]
+
+
+def test_catalog_rejects_changed_motion_file_when_digest_is_recorded(tmp_path: Path):
+    import hashlib
+    path = tmp_path / "motion.glb"
+    path.write_bytes(b"original")
+    library = MotionLibrary(clips=[_clip(local_path=path.name, sha256=hashlib.sha256(b"original").hexdigest())])
+    assert resolve_donor_motion_path(library, "walk_v1", catalog_dir=tmp_path) == path
+    path.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="SHA-256"):
+        resolve_donor_motion_path(library, "walk_v1", catalog_dir=tmp_path)

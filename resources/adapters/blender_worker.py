@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from array import array
 import hashlib
+import importlib.util
 import json
 import math
 import shutil
@@ -17,6 +18,14 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Quaternion, Vector
+
+_strain_path = Path(__file__).resolve().parents[2] / "src" / "text2model_forge" / "articulation" / "deformation.py"
+_strain_spec = importlib.util.spec_from_file_location("forge_deformation", _strain_path)
+if _strain_spec is None or _strain_spec.loader is None:
+    raise ImportError(f"Cannot load deformation measurements from {_strain_path}")
+_strain_module = importlib.util.module_from_spec(_strain_spec)
+_strain_spec.loader.exec_module(_strain_module)
+edge_strain = _strain_module.edge_strain
 
 
 SUPPORTED_OPERATIONS = {
@@ -924,6 +933,9 @@ def _evaluated_pose_report(
         minimum = Vector(tuple(min(point[axis] for point in positions) for axis in range(3)))
         maximum = Vector(tuple(max(point[axis] for point in positions) for axis in range(3)))
         extents = maximum - minimum
+        edges = np.empty(len(obj.data.edges) * 2, dtype=np.int32)
+        obj.data.edges.foreach_get("vertices", edges)
+        strain = edge_strain(np.asarray(rest_positions), np.asarray(positions), edges.reshape(-1, 2))
         hard_failures: list[str] = []
         if len(positions) != len(rest_positions) or len(areas) != len(rest_areas):
             hard_failures.append("topology_changed")
@@ -942,6 +954,7 @@ def _evaluated_pose_report(
             "bounds_minimum": list(minimum),
             "bounds_maximum": list(maximum),
             "bounds_extents": list(extents),
+            "edge_strain": strain,
             "hard_failures": hard_failures,
             "gate_passed": not hard_failures,
         }
