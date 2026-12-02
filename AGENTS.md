@@ -17,7 +17,7 @@ special case.
 Use these durable sources of truth:
 
 - `docs/plan.md` for what is being built next, its targets, and the order of
-  work. It is the only plan; update it instead of writing a new one.
+  work. It is the only plan; update it instead of writing a new one. **Load it by section header (## headings) — never load the entire file at once.** Only read sections relevant to the current task or milestone order when asked what to build next.
 - `README.md` for the pipeline overview, configuration, and human-control
   actions.
 - `docs/pipeline.md` for Studio stages and their relationship to worker protocol IDs. Preserve serialized `AssetStage` values for existing requests and artifacts.
