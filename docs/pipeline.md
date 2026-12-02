@@ -26,6 +26,8 @@ flowchart LR
 
 A stage that does not apply to the asset (rig and motion for a prop) is `skipped` with its reason.
 
+The descriptions below summarize the stage flow; actual checks depend on the run's revision, settings and available evidence. An audit found cases in which selected candidates and recorded verdicts diverged. Inspect the selected artifact and its underlying observations before treating a pass as proof that the brief was met. See [run data](run-data.md) and the [evidence contract](plan.md#28-carry-context-through-the-whole-run).
+
 | Stage | Input → output | Hard checks (code) | Judge (qwen3.5:9b) | Default gate |
 |---|---|---|---|---|
 | D0 Brief | text or image brief → typed `StudioAssetSpec` | schema, explicit handedness | compiles the spec in small calls | none |
