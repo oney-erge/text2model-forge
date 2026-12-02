@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -31,9 +32,11 @@ def main() -> int:
         raise ValueError("input image and downloaded model files are required")
     if not 1 <= args.steps <= 100 or not 1 <= args.tokens <= 2048:
         raise ValueError("inference must use a bounded step and token budget")
+    code_revision = subprocess.run(["git", "-C", str(args.source), "rev-parse", "HEAD"],
+                                   check=True, capture_output=True, text=True).stdout.strip()
     args.output_dir.mkdir(parents=True)
     record = {"status": "failed", "input_sha256": hashlib.sha256(args.image.read_bytes()).hexdigest(),
-              "source_revision": args.model_revision, "parts_requested": args.parts,
+              "model_revision": args.model_revision, "code_revision": code_revision, "parts_requested": args.parts,
               "seed": args.seed, "tokens": args.tokens, "steps": args.steps,
               "limitations": ["Generated parts have no independently verified semantic labels or alignment.",
                               "No rig, motion, surface fidelity, licensing or export qualification is established."]}
