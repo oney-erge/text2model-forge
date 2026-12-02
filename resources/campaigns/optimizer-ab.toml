@@ -1,0 +1,25 @@
+# Does the judge-and-optimizer loop produce more accepted assets? Same briefs, both arms, order alternating per
+# repetition.
+name = "optimizer-ab"
+repeat = 3
+max_run_minutes = 10
+
+[[arm]]
+name = "optimizer-on"
+optimizer = true
+
+[[arm]]
+name = "optimizer-off"
+optimizer = false
+
+[[case]]
+id = "stool"
+brief = "A single sturdy three-legged wooden workshop stool with a round worn seat, simple joinery, no moving parts, and neutral studio presentation."
+
+[[case]]
+id = "crate"
+brief = "A closed wooden shipping crate with plank sides, corner braces and visible nail heads, weathered but intact."
+
+[[case]]
+id = "chair"
+brief = "A sturdy oak dining chair with four legs, a flat seat and a straight slatted back."

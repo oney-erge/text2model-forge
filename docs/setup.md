@@ -4,13 +4,23 @@ Everything beyond the quick start in the [README](../README.md): launcher option
 
 ## Launcher details
 
-The core install opens a guided offline walkthrough from the first-run page.
+The core install opens Studio. Choose **Try sample project** to view a completed example without downloading models.
+
+## AI setup in Studio
+
+Use **Set up** to choose a reviewer and find model weights by name or task. LocalDeploy manages local models and exposes a model endpoint. Ollama also works directly. For a cloud reviewer, connect an OpenAI or Claude API key and choose a vision-capable model ID that supports tools in **New project → Options**. The provider receives the brief and images used for review. [LocalDeploy setup](https://github.com/oney-erge/LocalDeploy)
+
+Keys entered into a loopback Studio session are held by that process. Set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the Studio process environment for container and unattended runs.
+
+Choose a concept model, a reconstruction model, and the required painting weights from the catalog. The page shows sizes, terms, and download progress. To use an existing ComfyUI installation, start ComfyUI and point Studio’s catalog at its models directory with `TEXT2MODEL_FORGE_COMFY_MODELS`. The native launcher installs the worker stack and sets up the Blender binding.
+
+## Launcher commands
 
 The root launchers expose the same operational vocabulary everywhere:
 `run` (the default), `doctor`, `repair`, `docker`, `logs`, and `stop`. On
 Windows use `run.bat` or `run.ps1`; on macOS use `run.command`; on Linux use
 `run.sh`. The Docker launcher waits for Studio to answer before opening it.
-It creates a completed sample project with deterministic local PNG and GLB
+The walkthrough creates a completed sample project with deterministic local PNG and GLB
 artifacts, explicit synthetic-evidence labels, recorded gates, and provenance.
 Use it to learn the interface before downloading a model stack. It is not a
 generation result or qualification evidence.
@@ -53,13 +63,13 @@ Available AI stacks:
 | Choice | Installs or uses |
 |---|---|
 | `auto` | Interactive selection, or safe automatic detection |
-| `qwen` | Ollama reviewer, ComfyUI, Qwen Image, SDXL surface support, optional image-to-3D |
+| `qwen` | Ollama reviewer, ComfyUI, Z-Image Turbo by default, SDXL surface support, optional image-to-3D |
 | `sdxl` | Ollama reviewer, ComfyUI, SDXL concept/surface support, optional image-to-3D |
 | `existing` | Existing local ComfyUI, reviewer, Blender, and model installations |
 | `core` | Control plane only; no large generation models |
 
 Model downloads require their explicit license flags in non-interactive mode.
-Weights and managed tools go under ignored `runtime/`; runs default to
+ComfyUI weights and managed tools go under ignored `runtime/`. Ollama uses its own model store. Runs default to
 `~/Text2ModelForgeRuns` (or the Windows user-profile equivalent).
 
 For the measured low-VRAM path and its limitations, see the
@@ -91,8 +101,15 @@ Open <http://127.0.0.1:8766>. For an NVIDIA runtime, layer the GPU override:
 docker compose -f compose.yaml -f compose.nvidia.yaml up --build
 ```
 
-The default start does not download the reviewer model. Add `--profile models`
-when you intentionally want Compose to pull the configured Ollama model.
+Compose starts Studio and Ollama. Use the optional `models` profile to pull the `qwen3.5:9b` reviewer into the container's Ollama volume. Verify the installed tag after the pull completes:
+
+```bash
+docker compose --profile models up -d --build
+docker compose logs -f reviewer-model
+docker compose exec ollama ollama list
+```
+
+For real generation, the configured ComfyUI endpoint must also be reachable from Studio. The [fresh-machine check](#fresh-machine-checks) exercises a separate path by running the native installer inside a disposable OS container.
 
 Do not publish Studio directly to a LAN or the internet. It has no user account
 or authorization boundary.
@@ -139,8 +156,7 @@ python -m text2model_forge studio decide --workspace C:/Text2ModelForgeRuns `
 ```
 
 At a gate, a person may approve, reject, retry, edit with parameter overrides,
-skip an inapplicable stage, or roll back. The AI recommendation has its own
-confirmation button and is never submitted automatically. Headless clients can
+skip an inapplicable stage, or roll back. At a human-owned gate, use the AI recommendation button to confirm its selection. At AI-owned gates the autonomy policy can record the decision automatically. Headless clients can
 record the same provenance with `--assisted-by-review-id <review-id>`.
 
 Read-only versioned endpoints are available at `/api/v1/projects`,
@@ -210,3 +226,104 @@ python -m build
 Tests use randomized order. A fake-worker pass proves coordinator behavior and
 contracts; it does not qualify live model quality. Any worker change must state
 which real hardware path, if any, was exercised.
+
+## First-run setup, models and Blender
+
+`./run.sh` installs the control plane only. Models come from Studio's **Set up** page (`/setup`): each model shows
+its size, licence and purpose, a model that has terms (SDXL, Hunyuan3D-2) needs an explicit tick, and one button
+downloads the ticked set with one progress bar per file, speed and time left. Downloads resume, and a catalog weight downloaded directly by Studio is moved
+into place only after its SHA-256 matches the pinned value in `src/text2model_forge/model_installer.py`. Ollama manages its own model pulls. A running
+download also shows in the header on every page. `python scripts/verify_model_catalog.py` re-checks every pinned size
+and digest against upstream.
+
+Stage D8 records exactly which weights painted each surface, in `<workspace>/models/model-registry.json`. Studio
+records a file by itself only when its SHA-256 matches the pinned catalog value. If you paint with any other
+checkpoint, or your ComfyUI keeps its models elsewhere (point `TEXT2MODEL_FORGE_COMFY_MODELS` at it), register
+the file under your name once:
+
+```bash
+text2model-forge register-model --file ComfyUI/models/checkpoints/my_checkpoint.safetensors --by "Your Name" --workspace ~/Text2ModelForgeRuns
+```
+
+For live generation, install the worker programs as well as their models. If core Studio is running, stop its foreground terminal with Ctrl+C before starting another Studio on the same port. The commands below assume you have reviewed and accepted the SDXL and Hunyuan terms. For interactive choices, omit the acceptance and non-interactive flags. Allow space for tens of gigabytes of weights and dependencies.
+
+**Linux or macOS shell**
+
+```bash
+./run.sh install --ai-stack qwen --accept-sdxl-license --accept-hunyuan-license --non-interactive
+./run.sh --ai-stack existing
+```
+
+**Windows PowerShell**
+
+```powershell
+.\text2model-forge.ps1 -Action install -AiStack qwen -AcceptSdxlLicense -AcceptHunyuanLicense -NonInteractive
+.\text2model-forge.ps1 -Action start -AiStack existing
+```
+
+Keep the service terminal open. In a second terminal at the checkout, activate the environment for the `text2model-forge` commands below (`source .venv/bin/activate` or `.\.venv\Scripts\Activate.ps1`). Alternatively use `.venv/bin/python -m text2model_forge` or `.\.venv\Scripts\python.exe -m text2model_forge` directly. Run `text2model-forge doctor --deep` and resolve any reported worker or model problems before starting a live project. On an 8 GB card see the [measured profile and reviewer setup](8gb-local-stack.md).
+
+| Option | Meaning |
+|---|---|
+| `--concept-model z-image` (default) | Install Z-Image Turbo (about 12 GB, about a minute per image) as the concept model |
+| `--concept-model qwen-image` | Install Qwen Image 2512 (about 30 GB, about ten minutes per image) instead |
+| `--concept-model both` | Install both |
+
+The native launchers look for an available Blender executable. On Linux and Windows the managed portable installer pins Blender 4.5.17 LTS and checks its digest. On macOS the launcher can use Homebrew. Check the resolved Blender version when comparing runs.
+
+## Making an asset from the command line
+
+```bash
+text2model-forge make "a sturdy oak barrel with iron hoops" --autonomy 3 --use "Game-ready asset" --out barrel.glb
+text2model-forge make --image reference.png --autonomy 2
+text2model-forge make --resume RUN_ID            # after deciding a gate in Studio
+text2model-forge export RUN_ID --out barrel.bundle
+text2model-forge export RUN_ID --out barrel.bundle --verify   # re-hash an existing bundle
+text2model-forge report RUN_ID --out report.html
+```
+
+`make` shows live progress, asks at the terminal for any gate your autonomy level reserves for you (or exits with
+code 3 and the exact commands to continue when there is no terminal), and exits 0 on a delivered asset, 1 on a
+failure, 2 on a setup problem. `--out x.glb` writes the file and a `x.bundle/` folder beside it; the bundle holds
+`asset.glb`, the approved concept, `report.html`, and `manifest.json` with a SHA-256 for every file and only relative
+paths. See [Autonomy and the optimizer](autonomy-and-optimizer.md) and [MCP](mcp.md).
+
+### Animated characters
+
+A deformable character is rigged and given idle, walk, attack, hit and death clips, retargeted from a donor
+animation. The installer does not fetch that donor. Download the free CC0 Universal Animation Library (Standard)
+from <https://quaternius.com/packs/universalanimationlibrary.html> and unzip it into
+`<workspace>/sources/quaternius_universal_animation_library_standard/`, where `<workspace>` is `workspace_root` in
+`config.local.toml`. `text2model-forge doctor` reports whether the file is found. Without it a character run stops
+at the motion stage and can be continued once the file is in place. Rigging and animation are experimental.
+
+## Native Windows, measured
+
+On 27 November 2026 a first full install (`-Action install -AiStack qwen`) on Windows 11 with an RTX 5090 took 43
+minutes and about 40 GB: ComfyUI with its models 30 GB, `qwen3.5:9b` 6.6 GB, Blender and downloaded archives 3 GB.
+It needed no administrator prompt. A second run took 7 seconds. Downloads resume, so an interrupted install can be run
+again. The archives in `runtime/downloads/` can be deleted afterwards.
+
+## Fresh-machine checks
+
+`scripts/fresh-machine-check.sh` starts a throwaway container from a stock distribution image, adds only what a
+developer machine already has, copies the working tree in as a normal user with sudo, follows the README, and times
+every step. CI runs it on Ubuntu 24.04, Ubuntu 22.04, Debian 12 and Fedora 41 whenever a launcher changes.
+
+Run from Bash with Docker available. The first command checks core only. The GPU example requires WSL2 GPU passthrough. Save the console outside the checkout so the harness does not copy its own log into the container.
+
+```bash
+bash scripts/fresh-machine-check.sh --image debian:12
+set -o pipefail
+logdir=$(mktemp -d)
+bash scripts/fresh-machine-check.sh --image ubuntu:24.04 --stack qwen --gpu wsl --keep --output "$logdir" 2>&1 | tee "$logdir/console.log"
+```
+
+After installation, the GPU check starts Ollama, ComfyUI and Studio and runs `make --autonomy 3` on a crate brief by default. The console records elapsed times and the container name. `--keep` preserves the logs if setup exits before `--output` copies them. Substitute the printed name for `CONTAINER` in `docker cp CONTAINER:/home/newuser/install.log "$logdir/install.log"`. Later steps write `/home/newuser/services.log` and `/home/newuser/make.log`.
+
+On 26 November 2026 the saved Ubuntu 24.04 GPU attempt opened Studio in 14 s and restarted in 2 s. The full install stopped after 3,720 s when curl reported an interrupted HTTP/2 transfer (exit 92). That attempt never reached generation. The current download helpers retain partial files and retry interrupted transfers. A new cold run is still needed to verify the entire path. Separate runs on a provisioned stack produced GLBs. [Evidence and cold-install qualification criteria](plan.md#where-it-stands)
+
+Bugs this found and fixed: a stock Ubuntu `python3` has no `venv`/`ensurepip`, so the first run died with "No module
+named pip" and `repair` could not recover (the `uv` fallback created an environment without pip, and an
+environment that could not install packages was treated as healthy); and the official Ollama installer needs `zstd`,
+which a stock Ubuntu does not ship, while the launcher blamed "administrator access".

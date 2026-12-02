@@ -30,6 +30,7 @@ from text2model_forge.preflight import (
     check_gpu_safety_margin,
     check_spec_strategy,
     check_voxel_vs_grip,
+    check_comfy_depth_controlnet,
     check_z_image_turbo_models,
 )
 
@@ -86,11 +87,11 @@ def test_the_same_card_affords_more_when_comfy_is_not_resident():
     assert without.vram_budget_for_reviewer_gb > with_comfy.vram_budget_for_reviewer_gb
 
 
-def test_a_large_card_keeps_the_original_monolithic_behaviour():
-    """The 8 GB work must not have quietly redefined the qualified stack."""
+def test_a_large_card_is_recommended_the_qualified_9b_reviewer():
+    """qwen3.5:9b is the default reviewer and installer pull; doctor must not send a 32 GB card to a 27B."""
     recommendation = recommend_stack(_card(32.0), comfy_resident=True)
-    assert recommendation.reviewer_size == "27b"
-    assert recommendation.spec_strategy == "monolithic"
+    assert recommendation.reviewer_size == "9b"
+    assert recommendation.spec_strategy == "chunked"
     assert recommendation.vram_handoff is False
 
 
@@ -280,6 +281,22 @@ def test_comfy_node_check_skips_a_subprocess_backend(monkeypatch: pytest.MonkeyP
     assert check.status == "skip"
 
 
+def test_checkpoint_check_ignores_hunyuan_for_subprocess_geometry(monkeypatch):
+    from text2model_forge.preflight import check_comfy_checkpoints
+
+    monkeypatch.setattr(
+        "text2model_forge.preflight._http_json",
+        lambda *args, **kwargs: {
+            "CheckpointLoaderSimple": {"input": {"required": {"ckpt_name": [["concept.safetensors"]]}}}
+        },
+    )
+    check = check_comfy_checkpoints(
+        {"comfy_url": "http://x", "concept_backend": "sdxl", "checkpoint": "concept.safetensors"},
+        {"D2": {"backend": "instantmesh.large", "checkpoint": "hunyuan.safetensors"}},
+    )
+    assert check.status == "ok"
+
+
 def test_preflight_catches_a_missing_donor_motion(tmp_path: Path):
     check = check_donor_motion({"D7": {"donor_motion_id": "nope"}}, tmp_path)
     assert check.status == "fail"
@@ -298,3 +315,65 @@ def test_every_failing_check_carries_a_remedy():
         assert isinstance(check, Check)
         assert check.status == "fail"
         assert check.remedy.strip(), f"{check.name} has no remedy"
+
+
+def _controlnet_listing(*names: str) -> dict:
+    return {"ControlNetLoader": {"input": {"required": {"control_net_name": [list(names)]}}}}
+
+
+def test_depth_controlnet_check_fails_with_the_fix_when_the_file_is_missing(monkeypatch: pytest.MonkeyPatch):
+    """A fresh install without it passed D0-D3 and died at D8 with a bare HTTP 400."""
+    monkeypatch.setattr("text2model_forge.preflight._http_json", lambda *a, **k: _controlnet_listing())
+    check = check_comfy_depth_controlnet({"comfy_url": "http://x"})
+    assert check.status == "fail"
+    assert "controlnet_depth_sdxl_xinsir.safetensors" in check.detail
+    assert "Set up" in check.remedy and "models/controlnet" in check.remedy
+
+
+def test_depth_controlnet_check_passes_when_the_file_is_present(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "text2model_forge.preflight._http_json",
+        lambda *a, **k: _controlnet_listing("other.safetensors", "controlnet_depth_sdxl_xinsir.safetensors"),
+    )
+    assert check_comfy_depth_controlnet({"comfy_url": "http://x"}).status == "ok"
+
+
+def test_depth_controlnet_check_reports_an_unreachable_comfyui(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("text2model_forge.preflight._http_json", lambda *a, **k: None)
+    check = check_comfy_depth_controlnet({"comfy_url": "http://x"})
+    assert check.status == "fail" and "not reachable" in check.detail and check.remedy
+
+
+def test_depth_controlnet_check_skips_without_a_comfyui_url():
+    assert check_comfy_depth_controlnet({}).status == "skip"
+
+
+def test_preflight_accepts_the_default_9b_reviewer_as_vision_capable():
+    assert check_equipment_conformance_capability({"model": "qwen3.5:9b"}).status == "ok"
+
+
+def test_preflight_says_where_to_get_the_animation_clip(tmp_path: Path):
+    from text2model_forge.motion_library import DEFAULT_DONOR_MOTION
+
+    missing = check_donor_motion({}, tmp_path, tmp_path)
+    assert missing.status == "warn" and "props are unaffected" in missing.detail
+    assert "quaternius.com" in missing.remedy and str(tmp_path / DEFAULT_DONOR_MOTION) in missing.remedy
+
+    donor = tmp_path / DEFAULT_DONOR_MOTION
+    donor.parent.mkdir(parents=True)
+    donor.write_bytes(b"glb")
+    assert check_donor_motion({}, tmp_path, tmp_path).status == "ok"
+def test_reference_texture_preflight_names_missing_setup_and_invalid_options(tmp_path):
+    from text2model_forge.preflight import check_reference_texture_setup
+
+    assert check_reference_texture_setup({"D8": {"backend": "views"}}).status == "skip"
+    missing = check_reference_texture_setup({"D8": {"backend": "trellis2"}})
+    assert missing.status == "fail" and missing.remedy
+    invalid = check_reference_texture_setup({"D8": {"backend": "trellis2", "trellis2_command": ["python"],
+                                                      "trellis2_resolution": 300}})
+    assert invalid.status == "fail" and invalid.remedy
+    executable = tmp_path / "python"
+    executable.write_text("placeholder", encoding="utf-8")
+    configured = check_reference_texture_setup({"D8": {"backend": "trellis2", "trellis2_command": [str(executable)],
+                                                         "trellis2_resolution": 512, "trellis2_texture_size": 1024}})
+    assert configured.status == "warn" and "access" in configured.detail.lower()

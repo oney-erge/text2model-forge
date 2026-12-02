@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import sys
 
 import bpy
@@ -62,19 +63,51 @@ def _material(
     return material
 
 
-def _material_descriptor(description: str, index: int):
+# Whole words: "cloak" must not read as oak. A spec saying only "oak" fell through to the gray fallback, and the paint
+# pass, which starts from this base, kept the chair gray.
+_WOOD_SPECIES = re.compile(r"\b(?:oak|oaken|pine|walnut|maple|birch|mahogany|teak|cedar|beech|bamboo|planks?)\b")
+
+
+# Linear-light dark and light ends of the base coat for a requested color.
+_REQUESTED = {
+    "green": ((0.006, 0.045, 0.012), (0.030, 0.220, 0.060)), "emerald": ((0.004, 0.06, 0.025), (0.02, 0.30, 0.12)),
+    "blue": ((0.008, 0.025, 0.090), (0.040, 0.130, 0.400)), "red": ((0.080, 0.008, 0.008), (0.420, 0.040, 0.030)),
+    "yellow": ((0.350, 0.220, 0.010), (0.800, 0.550, 0.040)), "gold": ((0.220, 0.130, 0.015), (0.650, 0.420, 0.070)),
+    "orange": ((0.250, 0.060, 0.005), (0.750, 0.220, 0.020)), "purple": ((0.050, 0.008, 0.080), (0.220, 0.040, 0.350)),
+    "pink": ((0.350, 0.070, 0.120), (0.750, 0.250, 0.380)), "black": ((0.003, 0.003, 0.004), (0.020, 0.020, 0.022)),
+    "white": ((0.550, 0.550, 0.520), (0.850, 0.840, 0.800)), "gray": ((0.070, 0.070, 0.075), (0.280, 0.280, 0.290)),
+    "grey": ((0.070, 0.070, 0.075), (0.280, 0.280, 0.290)), "silver": ((0.200, 0.210, 0.230), (0.550, 0.570, 0.600)),
+    "brown": ((0.065, 0.022, 0.008), (0.300, 0.120, 0.025)), "olive": ((0.030, 0.040, 0.005), (0.150, 0.180, 0.030)),
+}
+
+
+def requested_base(color: str):
+    """(dark, light) for "dark green", "light blue", "red"; None for a color not listed."""
+    words = color.lower().split()
+    if not words or words[-1] not in _REQUESTED:
+        return None
+    dark, light = _REQUESTED[words[-1]]
+    if "dark" in words:
+        dark, light = tuple(v * 0.5 for v in dark), tuple(v * 0.5 for v in light)
+    elif "light" in words or "pale" in words:
+        dark, light = tuple(v + (1 - v) * 0.35 for v in dark), tuple(v + (1 - v) * 0.35 for v in light)
+    return dark, light
+
+
+def _material_descriptor(description: str, index: int, base_color: str = ""):
     value = description.lower()
     if any(token in value for token in ("steel", "iron", "metal", "silver")):
         colors = ((0.025, 0.035, 0.045), (0.20, 0.24, 0.27), 0.46, 0.74)
     elif "stone" in value:
         colors = ((0.08, 0.075, 0.07), (0.34, 0.32, 0.28), 0.91, 0.0)
-    elif any(token in value for token in ("wood", "timber")):
+    elif any(token in value for token in ("wood", "timber")) or _WOOD_SPECIES.search(value):
         colors = ((0.065, 0.022, 0.008), (0.30, 0.12, 0.025), 0.88, 0.0)
     elif "leather" in value:
         colors = ((0.055, 0.025, 0.012), (0.24, 0.105, 0.035), 0.84, 0.0)
-    elif any(token in value for token in ("blue", "cobalt")):
+    elif re.search(r"\b(?:blue|cobalt)\b", value):
         colors = ((0.018, 0.035, 0.075), (0.055, 0.16, 0.34), 0.91, 0.0)
-    elif any(token in value for token in ("red", "crimson")):
+    # Whole words: "weathered" and "layered" contain "red" and were painted red.
+    elif re.search(r"\b(?:red|crimson|reddish)\b", value):
         colors = ((0.075, 0.012, 0.012), (0.34, 0.045, 0.025), 0.9, 0.0)
     elif "skin" in value and any(token in value for token in ("olive", "green", "goblin")):
         colors = ((0.09, 0.16, 0.045), (0.30, 0.43, 0.12), 0.82, 0.0)
@@ -86,6 +119,9 @@ def _material_descriptor(description: str, index: int):
         hue = (index * 0.173) % 1.0
         colors = ((0.04 + hue * 0.05, 0.045, 0.055), (0.15 + hue * 0.12, 0.16, 0.18), 0.84, 0.0)
     dark, light, roughness, metallic = colors
+    requested = requested_base(base_color) if base_color else None
+    if requested:
+        dark, light = requested
     key = f"surface_{index:02d}"
     material = _material(
         f"Text2Model {description.title()}", dark, light, roughness, metallic
@@ -97,10 +133,12 @@ def _semantic_materials(spec):
     descriptions = [str(item) for item in spec.get("materials", []) if str(item).strip()]
     if not descriptions:
         descriptions = ["neutral worn material"]
+    # The requested color of the whole object replaces the first (main) material's color, keeping its finish.
+    base_color = str(spec.get("base_color") or "") if spec.get("asset_kind") not in {"character", "creature"} else ""
     return {
         key: {"description": description, "material": material}
         for index, description in enumerate(descriptions)
-        for key, material in [_material_descriptor(description, index)]
+        for key, material in [_material_descriptor(description, index, base_color if index == 0 else "")]
     }
 
 

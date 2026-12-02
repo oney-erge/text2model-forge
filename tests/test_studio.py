@@ -37,6 +37,7 @@ from text2model_forge.studio_pipeline import (
     _prepare_inpaint_crop,
 )
 from text2model_forge.schemas import (
+    AssetStage,
     Text2ModelLocalConfig,
     ExternalWorkerOutput,
     ExternalWorkerRequest,
@@ -162,6 +163,19 @@ class FakeQwen:
             hard_requirements_satisfied=True,
         )
         return review, True
+
+    def review_delivery(self, spec, stage, selected_concept, delivery_board, metrics):
+        return StudioQwenReview(
+            review_id=f"d10-review-{stage.iteration}",
+            stage_id="D10",
+            iteration=stage.iteration,
+            summary="The delivered asset matches the approved concept.",
+            strengths=["identity preserved"],
+            candidate_ranking=[f"d10-i{stage.iteration:02d}-final-board"],
+            recommended_evidence_id=f"d10-i{stage.iteration:02d}-final-board",
+            confidence=0.85,
+            hard_requirements_satisfied=True,
+        )
 
     def review_deformable_rig(self, spec, stage, selected_concept, stress_board, metrics):
         return StudioQwenReview(
@@ -338,9 +352,17 @@ class FakeWorkerExecutor:
             "neutral_comparison_report",
             "rigged_export_validation",
         ):
+            report = _synthetic_report(output_root / f"{role}.json", role=role)
+            if role == "landmarks_contract":
+                report.write_text(json.dumps({
+                    "gate_passed": True, "method": "bounded_short_biped_proportions_v1",
+                    "bounds": {"extents": [1.0, 0.5, 2.0]},
+                    "landmarks": {"wrist_l": [0.0, 0.0, 1.0]},
+                    "surface_landmarks": {"palm_l": {"proposal_distance": 0.1}},
+                }), encoding="utf-8")
             outputs.append(
                 ExternalWorkerOutput(
-                    path=str(_synthetic_report(output_root / f"{role}.json", role=role)),
+                    path=str(report),
                     media_type="application/json",
                     role=role,
                 )
@@ -398,7 +420,8 @@ class FakeScriptRunner:
         _synthetic_image(surface / "surface_review.png")
         (surface / "text2model_surface_master.blend").write_bytes(b"synthetic-surface-master")
         (surface / "surface_validation.json").write_text(
-            json.dumps({"automatic_gate_passed": True, "image_metrics": {"visible_luminance": 0.42}}),
+            json.dumps({"automatic_gate_passed": True, "image_metrics": {"visible_luminance": 0.42,
+                         "per_view_mean_absolute_paint_delta": [40.0, 50.0]}}),
             encoding="utf-8",
         )
 
@@ -408,6 +431,11 @@ class FakeScriptRunner:
         (surface / "qwen_surface_mediator.json").write_text(
             json.dumps({"corrected_overall": "ready_for_final_render"}), encoding="utf-8"
         )
+
+    def _script_export_runtime_glb(self, command):
+        output = Path(self._argument(command, "--output"))
+        output.parent.mkdir(parents=True, exist_ok=True)
+        _synthetic_mesh(output)
 
     def _script_run_motion_candidate_pipeline(self, command):
         """The resumable D7->D10 chain. --stop-after names how far it should
@@ -423,7 +451,7 @@ class FakeScriptRunner:
             _synthetic_image(review / f"{name}_front_keyposes.png")
         (retarget / "quaternius_retargeted_candidate.blend").write_bytes(b"synthetic-retargeted")
         (retarget / "retarget_validation.json").write_text(
-            json.dumps({"automatic_gate_passed": True}), encoding="utf-8"
+            json.dumps({"retarget_gate_passed": True, "clips": {}}), encoding="utf-8"
         )
         (review / "qwen_retarget_mediator.json").write_text(
             json.dumps({"corrected_overall": "ready_for_human_gate", "reason": "Motion is clean."}),
@@ -866,6 +894,38 @@ def _run_d0_only(spec: StudioAssetSpec, run_id: str, tmp_path: Path) -> StudioRu
     coordinator._run_d0(run)
     store.save(run)
     return store.load(run_id)
+
+
+def test_quadruped_is_not_silently_sent_to_the_biped_rigger(tmp_path: Path) -> None:
+    spec = footman_spec().model_copy(update={"asset_kind": "creature", "anatomy_family": "quadruped"})
+    store = StudioStore(tmp_path)
+    run = store.create("quadruped-warning", DESCRIPTION)
+    coordinator = StudioCoordinator(store, qwen_factory=lambda run: _SpecQwen(spec))
+    coordinator._run_d0(run)
+    assert run.stage("D0").metrics["rig_unsupported"] is True
+    assert "quadruped" in run.stage("D0").message
+    with pytest.raises(RuntimeError, match="does not yet support anatomy family 'quadruped'"):
+        coordinator._run_d4(run)
+
+
+def test_warrior_without_shield_does_not_receive_a_shield_prompt() -> None:
+    from text2model_forge.studio_pipeline import _whole_asset_prompt_guard
+
+    spec = footman_spec()
+    spec = spec.model_copy(update={"equipment": [item for item in spec.equipment if item.category != "shield"]})
+    positive, _ = _whole_asset_prompt_guard(spec, "One warrior holding a sword.", "")
+    assert "shield" not in positive.lower()
+
+
+def test_static_delivery_choice_overrides_a_character_motion_spec(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run = store.create("static-character", DESCRIPTION, {"delivery_mode": "static"})
+    coordinator = StudioCoordinator(store, qwen_factory=lambda run: _SpecQwen(footman_spec()))
+    coordinator._run_d0(run)
+    assert run.spec.behavior == "static"
+    assert run.spec.animations == []
+    assert all(run.stage(stage).state == "skipped" for stage in ("D4", "D5", "D6", "D7"))
+    assert run.stage("D8").applicable
 
 
 def test_static_prop_skips_only_rig_and_motion_stages(tmp_path: Path) -> None:
@@ -1318,6 +1378,44 @@ def test_rejection_requires_comment_and_hash_binds_evidence(tmp_path: Path) -> N
     assert decided.stage("D1").human_decisions[-1].evidence_hashes == {"candidate-1": item.sha256}
 
 
+def test_final_rejection_waits_for_upstream_correction_without_rebuilding(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run, item = _awaiting_stage_with_one_candidate(store, "final-rejected", "D10")
+    for stage in run.stages[:-1]:
+        stage.state = "approved"
+    run.current_stage = "D10"
+    run.state = "awaiting_review"
+    run.stage("D10").iteration = 1
+    store.save(run)
+    decided = store.decide(run.run_id, "D10", "reject", "Bad shape; revise geometry.", item.evidence_id)
+    assert decided.stage("D10").human_decisions[-1].decision == "reject"
+    assert decided.stage("D10").state == "awaiting_review"
+    assert decided.state == "awaiting_review"
+    assert decided.stage("D10").iteration == 1
+    assert StudioCoordinator._next_stage(decided) is None
+
+
+def test_final_ship_gate_cannot_be_skipped(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run, _ = _awaiting_stage_with_one_candidate(store, "final-skip", "D10")
+    with pytest.raises(ValueError, match="final.*skip"):
+        store.decide(run.run_id, "D10", "skip", "Skip final review", None)
+
+
+def test_previously_skipped_final_gate_cannot_become_completed(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run = store.create("old-final-skip", DESCRIPTION)
+    for stage in run.stages:
+        stage.state = "approved"
+    run.stage("D10").state = "skipped"
+    run.current_stage = "D10"
+    run.state = "running"
+    store.save(run)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        StudioCoordinator(store, executor=executor)._drive(run.run_id)
+    assert store.load(run.run_id).state == "blocked"
+
+
 def _awaiting_stage_with_one_candidate(store: StudioStore, run_id: str, stage_id: str):
     run = store.create(run_id, DESCRIPTION) if run_id not in {item.run_id for item in store.list()} else store.load(run_id)
     stage = run.stage(stage_id)
@@ -1371,6 +1469,32 @@ def test_assisted_decision_records_the_current_review_without_weakening_the_gate
     assert record.assisted_by_review_id == "review-current"
     assert record.evidence_hashes == {item.evidence_id: item.sha256}
     assert record.decision == "approve"
+
+
+def test_assisted_geometry_rejection_matches_the_failed_review(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run, item = _awaiting_stage_with_one_candidate(store, "assisted-geometry", "D2")
+    stage = run.stage("D2")
+    stage.gate_required = True
+    stage.iteration = 3
+    stage.metrics = {"qwen_goal_satisfied": False}
+    stage.qwen_reviews.append(StudioQwenReview(
+        review_id="geometry-review", stage_id="D2", iteration=3,
+        summary="The geometry failed the review.", recommended_evidence_id=item.evidence_id,
+        confidence=0.9, hard_requirements_satisfied=True,
+    ))
+    store.save(run)
+    result = store.decide(run.run_id, "D2", "reject", "Geometry failed review.", item.evidence_id,
+                          assisted_by_review_id="geometry-review")
+    assert result.stage("D2").human_decisions[-1].decision == "reject"
+
+
+def test_component_policy_override_rejects_unknown_values():
+    from text2model_forge.studio_models import validate_stage_overrides
+
+    validate_stage_overrides({"component_policy": "keep_largest"})
+    with pytest.raises(ValueError, match="component_policy"):
+        validate_stage_overrides({"component_policy": "remove_everything"})
 
 
 @pytest.mark.parametrize("review_id", ["review-stale", "review-missing"])
@@ -1512,6 +1636,88 @@ def test_rollback_reopens_an_earlier_stage_and_invalidates_everything_after_it(t
     assert decided.stage("D4").human_decisions[-1].target_stage_id == "D1"
     event_types = [entry["event_type"] for entry in store.read_events(run.run_id)]
     assert "gate_rolled_back" in event_types
+
+
+def test_a_rollback_parks_its_correction_on_the_stage_it_reopens(tmp_path: Path) -> None:
+    """The AI judge routes a defect back to the concept that caused it (docs/plan.md §2.4). Invalidation clears every
+    stale override first; only then is the rollback's own correction parked on the reopened stage, and on nothing
+    after it."""
+    store = StudioStore(tmp_path)
+    run = store.create("rollback-v3", DESCRIPTION)
+    run.stage("D1").state = "approved"
+    run.stage("D1").pending_overrides = {"seed": 5}  # stale: must not survive
+    store.save(run)
+    run, _ = _awaiting_stage_with_one_candidate(store, "rollback-v3", "D4")
+    correction = {"concept_show": ["all four legs clearly separated"], "concept_avoid": ["a hidden leg"]}
+    decided = store.decide(run.run_id, "D4", "rollback", "the concept hid a leg", None, overrides=correction,
+                           target_stage_id="D1", actor="ai_judge", judge={"model": "test", "autonomy_level": 3})
+    assert decided.stage("D1").pending_overrides == correction
+    assert decided.stage("D4").pending_overrides == {}
+    assert decided.stage("D4").human_decisions[-1].overrides == correction
+    with pytest.raises(ValueError, match="up to three short phrases"):
+        store.decide(run.run_id, "D4", "rollback", "x", None, overrides={"concept_show": "not a list"},
+                     target_stage_id="D1")
+
+
+def test_a_final_revision_gives_the_reopened_stage_the_original_human_note(tmp_path):
+    from text2model_forge.studio_models import awaiting_correction, latest_correction
+
+    store = StudioStore(tmp_path)
+    run = store.create("final-revision", DESCRIPTION)
+    run.stage("D1").state = "approved"
+    store.save(run)
+    _awaiting_stage_with_one_candidate(store, run.run_id, "D10")
+    store.decide(run.run_id, "D10", "rollback", "Keep the shield larger", None, target_stage_id="D1")
+    updated = store.load(run.run_id)
+    target = updated.stage("D1")
+    assert target.human_decisions == []
+    assert awaiting_correction(target)
+    assert latest_correction(target) == updated.stage("D10").human_decisions[-1]
+
+
+def test_a_rollback_discards_the_requirement_verdicts_built_on_what_it_reopens(tmp_path: Path) -> None:
+    from text2model_forge.requirements import RequirementResult
+
+    store = StudioStore(tmp_path)
+    run = store.create("rollback-verdicts", DESCRIPTION)
+    for stage_id in ("D1", "D2", "D3"):
+        run.stage(stage_id).state = "approved"
+    for stage_id in ("D2", "D3"):
+        run.stage(stage_id).requirement_results = [
+            RequirementResult(requirement_id="req_part_shield", stage_id=stage_id, result="pass")]
+    store.save(run)
+    run, _ = _awaiting_stage_with_one_candidate(store, "rollback-verdicts", "D4")
+    decided = store.decide(run.run_id, "D4", "rollback", "the shield is gone", None, target_stage_id="D3")
+
+    # What the reopened stage and later ones judged is discarded; what earlier stages saw still stands.
+    assert decided.stage("D3").requirement_results == []
+    assert [item.result for item in decided.stage("D2").requirement_results] == ["pass"]
+
+
+def test_a_rollback_keeps_the_repair_ledger_and_the_verdicts_of_stages_it_does_not_reopen(tmp_path: Path) -> None:
+    """The ledger stops a repair that did nothing from being tried again after the rollback that follows it."""
+    from text2model_forge.requirements import RequirementResult
+    from text2model_forge.studio_requirements import note_repair
+
+    store = StudioStore(tmp_path)
+    run = store.create("ledger-rollback", DESCRIPTION)
+    run.stage("D1").state = "approved"
+    run.stage("D1").requirement_results = [RequirementResult(requirement_id="req_part_armrest", stage_id="D1",
+                                                             result="pass", iteration=1)]
+    run.stage("D3").requirement_results = [RequirementResult(requirement_id="req_part_armrest", stage_id="D3",
+                                                             result="fail", iteration=1)]
+    note_repair(run, target="req_part_armrest", stage_id="D3", operation="route.geometry", iteration=1, owner="D2")
+    run.stage("D2").state = "approved"
+    store.save(run)
+    run, item = _awaiting_stage_with_one_candidate(store, "ledger-rollback", "D4")
+
+    decided = store.decide(run.run_id, "D4", "rollback", "rebuild the shape", None, target_stage_id="D2")
+
+    assert [(record.target, record.operation, record.outcome) for record in decided.repairs] == [
+        ("req_part_armrest", "route.geometry", "pending")]
+    assert decided.stage("D3").requirement_results == []
+    assert [entry.result for entry in decided.stage("D1").requirement_results] == ["pass"]
+    assert StudioStore(tmp_path).load(run.run_id).repairs == decided.repairs
 
 
 def test_rollback_target_must_have_a_prior_decision(tmp_path: Path) -> None:
@@ -2070,6 +2276,9 @@ def test_a_deformable_character_runs_the_whole_chain_end_to_end(
     for stage_id in ("D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9"):
         assert run.stage(stage_id).state == "approved", f"{stage_id}: {run.stage(stage_id).error}"
     assert run.stage("D10").state == "awaiting_review", run.stage("D10").error
+    # Clean motion and surface verdicts do not mark an AI-approved result "needs attention".
+    assert run.stage("D7").qwen_reviews[-1].request_human_review is False
+    assert run.stage("D8").qwen_reviews[-1].request_human_review is False
     # Nothing is skipped for a deformable character -- the exact opposite of the prop.
     assert not any(item.state == "skipped" for item in run.stages)
     # The motion chain was resumed at progressively later stop points.
@@ -2195,6 +2404,7 @@ def test_a_static_prop_runs_the_whole_chain_end_to_end(
         run = _wait_for_stage_settled(store, "chair-v1", "D10")
 
     assert run.spec.asset_kind == "prop"
+    assert run.stage("D8").qwen_reviews[-1].request_human_review is False
     # The articulation stages are skipped, not run and not failed.
     for stage_id in ("D4", "D5", "D6", "D7"):
         assert run.stage(stage_id).state == "skipped", stage_id
@@ -2204,6 +2414,8 @@ def test_a_static_prop_runs_the_whole_chain_end_to_end(
     assert run.stage("D10").state == "awaiting_review", run.stage("D10").error
 
     # D9 rendered a real delivery board and hash-bound manifest for the prop.
+    delivery_request = next(item for item in worker.requests if item.operation_id == "blender.render_diagnostics" and item.stage == AssetStage.optimization)
+    assert delivery_request.parameters["render_materials"] is True
     assert run.stage("D9").metrics["automatic_gate_passed"] is True
     assert any(item.metrics.get("role") == "delivery_manifest" for item in run.stage("D9").evidence)
     # D10 built a runtime manifest that still demands human approval.
@@ -2216,14 +2428,98 @@ def test_a_static_prop_runs_the_whole_chain_end_to_end(
     assert manifest["asset_kind"] == "prop"
     assert manifest["human_approved"] is False
     assert manifest["human_approval_required"] is True
+    assert manifest["candidate_glb_sha256"]
+    glb = next(item for item in run.stage("D9").evidence if item.metrics.get("role") == "candidate_runtime_glb")
+    assert store.artifact_path("chair-v1", glb.relative_path).is_file()
+    assert glb.sha256 == manifest["candidate_glb_sha256"]
+    final_glb = next(item for item in run.stage("D10").evidence if item.metrics.get("role") == "final_runtime_glb")
+    assert final_glb.sha256 == glb.sha256
+    assert final_glb.metrics["selectable"] is False
     # The prop never asked for a rig, and D8's bake really did run.
     assert not any(
         item.operation_id == "blender.propose_short_biped_rig" for item in worker.requests
     )
     assert any("bake_surface.py" in " ".join(cmd) for cmd in scripts.commands)
+    board = next(item for item in run.stage("D8").evidence if item.media_type == "image/png")
+    assert board.metrics["visible_luminance"] == 0.42
+    assert "per_view_mean_absolute_paint_delta" not in board.metrics
+    surface_review = next(cmd for cmd in scripts.commands if any(str(p).endswith("review_surface_master.py") for p in cmd))
+    assert scripts._argument(surface_review, "--base-url") == run.localdeploy_url
+    assert json.loads(Path(scripts._argument(surface_review, "--asset-spec")).read_text(encoding="utf-8"))["asset_kind"] == "prop"
+
+    # A final decision must persist completion and expose the very GLB whose
+    # hash appeared in the review evidence, rather than leaving the UI running.
+    final_board = next(item for item in run.stage("D10").evidence if item.metrics.get("selectable") is True)
+    store.decide("chair-v1", "D10", "approve", "Synthetic fixture approval.", final_board.evidence_id)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        StudioCoordinator(store, executor=executor)._drive("chair-v1")
+    completed = store.load("chair-v1")
+    assert completed.state == "completed"
+    from text2model_forge.studio_web import _completion_panel
+    completion = _completion_panel(completed)
+    assert "Download final GLB" in completion
+    assert final_glb.relative_path in completion
+    assert "Selected concept" in completion
+    assert '<model-viewer class=glb-preview' in completion
 
 
-def test_stage_config_reaches_the_real_worker_requests(tmp_path: Path) -> None:
+def test_static_delivery_rejects_an_invalid_glb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.load_local_config",
+        lambda *a, **k: _machine_config_with_blender(tmp_path),
+    )
+
+    class BrokenExporter(FakeScriptRunner):
+        def _script_export_runtime_glb(self, command):
+            output = Path(self._argument(command, "--output"))
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"not a glb")
+
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: ChairQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=BrokenExporter(), executor=executor,
+        )
+        store.create("bad-glb", CHAIR_DESCRIPTION)
+        coordinator.submit("bad-glb")
+        _approve_gate(store, coordinator, "bad-glb", "D1")
+        _approve_gate(store, coordinator, "bad-glb", "D8")
+        run = _wait_for_stage_settled(store, "bad-glb", "D9")
+    assert run.stage("D9").state == "failed"
+    assert run.stage("D10").state == "pending"
+
+
+@pytest.mark.parametrize("alter_manifest", [False, True])
+def test_final_review_rejects_a_glb_that_no_longer_matches_its_manifest(tmp_path: Path, alter_manifest: bool) -> None:
+    store = StudioStore(tmp_path)
+    run = store.create("tampered-delivery", CHAIR_DESCRIPTION)
+    run.spec = chair_spec()
+    root = store.run_root(run.run_id)
+    board = root / "board.png"
+    _synthetic_image(board)
+    glb = root / "candidate.glb"
+    _synthetic_mesh(glb)
+    manifest = root / "delivery.json"
+    manifest.write_text(json.dumps({"candidate_glb_sha256": "0" * 64}), encoding="utf-8")
+    for path, evidence_id, role, media_type in (
+        (board, "board", "delivery_board", "image/png"),
+        (glb, "glb", "candidate_runtime_glb", "model/gltf-binary"),
+        (manifest, "manifest", "delivery_manifest", "application/json"),
+    ):
+        store.evidence(run, "D9", path, evidence_id=evidence_id, label=evidence_id,
+                       media_type=media_type, metrics={"role": role})
+    store.save(run)
+    if alter_manifest:
+        from text2model_forge.hashing import sha256_file
+        manifest.write_text(json.dumps({"candidate_glb_sha256": sha256_file(glb)}), encoding="utf-8")
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, executor=executor)
+        with pytest.raises(RuntimeError, match="no longer matches"):
+            coordinator._run_d10(run)
+
+
+def test_stage_config_reaches_the_real_worker_requests(tmp_path: Path, monkeypatch) -> None:
     """Config-wiring proof: [stages.*] values must actually appear in the
     typed worker requests, not merely resolve. Uses the advanced profile,
     which raises D3/D4's render_size above base.
@@ -2242,6 +2538,13 @@ def test_stage_config_reaches_the_real_worker_requests(tmp_path: Path) -> None:
             worker_executor=worker,
             executor=executor,
         )
+        original_settings = coordinator._stage_settings
+        def stage_settings(run, stage_id):
+            settings = original_settings(run, stage_id)
+            if stage_id == "D3":
+                settings["component_policy"] = "none"
+            return settings
+        monkeypatch.setattr(coordinator, "_stage_settings", stage_settings)
         store.create("stage-config-v1", DESCRIPTION, {"profile": "advanced"})
         coordinator.submit("stage-config-v1")
         _approve_gate(store, coordinator, "stage-config-v1", "D1")
@@ -2250,6 +2553,7 @@ def test_stage_config_reaches_the_real_worker_requests(tmp_path: Path) -> None:
     by_operation = {item.operation_id: item for item in worker.requests}
     # base render_size is 512; advanced raises D3 and D4 to 768.
     assert by_operation["blender.repair"].parameters["render_size"] == 768
+    assert by_operation["blender.repair"].parameters["component_policy"] == "none"
     assert by_operation["blender.propose_short_biped_rig"].parameters["render_size"] == 768
     # A key only base.toml sets still flows through.
     assert by_operation["blender.propose_short_biped_rig"].parameters["maximum_bone_influences"] == 4
@@ -2711,6 +3015,11 @@ def test_d4_retry_overrides_reach_the_blender_rig_worker(tmp_path: Path) -> None
         _approve_gate(store, coordinator, "d4-override-v1", "D1")
         run = wait_for(store, "d4-override-v1", "awaiting_review")
         assert run.current_stage == "D4"
+        rig_evidence = next(item for item in run.stage("D4").evidence if item.metrics.get("role") == "rig_evidence")
+        report = json.loads(store.artifact_path(run.run_id, rig_evidence.relative_path).read_text(encoding="utf-8"))
+        assert report["assessment"] == "needs_review"
+        assert report["finger_landmarks_present"] is False
+        assert run.stage("D4").metrics["joint_detail"] == "finger landmarks unverified"
         candidate = next(
             item for item in run.stage("D4").evidence if item.metrics.get("selectable") is True
         )
@@ -3194,3 +3503,70 @@ def test_preflight_reports_a_streaming_comfyui_before_the_run_starts(
         lambda url, timeout=8.0: {"system": {"argv": ["main.py", "--reserve-vram", "0.4"]}},
     )
     assert check_comfy_memory_mode({"comfy_url": "http://127.0.0.1:8188"}).status == "ok"
+
+
+def test_chroma_alpha_removes_backdrop_seen_through_the_subject(tmp_path: Path) -> None:
+    """A stool's openings between the legs showed the green screen; left in, image-to-3D built them as walls and in
+    one clean-machine run flattened the whole stool into a plate."""
+    source = tmp_path / "frame.png"
+    image = Image.new("RGB", (160, 160), (38, 170, 85))
+    for x in range(30, 130):
+        for y in range(30, 130):
+            image.putpixel((x, y), (130, 90, 50))
+    for x in range(55, 105):  # an opening in the frame showing the backdrop, as flat as the backdrop itself
+        for y in range(55, 105):
+            image.putpixel((x, y), (40, 168, 84))
+    for x in range(35, 45):  # a green detail on the subject of a clearly different green stays
+        for y in range(35, 45):
+            image.putpixel((x, y), (20, 120, 60))
+    image.save(source)
+
+    output = tmp_path / "keyed.png"
+    metrics = make_chroma_alpha(source, output)
+    result = Image.open(output).convert("RGBA")
+    assert result.getpixel((80, 80))[3] == 0 and result.convert("RGB").getpixel((80, 80)) == (255, 255, 255)
+    assert result.getpixel((40, 40))[3] == 255 and result.getpixel((120, 120))[3] == 255
+    assert metrics["enclosed_backdrop_fraction"] > 0.08
+
+
+def test_every_value_the_cleanup_optimizer_can_propose_passes_override_validation() -> None:
+    """The optimizer gained component_policy=drop_fragments while decision-time validation still refused it, so
+    applying its own proposal by hand failed."""
+    from typing import get_args
+
+    from text2model_forge.stage_optimizer import CleanupComponentPolicy
+    from text2model_forge.studio_models import validate_stage_overrides
+
+    for value in get_args(CleanupComponentPolicy.model_fields["component_policy"].annotation):
+        validate_stage_overrides({"component_policy": value})
+
+
+def test_an_unarmed_character_stops_at_motion_with_a_plain_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.load_local_config",
+        lambda *a, **k: _machine_config_with_blender(tmp_path),
+    )
+
+    class UnarmedQwen(FakeQwen):
+        def compile_spec(self, description):
+            return footman_spec().model_copy(update={"equipment": [], "locked_features": ["original identity"]})
+
+    store = StudioStore(tmp_path)
+    scripts = FakeScriptRunner()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: UnarmedQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        store.create("unarmed-v1", DESCRIPTION)
+        coordinator.submit("unarmed-v1")
+        for gate in ("D1", "D4"):
+            _approve_gate(store, coordinator, "unarmed-v1", gate)
+        run = _wait_for_stage_settled(store, "unarmed-v1", "D7")
+
+    d7 = run.stage("D7")
+    assert d7.state == "failed"
+    assert "exactly one weapon" in (d7.error or "") and "has 0" in d7.error
+    assert not any("run_motion_candidate_pipeline" in " ".join(map(str, cmd)) for cmd in scripts.commands)

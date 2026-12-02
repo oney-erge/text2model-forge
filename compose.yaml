@@ -46,7 +46,7 @@ services:
     profiles: ["models"]
     environment:
       OLLAMA_HOST: http://ollama:11434
-    command: ["pull", "qwen3-vl:8b-instruct"]
+    command: ["pull", "qwen3.5:9b"]
     depends_on:
       ollama:
         condition: service_healthy

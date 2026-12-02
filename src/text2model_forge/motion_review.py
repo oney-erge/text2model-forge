@@ -47,7 +47,7 @@ class LocalDeployMotionReviewer:
         self,
         client: LocalDeployStructuredClient[MotionReviewDecision] | None = None,
         *,
-        model: str = "qwen3_6_27b",
+        model: str = "qwen3.5:9b",
     ) -> None:
         self.client = client or LocalDeployStructuredClient()
         self.model = model

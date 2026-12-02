@@ -12,7 +12,7 @@ from text2model_forge.studio_models import new_studio_run
 def test_base_profile_matches_documented_studio_defaults():
     resolved = resolve_settings(profile="base")
     assert resolved.get("studio.checkpoint") == "dreamshaper_xl_v2_turbo.safetensors"
-    assert resolved.get("studio.model") == "qwen3_6_27b"
+    assert resolved.get("studio.model") == "qwen3.5:9b"
     assert resolved.origin["studio.checkpoint"] == "base"
 
 
@@ -43,6 +43,10 @@ def test_base_profile_names_the_worker_d2_actually_calls():
     assert resolve_settings(profile="base").get("stages.D2.worker_id") == "trellis2.4b"
 
 
+def test_d3_component_policy_defaults_to_automatic():
+    assert resolve_settings(profile="base").get("stages.D3.component_policy") == "auto"
+
+
 def test_adapter_defaults_are_separate_from_live_stage_config():
     """Values that only mirror a standalone script's argparse defaults live
     under [adapter_defaults], not [stages.*], so nobody mistakes them for
@@ -51,13 +55,40 @@ def test_adapter_defaults_are_separate_from_live_stage_config():
     assert resolved.get("adapter_defaults.retopology.target_quads") == 20000
     assert resolved.get("stages.D2b") is None  # D2b is not a pipeline stage at all
     assert resolved.get("stages.D6") is None  # D6 adopts D4 output; runs no worker
-    assert resolved.get("stages.D10") is None  # D10 adopts D9 output; runs no worker
+    assert resolved.get("stages.D10") == {"checklist": "decide"}  # D10 runs no worker; it reads only this
+
+
+def test_d2_is_decided_by_the_checklist_in_every_profile():
+    for profile in ("base", "simple", "advanced"):
+        assert resolve_settings(profile=profile).get("stages.D2.review") == "checklist", profile
+        assert resolve_settings(profile=profile).get("stages.D8.steps") is not None, profile
+        assert resolve_settings(profile=profile).get("stages.D8.reference_flatten") == "palette", profile
+        assert resolve_settings(profile=profile).get("stages.D8.reference_edge_px") == 3, profile
+        assert resolve_settings(profile=profile).get("stages.D8.reference_facing") == 0.35, profile
+        assert resolve_settings(profile=profile).get("stages.D8.backend") == "views", profile
+        assert resolve_settings(profile=profile).get("stages.D8.trellis2_command") == [], profile
 
 
 def test_unknown_profile_falls_back_to_base_only():
     resolved = resolve_settings(profile="does-not-exist")
-    assert resolved.get("studio.model") == "qwen3_6_27b"
+    assert resolved.get("studio.model") == "qwen3.5:9b"
     assert resolved.origin["studio.model"] == "base"
+
+
+def test_surface_backend_selection_requires_a_configured_worker(tmp_path, monkeypatch):
+    from text2model_forge.studio_models import new_studio_run
+    from text2model_forge.studio_web import _new_run_overrides
+
+    config = tmp_path / "config.toml"
+    config.write_text('schema_version = 1\nworkspace_root = "runs"\n', encoding="utf-8")
+    monkeypatch.setattr("text2model_forge.settings._default_machine_path", lambda: config)
+    with pytest.raises(ValueError, match="configured TRELLIS"):
+        _new_run_overrides({"surface_backend": "trellis2"}, "simple")
+    config.write_text('schema_version = 1\nworkspace_root = "runs"\n'
+                      '[stage_defaults.D8]\ntrellis2_command = ["texture-worker"]\n', encoding="utf-8")
+    overrides = _new_run_overrides({"surface_backend": "trellis2"}, "simple")
+    run = new_studio_run("backend-test", "a small statue", overrides)
+    assert run.stage_parameters["D8"]["backend"] == "trellis2"
 
 
 def test_run_overrides_win_over_profile():
@@ -65,7 +96,7 @@ def test_run_overrides_win_over_profile():
     assert resolved.get("studio.checkpoint") == "custom.safetensors"
     assert resolved.origin["studio.checkpoint"] == "run"
     # sibling values under the same table are untouched by the partial override
-    assert resolved.get("studio.model") == "qwen3_6_27b"
+    assert resolved.get("studio.model") == "qwen3.5:9b"
 
 
 def test_stage_overrides_win_over_run_overrides():
@@ -216,7 +247,7 @@ def test_cli_config_show_prints_value_and_origin_for_every_key(tmp_path):
     )
     report = json.loads(result.stdout)
     assert report["stages.D2.texture_size"] == {"value": 4096, "set_by": "profile:advanced"}
-    assert report["studio.model"] == {"value": "qwen3_6_27b", "set_by": "base"}
+    assert report["studio.model"] == {"value": "qwen3.5:9b", "set_by": "base"}
 
 
 def test_cli_config_show_values_only_is_plain_merged_json(tmp_path):
@@ -233,3 +264,25 @@ def test_cli_config_show_values_only_is_plain_merged_json(tmp_path):
     values = json.loads(result.stdout)
     assert values["studio"]["checkpoint"] == "dreamshaper_xl_v2_turbo.safetensors"
     assert values["asset"]["quality"] == "standard"
+
+
+def test_speed_defaults_resolve_in_every_profile_that_does_not_override_them():
+    for profile in ("simple", "advanced"):
+        resolved = resolve_settings(profile=profile)
+        assert resolved.get("stages.D3.manifold_policy") == "auto", profile
+        assert resolved.get("optimizer.plateau_limit") == 1, profile
+        assert resolved.get("autonomy.retry_escalated_gates") is False, profile
+        # A missed requirement is repainted at D8 and routed back from D10.
+        assert resolved.get("optimizer.stages") == ["D1", "D2", "D3", "D8", "D10"], profile
+
+
+def test_the_repair_chooser_is_a_setting():
+    for profile in ("simple", "advanced"):
+        assert resolve_settings(profile=profile).get("optimizer.chooser") == "model", profile
+
+
+def test_the_hands_off_profile_never_asks_and_releases_without_a_person():
+    resolved = resolve_settings(profile="hands-off")
+    assert resolved.get("autonomy.level") == 3
+    assert resolved.get("autonomy.release_requires_human") is False
+    assert resolve_settings(profile="simple").get("autonomy.release_requires_human") is True

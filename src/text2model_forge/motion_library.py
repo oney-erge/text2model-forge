@@ -10,11 +10,25 @@ provenance before it can be selected.
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 
 from pydantic import Field
 
 from .schemas import StrictModel
+
+# Used when [stages.D7].donor_motion_id is unset: the CC0 Universal Animation Library, unzipped into the workspace.
+# The installer does not fetch it, so every animated character needs this one manual step.
+DONOR_DOWNLOAD_URL = "https://quaternius.com/packs/universalanimationlibrary.html"
+DONOR_FOLDER = Path("sources") / "quaternius_universal_animation_library_standard"
+DEFAULT_DONOR_MOTION = DONOR_FOLDER / "Universal Animation Library[Standard]" / "Unreal-Godot" / "UAL1_Standard.glb"
+
+
+def donor_install_hint(workspace_root: Path) -> str:
+    return (
+        f"Download the free CC0 Universal Animation Library (Standard) from {DONOR_DOWNLOAD_URL} and unzip it into "
+        f"{workspace_root / DONOR_FOLDER}, so that this file exists: {workspace_root / DEFAULT_DONOR_MOTION}"
+    )
 
 
 class MotionClip(StrictModel):
@@ -31,6 +45,15 @@ class MotionClip(StrictModel):
     # it points inside a gitignored workspace; the catalog only records
     # provenance, never the binary itself.
     local_path: str | None = None
+    # Optional for older catalog entries. Missing information is unknown, not compatible.
+    sha256: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{64}$")
+    action_tags: list[str] = Field(default_factory=list)
+    required_equipment: list[str] = Field(default_factory=list)
+    frames_per_second: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    root_motion: str | None = None
+    rest_pose: str | None = None
+    attribution_text: str | None = None
 
 
 class MotionLibrary(StrictModel):
@@ -46,6 +69,17 @@ def load_motion_library(path: str | Path) -> MotionLibrary:
 
 def find_motion_clip(library: MotionLibrary, clip_id: str) -> MotionClip | None:
     return next((clip for clip in library.clips if clip.clip_id == clip_id), None)
+
+
+def search_motion_clips(
+    library: MotionLibrary, *, anatomy_family: str | None = None, action: str | None = None
+) -> list[MotionClip]:
+    """Search catalogued metadata only; this does not establish retarget compatibility or license clearance."""
+    family = anatomy_family.strip().casefold() if anatomy_family else None
+    tag = action.strip().casefold() if action else None
+    return [clip for clip in library.clips
+            if (not family or clip.compatible_anatomy_family.casefold() == family)
+            and (not tag or tag in {value.casefold() for value in clip.action_tags})]
 
 
 def resolve_donor_motion_path(library: MotionLibrary, clip_id: str, *, catalog_dir: Path) -> Path:
@@ -65,4 +99,12 @@ def resolve_donor_motion_path(library: MotionLibrary, clip_id: str, *, catalog_d
             "download it and update the catalog before selecting it at D7"
         )
     local = Path(clip.local_path)
-    return local if local.is_absolute() else (catalog_dir / local)
+    resolved = local if local.is_absolute() else (catalog_dir / local)
+    if clip.sha256 is not None and resolved.is_file():
+        digest = hashlib.sha256()
+        with resolved.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest().casefold() != clip.sha256.casefold():
+            raise ValueError(f"motion clip '{clip_id}' does not match its recorded SHA-256")
+    return resolved

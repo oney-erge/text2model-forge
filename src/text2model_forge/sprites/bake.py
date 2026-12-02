@@ -19,11 +19,14 @@ import io
 import json
 import math
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageFilter
 
+from .. import trace
+from ..surface_registration import register_reference
 from .comfy import ComfyClient
 from .core import ForgeError, package_root, sha256_file, sha256_json, utc_now, write_json
 from .overpaint import (
@@ -37,6 +40,12 @@ from .overpaint import (
 )
 
 BAKE_SCRIPT = package_root() / "blender" / "bake_texture_master.py"
+
+
+def _surface_output_prefix(unit: str, tag: str) -> str:
+    # ComfyUI can return an empty history when an identical SaveImage is cached.
+    # Vary only the output name, keeping the actual generation inputs unchanged.
+    return f"Text2Model/bake/{unit}/{tag}-{uuid.uuid4().hex}"
 
 
 def _texture_block(config: dict[str, Any]) -> dict[str, Any]:
@@ -68,7 +77,7 @@ def grow_edges(image: Image.Image, steps: int = 8) -> Image.Image:
     return result
 
 
-def _run_blender(blender: str, blend_path: Path, mode: str, config_path: Path, work: Path, repo_root: Path, output: Path | None = None) -> None:
+def _run_blender(blender: str, blend_path: Path, mode: str, config_path: Path, work: Path, repo_root: Path, output: Path | None = None, *, extra: tuple[str, ...] = ()) -> None:
     command = [
         blender, "--background", str(blend_path), "--python-exit-code", "1",
         "--python", str(BAKE_SCRIPT), "--",
@@ -79,9 +88,15 @@ def _run_blender(blender: str, blend_path: Path, mode: str, config_path: Path, w
     ]
     if output is not None:
         command.extend(["--output", str(output)])
+    command.extend(extra)
     persisted_error = work / f"blender-{mode}-error.txt"
     if persisted_error.is_file():
         persisted_error.unlink()
+    with trace.span("bake", mode):
+        _launch_blender(blender, command, mode, work, persisted_error)
+
+
+def _launch_blender(blender: str, command: list[str], mode: str, work: Path, persisted_error: Path) -> None:
     if Path(blender).name.lower() == "blender-launcher.exe":
         # Microsoft Store app-execution aliases return code 1 when launched directly
         # through Python, but PowerShell Start-Process resolves the packaged app and
@@ -110,8 +125,9 @@ def _run_blender(blender: str, blend_path: Path, mode: str, config_path: Path, w
         stdout = stdout_path.read_text(encoding="utf-8", errors="replace") if stdout_path.is_file() else result.stdout
         stderr = stderr_path.read_text(encoding="utf-8", errors="replace") if stderr_path.is_file() else result.stderr
     else:
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
         stdout, stderr = result.stdout, result.stderr
+    trace.record_marked_lines(stdout)
     if result.returncode != 0:
         persisted = (
             persisted_error.read_text(encoding="utf-8", errors="replace")
@@ -158,11 +174,25 @@ def bake_texture_master(
     seed = int(style.get("seed", 77))
     steps = int(style.get("steps", 8))
     cfg = float(style.get("cfg", 3.0))
+    sampler = str(style.get("sampler", "dpmpp_sde"))
     denoise = float(block.get("denoise", 0.5))
     control_strength = float(block.get("control_strength", style.get("control_strength", 0.65)))
     view_count = int(block.get("views", 8))
+    # A caller that colors the mesh itself from the painted views (vertex colors) needs neither the Cycles atlas bake
+    # nor the icons rendered from it.
+    project = bool(block.get("project_bake", True))
     positive = str(style.get("prompt", "")).strip()
     positive = f"{positive}. {STYLE_SUFFIX}" if positive else STYLE_SUFFIX
+    reference_value = str(block.get("reference_image") or "").strip()
+    reference = Path(reference_value).resolve() if reference_value else None
+    edge_px = int(block.get("reference_edge_px", 3))
+    facing = float(block.get("reference_facing", 0.35))
+    if not 3 <= edge_px <= 12 or not 0.35 <= facing <= 0.85:
+        raise ForgeError("Reference projection requires an edge guard of 3-12 pixels and facing of 0.35-0.85")
+    if reference is not None:
+        if not reference.is_file():
+            raise ForgeError(f"Approved surface reference is missing: {reference}")
+        positive += ". Match the colors and materials of the approved reference in the first cell."
     negative = str(style.get("negative", "")).strip()
     negative = f"{NEGATIVE}, {negative}" if negative else NEGATIVE
 
@@ -177,6 +207,7 @@ def bake_texture_master(
         "unit": unit,
         "master_sha256": sha256_file(master),
         "bake_script_sha256": sha256_file(BAKE_SCRIPT),
+        "project_bake": project,
         "views": view_count,
         "extra_views": block.get("extra_views"),
         "view_size": int(block.get("view_size", 768)),
@@ -190,10 +221,16 @@ def bake_texture_master(
         "seed": seed,
         "steps": steps,
         "cfg": cfg,
+        "sampler": sampler,
         "denoise": denoise,
         "control_strength": control_strength,
         "positive": positive,
         "negative": negative,
+        "reference_sha256": sha256_file(reference) if reference else None,
+        "reference_flatten": block.get("reference_flatten", "palette"),
+        "reference_edge_px": edge_px,
+        "reference_facing": facing,
+        "reference_registration_version": 1,
         "anchor_sha256": sha256_file(anchor_path) if anchor_path.is_file() else None,
     })
 
@@ -217,6 +254,43 @@ def bake_texture_master(
         with Image.open(views_folder / f"depth_{index:02d}.png") as source:
             depths.append(source.convert("RGB"))
 
+    # Imported glTF +Z becomes Blender -Y. The camera at yaw 0 sees that
+    # side; the first orbit camera is at yaw 180 and sees the opposite side.
+    # Silhouette similarity alone cannot distinguish a front from a back.
+    registration = {"status": "not_requested", "version": 1}
+    if reference is not None:
+        try:
+            front_index = min(range(len(metadata["views"])),
+                              key=lambda i: abs((float(metadata["views"][i]["yaw_deg"]) + 180) % 360 - 180))
+            with Image.open(reference) as source:
+                aligned = register_reference(source, [views[front_index]], flatten=str(block.get("reference_flatten", "palette")),
+                                             edge_px=edge_px)
+            registration = {"status": "registered" if aligned.iou >= 0.8 else "insufficient_overlap",
+                            "version": 1, "view_index": front_index, "iou": aligned.iou,
+                            "scale": aligned.scale, "offset": list(aligned.offset),
+                            "camera": metadata["views"][front_index],
+                            "flatten": str(block.get("reference_flatten", "palette")),
+                            "edge_px": edge_px, "facing": facing}
+            aligned.agreement.save(views_folder / "reference_agreement.png")
+            if registration["status"] == "registered":
+                # Guard both silhouettes and abrupt depth boundaries. The depth map
+                # is in camera space and does not need to be inferred from the image.
+                depth = depths[front_index].convert("L")
+                import numpy as np
+                high = np.asarray(depth.filter(ImageFilter.MaxFilter(2 * edge_px + 1)), dtype=np.int16)
+                low = np.asarray(depth.filter(ImageFilter.MinFilter(2 * edge_px + 1)), dtype=np.int16)
+                safe = np.asarray(aligned.agreement).copy()
+                safe[(high - low) > 12] = 0
+                aligned.image.putalpha(Image.fromarray(safe, "L"))
+                aligned.image.save(views_folder / "reference_registered.png")
+                registration["safe_pixels"] = int(np.count_nonzero(safe))
+                if not registration["safe_pixels"]:
+                    registration["status"] = "no_safe_pixels"
+        except (ValueError, OSError) as exc:
+            registration = {"status": "unavailable", "version": 1, "reason": str(exc)}
+    metadata["reference_projection"] = registration
+    write_json(work / "views.json", metadata)
+
     client = ComfyClient(base_url)
     available = client.checkpoints()
     if checkpoint not in available:
@@ -235,8 +309,8 @@ def bake_texture_master(
         control_name = upload(control, f"{unit}_bake_{tag}_ctl.png") if control is not None else None
         workflow = build_overpaint_workflow(
             checkpoint, positive, negative, uploaded, seed, steps, cfg, denoise,
-            f"Text2Model/bake/{unit}/{tag}",
-            control_image=control_name, control_strength=control_strength,
+            _surface_output_prefix(unit, tag),
+            control_image=control_name, control_strength=control_strength, sampler_name=sampler,
         )
         prompt_id = client.submit(workflow)
         history = client.wait(prompt_id, timeout_seconds=timeout_seconds)
@@ -254,7 +328,22 @@ def bake_texture_master(
     # The persistent anchor keeps the bake in the same visual family as everything the
     # unit has ever shown the owner.  Create it from the front view when absent.
     anchor_created = False
-    if anchor_path.is_file():
+    if reference is not None:
+        with Image.open(reference) as source:
+            cutout = source.convert("RGBA")
+        bounds = cutout.getchannel("A").getbbox()
+        if bounds is None:
+            raise ForgeError("The approved surface reference has no visible pixels.")
+        cutout = cutout.crop(bounds)
+        cutout.thumbnail((int(cell * 0.85), int(cell * 0.85)), Image.Resampling.LANCZOS)
+        anchor_image = Image.new("RGB", (cell, cell), BACKGROUND)
+        anchor_image.paste(cutout, ((cell - cutout.width) // 2, (cell - cutout.height) // 2), cutout)
+        anchor_depth = depths[0].resize((cell, cell), Image.Resampling.LANCZOS)
+        anchors_folder.mkdir(parents=True, exist_ok=True)
+        anchor_image.save(anchor_path, "PNG")
+        anchor_depth.save(anchor_depth_path, "PNG")
+        anchor_created = True
+    elif anchor_path.is_file():
         anchor_image = Image.open(anchor_path).convert("RGB")
         anchor_depth = (
             Image.open(anchor_depth_path).convert("RGB")
@@ -296,9 +385,10 @@ def bake_texture_master(
         painted.save(painted_path, "PNG")
         painted_hashes[painted_path.name] = sha256_file(painted_path)
 
-    _run_blender(blender, master, "project-bake", config_path, work, repo_root, output=baked)
-    if not baked.is_file():
-        raise ForgeError(f"Projection bake reported success but no baked master exists: {baked}")
+    if project:
+        _run_blender(blender, master, "project-bake", config_path, work, repo_root, output=baked)
+        if not baked.is_file():
+            raise ForgeError(f"Projection bake reported success but no baked master exists: {baked}")
 
     icons_value = str(block.get("icons_output") or "").strip()
     icons_folder = (
@@ -306,9 +396,10 @@ def bake_texture_master(
         if icons_value
         else work / "icons"
     )
-    _run_blender(blender, baked, "icons", config_path, work, repo_root, output=icons_folder)
+    if project and block.get("icons", True):
+        _run_blender(blender, baked, "icons", config_path, work, repo_root, output=icons_folder)
 
-    manifest = json.loads((work / "bake-manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads((work / "bake-manifest.json").read_text(encoding="utf-8")) if project else {"objects": []}
     provenance = {
         "schema_version": 1,
         "stage": "texture-master-bake",
@@ -317,7 +408,7 @@ def bake_texture_master(
         "master": str(master),
         "master_sha256": sha256_file(master),
         "baked_master": str(baked),
-        "baked_sha256": sha256_file(baked),
+        "baked_sha256": sha256_file(baked) if project else "",
         "views": view_count,
         "checkpoint": checkpoint,
         "checkpoint_sha256": model_hash(checkpoint),
@@ -333,6 +424,12 @@ def bake_texture_master(
         "anchor": str(anchor_path),
         "anchor_sha256": sha256_file(anchor_path),
         "anchor_created": anchor_created,
+        "reference_sha256": sha256_file(reference) if reference else None,
+        "reference_registration_version": 1,
+        "reference_registration": registration,
+        "reference_flatten": block.get("reference_flatten", "palette"),
+        "reference_edge_px": edge_px,
+        "reference_facing": facing,
         "painted_views_sha256": painted_hashes,
         "atlases": manifest.get("objects", []),
         "icons": str(icons_folder),

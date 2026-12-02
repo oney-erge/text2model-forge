@@ -25,6 +25,7 @@ Usage:
 """
 
 import argparse
+import time
 import json
 import math
 import os
@@ -48,6 +49,9 @@ def parse_args():
     parser.add_argument("--work", required=True, help="bake working folder (views/, atlases/, manifest)")
     parser.add_argument("--repo-root", required=True)
     parser.add_argument("--output", help="baked .blend destination (project-bake) or icon folder (icons)")
+    parser.add_argument("--beauty-only", action="store_true", help="render-views without depth maps (verification)")
+    parser.add_argument("--albedo", action="store_true", help="render the persistent vertex colours without lighting")
+    parser.add_argument("--view-index", type=int, help="render only this orbit view")
     return parser.parse_args(raw)
 
 
@@ -119,6 +123,9 @@ def flat_scene(resolution):
         )
     except TypeError:
         scene.render.engine = "BLENDER_EEVEE"
+    # 16 samples differ from the default 64 on well under 1% of pixels and render several times faster.
+    if hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
+        scene.eevee.taa_render_samples = 16
     scene.render.resolution_x = resolution
     scene.render.resolution_y = resolution
     scene.render.resolution_percentage = 100
@@ -205,9 +212,36 @@ def build_depth_tree(distance):
     return tree
 
 
+def _trace(name, seconds, **attrs):
+    """A timed step for the run trace; the parent process reads these lines from stdout."""
+    print("TEXT2MODEL_FORGE_TRACE " + json.dumps(
+        {"kind": "blender", "name": name, "seconds": round(seconds, 4), **attrs}, default=str), flush=True)
+
+
 def render_still(scene, filepath):
     scene.render.filepath = filepath
+    started = time.perf_counter()
     bpy.ops.render.render(write_still=True)
+    _trace("render", time.perf_counter() - started, view=os.path.basename(filepath), engine=scene.render.engine,
+           size=scene.render.resolution_x)
+
+
+def mesh_bounds(scene):
+    """World-space corners of every mesh that renders."""
+    corners = [obj.matrix_world @ Vector(corner) for obj in scene.objects
+               if obj.type == "MESH" and not obj.hide_render for corner in obj.bound_box]
+    if not corners:
+        raise RuntimeError("the master has no renderable mesh to frame")
+    low = Vector(tuple(min(c[i] for c in corners) for i in range(3)))
+    high = Vector(tuple(max(c[i] for c in corners) for i in range(3)))
+    return low, high
+
+
+def fitted_scale(extents, elevation_deg, margin=1.06):
+    """Orthographic width that holds the whole bounding box seen from any yaw at this elevation."""
+    horizontal = math.hypot(extents.x, extents.y)
+    elevation = math.radians(abs(elevation_deg))
+    return margin * max(horizontal, extents.z * math.cos(elevation) + horizontal * math.sin(elevation))
 
 
 def render_views(args, config):
@@ -221,6 +255,35 @@ def render_views(args, config):
 
     apply_bake_pose(config)
     scene, camera = flat_scene(resolution)
+    if args.albedo:
+        # Preserve the material's actual base-color graph, including UV
+        # textures or vertex colors; replacing all materials with a vertex
+        # attribute would render PBR-textured assets black.
+        for obj in visible_meshes():
+            for material in obj.data.materials:
+                if material is None or not material.use_nodes:
+                    raise RuntimeError("Unlit colour measurement requires node materials")
+                nodes, links = material.node_tree.nodes, material.node_tree.links
+                principled = next((node for node in nodes if node.bl_idname == "ShaderNodeBsdfPrincipled"), None)
+                output = next((node for node in nodes if node.bl_idname == "ShaderNodeOutputMaterial" and node.is_active_output), None)
+                if principled is None or output is None:
+                    raise RuntimeError(f"Cannot measure base colour for material {material.name}")
+                base = principled.inputs["Base Color"]
+                emission = nodes.new("ShaderNodeEmission")
+                if base.is_linked:
+                    links.new(base.links[0].from_socket, emission.inputs["Color"])
+                else:
+                    emission.inputs["Color"].default_value = base.default_value
+                links.new(emission.outputs["Emission"], output.inputs["Surface"])
+    # "bounds" frames every view from the mesh itself. A static asset's mesh is in the generator's units, not the spec's
+    # metres, and framing from the spec cut off the seat and feet: a quarter of the vertices were never painted.
+    fit = block.get("view_fit") == "bounds"
+    extents = None
+    if fit:
+        low, high = mesh_bounds(scene)
+        extents = high - low
+        target = (low + high) / 2
+        ortho_scale = fitted_scale(extents, elevation)
     scene.view_layers[0].use_pass_z = True
     depth_tree = build_depth_tree(distance)
 
@@ -251,9 +314,20 @@ def render_views(args, config):
     for extra in block.get("extra_views", [{"yaw": 210.0, "elevation": 58.0}, {"yaw": 330.0, "elevation": 58.0}]):
         specs.append((float(extra["yaw"]), float(extra["elevation"])))
     for index, (yaw, view_elevation) in enumerate(specs):
+        if args.view_index is not None and index != args.view_index:
+            continue
+        if fit:
+            ortho_scale = fitted_scale(extents, view_elevation)
         orbit_camera(camera, yaw, view_elevation, distance, target, ortho_scale)
         right, up, forward = camera_axes(camera)
         render_still(scene, os.path.join(views_folder, f"view_{index:02d}.png"))
+        if args.beauty_only:
+            metadata["views"].append({
+                "index": index, "yaw_deg": yaw, "camera_location": list(camera.location), "right": list(right),
+                "up": list(up), "forward": list(forward), "ortho_scale": ortho_scale,
+                "depth_from_min": distance - DEPTH_HALF_RANGE, "depth_from_max": distance + DEPTH_HALF_RANGE,
+            })
+            continue
         if hasattr(scene, "compositing_node_group"):
             scene.compositing_node_group = depth_tree
         else:
@@ -642,19 +716,20 @@ def main():
         render_icons(args, config)
 
 
-try:
-    main()
-except Exception:
-    # Microsoft Store Blender does not forward background stdout/stderr through its
-    # app-execution alias. Persist the traceback beside the stage so orchestrators can
-    # still diagnose a failed, resumable bake.
-    import traceback
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        # Microsoft Store Blender does not forward background stdout/stderr through its
+        # app-execution alias. Persist the traceback beside the stage so orchestrators can
+        # still diagnose a failed, resumable bake.
+        import traceback
 
-    raw = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    if "--work" in raw:
-        folder = os.path.abspath(raw[raw.index("--work") + 1])
-        os.makedirs(folder, exist_ok=True)
-        mode = raw[raw.index("--mode") + 1] if "--mode" in raw else "unknown"
-        with open(os.path.join(folder, f"blender-{mode}-error.txt"), "w", encoding="utf-8") as handle:
-            handle.write(traceback.format_exc())
-    raise
+        raw = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+        if "--work" in raw:
+            folder = os.path.abspath(raw[raw.index("--work") + 1])
+            os.makedirs(folder, exist_ok=True)
+            mode = raw[raw.index("--mode") + 1] if "--mode" in raw else "unknown"
+            with open(os.path.join(folder, f"blender-{mode}-error.txt"), "w", encoding="utf-8") as handle:
+                handle.write(traceback.format_exc())
+        raise

@@ -21,9 +21,9 @@
 # subprocess this environment cannot verify against.
 
 [studio]                              # WIRED -- StudioRun construction
-model = "qwen3_6_27b"                 # LocalDeploy/Ollama model id for Qwen review and the optimizer
+model = "qwen3.5:9b"                  # vision model for Qwen review and the optimizer (Ollama tag)
 comfy_url = "http://127.0.0.1:8188"
-localdeploy_url = "http://127.0.0.1:8000/v1"
+localdeploy_url = "http://127.0.0.1:11434/v1"  # any OpenAI-compatible server
 concept_backend = "auto"              # auto | qwen_image_2512 | qwen_image_edit_2511 | sdxl | z_image_turbo
 checkpoint = "dreamshaper_xl_v2_turbo.safetensors"
 style_lora = ""                         # Optional user-supplied SDXL style LoRA; disabled by default
@@ -39,7 +39,7 @@ prop_lora_strength = 0.6
 #                 monolithic call returned `equipment: []` in ~119s and failed
 #                 the handedness contract, while chunked compiled the same
 #                 knight correctly in ~18s. See src/text2model_forge/chunked_spec.py.
-spec_strategy = "monolithic"
+spec_strategy = "chunked"
 # Per-call ceiling for the LLM endpoint. A hosted endpoint answers in
 # seconds; a local 8B model generating a multi-array chunk can legitimately
 # take longer, and a timeout is indistinguishable at the gate from a real
@@ -64,18 +64,59 @@ gpu_unload_timeout_seconds = 45
 # when it lowers a memory-driving parameter; unchanged OOM retries are blocked.
 automatic_retry_limit = 2
 # At most this many deterministically pre-ranked candidates are placed on the
-# VLM comparison board, preserving its limited visual context.
-concept_review_limit = 3
+# VLM comparison board, preserving its limited visual context. The qualified
+# reviewer accepts one or two images (StudioQwen.review_concepts refuses more),
+# so this cannot exceed 2. Candidates beyond it are still generated, scored and
+# shown as selectable supporting evidence; they just are not put to the model.
+# (It used to default to 3, which made the first live review of a 3-candidate
+# run fail with "accepts one or two concept images".)
+concept_review_limit = 2
 
-[optimizer]                           # DOCUMENTED -- see resources/adapters/optimize_short_biped_rig.py
-# The LLM optimizer (src/text2model_forge/optimizer.py) is a separate, explicitly
-# invoked research loop today, not an automatic step inside D0-D10. Its
-# first six-attempt episode retained the baseline rather than improving
-# it, so "enabled" here documents intent for when/if it is wired into the
-# main flow; it does not currently gate anything in studio_pipeline.py.
-enabled = false
-mode = "advise"                       # advise (propose only) | auto (apply without a human look)
-max_attempts = 2                      # matches LocalDeployOptimizer's structured-output retry budget
+# -- Who signs off, and whether the judge fixes things ----------------------------------------------------
+# [autonomy] and [optimizer] are WIRED: StudioRun carries both, and studio_pipeline.py / studio_autonomy.py
+# read them. Every gate still runs the Qwen review; autonomy only decides who records the decision.
+
+[autonomy]                            # WIRED -- see src/text2model_forge/autonomy.py
+# 1 Guided      you approve every visible stage (D1, D2, D3, D4, D7, D8, D10); the optimizer's proposed fix is
+#               shown to you and applied only if you choose it.
+# 2 Checkpoints you pick the concept (D1) and approve the final asset (D10); the AI judge decides D4, D7 and D8
+#               when its hard checks pass and its confidence is at least min_judge_confidence, else it asks you.
+# 3 Autopilot   never asks. The AI judge decides every gate, including D10. When it cannot clear a stage it
+#               ships the best attempt flagged "needs attention" (on_stuck = "deliver_best") or stops ("fail").
+level = 2
+min_judge_confidence = 0.65
+on_stuck = "deliver_best"             # ask | deliver_best | fail   (level 3 never asks)
+max_ai_rejections = 2                 # corrections the judge may request at one gate before it counts as stuck
+retry_escalated_gates = false         # more judge attempts at a gate opened by running out of attempts or plateauing
+human_stages = []                     # force a person at these stages whatever the level, e.g. ["D1"]
+ai_stages = []                        # let the judge decide here even when the level would ask you
+# An asset whose final approval was made by the AI judge is not marked releasable until a person confirms it.
+release_requires_human = true
+
+[optimizer]                           # WIRED -- see src/text2model_forge/stage_optimizer.py
+# When a stage misses its goal the vision model proposes ONE typed correction from that stage's allowlist
+# (never code or paths), the stage retries with it, and a blinded A/B referee decides whether the attempt beat
+# the best one so far. Set enabled = false to get the older behaviour: re-roll the seed and retry.
+enabled = true
+mode = "auto"                         # auto applies the proposal; advise records it and changes nothing
+chooser = "model"                     # model | preset (first playbook change, no model call) | retry (change nothing)
+# D1 and D8 act at an AI-decided gate (D8 repaints); D2 and D3 act inside the stage; D10 sends a requirement the
+# final asset misses back to D1, D2 or D8.
+stages = ["D1", "D2", "D3", "D8", "D10"]
+max_attempts = 3
+# Stop after this many corrections in a row without a material improvement. In the clean-machine runs no correction
+# after a first non-improvement ever improved, and each cost a full attempt.
+plateau_limit = 1
+blinded_comparison = true
+min_confidence = 0.35
+log_episodes = true                   # optimizer/episodes.jsonl in the run: proposal, applied values, outcome
+
+[budgets]                             # WIRED -- see src/text2model_forge/run_policy.py
+# Unset means unlimited. The output limits default from the brief's intended use (a game asset gets 100k
+# triangles and 25 MB) when you set neither.
+# max_run_minutes = 60        # minutes of pipeline work; waiting at a gate does not count
+# max_triangles = 100000
+# max_glb_megabytes = 25
 
 [asset]                               # DOCUMENTED -- simple-tier request shape
 asset_kind = "character"              # character | creature | prop | architecture | environment | material | vfx
@@ -125,6 +166,11 @@ sprite_views = 8
 # consumed lives in [adapter_defaults] at the bottom instead of pretending
 # to be pipeline configuration.
 
+[stages.D1]                           # WIRED -- concept requirement checks
+# When the brief asks for counted parts ("three-legged"), the vision model checks every concept, and D1 keeps
+# generating until one passes, up to this many (Z-Image Turbo takes about 1.5 s each once loaded).
+requirement_max_candidates = 6
+
 [stages.D2]                           # WIRED -- image-to-3D
 # D2 turns the concept image YOU APPROVED at D1 into a mesh. The approved
 # image is the input; D2 does not render a new one.
@@ -146,6 +192,12 @@ steps = 20
 cfg = 8.0
 octree_resolution = 256               # 128 is faster/coarser, 384 finer and slower
 seed = 7132026
+# How D2 decides once its measured checks pass. "checklist": one narrow question, "does the mesh have the concept's
+# parts?", on the front and 45-degree views; only a "no" in both view orders rejects. "broad": the older "is this a
+# credible cleanup input?" review. On 27 November 2026 the broad review vetoed 28 of 54 failed attempts although
+# every measured check passed (legs hiding behind each other read as "missing leg"). The broad review still runs when
+# the mesh cannot be measured.
+review = "checklist"
 timeout_seconds = 1800
 # Only read when backend is a subprocess worker, not for hunyuan3d:
 worker_id = "trellis2.4b"
@@ -154,6 +206,9 @@ texture_size = 2048
 
 [stages.D3]                           # WIRED -- Blender cleanup
 render_size = 512
+# auto keeps all components for static assets and keeps the largest for deformable assets.
+# Set keep_largest explicitly only when losing separate parts is acceptable; none keeps all.
+component_policy = "auto"
 maximum_material_change_fraction = 0.03
 weld_distance = 0.00005               # deformable assets only; static uses 0.0
 timeout_seconds = 900
@@ -170,7 +225,8 @@ timeout_seconds = 900
 # to 28,491 (a 6% dent) and D3 failed its gate; voxel remesh took it to 0 in
 # 0.5 s on CPU. A non-manifold edge has three or more faces on it and no
 # duplicate vertices to merge, so no weld distance can ever fix one.
-manifold_policy = "weld_only"
+# "auto" (default) is if_needed after an isosurface generator (hunyuan3d) and weld_only otherwise.
+manifold_policy = "auto"
 # Voxel size as a fraction of the asset's longest axis, so it is independent
 # of asset scale.
 #
@@ -194,6 +250,8 @@ voxel_fraction = 0.003
 # unweighted, maximum_influences 0. The same pipeline succeeded at 151k. So
 # remesh fine to decide topology, then collapse to decide density; D8's
 # texture bake recovers the surface detail either step gives up.
+# A run with a triangle budget (its intended use, or [budgets].max_triangles) caps this at half the budget: the
+# remesh counts quads and the collapse turns each into two triangles.
 voxel_target_faces = 180000
 # Visual-change budget that applies ONLY when a voxel remesh actually ran.
 # maximum_material_change_fraction above assumes cleanup barely moves a
@@ -217,6 +275,39 @@ timeout_seconds = 3600
 # or whose file has not been downloaded fails loudly rather than silently
 # retargeting a motion you did not choose.
 donor_motion_id = ""
+
+[stages.D10]                          # WIRED -- final review
+# How the delivered asset is judged (D10_runtime/iteration-NN/judge.json):
+#   "decide" -- measured checks plus narrow visual questions give the verdict (the default);
+#   "shadow" -- the broad "would you ship it?" review decides, measured failures overrule it, the questions are recorded;
+#   "off"    -- broad review with the measured veto, no extra views or questions.
+# On qwen3.5:9b the broad review rejected every clean stool and approved 3 of 17 broken ones; the checklist 0 of 17.
+checklist = "decide"
+
+[stages.D8]                           # WIRED -- surface painting (static assets)
+  # "views" uses the existing ComfyUI painter; "trellis2" textures the current mesh using the approved concept.
+  # TRELLIS.2 is experimental, requires a configured worker and is currently limited to static assets.
+  backend = "views"
+  # Executable and fixed arguments for resources/adapters/trellis2_texture_worker.py or its WSL launcher.
+  # Set in machine-local config; model weights, DINO access and dependency licenses must be reviewed there.
+  trellis2_command = []
+  trellis2_resolution = 512
+  trellis2_texture_size = 1024
+  # Preserve concept colours directly on visible geometry; palette reduces painted lighting, none preserves pixels.
+  reference_flatten = "palette"
+  # Guard pixels near silhouette and depth edges; the optimizer may only make this guard more conservative.
+  reference_edge_px = 3
+  # Require the surface to face the reference camera; repairs may only raise this threshold.
+  reference_facing = 0.35
+# How much the painter may repaint the flat semantic base colour. 0.44 painted a grainless wooden stool; 0.8 showed
+# grain and wear on the same mesh with the same coverage (one stool, 27 Nov). Animated characters keep 0.44.
+denoise = 0.8
+# At most this many paint sampler steps (0: no cap). It only lowers a checkpoint's own count (28 for SDXL base) and
+# never raises a Turbo/Lightning model's 7.
+# Replayed on 27 Nov 2026 (RTX 5090, SDXL base, denoise 0.8) on a stool, a crate and a chair: 28 steps took 28 s for
+# the whole bake, 16 took 22.5 s, 10 took 19.5 s, with no visible difference in grain or colour on the review boards
+# and a similar measured paint change (forge-bench/d8-replay-20261127).
+steps = 10
 
 [stages.D9]                           # WIRED -- delivery render (static/prop path)
 render_size = 768

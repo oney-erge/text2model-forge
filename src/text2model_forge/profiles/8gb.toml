@@ -36,7 +36,7 @@ device_policy = "gpu_compute_only"
 gpu_safety_margin_gb = 0.75
 gpu_unload_timeout_seconds = 60
 automatic_retry_limit = 2
-concept_review_limit = 3
+concept_review_limit = 2
 
 # A local small model generating a multi-array chunk is legitimately slower
 # than a hosted endpoint; a timeout here is indistinguishable at the gate

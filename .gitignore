@@ -1,6 +1,7 @@
 # Machine-local config: real binary paths and env vars, never portable.
 .setup/
 config.local.toml
+config.local.toml.core-backup
 config.local.json
 # The container sample has no machine paths or credentials and is intentionally
 # versioned; only the repository-root machine config stays ignored.

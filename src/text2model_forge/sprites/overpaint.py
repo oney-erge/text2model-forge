@@ -33,15 +33,12 @@ from .core import ForgeError, sha256_file, sha256_json, utc_now, write_json
 WORK_SIZE = 768
 BACKGROUND = (40, 44, 52)
 DEPTH_CONTROLNET = "controlnet_depth_sdxl_xinsir.safetensors"
-STYLE_SUFFIX = (
-    "dark high fantasy hand-painted game art, grim muted desaturated palette, battle-worn "
-    "blackened metal with sharp cold highlights, gritty painted armor and cloth texture, "
-    "deep shadows, painterly brushwork, readable stylized forms, dramatic moody lighting"
-)
+# Appended to every paint prompt. It asks only for readable, detailed material; an asset's look comes from its own
+# prompt. (A franchise-like style here painted a wooden stool as battle-worn blackened metal.)
+STYLE_SUFFIX = "detailed hand-painted game asset texture, crisp material detail, consistent materials, even soft lighting"
 NEGATIVE = (
-    "photo, photorealistic, plastic, toy, lego, minecraft, voxel, blocky, cartoon sticker, "
-    "flat untextured surfaces, blurry, soft focus, changed pose, extra limbs, extra weapons, "
-    "text, watermark, frame, border"
+    "blurry, soft focus, flat untextured surfaces, changed pose, extra limbs, extra parts, text, watermark, "
+    "frame, border"
 )
 INTEGRITY_MIN_PIXELS = 30
 INTEGRITY_MIN_DISTANCE = 16.0
@@ -52,6 +49,18 @@ def _config_block(config: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(block, dict) or not block.get("enabled"):
         raise ForgeError("Character config has no enabled 'overpaint' block")
     return block
+
+
+def sampler_settings(checkpoint: str) -> tuple[int, float, str]:
+    """Steps, guidance and sampler that suit the checkpoint.
+
+    A distilled Turbo/Lightning/Hyper model paints in a few steps at low guidance. Giving a base SDXL model those
+    settings painted every surface a flat, grainless colour (measured on a wooden stool).
+    """
+    name = checkpoint.lower()
+    if any(tag in name for tag in ("turbo", "lightning", "hyper")):
+        return 7, 2.5, "dpmpp_sde"
+    return 28, 6.0, "dpmpp_2m"
 
 
 def build_overpaint_workflow(
@@ -67,6 +76,7 @@ def build_overpaint_workflow(
     control_image: str | None = None,
     controlnet: str = DEPTH_CONTROLNET,
     control_strength: float = 0.65,
+    sampler_name: str = "dpmpp_sde",
 ) -> dict[str, Any]:
     workflow = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": checkpoint}},
@@ -84,7 +94,7 @@ def build_overpaint_workflow(
                 "seed": int(seed),
                 "steps": int(steps),
                 "cfg": float(cfg),
-                "sampler_name": "dpmpp_sde",
+                "sampler_name": sampler_name,
                 "scheduler": "karras",
                 "denoise": float(denoise),
             },

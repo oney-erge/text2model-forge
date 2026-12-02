@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,7 @@ from typing import Any
 import uuid
 
 from .studio_models import (
+    utc_now,
     StudioEvidence,
     StudioHumanDecision,
     StudioQwenReview,
@@ -189,7 +191,7 @@ class StudioStore:
                 for attempt in range(attempts):
                     try:
                         temporary.replace(path)
-                        return
+                        break
                     except PermissionError:
                         if attempt == attempts - 1:
                             raise
@@ -202,7 +204,16 @@ class StudioStore:
                 except OSError:
                     pass
                 raise
-
+            # A derived snapshot is never a second source of truth. Write it
+            # only after run.json commits, including after invalidation saves.
+            try:
+                from .dossier import build_dossier
+                dossier = self.run_root(run.run_id) / "dossier.json"
+                temporary = dossier.with_suffix(".json.tmp")
+                temporary.write_text(build_dossier(run).model_dump_json(indent=2) + "\n", encoding="utf-8")
+                os.replace(temporary, dossier)
+            except Exception:
+                logging.getLogger(__name__).exception("Could not write derived dossier for %s", run.run_id)
     def list(self) -> list[StudioRun]:
         with self._lock:
             runs = []
@@ -336,7 +347,6 @@ class StudioStore:
                 except OSError:
                     pass
                 raise
-
     def read_events(self, run_id: str) -> list[dict[str, Any]]:
         path = self.run_root(run_id) / "events.jsonl"
         if not path.is_file():
@@ -397,7 +407,10 @@ class StudioStore:
         for downstream in run.stages[index:]:
             downstream.evidence = []
             downstream.qwen_reviews = []
+            downstream.requirement_results = []
             downstream.pending_overrides = {}
+            downstream.revision_request = None
+            downstream.optimizer_proposals = []
             downstream.error = None
             downstream.progress_phase = "waiting"
             downstream.progress_current = 0
@@ -415,6 +428,11 @@ class StudioStore:
             downstream.state = "pending"
             downstream.progress = 0
             downstream.message = reason
+        # A release confirmation vouches for one final asset. Reopening the final gate withdraws it; the event log
+        # keeps the record of who confirmed what.
+        if any(stage.stage_id == "D10" for stage in run.stages[index:]):
+            run.release_confirmed_by = None
+            run.release_confirmed_at = None
 
     def decide(
         self,
@@ -427,8 +445,13 @@ class StudioStore:
         overrides: dict[str, Any] | None = None,
         target_stage_id: str | None = None,
         assisted_by_review_id: str | None = None,
+        actor: str = "human",
+        judge: dict[str, Any] | None = None,
     ) -> StudioRun:
-        """Record one human decision at a stage gate.
+        """Record one decision at a stage gate -- a person's, or the AI judge's under the autonomy policy.
+
+        `actor="ai_judge"` goes through every check and state transition a person's decision does; `judge`
+        carries its provenance (model, review id, confidence, needs_attention, autonomy level).
 
         approve: pick a candidate and unlock the next stage.
         reject: comment required; Qwen's next attempt sees it.
@@ -444,6 +467,8 @@ class StudioStore:
         """
         if decision not in self._DECISIONS:
             raise ValueError(f"decision must be one of {sorted(self._DECISIONS)}")
+        if stage_id == "D10" and decision == "skip":
+            raise ValueError("final approval gate cannot be skipped")
         validate_stage_overrides(overrides)
         if decision == "reject" and not comment.strip():
             raise ValueError("a rejection comment is required so Qwen knows what to improve")
@@ -474,6 +499,8 @@ class StudioStore:
                 )
                 if assisted_review is None:
                     raise ValueError("assisted review must belong to the current stage attempt")
+                if stage.stage_id in {"D2", "D3"} and "qwen_goal_satisfied" not in stage.metrics:
+                    raise ValueError("the review outcome is unavailable; make a manual decision instead")
                 recommended_item = next(
                     (
                         item
@@ -485,7 +512,8 @@ class StudioStore:
                 )
                 assisted_decision = (
                     "approve"
-                    if assisted_review.hard_requirements_satisfied and recommended_item is not None
+                    if (assisted_review.hard_requirements_satisfied and recommended_item is not None
+                        and stage.metrics.get("qwen_goal_satisfied") is not False)
                     else "reject"
                 )
                 if decision != assisted_decision:
@@ -528,6 +556,12 @@ class StudioStore:
                 overrides=overrides or {},
                 target_stage_id=target_stage_id if decision == "rollback" else None,
                 assisted_by_review_id=assisted_by_review_id,
+                actor=actor,
+                judge_model=(judge or {}).get("model"),
+                judge_review_id=(judge or {}).get("review_id"),
+                judge_confidence=(judge or {}).get("confidence"),
+                needs_attention=bool((judge or {}).get("needs_attention", False)),
+                autonomy_level=(judge or {}).get("autonomy_level"),
             )
             stage.human_decisions.append(record)
             if decision != "rollback":
@@ -551,7 +585,16 @@ class StudioStore:
                 stage.message = message_by_decision[decision]
             if decision in {"retry", "edit"}:
                 stage.pending_overrides = overrides or {}
-            run.state = "running"
+            if stage_id == "D10" and decision == "reject":
+                # D10 only assembles evidence; rerunning it cannot repair the
+                # rejected upstream asset. Keep the gate open for rollback or
+                # another explicit decision instead of regenerating the same
+                # package and presenting an unchanged candidate as new.
+                stage.state = "awaiting_review"
+                stage.message = "Final candidate rejected. Roll back to an earlier stage to make a correction."
+                run.state = "awaiting_review"
+            else:
+                run.state = "running"
             event_type_by_decision = {
                 "approve": "gate_approved",
                 "reject": "gate_rejected",
@@ -568,8 +611,32 @@ class StudioStore:
             elif decision == "rollback":
                 assert target_index is not None
                 self._invalidate_from(run, target_index, f"Reopened by a rollback from {stage_id}.")
+                if actor == "human" and comment.strip():
+                    run.stages[target_index].revision_request = record
+                # A rollback may carry the correction for the stage it reopens (the AI judge routing a defect back to
+                # the concept that caused it); invalidation clears stale overrides first, then this one is parked.
+                if overrides:
+                    run.stages[target_index].pending_overrides = dict(overrides)
                 run.current_stage = target_stage_id
             self.save(run)
+            return run
+
+    def confirm_release(self, run_id: str, confirmed_by: str, comment: str = "") -> StudioRun:
+        """A person accepts an asset whose final approval was made by the AI judge.
+
+        Recorded as an event and on the run, never as a rewrite of the AI decision: the history keeps showing
+        who approved what, and this adds who later took responsibility for releasing it.
+        """
+        confirmed_by = confirmed_by.strip()
+        if not confirmed_by:
+            raise ValueError("say who is confirming the release")
+        with self._lock:
+            run = self.load(run_id)
+            if run.stage("D10").state != "approved":
+                raise ValueError("only a run whose final gate is approved can be confirmed for release")
+            run.release_confirmed_by = confirmed_by
+            run.release_confirmed_at = utc_now()
+            self.event(run, "release_confirmed", {"confirmed_by": confirmed_by, "comment": comment.strip()})
             return run
 
     def artifact_path(self, run_id: str, relative_path: str) -> Path:
@@ -578,6 +645,34 @@ class StudioStore:
         if root not in target.parents or not target.is_file():
             raise FileNotFoundError("artifact not found")
         return target
+
+    def active_seconds(self, run_id: str) -> float:
+        """Seconds of pipeline work spent on this run, summed over every resume; the run budget is measured on it."""
+        path = self.run_root(run_id) / "active_time.json"
+        if not path.is_file():
+            return 0.0
+        return float(json.loads(path.read_text(encoding="utf-8")).get("seconds", 0.0))
+
+    def add_active_seconds(self, run_id: str, seconds: float) -> None:
+        """Count time spent on a stage. Kept beside run.json, not in it: this is written after a stage has already
+        published its result, and bumping the run's revision then would make a decision or upload that had just
+        loaded the run fail with a conflict."""
+        if seconds <= 0:
+            return
+        with self._lock:
+            path = self.run_root(run_id) / "active_time.json"
+            temporary = path.with_suffix(".json.tmp")
+            temporary.write_text(json.dumps({"seconds": self.active_seconds(run_id) + seconds}), encoding="utf-8")
+            temporary.replace(path)
+
+    def set_run_budget(self, run_id: str, max_run_minutes: float) -> StudioRun:
+        """Change a stopped run's time limit so it can continue. Recorded, because it changes what the run may cost."""
+        with self._lock:
+            run = self.load(run_id)
+            previous = run.budgets.max_run_minutes
+            run.budgets = run.budgets.model_copy(update={"max_run_minutes": float(max_run_minutes)})
+            self.event(run, "run_budget_changed", {"from_minutes": previous, "to_minutes": float(max_run_minutes)})
+            return run
 
     def set_archived(self, run_id: str, archived: bool) -> StudioRun:
         """Flip a run's dashboard visibility. Never touches `state` or any

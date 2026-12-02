@@ -13,16 +13,15 @@ class SurfaceReviewDecision(StrictModel):
     schema_version: Literal[1] = 1
     identity_preserved: Literal["yes", "mostly", "no", "uncertain"]
     material_readability: Literal["good", "usable_with_soft_defects", "needs_work", "uncertain"]
-    club_consistency: Literal["good", "usable_with_soft_defects", "needs_work", "uncertain"]
+    feature_consistency: Literal["good", "usable_with_soft_defects", "needs_work", "uncertain"]
     cross_view_consistency: Literal["good", "usable_with_soft_defects", "needs_work", "uncertain"]
     visible_defects: list[str] = Field(default_factory=list, max_length=5)
     overall: Literal["ready_for_final_render", "needs_one_bounded_revision", "uncertain"]
     allowed_revision: Literal[
         "none",
         "reduce_denoise",
-        "adjust_skin_palette",
-        "adjust_cloth_leather_contrast",
-        "adjust_club_contrast",
+        "adjust_material_palette",
+        "adjust_material_contrast",
         "repair_projection_seam",
         "reject_candidate",
     ]
@@ -40,10 +39,39 @@ class SurfaceMediatorDecision(StrictModel):
     recommend_more_iteration: bool
 
 
+class SurfaceAppearanceDecision(StrictModel):
+    reference_colors: list[str] = Field(max_length=5)
+    result_colors: list[str] = Field(max_length=5)
+    match: Literal["yes", "no", "uncertain"]
+    difference: str = Field(max_length=300)
+
+
 class LocalDeploySurfaceReviewer:
-    def __init__(self, *, model: str = "qwen3_6_27b") -> None:
-        self.client: LocalDeployStructuredClient[Any] = LocalDeployStructuredClient()
+    def __init__(self, *, model: str = "qwen3.5:9b", base_url: str = "http://127.0.0.1:11434/v1") -> None:
+        self.client: LocalDeployStructuredClient[Any] = LocalDeployStructuredClient(base_url=base_url)
         self.model = model
+
+    def compare_appearance(self, image_content: list[dict[str, Any]]) -> SurfaceAppearanceDecision:
+        return self.client.request(
+            model=self.model,
+            messages=[{
+                "role": "user",
+                "content": [{
+                    "type": "text",
+                    "text": (
+                        "The first image is the approved concept; the second shows the current 3D surface only. "
+                        "List the dominant visible colors of recognizable parts in each image, then decide "
+                        "if those colors and their locations match on visible parts. Do not infer unseen views. "
+                        "Ignore lighting and 3D view differences. If a prominent "
+                        "colored part changes color in another view, answer no. If you cannot see it, answer uncertain."
+                    ),
+                }, *image_content],
+            }],
+            response_model=SurfaceAppearanceDecision,
+            max_attempts=2,
+            temperature=0.0,
+            max_tokens=600,
+        )
 
     def review(
         self,
@@ -65,7 +93,10 @@ class LocalDeploySurfaceReviewer:
                                 "views projected once into one persistent master. The report declares whether the "
                                 "accepted storage is a baked atlas or stable-UV corner colors and lists any rejected "
                                 "intermediate atlas. Review identity, "
-                                "olive skin readability, dark cloth versus leather separation, wooden club clarity, "
+                                "the asset's specified features and materials, their visual separation, "
+                                "and compare the current surface to the approved concept when provided. "
+                                "A major mismatch in colors or material placement is a defect, even when "
+                                "the new surface looks detailed or the brief did not name those colors. "
                                 "projection seams, baked lighting, and consistency across views. You may reason "
                                 "freely, but choose at most one revision from the allowlist and never edit files or "
                                 "emit code. Exact alpha, atlas, source-hash, and workflow metrics are authoritative. "
@@ -101,7 +132,9 @@ class LocalDeploySurfaceReviewer:
                             "type": "text",
                             "text": (
                                 "You are the independent Text2Model surface referee. Check every material critic claim "
-                                "against the same blinded before/current board and exact metrics. Do not reward more "
+                                "against the before/current board, approved concept when provided, and exact metrics. "
+                                "A major color or material mismatch with the approved concept is a real defect. "
+                                "Do not reward more "
                                 "iteration merely because diffusion could add detail. Recommend one bounded revision "
                                 "only for a clear production-visible failure; otherwise advance to final render and "
                                 "human review.\n\n"

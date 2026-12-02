@@ -4,16 +4,28 @@ from __future__ import annotations
 import argparse
 from array import array
 import hashlib
+import importlib.util
 import json
 import math
+import shutil
 import sys
 import time
 import traceback
+from contextlib import contextmanager
 from pathlib import Path
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Quaternion, Vector
+
+_strain_path = Path(__file__).resolve().parents[2] / "src" / "text2model_forge" / "articulation" / "deformation.py"
+_strain_spec = importlib.util.spec_from_file_location("forge_deformation", _strain_path)
+if _strain_spec is None or _strain_spec.loader is None:
+    raise ImportError(f"Cannot load deformation measurements from {_strain_path}")
+_strain_module = importlib.util.module_from_spec(_strain_spec)
+_strain_spec.loader.exec_module(_strain_module)
+edge_strain = _strain_module.edge_strain
 
 
 SUPPORTED_OPERATIONS = {
@@ -26,6 +38,29 @@ SUPPORTED_OPERATIONS = {
     "blender.render_diagnostics",
     "blender.export",
 }
+
+
+# Diagnostic renders are compared pixel by pixel (before and after cleanup), so both sides use the same recipe.
+# At 16 samples EEVEE differs from 64 on 0.01-0.24% of pixels, far under the 3% and 25% visual-change budgets,
+# and renders about three times faster in software.
+DIAGNOSTIC_SAMPLES = 16
+RENDER_RECIPE = f"eevee-{DIAGNOSTIC_SAMPLES}-v2"
+
+
+def _trace(name: str, seconds: float, **attrs: object) -> None:
+    """A timed step for the run trace; the parent process reads these lines from stdout."""
+    print("TEXT2MODEL_FORGE_TRACE " + json.dumps(
+        {"kind": "blender", "name": name, "seconds": round(seconds, 4), **attrs}, default=str), flush=True)
+
+
+@contextmanager
+def _timed(name: str, **attrs: object):
+    started = time.perf_counter()
+    extra: dict[str, object] = {}
+    try:
+        yield extra
+    finally:
+        _trace(name, time.perf_counter() - started, **attrs, **extra)
 
 
 def _arguments() -> argparse.Namespace:
@@ -61,8 +96,12 @@ def _import_asset(path: Path) -> None:
 def _face_components(bm: bmesh.types.BMesh) -> list[list[bmesh.types.BMFace]]:
     remaining = set(bm.faces)
     components: list[list[bmesh.types.BMFace]] = []
-    while remaining:
-        seed = min(remaining, key=lambda item: item.index)
+    # Scan seeds once in the same index order as repeated min(remaining).
+    # Fragmented generated meshes can contain tens of thousands of pieces;
+    # rescanning all remaining faces for every piece is quadratic.
+    for seed in sorted(bm.faces, key=lambda item: item.index):
+        if seed not in remaining:
+            continue
         remaining.remove(seed)
         stack = [seed]
         component: list[bmesh.types.BMFace] = []
@@ -78,49 +117,96 @@ def _face_components(bm: bmesh.types.BMesh) -> list[list[bmesh.types.BMFace]]:
     return sorted(components, key=lambda item: (-len(item), item[0].index if item else -1))
 
 
+def _connected_faces(face_count: int, a, b):
+    """Label each face with the lowest face index of its connected piece (faces a[i] and b[i] share an edge)."""
+    labels = np.arange(face_count, dtype=np.int64)
+    if len(a) == 0:
+        return labels
+    while True:
+        low = np.minimum(labels[a], labels[b])
+        before = labels.copy()
+        np.minimum.at(labels, labels[a], low)
+        np.minimum.at(labels, labels[b], low)
+        while True:
+            jumped = labels[labels]
+            if np.array_equal(jumped, labels):
+                break
+            labels = jumped
+        if np.array_equal(before, labels):
+            return labels
+
+
 def _object_analysis(obj: bpy.types.Object) -> tuple[dict[str, object], list[list[int]]]:
-    bm = bmesh.new()
-    try:
-        bm.from_mesh(obj.data)
-        bm.verts.ensure_lookup_table()
-        bm.edges.ensure_lookup_table()
-        bm.faces.ensure_lookup_table()
-        components = _face_components(bm)
-        used = {vertex for face in bm.faces for vertex in face.verts}
-        finite = all(
-            math.isfinite(value)
-            for vertex in bm.verts
-            for value in tuple(obj.matrix_world @ vertex.co)
-        )
-        inconsistent = 0
-        for edge in bm.edges:
-            if len(edge.link_loops) != 2:
-                continue
-            first, second = edge.link_loops
-            first_direction = (first.vert.index, first.link_loop_next.vert.index)
-            second_direction = (second.vert.index, second.link_loop_next.vert.index)
-            if first_direction == second_direction:
-                inconsistent += 1
-        report = {
-            "name": obj.name,
-            "vertices": len(bm.verts),
-            "edges": len(bm.edges),
-            "faces": len(bm.faces),
-            "components": len(components),
-            "component_faces": [len(component) for component in components],
-            "isolated_vertices": len(bm.verts) - len(used),
-            "degenerate_faces": sum(face.calc_area() <= 1e-12 for face in bm.faces),
-            "boundary_edges": sum(len(edge.link_faces) == 1 for edge in bm.edges),
-            "non_manifold_edges": sum(len(edge.link_faces) > 2 for edge in bm.edges),
-            "inconsistent_winding_edges": inconsistent,
-            "finite_coordinates": finite,
-        }
-        return report, [[face.index for face in component] for component in components]
-    finally:
-        bm.free()
+    """Topology counts and connected pieces (largest first, then lowest face index), computed with numpy.
+
+    The previous face-by-face Python walk took seconds per call on generator output and ran up to eight times per
+    cleanup attempt; this gives identical numbers 4-5x faster.
+    """
+    mesh = obj.data
+    vertex_count, edge_count = len(mesh.vertices), len(mesh.edges)
+    face_count, loop_count = len(mesh.polygons), len(mesh.loops)
+    buffer = np.empty(loop_count, np.int32)
+    mesh.loops.foreach_get("vertex_index", buffer)
+    loop_vertex = buffer.astype(np.int64)
+    mesh.loops.foreach_get("edge_index", buffer)
+    loop_edge = buffer.astype(np.int64)
+    starts = np.empty(face_count, np.int32)
+    totals = np.empty(face_count, np.int32)
+    areas = np.empty(face_count, np.float32)
+    mesh.polygons.foreach_get("loop_start", starts)
+    mesh.polygons.foreach_get("loop_total", totals)
+    mesh.polygons.foreach_get("area", areas)
+    offsets = np.arange(loop_count) - np.repeat(np.cumsum(totals) - totals, totals)
+    face_of_loop = np.empty(loop_count, np.int64)
+    face_of_loop[np.repeat(starts, totals) + offsets] = np.repeat(np.arange(face_count), totals)
+    next_loop = np.arange(loop_count) + 1
+    next_loop[starts + totals - 1] = starts
+    next_vertex = loop_vertex[next_loop]
+    uses = np.bincount(loop_edge, minlength=edge_count)
+    by_edge = np.argsort(loop_edge, kind="stable")
+    sorted_edges = loop_edge[by_edge]
+    shared = sorted_edges[1:] == sorted_edges[:-1]
+    labels = _connected_faces(face_count, face_of_loop[by_edge[:-1][shared]], face_of_loop[by_edge[1:][shared]])
+    ids, inverse, counts = np.unique(labels, return_inverse=True, return_counts=True)
+    ordering = np.lexsort((ids, -counts))
+    grouped = np.argsort(inverse, kind="stable")
+    boundaries = np.concatenate([[0], np.cumsum(counts)])
+    components = [grouped[boundaries[i]:boundaries[i + 1]].tolist() for i in ordering]
+    # Two faces on one edge are wound consistently when they walk it in opposite directions.
+    pairs = by_edge[uses[sorted_edges] == 2]
+    first, second = pairs[0::2], pairs[1::2]
+    inconsistent = int(np.sum((loop_vertex[first] == loop_vertex[second]) & (next_vertex[first] == next_vertex[second])))
+    used = np.zeros(vertex_count, bool)
+    used[loop_vertex] = True
+    coordinates = np.empty(vertex_count * 3, np.float32)
+    mesh.vertices.foreach_get("co", coordinates)
+    matrix = np.array(obj.matrix_world, dtype=np.float64)
+    world = coordinates.reshape(-1, 3).astype(np.float64) @ matrix[:3, :3].T + matrix[:3, 3]
+    report = {
+        "name": obj.name,
+        "vertices": vertex_count,
+        "edges": edge_count,
+        "faces": face_count,
+        "components": int(len(ids)),
+        "component_faces": counts[ordering].tolist(),
+        "isolated_vertices": int(vertex_count - used.sum()),
+        "degenerate_faces": int(np.sum(areas <= 1e-12)),
+        "boundary_edges": int(np.sum(uses == 1)),
+        "non_manifold_edges": int(np.sum(uses > 2)),
+        "inconsistent_winding_edges": inconsistent,
+        "finite_coordinates": bool(np.isfinite(world).all()),
+    }
+    return report, components
 
 
 def analyze_scene(*, include_face_indices: bool = False) -> dict[str, object]:
+    with _timed("analyze") as span:
+        report = _analyze_scene(include_face_indices=include_face_indices)
+        span["faces"] = report["faces"]
+        return report
+
+
+def _analyze_scene(*, include_face_indices: bool = False) -> dict[str, object]:
     objects: list[dict[str, object]] = []
     component_records: list[dict[str, object]] = []
     for obj in _mesh_objects():
@@ -210,7 +296,9 @@ def voxel_remesh_to_manifold(
         bpy.context.view_layer.objects.active = obj
         obj.data.remesh_voxel_size = voxel_size
         obj.data.remesh_voxel_adaptivity = 0.0
-        bpy.ops.object.voxel_remesh()
+        with _timed("remesh_openvdb") as span:
+            bpy.ops.object.voxel_remesh()
+            span["faces"] = len(obj.data.polygons)
         bm = bmesh.new()
         bm.from_mesh(obj.data)
         if bm.faces:
@@ -248,7 +336,8 @@ def voxel_remesh_to_manifold(
                 modifier.decimate_type = "COLLAPSE"
                 modifier.ratio = ratio
                 modifier.use_collapse_triangulate = True
-                bpy.ops.object.modifier_apply(modifier=modifier.name)
+                with _timed("decimate", faces_in=len(obj.data.polygons), ratio=round(ratio, 4)):
+                    bpy.ops.object.modifier_apply(modifier=modifier.name)
             decimated = analyze_scene()
 
     after = decimated or remeshed
@@ -262,6 +351,25 @@ def voxel_remesh_to_manifold(
         "after_remesh": remeshed,
         "after": after,
     }
+
+
+def _topology_failures(analysis: dict[str, object], minimum_components: int, maximum_components: int) -> list[str]:
+    """Which export hard gates an analysis fails, in numbers. A bare "failed the topology gates" told neither a person
+    nor the optimizer what to change: floating fragments, open edges and non-manifold edges need different fixes."""
+    failures = []
+    components = int(analysis["connected_components"])
+    if not minimum_components <= components <= maximum_components:
+        failures.append(f"{components} connected components (allowed {minimum_components} to {maximum_components})")
+    for key, label in (
+        ("boundary_edges", "open boundary edges"),
+        ("non_manifold_edges", "non-manifold edges"),
+        ("inconsistent_winding_edges", "inconsistently wound edges"),
+    ):
+        if int(analysis[key]):
+            failures.append(f"{int(analysis[key])} {label} (allowed 0)")
+    if not analysis["finite_coordinates"]:
+        failures.append("non-finite vertex coordinates")
+    return failures
 
 
 def keep_largest_component(*, weld_distance: float = 0.0) -> dict[str, object]:
@@ -825,6 +933,9 @@ def _evaluated_pose_report(
         minimum = Vector(tuple(min(point[axis] for point in positions) for axis in range(3)))
         maximum = Vector(tuple(max(point[axis] for point in positions) for axis in range(3)))
         extents = maximum - minimum
+        edges = np.empty(len(obj.data.edges) * 2, dtype=np.int32)
+        obj.data.edges.foreach_get("vertices", edges)
+        strain = edge_strain(np.asarray(rest_positions), np.asarray(positions), edges.reshape(-1, 2))
         hard_failures: list[str] = []
         if len(positions) != len(rest_positions) or len(areas) != len(rest_areas):
             hard_failures.append("topology_changed")
@@ -843,6 +954,7 @@ def _evaluated_pose_report(
             "bounds_minimum": list(minimum),
             "bounds_maximum": list(maximum),
             "bounds_extents": list(extents),
+            "edge_strain": strain,
             "hard_failures": hard_failures,
             "gate_passed": not hard_failures,
         }
@@ -1835,10 +1947,51 @@ def render_diagnostics(
     *,
     size: int = 512,
     bounds_override: tuple[Vector, Vector] | None = None,
+    render_materials: bool = False,
+    judge_views: bool = False,
+) -> list[Path]:
+    # EEVEE can render the object's original material despite the view-layer
+    # override. Use the same temporary material on both sides of the geometry
+    # comparison, and restore every slot even if rendering fails.
+    material = bpy.data.materials.get("Text2ModelDiagnosticMaterial") or bpy.data.materials.new("Text2ModelDiagnosticMaterial")
+    original_slots = []
+    added_slots = []
+    original_override = bpy.context.view_layer.material_override
+    try:
+        if render_materials:
+            bpy.context.view_layer.material_override = None
+        else:
+            for obj in _mesh_objects():
+                if not obj.material_slots:
+                    obj.data.materials.append(material)
+                    added_slots.append(obj.data)
+                for slot in obj.material_slots:
+                    original_slots.append((slot, slot.material))
+                    slot.material = material
+        return _render_diagnostics(output_root, prefix, size=size, bounds_override=bounds_override,
+                                   render_materials=render_materials, judge_views=judge_views)
+    finally:
+        bpy.context.view_layer.material_override = original_override
+        for slot, original in reversed(original_slots):
+            slot.material = original
+        for mesh in reversed(added_slots):
+            mesh.materials.pop(index=len(mesh.materials) - 1)
+
+
+def _render_diagnostics(
+    output_root: Path,
+    prefix: str,
+    *,
+    size: int = 512,
+    bounds_override: tuple[Vector, Vector] | None = None,
+    render_materials: bool = False,
+    judge_views: bool = False,
 ) -> list[Path]:
     scene = bpy.context.scene
     _remove_diagnostic_objects()
     scene.render.engine = _realtime_render_engine()
+    if hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
+        scene.eevee.taa_render_samples = DIAGNOSTIC_SAMPLES
     scene.render.resolution_x = size
     scene.render.resolution_y = size
     scene.render.resolution_percentage = 100
@@ -1852,7 +2005,13 @@ def render_diagnostics(
     material.diffuse_color = (0.20, 0.38, 0.16, 1.0)
     material.metallic = 0.0
     material.roughness = 0.82
-    bpy.context.view_layer.material_override = material
+    material.use_nodes = True
+    principled = material.node_tree.nodes.get("Principled BSDF")
+    if principled is not None:
+        principled.inputs["Base Color"].default_value = material.diffuse_color
+        principled.inputs["Metallic"].default_value = 0.0
+        principled.inputs["Roughness"].default_value = 0.82
+    bpy.context.view_layer.material_override = None if render_materials else material
 
     minimum, maximum = bounds_override if bounds_override is not None else _scene_bounds()
     center = (minimum + maximum) * 0.5
@@ -1880,17 +2039,32 @@ def render_diagnostics(
         scene.collection.objects.link(light)
 
     outputs: list[Path] = []
-    for view_name, direction in (
+    views = [
         ("front", Vector((0, -1, 0))),
         ("right", Vector((1, 0, 0))),
         ("back", Vector((0, 1, 0))),
         ("left", Vector((-1, 0, 0))),
-    ):
+    ]
+    if judge_views:
+        # A leg directly behind another is invisible from straight on; a three-quarter and a bottom view show it.
+        views += [("quarter", Vector((1.0, -1.0, 0.85)).normalized()), ("top", Vector((0, 0, 1))),
+                  ("bottom", Vector((0, 0, -1)))]
+        camera_data.ortho_scale = max(extents) * 1.35
+    for view_name, direction in views:
+        if view_name == "bottom":
+            under = bpy.data.lights.new("Text2ModelDiagnosticBottomLight", "AREA")
+            under.energy, under.size = 700.0, 4.0
+            lamp = bpy.data.objects.new("Text2ModelDiagnosticBottomLight", under)
+            lamp.location = center + Vector((0.4, -0.4, -1.0)).normalized() * radius
+            _look_at(lamp, center)
+            scene.collection.objects.link(lamp)
         camera.location = center + direction * radius
         _look_at(camera, center)
         path = output_root / f"{prefix}_{view_name}.png"
         scene.render.filepath = str(path)
-        bpy.ops.render.render(write_still=True)
+        with _timed("render", view=view_name, prefix=prefix, size=size, engine=scene.render.engine,
+                    samples=DIAGNOSTIC_SAMPLES):
+            bpy.ops.render.render(write_still=True)
         outputs.append(path)
     return outputs
 
@@ -1973,18 +2147,14 @@ def compare_renders(
         if source_size != candidate_size or len(source) != len(candidate):
             raise ValueError("source and candidate diagnostic dimensions differ")
         pixels = source_size[0] * source_size[1]
-        changed = 0
-        material_changed = 0
-        absolute_sum = 0.0
-        for index in range(pixels):
-            offset = index * 4
-            difference = [abs(float(source[offset + channel]) - float(candidate[offset + channel])) for channel in range(3)]
-            peak = max(difference)
-            absolute_sum += sum(difference)
-            if peak > (0.5 / 255.0):
-                changed += 1
-            if peak > (8.0 / 255.0):
-                material_changed += 1
+        difference = np.abs(
+            np.asarray(source, dtype=np.float64).reshape(-1, 4)[:, :3]
+            - np.asarray(candidate, dtype=np.float64).reshape(-1, 4)[:, :3]
+        )
+        peak = difference.max(axis=1)
+        absolute_sum = float(difference.sum())
+        changed = int(np.sum(peak > (0.5 / 255.0)))
+        material_changed = int(np.sum(peak > (8.0 / 255.0)))
         name = source_path.stem.rsplit("_", 1)[-1]
         material_fraction = material_changed / max(pixels, 1)
         material_fractions.append(material_fraction)
@@ -2246,6 +2416,68 @@ def _output(path: Path, media_type: str, role: str, **metadata: object) -> dict[
     return {"path": str(path), "media_type": media_type, "role": role, "metadata": metadata}
 
 
+def _source_renders(
+    source_path: Path, output_root: Path, *, size: int, render_materials: bool, cache_root: object,
+    judge_views: bool = False,
+) -> list[Path]:
+    """The input mesh's diagnostic views. Every cleanup attempt starts from the same mesh, so they are rendered once
+    and reused; the key covers the mesh bytes and everything that changes the picture."""
+    if not cache_root or judge_views:
+        return render_diagnostics(output_root, "source", size=size, render_materials=render_materials,
+                                  judge_views=judge_views)
+    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()[:24]
+    folder = Path(str(cache_root)) / f"{digest}-{size}-{int(render_materials)}-{RENDER_RECIPE}"
+    names = ("front", "right", "back", "left")
+    if all((folder / f"source_{name}.png").is_file() for name in names):
+        with _timed("render_cache", hit=True, prefix="source"):
+            outputs = []
+            for name in names:
+                target = output_root / f"source_{name}.png"
+                shutil.copyfile(folder / f"source_{name}.png", target)
+                outputs.append(target)
+        return outputs
+    outputs = render_diagnostics(output_root, "source", size=size, render_materials=render_materials)
+    folder.mkdir(parents=True, exist_ok=True)
+    for path in outputs:
+        shutil.copyfile(path, folder / path.name)
+    return outputs
+
+
+def drop_fragments(*, minimum_fraction: float = 0.01) -> dict[str, object]:
+    """Remove floating pieces smaller than a share of all faces, and keep every substantial part.
+
+    Isosurface generators leave hundreds of specks around a model. Keeping only the largest component removes them
+    but also removes real parts that are not welded to the body; a size threshold removes only the specks.
+    """
+    before = analyze_scene()
+    total = int(before["faces"])
+    threshold = max(1, int(total * minimum_fraction))
+    removed_components = removed_faces = 0
+    for obj in list(_mesh_objects()):
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(obj.data)
+            bm.faces.ensure_lookup_table()
+            small = [component for component in _face_components(bm) if len(component) < threshold]
+            doomed = [face for component in small for face in component]
+            if doomed:
+                removed_components += len(small)
+                removed_faces += len(doomed)
+                bmesh.ops.delete(bm, geom=doomed, context="FACES")
+                bm.to_mesh(obj.data)
+                obj.data.update()
+        finally:
+            bm.free()
+    return {
+        "operation": "drop_fragments",
+        "minimum_fraction": minimum_fraction,
+        "removed_components": removed_components,
+        "removed_faces": removed_faces,
+        "before": before,
+        "after": analyze_scene(),
+    }
+
+
 def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[str, object], list[str]]:
     operation_id = str(request.get("operation_id", ""))
     if operation_id not in SUPPORTED_OPERATIONS:
@@ -2260,14 +2492,27 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
     render_size = int(parameters.get("render_size", 512))
     if not 128 <= render_size <= 2048:
         raise ValueError("render_size must be between 128 and 2048")
+    render_materials = parameters.get("render_materials", False)
+    if not isinstance(render_materials, bool):
+        raise ValueError("render_materials must be a boolean")
+    if render_materials and operation_id != "blender.render_diagnostics":
+        raise ValueError("render_materials is only available for delivery diagnostics")
 
-    _import_asset(source_path)
+    with _timed("import", file=source_path.suffix):
+        _import_asset(source_path)
     source_analysis = analyze_scene()
     source_analysis_path = output_root / "source_analysis.json"
     _write_json(source_analysis_path, source_analysis)
     source_checkpoint = output_root / "source_import.blend"
-    bpy.ops.wm.save_as_mainfile(filepath=str(source_checkpoint))
-    source_renders = render_diagnostics(output_root, "source", size=render_size)
+    with _timed("save_blend"):
+        bpy.ops.wm.save_as_mainfile(filepath=str(source_checkpoint))
+    judge_views = parameters.get("judge_views", False)
+    if not isinstance(judge_views, bool) or (judge_views and operation_id != "blender.render_diagnostics"):
+        raise ValueError("judge_views is a boolean for delivery diagnostics only")
+    source_renders = _source_renders(
+        source_path, output_root, size=render_size, render_materials=render_materials,
+        cache_root=parameters.get("source_render_cache"), judge_views=judge_views,
+    )
     _remove_diagnostic_objects()
 
     outputs = [
@@ -2358,9 +2603,10 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
                 and int(source_analysis.get("boundary_edges", 0)) == 0
             )
             if manifold_policy == "always" or not already_manifold:
-                remesh_report = voxel_remesh_to_manifold(
-                    voxel_fraction=voxel_fraction, target_faces=voxel_target_faces
-                )
+                with _timed("voxel_remesh", voxel_fraction=voxel_fraction, target_faces=voxel_target_faces):
+                    remesh_report = voxel_remesh_to_manifold(
+                        voxel_fraction=voxel_fraction, target_faces=voxel_target_faces
+                    )
         if operation_id == "blender.repair_retopology":
             minimum_quad_fraction = float(parameters.get("minimum_quad_fraction", 0.99))
             maximum_removed_faces = int(parameters.get("maximum_removed_faces", 16))
@@ -2381,11 +2627,29 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
                 maximum_boundary_loop_sides=maximum_boundary_loop_sides,
             )
         elif component_policy == "keep_largest":
-            repair = keep_largest_component(weld_distance=weld_distance)
+            with _timed("keep_largest"):
+                repair = keep_largest_component(weld_distance=weld_distance)
+        elif component_policy == "drop_fragments":
+            with _timed("drop_fragments") as span:
+                repair = drop_fragments()
+                span["removed_components"] = repair["removed_components"]
         elif component_policy == "none":
-            repair = {"operation": "none", "before": source_analysis, "after": source_analysis}
+            winding_before = analyze_scene()
+            if int(winding_before["inconsistent_winding_edges"]) > 0:
+                for obj in _mesh_objects():
+                    bm = bmesh.new()
+                    try:
+                        bm.from_mesh(obj.data)
+                        if bm.faces:
+                            bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+                            bm.to_mesh(obj.data)
+                            obj.data.update()
+                    finally:
+                        bm.free()
+            repair = {"operation": "recalculate_winding" if int(winding_before["inconsistent_winding_edges"]) else "none",
+                      "before": winding_before, "after": analyze_scene()}
         else:
-            raise ValueError("component_policy must be 'none' or 'keep_largest'")
+            raise ValueError("component_policy must be 'none', 'drop_fragments' or 'keep_largest'")
         if remesh_report is not None:
             # Recorded as its own step rather than folded into `repair`, so the
             # evidence shows exactly what the remesh changed and what the
@@ -2396,18 +2660,21 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
         repair_path = output_root / "repair_report.json"
         candidate_checkpoint = output_root / "candidate.blend"
         _remove_diagnostic_objects()
-        bpy.ops.wm.save_as_mainfile(filepath=str(candidate_checkpoint))
-        _triangulate_scene_for_export()
+        with _timed("save_blend"):
+            bpy.ops.wm.save_as_mainfile(filepath=str(candidate_checkpoint))
+        with _timed("triangulate"):
+            _triangulate_scene_for_export()
         pre_export_analysis = analyze_scene()
         candidate_glb = output_root / "candidate.glb"
-        bpy.ops.export_scene.gltf(
-            filepath=str(candidate_glb),
-            export_format="GLB",
-            export_materials="NONE",
-            export_normals=False,
-            export_tangents=False,
-            export_shared_accessors=True,
-        )
+        with _timed("export_glb"):
+            bpy.ops.export_scene.gltf(
+                filepath=str(candidate_glb),
+                export_format="GLB",
+                export_materials="NONE",
+                export_normals=False,
+                export_tangents=False,
+                export_shared_accessors=True,
+            )
         candidate_renders = render_diagnostics(output_root, "candidate", size=render_size)
         comparison_threshold = float(parameters.get("maximum_material_change_fraction", 0.02))
         if not 0 <= comparison_threshold <= 1:
@@ -2436,25 +2703,20 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
                 raise ValueError(
                     "maximum_material_change_fraction_remeshed must be between zero and one"
                 )
-        comparison = compare_renders(
-            source_renders,
-            candidate_renders,
-            maximum_material_change_fraction=comparison_threshold,
-        )
+        with _timed("compare_renders"):
+            comparison = compare_renders(
+                source_renders,
+                candidate_renders,
+                maximum_material_change_fraction=comparison_threshold,
+            )
         comparison_path = output_root / "comparison_report.json"
         _write_json(comparison_path, comparison)
         repair["comparison"] = comparison
-        _import_asset(candidate_glb)
+        with _timed("reimport"):
+            _import_asset(candidate_glb)
         export_analysis = analyze_scene()
-        export_hard_gate_passed = (
-            bool(export_analysis["finite_coordinates"])
-            and minimum_connected_components
-            <= int(export_analysis["connected_components"])
-            <= maximum_connected_components
-            and int(export_analysis["boundary_edges"]) == 0
-            and int(export_analysis["non_manifold_edges"]) == 0
-            and int(export_analysis["inconsistent_winding_edges"]) == 0
-        )
+        export_failures = _topology_failures(export_analysis, minimum_connected_components, maximum_connected_components)
+        export_hard_gate_passed = not export_failures
         export_validation = {
             "schema_version": 1,
             "hard_gate_passed": export_hard_gate_passed,
@@ -2462,6 +2724,7 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
             "analysis": export_analysis,
             "minimum_connected_components": minimum_connected_components,
             "maximum_connected_components": maximum_connected_components,
+            "failures": export_failures,
         }
         export_validation_path = output_root / "export_validation.json"
         _write_json(export_validation_path, export_validation)
@@ -2473,7 +2736,7 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
         )
         _write_json(repair_path, repair)
         if not export_hard_gate_passed:
-            raise RuntimeError("exported candidate failed Blender topology hard gates")
+            raise RuntimeError("exported candidate failed Blender topology hard gates: " + "; ".join(export_failures))
         if not bool(comparison["automatic_visual_gate_passed"]):
             raise RuntimeError("candidate exceeded the locked visual-change budget")
         if not bool(repair.get("topology_gate_passed", True)):
@@ -2500,7 +2763,10 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
         "source_components": int(source_analysis["connected_components"]),
         "source_finite": bool(source_analysis["finite_coordinates"]),
     }
-    if operation_id == "blender.propose_short_biped_rig":
+    if operation_id == "blender.repair":
+        diagnostics.update(manifold_policy=manifold_policy, voxel_remesh_applied=remesh_report is not None,
+                           voxel_fraction=voxel_fraction, voxel_target_faces=voxel_target_faces)
+    elif operation_id == "blender.propose_short_biped_rig":
         diagnostics.update(probe_diagnostics)
     elif operation_id == "blender.author_short_biped_motion":
         diagnostics.update(motion_diagnostics)

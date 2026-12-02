@@ -44,8 +44,14 @@ from .hardware import (
     recommend_stack,
     reviewer_vram_requirement,
 )
-from .motion_library import load_motion_library, resolve_donor_motion_path
+from .motion_library import (
+    DEFAULT_DONOR_MOTION,
+    donor_install_hint,
+    load_motion_library,
+    resolve_donor_motion_path,
+)
 from .paths import resource_root
+from .reviewer_provider import cloud_provider, reviewer_models
 from .schemas import StrictModel
 from .settings import resolve_settings, studio_overrides
 
@@ -82,6 +88,8 @@ _D2_REQUIRED_NODES: dict[str, tuple[str, ...]] = {
 
 
 def check_reviewer_fits(hardware: HardwareProfile, settings: dict[str, Any]) -> Check:
+    if cloud_provider(str(settings.get("localdeploy_url", ""))):
+        return Check(name="reviewer fits in VRAM", status="skip", detail="Cloud reviewer uses provider hardware")
     model = str(settings.get("model", ""))
     total = hardware.vram_total_gb
     if total is None:
@@ -215,7 +223,9 @@ def check_spec_strategy(settings: dict[str, Any]) -> Check:
 # image-grounded question. Inferred from the model id because that is all
 # this fast tier has to go on -- the same limitation check_spec_strategy
 # already accepts for parameter-count inference.
-_VISION_MODEL_TOKENS = ("vl", "vision", "llava", "moondream", "minicpm-v", "pixtral", "bakllava")
+# Qwen 3.5 and later are natively multimodal without "vl" in the name; the default reviewer was reported as text-only.
+_VISION_MODEL_TOKENS = ("vl", "vision", "llava", "moondream", "minicpm-v", "pixtral", "bakllava",
+                        "qwen3.5", "qwen3.6", "qwen3.8")
 
 
 def check_equipment_conformance_capability(settings: dict[str, Any]) -> Check:
@@ -258,6 +268,13 @@ def check_llm_endpoint(settings: dict[str, Any]) -> Check:
     model = str(settings.get("model", ""))
     if not url:
         return Check(name="LLM endpoint", status="skip", detail="no localdeploy_url configured")
+    if cloud_provider(url):
+        try:
+            reviewer_models(url)
+        except Exception:
+            return Check(name="LLM endpoint", status="fail", detail="Cloud reviewer is unavailable",
+                         remedy="Check the API key and model access in Studio Setup.")
+        return Check(name="LLM endpoint", status="ok", detail=f"Connected to {url}")
     payload = _http_json(url + "/models")
     if payload is None:
         return Check(
@@ -303,6 +320,8 @@ def check_reviewer_context(settings: dict[str, Any]) -> Check:
     """
     url = str(settings.get("localdeploy_url", "")).rstrip("/")
     model = str(settings.get("model", ""))
+    if cloud_provider(url):
+        return Check(name="reviewer context window", status="skip", detail="Cloud provider manages the context window")
     if not url or not model:
         return Check(name="reviewer context window", status="skip", detail="no endpoint configured")
     root = url[: -len("/v1")] if url.endswith("/v1") else url
@@ -537,7 +556,7 @@ def check_comfy_nodes(settings: dict[str, Any], stages: dict[str, Any]) -> Check
             detail=f"{url} is not reachable",
             remedy=(
                 "Start ComfyUI: python main.py --listen 127.0.0.1 --port 8188 "
-                "--normalvram --reserve-vram 0.75 --preview-method none"
+                "--reserve-vram 0.75 --preview-method none"
             ),
         )
     with ThreadPoolExecutor(max_workers=len(required)) as pool:
@@ -583,10 +602,10 @@ def check_comfy_checkpoints(settings: dict[str, Any], stages: dict[str, Any]) ->
             status="warn",
             detail="could not read the checkpoint list from object_info",
         )
-    wanted = {
-        "D1 concept": str(settings.get("checkpoint", "")),
-        "D2 geometry": str((stages.get("D2") or {}).get("checkpoint", "")),
-    }
+    d2 = stages.get("D2") or {}
+    wanted = {"D1 concept": str(settings.get("checkpoint", ""))}
+    if d2.get("backend", "hunyuan3d") == "hunyuan3d":
+        wanted["D2 geometry"] = str(d2.get("checkpoint", ""))
     missing = {label: name for label, name in wanted.items() if name and name not in installed}
     if missing:
         return Check(
@@ -640,7 +659,7 @@ def check_z_image_turbo_models(settings: dict[str, Any]) -> Check:
                 detail=f"{url} is not reachable",
                 remedy=(
                     "Start ComfyUI: python main.py --listen 127.0.0.1 --port 8188 "
-                    "--normalvram --reserve-vram 0.75 --preview-method none"
+                    "--reserve-vram 0.75 --preview-method none"
                 ),
             )
         if filename not in installed:
@@ -654,6 +673,40 @@ def check_z_image_turbo_models(settings: dict[str, Any]) -> Check:
             "--profile z-image-turbo.",
         )
     return Check(name="Z-Image Turbo models", status="ok", detail="all 3 files present")
+
+
+def check_comfy_depth_controlnet(settings: dict[str, Any]) -> Check:
+    """Does ComfyUI have the depth ControlNet stage D8 loads?
+
+    D8 repaints the surface under a depth ControlNet, and ComfyUI refuses the whole workflow (HTTP 400) when that
+    file is missing. A fresh install that skipped it passed every earlier stage and failed only at D8, after the
+    long ones, so it is checked up front.
+    """
+    from .sprites.overpaint import DEPTH_CONTROLNET
+
+    url = str(settings.get("comfy_url", "")).rstrip("/")
+    if not url:
+        return Check(name="D8 depth ControlNet", status="skip", detail="no comfy_url configured")
+    payload = _http_json(url + "/object_info/ControlNetLoader", timeout=8)
+    try:
+        installed = set(payload["ControlNetLoader"]["input"]["required"]["control_net_name"][0])
+    except Exception:
+        return Check(
+            name="D8 depth ControlNet",
+            status="fail",
+            detail=f"{url} is not reachable",
+            remedy="Start ComfyUI: python main.py --listen 127.0.0.1 --port 8188 --reserve-vram 0.75 --preview-method none",
+        )
+    if DEPTH_CONTROLNET not in installed:
+        return Check(
+            name="D8 depth ControlNet",
+            status="fail",
+            detail=f"stage D8 loads {DEPTH_CONTROLNET!r}, which this ComfyUI does not have",
+            remedy="Open Studio > Set up and install 'Depth ControlNet for SDXL' (2.5 GB, Apache-2.0), or rerun the "
+            "launcher's install, or save xinsir/controlnet-depth-sdxl-1.0's diffusion_pytorch_model.safetensors as "
+            f"ComfyUI/models/controlnet/{DEPTH_CONTROLNET}. Without it D8 fails with HTTP 400 after D1-D3 have run.",
+        )
+    return Check(name="D8 depth ControlNet", status="ok", detail=DEPTH_CONTROLNET)
 
 
 def check_voxel_vs_grip(stages: dict[str, Any], asset_height_m: float = 1.8) -> Check:
@@ -686,14 +739,23 @@ def check_voxel_vs_grip(stages: dict[str, Any], asset_height_m: float = 1.8) -> 
     )
 
 
-def check_donor_motion(stages: dict[str, Any], repo_root: Path) -> Check:
+def check_donor_motion(stages: dict[str, Any], repo_root: Path, workspace_root: Path | None = None) -> Check:
     clip_id = str((stages.get("D7") or {}).get("donor_motion_id", "")).strip()
     if not clip_id:
+        if workspace_root is None:
+            return Check(
+                name="D7 donor motion",
+                status="warn",
+                detail="no config.local.toml yet, so the animation clip cannot be located",
+                remedy="Run the installer, then run doctor again.",
+            )
+        if (workspace_root / DEFAULT_DONOR_MOTION).is_file():
+            return Check(name="D7 donor motion", status="ok", detail=DEFAULT_DONOR_MOTION.name)
         return Check(
             name="D7 donor motion",
             status="warn",
-            detail="no donor_motion_id set; D7 falls back to a hardcoded path",
-            remedy="Set [stage_defaults.D7].donor_motion_id to a clip in resources/motion_library/catalog.json.",
+            detail="not installed: animated characters stop at the motion stage (props are unaffected)",
+            remedy=donor_install_hint(workspace_root),
         )
     catalog = repo_root / "motion_library" / "catalog.json"
     if not catalog.is_file():
@@ -895,6 +957,27 @@ def deep_blender_checks(stages: dict[str, Any], repo_root: Path) -> list[Check]:
     return checks
 
 
+def check_reference_texture_setup(stages: dict[str, Any]) -> Check:
+    """Check local configuration without claiming that gated model access works."""
+    surface = stages.get("D8") or {}
+    backend = surface.get("backend", "views")
+    if backend == "views":
+        return Check(name="reference texture worker", status="skip", detail="The view painter is selected")
+    remedy = "See the experimental TRELLIS.2 setup in docs/worker-guide.md and set [stage_defaults.D8]."
+    if backend != "trellis2":
+        return Check(name="reference texture worker", status="fail", detail=f"Unknown surface backend {backend!r}", remedy=remedy)
+    command = surface.get("trellis2_command")
+    if not isinstance(command, list) or not command or not all(isinstance(arg, str) and arg for arg in command):
+        return Check(name="reference texture worker", status="fail", detail="No valid texture worker command is configured", remedy=remedy)
+    if not (Path(command[0]).is_file() or shutil.which(command[0])):
+        return Check(name="reference texture worker", status="fail", detail="Texture worker executable was not found", remedy=remedy)
+    if surface.get("trellis2_resolution", 512) not in (512, 1024) or surface.get("trellis2_texture_size", 1024) not in (1024, 2048, 4096):
+        return Check(name="reference texture worker", status="fail", detail="Unsupported resolution or texture size", remedy=remedy)
+    return Check(name="reference texture worker", status="warn",
+                 detail="Command is configured; GPU, weights, gated model access and dependency terms are not verified",
+                 remedy=remedy)
+
+
 def run_preflight(
     *,
     profile: str = "simple",
@@ -908,6 +991,7 @@ def run_preflight(
     settings = studio_overrides(resolved)
     stages = resolved.values.get("stages", {}) or {}
     hardware = detect_hardware(str(settings.get("localdeploy_url", "")) or None)
+    config = load_local_config()
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = [
@@ -923,8 +1007,10 @@ def run_preflight(
             pool.submit(check_comfy_nodes, settings, stages),
             pool.submit(check_comfy_checkpoints, settings, stages),
             pool.submit(check_z_image_turbo_models, settings),
+            pool.submit(check_comfy_depth_controlnet, settings),
+            pool.submit(check_reference_texture_setup, stages),
             pool.submit(check_voxel_vs_grip, stages, asset_height_m),
-            pool.submit(check_donor_motion, stages, root),
+            pool.submit(check_donor_motion, stages, root, Path(config.workspace_root) if config else None),
         ]
         deep_future = pool.submit(deep_blender_checks, stages, root) if deep else None
         checks: list[Check] = []

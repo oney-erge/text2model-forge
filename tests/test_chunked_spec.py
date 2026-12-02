@@ -304,3 +304,11 @@ def test_explicit_equipment_demand_matches_what_the_validator_enforces():
 def test_studio_qwen_rejects_an_unknown_spec_strategy():
     with pytest.raises(ValueError, match="spec_strategy"):
         StudioQwen(base_url="http://localhost/v1", model="m", spec_strategy="nonsense")
+def test_forearm_gauntlet_is_not_misclassified_as_a_shield():
+    from text2model_forge.chunked_spec import _EquipmentItem, _equipment_placement
+
+    item = _EquipmentItem(name="left gauntlet", kind="shield", held_in="left_forearm",
+                          description="An armored gauntlet strapped to the forearm.")
+    assert _equipment_placement(item) == ("armor", "left", "forearm_left.armor", "none")
+    shield = item.model_copy(update={"name": "gauntlet shield", "description": "A shield fitted to a gauntlet."})
+    assert _equipment_placement(shield) == ("shield", "left", "forearm_left.shield", "forearm_strap")

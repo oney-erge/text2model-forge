@@ -16,8 +16,12 @@ special case.
 
 Use these durable sources of truth:
 
+- `docs/plan.md` for what is being built next, its targets, and the order of
+  work. It is the only plan; update it instead of writing a new one.
 - `README.md` for the pipeline overview, configuration, and human-control
   actions.
+- `docs/pipeline.md` for Studio stages and their relationship to worker protocol IDs. Preserve serialized `AssetStage` values for existing requests and artifacts.
+- `docs/run-data.md` for interpreting campaign acceptance, stage evidence and release decisions.
 - `docs/worker-guide.md` for detailed worker-by-worker commands and
   qualification history.
 - `docs/sprite-renderer.md` for the directional renderer's own commands.
@@ -119,6 +123,29 @@ gitignored; copy `machine.example.toml` to get one.
   overrides must use `_begin()`'s return value; anything that stores an
   override without a reader is dead code.
 
+## Autonomy and Optimizer Invariants
+
+- A decision an agent makes over MCP is recorded with `actor="agent"`, and counts as an AI's for release. No MCP
+  tool may confirm a release.
+- An AI judge decision is recorded only through `StudioStore.decide(..., actor="ai_judge", judge=...)`. Never append to
+  `human_decisions` directly, and never present an AI decision as a person's: `actor`, `judge_model`, `judge_review_id`
+  and `needs_attention` exist so the record stays honest. `autonomy.release_status()` is the one place that decides
+  whether an AI-approved asset is releasable; do not duplicate that rule.
+- Gate ownership lives in `autonomy.gate_owner()`. A stage that needs a gate it does not have by default opens it with
+  `StudioCoordinator._open_review_gate()` (which also marks the candidate selectable), not by hand.
+- An optimizer operation (`stage_optimizer.CATALOGS`) must map to override keys its stage genuinely reads, have
+  pydantic bounds, and **never relax a hard gate** (visual-change budgets, topology limits, lineage). Add the operation,
+  its stage wiring and a test together; a catalog entry nothing reads is dead code. The proposal schema is a
+  discriminated union of the stage's operations so the model cannot invent one; keep it that way.
+- `submit()` called while a drive loop is finishing records a re-look request that `_drive_until_idle` honours only when
+  the run is `running`. Do not add work to the tail of `_drive` without re-checking that window; it once lost a decision.
+- Tests drive human gates by hand, so `tests/conftest.py` makes a person decide every default gate unless a test passes
+  its own `autonomy` override. Autonomy tests must say what they exercise.
+- Image-first projects never use a learned matting model (see `make_chroma_alpha`); the cutout is deterministic and
+  fails closed with a reason.
+- Pinned model sizes and digests in `model_installer.py` are verified by `scripts/verify_model_catalog.py`. Change one
+  only after running it.
+
 ## Change Style
 
 - Inspect the relevant schema, config default, and existing test before
@@ -165,6 +192,18 @@ gitignored; copy `machine.example.toml` to get one.
   real worker: state plainly that it was not exercised end to end unless you
   actually ran it against real Blender/ComfyUI/GPU/Unity, and say so in the
   handoff. Do not claim a live-worker check ran without observed evidence.
+
+## Work Budget
+
+- The owner's direction (30 November 2026): spend effort on holistic implementation, not on testing. Build the whole
+  of a planned step in `docs/plan.md`, then verify it once. Verification means the unit tests for its new contracts,
+  the suite and demo above, one replay on frozen inputs and one live end-to-end run.
+- Do not start campaigns, batches of live briefs, scorecard reruns or multi-arm trials unless the owner asks, or a
+  decision in `docs/plan.md` cannot be made without one. In that case, name the decision first.
+- AI-pipeline structure: one coordinator writes. The local model works in narrow roles (observer, planner,
+  supervisor). Each role gets its context from one shared run record, built by code to a token budget. Behaviour
+  that must always happen is a hook in code, not an instruction in a prompt. Repairs are typed skills that code
+  validates, applies and re-measures (`docs/plan.md`, "Next").
 
 ## Git and Safety
 

@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 . .\scripts\install-utils.ps1
-Initialize-Install -RepositoryRoot $PSScriptRoot -ProductName "Asset Forge"
+Initialize-Install -RepositoryRoot $PSScriptRoot -ProductName "Text2Model Forge"
 trap { Write-InstallFailure $_; Exit-InstallLock; exit 1 }
 
 $forwardArgs = [Collections.Generic.List[string]]::new()
@@ -28,7 +28,7 @@ function Test-Studio {
 }
 
 if ($action -eq "run" -and (Test-Studio)) {
-    Write-Host "Asset Forge Studio is already running at $url" -ForegroundColor Green
+    Write-Host "Text2Model Forge Studio is already running at $url" -ForegroundColor Green
     if (-not $noBrowser) { Start-Process $url }
     exit 0
 }
@@ -45,7 +45,7 @@ if ($action -in @("docker", "stop", "logs")) {
         }
     }
     if ($action -eq "stop" -and -not $dockerRunning) {
-        Write-Host "No Asset Forge Docker service is running. For a native Studio session, press Ctrl+C in its terminal."
+        Write-Host "No Text2Model Forge Docker service is running. For a native Studio session, press Ctrl+C in its terminal."
         exit 0
     }
     if ($action -eq "logs" -and -not $dockerRunning) {

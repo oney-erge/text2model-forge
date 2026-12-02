@@ -121,6 +121,18 @@ def _clean_phrases(values: list[str], fallback: str) -> list[str]:
     return kept or [fallback]
 
 
+# How the picture should look is not a part of the asset. The concept is drawn on a chroma-key backdrop that is cut away,
+# so a locked "neutral studio presentation" made the reviewer reject every concept for its green background.
+_PRESENTATION = re.compile(
+    r"\b(?:background|backdrop|presentation)\b|\bstudio (?:look|shot|lighting|light|render|style|setting)\b", re.I
+)
+
+
+def asset_features(values: list[str]) -> list[str]:
+    """Locked features that describe the asset itself."""
+    return [value for value in values if not _PRESENTATION.search(value)]
+
+
 def _slug(value: str, fallback: str) -> str:
     """A machine-safe id. StudioAssetSpec's patterns are strict and a small
     model reliably drifts (title case, spaces, punctuation); deriving the id
@@ -167,6 +179,19 @@ class _EquipmentList(StrictModel):
     # min_length renders as minItems, which becomes a grammar rule that makes
     # the empty array the monolithic path returned literally unreachable.
     items: list[_EquipmentItem] = Field(min_length=1, max_length=8)
+
+
+def _equipment_placement(item: _EquipmentItem) -> tuple[str, str, str, str]:
+    """Do not turn named forearm armour into shields just because both sit on an arm."""
+    side, socket, grip = _PLACEMENT[item.held_in]
+    words = f"{item.name} {item.description}".lower()
+    kind = item.kind
+    if (kind == "shield" and re.search(r"\b(?:gauntlets?|bracers?|vambraces?)\b", words)
+            and not re.search(r"\b(?:shields?|bucklers?|targes?)\b", words)):
+        kind = "armor"
+        socket = f"forearm_{side}.armor" if side in {"left", "right"} else "torso.mount"
+        grip = "none"
+    return kind, side, socket, grip
 
 
 class _MovablePart(StrictModel):
@@ -383,7 +408,7 @@ class ChunkedSpecCompiler:
                 )
                 seen: set[str] = set()
                 for index, item in enumerate(listed.items, start=1):
-                    side, socket, grip = _PLACEMENT[item.held_in]
+                    category, side, socket, grip = _equipment_placement(item)
                     equipment_id = _slug(item.name, f"equipment_{index}")
                     while equipment_id in seen:
                         equipment_id = f"{equipment_id}_{index}"
@@ -391,7 +416,7 @@ class ChunkedSpecCompiler:
                     equipment.append(
                         StudioEquipment(
                             equipment_id=equipment_id,
-                            category=item.kind,
+                            category=category,
                             side=side,
                             socket=socket,
                             grip=grip,
@@ -469,13 +494,15 @@ class ChunkedSpecCompiler:
             components=components,
             equipment=equipment,
             animations=animations,
-            locked_features=_clean_phrases(production.locked_features, "original identity"),
+            locked_features=_clean_phrases(asset_features(production.locked_features), "original identity"),
             # Not model-authored: these are the project's standing rules, and
             # a small model paraphrases them into something weaker.
             negative_constraints=[
                 "no copied characters, emblems, factions, or armour layouts",
                 "no franchise-identifiable design",
-                "no wrong-handed equipment placement",
+                # Handedness means nothing for an object, and asking for it put a person around a standalone sword.
+                "no wrong-handed equipment placement" if kind in {"character", "creature"}
+                else "no people, hands or mannequins",
             ],
             gameplay_readability=_clean_phrases(
                 production.gameplay_readability, "silhouette reads at gameplay scale"

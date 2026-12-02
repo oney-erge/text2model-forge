@@ -57,6 +57,7 @@ class StudioApplication:
         overrides: dict[str, Any] | None = None,
         target_stage_id: str | None = None,
         assisted_by_review_id: str | None = None,
+        actor: str = "human",
     ) -> StudioRun:
         project = self.store.decide(
             run_id,
@@ -67,6 +68,7 @@ class StudioApplication:
             overrides=overrides,
             target_stage_id=target_stage_id,
             assisted_by_review_id=assisted_by_review_id,
+            actor=actor,
         )
         self.coordinator.submit(run_id)
         return project

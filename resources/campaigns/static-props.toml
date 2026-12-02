@@ -1,0 +1,24 @@
+# Five different static props: counts the brief states (legs, blade) and shapes without any.
+name = "static-props"
+repeat = 1
+max_run_minutes = 10
+
+[[case]]
+id = "stool"
+brief = "A single sturdy three-legged wooden workshop stool with a round worn seat, simple joinery, no moving parts, and neutral studio presentation."
+
+[[case]]
+id = "crate"
+brief = "A closed wooden shipping crate with plank sides, corner braces and visible nail heads, weathered but intact."
+
+[[case]]
+id = "barrel"
+brief = "A wooden storage barrel with two dark iron hoops, a flat lid and slightly bulging sides."
+
+[[case]]
+id = "chair"
+brief = "A sturdy oak dining chair with four legs, a flat seat and a straight slatted back."
+
+[[case]]
+id = "sword"
+brief = "A short iron sword with a single straight blade, a simple crossguard and a leather-wrapped grip."

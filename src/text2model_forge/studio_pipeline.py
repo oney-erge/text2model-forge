@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import io
+import re
+import shutil
 import json
+import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -13,12 +17,24 @@ import threading
 import time
 from typing import Any, Protocol
 import urllib.error
+import urllib.parse
 import urllib.request
 from text2model_forge.paths import resource_root
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageStat
 
+from .autonomy import gate_owner
 from .config import load_local_config, worker_binding
+from .asset_judge import (
+    CheckResult,
+    build_checklist,
+    build_concept_checks,
+    evaluate_measured,
+    lower_part,
+    measured_checks,
+    requirement_prompt,
+    verdict as judge_verdict,
+)
 from .concept_quality import assess_concept_image
 from .duplicate_detection import patch_already_present_elsewhere
 from .external_worker import SubprocessWorkerAdapter
@@ -32,6 +48,14 @@ from .gpu import (
 from .hardware import reviewer_vram_requirement
 from .hashing import sha256_file
 from .manifests import load_manifests
+from .mesh_metrics import face_component_sizes
+from . import trace
+from .reviewer_provider import cloud_provider, reviewer_models
+from .env_snapshot import record_environment
+from .gpu_drawing import wsl_gpu_drawing_environment
+from .model_installer import models_root
+from .model_registry import ensure_registered
+from .sprites.overpaint import DEPTH_CONTROLNET
 from .schemas import ArtifactLineage, ArtifactRecord, AssetStage, ExternalWorkerRequest
 from .spec_conformance import (
     EquipmentConformanceReport,
@@ -46,23 +70,37 @@ from .studio_comfy import (
     hunyuan3d_workflow,
     inpaint_workflow,
     make_chroma_alpha,
+    BACKDROPS,
+    backdrop_for,
     make_humanoid_openpose_guide,
     qwen_image_2512_workflow,
     z_image_turbo_workflow,
 )
-from .motion_library import load_motion_library, resolve_donor_motion_path
+from .motion_library import DEFAULT_DONOR_MOTION, donor_install_hint, load_motion_library, resolve_donor_motion_path
 from .settings import resolve_settings
 from .studio_models import (
     StudioQwenReview,
     StudioRun,
+    StudioStageState,
     awaiting_correction,
     latest_correction,
     utc_now,
     validate_stage_overrides,
 )
-from .studio_qwen import ConceptCorrectionPlan, ConceptPlan, StudioQwen
+from .concept_quality import crop_to_subject
+from .sprites.overpaint import sampler_settings
+from .studio_qwen import ConceptCorrectionPlan, ConceptPlan, StudioQwen, _is_figure
 from .studio_store import StudioConflictError, StudioStore
 from .workers import WorkerManager
+from .geometry_metrics import adjust_cutout, silhouette_agreement
+from .source_image import alpha_statistics, extract_subject_cutout
+from .rig_evidence import summarize_rig_evidence
+from .run_policy import bounded_voxel_faces, budget_report, effective_output_budget
+from .studio_autonomy import AutonomyMixin, evidence_iteration
+from .studio_requirements import RequirementsMixin, composed_concept_plan, concept_retry_emphasis
+from .requirement_judge import mesh_facts
+from .requirements import RequirementResult, base_color_for, current_results, without_negations
+
 
 
 class QwenProvider(Protocol):
@@ -157,7 +195,7 @@ def _concept_comparison_board(
         board.paste(detail, (detail_x, detail_y))
         draw.text(
             (index * cell_width + 10, header + cell_height + 7),
-            "HAND / EQUIPMENT DETAIL",
+            "DETAIL",
             fill="#9ed8ed",
         )
         draw.text((index * cell_width + 10, 15), label, fill="white")
@@ -303,7 +341,8 @@ def _whole_asset_prompt_guard(
         f"production concept on a plain studio background. The same person wears {materials}. "
         + (
             f"(the character's right hand firmly gripping the hilt of {right_text}, clearly extended away from "
-            "the body and away from the shield-side arm:1.4). "
+            + ("the body and away from the shield-side arm:1.4). " if left_has_forearm_shield
+               else "the body and the other arm:1.4). ")
             if right_text
             else ""
         )
@@ -336,18 +375,25 @@ def _whole_asset_prompt_guard(
     return guarded_positive, guarded_negative
 
 
-def _geometry_ready_backdrop_guard(positive: str, negative: str) -> tuple[str, str]:
+def _geometry_ready_backdrop_guard(positive: str, negative: str, key: str = "green") -> tuple[str, str]:
     """Request a background that can be removed deterministically before D2.
 
     D1's hard gate measures the resulting alpha instead of trusting this text,
     but every image backend must receive the same explicit production contract.
     """
+    if key != "green":
+        # The planner is told to write a green screen; for a green asset that wording must name the other color, and
+        # nothing may ask the image model to avoid green.
+        positive = re.sub(r"\b(chroma[- ]?key[\s-]+)green\b", rf"\1{key}", positive, flags=re.I)
+        positive = re.sub(r"\bgreen(?=[\s-]+(?:chroma[- ]?key|screen|background|backdrop))", key, positive, flags=re.I)
+        positive = re.sub(r"#00ff00|RGB near 0,\s*177,\s*64", BACKDROPS[key][0], positive, flags=re.I)
+        negative = ", ".join(item.strip() for item in negative.split(",") if "green" not in item.lower())
     return (
         positive
-        + " Isolated against one flat, evenly lit chroma-key green (#00ff00) background, "
+        + f" Isolated against one flat, evenly lit chroma-key {key} ({BACKDROPS[key][0]}) background, "
         "with a clean silhouette and no cast shadow.",
-        "complex background, scenery, floor line, horizon, cast shadow, green clothing, "
-        "green material, green reflections, "
+        f"complex background, scenery, floor line, horizon, cast shadow, {key} clothing, "
+        f"{key} material, {key} reflections, "
         + negative,
     )
 
@@ -400,6 +446,48 @@ def _rigid_structure_overlay(source: Path, plan, output: Path) -> Path:
     return output
 
 
+_ISOSURFACE_BACKENDS = {"hunyuan3d"}
+
+
+def _voxel_fraction_for(target_faces: int) -> float:
+    """A voxel size that remeshes to about four times the face target before collapse.
+
+    The OpenVDB remesh takes a second; collapse-decimating its output is what costs (10 s from 516k faces against
+    2 s from 180k), and a prop with a face budget gains nothing from the finer voxels a character's fingers need.
+    Measured on a stool: about 4.6 / fraction**2 faces come out of the remesh.
+    """
+    if not target_faces:
+        return 0.0
+    return min(0.008, round((4.6 / (4 * target_faces)) ** 0.5, 4))
+
+
+@dataclass
+class _Measured:
+    """A stage's measured checks: failures reject without asking the model."""
+
+    failures: list[str] = field(default_factory=list)
+    metrics: dict[str, Any] = field(default_factory=dict)
+    results: list = field(default_factory=list)
+    values: Any = None
+
+    def review(self, stage: StudioStageState, evidence_id: str) -> StudioQwenReview:
+        passed = not self.failures
+        return StudioQwenReview(
+            review_id=f"{stage.stage_id.lower()}.measured.iteration-{stage.iteration:02d}",
+            stage_id=stage.stage_id,
+            iteration=stage.iteration,
+            summary=(f"Topology gates and all {len(self.results)} measured checks passed." if passed
+                     else "Measured checks failed: " + "; ".join(self.failures)[:700]),
+            issues=self.failures[:6],
+            recommended_changes=[] if passed else ["Change the reconstruction so the measured requirement holds."],
+            candidate_ranking=[evidence_id],
+            recommended_evidence_id=evidence_id,
+            confidence=0.99,
+            hard_requirements_satisfied=passed,
+            request_human_review=False,
+        )
+
+
 class _VramHandoff:
     """One fail-closed lease around every heavyweight HTTP inference call.
 
@@ -428,6 +516,7 @@ class _VramHandoff:
     }
 
     @staticmethod
+    @trace.timed("vram", "free_comfy")
     def _free_comfy(comfy_url: str) -> None:
         request = urllib.request.Request(
             comfy_url.rstrip("/") + "/free",
@@ -438,7 +527,10 @@ class _VramHandoff:
         urllib.request.urlopen(request, timeout=20).close()
 
     @staticmethod
+    @trace.timed("vram", "free_reviewer")
     def _free_llm(localdeploy_url: str, model: str) -> None:
+        if cloud_provider(localdeploy_url):
+            return
         # Ollama's own endpoint, not the OpenAI-compatible one: keep_alive=0
         # is how a model is asked to unload immediately.
         root = localdeploy_url.rstrip("/")
@@ -450,7 +542,24 @@ class _VramHandoff:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        urllib.request.urlopen(request, timeout=20).close()
+        try:
+            urllib.request.urlopen(request, timeout=20).close()
+        except urllib.error.HTTPError as exc:
+            # LocalDeploy's OpenAI endpoint can proxy Ollama, but its unload
+            # API lives on the gateway rather than under Ollama's /api.
+            endpoint = urllib.parse.urlparse(root)
+            if exc.code != 404 or endpoint.hostname not in {"127.0.0.1", "::1", "localhost"} or endpoint.port == 11434:
+                raise
+            request = urllib.request.Request(
+                root + "/models/stop",
+                data=json.dumps({"model": model}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=20) as response:
+                stopped = json.load(response)
+            if not stopped.get("success"):
+                raise RuntimeError("The reviewer gateway could not unload the selected model.")
 
     @staticmethod
     def _admission_advice(original: str, required_gb: float, margin_gb: float) -> str:
@@ -502,7 +611,7 @@ class _VramHandoff:
                 "ComfyUI",
                 f"{base}/system_stats",
                 "Start ComfyUI: python main.py --listen 127.0.0.1 --port 8188 "
-                "--normalvram --reserve-vram 0.75 --preview-method none",
+                "--reserve-vram 0.75 --preview-method none",
             )
         base = run.localdeploy_url.rstrip("/")
         return ("The reviewer model", f"{base}/models", "Start Ollama: ollama serve")
@@ -587,6 +696,8 @@ class _VramHandoff:
                 return attribute
 
             def wrapped(*args: Any, **kwargs: Any) -> Any:
+                if self._service == "qwen" and cloud_provider(self._run.localdeploy_url):
+                    return attribute(*args, **kwargs)
                 heavyweight = self._service == "qwen" or name == "generate"
                 if not heavyweight:
                     return attribute(*args, **kwargs)
@@ -860,7 +971,50 @@ class _VramHandoff:
         return cls._Proxy(inner, run, lease_root, "comfy")
 
 
-class StudioCoordinator:
+_UPLOAD_LABELS = {
+    "begin": "Preparing your uploaded candidate.",
+    "folder": "manual_upload",
+    "evidence": "candidate-upload-01",
+    "alpha_label": "Deterministic geometry-ready alpha for your uploaded candidate",
+    "operation": "human_uploaded_image",
+    "strategy": "human_upload_v1",
+    "backend": "human_upload",
+    "candidate_label": "Your uploaded candidate, iteration {iteration}",
+    "board_file": "previous_vs_uploaded_candidate.png",
+    "board_id": "manual-upload-comparison-board",
+    "board_label": "Uploaded candidate comparison, iteration {iteration}",
+    "reviewing": "Qwen critic is reviewing your uploaded candidate against the typed contract.",
+    "review_prefix": "manual-upload",
+    "review_unavailable": "Your uploaded candidate was processed, but the Qwen critic did not complete.",
+    "review_id": "manual-upload-review",
+    "review_label": "Qwen review of your uploaded candidate, iteration {iteration}",
+    "ready": "Your uploaded candidate and Qwen review are ready for approval or rejection.",
+    "event": "manual_image_upload_ready",
+}
+_SOURCE_LABELS = {
+    "begin": "Preparing your reference image.",
+    "folder": "source_image",
+    "evidence": "candidate-source-01",
+    "alpha_label": "Deterministic cutout of your reference image",
+    "operation": "source_image",
+    "strategy": "source_image_v1",
+    "backend": "source_image",
+    "candidate_label": "Your reference image, iteration {iteration}",
+    "board_file": "previous_vs_reference_image.png",
+    "board_id": "source-image-comparison-board",
+    "board_label": "Reference image comparison, iteration {iteration}",
+    "reviewing": "Qwen is checking your reference image against the typed contract.",
+    "review_prefix": "source-image",
+    "review_unavailable": "Your reference image was processed, but the Qwen critic did not complete.",
+    "review_id": "source-image-review",
+    "review_label": "Qwen review of your reference image, iteration {iteration}",
+    "ready": "Your reference image and Qwen review are ready for approval or rejection.",
+    "event": "source_image_ready",
+}
+
+
+
+class StudioCoordinator(AutonomyMixin, RequirementsMixin):
     """Runs one GPU-heavy Studio stage at a time and stops at every human gate."""
 
     def __init__(
@@ -871,11 +1025,15 @@ class StudioCoordinator:
         comfy_factory=None,
         worker_executor=None,
         script_runner=None,
+        optimizer_factory=None,
         executor: ThreadPoolExecutor | None = None,
     ) -> None:
         self.store = store
         real_qwen = qwen_factory is None
         real_comfy = comfy_factory is None
+        if script_runner is None:
+            # Scripts inherit this process's environment: in WSL, have Blender draw on the GPU.
+            os.environ.update(wsl_gpu_drawing_environment(os.environ))
         # Whether this coordinator drives real local services or injected
         # fakes. missing_services() needs to know: probing loopback is the
         # right precondition for a real run and meaningless for a test that
@@ -914,6 +1072,12 @@ class StudioCoordinator:
         # test supplies a callable(worker_id, request, *, timeout_seconds) ->
         # ExternalWorkerResponse instead, exactly like FakeQwen/FakeComfy.
         self._worker_executor = worker_executor
+        # The judge-and-optimizer loop (see stage_optimizer.py). None builds the real one for a coordinator that
+        # drives real services and disables it for injected fakes, so a deterministic test never reaches a model.
+        self._init_optimizer(optimizer_factory, real_qwen)
+        # Measured geometry checks decide D2/D3/D10 before the model is asked. Off for injected fakes, whose
+        # placeholder meshes are not the subject the brief describes.
+        self.measured_gates = real_qwen
         # The second, separate subprocess boundary: helper scripts under
         # resources/adapters/ invoked directly (D7's motion chain, D8's surface bake and
         # review, D2's GLB diagnostic) rather than through the typed worker
@@ -930,6 +1094,9 @@ class StudioCoordinator:
         self._owns_executor = executor is None
         self._lock = threading.Lock()
         self._jobs: dict[str, Future[None]] = {}
+        # Runs whose drive loop is active, and runs whose loop was asked to look again while it was finishing.
+        self._running: set[str] = set()
+        self._rerun_requested: set[str] = set()
         self._active_comfy: dict[str, ComfyProvider] = {}
         self._stop_requested: set[str] = set()
 
@@ -940,11 +1107,39 @@ class StudioCoordinator:
     def submit(self, run_id: str) -> bool:
         with self._lock:
             current = self._jobs.get(run_id)
-            if current is not None and not current.done():
+            if run_id in self._running or (current is not None and not current.done()):
+                # The drive loop may already have taken its last look at the run and be on its way out. A decision
+                # recorded in that window would otherwise leave the run "running" with nothing driving it, so ask
+                # the loop to look once more before it exits (see _drive_until_idle).
+                self._rerun_requested.add(run_id)
                 return False
             self._stop_requested.discard(run_id)
-            self._jobs[run_id] = self._executor.submit(self._drive, run_id)
+            self._running.add(run_id)
+            self._jobs[run_id] = self._executor.submit(self._drive_until_idle, run_id)
             return True
+
+    def _drive_until_idle(self, run_id: str) -> None:
+        """Run the drive loop, and once more if a decision arrived while it was finishing."""
+        try:
+            while True:
+                self._drive(run_id)
+                with self._lock:
+                    requested = run_id in self._rerun_requested
+                    self._rerun_requested.discard(run_id)
+                    # Only a run a decision has set going again needs another pass; a failed, blocked or
+                    # finished run stays where it is, so a resume click during a stage cannot cause a retry.
+                    try:
+                        runnable = self.store.load(run_id).state == "running"
+                    except Exception:
+                        runnable = False
+                    if not (requested and runnable) or run_id in self._stop_requested:
+                        self._running.discard(run_id)
+                        return
+        except BaseException:
+            with self._lock:
+                self._running.discard(run_id)
+                self._rerun_requested.discard(run_id)
+            raise
 
     def missing_services(self, settings: dict[str, Any]) -> list[dict[str, str]]:
         """Local services a real run needs that are not answering right now.
@@ -963,13 +1158,19 @@ class StudioCoordinator:
         wanted: list[tuple[str, str, str, str]] = []
         if self._real_qwen:
             reviewer = str(settings.get("localdeploy_url", "")).rstrip("/")
-            if reviewer:
+            if cloud_provider(reviewer):
+                try:
+                    reviewer_models(reviewer)
+                except Exception:
+                    return [{"name": "Cloud reviewer", "url": reviewer,
+                             "remedy": "Check the connection and API key in Setup."}]
+            elif reviewer:
                 wanted.append(
                     (
                         "Reviewer model",
                         reviewer,
                         f"{reviewer}/models",
-                        "Start Ollama (it serves the reviewer): ollama serve",
+                        "Start the configured reviewer in LocalDeploy or Ollama, or choose a cloud reviewer.",
                     )
                 )
         if self._real_comfy:
@@ -981,7 +1182,7 @@ class StudioCoordinator:
                         comfy,
                         f"{comfy}/system_stats",
                         "Start ComfyUI: python main.py --listen 127.0.0.1 --port 8188 "
-                        "--normalvram --reserve-vram 0.75 --preview-method none",
+                        "--reserve-vram 0.75 --preview-method none",
                     )
                 )
         if not wanted:
@@ -1050,6 +1251,7 @@ class StudioCoordinator:
             raise ValueError(
                 "a direct Qwen Image render is available only while the D1 concept gate awaits review"
             )
+        self._wait_for_finishing_job(run_id)
         with self._lock:
             current = self._jobs.get(run_id)
             if current is not None and not current.done():
@@ -1062,6 +1264,19 @@ class StudioCoordinator:
                 seed,
             )
             return True
+
+    def _wait_for_finishing_job(self, run_id: str) -> None:
+        """A drive loop publishes the D1 gate just before it exits; a click in that window waits for the exit.
+
+        Callers have already checked the gate is waiting for review, so a job still alive here is on its way out.
+        """
+        with self._lock:
+            current = self._jobs.get(run_id)
+        if current is not None and not current.done():
+            try:
+                current.result(timeout=10)
+            except Exception:
+                return
 
     _MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
@@ -1097,6 +1312,7 @@ class StudioCoordinator:
             raise ValueError(
                 "an uploaded candidate is available only while the D1 concept gate awaits review"
             )
+        self._wait_for_finishing_job(run_id)
         with self._lock:
             current = self._jobs.get(run_id)
             if current is not None and not current.done():
@@ -1113,7 +1329,7 @@ class StudioCoordinator:
     def busy(self, run_id: str) -> bool:
         with self._lock:
             current = self._jobs.get(run_id)
-            return current is not None and not current.done()
+            return run_id in self._running or (current is not None and not current.done())
 
     def stopping(self, run_id: str) -> bool:
         with self._lock:
@@ -1222,56 +1438,60 @@ class StudioCoordinator:
         return True, "ComfyUI models and execution cache were released."
 
     def _drive(self, run_id: str) -> None:
+        run_root = self.store.run_root(run_id)
+        with trace.activate(run_root / "trace.jsonl"):
+            if self._real_comfy or self._real_qwen:
+                # Probing services costs seconds on a machine without them, and describes nothing for a fake run.
+                record_environment(self.store, run_id)
+            self._drive_stages(run_id)
+
+    def _drive_stages(self, run_id: str) -> None:
         try:
             while True:
                 if self._was_stopped(run_id):
                     self._mark_stopped(run_id)
                     return
                 run = self.store.load(run_id)
+                previous_state = run.state
                 stage = self._next_stage(run)
+                if stage is None and run.state == "awaiting_review" and self._apply_gate_policy(run_id):
+                    continue
                 if stage is None:
+                    if run.state == "completed" and previous_state != "completed":
+                        self.store.event(run, "run_completed", {"stage_id": "D10"})
+                    elif run.state == "blocked" and previous_state != "blocked":
+                        self.store.event(run, "run_blocked", {"stage_id": "D10", "reason": "final_approval_missing"})
                     return
+                exhausted = self._run_budget_exhausted(run)
+                if exhausted and stage.stage_id != "D0":
+                    stage.state = "blocked"
+                    stage.message = (
+                        f"Stopped before {stage.stage_id}: {exhausted}. Continue with a higher limit: "
+                        f"text2model-forge make --resume {run_id} --max-minutes <minutes>"
+                    )
+                    run.state = "blocked"
+                    run.current_stage = stage.stage_id
+                    self.store.event(run, "run_budget_exhausted", {"stage_id": stage.stage_id, "reason": exhausted})
+                    return
+                started = time.perf_counter()  # monotonic ticks every ~15 ms on Windows
                 try:
-                    if stage.stage_id == "D0":
-                        self._run_d0(run)
-                    elif stage.stage_id == "D1":
-                        self._run_d1(run)
-                    elif stage.stage_id == "D2":
-                        self._run_d2(run)
-                    elif stage.stage_id == "D3":
-                        self._run_d3(run)
-                    elif stage.stage_id == "D4":
-                        self._run_d4(run)
-                    elif stage.stage_id == "D5":
-                        self._run_d5(run)
-                    elif stage.stage_id == "D6":
-                        self._run_d6(run)
-                    elif stage.stage_id == "D7":
-                        self._run_d7(run)
-                    elif stage.stage_id == "D8":
-                        self._run_d8(run)
-                    elif stage.stage_id == "D9":
-                        self._run_d9(run)
-                    elif stage.stage_id == "D10":
-                        self._run_d10(run)
-                    else:
-                        stage.state = "blocked"
-                        stage.message = (
-                            "The Studio control contract is ready, but this production adapter has not yet been "
-                            "connected to the generic character/equipment pipeline."
-                        )
-                        run.state = "blocked"
-                        run.current_stage = stage.stage_id
-                        self.store.event(
-                            run,
-                            "stage_blocked",
-                            {"stage_id": stage.stage_id, "reason": stage.message},
-                        )
-                        return
+                    with trace.span("stage", stage.stage_id) as span:
+                        try:
+                            if not self._run_stage(run, stage):
+                                return
+                        finally:
+                            # _begin counted this attempt on the same object; no extra read of the run here.
+                            span["iteration"] = stage.iteration
                 except Exception as exc:
+                    # A correction that cannot run is rolled back before the generic retry gets a turn: that one would
+                    # replace it with a smaller memory plan the correction does not use.
+                    if self._recover_failed_correction(run_id, exc):
+                        continue
                     if self._schedule_automatic_retry(run_id, exc):
                         continue
                     raise
+                finally:
+                    self.store.add_active_seconds(run_id, time.perf_counter() - started)
                 if self._was_stopped(run_id):
                     self._mark_stopped(run_id)
                     return
@@ -1296,6 +1516,26 @@ class StudioCoordinator:
         finally:
             self._clear_comfy(run_id)
             self._clear_stop(run_id)
+
+    def _run_stage(self, run: StudioRun, stage: StudioStageState) -> bool:
+        """Run one stage. False stops the drive loop (no adapter is connected for the stage)."""
+        runner = {
+            "D0": self._run_d0, "D1": self._run_d1, "D2": self._run_d2, "D3": self._run_d3, "D4": self._run_d4,
+            "D5": self._run_d5, "D6": self._run_d6, "D7": self._run_d7, "D8": self._run_d8, "D9": self._run_d9,
+            "D10": self._run_d10,
+        }.get(stage.stage_id)
+        if runner is None:
+            stage.state = "blocked"
+            stage.message = (
+                "The Studio control contract is ready, but this production adapter has not yet been "
+                "connected to the generic character/equipment pipeline."
+            )
+            run.state = "blocked"
+            run.current_stage = stage.stage_id
+            self.store.event(run, "stage_blocked", {"stage_id": stage.stage_id, "reason": stage.message})
+            return False
+        runner(run)
+        return True
 
     def _schedule_automatic_retry(self, run_id: str, error: Exception) -> bool:
         """Retry only transient failures or OOMs with a changed memory plan."""
@@ -1384,6 +1624,13 @@ class StudioCoordinator:
                 return stage
             if stage.state == "awaiting_review":
                 return None
+        final = run.stage("D10")
+        if final.state != "approved":
+            final.state = "blocked"
+            final.message = "Final approval is missing. Resume to rebuild the final review gate."
+            run.state = "blocked"
+            run.current_stage = "D10"
+            return None
         run.state = "completed"
         run.current_stage = "D10"
         return None
@@ -1503,9 +1750,11 @@ class StudioCoordinator:
                 ),
                 defer_shield=False,
             )
+            backdrop = self._backdrop(run)
             direct_positive, direct_negative = _geometry_ready_backdrop_guard(
                 direct_positive,
                 direct_negative,
+                backdrop,
             )
             # ConceptPlan gives the existing Qwen prompt rewriter the same
             # typed contract as a pipeline-authored candidate.  Pad terse but
@@ -1538,6 +1787,7 @@ class StudioCoordinator:
                     effective_prompt, effective_negative = _geometry_ready_backdrop_guard(
                         effective_prompt,
                         effective_negative,
+                        backdrop,
                     )
                 except Exception as exc:
                     instruction_error = f"{type(exc).__name__}: {exc}"
@@ -1640,7 +1890,7 @@ class StudioCoordinator:
             alpha_preview = attempt_root / "candidate-1" / "geometry_ready_rgba.png"
             alpha_error = ""
             try:
-                alpha_metrics = make_chroma_alpha(image, alpha_preview)
+                alpha_metrics = make_chroma_alpha(image, alpha_preview, key=backdrop)
             except Exception as exc:
                 alpha_metrics = {"meaningful_alpha": False}
                 alpha_error = f"{type(exc).__name__}: {exc}"
@@ -1680,6 +1930,7 @@ class StudioCoordinator:
                     "operation_id": "human_direct_qwen_image_prompt",
                     "workflow_strategy": "qwen_image_2512_manual_prompt_v1",
                     "concept_backend": "qwen_image_2512",
+                    "backdrop": backdrop,
                     "human_prompt": True,
                     "qwen_prompt_rewritten": instruction is not None,
                     "equipment_conformance_ok": equipment.conforms,
@@ -1815,161 +2066,7 @@ class StudioCoordinator:
             if run.spec is None:
                 raise RuntimeError("D1 requires the compiled D0 specification")
 
-            self._begin(run, "D1", "Preparing your uploaded candidate.")
-            stage = run.stage("D1")
-            iteration = stage.iteration
-            attempt_root = (
-                self.store.run_root(run.run_id)
-                / "D1_concept"
-                / f"iteration-{iteration:02d}"
-                / "manual_upload"
-            )
-            image = attempt_root / "candidate-1" / "upload.png"
-            image.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                with Image.open(io.BytesIO(image_bytes)) as uploaded:
-                    uploaded.convert("RGB").save(image, format="PNG")
-            except Exception as exc:
-                raise ValueError(f"could not decode the uploaded image: {type(exc).__name__}: {exc}") from exc
-
-            self._progress(run, "D1", 0.35, "Isolating the subject from its background.")
-            evidence_id = f"d1-i{iteration:02d}-candidate-upload-01"
-            alpha_preview = attempt_root / "candidate-1" / "geometry_ready_rgba.png"
-            alpha_error = ""
-            try:
-                alpha_metrics = make_chroma_alpha(image, alpha_preview)
-            except Exception as exc:
-                alpha_metrics = {"meaningful_alpha": False}
-                alpha_error = f"{type(exc).__name__}: {exc}"
-                alpha_preview = None
-            quality = assess_concept_image(
-                image,
-                alpha_preview,
-                minimum_score=run.concept_min_quality_score,
-            )
-            qwen = self._qwen_factory(run)
-            equipment = (
-                check_equipment_conformance(qwen, image, run.spec)
-                if callable(getattr(qwen, "visual_presence", None))
-                else EquipmentConformanceReport(conforms=True)
-            )
-            if alpha_preview is not None:
-                self.store.evidence(
-                    run,
-                    "D1",
-                    alpha_preview,
-                    evidence_id=f"{evidence_id}-geometry-ready-alpha",
-                    label="Deterministic geometry-ready alpha for your uploaded candidate",
-                    media_type="image/png",
-                    metrics={
-                        **alpha_metrics,
-                        "iteration": iteration,
-                        "selectable": False,
-                        "role": "geometry_ready_alpha",
-                        "source_evidence_id": evidence_id,
-                    },
-                )
-            metrics = _image_metrics(image)
-            metrics.update(
-                {
-                    "iteration": iteration,
-                    "selectable": equipment.conforms and quality.hard_requirements_satisfied,
-                    "operation_id": "human_uploaded_image",
-                    "workflow_strategy": "human_upload_v1",
-                    "concept_backend": "human_upload",
-                    "human_uploaded": True,
-                    "original_filename": filename[:200],
-                    "equipment_conformance_ok": equipment.conforms,
-                    "equipment_conformance_violations": "; ".join(equipment.violations),
-                    **quality.metrics,
-                    "quality_reasons": "; ".join(quality.reasons),
-                    "alpha_error": alpha_error,
-                }
-            )
-            self.store.evidence(
-                run,
-                "D1",
-                image,
-                evidence_id=evidence_id,
-                label=f"Your uploaded candidate, iteration {iteration}",
-                media_type="image/png",
-                metrics=metrics,
-            )
-            candidates = [(evidence_id, image, metrics)]
-            comparison_board = _concept_comparison_board(
-                self.store,
-                run,
-                stage,
-                candidates,
-                attempt_root / "previous_vs_uploaded_candidate.png",
-            )
-            self.store.evidence(
-                run,
-                "D1",
-                comparison_board,
-                evidence_id=f"d1-i{iteration:02d}-manual-upload-comparison-board",
-                label=f"Uploaded candidate comparison, iteration {iteration}",
-                media_type="image/png",
-                metrics={"iteration": iteration, "selectable": False},
-            )
-            self._progress(run, "D1", 0.82, "Qwen critic is reviewing your uploaded candidate against the typed contract.")
-            try:
-                review = qwen.review_concepts(
-                    run.spec,
-                    stage,
-                    candidates,
-                    comparison_board=comparison_board,
-                )
-            except Exception as exc:
-                review = StudioQwenReview(
-                    review_id=f"d1.manual-upload.unavailable-{iteration:02d}",
-                    stage_id="D1",
-                    iteration=iteration,
-                    summary="Your uploaded candidate was processed, but the Qwen critic did not complete.",
-                    issues=[f"Qwen critic error: {type(exc).__name__}: {exc}"],
-                    candidate_ranking=[evidence_id],
-                    recommended_evidence_id=None,
-                    recommended_changes=["Use your review comment to direct the next candidate."],
-                    confidence=0.0,
-                    hard_requirements_satisfied=False,
-                    request_human_review=True,
-                )
-            stage.qwen_reviews.append(review)
-            review_path = attempt_root / "qwen_review.json"
-            _write_json(review_path, review.model_dump(mode="json"))
-            self.store.evidence(
-                run,
-                "D1",
-                review_path,
-                evidence_id=f"d1-i{iteration:02d}-manual-upload-review",
-                label=f"Qwen review of your uploaded candidate, iteration {iteration}",
-                media_type="application/json",
-                metrics={"iteration": iteration, "selectable": False, "confidence": review.confidence},
-            )
-            stage.metrics = {
-                "iteration": iteration,
-                "candidate_count": 1,
-                "qwen_confidence": review.confidence,
-                "recommended_evidence_id": review.recommended_evidence_id or "",
-                "hard_requirements_satisfied": review.hard_requirements_satisfied,
-                "workflow_strategy": "human_upload_v1",
-                "human_uploaded": True,
-            }
-            stage.progress = 1
-            stage.finished_at = utc_now()
-            stage.state = "awaiting_review"
-            stage.message = "Your uploaded candidate and Qwen review are ready for approval or rejection."
-            run.state = "awaiting_review"
-            self.store.event(
-                run,
-                "manual_image_upload_ready",
-                {
-                    "stage_id": "D1",
-                    "iteration": iteration,
-                    "evidence_id": evidence_id,
-                    "recommended_evidence_id": review.recommended_evidence_id,
-                },
-            )
+            self._ingest_candidate_image(run, image_bytes, filename)
         except Exception as exc:
             if self._was_stopped(run_id):
                 self._mark_stopped(run_id)
@@ -1989,12 +2086,448 @@ class StudioCoordinator:
         finally:
             self._clear_stop(run_id)
 
+    def _measure_stage(self, run: StudioRun, stage_id: str, mesh: Path | None, folder: Path, *,
+                       ignore_concept_failures: bool = True) -> "_Measured":
+        """Run the stage's measured checks on its mesh and keep them as evidence. A count the approved concept already
+        got wrong is reported at D1 and not held against reconstruction, which cannot fix it."""
+        if not self.measured_gates or mesh is None or not mesh.is_file() or run.spec is None:
+            return _Measured()
+        concept = self._latest_selected_metrics(run, "D1") if ignore_concept_failures else {}
+        failed = {item.strip() for item in str(concept.get("requirement_failed", "")).split(",") if item.strip()}
+        ignore = frozenset(({"supports"} if "count_leg" in failed else set()) | (failed & {"seat_shape"}))
+        checks = measured_checks(stage_id, run.spec.description, features=run.spec.locked_features,
+                                 max_triangles=effective_output_budget(run.budgets, run.intended_use)["max_triangles"] if stage_id == "D10" else None,
+                                 ignore=ignore)
+        if not checks:
+            return _Measured()
+        try:
+            with trace.span("measure", stage_id):
+                from .mesh_measures import measure
+
+                values = measure(mesh)
+        except Exception as exc:  # a measurement that cannot run leaves the model review in charge
+            return _Measured(metrics={"measurement_error": f"{type(exc).__name__}: {exc}"[:200]})
+        results = [evaluate_measured(check, values) for check in checks]
+        self._verify(run, stage_id, {item.check.id: item.result for item in results})
+        failures = [item for item in results if item.result == "fail" and item.check.severity != "minor"]
+        path = folder / "measurements.json"
+        _write_json(path, {"measurements": values.to_dict(), "results": [item.model_dump(mode="json") for item in results]})
+        self.store.evidence(
+            run, stage_id, path, evidence_id=f"{stage_id.lower()}-i{run.stage(stage_id).iteration:02d}-measurements",
+            label="Measured checks", media_type="application/json",
+            metrics={"selectable": False, "role": "measurements", "failed": len(failures)},
+        )
+        return _Measured(
+            values=values,
+            failures=[f"{item.check.description}: {item.detail}" for item in failures],
+            metrics={"measured_checks": len(results), "measured_failed": len(failures)},
+            results=results,
+        )
+
+    def _d2_checklist(
+        self, run: StudioRun, stage: StudioStageState, concept: Path, diagnostic: Path, folder: Path, measured: "_Measured",
+    ) -> tuple[StudioQwenReview, bool] | None:
+        """D2's verdict when every measured check passed: one narrow question, "same parts as the concept?".
+
+        The broad question ("a credible cleanup input?") about a four-view orthographic sheet vetoed 28 of 54 failed
+        attempts in the 27 November campaigns although every measured check passed; legs hiding behind each other in a
+        side view read as "missing leg". Only a "no" in both view orders rejects; an unsure answer is left for D10.
+        Returns None when no reviewer can answer narrow questions, so the broad review stays the fallback."""
+        qwen = self._qwen_factory(run)
+        if run.spec is None or not callable(getattr(qwen, "visual_checks", None)):
+            return None
+        check = next((item for item in build_checklist(run.spec.description, features=run.spec.locked_features)
+                      if item.id == "concept_parts"), None)
+        if check is None:
+            return None
+        views = {"concept": concept}
+        try:
+            from PIL import Image
+
+            with Image.open(diagnostic) as sheet:
+                # render_glb_diagnostic.py lays out 0°, 45°, 90° and 180° as a 2x2 sheet.
+                half_w, half_h = sheet.width // 2, sheet.height // 2
+                for name, box in (("front", (0, 0, half_w, half_h)), ("quarter", (half_w, 0, sheet.width, half_h))):
+                    path = folder / f"view_{name}.png"
+                    sheet.crop(box).save(path)
+                    views[name] = path
+        except Exception:
+            return None
+        self._progress(run, "D2", 0.88, "The reviewer is checking that the mesh has the concept's parts.")
+        try:
+            with trace.span("judge", "d2_checklist"):
+                visual = list(qwen.visual_checks([check], views))
+        except Exception as exc:  # unanswered is unknown, never a pass or a veto
+            visual = [CheckResult(check=check, result="unknown", detail=f"the reviewer did not answer: {exc}"[:300],
+                                  confidence=0.0)]
+        results = [*measured.results, *visual]
+        failed = [item for item in visual if item.result == "fail"]
+        unsure = [item for item in visual if item.result == "unknown"]
+        _write_json(folder / "checklist.json", {"results": [item.model_dump(mode="json") for item in results]})
+        self.store.evidence(
+            run, "D2", folder / "checklist.json", evidence_id=f"d2-i{stage.iteration:02d}-checklist",
+            label="Measured checks and the parts question", media_type="application/json",
+            metrics={"selectable": False, "role": "checklist", "failed": len(failed)},
+        )
+        evidence_id = f"d2-i{stage.iteration:02d}-diagnostic"
+        issues = [f"{item.check.description}: {item.detail[:240]}" for item in failed]
+        passed = not failed
+        summary = (f"All {len(measured.results)} measured checks passed and the mesh has the concept's parts."
+                   if passed and not unsure else
+                   f"All {len(measured.results)} measured checks passed; the parts question was not settled "
+                   "and is asked again on the delivered asset." if passed else
+                   "The mesh is missing or adds a major part of the concept: " + "; ".join(issues)[:600])
+        return StudioQwenReview(
+            review_id=f"d2.checklist.iteration-{stage.iteration:02d}",
+            stage_id="D2",
+            iteration=stage.iteration,
+            summary=summary,
+            issues=issues[:6],
+            recommended_changes=[] if passed else ["Reconstruct again; if the concept hides the part, revise the concept."],
+            candidate_ranking=[evidence_id],
+            recommended_evidence_id=evidence_id,
+            confidence=min((item.confidence for item in visual), default=0.0) if visual else 0.0,
+            hard_requirements_satisfied=passed,
+            request_human_review=False,
+        ), passed
+
+    def _latest_selected_metrics(self, run: StudioRun, stage_id: str) -> dict[str, Any]:
+        stage = run.stage(stage_id)
+        approval = next((d for d in reversed(stage.human_decisions) if d.decision == "approve"), None)
+        selected = approval.selected_evidence_id if approval else None
+        return next((dict(item.metrics) for item in stage.evidence if item.evidence_id == selected), {})
+
+    @staticmethod
+    def _seen_on_this_shape(run: StudioRun, folder: Path) -> dict[str, RequirementResult]:
+        """The shape and state D2 passed on a mesh cleanup left almost untouched (under 0.5% of the picture): D3 does
+        not ask again. Small parts, counts, sides and attachment are always looked at on the cleaned mesh: losing one
+        changes very few pixels."""
+        report = folder / "blender" / "comparison_report.json"
+        try:
+            changed = float(json.loads(report.read_text(encoding="utf-8"))["maximum_material_change_fraction"])
+        except (OSError, ValueError, KeyError):
+            return {}
+        if changed > 0.005:
+            return {}
+        whole = {item.id for item in run.requirements if item.kind in {"shape", "state"}}
+        return {
+            item.requirement_id: item.model_copy(update={
+                "stage_id": "D3", "method": "check",
+                "detail": f"seen at D2 on this shape; cleanup changed {changed:.1%} of the picture"})
+            for item in current_results(run.stage("D2")) if item.result == "pass" and item.requirement_id in whole
+        }
+
+    def _judge_shape(
+        self, run: StudioRun, stage_id: str, mesh: Path | None, folder: Path, measured: "_Measured", *, views: Path,
+        known: dict[str, RequirementResult] | None = None,
+    ) -> list:
+        """D2/D3: every shape requirement judged on single views of the untextured mesh, with its measurements."""
+        applicable = [item for item in run.requirements if item.applies_to(stage_id)]
+        if not applicable or mesh is None:
+            return []
+        known = {**(known or {}), **self._known_from_checks(run, stage_id, measured.results)}
+        if not self._shape_views(views) and Path(mesh).is_file() and any(item.id not in known for item in applicable):
+            script = resource_root() / "adapters" / "render_glb_diagnostic.py"
+            self._run_script([sys.executable, str(script), "--input", str(mesh), "--output",
+                              str(folder / "requirement_views.png"), "--views-dir", str(views)], timeout=300)
+        qwen = self._qwen_factory(run)
+        self._progress(run, stage_id, 0.92, "The reviewer is checking each of your requirements on the 3D shape.")
+        results = self._judge_requirements(
+            run, qwen, stage_id, self._shape_views(views), folder, known=known,
+            facts=mesh_facts(measured.values) if measured.values is not None else (), untextured=True,
+            values=measured.values,
+        )
+        self._record_requirements(run, stage_id, results, folder,
+                                  artifact=sha256_file(mesh) if Path(mesh).is_file() else "")
+        return results
+
+    @staticmethod
+    def _backdrop(run: StudioRun) -> str:
+        """The concept backdrop for this run: one the asset's own colors do not use."""
+        words = [run.description, run.must_have_features or ""]
+        if run.spec is not None:
+            words += [run.spec.description, run.spec.creative_direction, *run.spec.materials, *run.spec.locked_features]
+        return backdrop_for(" ".join(words))
+
+    def _record_concept_verdicts(
+        self, run: StudioRun, stage: StudioStageState, folder: Path, checks: list, results: list, *,
+        artifact: str = "", others: dict[str, list] | None = None,
+    ) -> None:
+        """The chosen concept's checks and requirement verdicts, in the files the repair loop reads; the other
+        candidates' verdicts stay with them, so choosing one of those later reads its own."""
+        self._verify(run, "D1", {item.check.id: item.result for item in checks})
+        if checks:
+            path = folder / "checklist.json"
+            _write_json(path, {"results": [item.model_dump(mode="json") for item in checks]})
+            self.store.evidence(
+                run, "D1", path, evidence_id=f"d1-i{stage.iteration:02d}-checklist", label="Checks on the chosen concept",
+                media_type="application/json", metrics={"selectable": False, "role": "checklist"},
+            )
+        self._record_requirements(run, "D1", results, folder, artifact=artifact, others=others)
+        if artifact:
+            self._selected(run, "D1", artifact)
+
+    def _check_concept_requirements(
+        self, run: StudioRun, qwen: Any, checks: list, image: Path, cutout: Path | None, folder: Path,
+        *, evidence_id: str, iteration: int, usable: bool = True,
+    ) -> tuple[dict[str, Any], list, list]:
+        """``requirements_ok`` True/False (None: not verifiable) and the failures, with the answers kept as evidence;
+        also the concept check results and the verdict on each of the user's requirements for this candidate."""
+        judged = bool(run.requirements) and callable(getattr(qwen, "judge_requirements", None))
+        if not checks and not judged:
+            return {}, [], []
+        views = {"concept": image}
+        results: list = []
+        if checks:
+            try:
+                if cutout is not None:
+                    views["concept_lower"] = lower_part(image, cutout, folder / "lower_part.png")
+                results = list(qwen.visual_checks(checks, views))
+            except Exception as exc:
+                return {"requirements_ok": None,
+                        "requirement_failures": f"check failed: {type(exc).__name__}: {exc}"[:300]}, [], []
+        # A concept that already failed a cheap gate can never be approved: no judge calls for it.
+        wanted = self._judge_requirements(
+            run, qwen, "D1", {"concept": image}, folder, known=self._known_from_checks(run, "D1", results),
+            cutout=cutout,
+        ) if usable else []
+        path = folder / "requirements_result.json"
+        _write_json(path, {"results": [item.model_dump(mode="json") for item in results],
+                           "requirements": [item.model_dump(mode="json") for item in wanted]})
+        texts = {item.id: item.text for item in run.requirements}
+        severity = {item.id: item.severity for item in run.requirements}
+        failed = [item for item in results if item.result == "fail" and item.check.severity != "minor"]
+        unmet = [item for item in self._failed_requirements(run, wanted) if item.method == "judge"]
+        unknown = [item for item in results if item.result == "unknown" and item.check.severity == "critical"]
+        unsure = [item for item in wanted if item.result == "unknown" and severity.get(item.requirement_id) == "critical"]
+        outcome = False if failed or unmet else None if unknown or unsure or (judged and not usable) else True
+        self.store.evidence(
+            run, "D1", path, evidence_id=f"{evidence_id}-requirements", label=f"Brief requirements, {evidence_id}",
+            media_type="application/json",
+            metrics={"iteration": iteration, "selectable": False, "role": "concept_requirements",
+                     "requirements_ok": outcome},
+        )
+        described = [f"{item.check.description} ({item.detail[:120]})" for item in failed or unknown]
+        described += [f"{texts[item.requirement_id]} ({item.detail[:120]})" for item in unmet or ([] if failed else unsure)]
+        return {
+            "requirements_ok": outcome,
+            "requirement_failed": ",".join([*(item.check.id for item in failed), *(item.requirement_id for item in unmet)]),
+            "requirement_failures": "; ".join(described)[:500],
+            "requirements_unmet": len(failed) + len(unmet),
+        }, results, wanted
+
+    def _ingest_candidate_image(self, run: StudioRun, image_bytes: bytes, filename: str, *, source: bool = False) -> None:
+        """Turn one supplied image into the D1 candidate under review: alpha, quality, conformance, evidence,
+        comparison board and Qwen review, ending parked at the D1 gate.
+
+        Shared by the human-uploaded candidate (from the gate) and the image-first project's reference image
+        (at the start of D1); everything after the pixels is the same code every other D1 candidate runs."""
+        labels = _SOURCE_LABELS if source else _UPLOAD_LABELS
+        self._begin(run, "D1", labels["begin"])
+        stage = run.stage("D1")
+        iteration = stage.iteration
+        attempt_root = (
+            self.store.run_root(run.run_id)
+            / "D1_concept"
+            / f"iteration-{iteration:02d}"
+            / labels["folder"]
+        )
+        image = attempt_root / "candidate-1" / "upload.png"
+        image.parent.mkdir(parents=True, exist_ok=True)
+        original_rgba: Path | None = None
+        try:
+            with Image.open(io.BytesIO(image_bytes)) as uploaded:
+                if source and ("A" in uploaded.getbands() or uploaded.mode == "P"):
+                    # Keep the reference's own transparency: it is the best subject outline there is.
+                    original_rgba = attempt_root / "candidate-1" / "reference_rgba.png"
+                    uploaded.convert("RGBA").save(original_rgba, format="PNG")
+                uploaded.convert("RGB").save(image, format="PNG")
+        except Exception as exc:
+            raise ValueError(f"could not decode the uploaded image: {type(exc).__name__}: {exc}") from exc
+
+        self._progress(run, "D1", 0.35, "Isolating the subject from its background.")
+        evidence_id = f"d1-i{iteration:02d}-{labels['evidence']}"
+        alpha_preview = attempt_root / "candidate-1" / "geometry_ready_rgba.png"
+        alpha_error = ""
+        try:
+            if source:
+                # A reference image keeps its own subject outline. Re-deriving alpha from a green screen
+                # would fail on a green-skinned orc, and a learned matting model is off the table (see
+                # make_chroma_alpha), so the cutout is computed here and D2 uses it directly.
+                alpha_metrics = extract_subject_cutout(image, alpha_preview, rgba_path=original_rgba)
+            else:
+                alpha_metrics = make_chroma_alpha(image, alpha_preview)
+        except Exception as exc:
+            alpha_metrics = {"meaningful_alpha": False}
+            alpha_error = f"{type(exc).__name__}: {exc}"
+            alpha_preview = None
+        quality = assess_concept_image(
+            image,
+            alpha_preview,
+            minimum_score=run.concept_min_quality_score,
+        )
+        qwen = self._qwen_factory(run)
+        equipment = (
+            check_equipment_conformance(qwen, image, run.spec)
+            if callable(getattr(qwen, "visual_presence", None))
+            else EquipmentConformanceReport(conforms=True)
+        )
+        if alpha_preview is not None:
+            self.store.evidence(
+                run,
+                "D1",
+                alpha_preview,
+                evidence_id=f"{evidence_id}-geometry-ready-alpha",
+                label=labels["alpha_label"],
+                media_type="image/png",
+                metrics={
+                    **alpha_metrics,
+                    "iteration": iteration,
+                    "selectable": False,
+                    "role": "geometry_ready_alpha",
+                    "source_evidence_id": evidence_id,
+                },
+            )
+        concept_checks = (
+            build_concept_checks(run.spec.description, features=run.spec.locked_features)
+            if callable(getattr(qwen, "visual_checks", None))
+            else []
+        )
+        # A supplied picture is checked and reported, never regenerated: it is the user's reference.
+        requirement_metrics, check_results, requirement_results = self._check_concept_requirements(
+            run, qwen, concept_checks, image, alpha_preview, attempt_root, evidence_id=evidence_id, iteration=iteration,
+        )
+        metrics = _image_metrics(image)
+        metrics.update(
+            {
+                **requirement_metrics,
+                "iteration": iteration,
+                "selectable": equipment.conforms and quality.hard_requirements_satisfied,
+                "operation_id": labels["operation"],
+                "workflow_strategy": labels["strategy"],
+                "concept_backend": labels["backend"],
+                "human_uploaded": True,
+                "original_filename": filename[:200],
+                    "alpha_origin": "source_cutout" if source else "green_screen",
+                "equipment_conformance_ok": equipment.conforms,
+                "equipment_conformance_violations": "; ".join(equipment.violations),
+                **quality.metrics,
+                "quality_reasons": "; ".join(quality.reasons),
+                "alpha_error": alpha_error,
+            }
+        )
+        self.store.evidence(
+            run,
+            "D1",
+            image,
+            evidence_id=evidence_id,
+            label=labels["candidate_label"].format(iteration=iteration),
+            media_type="image/png",
+            metrics=metrics,
+        )
+        candidates = [(evidence_id, image, metrics)]
+        comparison_board = _concept_comparison_board(
+            self.store,
+            run,
+            stage,
+            candidates,
+            attempt_root / labels["board_file"],
+        )
+        self.store.evidence(
+            run,
+            "D1",
+            comparison_board,
+            evidence_id=f"d1-i{iteration:02d}-{labels['board_id']}",
+            label=labels["board_label"].format(iteration=iteration),
+            media_type="image/png",
+            metrics={"iteration": iteration, "selectable": False},
+        )
+        self._progress(run, "D1", 0.82, labels["reviewing"])
+        try:
+            if requirement_results and self._checklist_decides(run, qwen):
+                review = self._verdict_review(run, stage, "D1", requirement_results, evidence_id,
+                                              note="Your picture was checked against your requirements.")
+            else:
+                review = qwen.review_concepts(
+                    run.spec,
+                    stage,
+                    candidates,
+                    comparison_board=comparison_board,
+                )
+        except Exception as exc:
+            review = StudioQwenReview(
+                review_id=f"d1.{labels['review_prefix']}.unavailable-{iteration:02d}",
+                stage_id="D1",
+                iteration=iteration,
+                summary=labels["review_unavailable"],
+                issues=[f"Qwen critic error: {type(exc).__name__}: {exc}"],
+                candidate_ranking=[evidence_id],
+                recommended_evidence_id=None,
+                recommended_changes=["Use your review comment to direct the next candidate."],
+                confidence=0.0,
+                hard_requirements_satisfied=False,
+                request_human_review=True,
+            )
+        if requirement_results:
+            self._record_concept_verdicts(run, stage, attempt_root, check_results, requirement_results,
+                                          artifact=evidence_id)
+            review = self._apply_requirements(run, review, requirement_results)
+        stage.qwen_reviews.append(review)
+        review_path = attempt_root / "qwen_review.json"
+        _write_json(review_path, review.model_dump(mode="json"))
+        self.store.evidence(
+            run,
+            "D1",
+            review_path,
+            evidence_id=f"d1-i{iteration:02d}-{labels['review_id']}",
+            label=labels["review_label"].format(iteration=iteration),
+            media_type="application/json",
+            metrics={"iteration": iteration, "selectable": False, "confidence": review.confidence},
+        )
+        stage.metrics = {
+            "iteration": iteration,
+            "candidate_count": 1,
+            "qwen_confidence": review.confidence,
+            "recommended_evidence_id": review.recommended_evidence_id or "",
+            "hard_requirements_satisfied": review.hard_requirements_satisfied,
+            "workflow_strategy": labels["strategy"],
+            "human_uploaded": True,
+        }
+        stage.progress = 1
+        stage.finished_at = utc_now()
+        stage.state = "awaiting_review"
+        stage.message = labels["ready"]
+        run.state = "awaiting_review"
+        self.store.event(
+            run,
+            labels["event"],
+            {
+                "stage_id": "D1",
+                "iteration": iteration,
+                "evidence_id": evidence_id,
+                "recommended_evidence_id": review.recommended_evidence_id,
+            },
+        )
+
     def _run_d0(self, run: StudioRun) -> None:
         self._begin(run, "D0", "Qwen is compiling the description into a production contract.")
         qwen = self._qwen_factory(run)
-        spec = qwen.compile_spec(run.compilation_brief())
+        brief = run.compilation_brief()
+        if run.source_image and callable(getattr(qwen, "describe_reference", None)):
+            # Image-first: let the vision model say what the reference shows, so a one-line brief (or none) is
+            # enough and the contract reflects the picture rather than only the words.
+            try:
+                seen = qwen.describe_reference(self.store.run_root(run.run_id) / run.source_image)
+            except Exception:
+                seen = ""
+            if seen.strip():
+                brief = f"{brief}\n\nWhat the reference image shows: {seen.strip()}"
+        spec = qwen.compile_spec(brief)
+        if run.delivery_mode == "static":
+            spec = type(spec).model_validate({**spec.model_dump(mode="python"), "behavior": "static", "animations": []})
         run.spec = spec
         run.title = spec.title
+        self._extract_requirements(run, qwen)
         root = self.store.run_root(run.run_id)
         spec_path = root / "D0_brief" / "asset_spec.json"
         _write_json(spec_path, spec.model_dump(mode="json"))
@@ -2062,13 +2595,42 @@ class StudioCoordinator:
                 item.category == "shield" and item.side == "left" for item in spec.equipment
             ),
         }
+        # What cannot be delivered is said now, not after minutes of generation (docs/plan.md §4).
+        weapons = [item for item in spec.equipment if item.category == "weapon"]
+        unsupported = ""
+        if spec.behavior == "deformable_animated" and spec.anatomy_family not in {"humanoid", "short_biped"}:
+            unsupported = (
+                f"Automatic rigging does not yet support {spec.anatomy_family!r} anatomy; "
+                "the geometry can be kept as a static asset or rigged externally. "
+            )
+            stage.metrics["rig_unsupported"] = True
+        if spec.behavior == "deformable_animated" and run.stage("D7").applicable and (
+                len(weapons) != 1 or weapons[0].side == "left"):
+            unsupported += (f"Motion clips need exactly one weapon in the right hand (this asset has {len(weapons)}): "
+                           "the run will stop at motion and keep the mesh and rig.")
+            stage.metrics["motion_unsupported"] = True
         stage.progress = 1
         stage.state = "approved"
         stage.finished_at = utc_now()
         stage.message = "Description compiled into a typed asset contract and deterministic constraints passed."
+        if unsupported:
+            stage.message = f"{unsupported} {stage.message}"
+            self.store.event(run, "capability_warning", {"stage_id": "D0", "warning": unsupported})
         self.store.event(run, "automatic_gate_passed", {"stage_id": "D0", "metrics": stage.metrics})
 
     def _run_d1(self, run: StudioRun) -> None:
+        if run.source_image and not any(
+            item.metrics.get("operation_id") == "source_image" for item in run.stage("D1").evidence
+        ):
+            # Image-first: the reference image is the concept candidate. It still goes through the same alpha,
+            # quality, conformance, board and review as any generated candidate, and still stops at the D1 gate.
+            if run.spec is None:
+                raise RuntimeError("D1 requires the compiled D0 specification")
+            reference = self.store.run_root(run.run_id) / run.source_image
+            if not reference.is_file():
+                raise FileNotFoundError(f"the reference image is missing from the run: {run.source_image}")
+            self._ingest_candidate_image(run, reference.read_bytes(), reference.name, source=True)
+            return
         stage = run.stage("D1")
         structural_iterations = {
             int(item.metrics.get("iteration", 0))
@@ -2102,108 +2664,10 @@ class StudioCoordinator:
                 },
             )
             return
-        stage_overrides = self._begin(
-            run, "D1", "Qwen is planning the next two concept candidates from the full history."
-        )
+        stage_overrides = self._begin(run, "D1", "Preparing the next concept candidates.")
         if run.spec is None:
             raise RuntimeError("D1 requires the compiled D0 specification")
-        qwen = self._qwen_factory(run)
-        correction: ConceptCorrectionPlan | None = None
-        is_rejected_retry = awaiting_correction(stage)
-        if is_rejected_retry:
-            all_selectable = [
-                item
-                for item in stage.evidence
-                if item.media_type.startswith("image/")
-                and item.metrics.get("selectable") is not False
-                and "candidate" in item.evidence_id
-            ]
-            latest_evidence_iteration = max(
-                (int(item.metrics.get("iteration", 0)) for item in all_selectable),
-                default=0,
-            )
-            visible_candidates = [
-                item
-                for item in all_selectable
-                if int(item.metrics.get("iteration", 0)) == latest_evidence_iteration
-            ]
-            latest_rejection = latest_correction(stage)
-            visible_ids = {item.evidence_id for item in visible_candidates}
-            if latest_rejection and latest_rejection.selected_evidence_id:
-                visible_ids.add(latest_rejection.selected_evidence_id)
-            candidate_ids = sorted(visible_ids)
-            comparison_item = next(
-                (
-                    item
-                    for item in reversed(stage.evidence)
-                    if item.evidence_id.endswith("comparison-board")
-                ),
-                None,
-            )
-            comparison_path = (
-                self.store.artifact_path(run.run_id, comparison_item.relative_path)
-                if comparison_item is not None
-                else None
-            )
-            if comparison_path is None and visible_candidates:
-                comparison_path = _concept_comparison_board(
-                    self.store,
-                    run,
-                    stage,
-                    [
-                        (
-                            item.evidence_id,
-                            self.store.artifact_path(run.run_id, item.relative_path),
-                            dict(item.metrics),
-                        )
-                        for item in visible_candidates
-                    ],
-                    self.store.run_root(run.run_id)
-                    / "D1_concept"
-                    / f"correction_history_before_i{stage.iteration:02d}.png",
-                )
-            correction = qwen.concept_correction_plan(
-                run.spec,
-                stage,
-                candidate_ids,
-                comparison_board=comparison_path,
-            )
-            plan: ConceptPlan | ConceptCorrectionPlan = correction
-        else:
-            plan = qwen.concept_plan(run.spec, stage)
-        # A human "retry"/"edit" may pin the first seed for this one attempt, so
-        # a candidate they liked can be re-rolled deterministically instead of
-        # accepting whatever Qwen proposes next. The second seed stays Qwen's so
-        # the attempt still offers a genuine alternative to compare against.
-        pinned_seed = stage_overrides.get("seed")
-        if pinned_seed is not None:
-            # Shape already enforced at decision time by
-            # studio_models.validate_stage_overrides, so the human got an
-            # immediate error rather than an asynchronously failed stage.
-            validate_stage_overrides(stage_overrides)
-            other = next((item for item in plan.seeds if item != pinned_seed), pinned_seed + 1)
-            plan.seeds = [pinned_seed, other]
-        candidate_budget = int(stage_overrides.get("concept_candidates", run.concept_candidates))
-        concept_width = int(stage_overrides.get("concept_width", run.concept_width))
-        concept_height = int(stage_overrides.get("concept_height", run.concept_height))
-        candidate_seeds = list(plan.seeds)
-        while len(candidate_seeds) < candidate_budget:
-            # Golden-ratio Weyl sequence: deterministic, non-repeating within
-            # this bounded list, and far enough apart to avoid adjacent-seed
-            # correlation without asking the small planner for a larger JSON.
-            candidate = (candidate_seeds[-1] + 0x9E3779B97F4A7C15) % (2**63 - 1)
-            if candidate not in candidate_seeds:
-                candidate_seeds.append(candidate)
-        attempt_root = self.store.run_root(run.run_id) / "D1_concept" / f"iteration-{stage.iteration:02d}"
-        _write_json(
-            attempt_root / "qwen_plan.json",
-            {
-                "plan": plan.model_dump(mode="json"),
-                "mode": "targeted_correction" if correction else "new_generation",
-                "history_iteration": stage.iteration,
-            },
-        )
-        self._progress(run, "D1", 0.12, "Qwen plan is ready; selecting the installed ComfyUI concept backend.")
+        # Which concept model draws decides how the prompt is written, so the backend is chosen first.
         comfy = self._comfy_factory(run)
         self._register_comfy(run.run_id, comfy)
         controlnet_provider = getattr(comfy, "controlnets", None)
@@ -2265,6 +2729,127 @@ class StudioCoordinator:
         use_generator_model = use_qwen_image_generation or use_z_image_generation
         if not use_generator_model and run.checkpoint not in comfy.checkpoints():
             raise RuntimeError(f"required ComfyUI checkpoint is not installed: {run.checkpoint}")
+        qwen = self._qwen_factory(run)
+        correction: ConceptCorrectionPlan | None = None
+        is_rejected_retry = awaiting_correction(stage)
+        # A person's written correction needs the planner to interpret it. Otherwise the generator-model backends
+        # get a prompt written by code from the requirements: they run without a negative prompt, so a planner
+        # naming what to avoid draws it, and its two calls cost about five seconds each.
+        note = latest_correction(stage)
+        composed = use_generator_model and bool(run.requirements) and not (
+            is_rejected_retry and note is not None and note.actor == "human" and note.comment.strip())
+        if composed:
+            plan: ConceptPlan | ConceptCorrectionPlan = composed_concept_plan(run, stage)
+        elif is_rejected_retry:
+            all_selectable = [
+                item
+                for item in stage.evidence
+                if item.media_type.startswith("image/")
+                and item.metrics.get("selectable") is not False
+                and "candidate" in item.evidence_id
+            ]
+            latest_evidence_iteration = max(
+                (int(item.metrics.get("iteration", 0)) for item in all_selectable),
+                default=0,
+            )
+            visible_candidates = [
+                item
+                for item in all_selectable
+                if int(item.metrics.get("iteration", 0)) == latest_evidence_iteration
+            ]
+            latest_rejection = latest_correction(stage)
+            visible_ids = {item.evidence_id for item in visible_candidates}
+            if latest_rejection and latest_rejection.selected_evidence_id:
+                visible_ids.add(latest_rejection.selected_evidence_id)
+            candidate_ids = sorted(visible_ids)
+            comparison_item = next(
+                (
+                    item
+                    for item in reversed(stage.evidence)
+                    if item.evidence_id.endswith("comparison-board")
+                ),
+                None,
+            )
+            comparison_path = (
+                self.store.artifact_path(run.run_id, comparison_item.relative_path)
+                if comparison_item is not None
+                else None
+            )
+            if comparison_path is None and visible_candidates:
+                comparison_path = _concept_comparison_board(
+                    self.store,
+                    run,
+                    stage,
+                    [
+                        (
+                            item.evidence_id,
+                            self.store.artifact_path(run.run_id, item.relative_path),
+                            dict(item.metrics),
+                        )
+                        for item in visible_candidates
+                    ],
+                    self.store.run_root(run.run_id)
+                    / "D1_concept"
+                    / f"correction_history_before_i{stage.iteration:02d}.png",
+                )
+            correction = qwen.concept_correction_plan(
+                run.spec,
+                stage,
+                candidate_ids,
+                comparison_board=comparison_path,
+            )
+            plan = correction
+        else:
+            plan = qwen.concept_plan(run.spec, stage)
+        # A correction routed back from a later stage (docs/plan.md §2.4): what the new drawing must make visible goes
+        # first in the prompt, and the observed error into the negative prompt. The brief checks still run on it.
+        show = [str(item).strip() for item in stage_overrides.get("concept_show") or [] if str(item).strip()][:3]
+        avoid = [str(item).strip() for item in stage_overrides.get("concept_avoid") or [] if str(item).strip()][:3]
+        absent = [item.subject for item in run.requirements if item.kind == "absent"]
+        if absent:
+            plan = plan.model_copy(update={"positive_prompt": without_negations(plan.positive_prompt, absent)})
+        if show or avoid:
+            plan = plan.model_copy(update={
+                "positive_prompt": (" ".join(f"{item.rstrip('.')}." for item in show) + " " + plan.positive_prompt)[:1400],
+                "negative_prompt": ", ".join([plan.negative_prompt, *avoid])[:700],
+            })
+        # A human "retry"/"edit" may pin the first seed for this one attempt, so
+        # a candidate they liked can be re-rolled deterministically instead of
+        # accepting whatever Qwen proposes next. The second seed stays Qwen's so
+        # the attempt still offers a genuine alternative to compare against.
+        pinned_seed = stage_overrides.get("seed")
+        if pinned_seed is not None:
+            # Shape already enforced at decision time by
+            # studio_models.validate_stage_overrides, so the human got an
+            # immediate error rather than an asynchronously failed stage.
+            validate_stage_overrides(stage_overrides)
+            other = next((item for item in plan.seeds if item != pinned_seed), pinned_seed + 1)
+            plan.seeds = [pinned_seed, other]
+        candidate_budget = int(stage_overrides.get("concept_candidates", run.concept_candidates))
+        if gate_owner(run.autonomy, "D1") == "ai" and "concept_candidates" not in stage_overrides:
+            # Only the reviewer chooses, and it looks at concept_review_limit images: rendering more is wasted.
+            candidate_budget = max(2, min(candidate_budget, run.concept_review_limit))
+        concept_width = int(stage_overrides.get("concept_width", run.concept_width))
+        concept_height = int(stage_overrides.get("concept_height", run.concept_height))
+        candidate_seeds = list(plan.seeds)
+        while len(candidate_seeds) < candidate_budget:
+            # Golden-ratio Weyl sequence: deterministic, non-repeating within
+            # this bounded list, and far enough apart to avoid adjacent-seed
+            # correlation without asking the small planner for a larger JSON.
+            candidate = (candidate_seeds[-1] + 0x9E3779B97F4A7C15) % (2**63 - 1)
+            if candidate not in candidate_seeds:
+                candidate_seeds.append(candidate)
+        attempt_root = self.store.run_root(run.run_id) / "D1_concept" / f"iteration-{stage.iteration:02d}"
+        self._progress(run, "D1", 0.12, "The concept prompt is ready.")
+        _write_json(
+            attempt_root / "qwen_plan.json",
+            {
+                "plan": plan.model_dump(mode="json"),
+                "mode": "composed_from_requirements" if composed
+                        else "targeted_correction" if correction else "new_generation",
+                "history_iteration": stage.iteration,
+            },
+        )
         pose_guided = not use_generator_model and run.spec.anatomy_family == "humanoid" and (
             correction is None or correction.operation_id == "regenerate_complete_asset"
         )
@@ -2288,9 +2873,11 @@ class StudioCoordinator:
             plan.negative_prompt,
             defer_shield=not use_generator_model,
         )
+        backdrop = self._backdrop(run)
         effective_positive, effective_negative = _geometry_ready_backdrop_guard(
             effective_positive,
             effective_negative,
+            backdrop,
         )
         applied_loras: list[tuple[str, float]] = [
             (name, strength)
@@ -2311,7 +2898,23 @@ class StudioCoordinator:
         plain_positive, plain_negative = _geometry_ready_backdrop_guard(
             plain_positive,
             plan.negative_prompt,
+            backdrop,
         )
+        # What the brief asks for, checked on every candidate before any 3D work is spent on it. A generated
+        # character must also be an original design (a goblin came out as a copy of a franchise character).
+        concept_checks = (
+            build_concept_checks(run.spec.description, features=run.spec.locked_features,
+                                 figure=_is_figure(run.spec))
+            if callable(getattr(qwen, "visual_checks", None))
+            else []
+        )
+        counted = requirement_prompt(concept_checks)
+        if counted:
+            plain_positive = f"{counted} {plain_positive}"
+            effective_positive = f"{counted} {effective_positive}"
+        if concept_checks:
+            _write_json(attempt_root / "requirements.json",
+                        {"checks": [item.model_dump(mode="json") for item in concept_checks], "prompt_prefix": counted})
         if pose_guided:
             pose_path = make_humanoid_openpose_guide(attempt_root / "layout_guides")
             pose_model = next(
@@ -2348,7 +2951,7 @@ class StudioCoordinator:
         qwen_instruction_error = ""
         qwen_edit_prompt = effective_positive
         qwen_edit_negative = " " if use_qwen_image_generation else effective_negative
-        if use_qwen_image_generation:
+        if use_qwen_image_generation and not composed:
             rewriter = getattr(qwen, "image_edit_instruction", None)
             if callable(rewriter):
                 try:
@@ -2358,11 +2961,13 @@ class StudioCoordinator:
                         plan,
                         source_handling="new_text_to_image",
                     )
-                    qwen_edit_prompt = qwen_edit_instruction.prompt
+                    qwen_edit_prompt = (f"{counted} {qwen_edit_instruction.prompt}" if counted
+                                        else qwen_edit_instruction.prompt)
                     qwen_edit_negative = qwen_edit_instruction.negative_prompt
                     qwen_edit_prompt, qwen_edit_negative = _geometry_ready_backdrop_guard(
                         qwen_edit_prompt,
                         qwen_edit_negative,
+                        backdrop,
                     )
                     instruction_path = attempt_root / "qwen_image_edit_instruction.json"
                     _write_json(instruction_path, qwen_edit_instruction.model_dump(mode="json"))
@@ -2447,6 +3052,7 @@ class StudioCoordinator:
             },
         )
         candidates: list[tuple[str, Path, dict[str, object]]] = []
+        verdicts: dict[str, tuple[list, list]] = {}
         source_upload = None
         mask_upload = None
         correction_source: Path | None = None
@@ -2500,7 +3106,21 @@ class StudioCoordinator:
         # AttributeError deep inside a stage that a hundred other tests drive
         # through without caring about this specific mechanism.
         qwen_supports_vision_presence = callable(getattr(qwen, "visual_presence", None))
+        ai_chooses = gate_owner(run.autonomy, "D1") == "ai" and "concept_candidates" not in stage_overrides
+        planned = len(candidate_seeds)
+        checked = bool(concept_checks) or (bool(run.requirements) and callable(getattr(qwen, "judge_requirements", None)))
+        if checked:
+            limit = max(planned, int(self._stage_settings(run, "D1").get("requirement_max_candidates", 6)))
+            while len(candidate_seeds) < limit:
+                candidate = (candidate_seeds[-1] + 0x9E3779B97F4A7C15) % (2**63 - 1)
+                if candidate not in candidate_seeds:
+                    candidate_seeds.append(candidate)
+        retry_focus = ""
         for index, seed in enumerate(candidate_seeds, start=1):
+            met = any(item[2].get("selectable") is True and item[2].get("requirements_ok") is True for item in candidates)
+            # The judge needs one candidate that meets the brief; a person gets the configured number to compare.
+            if checked and met and (ai_chooses or index > planned):
+                break
             evidence_id = f"d1-i{stage.iteration:02d}-candidate-{index}"
             self._progress(
                 run,
@@ -2514,7 +3134,7 @@ class StudioCoordinator:
             )
             if use_qwen_image_generation:
                 workflow = qwen_image_2512_workflow(
-                    prompt=qwen_edit_prompt,
+                    prompt=(retry_focus + " " + qwen_edit_prompt).strip()[:1400],
                     negative_prompt=qwen_edit_negative,
                     seed=seed,
                     prefix=f"Text2ModelStudio/{run.run_id}/concept/i{stage.iteration:02d}_{index}",
@@ -2524,7 +3144,7 @@ class StudioCoordinator:
                 )
             elif use_z_image_generation:
                 workflow = z_image_turbo_workflow(
-                    prompt=plain_positive,
+                    prompt=(retry_focus + " " + plain_positive).strip()[:1400],
                     negative_prompt=plain_negative,
                     seed=seed,
                     prefix=f"Text2ModelStudio/{run.run_id}/concept/i{stage.iteration:02d}_{index}",
@@ -2540,7 +3160,7 @@ class StudioCoordinator:
             ):
                 workflow = inpaint_workflow(
                     checkpoint=run.checkpoint,
-                    positive=plain_positive,
+                    positive=(retry_focus + " " + plain_positive).strip()[:1400],
                     negative=plain_negative,
                     seed=seed,
                     prefix=f"Text2ModelStudio/{run.run_id}/concept/i{stage.iteration:02d}_{index}",
@@ -2553,7 +3173,7 @@ class StudioCoordinator:
             else:
                 workflow = concept_workflow(
                     checkpoint=run.checkpoint,
-                    positive=effective_positive if pose_guided else plain_positive,
+                    positive=(retry_focus + " " + (effective_positive if pose_guided else plain_positive)).strip()[:1400],
                     negative=effective_negative if pose_guided else plain_negative,
                     seed=seed,
                     prefix=f"Text2ModelStudio/{run.run_id}/concept/i{stage.iteration:02d}_{index}",
@@ -2677,7 +3297,7 @@ class StudioCoordinator:
             alpha_preview = attempt_root / f"candidate-{index}" / "geometry_ready_rgba.png"
             alpha_error = ""
             try:
-                alpha_metrics = make_chroma_alpha(image, alpha_preview)
+                alpha_metrics = make_chroma_alpha(image, alpha_preview, key=backdrop)
             except Exception as exc:
                 alpha_metrics = {"meaningful_alpha": False}
                 alpha_error = f"{type(exc).__name__}: {exc}"
@@ -2686,6 +3306,7 @@ class StudioCoordinator:
                 image,
                 alpha_preview,
                 minimum_score=run.concept_min_quality_score,
+                backdrop=backdrop,
             )
             if alpha_preview is not None:
                 self.store.evidence(
@@ -2728,9 +3349,17 @@ class StudioCoordinator:
                     "quality_gate_passed": quality.hard_requirements_satisfied,
                 },
             )
+            requirement_metrics, check_results, wanted_results = self._check_concept_requirements(
+                run, qwen, concept_checks, image, alpha_preview, attempt_root / f"candidate-{index}",
+                evidence_id=evidence_id, iteration=stage.iteration,
+                usable=equipment_conformance.conforms and quality.hard_requirements_satisfied,
+            )
+            verdicts[evidence_id] = (check_results, wanted_results)
             metrics = _image_metrics(image)
             metrics.update(
                 {
+                    **requirement_metrics,
+                    "retry_focus": retry_focus,
                     "seed": seed,
                     "iteration": stage.iteration,
                     # A candidate with a detected equipment duplicate must
@@ -2745,6 +3374,7 @@ class StudioCoordinator:
                         equipment_conformance.conforms and quality.hard_requirements_satisfied
                     ),
                     "operation_id": correction.operation_id if correction else "regenerate_complete_asset",
+                    "backdrop": backdrop,
                     "base_evidence_id": correction.base_evidence_id if correction else "",
                     "workflow_strategy": workflow_strategy,
                     "concept_backend": (
@@ -2775,18 +3405,23 @@ class StudioCoordinator:
                 metrics=metrics,
             )
             candidates.append((evidence_id, image, metrics))
+            retry_focus = concept_retry_emphasis(
+                run.requirements, wanted_results, figure=run.spec.asset_kind in {"character", "creature"}
+            )
         ranked_candidates = sorted(
             candidates,
             key=lambda item: (
                 item[2].get("selectable") is True,
+                item[2].get("requirements_ok") is True,
+                item[2].get("requirements_ok") is not False,
                 float(item[2].get("quality_score", 0.0)),
             ),
             reverse=True,
         )
         board_candidates = ranked_candidates[: run.concept_review_limit]
-        review_candidates = [
-            item for item in ranked_candidates if item[2].get("selectable") is True
-        ][: run.concept_review_limit]
+        selectable = [item for item in ranked_candidates if item[2].get("selectable") is True]
+        meeting = [item for item in selectable if item[2].get("requirements_ok") is True]
+        review_candidates = (meeting or selectable)[: run.concept_review_limit]
         comparison_board = _concept_comparison_board(
             self.store,
             run,
@@ -2832,12 +3467,20 @@ class StudioCoordinator:
             )
         else:
             try:
-                review = qwen.review_concepts(
-                    run.spec,
-                    stage,
-                    review_candidates,
-                    comparison_board=comparison_board,
-                )
+                first = (meeting or review_candidates)[0][0]
+                judged_first = verdicts.get(first, ([], []))[1]
+                if judged_first and self._checklist_decides(run, qwen):
+                    review = self._verdict_review(
+                        run, stage, "D1", judged_first, first, ranking=[item[0] for item in review_candidates],
+                        note=f"{len(meeting)} of {len(candidates)} candidates meet every checked requirement.",
+                    )
+                else:
+                    review = qwen.review_concepts(
+                        run.spec,
+                        stage,
+                        review_candidates,
+                        comparison_board=comparison_board,
+                    )
             except Exception as exc:
                 review = StudioQwenReview(
                     review_id=f"d1.qwen.unavailable-{stage.iteration:02d}",
@@ -2855,6 +3498,28 @@ class StudioCoordinator:
                     hard_requirements_satisfied=False,
                     request_human_review=True,
                 )
+        if checked and review_candidates and not meeting:
+            # The checks decide: a critic that liked a four-legged stool for a three-legged brief is overruled.
+            failures = [str(review_candidates[0][2].get("requirement_failures") or "the brief's counts could not be verified")]
+            review = review.model_copy(update={
+                "hard_requirements_satisfied": False,
+                "issues": [*(f"Requirement not met: {item}" for item in failures), *review.issues][:6],
+                "recommended_changes": [counted or "Match every requirement in the brief.", *review.recommended_changes][:6],
+            })
+        elif meeting and review.recommended_evidence_id not in {item[0] for item in meeting}:
+            review = review.model_copy(update={"recommended_evidence_id": meeting[0][0]})
+        if meeting and not review.hard_requirements_satisfied and not review.issues:
+            # A veto that names no defect does not outweigh passing every check from the brief: in a live run the
+            # broad critic vetoed six good tripods this way, each costing another generation.
+            review = review.model_copy(update={"hard_requirements_satisfied": True})
+        chosen = review.recommended_evidence_id or (review_candidates[0][0] if review_candidates else "")
+        check_results, wanted_results = verdicts.get(chosen, ([], []))
+        if wanted_results or check_results:
+            self._record_concept_verdicts(
+                run, stage, attempt_root, check_results, wanted_results, artifact=chosen,
+                others={key: value[1] for key, value in verdicts.items()},
+            )
+            review = self._apply_requirements(run, review, wanted_results)
         stage.qwen_reviews.append(review)
         review_path = attempt_root / "qwen_review.json"
         _write_json(review_path, review.model_dump(mode="json"))
@@ -2887,7 +3552,8 @@ class StudioCoordinator:
         }
         stage.progress = 1
         stage.finished_at = utc_now()
-        automatically_retry = (
+        judged_miss = bool(wanted_results) and any(item[2].get("selectable") is True for item in candidates)
+        automatically_retry = not judged_miss and (
             not any(item[2].get("selectable") is True for item in candidates)
             or (
                 is_rejected_retry
@@ -2930,6 +3596,16 @@ class StudioCoordinator:
             },
         )
 
+    def _selected_evidence(self, run: StudioRun, stage_id: str):
+        stage = run.stage(stage_id)
+        approvals = [item for item in stage.human_decisions if item.decision == "approve"]
+        if not approvals or not approvals[-1].selected_evidence_id:
+            raise RuntimeError(f"{stage_id} has no approved selected evidence")
+        evidence = next((item for item in stage.evidence if item.evidence_id == approvals[-1].selected_evidence_id), None)
+        if evidence is None:
+            raise RuntimeError(f"selected {stage_id} evidence no longer exists")
+        return evidence
+
     def _selected_evidence_path(self, run: StudioRun, stage_id: str) -> Path:
         stage = run.stage(stage_id)
         approvals = [item for item in stage.human_decisions if item.decision == "approve"]
@@ -2949,12 +3625,19 @@ class StudioCoordinator:
         media_type: str | None = None,
         role: str | None = None,
     ) -> Path:
-        for item in reversed(run.stage(stage_id).evidence):
-            if media_type is not None and item.media_type != media_type:
-                continue
-            if role is not None and item.metrics.get("role") != role:
-                continue
-            return self.store.artifact_path(run.run_id, item.relative_path)
+        # When a decision selected a particular attempt (the judge's or a person's pick of the best one, which
+        # need not be the newest), the stage's artifacts come from that attempt. Falling back to the newest
+        # matching file keeps stages whose evidence ids carry no attempt number working as before.
+        preferred = self._approved_iteration(run, stage_id)
+        for wanted_iteration in ([preferred, None] if preferred is not None else [None]):
+            for item in reversed(run.stage(stage_id).evidence):
+                if wanted_iteration is not None and evidence_iteration(item.evidence_id) != wanted_iteration:
+                    continue
+                if media_type is not None and item.media_type != media_type:
+                    continue
+                if role is not None and item.metrics.get("role") != role:
+                    continue
+                return self.store.artifact_path(run.run_id, item.relative_path)
         raise RuntimeError(f"{stage_id} has no evidence matching media_type={media_type!r}, role={role!r}")
 
     def _stage_settings(
@@ -2972,9 +3655,9 @@ class StudioCoordinator:
         try:
             resolved = resolve_settings(profile=run.profile)
         except FileNotFoundError:
-            return {}
+            return dict(run.stage_parameters.get(stage_id, {}))
         section = resolved.values.get("stages", {}).get(stage_id)
-        return dict(section) if isinstance(section, dict) else {}
+        return {**(section if isinstance(section, dict) else {}), **run.stage_parameters.get(stage_id, {})}
 
     def _run_script(self, command: list[str], *, timeout: float):
         """Run one resources/adapters/ helper script. Goes through the injected
@@ -2982,7 +3665,15 @@ class StudioCoordinator:
         Blender/ComfyUI-dependent scripts without also faking the
         dependency-light ones it can legitimately run for real."""
         runner = self._script_runner or subprocess.run
-        return runner(command, text=True, capture_output=True, timeout=timeout)
+        name = next((Path(str(part)).name for part in command if str(part).endswith(".py")), Path(str(command[0])).name)
+        with trace.span("script", name):
+            if self._script_runner is None:
+                completed = runner(command, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout,
+                                   env=trace.child_environment())
+            else:
+                completed = runner(command, text=True, capture_output=True, timeout=timeout)
+            trace.record_marked_lines(getattr(completed, "stdout", "") or "")
+        return completed
 
     def _workspace_relative(self, path: Path) -> str:
         """Workspace-relative blob_path for an artifact record.
@@ -3033,6 +3724,10 @@ class StudioCoordinator:
         *,
         timeout_seconds: float,
     ):
+        with trace.span("worker", request.operation_id, worker=worker_id, job=request.job_id):
+            return self._execute_worker_traced(worker_id, request, timeout_seconds=timeout_seconds)
+
+    def _execute_worker_traced(self, worker_id: str, request: ExternalWorkerRequest, *, timeout_seconds: float):
         if self._worker_executor is not None:
             return self._worker_executor(worker_id, request, timeout_seconds=timeout_seconds)
         config = load_local_config()
@@ -3042,14 +3737,21 @@ class StudioCoordinator:
         if binding is None:
             raise RuntimeError(f"Text2Model worker has no machine binding: {worker_id}")
         manifest = load_manifests()[worker_id]
-        workspace = Path(config.workspace_root).resolve()
+        # Job folders and logs belong to this Studio workspace, not the machine's default one: two workspaces (a
+        # campaign and Studio, or two campaigns) reuse run ids, and their job folders collided ("File exists").
+        workspace = self.store.workspace
         adapter = SubprocessWorkerAdapter(
             WorkerManager(workspace, allowed_roots=[workspace]),
             manifest,
             binding.command_prefix,
             environment=binding.environment,
         )
-        return adapter.execute(request, timeout_seconds=timeout_seconds)
+        try:
+            return adapter.execute(request, timeout_seconds=timeout_seconds)
+        finally:
+            log = workspace / "worker_logs" / f"{request.job_id}.stdout.log"
+            if log.is_file():
+                trace.record_marked_lines(log.read_text(encoding="utf-8", errors="replace"))
 
     def _run_d2(self, run: StudioRun) -> None:
         stage = run.stage("D2")
@@ -3070,7 +3772,26 @@ class StudioCoordinator:
         # came from an image nobody had reviewed.
         self._progress(run, "D2", 0.08, "Keying the approved concept to RGBA for image-to-3D.")
         rgba_seed = attempt_root / "geometry_seed_rgba.png"
-        alpha_metrics = make_chroma_alpha(selected_concept, rgba_seed)
+        concept_evidence = self._selected_evidence(run, "D1")
+        if concept_evidence.metrics.get("alpha_origin") == "source_cutout":
+            # An image-first concept brings its own subject outline (see source_image.py); a green-screen
+            # derivation would cut the green out of a green-skinned subject.
+            cutout = next(
+                item for item in run.stage("D1").evidence
+                if item.evidence_id == f"{concept_evidence.evidence_id}-geometry-ready-alpha"
+            )
+            rgba_seed.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.store.artifact_path(run.run_id, cutout.relative_path), rgba_seed)
+            alpha_metrics = alpha_statistics(rgba_seed)
+        else:
+            alpha_metrics = make_chroma_alpha(
+                selected_concept, rgba_seed, key=str(concept_evidence.metrics.get("backdrop") or "green"))
+        # Optimizer operation geometry.prepare_input: some backends fail on a cut-out with halo pixels or a
+        # subject that touches the frame. Applied here, deterministically, and recorded with the evidence.
+        erosion_px = int(settings.get("alpha_erosion_px", 0) or 0)
+        padding_fraction = float(settings.get("padding_fraction", 0.0) or 0.0)
+        if erosion_px or padding_fraction:
+            alpha_metrics.update(adjust_cutout(rgba_seed, erosion_px=erosion_px, padding_fraction=padding_fraction))
         alpha_metrics.update(
             {
                 "iteration": stage.iteration,
@@ -3087,6 +3808,30 @@ class StudioCoordinator:
             media_type="image/png",
             metrics=alpha_metrics,
         )
+        # Anchor the selected concept once, after the gate has chosen it. The
+        # narrow locator can fail or be unavailable; such parts stay unknown.
+        if run.requirements:
+            anchor_id = f"{concept_evidence.evidence_id}-anchors"
+            existing = next((item for item in run.stage("D1").evidence if item.evidence_id == anchor_id), None)
+            if existing is None:
+                reviewer = self._qwen_factory(run)
+                locator = getattr(reviewer, "locate_part", None)
+                if callable(locator):
+                    from .anchors import capture_anchors
+                    original_cutout = next((item for item in run.stage("D1").evidence
+                                            if item.metrics.get("role") == "geometry_ready_alpha"
+                                            and item.metrics.get("source_evidence_id") == concept_evidence.evidence_id), None)
+                    if original_cutout:
+                        anchor_cutout = self.store.artifact_path(run.run_id, original_cutout.relative_path)
+                        folder = selected_concept.parent / "anchors"
+                        with trace.span("judge", "concept_anchors"):
+                            anchors = capture_anchors(selected_concept, anchor_cutout, run.requirements, folder, locator)
+                        anchor_file = folder / "d1-anchors.json"
+                        anchor_file.write_text(anchors.model_dump_json(indent=2) + "\n", encoding="utf-8")
+                        self.store.evidence(run, "D1", anchor_file, evidence_id=anchor_id,
+                                            label="Selected concept part anchors", media_type="application/json",
+                                            metrics={"role": "concept_anchors", "source_evidence_id": concept_evidence.evidence_id,
+                                                     "located": sum(part.status == "located" for part in anchors.parts)})
         backend = str(settings.get("backend", "hunyuan3d"))
         configured_seed = int(settings.get("seed", 7132026))
         geometry_seed = configured_seed + max(0, stage.iteration - 1) * 104729
@@ -3116,6 +3861,7 @@ class StudioCoordinator:
                 steps=int(settings.get("steps", 50)),
                 cfg=float(settings.get("cfg", 5.0)),
                 octree_resolution=int(settings.get("octree_resolution", 256)),
+                fast_mesher=bool(getattr(comfy, "has_node", None)) and comfy.has_node("T2MFSurfaceNet"),
             )
             produced = comfy.generate(
                 workflow=workflow,
@@ -3188,10 +3934,10 @@ class StudioCoordinator:
         self._progress(run, "D2", 0.78, "Building deterministic four-view geometry evidence.")
         diagnostic = attempt_root / "geometry_diagnostic.png"
         script = resource_root() / "adapters" / "render_glb_diagnostic.py"
-        completed = self._run_script(
-            [sys.executable, str(script), "--input", str(geometry_output), "--output", str(diagnostic)],
-            timeout=300,
-        )
+        command = [sys.executable, str(script), "--input", str(geometry_output), "--output", str(diagnostic)]
+        if run.requirements:
+            command += ["--views-dir", str(attempt_root / "views")]
+        completed = self._run_script(command, timeout=300)
         if completed.returncode != 0 or not diagnostic.is_file():
             raise RuntimeError(f"geometry diagnostic failed: {completed.stderr[-2000:]}")
         import trimesh
@@ -3203,8 +3949,7 @@ class StudioCoordinator:
         mesh = trimesh.util.concatenate(meshes)
         import numpy as np
 
-        components = mesh.split(only_watertight=False)
-        component_faces = [len(item.faces) for item in components]
+        component_faces = face_component_sizes(mesh)
         largest_component_fraction = max(component_faces, default=0) / max(1, len(mesh.faces))
         degenerate_face_fraction = float(np.count_nonzero(mesh.area_faces <= 1e-12)) / max(
             1, len(mesh.faces)
@@ -3231,7 +3976,7 @@ class StudioCoordinator:
             "bounds_x": float(mesh.extents[0]),
             "bounds_y": float(mesh.extents[1]),
             "bounds_z": float(mesh.extents[2]),
-            "connected_components": len(components),
+            "connected_components": len(component_faces),
             "largest_component_fraction": round(largest_component_fraction, 6),
             "degenerate_face_fraction": round(degenerate_face_fraction, 6),
             "finite_vertices": finite_vertices,
@@ -3239,6 +3984,13 @@ class StudioCoordinator:
             "hard_gate_passed": hard_gate_passed,
             "seed": geometry_seed,
         }
+        if self._real_qwen:
+            # A number for the real reviewer and the optimizer to argue with: how closely the mesh outline
+            # matches the concept. It costs a second mesh load and sample, so injected test reviewers skip it.
+            try:
+                metrics.update(silhouette_agreement(rgba_seed, geometry_output, samples=60_000))
+            except Exception as exc:
+                metrics["silhouette_note"] = f"unavailable: {type(exc).__name__}"
         self.store.evidence(
             run,
             "D2",
@@ -3257,49 +4009,78 @@ class StudioCoordinator:
             media_type="image/png",
             metrics={**metrics, "iteration": stage.iteration},
         )
-        self._progress(run, "D2", 0.88, "Qwen is comparing the mesh against the approved identity and numeric gates.")
-        qwen = self._qwen_factory(run)
-        review, qwen_passed = qwen.review_geometry(
-            run.spec,
-            stage,
-            selected_concept,
-            diagnostic,
-            metrics,
-        )
+        measured = self._measure_stage(run, "D2", geometry_output, attempt_root)
+        metrics.update(measured.metrics)
+        checklist = None
+        judged_by_row = self._checklist_decides(run, self._qwen_factory(run)) and str(
+            settings.get("review", "checklist")) == "checklist"
+        if measured.failures:
+            review, qwen_passed = measured.review(stage, "d2-i{:02d}-diagnostic".format(stage.iteration)), False
+        elif judged_by_row:
+            checklist = self._verdict_review(run, stage, "D2", [], f"d2-i{stage.iteration:02d}-diagnostic",
+                                             note="The measured checks passed."), True
+            metrics["d2_review"] = "requirements"
+        elif measured.results and str(settings.get("review", "checklist")) == "checklist":
+            checklist = self._d2_checklist(run, stage, selected_concept, diagnostic, attempt_root, measured)
+        if checklist is not None:
+            review, qwen_passed = checklist
+            metrics.setdefault("d2_review", "checklist")
+        elif not measured.failures:
+            self._progress(run, "D2", 0.88, "Qwen is comparing the mesh against the approved identity and numeric gates.")
+            qwen = self._qwen_factory(run)
+            review, qwen_passed = qwen.review_geometry(run.spec, stage, selected_concept, diagnostic, metrics)
+        wanted = self._judge_shape(run, "D2", geometry_output, attempt_root, measured, views=attempt_root / "views")
+        if wanted:
+            review = self._apply_requirements(run, review, wanted)
+            qwen_passed = qwen_passed and not self._failed_requirements(run, wanted)
+            metrics["requirements_failed"] = len(self._failed_requirements(run, wanted))
         stage.qwen_reviews.append(review)
         _write_json(attempt_root / "qwen_geometry_review.json", review.model_dump(mode="json"))
         hard_passed = bool(metrics["hard_gate_passed"])
         stage.metrics = {**metrics, "qwen_goal_satisfied": qwen_passed}
         stage.progress = 1
         stage.finished_at = utc_now()
-        if hard_passed and qwen_passed:
-            stage.state = "approved"
-            stage.message = "Geometry passed hard gates and Qwen judged it credible for deterministic cleanup."
-            self.store.event(run, "automatic_gate_passed", {"stage_id": "D2", "metrics": stage.metrics})
-        elif stage.iteration < 3:
+        verdict = self._judge_attempt(
+            run,
+            "D2",
+            candidate=diagnostic_evidence,
+            passed=hard_passed and qwen_passed,
+            attempt_overrides=attempt_overrides,
+            max_iterations=3,
+            legacy_retry_message="Geometry did not clear the combined gate; Qwen will revise one bounded seed attempt.",
+            retry_scheduled_message="Geometry did not clear the combined gate; the optimizer will apply {operation}: {diagnosis}",
+        )
+        if verdict.kind == "pass":
+            if self._gate_wanted(run, "D2"):
+                self._open_review_gate(
+                    run, stage, diagnostic_evidence, review,
+                    "Geometry cleared its checks; your autonomy level asks for a look before cleanup.",
+                )
+            else:
+                stage.state = "approved"
+                stage.message = "Geometry passed hard gates and Qwen judged it credible for deterministic cleanup."
+                self.store.event(run, "automatic_gate_passed", {"stage_id": "D2", "metrics": stage.metrics})
+        elif verdict.kind == "retry":
             stage.state = "rejected"
-            stage.message = "Geometry did not clear the combined gate; Qwen will revise one bounded seed attempt."
+            stage.message = verdict.message
             self.store.event(
                 run,
                 "automatic_gate_rejected",
                 {"stage_id": "D2", "iteration": stage.iteration, "metrics": stage.metrics},
             )
         else:
-            stage.gate_required = True
-            stage.state = "awaiting_review"
-            stage.message = "Three geometry attempts are preserved. Human direction is required before more GPU work."
-            # Without this the gate is unactionable: StudioStore.decide()
-            # refuses to approve evidence whose metrics do not say
-            # selectable, and refuses to fall back to the recommendation for
-            # the same reason -- so a human handed this gate could reject,
-            # retry or roll back, but could never say "the automatic critic
-            # was too strict, this mesh is fine". D3's identical escalation
-            # already does this; D2's did not, which made a legitimate
-            # override impossible exactly when the pipeline had given up.
-            diagnostic_evidence.metrics["selectable"] = True
-            run.state = "awaiting_review"
-            review.recommended_evidence_id = diagnostic_evidence.evidence_id
-            self.store.event(run, "human_gate_ready", {"stage_id": "D2", "iteration": stage.iteration})
+            best = verdict.incumbent or diagnostic_evidence
+            # Without selectable evidence the gate is unactionable: StudioStore.decide() refuses to approve
+            # evidence whose metrics do not say selectable, and refuses to fall back to the recommendation for
+            # the same reason -- so a human handed this gate could reject, retry or roll back, but could never
+            # say "the automatic critic was too strict, this mesh is fine". The gate points at the best attempt
+            # so far, which is not necessarily the newest.
+            self._open_review_gate(
+                run, stage, best, review,
+                "Three geometry attempts are preserved. Human direction is required before more GPU work."
+                if not verdict.message or verdict.message.endswith("attempts are preserved")
+                else f"Geometry attempts are preserved ({verdict.message}). Human direction is required before more GPU work.",
+            )
 
     def _run_d3(self, run: StudioRun) -> None:
         if run.spec is None:
@@ -3317,6 +4098,21 @@ class StudioCoordinator:
         maximum_components = 1 if deformable else max(1, len(run.spec.components) * 4, 32)
         settings = self._stage_settings(run, "D3")
         settings.update(attempt_overrides)
+        # An isosurface generator emits non-manifold surfaces and specks. Starting with the settings that handle them
+        # saves the failed attempts it otherwise takes to discover that.
+        isosurface = str(run.stage("D2").metrics.get("backend") or "") in _ISOSURFACE_BACKENDS
+        component_policy = str(settings.get("component_policy", "auto"))
+        if component_policy == "auto":
+            component_policy = "keep_largest" if deformable else ("drop_fragments" if isosurface else "none")
+        if component_policy not in {"none", "drop_fragments", "keep_largest"}:
+            raise ValueError("D3 component_policy must be auto, none, drop_fragments, or keep_largest")
+        manifold_policy = str(settings.get("manifold_policy", "auto"))
+        if manifold_policy == "auto":
+            manifold_policy = "if_needed" if isosurface else "weld_only"
+        voxel_target_faces = self._budgeted_voxel_faces(run, settings.get("voxel_target_faces", 0))
+        voxel_fraction = float(settings.get("voxel_fraction", 0.006))
+        if not deformable and "voxel_fraction" not in attempt_overrides and manifold_policy != "weld_only":
+            voxel_fraction = max(voxel_fraction, _voxel_fraction_for(voxel_target_faces))
         request = ExternalWorkerRequest(
             job_id=f"studio.{run.run_id}.d3.i{stage.iteration:02d}",
             run_id=run.run_id,
@@ -3325,7 +4121,7 @@ class StudioCoordinator:
             inputs=[artifact],
             input_paths={artifact_id: str(source)},
             parameters={
-                "component_policy": "keep_largest" if deformable else "none",
+                "component_policy": component_policy,
                 "weld_distance": (
                     settings.get("weld_distance", 0.00005) if deformable else 0.0
                 ),
@@ -3339,9 +4135,11 @@ class StudioCoordinator:
                 # non-manifold surface that welding cannot repair; see
                 # voxel_remesh_to_manifold() in resources/adapters/blender_worker.py.
                 # "if_needed" leaves an already-clean mesh completely alone.
-                "manifold_policy": settings.get("manifold_policy", "weld_only"),
-                "voxel_fraction": settings.get("voxel_fraction", 0.006),
-                "voxel_target_faces": settings.get("voxel_target_faces", 0),
+                "manifold_policy": manifold_policy,
+                "voxel_fraction": voxel_fraction,
+                "voxel_target_faces": voxel_target_faces,
+                # Every attempt cleans the same input mesh: its renders are made once.
+                "source_render_cache": str(self.store.run_root(run.run_id) / "render_cache"),
                 "maximum_material_change_fraction_remeshed": settings.get(
                     "maximum_material_change_fraction_remeshed", 0.25
                 ),
@@ -3350,9 +4148,19 @@ class StudioCoordinator:
             device_policy=run.device_policy,
             gpu_safety_margin_gb=run.gpu_safety_margin_gb,
         )
-        response = self._execute_worker(
-            "blender", request, timeout_seconds=settings.get("timeout_seconds", 900)
-        )
+        try:
+            response = self._execute_worker(
+                "blender", request, timeout_seconds=settings.get("timeout_seconds", 900)
+            )
+        except Exception as exc:
+            # Cleanup's own hard gates (component count, topology, visual-change budget) fail the worker. A person
+            # fixes that by retuning the remesh; the optimizer can do the same with a typed correction.
+            if self._recover_stage_failure(
+                run, "D3", exc, attempt_overrides=attempt_overrides, attempt_root=attempt_root,
+                max_iterations=3, context_stage="D2",
+            ):
+                return
+            raise
         image_records: list[tuple[str, Path]] = []
         for output in response.outputs:
             path = Path(output.path)
@@ -3395,48 +4203,84 @@ class StudioCoordinator:
                 "role": "cleanup_diagnostic",
             },
         )
-        self._progress(run, "D3", 0.86, "Qwen is checking identity preservation against numeric cleanup gates.")
-        qwen = self._qwen_factory(run)
-        review, qwen_passed = qwen.review_cleanup(
-            run.spec,
-            stage,
-            selected_concept,
-            diagnostic,
-            dict(response.diagnostics),
-        )
+        cleaned = next((Path(item.path) for item in response.outputs if item.role == "candidate_geometry"), None)
+        measured = self._measure_stage(run, "D3", cleaned, attempt_root)
+        if measured.results:
+            # Cleanup cannot change what D2 approved (its visual-change budget is a hard gate), so the mesh is held to
+            # the measured checks; the broad model question here rejected clean meshes for parts hidden behind others.
+            review = measured.review(stage, "d3-i{:02d}-diagnostic".format(stage.iteration))
+            qwen_passed = not measured.failures
+        elif self._checklist_decides(run, self._qwen_factory(run)):
+            review = self._verdict_review(run, stage, "D3", [], f"d3-i{stage.iteration:02d}-diagnostic",
+                                          note="Cleanup passed its hard gates.")
+            qwen_passed = True
+        else:
+            self._progress(run, "D3", 0.86, "Qwen is checking the cleaned shape against the numeric cleanup gates.")
+            qwen = self._qwen_factory(run)
+            review, qwen_passed = qwen.review_cleanup(
+                run.spec, stage, selected_concept, diagnostic, dict(response.diagnostics),
+            )
+        wanted = self._judge_shape(run, "D3", cleaned, attempt_root, measured, views=attempt_root / "views",
+                                   known=self._seen_on_this_shape(run, attempt_root))
+        if wanted:
+            review = self._apply_requirements(run, review, wanted)
+            qwen_passed = qwen_passed and not self._failed_requirements(run, wanted)
+            measured.metrics["requirements_failed"] = len(self._failed_requirements(run, wanted))
         stage.qwen_reviews.append(review)
         _write_json(attempt_root / "qwen_cleanup_review.json", review.model_dump(mode="json"))
         stage.metrics = {
             **response.diagnostics,
+            **measured.metrics,
             "qwen_goal_satisfied": qwen_passed,
             "maximum_connected_components": maximum_components,
         }
         stage.progress = 1
         stage.finished_at = utc_now()
-        if qwen_passed:
-            stage.state = "approved"
-            stage.message = "Cleanup passed Blender export gates and Qwen identity review."
-            self.store.event(run, "automatic_gate_passed", {"stage_id": "D3", "metrics": stage.metrics})
-        elif stage.iteration < 3:
+        verdict = self._judge_attempt(
+            run,
+            "D3",
+            candidate=diagnostic_evidence,
+            passed=bool(qwen_passed),
+            attempt_overrides=attempt_overrides,
+            max_iterations=3,
+            legacy_retry_message="Cleanup evidence failed Qwen identity review; one bounded retry will run.",
+            retry_scheduled_message="Cleanup evidence failed Qwen identity review; the optimizer will apply {operation}: {diagnosis}",
+        )
+        if verdict.kind == "pass":
+            if self._gate_wanted(run, "D3"):
+                self._open_review_gate(
+                    run, stage, diagnostic_evidence, review,
+                    "Cleanup cleared its checks; your autonomy level asks for a look before rigging.",
+                )
+            else:
+                stage.state = "approved"
+                stage.message = "Cleanup passed Blender export gates and Qwen identity review."
+                self.store.event(run, "automatic_gate_passed", {"stage_id": "D3", "metrics": stage.metrics})
+        elif verdict.kind == "retry":
             stage.state = "rejected"
-            stage.message = "Cleanup evidence failed Qwen identity review; one bounded retry will run."
+            stage.message = verdict.message
             self.store.event(
                 run,
                 "automatic_gate_rejected",
                 {"stage_id": "D3", "iteration": stage.iteration, "evidence": diagnostic_evidence.evidence_id},
             )
         else:
-            stage.gate_required = True
-            stage.state = "awaiting_review"
-            stage.message = "Three cleanup attempts are preserved; human direction is required."
-            diagnostic_evidence.metrics["selectable"] = True
-            review.recommended_evidence_id = diagnostic_evidence.evidence_id
-            run.state = "awaiting_review"
-            self.store.event(run, "human_gate_ready", {"stage_id": "D3", "iteration": stage.iteration})
+            self._open_review_gate(
+                run, stage, verdict.incumbent or diagnostic_evidence, review,
+                "Three cleanup attempts are preserved; human direction is required."
+                if not verdict.message or verdict.message.endswith("attempts are preserved")
+                else f"Cleanup attempts are preserved ({verdict.message}); human direction is required.",
+            )
 
     def _run_d4(self, run: StudioRun) -> None:
         if run.spec is None:
             raise RuntimeError("D4 requires the compiled asset specification")
+        if run.spec.behavior == "deformable_animated" and run.spec.anatomy_family not in {"humanoid", "short_biped"}:
+            raise RuntimeError(
+                f"Automatic deformable rigging does not yet support anatomy family {run.spec.anatomy_family!r}. "
+                "The current rig worker is designed for bipeds; the approved geometry is preserved. "
+                "Use a supported external rig or deliver the asset as static until a compatible worker is available."
+            )
         source = self._latest_evidence_path(
             run,
             "D3",
@@ -3531,8 +4375,11 @@ class StudioCoordinator:
                 "blender", request, timeout_seconds=d4_settings.get("timeout_seconds", 1200)
             )
             stress_records: list[tuple[str, Path]] = []
+            landmark_path: Path | None = None
             for output in response.outputs:
                 path = Path(output.path)
+                if output.role == "landmarks_contract":
+                    landmark_path = path
                 evidence_id = f"d4-i{stage.iteration:02d}-{output.role.replace('_', '-')}"
                 self.store.evidence(
                     run,
@@ -3549,6 +4396,23 @@ class StudioCoordinator:
                 )
                 if output.media_type.startswith("image/") and output.role.startswith("rig_"):
                     stress_records.append((output.role, path))
+            rig_metrics = dict(response.diagnostics)
+            rig_context = dict(rig_metrics)
+            if landmark_path is not None:
+                contract = json.loads(landmark_path.read_text(encoding="utf-8"))
+                rig_evidence = summarize_rig_evidence(contract, has_equipment=bool(run.spec.equipment))
+                evidence_path = attempt_root / "rig_evidence.json"
+                _write_json(evidence_path, rig_evidence.model_dump(mode="json"))
+                self.store.evidence(
+                    run, "D4", evidence_path, evidence_id=f"d4-i{stage.iteration:02d}-rig-evidence",
+                    label="Joint proposal evidence and limitations", media_type="application/json",
+                    metrics={"iteration": stage.iteration, "selectable": False, "role": "rig_evidence"},
+                )
+                rig_metrics.update({
+                    "joint_detail": "finger landmarks present" if rig_evidence.finger_landmarks_present else "finger landmarks unverified",
+                    "joint_evidence": "review required",
+                })
+                rig_context = {**rig_metrics, "joint_proposal_evidence": rig_evidence.model_dump(mode="json")}
             stress_board = _image_board(
                 stress_records,
                 attempt_root / "rig_stress_board.png",
@@ -3562,7 +4426,7 @@ class StudioCoordinator:
                 label="Neutral and critical-joint deformation board",
                 media_type="image/png",
                 metrics={
-                    **response.diagnostics,
+                    **rig_metrics,
                     "iteration": stage.iteration,
                     "selectable": True,
                     "role": "rig_stress_board",
@@ -3573,11 +4437,11 @@ class StudioCoordinator:
                 stage,
                 selected_concept,
                 stress_board,
-                dict(response.diagnostics),
+                rig_context,
             )
             review.recommended_evidence_id = board_item.evidence_id
             stage.qwen_reviews.append(review)
-            stage.metrics = dict(response.diagnostics)
+            stage.metrics = rig_metrics
         stage.progress = 1
         stage.state = "awaiting_review"
         stage.finished_at = utc_now()
@@ -3707,14 +4571,6 @@ class StudioCoordinator:
     # The clip D7 retargets when no catalog entry is selected. Kept as the
     # default so existing runs behave exactly as before the motion catalog
     # existed; set [stages.D7].donor_motion_id to choose another.
-    _DEFAULT_DONOR_MOTION = (
-        Path("sources")
-        / "quaternius_universal_animation_library_standard"
-        / "Universal Animation Library[Standard]"
-        / "Unreal-Godot"
-        / "UAL1_Standard.glb"
-    )
-
     def _resolve_donor_motion(self, run: StudioRun, workspace_root: Path) -> Path:
         """The donor animation D7 retargets onto the rig.
 
@@ -3739,7 +4595,12 @@ class StudioCoordinator:
                 library, clip_id, catalog_dir=catalog.parent
             ).resolve()
         else:
-            motion_source = (workspace_root / self._DEFAULT_DONOR_MOTION).resolve()
+            motion_source = (workspace_root / DEFAULT_DONOR_MOTION).resolve()
+            if not motion_source.is_file():
+                raise RuntimeError(
+                    "animation needs a donor motion clip that is not installed. "
+                    f"{donor_install_hint(workspace_root)}. Then continue the run."
+                )
         if not motion_source.is_file():
             raise RuntimeError(f"donor motion source is missing: {motion_source}")
         return motion_source
@@ -3783,6 +4644,8 @@ class StudioCoordinator:
             str(resource_root()),
             "--model",
             run.model,
+            "--base-url",
+            run.localdeploy_url,
             "--comfy-url",
             run.comfy_url,
             "--surface-checkpoint",
@@ -3831,6 +4694,14 @@ class StudioCoordinator:
             stage.qwen_reviews.append(review)
             stage.metrics = dict(run.stage("D5").metrics)
         else:
+            # The retargeter, its grip close-ups and the motion reviewer are all built around one right-hand weapon. A
+            # first live character without one failed deep in Blender with a traceback.
+            weapons = sum(item.category == "weapon" for item in run.spec.equipment)
+            if weapons != 1:
+                raise RuntimeError(
+                    "motion is only implemented for a character carrying exactly one weapon in its right hand (this one "
+                    f"has {weapons}). The mesh and rig up to D6 are kept."
+                )
             self._progress(run, "D7", 0.08, "Retargeting qualified CC0 humanoid motions onto the Text2Model rig.")
             chain = self._run_motion_chain(
                 run,
@@ -3868,7 +4739,9 @@ class StudioCoordinator:
                         metrics={"iteration": stage.iteration, "selectable": False},
                     )
             mediator = json.loads(mediator_path.read_text(encoding="utf-8"))
-            passed = mediator.get("corrected_overall") == "ready_for_human_gate"
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            passed = (mediator.get("corrected_overall") == "ready_for_human_gate"
+                      and report.get("retarget_gate_passed") is True)
             review = StudioQwenReview(
                 review_id=f"d7.motion-mediator.iteration-{stage.iteration:02d}",
                 stage_id="D7",
@@ -3881,14 +4754,19 @@ class StudioCoordinator:
                 recommended_changes=[],
                 confidence=0.8 if passed else 0.45,
                 hard_requirements_satisfied=passed,
-                request_human_review=True,
+                request_human_review=not passed,
             )
             stage.qwen_reviews.append(review)
-            report = json.loads(report_path.read_text(encoding="utf-8"))
+            strain_shares = [
+                clip.get("edge_strain_all_frames", {}).get("edge_length_share_over_twice_rest_length")
+                for clip in report.get("clips", {}).values()
+                if isinstance(clip.get("edge_strain_all_frames"), dict)
+            ]
             stage.metrics = {
-                "actions": len(report.get("actions", [])),
-                "automatic_gate_passed": report.get("automatic_gate_passed", True),
+                "actions": len(report.get("clips", {})),
+                "automatic_gate_passed": bool(report.get("retarget_gate_passed")),
                 "qwen_mediator_passed": passed,
+                "maximum_stretched_edge_share": max(strain_shares) if strain_shares else None,
             }
         stage.progress = 1
         stage.state = "awaiting_review"
@@ -3909,10 +4787,147 @@ class StudioCoordinator:
             raise RuntimeError(f"configured Blender executable does not exist: {executable}")
         return executable
 
+    def _require_registered_surface_models(self, run: StudioRun, checkpoint: str | None = None) -> None:
+        """D8's gate refuses a surface whose model hashes are not recorded; find that out before painting, not after."""
+        missing = ensure_registered(
+            self.store.workspace,
+            [("checkpoints", checkpoint or run.checkpoint), ("controlnet", DEPTH_CONTROLNET)],
+            models_root(),
+        )
+        if missing:
+            raise RuntimeError(
+                f"D8 cannot record which model files it would paint with: {', '.join(missing)} did not match a catalog "
+                f"model under {models_root()}. Register each file yourself, then resume: text2model-forge register-model "
+                f"--file <path to the file ComfyUI loads> --by \"Your Name\" --workspace {self.store.workspace}"
+            )
+
+    def _capture_part_observations(self, run: StudioRun, stage_id: str, folder: Path, albedo: Path) -> dict | None:
+        """Measure model-located parts without treating their boxes as calibrated gates."""
+        from .anchors import ConceptAnchors
+        from .surface_part_measurements import measure_parts
+
+        if not run.requirements:
+            return None
+        albedo = albedo.resolve()
+        if not albedo.is_file() or not albedo.is_relative_to(folder.resolve()):
+            raise ValueError("The unlit render is missing or outside this attempt")
+        concept = self._selected_evidence(run, "D1")
+        anchor = next((item for item in run.stage("D1").evidence
+                       if item.metrics.get("role") == "concept_anchors"
+                       and item.metrics.get("source_evidence_id") == concept.evidence_id), None)
+        if anchor is None:
+            return None
+        anchor_path = self.store.artifact_path(run.run_id, anchor.relative_path)
+        concept_path = self.store.artifact_path(run.run_id, concept.relative_path)
+        if sha256_file(anchor_path) != anchor.sha256 or sha256_file(concept_path) != concept.sha256:
+            raise ValueError("Concept anchor evidence no longer matches its recorded hash")
+        anchors = ConceptAnchors.model_validate_json(anchor_path.read_text(encoding="utf-8"))
+        if anchors.image_sha256 != concept.sha256:
+            raise ValueError("Concept anchors refer to a different selected image")
+        reviewer = self._qwen_factory(run)
+        locate = getattr(reviewer, "locate_part", None)
+        if not callable(locate):
+            return None
+        with trace.span("judge", "surface_part_observations", stage=stage_id):
+            observations = measure_parts(anchors, run.requirements, albedo, locate, crop_directory=folder / "part_crops")
+        path = folder / "part_color_observations.json"
+        result = observations.model_dump(mode="json")
+        _write_json(path, result)
+        stage = run.stage(stage_id)
+        self.store.evidence(run, stage_id, albedo, evidence_id=f"{stage_id.lower()}-i{stage.iteration:02d}-front-albedo",
+                            label="Unlit front surface", media_type="image/png",
+                            metrics={"iteration": stage.iteration, "role": "surface_albedo", "selectable": False})
+        self.store.evidence(run, stage_id, path, evidence_id=f"{stage_id.lower()}-i{stage.iteration:02d}-part-color-observations",
+                            label="Part color observations (experimental)", media_type="application/json",
+                            metrics={"iteration": stage.iteration, "role": "surface_part_observations",
+                                     "selectable": False, "authoritative": False,
+                                     "matching_parts": sum(item.result == "pass" for item in observations.parts),
+                                     "mismatching_parts": sum(item.result == "fail" for item in observations.parts),
+                                     "uncertain_parts": sum(item.result == "unknown" for item in observations.parts)})
+        return result
+
+    def _capture_surface_observations(self, run: StudioRun, surface: Path, report_path: Path) -> None:
+        if not report_path.is_file():
+            return
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            concept = self._selected_evidence(run, "D1")
+            keyed_share = concept.metrics.get("keyed_subject_share")
+            backdrop = concept.metrics.get("backdrop")
+            if run.source_image is None and backdrop and isinstance(keyed_share, (int, float)):
+                requested = " ".join([run.description, run.must_have_features or "",
+                                      " ".join(run.spec.materials) if run.spec else ""])
+                report["reference_quality"] = {
+                    "source": "generated", "backdrop": backdrop, "keyed_subject_share": float(keyed_share),
+                    "key_requested": bool(re.search(r"\b(green|greenish|olive|lime|emerald|teal|viridian|moss)\b",
+                                                    requested, re.IGNORECASE)),
+                }
+                _write_json(report_path, report)
+            albedo_value = report.get("albedo_front")
+            if not isinstance(albedo_value, str) or not albedo_value:
+                return
+            result = self._capture_part_observations(run, "D8", surface, Path(albedo_value))
+            if result is not None:
+                report["part_color_observations"] = result
+                _write_json(report_path, report)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.store.event(run, "surface_observations_unavailable", {"error": str(exc)[:400]})
+
+    def _capture_delivery_observations(self, run: StudioRun, candidate: Path) -> None:
+        """Measure the delivered GLB itself, rather than reusing the earlier D8 picture."""
+        if not any(item.kind in {"color", "material"} for item in run.requirements):
+            return
+        try:
+            concept = self._selected_evidence(run, "D1")
+            if not any(item.metrics.get("role") == "concept_anchors"
+                       and item.metrics.get("source_evidence_id") == concept.evidence_id
+                       for item in run.stage("D1").evidence):
+                return
+            master = self._latest_evidence_path(run, "D8", role="surface_master")
+            surface = master.parent
+            config = surface / "surface_config.json"
+            metadata = json.loads((surface / "verification/views.json").read_text(encoding="utf-8"))["views"]
+            if not config.is_file() or not metadata:
+                return
+            front = min(metadata, key=lambda item: abs((float(item["yaw_deg"]) + 180) % 360 - 180))
+            index = int(front["index"])
+            stage = run.stage("D10")
+            folder = self._stage_folder(run, stage, "D10_runtime")
+            work = folder / "albedo"
+            blender = self._configured_blender()
+            script = resource_root() / "adapters/render_delivery_albedo.py"
+            result = self._run_script([str(blender), "--background", "--python-exit-code", "1", "--python", str(script),
+                                       "--", "--glb", str(candidate), "--config", str(config), "--work", str(work),
+                                       "--view-index", str(index)], timeout=300)
+            if result.returncode != 0:
+                raise RuntimeError(f"Could not render the final model's albedo: {(result.stderr or '')[-500:]}")
+            self._capture_part_observations(run, "D10", folder, work / "views" / f"view_{index:02d}.png")
+        except (OSError, ValueError, RuntimeError, KeyError) as exc:
+            self.store.event(run, "delivery_observations_unavailable", {"error": str(exc)[:400]})
+
     def _run_d8(self, run: StudioRun) -> None:
         if run.spec is None:
             raise RuntimeError("D8 requires the compiled asset specification")
-        self._begin(run, "D8", "Preparing semantic materials, painting canonical views, and baking one stable master.")
+        overrides = self._begin(
+            run, "D8", "Preparing semantic materials, painting canonical views, and baking one stable master.")
+        # A repair chosen by the optimizer: what to show and avoid for the failed requirement, strength and seed.
+        paint_show = [str(item).strip() for item in overrides.get("surface_show") or [] if str(item).strip()][:3]
+        paint_avoid = [str(item).strip() for item in overrides.get("surface_avoid") or [] if str(item).strip()][:3]
+        surface_settings = self._stage_settings(run, "D8")
+        texture_backend = str(surface_settings.get("backend", "views"))
+        if texture_backend not in {"views", "trellis2"}:
+            raise ValueError("D8 backend must be views or trellis2")
+        if texture_backend == "trellis2" and not surface_settings.get("trellis2_command"):
+            raise RuntimeError("TRELLIS.2 texturing needs stages.D8.trellis2_command in the machine configuration")
+        checkpoint = run.checkpoint
+        if self._real_comfy and texture_backend == "views":
+            # The catalog's standard painting model works when the default
+            # concept checkpoint is absent, such as with a Z-Image install.
+            installed = self._comfy_factory(run).checkpoints()
+            if (checkpoint == StudioRun.model_fields["checkpoint"].default and checkpoint not in installed
+                    and "sd_xl_base_1.0.safetensors" in installed):
+                checkpoint = "sd_xl_base_1.0.safetensors"
+            self._require_registered_surface_models(run, checkpoint)
         stage = run.stage("D8")
         attempt_root = self.store.run_root(run.run_id) / "D8_surface" / f"iteration-{stage.iteration:02d}"
         if run.spec.behavior == "deformable_animated":
@@ -3939,19 +4954,54 @@ class StudioCoordinator:
         original_spec = self._latest_evidence_path(run, "D0", media_type="application/json")
         spec_value = json.loads(original_spec.read_text(encoding="utf-8"))
         latest_rejection = latest_correction(stage)
-        if latest_rejection is not None:
-            qwen = self._qwen_factory(run)
-            revision = qwen.revision_plan(run.spec, stage)
+        approved_concept = self._selected_evidence(run, "D1")
+        cutout = next(
+            (item for item in run.stage("D1").evidence
+             if item.metrics.get("role") == "geometry_ready_alpha"
+             and item.metrics.get("source_evidence_id") == approved_concept.evidence_id),
+            None,
+        )
+        if cutout is not None:
+            surface_reference = self.store.artifact_path(run.run_id, cutout.relative_path)
+        else:
+            # Older runs may only have the D2 input cutout.
+            seed_evidence = next(
+                (item for item in reversed(run.stage("D2").evidence)
+                 if item.evidence_id.endswith("-rgba-seed")),
+                None,
+            )
+            surface_reference = (
+                self.store.artifact_path(run.run_id, seed_evidence.relative_path)
+                if seed_evidence else None
+            )
+        if surface_reference is not None:
+            reviewer = self._qwen_factory(run)
+            if hasattr(reviewer, "describe_surface_palette"):
+                try:
+                    palette = reviewer.describe_surface_palette(surface_reference, run.spec.materials)
+                    colors = ", ".join(f"{item.color} {item.part}" for item in palette.colors)
+                    if colors:
+                        spec_value["creative_direction"] += ". Approved concept colors: " + colors
+                    if run.spec.asset_kind in {"character", "creature"} and palette.main_material:
+                        materials = spec_value.get("materials", [])
+                        main = next((item for item in materials
+                                     if item.casefold() == palette.main_material.casefold()), None)
+                        if main is not None:
+                            spec_value["materials"] = [main] + [item for item in materials if item != main]
+                except (RuntimeError, ValueError, OSError) as exc:
+                    self.store.event(run, "surface_palette_unavailable", {"error": str(exc)[:500]})
+        base_color = base_color_for(run.requirements, run.description)
+        if base_color:
+            spec_value["base_color"] = base_color
+        if paint_show or paint_avoid:
+            spec_value["description"] = " ".join([*paint_show, str(spec_value.get("description", ""))]).strip()
+            spec_value["negative_constraints"] = list(spec_value.get("negative_constraints", [])) + paint_avoid
+        if latest_rejection is not None and latest_rejection.comment:
             spec_value["creative_direction"] = (
                 str(spec_value["creative_direction"])
-                + " Human surface correction: "
+                + " Requested surface correction: "
                 + latest_rejection.comment
-                + " Qwen bounded changes: "
-                + "; ".join(revision.changes)
             )
-            spec_value["negative_constraints"] = list(spec_value.get("negative_constraints", [])) + [
-                latest_rejection.comment
-            ]
         effective_spec = attempt_root / "effective_asset_spec.json"
         _write_json(effective_spec, spec_value)
         blender = self._configured_blender()
@@ -3972,20 +5022,43 @@ class StudioCoordinator:
             "--comfy-url",
             run.comfy_url,
             "--checkpoint",
-            run.checkpoint,
+            checkpoint,
             "--timeout-seconds",
             "1200",
         ]
-        if latest_rejection is not None:
+        if surface_reference is not None:
+            command += ["--reference-image", str(surface_reference)]
+            for key, default in (("reference_flatten", "palette"), ("reference_edge_px", 3), ("reference_facing", 0.35)):
+                command += ["--" + key.replace("_", "-"), str(overrides.get(key, surface_settings.get(key, default)))]
+        if texture_backend == "trellis2":
+            if surface_reference is None:
+                raise RuntimeError("TRELLIS.2 texturing requires a selected concept with a transparent cutout")
+            command += ["--texture-backend", "trellis2", "--texture-command",
+                        json.dumps(surface_settings["trellis2_command"]), "--trellis2-resolution",
+                        str(surface_settings.get("trellis2_resolution", 512)), "--trellis2-texture-size",
+                        str(surface_settings.get("trellis2_texture_size", 1024))]
+        if run.spec.behavior != "deformable_animated" or "denoise" in overrides:
+            command += ["--denoise", str(overrides.get("denoise", self._stage_settings(run, "D8").get("denoise", 0.8)))]
+        if overrides.get("seed") is not None:
+            command += ["--seed", str(int(overrides["seed"]))]
+        # A cap on sampler steps: it only lowers a checkpoint's own count (28 for SDXL base), never raises a Turbo's 7.
+        paint_steps = int(self._stage_settings(run, "D8").get("steps", 0) or 0)
+        if 0 < paint_steps < sampler_settings(checkpoint)[0]:
+            command += ["--steps", str(paint_steps)]
+        if latest_rejection is not None or overrides:
             command.append("--force")
         completed = self._run_script(command, timeout=3600)
         if completed.returncode != 0:
             raise RuntimeError(f"D8 surface bake failed: {(completed.stdout + completed.stderr)[-5000:]}")
+        self._capture_surface_observations(run, surface, surface / "surface_validation.json")
         review_script = resource_root() / "adapters" / "review_surface_master.py"
-        reviewed = self._run_script(
-            [sys.executable, str(review_script), "--surface-directory", str(surface), "--model", run.model],
-            timeout=300,
-        )
+        review_command = [
+            sys.executable, str(review_script), "--surface-directory", str(surface), "--model", run.model,
+            "--base-url", run.localdeploy_url, "--asset-spec", str(effective_spec),
+        ]
+        if surface_reference is not None:
+            review_command += ["--reference-image", str(surface_reference)]
+        reviewed = self._run_script(review_command, timeout=300)
         if reviewed.returncode != 0:
             raise RuntimeError(f"D8 surface review failed: {(reviewed.stdout + reviewed.stderr)[-3000:]}")
         board = surface / "surface_review.png"
@@ -3997,6 +5070,10 @@ class StudioCoordinator:
                 raise RuntimeError(f"D8 did not publish required evidence: {required}")
         report = json.loads(report_path.read_text(encoding="utf-8"))
         mediator = json.loads(mediator_path.read_text(encoding="utf-8"))
+        critic_path = surface / "qwen_surface_review.json"
+        critic = json.loads(critic_path.read_text(encoding="utf-8")) if critic_path.is_file() else {}
+        appearance_path = surface / "surface_appearance_review.json"
+        appearance = json.loads(appearance_path.read_text(encoding="utf-8")) if appearance_path.is_file() else {}
         board_item = self.store.evidence(
             run,
             "D8",
@@ -4005,7 +5082,10 @@ class StudioCoordinator:
             label="Before versus persistent painted surface master",
             media_type="image/png",
             metrics={
-                **report.get("image_metrics", {}),
+                # Evidence metrics are scalar; detailed per-view arrays remain in
+                # the separately registered surface validation report.
+                **{key: value for key, value in report.get("image_metrics", {}).items()
+                   if value is None or isinstance(value, (float, int, bool, str))},
                 "iteration": stage.iteration,
                 "selectable": True,
                 "automatic_gate_passed": report.get("automatic_gate_passed", False),
@@ -4014,8 +5094,12 @@ class StudioCoordinator:
         for evidence_id, label, path, media_type, role in (
             (f"d8-i{stage.iteration:02d}-master", "Persistent painted Blender master", master_output, "application/x-blender", "surface_master"),
             (f"d8-i{stage.iteration:02d}-validation", "Surface numeric and provenance validation", report_path, "application/json", "surface_validation"),
-            (f"d8-i{stage.iteration:02d}-mediator", "Qwen surface mediator", mediator_path, "application/json", "surface_mediator"),
+            (f"d8-i{stage.iteration:02d}-mediator", "AI surface review", mediator_path, "application/json", "surface_mediator"),
+            (f"d8-i{stage.iteration:02d}-appearance", "Approved concept appearance comparison", appearance_path,
+             "application/json", "surface_appearance_review"),
         ):
+            if role == "surface_appearance_review" and not path.is_file():
+                continue
             self.store.evidence(
                 run,
                 "D8",
@@ -4025,6 +5109,23 @@ class StudioCoordinator:
                 media_type=media_type,
                 metrics={"iteration": stage.iteration, "selectable": False, "role": role},
             )
+        for suffix, label, path, media_type, role in (
+            ("reference-agreement", "Reference and mesh silhouette agreement", surface / "work/views/reference_agreement.png", "image/png", "reference_agreement"),
+            ("registered-reference", "Registered reference pixels", surface / "work/views/reference_registered.png", "image/png", "registered_reference"),
+            ("texture-worker", "Existing-mesh texture model provenance", surface / "trellis_texture_worker.json", "application/json", "texture_worker_receipt"),
+            ("texture-transfer", "Original-mesh UV transfer verification", surface / "texture_uv_transfer.json", "application/json", "texture_transfer_receipt"),
+        ):
+            if path.is_file():
+                self.store.evidence(run, "D8", path, evidence_id=f"d8-i{stage.iteration:02d}-{suffix}",
+                                    label=label, media_type=media_type,
+                                    metrics={"iteration": stage.iteration, "selectable": False, "role": role})
+        albedo_value = report.get("albedo_front")
+        if isinstance(albedo_value, str) and albedo_value:
+            albedo_path = Path(albedo_value).resolve()
+            if albedo_path.is_file() and albedo_path.is_relative_to(surface.resolve()):
+                self.store.evidence(run, "D8", albedo_path, evidence_id=f"d8-i{stage.iteration:02d}-front-albedo",
+                                    label="Unlit front surface", media_type="image/png",
+                                    metrics={"iteration": stage.iteration, "role": "surface_albedo", "selectable": False})
         passed = bool(report.get("automatic_gate_passed")) and mediator.get("corrected_overall") in {
             "ready_for_final_render",
             "uncertain",
@@ -4035,20 +5136,36 @@ class StudioCoordinator:
             iteration=stage.iteration,
             summary=str(mediator.get("reason", "Surface evidence is ready for human review.")),
             strengths=[],
-            issues=[str(item) for item in mediator.get("unsupported_or_overstated_claims", [])],
+            issues=[str(item) for item in critic.get("visible_defects", [])]
+            + [str(item) for item in mediator.get("unsupported_or_overstated_claims", [])]
+            + ([str(appearance.get("difference"))] if appearance.get("match") == "no"
+               and appearance.get("difference") else []),
             candidate_ranking=[board_item.evidence_id],
             recommended_evidence_id=board_item.evidence_id,
             recommended_changes=[],
             confidence=0.8 if passed else 0.4,
             hard_requirements_satisfied=bool(report.get("automatic_gate_passed")),
-            request_human_review=True,
+            # An AI approval carries this onto the result as "needs attention", so a clean surface must not raise it.
+            request_human_review=not (passed and mediator.get("corrected_overall") == "ready_for_final_render"),
         )
+        wanted = []
+        if any(item.applies_to("D8") for item in run.requirements):
+            self._progress(run, "D8", 0.92, "The reviewer is checking each color and material you asked for.")
+            wanted = self._judge_requirements(
+                run, self._qwen_factory(run), "D8", self._surface_views(surface), attempt_root)
+            self._record_requirements(run, "D8", wanted, attempt_root,
+                                      artifact=str(report.get("surface_master_sha256", ""))[:80])
+            review = self._apply_requirements(run, review, wanted)
         stage.qwen_reviews.append(review)
         stage.metrics = {
             "automatic_gate_passed": report.get("automatic_gate_passed", False),
             "surface_master_sha256": report.get("surface_master_sha256", ""),
             "qwen_mediator": mediator.get("corrected_overall", "uncertain"),
+            "qwen_goal_satisfied": mediator.get("corrected_overall") == "ready_for_final_render",
         }
+        if self._failed_requirements(run, wanted):
+            stage.metrics = {**stage.metrics, "requirements_failed": len(self._failed_requirements(run, wanted)),
+                             "qwen_goal_satisfied": False}
         stage.progress = 1
         stage.state = "awaiting_review"
         stage.finished_at = utc_now()
@@ -4129,7 +5246,9 @@ class StudioCoordinator:
                 stage=AssetStage.optimization,
                 inputs=[artifact],
                 input_paths={artifact_id: str(source)},
-                parameters={"render_size": d9_settings.get("render_size", 768)},
+                # The shadow checklist at D10 also looks from a three-quarter view.
+                parameters={"render_size": d9_settings.get("render_size", 768), "render_materials": True,
+                            "judge_views": str(self._stage_settings(run, "D10").get("checklist", "decide")) != "off"},
                 output_directory=str(attempt_root / "blender"),
                 device_policy=run.device_policy,
                 gpu_safety_margin_gb=run.gpu_safety_margin_gb,
@@ -4142,7 +5261,17 @@ class StudioCoordinator:
                 for output in response.outputs
                 if output.media_type.startswith("image/")
             ]
-            board = _image_board(records, attempt_root / "delivery_board.png", columns=4)
+            board = _image_board([item for item in records
+                                  if item[0] not in ("source_quarter", "source_bottom", "source_top")],
+                                 attempt_root / "delivery_board.png", columns=4)
+            for role, path in records:
+                if role in ("source_front", "source_quarter", "source_back", "source_right", "source_top",
+                            "source_bottom"):
+                    self.store.evidence(
+                        run, "D9", path, evidence_id=f"d9-i{stage.iteration:02d}-{role.replace('_', '-')}",
+                        label=f"Delivery {role.split('_')[1]} view", media_type="image/png",
+                        metrics={"iteration": stage.iteration, "selectable": False, "role": f"judge_view_{role.split('_')[1]}"},
+                    )
             board_item = self.store.evidence(
                 run,
                 "D9",
@@ -4157,6 +5286,40 @@ class StudioCoordinator:
                     "role": "delivery_board",
                 },
             )
+            candidate_glb_item = None
+            if run.spec.behavior == "static":
+                import numpy as np
+                import trimesh
+
+                candidate_glb = attempt_root / "candidate.glb"
+                export_script = resource_root() / "adapters" / "export_runtime_glb.py"
+                exported = self._run_script(
+                    [str(self._configured_blender()), "--background", str(source), "--python-exit-code", "1",
+                     "--python", str(export_script), "--", "--output", str(candidate_glb)],
+                    timeout=900,
+                )
+                if exported.returncode != 0 or not candidate_glb.is_file():
+                    raise RuntimeError(f"D9 GLB export failed: {(exported.stdout + exported.stderr)[-3000:]}")
+                scene = trimesh.load(candidate_glb, force="scene")
+                meshes = [mesh for mesh in scene.geometry.values() if len(mesh.vertices) and len(mesh.faces)]
+                if not meshes or any(not np.isfinite(mesh.vertices).all() for mesh in meshes):
+                    raise RuntimeError("D9 GLB reimport has no finite mesh geometry")
+                # Output budget: what the brief's intended use can reasonably ship. The crate in the 25 Nov field
+                # test came out at 357k triangles and ~60 MB, which is fine for a render and not for a game.
+                delivered_triangles = int(sum(len(mesh.faces) for mesh in meshes))
+                delivered_bytes = candidate_glb.stat().st_size
+                budget = budget_report(
+                    run.budgets, run.intended_use, triangles=delivered_triangles, glb_bytes=delivered_bytes
+                )
+                candidate_glb_item = self.store.evidence(
+                    run, "D9", candidate_glb, evidence_id=f"d9-i{stage.iteration:02d}-candidate-glb",
+                    label="Unapproved static GLB candidate", media_type="model/gltf-binary",
+                    metrics={"iteration": stage.iteration, "selectable": False, "role": "candidate_runtime_glb",
+                             "mesh_count": len(meshes), "reimported": True,
+                             "triangles": delivered_triangles, "glb_bytes": delivered_bytes, **budget},
+                )
+                if not budget["within_budget"]:
+                    self.store.event(run, "budget_exceeded", {"stage_id": "D9", "problems": budget["budget_problems"]})
             manifest_path = attempt_root / "delivery_manifest.json"
             _write_json(
                 manifest_path,
@@ -4167,6 +5330,8 @@ class StudioCoordinator:
                     "behavior": run.spec.behavior,
                     "source_master": str(source),
                     "source_master_sha256": sha256_file(source),
+                    "candidate_glb": str(candidate_glb) if candidate_glb_item else None,
+                    "candidate_glb_sha256": candidate_glb_item.sha256 if candidate_glb_item else None,
                     "delivery_board": str(board),
                     "delivery_board_sha256": board_item.sha256,
                     "automatic_gate_passed": bool(records),
@@ -4192,10 +5357,156 @@ class StudioCoordinator:
         stage.message = "Delivery renders, hashes, framing, and package contract passed automatic gates."
         self.store.event(run, "automatic_gate_passed", {"stage_id": "D9", "metrics": stage.metrics})
 
+    @staticmethod
+    def _budgeted_voxel_faces(run: StudioRun, configured: int) -> int:
+        """The face target after a voxel remesh, kept inside the run's triangle budget.
+
+        D9 only measured the budget, so a game asset arrived at three times it. The remesh yields quads and the
+        collapse triangulates them, so a budget of N triangles is a target of N // 2 faces.
+        """
+        limit = effective_output_budget(run.budgets, run.intended_use)["max_triangles"]
+        return bounded_voxel_faces(configured, int(limit or 0) // 2)
+
+    def _judge_delivery(
+        self, run: StudioRun, final_item, delivery_board: Path, glb: Path, mode: str,
+    ) -> tuple[StudioQwenReview | None, dict[str, Any], "_Measured"]:
+        """The delivered asset's verdict. ``decide`` (default): measured checks plus narrow visual questions decide
+        (``asset_judge``). ``shadow``: the broad review decides, measured failures overrule it, the questions are only
+        recorded. ``off``: broad review with the measured veto. The broad question alone rejected every clean stool on
+        qwen3.5:9b and approved three of 17 broken ones; the checklist approved none of them (judge-bench)."""
+        stage = run.stage("D10")
+        folder = self.store.run_root(run.run_id) / "D10_runtime" / f"iteration-{stage.iteration:02d}"
+        folder.mkdir(parents=True, exist_ok=True)
+        # The final asset must meet the brief even where the concept did not.
+        measured = self._measure_stage(run, "D10", glb, folder, ignore_concept_failures=False)
+        visual = self._visual_delivery_checks(run) if mode != "off" else []
+        # With every requirement judged on its own, measurements decide even when no keyword question is left to ask.
+        by_row = mode == "decide" and self._checklist_decides(run, self._qwen_factory(run))
+        if visual or (by_row and measured.results):
+            self._verify(run, "D10", {item.check.id: item.result for item in visual})
+            report = judge_verdict([*measured.results, *visual])
+            _write_json(folder / "judge.json", {
+                "mode": mode, "verdict": report.verdict, "results": [item.model_dump(mode="json") for item in report.results],
+            })
+            self.store.evidence(
+                run, "D10", folder / "judge.json", evidence_id=f"d10-i{stage.iteration:02d}-checklist",
+                label=f"Checklist judge ({mode})", media_type="application/json",
+                metrics={"selectable": False, "role": "checklist", "verdict": report.verdict},
+            )
+        if mode == "decide" and (visual or by_row) and measured.results:
+            failed = [f"{item.check.description}: {item.detail[:200]}" for item in report.results if item.result != "pass"]
+            passed = sum(item.result == "pass" for item in report.results)
+            return StudioQwenReview(
+                review_id=f"d10.checklist.iteration-{stage.iteration:02d}",
+                stage_id="D10",
+                iteration=stage.iteration,
+                summary=f"Checklist {report.verdict}: {passed} of {len(report.results)} checks passed."
+                + (" " + "; ".join(failed)[:600] if failed else ""),
+                issues=failed[:6],
+                candidate_ranking=[final_item.evidence_id],
+                recommended_evidence_id=final_item.evidence_id,
+                recommended_changes=[],
+                confidence=report.confidence,
+                hard_requirements_satisfied=report.verdict == "pass",
+                request_human_review=report.verdict != "pass",
+            ), measured.metrics, measured
+        review = self._delivery_review(run, final_item, delivery_board)
+        if measured.failures:
+            review = review.model_copy(update={
+                "hard_requirements_satisfied": False,
+                "summary": ("Measured checks failed: " + "; ".join(measured.failures))[:900],
+                "issues": [*measured.failures, *review.issues][:6],
+            })
+        return review, measured.metrics, measured
+
+    def _visual_delivery_checks(self, run: StudioRun) -> list:
+        """The narrow visual questions about the delivered asset, or [] when no judge can answer them."""
+        qwen = self._qwen_factory(run)
+        if not callable(getattr(qwen, "visual_checks", None)):
+            return []
+        views = {}
+        for name, role in (("front", "judge_view_front"), ("quarter", "judge_view_quarter")):
+            try:
+                views[name] = self._latest_evidence_path(run, "D9", role=role)
+            except RuntimeError:
+                pass
+        try:
+            views["concept"] = self._selected_evidence_path(run, "D1")
+        except RuntimeError:
+            pass
+        checks = [item for item in build_checklist(run.spec.description, features=run.spec.locked_features,
+                                                   materials=run.spec.materials) if item.kind == "visual"]
+        if self._checklist_decides(run, qwen):
+            # Each part, color and material the user asked for is judged by itself; these keyword questions duplicate
+            # them, and asking "same parts?" again can only disagree with the row that names the part.
+            checks = [item for item in checks if item.id not in {"material", "palette", "texture", "concept_parts"}]
+        self._progress(run, "D10", 0.8, "The reviewer is answering the brief's visual checks.")
+        try:
+            with trace.span("judge", "visual_checks"):
+                results = list(qwen.visual_checks(checks, views))
+        except Exception as exc:  # unanswered is unknown, never a pass
+            return [CheckResult(check=item, result="unknown", detail=f"the reviewer did not answer: {exc}"[:300],
+                                confidence=0.0) for item in checks]
+        return self._second_look(run, qwen, results, views)
+
+    def _second_look(self, run: StudioRun, qwen: Any, results: list, views: dict[str, Path]) -> list:
+        """An unsure answer gets one closer look before it counts as unknown (docs/plan.md §2.6): the renders cropped
+        to the asset so it fills the picture. Replayed on the 31 unsure answers of the 27 November final verdicts,
+        the closer views settled 18 (17 pass, 1 fail); the rest stay unknown and follow the autonomy setting."""
+        unsure = [item for item in results if item.result == "unknown" and item.check.kind == "visual"
+                  and not item.detail.startswith(("missing views", "the reviewer did not answer"))]
+        if not unsure:
+            return results
+        folder = self.store.run_root(run.run_id) / "D10_runtime" / f"iteration-{run.stage('D10').iteration:02d}" / "second_look"
+        closer = {name: (path if name == "concept" else crop_to_subject(path, folder / f"{name}_close.png"))
+                  for name, path in views.items()}
+        try:
+            with trace.span("judge", "second_look"):
+                again = {item.check.id: item for item in qwen.visual_checks([item.check for item in unsure], closer)}
+        except Exception:
+            return results
+        settled = []
+        for item in results:
+            second = again.get(item.check.id) if item in unsure else None
+            if second is not None and second.result != "unknown":
+                item = second.model_copy(update={"detail": f"second look, closer views: {second.detail}"[:600]})
+            settled.append(item)
+        return settled
+
+    def _delivery_review(self, run: StudioRun, final_item, delivery_board: Path) -> StudioQwenReview:
+        """Ask the reviewer to look at what is about to ship. A review that cannot run is recorded as unavailable, so
+        the autonomy policy never mistakes silence for approval."""
+        stage = run.stage("D10")
+        try:
+            concept = self._selected_evidence_path(run, "D1")
+        except RuntimeError:
+            concept = None
+        self._progress(run, "D10", 0.8, "The reviewer is comparing the delivered asset with the approved concept.")
+        metrics = {
+            key: value for key, value in run.stage("D9").metrics.items()
+            if isinstance(value, (bool, int, float, str))
+        }
+        try:
+            return self._qwen_factory(run).review_delivery(run.spec, run.stage("D10"), concept, delivery_board, metrics)
+        except Exception as exc:
+            return StudioQwenReview(
+                review_id=f"d10.qwen.unavailable-{stage.iteration:02d}",
+                stage_id="D10",
+                iteration=stage.iteration,
+                summary="The delivery assembled and passed its checks, but the reviewer did not complete.",
+                issues=[f"Qwen critic error: {type(exc).__name__}: {exc}"],
+                candidate_ranking=[final_item.evidence_id],
+                recommended_evidence_id=None,
+                recommended_changes=["Look at the delivery board yourself before approving."],
+                confidence=0.0,
+                hard_requirements_satisfied=False,
+                request_human_review=True,
+            )
+
     def _run_d10(self, run: StudioRun) -> None:
         if run.spec is None:
             raise RuntimeError("D10 requires the compiled asset specification")
-        self._begin(run, "D10", "Building a standalone runtime-review package and final human evidence.")
+        self._begin(run, "D10", "Collecting runtime-review evidence and final approval records.")
         stage = run.stage("D10")
         delivery_board = self._latest_evidence_path(run, "D9", role="delivery_board")
         runtime_link: Path | None = None
@@ -4210,6 +5521,26 @@ class StudioCoordinator:
             output.mkdir(parents=True, exist_ok=True)
             runtime_manifest = output / "runtime_manifest.json"
             delivery_manifest = self._latest_evidence_path(run, "D9", role="delivery_manifest")
+            manifest_evidence = next(item for item in reversed(run.stage("D9").evidence)
+                                     if item.metrics.get("role") == "delivery_manifest")
+            if sha256_file(delivery_manifest) != manifest_evidence.sha256:
+                raise RuntimeError("D9 delivery manifest no longer matches its recorded evidence")
+            delivery_data = json.loads(delivery_manifest.read_text(encoding="utf-8"))
+            if run.spec.behavior == "static":
+                if not delivery_data.get("candidate_glb_sha256"):
+                    raise RuntimeError("D9 has no static GLB candidate; roll back to D9 to rebuild delivery evidence")
+                candidate = self._latest_evidence_path(run, "D9", role="candidate_runtime_glb")
+                candidate_evidence = next(item for item in reversed(run.stage("D9").evidence)
+                                          if item.metrics.get("role") == "candidate_runtime_glb")
+                candidate_hash = sha256_file(candidate)
+                if candidate_hash != candidate_evidence.sha256 or candidate_hash != delivery_data["candidate_glb_sha256"]:
+                    raise RuntimeError("D9 GLB candidate no longer matches the delivery manifest hash")
+                self.store.evidence(
+                    run, "D10", candidate, evidence_id=f"d10-i{stage.iteration:02d}-runtime-glb",
+                    label="Static GLB candidate", media_type="model/gltf-binary",
+                    metrics={"iteration": stage.iteration, "selectable": False, "role": "final_runtime_glb"},
+                )
+                self._capture_delivery_observations(run, candidate)
             _write_json(
                 runtime_manifest,
                 {
@@ -4219,6 +5550,8 @@ class StudioCoordinator:
                     "behavior": run.spec.behavior,
                     "delivery_manifest": str(delivery_manifest),
                     "delivery_manifest_sha256": sha256_file(delivery_manifest),
+                    "candidate_glb": delivery_data.get("candidate_glb"),
+                    "candidate_glb_sha256": delivery_data.get("candidate_glb_sha256"),
                     "runtime_profile": "standalone_generic_asset_review_v1",
                     "automatic_gate_passed": True,
                     "human_approval_required": True,
@@ -4243,7 +5576,7 @@ class StudioCoordinator:
             "D10",
             runtime_manifest,
             evidence_id=f"d10-i{stage.iteration:02d}-runtime-manifest",
-            label="Standalone runtime package manifest",
+            label="Runtime review manifest",
             media_type="application/json",
             metrics={"iteration": stage.iteration, "selectable": False, "role": "runtime_manifest"},
         )
@@ -4257,25 +5590,39 @@ class StudioCoordinator:
                 media_type="text/html",
                 metrics={"iteration": stage.iteration, "selectable": False, "role": "browser_review"},
             )
-        review = StudioQwenReview(
-            review_id=f"d10.package.iteration-{stage.iteration:02d}",
-            stage_id="D10",
-            iteration=stage.iteration,
-            summary=(
-                "The hash-bound standalone package passed automatic assembly. Human ship approval remains required "
-                "for identity, motion/readability when applicable, surface quality, and runtime-scale appearance."
-            ),
-            candidate_ranking=[final_item.evidence_id],
-            recommended_evidence_id=final_item.evidence_id,
-            confidence=0.75,
-            hard_requirements_satisfied=True,
-            request_human_review=True,
-        )
+        mode = str(self._stage_settings(run, "D10").get("checklist", "decide"))
+        measured_metrics: dict[str, Any] = {}
+        measured = _Measured()
+        review = None
+        if run.spec.behavior == "static" and self.measured_gates:
+            review, measured_metrics, measured = self._judge_delivery(run, final_item, delivery_board, candidate, mode)
+        if review is None:
+            review = self._delivery_review(run, final_item, delivery_board)
+        stage = run.stage("D10")
+        wanted: list = []
+        if any(item.applies_to("D10") for item in run.requirements):
+            folder = self._stage_folder(run, stage, "D10_runtime")
+            folder.mkdir(parents=True, exist_ok=True)
+            self._progress(run, "D10", 0.85, "The reviewer is checking each of your requirements on the final asset.")
+            wanted = self._judge_requirements(
+                run, self._qwen_factory(run), "D10", self._delivery_views(run), folder,
+                known=self._known_from_checks(run, "D10", measured.results),
+                facts=mesh_facts(measured.values) if measured.values is not None else (),
+                values=measured.values, surface_views=self._painted_views(run),
+            )
+            self._record_requirements(run, "D10", wanted, folder,
+                                      artifact=sha256_file(candidate) if run.spec.behavior == "static" else "")
+            review = self._apply_requirements(run, review, wanted, final=True)
         stage.qwen_reviews.append(review)
-        stage.metrics = {"automatic_gate_passed": True, "runtime_manifest_sha256": sha256_file(runtime_manifest)}
+        stage.metrics = {"automatic_gate_passed": True, "runtime_manifest_sha256": sha256_file(runtime_manifest),
+                         **measured_metrics}
+        if wanted:
+            stage.metrics["requirements_failed"] = len(self._failed_requirements(run, wanted))
         stage.progress = 1
         stage.state = "awaiting_review"
         stage.finished_at = utc_now()
-        stage.message = "Final standalone package is ready for explicit human ship approval."
+        stage.message = "Final runtime review evidence is ready for explicit human ship approval."
         run.state = "awaiting_review"
+        if self._failed_requirements(run, wanted):
+            self._propose_final_repair(run, stage)
         self.store.event(run, "human_gate_ready", {"stage_id": "D10", "iteration": stage.iteration})

@@ -43,3 +43,22 @@ def isolate_machine_config(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) ->
     monkeypatch.setattr("text2model_forge.config.default_config_path", _absent)
     monkeypatch.setattr("text2model_forge.settings.default_config_path", _absent, raising=False)
     monkeypatch.setattr("text2model_forge.settings._default_machine_path", _absent, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def a_person_decides_every_default_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Most of the suite drives the human gates by hand, which is what it was written to test.
+
+    The product default (autonomy level 2) lets the AI judge decide D4, D7 and D8, and a test that polls for a
+    gate then races the judge. So runs created through ``StudioStore.create`` default to a person at every
+    default gate; the autonomy tests opt in to a real policy by passing their own ``autonomy`` override.
+    """
+    from text2model_forge.studio_store import StudioStore
+
+    original = StudioStore.create
+    people_decide = {"autonomy": {"level": 2, "human_stages": ["D1", "D4", "D7", "D8", "D10"]}}
+
+    def create(self, run_id, description, overrides=None):
+        return original(self, run_id, description, {**people_decide, **(overrides or {})})
+
+    monkeypatch.setattr(StudioStore, "create", create)

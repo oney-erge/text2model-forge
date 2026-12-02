@@ -190,3 +190,86 @@ def test_unix_launcher_parses_when_a_real_bash_is_available() -> None:
         capture_output=True,
         text=True,
     )
+
+
+def test_unix_launcher_rebuilds_a_venv_that_cannot_install_packages() -> None:
+    """Stock Ubuntu ships python3 without python3-venv. `python -m venv` then leaves a
+    directory with no pip, and a bare "is the interpreter new enough" check kept
+    treating it as healthy, so every rerun and `repair` failed at the pip step."""
+    source = SHELL.read_text(encoding="utf-8")
+    assert "venv_is_healthy()" in source
+    assert '"$1" -m pip --version' in source
+    assert "venv --seed --clear" in source  # the uv fallback must produce a pip-capable venv
+    assert source.count("create_venv ") >= 3  # definition plus the project and ComfyUI call sites
+    assert 'if ! venv_is_healthy "$VENV_PYTHON"; then' in source
+    assert 'if ! venv_is_healthy "$COMFY_PYTHON"; then' in source
+    assert "sudo apt install python3-venv" in source
+
+
+def test_unix_launcher_installs_the_zstd_prerequisite_of_the_ollama_installer() -> None:
+    source = SHELL.read_text(encoding="utf-8")
+    assert "command -v zstd" in source
+    assert "needed by the Ollama installer" in source
+
+
+def test_launchers_use_the_product_name_and_a_fast_concept_model_by_default() -> None:
+    shell = SHELL.read_text(encoding="utf-8")
+    powershell = POWERSHELL.read_text(encoding="utf-8")
+    for path in (SHELL, POWERSHELL, RUN_SH, RUN_PS1):
+        assert "Asset Forge" not in path.read_text(encoding="utf-8"), path.name
+    assert 'CONCEPT_MODEL="z-image"' in shell
+    assert "--concept-model" in shell
+    assert "backend=z_image_turbo" in shell
+    assert '[string]$ConceptModel = "z-image"' in powershell
+    assert '"z_image_turbo"' in powershell
+    assert "Test-VenvHealthy" in powershell
+    assert '"--clear"' in powershell
+
+
+def test_both_installers_pin_a_checksummed_portable_blender() -> None:
+    shell = SHELL.read_text(encoding="utf-8")
+    powershell = POWERSHELL.read_text(encoding="utf-8")
+    assert 'BLENDER_VERSION="4.5.17"' in shell and '$BlenderVersion = "4.5.17"' in powershell
+    # The pinned digests are the ones published by the official mirror and verified against the archive already
+    # downloaded for the 25 November field test; a changed digest must be a deliberate, reviewed edit.
+    assert "b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d" in shell
+    assert "282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d" in powershell
+    assert "install_pinned_blender" in shell and "Install-PinnedBlender" in powershell
+    assert "did not match its pinned checksum" in shell and "did not match its pinned checksum" in powershell
+    assert "blender-${BLENDER_VERSION}-linux-x64/blender" in shell
+
+
+def test_launchers_pass_only_the_comfyui_flags_the_installed_copy_advertises() -> None:
+    """A fresh clone of ComfyUI dropped --normalvram and refused to start ("unrecognized arguments"), on a clean install."""
+    shell = SHELL.read_text(encoding="utf-8")
+    powershell = POWERSHELL.read_text(encoding="utf-8")
+    assert "comfy_flag_supported()" in shell and "--help 2>&1 | grep -q" in shell
+    assert "args+=(--normalvram --reserve-vram" not in shell  # never unconditionally
+    assert "comfy_flag_supported --normalvram && args+=(--normalvram)" in shell
+    assert "$comfyHelp.Contains($flag[0])" in powershell
+    assert '$arguments += @("--normalvram", "--reserve-vram"' not in powershell
+
+
+def test_a_full_install_upgrades_the_core_only_config_the_launcher_itself_wrote() -> None:
+    """Clean-machine finding: plain ./run.sh writes a core config, then the full install said "keeping the existing
+    config", so Studio looked for the reviewer on the wrong port and Blender had no binding."""
+    shell = SHELL.read_text(encoding="utf-8")
+    powershell = POWERSHELL.read_text(encoding="utf-8")
+    assert "config.local.toml.core-backup" in shell and "config.local.toml.core-backup" in powershell or ".core-backup" in powershell
+    assert "grep -q '^# Generated once by text2model-forge'" in shell
+    assert r"grep -q '^\[studio_defaults\]'" in shell
+    assert '# Generated once by text2model-forge*' in powershell and "-not $hasAi" in powershell
+    # Only a launcher-generated file without AI settings is replaced; anything a person wrote is kept.
+    assert "Keeping the existing gitignored config.local.toml unchanged." in shell
+    root = SHELL.parent
+    assert "config.local.toml.core-backup" in (root / ".gitignore").read_text(encoding="utf-8")
+
+
+def test_an_install_ends_with_a_short_report_not_internal_dumps() -> None:
+    """A first install printed the demo's whole run record and every research worker with its internal notes."""
+    windows = POWERSHELL.read_text(encoding="utf-8")
+    unix = SHELL.read_text(encoding="utf-8")
+    assert 'demo --workspace $smokeRoot --run-id "launcher.demo.v1" | Out-Null' in windows
+    assert "--run-id launcher.demo.v1 >/dev/null" in unix
+    assert "if ($Workers -and" in windows and '"${1:-}" == workers' in unix
+    assert windows.count("Show-Doctor -Workers") == 1 and unix.count("show_doctor workers") == 1

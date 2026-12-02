@@ -4,9 +4,13 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import email
 import html
+import io
 import json
 import mimetypes
 import os
+import re
+import time
+import tomllib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,53 +22,26 @@ import urllib.request
 import uuid
 import webbrowser
 
+from PIL import Image
+
 from .config import load_local_config, worker_binding
+from .model_installer import ModelInstaller, catalog_model, recommended_models
 from .hardware import detect_hardware, recommend_stack
 from .manifests import load_manifests, preflight
+from .paths import resource_root
+from .reviewer_provider import CLOUD_REVIEWERS, cloud_provider, connect_cloud, reviewer_models
+from .run_policy import INTENDED_USE_OUTPUT_BUDGETS
 from .settings import profiles_dir, resolve_settings, studio_overrides
 from .studio_models import utc_now
+from .make import DEFAULT_IMAGE_BRIEF
 from .studio_application import StudioApplication
+from .studio_inspect import parameter_template, parse_stage_parameters, reviewer_workflow
 from .studio_pipeline import StudioCoordinator
+from .run_report import repairs_block, requirements_block
 from .studio_store import StudioConflictError, StudioStore
 from .studio_ui_assets import MODERN_STYLE
 
 
-STYLE = """
-:root{color-scheme:dark;--bg:#0c1114;--panel:#182126;--panel2:#202c32;--line:#3a4a51;--text:#eee6d7;--muted:#a4afb0;--accent:#dc6837;--steel:#45728b;--ok:#62bd79;--bad:#e26d62;--wait:#d5a746}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 20% -20%,#28373c,#0c1114 46%);color:var(--text);font:15px/1.45 system-ui,sans-serif}header{position:sticky;top:0;z-index:4;padding:18px 28px;background:#0d1417ee;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:24px}header h1{font-size:20px;letter-spacing:.12em;margin:0}header a{color:#c8dce5;text-decoration:none}.wrap{max-width:1320px;margin:auto;padding:26px}h1,h2,h3{margin:0 0 12px}p{margin:8px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}.card{background:linear-gradient(145deg,var(--panel),#141c20);border:1px solid var(--line);border-radius:12px;padding:18px;box-shadow:0 12px 30px #0005}.hero{padding:28px}.muted{color:var(--muted)}.error{color:#ff9e95}.good{color:#a7e7b6}.warning{color:#f0cf79}.timeline{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:6px;margin:18px 0;overflow:auto}.stage{min-height:88px;border:1px solid var(--line);border-radius:9px;padding:9px;background:#12191d}.stage strong{display:block}.stage small{display:block;color:var(--muted)}.stage.approved{border-color:#3d8050;background:#17281c}.stage.skipped{opacity:.56;border-style:dashed}.stage.running,.stage.queued{border-color:var(--steel)}.stage.awaiting_review{border-color:var(--wait);background:#292315}.stage.rejected,.stage.failed{border-color:var(--bad);background:#2a1918}.stage.blocked{border-color:#8a6e3a}.bar{height:5px;background:#0b1012;border-radius:4px;margin-top:10px;overflow:hidden}.bar span{display:block;height:100%;background:var(--accent)}label{display:block;color:var(--muted);margin:10px 0 5px}textarea,input{width:100%;padding:11px;border:1px solid var(--line);border-radius:7px;background:#0d1417;color:var(--text)}textarea{min-height:130px;resize:vertical}button,.button{display:inline-block;border:0;border-radius:7px;padding:10px 16px;margin:10px 8px 0 0;background:var(--steel);color:white;text-decoration:none;cursor:pointer}.primary{background:var(--accent)!important}.reject,.danger{background:#9d4039!important}.memory{background:#735c24!important}.secondary{background:#34454c!important}.evidence{position:relative}.evidence img{width:100%;max-height:620px;object-fit:contain;background:#0a0f11;border:1px solid var(--line);border-radius:8px}.choice{display:flex;gap:8px;align-items:center;margin:8px 0}.choice input{width:auto}.badge{display:inline-block;padding:3px 7px;border-radius:999px;background:#29373d;color:#cbd8dc;font-size:12px}.recommended{background:#49381c;color:#ffe09a}pre,code{background:#0b1012;border:1px solid #2b373c;border-radius:6px}pre{padding:12px;white-space:pre-wrap;overflow:auto}code{padding:2px 5px}.review ul{margin-top:5px}.events{max-height:330px;overflow:auto}.event{border-left:2px solid var(--line);padding:5px 0 5px 12px;margin:4px 0}.run-card h2 a{color:var(--text);text-decoration:none}.actions{display:flex;gap:8px;flex-wrap:wrap}.health{display:flex;gap:8px;flex-wrap:wrap}.health span{padding:5px 9px;border-radius:8px;background:#253239}.health .down{background:#4a2220}.console{border-color:#5a707a;background:linear-gradient(135deg,#1b2a31,#142025)}.console-head{display:flex;justify-content:space-between;gap:12px;align-items:start}.console-head h2{margin:0}.control-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:10px;margin-top:15px}.control-action{border:1px solid var(--line);border-radius:9px;padding:12px;background:#10191d}.control-action h3{font-size:14px;margin-bottom:5px}.control-action p{font-size:13px;min-height:39px}.status-line{margin:14px 0 0;padding:10px 12px;border-radius:8px;background:#10191d;border-left:3px solid var(--steel)}.status-line.stopping{border-left-color:var(--bad);background:#2b1b1a}.status-line.idle{border-left-color:var(--ok)}.prompt-meta{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}.prompt-tools{display:flex;align-items:center;gap:2px;flex-wrap:wrap}.prompt-tools button{margin-top:10px}button:disabled{cursor:not-allowed;opacity:.5}
-.timeline a.stage{color:inherit;text-decoration:none;display:block}.timeline a.stage:hover{border-color:var(--accent)}.stage.active{outline:2px solid var(--accent);outline-offset:1px}.badge.gate{background:#3b2f47;color:#dcc7f0;margin-top:4px}.badge.na{background:#2a3238;color:#8f9ba0}
-.attempt{display:flex;align-items:baseline;gap:10px;margin:20px 0 8px}.attempt h3{margin:0}.evidence details{margin-top:8px}.evidence summary{cursor:pointer;color:var(--muted);font-size:13px}.metrics{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0}
-.decisions{list-style:none;padding:0;margin:6px 0 0}.decisions li{border-left:2px solid var(--line);padding:6px 0 6px 12px;margin:6px 0}.decisions .approve{border-left-color:var(--ok)}.decisions .reject,.decisions .rollback{border-left-color:var(--bad)}.decisions .edit,.decisions .retry{border-left-color:var(--steel)}.decisions .skip{border-left-color:var(--muted)}
-.run-card .bar{margin:12px 0 6px}.needs{background:var(--wait)!important;color:#1b1405!important}.crumb{display:flex;gap:10px;align-items:center;margin-bottom:12px}.crumb a{color:#c8dce5}
-.bar.overall{height:12px;margin:8px 0 4px}.bar span{background:linear-gradient(90deg,var(--accent),#f0a154);transition:width .35s ease}.progress-label{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:13px}select{width:100%;padding:11px;border:1px solid var(--line);border-radius:7px;background:#0d1417;color:var(--text)}.options{margin-top:18px;border:1px solid var(--line);border-radius:9px;padding:12px;background:#10191d}.options summary{cursor:pointer;font-weight:650}.option-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:4px 14px}.service-status{margin-top:10px;padding:9px 11px;border-radius:7px;background:#0d1417}.service-status.good{border-left:3px solid var(--ok)}.service-status.warning{border-left:3px solid var(--wait)}
-.bar.gpu span{background:linear-gradient(90deg,var(--steel),#75bdd9)}
-.glb-preview{display:block;width:100%;height:420px;touch-action:none;cursor:grab;background:radial-gradient(circle,#263238,#080c0e 70%);border:1px solid var(--line);border-radius:8px}.glb-preview:active{cursor:grabbing}.viewer-note{font-size:12px;color:var(--muted)}
-header{border-bottom-color:var(--line)}header .logo{flex:none;border-radius:7px}header h1{letter-spacing:.08em;font-weight:650}header a{padding:6px 2px;border-bottom:2px solid transparent}header a:hover,header a:focus-visible{color:var(--text);border-bottom-color:var(--accent)}
-.active-runs{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:46vw}
-.active-run-chip{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:#10191d;border:1px solid var(--line);color:var(--text);text-decoration:none;font-size:12px;max-width:220px}
-.active-run-chip:hover,.active-run-chip:focus-visible{border-color:var(--accent)}
-.active-run-chip span.title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.active-run-chip small{color:var(--muted);white-space:nowrap}
-.active-run-chip .dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--steel)}
-.active-run-chip.awaiting_review .dot{background:var(--wait)}
-.hint{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#253239;color:var(--muted);font-size:11px;font-weight:700;font-style:normal;cursor:help;position:relative;margin-left:5px;vertical-align:middle}
-.hint:hover,.hint:focus-visible{background:var(--steel);color:#fff;outline:none}
-.hint .tip{visibility:hidden;opacity:0;position:absolute;bottom:calc(100% + 7px);left:0;width:230px;background:#0d1417;border:1px solid var(--line);border-radius:7px;padding:9px 11px;font-size:12px;font-weight:400;color:var(--text);line-height:1.45;z-index:5;box-shadow:0 8px 20px #0007;transition:opacity .12s ease}
-.hint:hover .tip,.hint:focus-visible .tip{visibility:visible;opacity:1}
-.checking{color:var(--muted);animation:pulse 1.6s ease-in-out infinite}
-.bar.indeterminate{height:5px;overflow:hidden}
-.bar.indeterminate span{width:38%;background:linear-gradient(90deg,transparent,var(--accent),transparent);animation:slide 1.5s ease-in-out infinite}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.55}}
-@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
-@media(prefers-reduced-motion:reduce){.checking,.bar.indeterminate span{animation:none}.bar.indeterminate span{width:100%}}
-@media(max-width:800px){.wrap{padding:15px}header{padding:14px}.hero{padding:18px}.active-runs{display:none}}
-"""
-
-
-# A small bolt: forging is a heat/spark process, and a bolt reads clearly
-# at 16px in a browser tab, which an anvil or hammer silhouette does not.
-# Shared between the header wordmark and the /favicon.ico route so both
-# stay in sync with one edit.
 _LOGO_SVG_BODY = (
     '<rect x="2" y="2" width="28" height="28" rx="7" fill="#182126" '
     'stroke="#45728b" stroke-width="2"/>'
@@ -76,6 +53,10 @@ _FAVICON = (
 
 
 def _page(title: str, body: str) -> bytes:
+    viewer_script = (
+        '<script type=module src="/static/model-viewer-4.4.0.min.js"></script>'
+        if "<model-viewer " in body else ""
+    )
     return (
         '<!doctype html><html lang="en"><head><meta charset=utf-8>'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -88,17 +69,17 @@ def _page(title: str, body: str) -> bytes:
         f'<svg class=logo viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">{_LOGO_SVG_BODY}</svg>'
         '<span class="brand-text">Text2Model Forge</span><span class="brand-kicker">Studio</span></a>'
         '<nav class="desktop-nav" aria-label="Primary">'
-        '<a href="/">Projects</a><a href="/new">Create</a><a href="/doctor">System</a>'
+        '<a href="/">Projects</a><a href="/new">Create</a><a href="/setup">Set up</a><a href="/doctor">System</a>'
         '<details class="nav-popover"><summary>Developer</summary><div class="nav-popover-menu">'
         '<a href="/golden">Golden corpus</a><a href="/api/v1/projects">Projects API</a>'
         '</div></details></nav>'
         '<div id=active-runs class=active-runs aria-live=polite aria-label="Active projects"></div>'
-        '<details class="mobile-nav"><summary aria-label="Open navigation">Menu</summary>'
+        '<details class="mobile-nav"><summary aria-label="Navigation">Menu</summary>'
         '<nav class="nav-popover-menu" aria-label="Mobile">'
-        '<a href="/">Projects</a><a href="/new">Create</a><a href="/doctor">System</a>'
+        '<a href="/">Projects</a><a href="/new">Create</a><a href="/setup">Set up</a><a href="/doctor">System</a>'
         '<a href="/golden">Golden corpus</a></nav></details>'
         '</div></header><main id="main-content" class="wrap">'
-        f'{body}</main><script src="/static/glb-viewer.js" defer></script>'
+        f'{body}</main>{viewer_script}'
         '<script src="/static/active-runs.js" defer></script></body></html>'
     ).encode("utf-8")
 
@@ -151,13 +132,22 @@ STUDIO_JS = """
         overall.parentNode.setAttribute('aria-valuenow', String(overallPercent));
       }
       var overallLabel = document.getElementById('overall-run-label');
-      if (overallLabel) overallLabel.textContent = overallPercent + '% overall';
+      if (overallLabel) overallLabel.textContent = run.state === 'awaiting_review' && overallPercent === 100
+        ? '100% of work; review pending' : overallPercent + '% overall';
       var message = document.getElementById('stage-message');
       if (message) message.textContent = stage.message;
+      var attempt = document.getElementById('stage-attempt');
+      if (attempt) attempt.textContent = stage.iteration ? 'Attempt ' + stage.iteration : 'Waiting to start';
+      var elapsed = document.getElementById('stage-elapsed');
+      if (elapsed && stage.started_at) {
+        var end = stage.finished_at ? Date.parse(stage.finished_at) : Date.now();
+        var seconds = Math.max(0, Math.floor((end - Date.parse(stage.started_at)) / 1000));
+        if (Number.isFinite(seconds)) elapsed.textContent = 'Stage time ' + seconds + 's';
+      }
       var work = document.getElementById('stage-work');
       if (work) {
         var count = stage.progress_total ? ' · ' + stage.progress_current + '/' + stage.progress_total + ' ' + stage.progress_unit : '';
-        work.textContent = stage.progress_phase + count;
+        work.textContent = stage.state === 'awaiting_review' ? 'Waiting for review' : stage.progress_phase + count;
       }
       var gpu = document.getElementById('gpu-run-bar');
       if (gpu && stage.gpu_total_gb) {
@@ -168,7 +158,7 @@ STUDIO_JS = """
       }
       var gpuLabel = document.getElementById('gpu-run-label');
       if (gpuLabel && stage.gpu_total_gb) {
-        gpuLabel.textContent = (stage.gpu_used_gb || 0).toFixed(2) + '/' + stage.gpu_total_gb.toFixed(2) + ' GiB';
+        gpuLabel.textContent = (stage.gpu_used_gb || 0).toFixed(1) + '/' + stage.gpu_total_gb.toFixed(1) + ' GiB';
       }
       var status = document.getElementById('status-line');
       if (status && stage.state === 'running') {
@@ -197,104 +187,102 @@ STUDIO_JS = """
     });
   }
 
-  // One condition, one sentence. This used to concatenate four independent
-  // fragments -- two raw service details plus two "required files not all
-  // detected" lines -- so a machine with nothing installed yet reported
-  // what read as four separate errors for what is really one state: the
-  // local AI services have not been started.
-  function describeServices(data) {
-    var down = [];
-    if (!data.services.reviewer.ready) down.push('the reviewer model');
-    if (!data.services.comfyui.ready) down.push('ComfyUI');
-    if (down.length > 1) {
-      return {
-        ok: false,
-        text: 'No local AI services are running yet, so a run cannot start. The System page '
-          + 'lists exactly what to start.'
-      };
-    }
-    if (down.length === 1) {
-      return {
-        ok: false,
-        text: down[0].charAt(0).toUpperCase() + down[0].slice(1)
-          + ' is not running, so a run cannot start. The System page has the command.'
-      };
-    }
-    var installed = [];
-    if (data.qwen_image_2512_ready) installed.push('Qwen Image 2512');
-    if (data.z_image_turbo_ready) installed.push('Z-Image Turbo');
-    var text = 'Local AI services are running: ' + data.checkpoints.length + ' checkpoint'
-      + (data.checkpoints.length === 1 ? '' : 's') + ' and ' + data.review_models.length
-      + ' reviewer model' + (data.review_models.length === 1 ? '' : 's') + ' available.';
-    if (installed.length) text += ' Installed here: ' + installed.join(' and ') + '.';
-    return { ok: true, text: text };
-  }
-
   function initSetupOptions() {
-    var form = document.querySelector('[data-setup-options]');
+    const form = document.querySelector('[data-setup-options]');
     if (!form) return;
-    var profile = form.querySelector('[name="profile"]');
-    var status = document.getElementById('setup-service-status');
-    var submit = form.querySelector('button[type="submit"]');
-    var submitLabel = submit ? submit.textContent : '';
+    const field = name => form.elements.namedItem(name);
+    const profile = field('profile');
+    const provider = field('reviewer_provider');
+    const model = field('model');
+    const use = field('intended_use');
+    const brief = field('description');
+    const picture = field('source_image');
+    const status = document.getElementById('setup-service-status');
+    let revision = 0;
+    let options = null;
 
-    // A convenience, not the gate: POST /runs re-checks server-side and
-    // refuses there. So if this probe cannot run at all, leave the button
-    // enabled and let the authoritative check answer.
-    function setSubmitEnabled(enabled) {
-      if (!submit) return;
-      submit.disabled = !enabled;
-      submit.textContent = enabled ? submitLabel : 'Start your AI services first';
+    function setHelp(select, id) {
+      document.getElementById(id).textContent = select.selectedOptions[0].dataset.help || '';
     }
-
-    function load() {
-      if (status) {
-        status.className = 'service-status';
-        status.textContent = 'Checking local AI services and installed models...';
+    function syncModel(remote) {
+      model.required = remote;
+      document.getElementById('cloud-review-note').hidden = !remote;
+      model.placeholder = remote ? 'Vision model ID' : 'Profile default';
+    }
+    function updateStatus() {
+      if (!options) return;
+      const problems = [];
+      if (!options.services.reviewer.ready) problems.push(options.services.reviewer.detail);
+      else if (!options.review_models.length && !model.value) problems.push('Install or select a reviewer model');
+      if (!options.services.comfyui.ready) problems.push('Start ComfyUI');
+      else {
+        const backend = field('concept_backend').value || options.defaults.concept_backend;
+        const checkpoint = field('checkpoint').value || options.defaults.checkpoint;
+        const sdxl = options.checkpoints.includes(checkpoint);
+        const available = {
+          sdxl, auto: sdxl || options.z_image_turbo_ready || options.qwen_image_2512_ready,
+          z_image_turbo: options.z_image_turbo_ready, qwen_image_2512: options.qwen_image_2512_ready,
+        };
+        if (!picture.files.length && available[backend] === false) problems.push('Install a concept model');
       }
-      fetch('/api/setup/options?profile=' + encodeURIComponent(profile.value), { cache: 'no-store' })
-        .then(function (response) { return response.json(); })
-        .then(function (data) {
-          Object.keys(data.defaults).forEach(function (name) {
-            var field = form.querySelector('[name="' + name + '"]');
-            if (!field) return;
-            if (field.tagName === 'SELECT' && field.options.length && field.options[0].value === '') {
-              field.options[0].textContent = 'Profile default: ' + data.defaults[name];
-            } else {
-              field.setAttribute('placeholder', 'Profile default: ' + data.defaults[name]);
-            }
-          });
-          fillDatalist('installed-checkpoints', data.checkpoints);
-          fillDatalist('installed-review-models', data.review_models);
-          var state = describeServices(data);
-          if (status) {
-            status.className = 'service-status ' + (state.ok ? 'good' : 'warning');
-            status.textContent = state.text;
+      status.className = 'service-status ' + (problems.length ? 'warning' : 'good');
+      status.textContent = problems.length ? problems.join(' ? ') : 'Reviewer and ComfyUI connected';
+    }
+    async function load() {
+      const request = ++revision;
+      options = null;
+      setHelp(profile, 'profile-help');
+      syncModel(['openai', 'anthropic'].includes(provider.value));
+      status.textContent = 'Checking services?';
+      try {
+        const query = new URLSearchParams({profile: profile.value, reviewer: provider.value});
+        const response = await fetch('/api/setup/options?' + query, {cache: 'no-store'});
+        if (!response.ok) throw new Error('Setup status unavailable');
+        const data = await response.json();
+        if (request !== revision) return;
+        options = data;
+        syncModel(data.reviewer_is_cloud);
+        Object.entries(data.defaults).forEach(([name, value]) => {
+          const control = field(name);
+          if (!control) return;
+          if (control.tagName === 'SELECT' && control.options[0].value === '') {
+            control.options[0].textContent = 'Default ? ' + value;
+          } else {
+            control.placeholder = 'Default ? ' + value;
           }
-          setSubmitEnabled(state.ok);
-        })
-        .catch(function () {
-          if (status) {
-            status.className = 'service-status warning';
-            status.textContent = 'Could not inspect local AI services. You can still use profile defaults or type model names.';
-          }
-          setSubmitEnabled(true);
         });
+        fillDatalist('installed-checkpoints', data.checkpoints);
+        fillDatalist('installed-review-models', data.review_models);
+        updateStatus();
+      } catch (error) {
+        if (request !== revision) return;
+        status.className = 'service-status warning';
+        status.textContent = 'Service status unavailable';
+      }
     }
 
-    // The advanced-options panel starts open or closed based on the
-    // server-rendered default profile; switching profiles client-side
-    // should keep that in sync (simple -> collapsed, anything else ->
-    // open) without overriding a manual click the user makes afterward.
-    function syncOptionsVisibility() {
-      var details = form.querySelector('details.options');
-      if (details) details.open = profile.value !== 'simple';
+    function syncPicture() {
+      brief.required = !picture.files.length;
+      updateStatus();
     }
-
-    profile.addEventListener('change', function () {
-      syncOptionsVisibility();
+    document.getElementById('copy-parameters').addEventListener('click', () => {
+      const editor = field('model_parameters');
+      if (options && !editor.value.trim()) editor.value = options.model_parameters;
+      editor.focus();
+    });
+    picture.addEventListener('change', syncPicture);
+    use.addEventListener('change', () => setHelp(use, 'use-help'));
+    profile.addEventListener('change', load);
+    provider.addEventListener('change', () => {
+      model.value = '';
       load();
     });
+    ['concept_backend', 'checkpoint', 'model'].forEach(name => {
+      field(name).addEventListener('input', updateStatus);
+    });
+    window.addEventListener('focus', load);
+    syncPicture();
+    setHelp(use, 'use-help');
     load();
   }
 
@@ -360,11 +348,23 @@ ACTIVE_RUNS_JS = """
       }).join('');
     }
 
+    function installChip(p) {
+      if (!p || p.state !== 'running') return '';
+      var pct = Math.round(p.fraction * 100);
+      var gbDone = (p.done_bytes / 1073741824).toFixed(1), gbAll = (p.total_bytes / 1073741824).toFixed(1);
+      return '<a class="active-run-chip running" href="/setup"><span class=dot></span><span class=title>Downloading models</span>' +
+        '<small>' + pct + '% · ' + gbDone + '/' + gbAll + ' GB</small></a>';
+    }
+
     function poll() {
-      fetch('/api/active-runs', { cache: 'no-store' })
-        .then(function (response) { return response.json(); })
-        .then(function (runs) { render(runs); window.setTimeout(poll, 4000); })
-        .catch(function () { window.setTimeout(poll, 8000); });
+      Promise.all([
+        fetch('/api/active-runs', { cache: 'no-store' }).then(function (response) { return response.json(); }),
+        fetch('/api/setup/progress', { cache: 'no-store' }).then(function (response) { return response.json(); }).catch(function () { return null; })
+      ]).then(function (both) {
+        render(both[0]);
+        container.innerHTML = installChip(both[1]) + container.innerHTML;
+        window.setTimeout(poll, 4000);
+      }).catch(function () { window.setTimeout(poll, 8000); });
     }
 
     poll();
@@ -375,52 +375,71 @@ ACTIVE_RUNS_JS = """
 """
 
 
-# Dependency-free local GLB preview. It reads mesh POSITION/index accessors and
-# draws a sampled, depth-sorted shaded view on Canvas 2D. This is intentionally
-# a review aid rather than a replacement for Blender or the D10 runtime gate.
-GLB_VIEWER_JS = r"""
+SETUP_JS = r"""
 (function () {
-  function components(type) { return {SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16}[type] || 1; }
-  function componentBytes(type) { return {5120:1,5121:1,5122:2,5123:2,5125:4,5126:4}[type]; }
-  function readComponent(view, offset, type) {
-    if (type===5120) return view.getInt8(offset); if (type===5121) return view.getUint8(offset);
-    if (type===5122) return view.getInt16(offset,true); if (type===5123) return view.getUint16(offset,true);
-    if (type===5125) return view.getUint32(offset,true); return view.getFloat32(offset,true);
+  const search = document.getElementById('model-search');
+  const role = document.getElementById('model-role');
+  function filterModels() {
+    const query = search.value.trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll('.model').forEach(row => {
+      row.hidden = !row.textContent.toLowerCase().includes(query) || (role.value && role.value !== row.dataset.role);
+      if (!row.hidden) shown++;
+    });
+    document.getElementById('model-no-results').hidden = shown !== 0;
   }
-  function parseGlb(buffer) {
-    var file=new DataView(buffer); if(file.getUint32(0,true)!==0x46546c67||file.getUint32(4,true)!==2) throw Error('Only GLB 2.0 is supported');
-    var offset=12,json=null,binary=null;
-    while(offset+8<=buffer.byteLength){var length=file.getUint32(offset,true),type=file.getUint32(offset+4,true);offset+=8;
-      if(type===0x4e4f534a) json=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,length)));
-      if(type===0x004e4942) binary=buffer.slice(offset,offset+length); offset+=length;}
-    if(!json||!binary) throw Error('GLB has no JSON or binary chunk');
-    function accessor(index){var a=json.accessors[index],b=json.bufferViews[a.bufferView],count=components(a.type),size=componentBytes(a.componentType),stride=b.byteStride||count*size;
-      var data=new DataView(binary),start=(b.byteOffset||0)+(a.byteOffset||0),out=new Array(a.count*count);
-      for(var i=0;i<a.count;i++) for(var c=0;c<count;c++) out[i*count+c]=readComponent(data,start+i*stride+c*size,a.componentType); return out;}
-    var triangles=[];
-    (json.meshes||[]).forEach(function(mesh){(mesh.primitives||[]).forEach(function(p){if(!p.attributes||p.attributes.POSITION===undefined||(p.mode!==undefined&&p.mode!==4))return;
-      var xyz=accessor(p.attributes.POSITION),indices=p.indices===undefined?null:accessor(p.indices),count=indices?indices.length:xyz.length/3;
-      var step=Math.max(3,Math.ceil(count/150000/3)*3);
-      for(var i=0;i+2<count;i+=step){var ia=indices?indices[i]:i,ib=indices?indices[i+1]:i+1,ic=indices?indices[i+2]:i+2;
-        triangles.push([[xyz[ia*3],xyz[ia*3+1],xyz[ia*3+2]],[xyz[ib*3],xyz[ib*3+1],xyz[ib*3+2]],[xyz[ic*3],xyz[ic*3+1],xyz[ic*3+2]]]);}});});
-    if(!triangles.length) throw Error('No triangle POSITION data was found'); return triangles;
+  search.addEventListener('input', filterModels);
+  role.addEventListener('change', filterModels);
+  var panel = document.getElementById('install-progress');
+  if (!panel) return;
+  function gb(bytes) { return (bytes / 1073741824).toFixed(1) + ' GB'; }
+  function mb(bytes) { return (bytes / 1048576).toFixed(0) + ' MB'; }
+  function size(bytes) { return bytes >= 5e8 ? gb(bytes) : mb(bytes); }
+  function clock(seconds) {
+    if (seconds == null) return 'estimating…';
+    var m = Math.floor(seconds / 60), h = Math.floor(m / 60);
+    return h ? h + ' h ' + (m % 60) + ' min' : (m ? m + ' min ' + (seconds % 60) + ' s' : seconds + ' s');
   }
-  function start(canvas){var context=canvas.getContext('2d'),triangles,yaw=-0.6,pitch=-0.25,zoom=0.82,drag=null,status='Loading GLB preview…';
-    function resize(){var ratio=Math.min(devicePixelRatio||1,2),rect=canvas.getBoundingClientRect();canvas.width=Math.max(1,rect.width*ratio);canvas.height=Math.max(1,rect.height*ratio);draw();}
-    function draw(){var w=canvas.width,h=canvas.height;context.clearRect(0,0,w,h);context.fillStyle='#9fb0b7';context.font=(14*(devicePixelRatio||1))+'px system-ui';
-      if(!triangles){context.fillText(status,18,28);return;} var points=[],min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
-      triangles.forEach(function(t){t.forEach(function(p){for(var k=0;k<3;k++){min[k]=Math.min(min[k],p[k]);max[k]=Math.max(max[k],p[k]);}});});
-      var center=[(min[0]+max[0])/2,(min[1]+max[1])/2,(min[2]+max[2])/2],extent=Math.max(max[0]-min[0],max[1]-min[1],max[2]-min[2],1e-6),cy=Math.cos(yaw),sy=Math.sin(yaw),cx=Math.cos(pitch),sx=Math.sin(pitch),scale=Math.min(w,h)*zoom/extent;
-      function project(p){var x=p[0]-center[0],y=p[1]-center[1],z=p[2]-center[2],rx=cy*x+sy*z,rz=-sy*x+cy*z,ry=cx*y-sx*rz;rz=sx*y+cx*rz;return [w/2+rx*scale,h/2-ry*scale,rz];}
-      triangles.forEach(function(t){var a=project(t[0]),b=project(t[1]),c=project(t[2]),cross=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);if(Math.abs(cross)<0.01)return;points.push({p:[a,b,c],z:(a[2]+b[2]+c[2])/3,light:Math.max(.16,Math.min(.9,.45+cross/(Math.abs(cross)+9000)*.4))});});
-      points.sort(function(a,b){return a.z-b.z;});points.forEach(function(t){var shade=Math.round(95+t.light*105);context.beginPath();context.moveTo(t.p[0][0],t.p[0][1]);context.lineTo(t.p[1][0],t.p[1][1]);context.lineTo(t.p[2][0],t.p[2][1]);context.closePath();context.fillStyle='rgb('+Math.round(shade*.72)+','+Math.round(shade*.86)+','+shade+')';context.fill();context.strokeStyle='rgba(8,14,17,.18)';context.stroke();});}
-    canvas.addEventListener('pointerdown',function(e){drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);});
-    canvas.addEventListener('pointermove',function(e){if(!drag)return;yaw+=(e.clientX-drag[0])*.01;pitch=Math.max(-1.5,Math.min(1.5,pitch+(e.clientY-drag[1])*.01));drag=[e.clientX,e.clientY];draw();});
-    canvas.addEventListener('pointerup',function(){drag=null;});canvas.addEventListener('wheel',function(e){e.preventDefault();zoom=Math.max(.2,Math.min(3,zoom*Math.exp(-e.deltaY*.001)));draw();},{passive:false});
-    fetch(canvas.dataset.glbSrc,{cache:'no-store'}).then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.arrayBuffer();}).then(function(b){triangles=parseGlb(b);resize();}).catch(function(e){status='Preview unavailable: '+e.message;draw();});
-    addEventListener('resize',resize);resize();
+  function esc(text) { var d = document.createElement('div'); d.textContent = text; return d.innerHTML; }
+  function bar(fraction, label) {
+    var pct = Math.round(Math.max(0, Math.min(1, fraction)) * 100);
+    return '<div class=bar role=progressbar aria-valuemin=0 aria-valuemax=100 aria-valuenow=' + pct + ' aria-label="' + esc(label) + '"><span style="width:' + pct + '%"></span></div>';
   }
-  document.querySelectorAll('canvas[data-glb-src]').forEach(start);
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('input[name=models]'));
+  var selected = document.getElementById('selected-size');
+  function showSelection() {
+    var total = boxes.reduce(function (sum, box) { return sum + (box.checked ? Number(box.dataset.bytes || 0) : 0); }, 0);
+    if (selected) selected.textContent = total ? 'Selected: ' + size(total) : 'Nothing selected';
+  }
+  boxes.forEach(function (box) { box.addEventListener('change', showSelection); });
+  if (boxes.length) showSelection();
+  function render(p) {
+    if (p.state === 'idle') { panel.hidden = true; return; }
+    panel.hidden = false;
+    var head = {running: 'Installing', done: 'Finished', failed: 'Stopped', cancelled: 'Cancelled'}[p.state] || p.state;
+    var speed = p.speed_bytes_per_second > 1 ? ' · ' + mb(p.speed_bytes_per_second) + '/s' : '';
+    var html = '<h2>' + head + ': ' + size(p.done_bytes) + ' of ' + size(p.total_bytes) + speed +
+      (p.state === 'running' ? ' · ' + clock(p.eta_seconds) + ' left' : '') + '</h2>' + bar(p.fraction, 'Overall progress');
+    html += '<ul class=files>' + p.files.map(function (f) {
+      var fraction = f.size ? f.done / f.size : 0;
+      var note = {waiting: 'waiting', downloading: size(f.done) + ' / ' + size(f.size) + (f.speed > 1 ? ' · ' + mb(f.speed) + '/s' : ''),
+        verifying: 'verifying checksum…', done: 'verified', skipped: 'already installed', failed: 'failed: ' + esc(f.error)}[f.state] || f.state;
+      return '<li><div class=row><strong>' + esc(f.name) + '</strong><span>' + note + '</span></div>' + bar(f.state === 'done' || f.state === 'skipped' ? 1 : fraction, f.name) + '</li>';
+    }).join('') + '</ul>';
+    if (p.error) html += '<p class=error role=alert>' + esc(p.error) + '</p>';
+    html += '<details><summary>Activity log</summary><pre>' + esc(p.log.join('\n')) + '</pre></details>';
+    panel.innerHTML = html;
+    var cancel = document.getElementById('cancel-install');
+    if (cancel) cancel.hidden = p.state !== 'running';
+  }
+  function poll() {
+    fetch('/api/setup/progress', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (p) {
+      render(p);
+      if (p.state === 'done') { window.setTimeout(function () { window.location.reload(); }, 1500); return; }
+      window.setTimeout(poll, p.state === 'running' ? 1000 : 4000);
+    }).catch(function () { window.setTimeout(poll, 5000); });
+  }
+  poll();
 })();
 """
 
@@ -456,6 +475,19 @@ def _form(handler: BaseHTTPRequestHandler) -> dict[str, str]:
         raise ValueError("form is too large")
     parsed = parse_qs(handler.rfile.read(length).decode("utf-8"), keep_blank_values=True)
     return {key: values[-1] for key, values in parsed.items()}
+
+
+def _form_lists(handler: BaseHTTPRequestHandler) -> dict[str, list[str]]:
+    """Like _form(), but keeps every value of a repeated field (a group of checkboxes)."""
+    try:
+        length = int(handler.headers.get("Content-Length", "0"))
+    except ValueError as exc:
+        handler.close_connection = True
+        raise ValueError("the request had no readable length") from exc
+    if length < 0 or length > 1_000_000:
+        handler.close_connection = True
+        raise ValueError("form is too large")
+    return parse_qs(handler.rfile.read(length).decode("utf-8"), keep_blank_values=True)
 
 
 def _multipart_form(
@@ -583,7 +615,7 @@ def _timeline(run, *, active: str | None = None, mark_progress_id: bool = False)
 
 def _spec(run) -> str:
     if run.spec is None:
-        return '<p class="muted">Qwen has not compiled the description yet.</p>'
+        return '<p class="muted">The asset specification is pending.</p>'
     equipment = "".join(
         "<li>"
         f"<strong>{html.escape(item.equipment_id)}</strong> — {html.escape(item.category)}, "
@@ -616,7 +648,7 @@ def _spec(run) -> str:
 
 def _qwen_review(stage) -> str:
     if not stage.qwen_reviews:
-        return '<p class="muted">No Qwen review yet.</p>'
+        return '<p class="muted">No AI review yet.</p>'
     return _one_qwen_review(stage.qwen_reviews[-1])
 
 
@@ -640,19 +672,26 @@ _ROUTINE_METRICS = frozenset({"iteration", "selectable", "role"})
 
 
 def _metric_badges(metrics: dict) -> str:
-    """The handful of values worth reading at a glance, above the full JSON."""
+    """Read a few scalar metrics at a glance. Keep full precision in the record."""
     interesting = [
         (key, value)
         for key, value in metrics.items()
-        if key not in _ROUTINE_METRICS and value is not None and value != ""
+        if key not in _ROUTINE_METRICS and type(value) in (int, float, bool)
     ]
     if not interesting:
         return ""
-    shown = "".join(
-        f"<span class=badge>{html.escape(str(key))} {html.escape(str(value))}</span>"
-        for key, value in interesting[:6]
-    )
-    return f'<p class="metrics">{shown}</p>'
+    shown = []
+    for key, value in interesting[:4]:
+        if type(value) is bool:
+            display = "yes" if value else "no"
+        elif type(value) is int:
+            display = f"{value:,}"
+        else:
+            display = f"{value:,.2f}".rstrip("0").rstrip(".")
+            if display in {"0", "-0"} and value:
+                display = "<0.01" if value > 0 else ">−0.01"
+        shown.append(f'<span class=badge>{html.escape(key.replace("_", " "))} · {html.escape(display)}</span>')
+    return f'<p class="metrics">{"".join(shown)}</p>'
 
 
 def _evidence_iteration(item, stage) -> int:
@@ -668,6 +707,17 @@ def _evidence_iteration(item, stage) -> int:
     return int(raw)
 
 
+def _model_preview(url: str, label: str, poster: str = "") -> str:
+    alt = html.escape(label, quote=True)
+    poster_attr = f' poster="{poster}"' if poster else ""
+    return (
+        f'<model-viewer class=glb-preview src="{url}" alt="{alt}"{poster_attr} '
+        'loading=lazy camera-controls touch-action=pan-y shadow-intensity="0.55" '
+        'camera-orbit="30deg 68deg 90%" interaction-prompt=none aria-label="Interactive 3D preview"></model-viewer>'
+        '<p class=viewer-note>Drag to rotate · Scroll or pinch to zoom</p>'
+    )
+
+
 def _evidence(run, stage, *, allow_selection: bool = True) -> tuple[str, list[str]]:
     """One stage's evidence, grouped by attempt, newest attempt first.
 
@@ -677,21 +727,25 @@ def _evidence(run, stage, *, allow_selection: bool = True) -> tuple[str, list[st
     superseded ones, and only the radio buttons hinted at which was which.
     """
     recommended = stage.qwen_reviews[-1].recommended_evidence_id if stage.qwen_reviews else None
+    if stage.metrics.get("qwen_goal_satisfied") is False:
+        recommended = None
     groups: dict[int, list] = {}
     for item in stage.evidence:
         groups.setdefault(_evidence_iteration(item, stage), []).append(item)
     if not groups:
-        return '<p class="muted">This stage has not produced any evidence yet.</p>', []
+        return "", []
 
     choices: list[str] = []
     sections: list[str] = []
     for iteration in sorted(groups, reverse=True):
         current = iteration == stage.iteration
         cards = []
+        supporting_cards = []
+        has_model = False
         for item in groups[iteration]:
             url = _artifact_url(run.run_id, item.relative_path)
             pick = (
-                '<span class="badge recommended">Qwen pick</span>'
+                '<span class="badge recommended">AI pick</span>'
                 if item.evidence_id == recommended
                 else ""
             )
@@ -707,10 +761,10 @@ def _evidence(run, stage, *, allow_selection: bool = True) -> tuple[str, list[st
                     and item.metrics.get("selectable") is True
                     and stage.state == "awaiting_review"
                 ):
-                    checked = " checked" if item.evidence_id == recommended else ""
                     choice = (
                         f'<label class=evidence-select><input form=human-decision type=radio name=selected_evidence_id '
-                        f'value="{html.escape(item.evidence_id)}"{checked}>'
+                        f'value="{html.escape(item.evidence_id, quote=True)}"'
+                        f'{" required" if stage.stage_id == "D1" else ""}>'
                         f"Use {html.escape(item.label)}</label>"
                     )
                     choices.append(choice)
@@ -720,29 +774,33 @@ def _evidence(run, stage, *, allow_selection: bool = True) -> tuple[str, list[st
                 )
             elif item.media_type in {"model/gltf-binary", "model/gltf+json"} or item.relative_path.lower().endswith(".glb"):
                 choice = ""
-                body = (
-                    f'<canvas class=glb-preview data-glb-src="{url}" aria-label="Interactive 3D preview of {html.escape(item.label)}"></canvas>'
-                    '<p class=viewer-note>Drag to orbit; use the wheel to zoom. This local sampled preview is for inspection only.</p>'
-                    f'<p><a class=button href="{url}" target=_blank>Download original GLB</a></p>'
-                )
+                body = f'<a class="button secondary" href="{url}" download>Download GLB</a>'
+                if current and not has_model:
+                    body = _model_preview(url, item.label) + body
+                    has_model = True
             else:
                 choice = ""
-                body = f'<p><a class=button href="{url}" target=_blank>Open evidence</a></p>'
-            cards.append(
+                body = f'<a class="button secondary" href="{url}" target=_blank>View file</a>'
+            primary = bool(choice) or (
+                stage.stage_id != "D1"
+                and (item.media_type.startswith(("image/", "model/")) or item.relative_path.lower().endswith(".glb"))
+            )
+            card = (
                 '<section class="card evidence is-candidate">'
-                f"<h3>{html.escape(item.label)} {pick}</h3>{body}"
-                f"{_metric_badges(item.metrics)}{details}{choice}</section>"
+                f'<h3>{html.escape(item.label)} {pick}</h3>{body}{choice}'
+                f'{_metric_badges(item.metrics) if not allow_selection else ""}{details}</section>'
             )
-        heading = (
-            f'<div class="attempt"><h3>Attempt {iteration}</h3>'
-            + (
-                '<span class="badge recommended">current attempt</span>'
-                if current
-                else '<span class=badge>superseded</span>'
-            )
-            + "</div>"
-        )
-        sections.append(heading + '<div class="evidence-grid">' + "".join(cards) + "</div>")
+            if not allow_selection or primary:
+                cards.append(card)
+            else:
+                supporting_cards.append(card)
+        section = '<div class="evidence-grid">' + "".join(cards) + "</div>" if cards else ""
+        if supporting_cards:
+            section += ('<details class="card inspection-drawer"><summary>Stage files</summary>'
+                        '<div class="evidence-grid">' + "".join(supporting_cards) + '</div></details>')
+        if not current:
+            section = f'<details class="card"><summary>Previous version {iteration}</summary>{section}</details>'
+        sections.append(section)
     return "".join(sections), choices
 
 
@@ -768,6 +826,16 @@ def _decision_history(stage) -> str:
             facts.append(
                 f"<span class='badge recommended'>AI-assisted {html.escape(item.assisted_by_review_id)}</span>"
             )
+        if item.actor == "agent":
+            facts.append("<span class='badge recommended'>Decided by an AI agent over MCP</span>")
+        elif item.actor == "ai_judge":
+            confidence = f" · {item.judge_confidence:.0%} confidence" if item.judge_confidence is not None else ""
+            facts.append(
+                f"<span class='badge recommended'>Decided by the AI judge{html.escape(confidence)}"
+                f" · autonomy {item.autonomy_level or '?'}</span>"
+            )
+            if item.needs_attention:
+                facts.append("<span class='badge needs'>needs attention</span>")
         rows.append(
             f'<li class="{html.escape(item.decision)}"><strong>{html.escape(item.decision)}</strong> '
             f'<span class=muted>{html.escape(item.created_at.isoformat())}</span>'
@@ -789,6 +857,13 @@ def _ai_recommendation_form(run, stage, csrf: str) -> str:
     review = stage.qwen_reviews[-1]
     if review.stage_id != stage.stage_id or review.iteration != stage.iteration:
         return ""
+    if stage.stage_id == "D10":
+        return (
+            '<details class=decision-more><summary>AI review notes</summary>'
+            f'<p>{html.escape(review.summary)}</p></details>'
+        )
+    if stage.stage_id in {"D2", "D3"} and "qwen_goal_satisfied" not in stage.metrics:
+        return ""
     recommended_item = next(
         (
             item
@@ -800,7 +875,8 @@ def _ai_recommendation_form(run, stage, csrf: str) -> str:
     )
     decision = (
         "approve"
-        if review.hard_requirements_satisfied and recommended_item is not None
+        if (review.hard_requirements_satisfied and recommended_item is not None
+            and stage.metrics.get("qwen_goal_satisfied") is not False)
         else "reject"
     )
     selected_input = (
@@ -812,71 +888,21 @@ def _ai_recommendation_form(run, stage, csrf: str) -> str:
     comment = review.summary
     if details:
         comment += " Suggested changes: " + "; ".join(details)
-    verdict = "Approve recommended candidate" if decision == "approve" else "Reject and iterate"
+    verdict = "Accept AI pick" if decision == "approve" else "Request the suggested revision"
+    suggestion = recommended_item.label if decision == "approve" else "Revision suggested"
+    advance_hint = '<p class=muted>Approves and advances in one step.</p>' if decision == "approve" else ""
     return (
-        '<section class="card review"><h2>AI review recommendation</h2>'
-        f'<p><strong>{html.escape(verdict)}</strong> '
-        f'<span class=badge>confidence {review.confidence:.0%}</span></p>'
-        f'<p>{html.escape(review.summary)}</p>'
-        '<p class=muted>This is advisory. Inspect the evidence, then confirm to create a human-owned, '
-        'hash-bound gate decision.</p>'
+        '<details class="decision-more"><summary>AI suggestion</summary>'
+        f'<p><strong>{html.escape(suggestion)}</strong></p>'
+        f'<p>{html.escape(review.summary)}</p>{advance_hint}'
         f'<form method=post action="/run/{html.escape(run.run_id, quote=True)}/decision">'
         f'<input type=hidden name=csrf value="{html.escape(csrf, quote=True)}">'
         f'<input type=hidden name=stage_id value="{html.escape(stage.stage_id, quote=True)}">'
         f'<input type=hidden name=decision value="{decision}">'
         f'<input type=hidden name=comment value="{html.escape(comment, quote=True)}">'
         f'<input type=hidden name=assisted_by_review_id value="{html.escape(review.review_id, quote=True)}">'
-        f'{selected_input}<button class=primary type=submit>Confirm AI recommendation: {html.escape(verdict)}</button>'
-        f'<small class=muted>Review {html.escape(review.review_id)}</small></form></section>'
-    )
-
-
-def _legacy_decision_form(run, stage, csrf: str, choices: list[str]) -> str:
-    if stage.state != "awaiting_review":
-        return ""
-    stage_index = next(
-        (i for i, item in enumerate(run.stages) if item.stage_id == stage.stage_id), 0
-    )
-    rollback_targets = [
-        item
-        for item in run.stages[:stage_index]
-        # A stage the asset contract ruled out cannot be rolled back to: it
-        # was never decided, and StudioStore.decide() would refuse it.
-        if item.applicable and item.state in {"approved", "skipped", "rejected", "failed"}
-    ]
-    rollback_options = "".join(
-        f'<option value="{item.stage_id}">{html.escape(item.stage_id)} -- {html.escape(item.label)}</option>'
-        for item in rollback_targets
-    )
-    rollback_block = (
-        f'<label>Roll back to</label><select name=target_stage_id><option value="">(not a rollback)</option>{rollback_options}</select>'
-        if rollback_targets
-        else '<input type=hidden name=target_stage_id value="">'
-    )
-    return _ai_recommendation_form(run, stage, csrf) + (
-        '<section class="card"><h2>Your decision</h2><p>Approve a selected candidate, reject with a comment for '
-        "Qwen's next attempt, retry the same stage fresh, edit with a concrete correction, skip this stage, or "
-        'roll back to an earlier stage. Full history is preserved either way.</p>'
-        f'<form method=post action="/run/{html.escape(run.run_id)}/decision">'
-        f'<input type=hidden name=csrf value="{csrf}"><input type=hidden name=stage_id value="{stage.stage_id}">'
-        + "".join(choices)
-        + '<label>Comment</label><textarea name=comment placeholder="Required to reject or skip. An edit needs a '
-        'comment, overrides, or both. Optional for approve, retry, and roll back."></textarea>'
-        '<label>Overrides (JSON, optional -- used by retry and edit)</label>'
-        '<textarea name=overrides placeholder=\'e.g. {"seed": 42}\'></textarea>'
-        + rollback_block
-        + '<div class=actions>'
-        '<button class=primary name=decision value=approve type=submit>Approve and continue</button>'
-        '<button class=reject name=decision value=reject type=submit>Reject and iterate</button>'
-        '<button class=secondary name=decision value=retry type=submit>Retry this stage</button>'
-        '<button class=secondary name=decision value=edit type=submit>Edit and retry</button>'
-        '<button class=secondary name=decision value=skip type=submit>Skip this stage</button>'
-        + (
-            '<button class=danger name=decision value=rollback type=submit>Roll back</button>'
-            if rollback_targets
-            else ""
-        )
-        + '</div></form></section>'
+        f'{selected_input}<button class=secondary type=submit>{html.escape(verdict)}</button>'
+        '</form></details>'
     )
 
 
@@ -906,32 +932,58 @@ def _decision_form(run, stage, csrf: str, choices: list[str]) -> str:
         else '<input type=hidden name=target_stage_id value="">'
     )
     rollback_button = (
-        '<button class=danger name=decision value=rollback type=submit>Roll back</button>'
+        '<button class=danger name=decision value=rollback type=submit formnovalidate>Roll back</button>'
         if rollback_targets
         else ""
     )
-    return _ai_recommendation_form(run, stage, csrf) + (
-        '<section class=card><p class=eyebrow>Human gate</p><h2>Your decision</h2>'
-        '<p class=muted>Inspect the evidence first. Your choice is stored with the exact evidence hashes.</p>'
+    approve_label = {
+        "D1": "Use selected concept", "D2": "Approve mesh and continue",
+        "D3": "Approve cleanup and continue", "D10": "Approve final asset",
+    }.get(stage.stage_id, "Approve and continue")
+    if stage.stage_id == "D10":
+        decision_url = f"/run/{html.escape(run.run_id, quote=True)}/decision"
+        fields = f'<input type=hidden name=csrf value="{html.escape(csrf, quote=True)}"><input type=hidden name=stage_id value=D10>'
+        revisions = (
+            '<details class=decision-more><summary>Request a revision</summary>'
+            f'<form method=post action="{decision_url}">{fields}'
+            '<label for=revision-stage>Stage to revise</label>'
+            '<select id=revision-stage name=target_stage_id required>'
+            f'<option value="">Choose a stage</option>{rollback_options}</select>'
+            '<label for=decision-comment>What should change?</label>'
+            '<textarea id=decision-comment name=comment maxlength=1000 required></textarea>'
+            '<p class=field-hint>Dependent stages will rebuild too.</p>'
+            '<button class=secondary name=decision value=rollback type=submit>Return for revision</button></form></details>'
+            if rollback_targets else ""
+        )
+        return (
+            '<section class=card><h2>Final review</h2><p>Rotate the model and check the finish before approving.</p>'
+            f'<form id=human-decision method=post action="{decision_url}">{fields}'
+            f'<button class=primary name=decision value=approve type=submit>{approve_label}</button></form>'
+            f'{revisions}{_ai_recommendation_form(run, stage, csrf)}</section>'
+        )
+    direction = ("Select an image to use as the concept." if stage.stage_id == "D1" and choices
+                 else "Approve this result to start the next stage.")
+    return (
+        f'<section class=card><h2>Review</h2><p>{direction}</p>'
         f'<form id=human-decision method=post action="/run/{html.escape(run.run_id, quote=True)}/decision">'
         f'<input type=hidden name=csrf value="{html.escape(csrf, quote=True)}">'
         f'<input type=hidden name=stage_id value="{html.escape(stage.stage_id, quote=True)}">'
-        + '<label for=decision-comment>Review note</label>'
-        '<textarea id=decision-comment name=comment '
-        'placeholder="Say what should change. A note is required when requesting a revision or skipping."></textarea>'
-        '<div class=decision-primary>'
-        '<button class=primary name=decision value=approve type=submit>Approve and continue</button>'
-        '<button class=reject name=decision value=reject type=submit>Request revision</button></div>'
-        '<details class=decision-more><summary>More decision options</summary>'
+        + f'<button class=primary name=decision value=approve type=submit>{approve_label}</button>'
+        '<details class=decision-more><summary>Request a revision</summary>'
+        '<label for=decision-comment>What should change? (required)</label>'
+        '<textarea id=decision-comment name=comment placeholder="For example, keep the handle separate from the lid"></textarea>'
+        '<button class=secondary name=decision value=reject type=submit formnovalidate>Request revision</button>'
+        '<details><summary>Technical controls</summary>'
         '<label for=decision-overrides>Technical overrides (JSON, optional)</label>'
         "<textarea id=decision-overrides name=overrides placeholder='For example: {&quot;seed&quot;: 42}'></textarea>"
         + rollback_block
-        + '<div class=actions><button class=secondary name=decision value=retry type=submit>'
-        'Retry unchanged</button><button class=secondary name=decision value=edit type=submit>'
-        'Edit inputs and retry</button><button class=secondary name=decision value=skip type=submit>'
-        'Mark not applicable</button>'
+        + '<div class=actions><button class=secondary name=decision value=retry type=submit formnovalidate>'
+        'Retry unchanged</button><button class=secondary name=decision value=edit type=submit formnovalidate>'
+        'Edit inputs and retry</button>'
+        + ('<button class=secondary name=decision value=skip type=submit formnovalidate>Mark not applicable</button>'
+           if stage.stage_id != "D10" else "")
         + rollback_button
-        + '</div></details></form></section>'
+        + f'</div></details></details></form>{_ai_recommendation_form(run, stage, csrf)}</section>'
     )
 
 
@@ -947,20 +999,14 @@ def _manual_qwen_image_form(run, stage, csrf: str, *, busy: bool) -> str:
         )
     return (
         '<section class="card console"><div class=console-head><div><h2>Direct Qwen Image 2512 render</h2>'
-        '<p class=muted>One controlled candidate, returned to this same human-review gate.</p></div>'
-        '<span class="badge recommended">ready</span></div>'
-        '<p>Try a specific visual direction without restarting the asset. Your words are stored as evidence; '
-        'Qwen expands them against the typed asset contract, renders one new candidate, then critiques it before '
-        'returning it here for your decision.</p>'
-        '<div class=prompt-meta><span class=badge>Qwen Image 2512</span><span class=badge>1104 &times; 1472</span>'
-        '<span class=badge>50 sampling steps</span><span class=badge>Qwen contract rewrite + critic</span></div>'
+        '</div></div><p>Try a prompt for one more concept.</p>'
         f'<form method=post action="/run/{html.escape(run.run_id)}/qwen-image">'
         f'<input type=hidden name=csrf value="{csrf}">'
         '<label for=direct-prompt>Visual prompt</label><textarea id=direct-prompt name=prompt minlength=12 required '
         'placeholder="Example: hand-painted clockwork courier with a canvas satchel on its left side and a brass lantern in its right hand; neutral studio background, clear proportions."></textarea>'
         '<label for=direct-seed>Optional deterministic seed</label><input id=direct-seed type=number name=seed min=0 step=1 placeholder="Leave blank for a fresh random seed">'
-        '<div class=prompt-tools><button class=primary type=submit>Render direct Qwen candidate</button>'
-        '<button class=secondary type=reset>Clear prompt and seed</button></div></form></section>'
+        '<div class=prompt-tools><button class=primary type=submit>Generate concept</button>'
+        '<button class=secondary type=reset>Clear</button></div></form></section>'
     )
 
 
@@ -1110,7 +1156,7 @@ def _duration_badge(stage) -> str:
         return ""
     if stage.finished_at is not None:
         seconds = (stage.finished_at - stage.started_at).total_seconds()
-        label = f"ran {seconds:.0f}s"
+        label = "stage ran <1s" if seconds < 1 else f"stage ran {seconds:.0f}s"
     elif stage.state == "running":
         seconds = (utc_now() - stage.started_at).total_seconds()
         label = f"running {seconds:.0f}s"
@@ -1123,7 +1169,7 @@ def _stage_page(store: StudioStore, run_id: str, stage_id: str) -> str:
     """One stage's full record, reachable at any time from the timeline.
 
     The run page shows only the current stage, so before this every earlier
-    stage's evidence, Qwen reviews, and human decisions were unreachable from
+    stage's evidence, AI reviews, and human decisions were unreachable from
     the browser as soon as the run advanced past them.
     """
     run = store.load(run_id)
@@ -1138,10 +1184,14 @@ def _stage_page(store: StudioStore, run_id: str, stage_id: str) -> str:
             + _one_qwen_review(review)
             for review in reversed(stage.qwen_reviews)
         )
-        or '<p class="muted">Qwen did not review this stage.</p>'
+        or '<p class="muted">No AI review recorded.</p>'
     )
     gate = "Stops for your decision" if stage.gate_required else "Runs automatically"
     error = _error_block(stage)
+    original_request = (
+        f'<section class="card"><h2>Original request</h2><p>{html.escape(run.description)}</p></section>'
+        if stage.stage_id == "D0" else ""
+    )
     live = (
         f'<p><a class="button primary" href="/run/{quote(run_id)}">This stage is waiting for your '
         "decision — open the review gate</a></p>"
@@ -1163,88 +1213,13 @@ def _stage_page(store: StudioStore, run_id: str, stage_id: str) -> str:
         f'{_progress_bar(stage.progress, label=f"{stage.stage_id} progress")} '
         f"<p>{html.escape(_stage_message(stage))}</p>{error}{live}"
         f"{_timeline(run, active=stage.stage_id)}</section>"
-        '<div class=grid style="margin-top:16px">'
+        f'{original_request}<div class=grid style="margin-top:16px">'
         f'<section class=card><h2>Human decisions</h2>{_decision_history(stage)}</section>'
         '<section class=card><h2>Stage metrics</h2>'
         f'<pre>{html.escape(json.dumps(stage.metrics, indent=2, default=str))}</pre></section></div>'
-        f'<section class="card" style="margin-top:16px"><h2>Qwen reviews</h2>{reviews}</section>'
+        f'<section class="card" style="margin-top:16px"><h2>AI reviews</h2>{reviews}</section>'
         f"<h2 style='margin-top:22px'>Evidence</h2>{evidence}"
     )
-
-
-def _legacy_run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, csrf: str) -> str:
-    run = store.load(run_id)
-    stage = run.stage(run.current_stage)
-    evidence, choices = _evidence(run, stage)
-    events = store.read_events(run_id)[-30:]
-    work_detail = html.escape(stage.progress_phase)
-    if stage.progress_total:
-        work_detail += (
-            f" · {stage.progress_current}/{stage.progress_total} "
-            f"{html.escape(stage.progress_unit)}"
-        )
-    gpu_fraction = (
-        min(1.0, (stage.gpu_used_gb or 0.0) / stage.gpu_total_gb)
-        if stage.gpu_total_gb
-        else 0.0
-    )
-    gpu_label = (
-        f"{stage.gpu_used_gb or 0.0:.2f}/{stage.gpu_total_gb:.2f} GiB"
-        if stage.gpu_total_gb
-        else "Waiting for telemetry"
-    )
-    gpu_progress = (
-        '<div class=progress-label><span>Last observed GPU memory</span>'
-        f'<span id=gpu-run-label>{gpu_label}</span></div>'
-        f'{_progress_bar(gpu_fraction, label="Live GPU memory", bar_id="gpu-run-bar", extra_class="gpu")}'
-    )
-    event_html = "".join(
-        f'<div class=event><strong>{html.escape(item["event_type"])}</strong> '
-        f'<span class=muted>{html.escape(item["occurred_at"])}</span><br>'
-        f'<small>{html.escape(json.dumps(item["payload"], default=str))}</small></div>'
-        for item in reversed(events)
-    )
-    busy = coordinator.busy(run_id) or run.state == "running"
-    actions = ""
-    if run.state in {"failed", "blocked", "created"} and not coordinator.busy(run_id):
-        actions = (
-            f'<form method=post action="/run/{html.escape(run_id)}/resume"><input type=hidden name=csrf value="{csrf}">'
-            '<button class=primary type=submit>Resume pipeline</button></form>'
-        )
-    error = _error_block(stage)
-    overall_progress = _run_progress(run)
-    body = (
-        f'<section class="card hero" data-run-id="{html.escape(run.run_id)}" '
-        f'data-state="{html.escape(run.state)}" data-current-stage="{html.escape(run.current_stage)}">'
-        f"<h1>{html.escape(run.title)}</h1><p>{html.escape(run.description)}</p>"
-        f'<p><span class=badge>{html.escape(run.run_id)}</span> <span class=badge>{html.escape(run.state)}</span> '
-        f'<span class=badge>concept backend: {html.escape(run.concept_backend)}</span> '
-        f'<span class=badge>device policy: {html.escape(run.device_policy)}</span> '
-        f'<span class=badge>created {html.escape(run.created_at.isoformat(timespec="seconds"))}</span>'
-        + (' <span class=badge>Archived</span>' if run.archived else "")
-        + "</p>"
-        f'<div class=progress-label><span>Whole pipeline</span><span id=overall-run-label>{overall_progress:.0%} overall</span></div>'
-        f'{_progress_bar(overall_progress, label="Whole pipeline progress", bar_id="overall-run-bar")}'
-        f'<div class=progress-label><span>Active work</span><span id=stage-work>{work_detail}</span></div>'
-        f'{gpu_progress}'
-        f"{_timeline(run, active=stage.stage_id, mark_progress_id=True)}"
-        f'<h2><a href="{_stage_url(run.run_id, stage.stage_id)}">{stage.stage_id} — '
-        f"{html.escape(stage.label)}</a></h2>"
-        + (f'<p>{_duration_badge(stage)}</p>' if stage.started_at else "")
-        + f'<p id=stage-message>{html.escape(_stage_message(stage))}</p>{error}{actions}</section>'
-        '<div class=grid style="margin-top:16px"><section class=card><h2>Qwen production contract</h2>'
-        f"{_spec(run)}</section><section class=card><h2>Qwen gate review</h2>{_qwen_review(stage)}"
-        f'<p class=muted><a href="{_stage_url(run.run_id, stage.stage_id)}">'
-        f"See every review and decision recorded at this stage</a></p></section></div>"
-        f"{_studio_controls(run, stage, coordinator, csrf, busy=busy)}"
-        f"<h2 style='margin-top:22px'>Evidence</h2>{evidence}"
-        f"{_manual_qwen_image_form(run, stage, csrf, busy=busy)}"
-        f"{_upload_image_form(run, stage, csrf, busy=busy)}"
-        f"{_decision_form(run, stage, csrf, choices)}"
-        f'<section class=card style="margin-top:16px"><h2>Run history</h2><div class=events>{event_html}</div></section>'
-        + ('<script src="/static/studio.js" defer></script>' if busy else "")
-    )
-    return body
 
 
 _USER_PHASES = (
@@ -1310,39 +1285,128 @@ def _completion_panel(run) -> str:
         or item.relative_path.lower().endswith(".glb")
     ]
     final_model = models[-1] if models else None
-    links = "".join(
-        f'<a class="button secondary" href="{_artifact_url(run.run_id, item.relative_path)}" target=_blank>'
-        f'Open {html.escape(item.label)}</a>'
-        for item in final_stage.evidence
-        if item is not final_model
+    final_board = next((item for item in reversed(final_stage.evidence)
+                        if item.metrics.get("role") == "final_runtime_board"
+                        and item.media_type.startswith("image/")), None)
+    board_url = _artifact_url(run.run_id, final_board.relative_path) if final_board else ""
+    renders = (
+        f'<a class="button secondary" href="{board_url}" target=_blank>Final renders</a>' if board_url else ""
     )
-    if final_model is None:
-        preview = '<p class=muted>The completion record does not contain a final GLB.</p>'
-        download = ""
-    else:
+    if final_model:
         url = _artifact_url(run.run_id, final_model.relative_path)
+        preview = _model_preview(url, final_model.label, board_url)
+        download_label = "Download final GLB" if run.state == "completed" else "Download candidate GLB"
+        download = f'<a class="button primary" href="{url}" download>{download_label}</a>'
+    else:
         preview = (
-            f'<canvas class=glb-preview data-glb-src="{url}" '
-            f'aria-label="Interactive preview of {html.escape(final_model.label, quote=True)}"></canvas>'
-            '<p class=viewer-note>Drag to orbit and use the wheel to zoom.</p>'
+            f'<img class=delivery-board src="{board_url}" alt="Final renders">'
+            if board_url else '<p class=muted>No final preview is available.</p>'
         )
-        download = f'<a class="button primary" href="{url}" download>Download final GLB</a>'
+        download = ""
+    if run.state == "completed":
+        _, heading, note = _completion_words(run)
+        note = f'<p class=muted>{note}</p>' if note else ""
+        concept_stage = run.stage("D1")
+        approved = next((decision for decision in reversed(concept_stage.human_decisions)
+                         if decision.decision == "approve"), None)
+        selected = next((item for item in concept_stage.evidence
+                         if approved and item.evidence_id == approved.selected_evidence_id
+                         and item.media_type.startswith("image/")), None)
+        concept = (
+            '<details class="inspection-drawer delivery-concept"><summary>Selected concept</summary>'
+            f'<img loading=lazy src="{_artifact_url(run.run_id, selected.relative_path)}" alt="Approved concept"></details>'
+            if selected else ""
+        )
+    else:
+        heading, note, concept = "Final model", "", ""
+    report = f'<a class="button secondary" href="/run/{html.escape(run.run_id, quote=True)}/report">Run report</a>'
     return (
-        '<section class="card completion"><p class=eyebrow>Build complete</p>'
-        '<h2>Your validated asset is ready</h2>'
-        '<p>The final package remains connected to the evidence and decisions that produced it.</p>'
-        f'{preview}<div class=hero-actions>{download}{links}</div></section>'
+        f'<section class="card completion"><div class=delivery-head><h2>{heading}</h2>{download}</div>'
+        f'{note}{_unmet_checks(run)}{preview}<div class=hero-actions>{renders}{report}</div>{concept}</section>'
     )
+
+
+def _unmet_checks(run) -> str:
+    """Why a flagged stage did not pass, in the words of the check that failed. "Needs attention at D10" alone left the
+    person to open the report and guess."""
+    from .autonomy import release_status
+
+    items = []
+    for stage_id in release_status(run)["needs_attention_stages"]:
+        stage = run.stage(stage_id)
+        review = stage.qwen_reviews[-1] if stage.qwen_reviews else None
+        if review is not None and review.issues:
+            items.append(f"<li><strong>{html.escape(stage.label)}:</strong> {html.escape(review.issues[0][:220])}</li>")
+    return f"<h3>What did not pass</h3><ul>{''.join(items)}</ul>" if items else ""
+
+
+def _completion_words(run) -> tuple[str, str, str]:
+    """What a finished run may claim: "ready" only for an asset a person approved or confirmed."""
+    from .autonomy import release_status
+
+    if run.run_id.startswith("tutorial-"):
+        return (
+            "Sample walkthrough",
+            "The sample build is complete",
+            "A synthetic example that shows the stages and decisions. No model generated it.",
+        )
+    status = release_status(run)
+    flagged = status["needs_attention_stages"]
+    attention = (
+        f" The AI judge was not satisfied at {html.escape(', '.join(flagged))}." if flagged else ""
+    )
+    if status["release_eligible"]:
+        return (
+            "Build complete",
+            "Your validated asset is ready",
+            attention.strip(),
+        )
+    return (
+        "Release pending",
+        "Release confirmation needed",
+        html.escape(str(status["reason"]))[:1].upper() + html.escape(str(status["reason"]))[1:] + "." + attention,
+    )
+
+
+def _policy_panel(run, csrf: str) -> str:
+    """Offer human release confirmation only when the run's policy requires it."""
+    from .autonomy import release_status
+
+    status = release_status(run)
+    if not status["final_approved"] or status["release_eligible"]:
+        return ""
+    return (
+        '<section class=card><h2>Release confirmation</h2>'
+        '<p>AI approved the asset. Review the model, then confirm its release.</p>'
+        f'<form class=release-confirm method=post action="/run/{html.escape(run.run_id, quote=True)}/confirm-release">'
+        f'<input type=hidden name=csrf value="{html.escape(csrf, quote=True)}">'
+        '<label for=confirmed-by>Your name</label><input id=confirmed-by name=confirmed_by required maxlength=120>'
+        '<button class=primary type=submit>Confirm release</button></form></section>'
+    )
+
+
+def _proposals_html(stage) -> str:
+    if not stage.optimizer_proposals:
+        return ""
+    items = "".join(
+        f"<li><strong>{html.escape(str(item.get('operation_id', '')))}</strong> "
+        f"({'applied' if item.get('applied') else 'advice only'}, after attempt {html.escape(str(item.get('iteration', '')))}): "
+        f"{html.escape(str(item.get('diagnosis', ''))[:240])}"
+        f"<br><small class=muted>{html.escape(json.dumps(item.get('overrides', {}), sort_keys=True))}</small></li>"
+        for item in stage.optimizer_proposals[-3:]
+    )
+    return f"<section class=card><h2>What the optimizer changed</h2><ul>{items}</ul></section>"
 
 
 def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, csrf: str) -> str:
     run = store.load(run_id)
     stage = run.stage(run.current_stage)
-    evidence, choices = _evidence(run, stage)
+    final_review = stage.stage_id == "D10" and stage.state == "awaiting_review"
+    evidence, choices = ("", []) if run.state == "completed" or final_review else _evidence(run, stage)
     events = store.read_events(run_id)[-30:]
     busy = coordinator.busy(run_id) or run.state == "running"
-    work_detail = html.escape(stage.progress_phase)
-    if stage.progress_total:
+    work_detail = "Waiting for review" if stage.state == "awaiting_review" else html.escape(stage.progress_phase)
+    if stage.progress_total and stage.state != "awaiting_review":
         work_detail += (
             f" · {stage.progress_current}/{stage.progress_total} "
             f"{html.escape(stage.progress_unit)}"
@@ -1353,11 +1417,16 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         else 0.0
     )
     gpu_label = (
-        f"{stage.gpu_used_gb or 0.0:.2f}/{stage.gpu_total_gb:.2f} GiB"
+        f"{stage.gpu_used_gb or 0.0:.1f}/{stage.gpu_total_gb:.1f} GiB"
         if stage.gpu_total_gb
-        else "Waiting for telemetry"
+        else ("Waiting for telemetry" if busy else "No telemetry recorded")
     )
     overall_progress = _run_progress(run)
+    overall_label = (
+        "100% of work; review pending"
+        if f"{overall_progress:.0%}" == "100%" and run.state == "awaiting_review"
+        else f"{overall_progress:.0%} overall"
+    )
     error = _error_block(stage)
     resume = ""
     if run.state in {"failed", "blocked", "created"} and not coordinator.busy(run_id):
@@ -1372,13 +1441,19 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         if run.run_mode == "tutorial"
         else ""
     )
+    motion_notice = (
+        '<div class="notice"><strong>Motion support is limited.</strong> '
+        'This character’s equipment is not supported by the current motion worker. '
+        'A static model can be selected when creating a project.</div>'
+        if run.stage("D0").metrics.get("motion_unsupported") and run.stage("D7").applicable else ""
+    )
     event_html = "".join(
         f'<div class=event><strong>{html.escape(item["event_type"])}</strong> '
         f'<span class=muted>{html.escape(item["occurred_at"])}</span><br>'
         f'<small>{html.escape(json.dumps(item["payload"], default=str))}</small></div>'
         for item in reversed(events)
     )
-    completion = _completion_panel(run) if run.state == "completed" else ""
+    completion = _completion_panel(run) if run.state == "completed" or final_review else ""
     stage_status = (
         "Waiting for your decision"
         if stage.state == "awaiting_review"
@@ -1391,13 +1466,16 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
         f'{html.escape(stage.stage_id)}: {html.escape(stage.label)}</a></h2></div>'
         f'<span class="badge{" needs" if stage.state == "awaiting_review" else ""}">'
         f'{html.escape(stage_status)}</span></div>'
-        f'<p id=stage-message>{html.escape(_stage_message(stage))}</p>{error}{resume}'
-        f'<div class=progress-label><span>Active work</span><span id=stage-work>{work_detail}</span></div>'
+        f'<p id=stage-message>{"" if stage.state == "awaiting_review" else html.escape(_stage_message(stage))}</p>{error}{resume}'
+        f'<div class=progress-label><span>Stage work</span><span id=stage-work>{work_detail}</span></div>'
         f'{_progress_bar(stage.progress, label=f"{stage.stage_id} progress", bar_id="active-stage-bar")}'
+        '<details class=stage-telemetry><summary>Timing and GPU</summary>'
+        f'<p class=muted><span id=stage-attempt>{"Attempt " + str(stage.iteration) if stage.iteration else ""}</span> '
+        f'<span id=stage-elapsed>{_duration_badge(stage)}</span></p>'
         '<div class=progress-label><span>Last observed GPU memory</span>'
         f'<span id=gpu-run-label>{gpu_label}</span></div>'
         f'{_progress_bar(gpu_fraction, label="Live GPU memory", bar_id="gpu-run-bar", extra_class="gpu")}'
-        '</section>'
+        '</details></section>'
     )
     alternative_concepts = ""
     if stage.stage_id == "D1":
@@ -1407,63 +1485,53 @@ def _run_page(store: StudioStore, coordinator: StudioCoordinator, run_id: str, c
             f'{_upload_image_form(run, stage, csrf, busy=busy)}</details>'
         )
     decision = _decision_form(run, stage, csrf, choices)
-    review = (
-        f'{decision}<section class=card><h2>Review notes</h2>{_qwen_review(stage)}</section>'
-        '<section class=card><details><summary><strong>Production contract</strong></summary>'
-        f'{_spec(run)}</details></section>'
-    )
-    evidence_block = (
-        '<div class=evidence-heading><p class=eyebrow>Evidence</p><h2>Inspect the result</h2></div>'
-        f'{evidence}{alternative_concepts}'
-    )
+    asked = requirements_block(run)
+    asked = f'<section class=card>{asked}</section>' if asked else ""
+    changed = repairs_block(run)
+    asked += f'<section class=card>{changed}</section>' if changed else ""
+    review = decision
+    evidence_block = f'{evidence}{alternative_concepts}' if not final_review else completion
     if run.state == "completed":
-        active_card = (
-            '<section class=card><div class=section-head><div><p class=eyebrow>Validation</p>'
-            f'<h2>{html.escape(stage.stage_id)}: {html.escape(stage.label)}</h2></div>'
-            '<span class=badge>Complete</span></div>'
-            f'<p>{html.escape(_stage_message(stage))}</p>'
-            f'<p><a href="{_stage_url(run.run_id, stage.stage_id)}">Open the complete D10 record</a></p>'
-            '</section>'
-        )
-        evidence_block = (
-            '<section class=card><p class=eyebrow>Provenance</p><h2>The evidence record is preserved</h2>'
-            '<p>Open the technical stage record to inspect validation metrics, content hashes, and '
-            'the append-only project history. The final download above is the delivery surface.</p>'
-            f'<a class="button secondary" href="{_stage_url(run.run_id, stage.stage_id)}">'
-            'Inspect validation evidence</a></section>'
-        )
-        review = (
-            '<section class=card><p class=eyebrow>Project record</p><h2>Completed</h2>'
-            f'<p>{len(stage.evidence)} final evidence item{"s" if len(stage.evidence) != 1 else ""} recorded.</p>'
-            '</section><section class=card><details><summary><strong>Production contract</strong></summary>'
-            f'{_spec(run)}</details></section>'
-        )
+        active_card = ""
+        evidence_block = completion
+        review = _policy_panel(run, csrf) if run.run_mode == "production" else ""
+    elif final_review:
+        active_card = ""
+    review_notes = (
+        f'{asked}<h2>AI review notes</h2>{_qwen_review(stage)}{_proposals_html(stage)}'
+        f'<details><summary>Asset specification</summary>{_spec(run)}</details>'
+    )
     technical = (
         '<details class="card advanced-drawer"><summary>Technical stages and project controls</summary>'
-        '<p class=muted>The D0 to D10 record remains available for audits and debugging.</p>'
+        f'<p class=muted>Autonomy {run.autonomy.level} · AI corrections {"on" if run.optimizer.enabled else "off"}</p>'
         f'{_timeline(run, active=stage.stage_id, mark_progress_id=False)}'
         f'{_studio_controls(run, stage, coordinator, csrf, busy=busy)}'
-        f'<h2>Run history</h2><div class=events>{event_html}</div></details>'
+        f'<div class=hero-actions><a class="button secondary" href="/run/{quote(run.run_id, safe="")}/reviewer">Reviewer workflow</a>'
+        f'<a class="button secondary" href="/run/{quote(run.run_id, safe="")}/report">Run report</a></div>'
+        f'{review_notes}<h2>Run history</h2><div class=events>{event_html}</div></details>'
+    )
+    run_state = "Waiting for review" if run.state == "awaiting_review" else run.state.replace("_", " ").capitalize()
+    headline_detail = f'<p class=lede>{html.escape(run.description)}</p>'
+    progress = (
+        '<div class=progress-label><span>Whole pipeline</span>'
+        f'<span id=overall-run-label>{overall_label}</span></div>'
+        f'{_progress_bar(overall_progress, label="Whole pipeline progress", bar_id="overall-run-bar")}'
+        if run.state != "completed" else ""
     )
     return (
         '<div class=crumb><a href=/>&larr; Projects</a></div>'
-        f'<section class="card hero run-header" data-run-id="{html.escape(run.run_id, quote=True)}" '
+        f'<section class="card hero run-header{" compact" if completion else ""}" data-run-id="{html.escape(run.run_id, quote=True)}" '
         f'data-state="{html.escape(run.state, quote=True)}" '
         f'data-current-stage="{html.escape(run.current_stage, quote=True)}">'
-        '<div class=run-summary><p class=eyebrow>3D project</p>'
-        f'<h1>{html.escape(run.title)}</h1><p class=lede>{html.escape(run.description)}</p>'
-        f'<p><span class=badge>{html.escape(run.state)}</span>'
+        '<div class=run-summary>'
+        f'<h1>{html.escape(run.title)}</h1>{headline_detail}'
+        f'<p><span class=badge>{html.escape(run_state)}</span>'
         + (' <span class=badge>Offline tutorial</span>' if run.run_mode == "tutorial" else "")
         + (' <span class=badge>Archived</span>' if run.archived else "")
-        + f' <span class=badge>{html.escape(run.run_id)}</span>'
-        + f' <span class=badge>created {html.escape(run.created_at.isoformat(timespec="seconds"))}</span>'
-        + (f' {_duration_badge(stage)}' if stage.started_at else "")
         + '</p>'
-        '<div class=progress-label><span>Whole pipeline</span>'
-        f'<span id=overall-run-label>{overall_progress:.0%} overall</span></div>'
-        f'{_progress_bar(overall_progress, label="Whole pipeline progress", bar_id="overall-run-bar")}'
-        f'{tutorial_notice}</div></section>'
-        f'{completion}<div class=run-workspace><aside class=stage-rail>{_phase_rail(run, stage.stage_id)}</aside>'
+        f'{progress}'
+        f'{tutorial_notice}{motion_notice}</div></section>'
+        f'<div class="run-workspace{" delivery-layout" if completion else ""}"><aside class=stage-rail>{_phase_rail(run, stage.stage_id)}</aside>'
         f'<div class=workspace-main>{active_card}{evidence_block}</div>'
         f'<aside class=review-panel>{review}</aside></div>'
         f'{technical}'
@@ -1521,7 +1589,7 @@ def _run_card(run) -> str:
         f'<p class=muted>{html.escape(run.run_id)} · profile {html.escape(run.profile)} · '
         f"updated {html.escape(run.updated_at.isoformat(timespec='seconds'))}</p>"
         f'<div class="card-action"><a class="button{" primary" if waiting else ""}" href="/run/{quote(run.run_id)}">'
-        f'{"Review now" if waiting else "Open run"}</a></div></section>'
+        f'{"Review" if waiting else "Project"}</a></div></section>'
     )
 
 
@@ -1554,15 +1622,19 @@ def _dashboard(store: StudioStore, csrf: str, *, show_archived: bool = False) ->
             f'{toggle}'
             '<div class=choice-grid>'
             '<article class=choice-card><div class=choice-icon aria-hidden=true>▶</div>'
-            '<h2>Learn the workflow</h2><p>Open a completed cargo-crate project with real local files, '
-            'review decisions, and a downloadable GLB. No model service is required.</p>'
+            '<h2>Learn the workflow</h2><p><strong>Synthetic walkthrough:</strong> a completed cargo-crate project with real '
+            'local files, review decisions, and a downloadable GLB. Nothing to download first.</p>'
             '<form method=post action=/demo><input type=hidden name=csrf '
             f'value="{html.escape(csrf, quote=True)}"><button class="primary block" type=submit>'
-            'Open offline walkthrough</button></form></article>'
+            'Try sample project</button></form></article>'
             '<article class=choice-card><div class=choice-icon aria-hidden=true>＋</div>'
             '<h2>Create an asset</h2><p>Describe the result you need. Studio preserves every candidate, '
             'review, and human gate as the project moves forward.</p>'
             '<a class="button block" href=/new>Configure and create</a></article>'
+            '<article class=choice-card><div class=choice-icon aria-hidden=true>⇩</div>'
+            '<h2>Set up your AI models</h2><p>Pick the local models, see their size and terms, and download them '
+            'with a progress bar. Everything is checked against a pinned checksum.</p>'
+            '<a class="button block" href=/setup>Set up models</a></article>'
             '<article class=choice-card><div class=choice-icon aria-hidden=true>✓</div>'
             '<h2>Check your system</h2><p>See which local services, models, and tools are ready before '
             'you start a production project.</p>'
@@ -1599,7 +1671,33 @@ def _dashboard(store: StudioStore, csrf: str, *, show_archived: bool = False) ->
         'New asset</a></section>'
         '<section class=card><h2>Workspace</h2><p><a href=/doctor>System readiness</a></p>'
         '<p><a href=/golden>Developer golden corpus</a></p></section>'
+        f'{_agreement_card(all_runs)}'
         '</aside></section>'
+    )
+
+
+def _agreement_card(runs) -> str:
+    """How often the AI judge and people agree, once there are enough decisions to say anything."""
+    from .agreement import agreement_report
+
+    report = agreement_report(runs)
+    if not report["stages"]:
+        return ""
+    rows = "".join(
+        f"<tr><th scope=row>{html.escape(stage_id)}</th><td>{entry['examples']}</td>"
+        f"<td>{entry['agreement']:.0%}</td></tr>"
+        for stage_id, entry in report["stages"].items()
+    )
+    advice = "".join(
+        f"<li>{html.escape(entry['advice'])}</li>"
+        for entry in report["stages"].values()
+        if entry["suggested_min_judge_confidence"] is not None
+    )
+    return (
+        '<section class=card><h2>AI judge vs. people</h2>'
+        '<p class=muted>How often the judge&#39;s own verdict matched the decision a person made.</p>'
+        '<table><thead><tr><th>Stage</th><th>Decisions</th><th>Agree</th></tr></thead>'
+        f'<tbody>{rows}</tbody></table>{f"<ul>{advice}</ul>" if advice else ""}</section>'
     )
 
 
@@ -1649,7 +1747,26 @@ def _service_unavailable_detail(remedy: str) -> str:
     return f"not running or not reachable -- {remedy}. See /doctor for the full check."
 
 
-def _setup_options(profile: str) -> dict[str, Any]:
+_REVIEWER_NAMES = {"": "Profile default", "localdeploy": "LocalDeploy", "ollama": "Ollama",
+                   "openai": "OpenAI API", "anthropic": "Claude API"}
+
+
+def _reviewer_endpoint(provider: str, configured: str) -> str:
+    if provider in CLOUD_REVIEWERS:
+        return CLOUD_REVIEWERS[provider][0]
+    if provider == "ollama":
+        return _ollama_url() + "/v1"
+    if provider == "localdeploy":
+        loopback = urlparse(configured)
+        if loopback.hostname in {"127.0.0.1", "::1", "localhost"} and loopback.port != 11434:
+            return configured
+        return "http://127.0.0.1:8000/v1"
+    if not provider:
+        return configured
+    raise ValueError("Unknown reviewer provider.")
+
+
+def _setup_options(profile: str, provider: str = "") -> dict[str, Any]:
     """Profile defaults plus live model choices for the new-run form.
 
     Service discovery is advisory: an offline ComfyUI or reviewer returns an
@@ -1657,19 +1774,25 @@ def _setup_options(profile: str) -> dict[str, Any]:
     model ids. This keeps startup and profile editing independent of external
     service availability.
     """
-    defaults = studio_overrides(resolve_settings(profile=profile))
+    resolved = resolve_settings(profile=profile)
+    defaults = studio_overrides(resolved)
     comfy_url = str(defaults.get("comfy_url", "http://127.0.0.1:8188")).rstrip("/")
-    reviewer_url = str(defaults.get("localdeploy_url", "http://127.0.0.1:8000/v1")).rstrip("/")
+    reviewer_url = _reviewer_endpoint(provider, str(defaults.get("localdeploy_url", ""))).rstrip("/")
+    remote = cloud_provider(reviewer_url)
     endpoints = {
         "checkpoints": f"{comfy_url}/models/checkpoints",
         "diffusion_models": f"{comfy_url}/models/diffusion_models",
         "text_encoders": f"{comfy_url}/models/text_encoders",
         "vae": f"{comfy_url}/models/vae",
-        "reviewer": f"{reviewer_url}/models",
     }
-    with ThreadPoolExecutor(max_workers=len(endpoints)) as pool:
+    with ThreadPoolExecutor(max_workers=len(endpoints) + 1) as pool:
         futures = {name: pool.submit(_json_get, url) for name, url in endpoints.items()}
+        reviewer_future = pool.submit(reviewer_models, reviewer_url)
         results = {name: future.result() for name, future in futures.items()}
+        try:
+            discovered_models = reviewer_future.result()
+        except Exception:
+            discovered_models = None
 
     def string_list(value: Any) -> list[str]:
         if not isinstance(value, list):
@@ -1680,14 +1803,6 @@ def _setup_options(profile: str) -> dict[str, Any]:
     diffusion_models = string_list(results["diffusion_models"][0])
     text_encoders = string_list(results["text_encoders"][0])
     vaes = string_list(results["vae"][0])
-    reviewer_payload = results["reviewer"][0]
-    reviewer_models = []
-    if isinstance(reviewer_payload, dict) and isinstance(reviewer_payload.get("data"), list):
-        reviewer_models = sorted(
-            str(item["id"])
-            for item in reviewer_payload["data"]
-            if isinstance(item, dict) and isinstance(item.get("id"), str)
-        )
     qwen_ready = all(
         required in installed
         for required, installed in (
@@ -1704,7 +1819,7 @@ def _setup_options(profile: str) -> dict[str, Any]:
             ("ae.safetensors", vaes),
         )
     )
-    comfy_ready = any(results[name][0] is not None for name in endpoints if name != "reviewer")
+    comfy_ready = any(result[0] is not None for result in results.values())
     return {
         "defaults": {
             key: value
@@ -1720,10 +1835,13 @@ def _setup_options(profile: str) -> dict[str, Any]:
                 "device_policy",
             }
             and value is not None
+            and (key != "model" or not remote)
         },
         "checkpoints": checkpoints,
         "diffusion_models": diffusion_models,
-        "review_models": reviewer_models,
+        "review_models": discovered_models or [],
+        "reviewer_is_cloud": remote is not None,
+        "model_parameters": parameter_template(resolved.values),
         "qwen_image_2512_ready": qwen_ready,
         "z_image_turbo_ready": z_image_ready,
         "services": {
@@ -1736,11 +1854,11 @@ def _setup_options(profile: str) -> dict[str, Any]:
                 ),
             },
             "reviewer": {
-                "ready": reviewer_payload is not None,
+                "ready": discovered_models is not None,
                 "detail": (
-                    results["reviewer"][1]
-                    if reviewer_payload is not None
-                    else _service_unavailable_detail("start Ollama or LocalDeploy")
+                    "Connected" if discovered_models is not None
+                    else "Connect your API key in Setup" if remote
+                    else "Start LocalDeploy or Ollama in Setup"
                 ),
             },
         },
@@ -1755,6 +1873,8 @@ def _services_needed(
     *,
     intended_use: str = "",
     must_have_features: str = "",
+    generation_options: dict[str, str] | None = None,
+    pending_image: str = "",
 ) -> str:
     """What to start, instead of a run that would fail on its first call.
 
@@ -1764,37 +1884,40 @@ def _services_needed(
     """
     rows = "".join(
         f'<li><strong>{html.escape(item["name"])}</strong> '
-        f'<span class="badge needs">not running</span><br>'
-        f'<span class=muted>{html.escape(item["url"])} did not answer.</span><br>'
-        f'<code>{html.escape(item["remedy"])}</code></li>'
+        f'<span class="badge needs">Needs setup</span><br>'
+        f'<span>{html.escape(item["remedy"])}</span></li>'
         for item in missing
     )
-    plural = "service" if len(missing) == 1 else "services"
+    option_fields = "".join(
+        f'<input type=hidden name="{html.escape(key, quote=True)}" '
+        f'value="{html.escape(value, quote=True)}">'
+        for key, value in (generation_options or {}).items()
+    )
     return (
-        '<section class="card hero"><h1>Start your local AI services first</h1>'
-        f"<p>Text2Model Forge needs {len(missing)} local {plural} that {'is' if len(missing) == 1 else 'are'} "
-        "not running yet. Nothing was created, so no failed run is left behind &mdash; "
-        "start the below, then press Try again.</p>"
+        '<section class="card hero"><h1>Finish AI setup</h1>'
         f'<ul class="decisions">{rows}</ul>'
-        '<p class=muted>The launcher can install and start everything for you: '
-        '<code>.\\run.ps1 -AiStack qwen</code> on Windows, or '
-        '<code>./run.sh --ai-stack qwen</code> on Linux and macOS. '
-        'The <a href="/doctor">System page</a> shows every check in detail.</p>'
+        '<p><a class="button secondary" href="/setup" target=_blank rel=noopener>Models and providers</a></p>'
         '<form method=post action=/runs>'
         f'<input type=hidden name=csrf value="{csrf}">'
         f'<input type=hidden name=description value="{html.escape(description, quote=True)}">'
         f'<input type=hidden name=profile value="{html.escape(profile, quote=True)}">'
         f'<input type=hidden name=intended_use value="{html.escape(intended_use, quote=True)}">'
         f'<input type=hidden name=must_have_features value="{html.escape(must_have_features, quote=True)}">'
-        '<button class=primary type=submit>Try again</button>'
-        f'<a class=button href="/new?prompt={quote(description)}">Edit the description</a>'
-        "</form></section>"
+        f'{option_fields}'
+        + (
+            f'<input type=hidden name=pending_image value="{html.escape(pending_image, quote=True)}">'
+            '<p class=muted>Your reference picture is kept and will be used when you try again.</p>'
+            if pending_image else ""
+        )
+        + '<button class=primary type=submit>Try again</button>'
+        + f'<a class=button href="/new?prompt={quote(description)}">Edit brief</a>'
+        + "</form></section>"
     )
 
 
 def _hint(text: str) -> str:
     """A small "?" badge next to a label that reveals `text` on hover or
-    keyboard focus. Pure CSS (see .hint in STYLE), so it works without the
+    keyboard focus. Pure CSS (see .hint in the Studio stylesheet), so it works without the
     page's JS having loaded. Replaces the New-asset form's previous pattern
     of a permanent <p class=muted> paragraph under every field -- accurate
     but the reason the panel read as a wall of text before anyone touched a
@@ -1802,7 +1925,34 @@ def _hint(text: str) -> str:
     return f'<span class=hint tabindex=0>?<span class=tip>{html.escape(text)}</span></span>'
 
 
-def _new_form(csrf: str, preset_description: str = "") -> str:
+def _reviewer_options(selected: str = "") -> str:
+    return "".join(
+        f'<option value="{name}"{" selected" if name == selected else ""}>{label}</option>'
+        for name, label in _REVIEWER_NAMES.items()
+    )
+
+
+_PROFILE_HELP = {
+    "simple": "Standard quality. You choose the concept and review the final model.",
+    "advanced": "Finer mesh settings and more review stops. Takes longer to build.",
+    "8gb": "Smaller local reviewer and SDXL, tuned for an 8 GB GPU.",
+    "hands-off": "AI handles every review, including final approval.",
+}
+
+
+def _use_options() -> str:
+    options = []
+    for use in (*INTENDED_USE_OUTPUT_BUDGETS, "Research or evaluation"):
+        limits = INTENDED_USE_OUTPUT_BUDGETS.get(use)
+        help_text = (
+            f'Targets {limits["max_triangles"]:,.0f} triangles and a {limits["max_glb_megabytes"]:g} MB GLB.'
+            if limits else "Uses the profile’s export limits."
+        )
+        options.append(f'<option data-help="{html.escape(help_text, quote=True)}">{html.escape(use)}</option>')
+    return "".join(options)
+
+
+def _new_form(csrf: str, preset_description: str = "", provider: str = "") -> str:
     profiles = _available_profiles()
     recommended_profile = recommend_stack(detect_hardware()).profile
     default = (
@@ -1814,7 +1964,9 @@ def _new_form(csrf: str, preset_description: str = "") -> str:
     )
     defaults = studio_overrides(resolve_settings(profile=default))
     options = "".join(
-        f'<option value="{html.escape(name)}"{" selected" if name == default else ""}>{html.escape(name)}</option>'
+        f'<option value="{html.escape(name, quote=True)}" data-help="'
+        f'{html.escape(_PROFILE_HELP.get(name, "Uses your saved model and workflow defaults."), quote=True)}"'
+        f'{" selected" if name == default else ""}>{html.escape(name)}</option>'
         for name in profiles
     )
     backend_default = html.escape(str(defaults.get("concept_backend", "auto")))
@@ -1827,19 +1979,31 @@ def _new_form(csrf: str, preset_description: str = "") -> str:
     device_default = html.escape(str(defaults.get("device_policy", "prefer_gpu")))
     return (
         '<div class=crumb><a href=/>&larr; Projects</a></div><section class=create-shell>'
-        '<div class="card hero"><p class=eyebrow>New project</p>'
-        '<span class=visually-hidden>Describe one original asset</span><h1>What do you want to make?</h1>'
-        '<p class=lede>Describe the object and the result you need. Include moving parts, required states, dimensions, or handedness only when they matter.</p>'
-        '<form method=post action=/runs data-setup-options>'
+        '<div class="card hero"><h1>New project</h1>'
+        '<form method=post action=/runs enctype=multipart/form-data data-setup-options>'
         f'<input type=hidden name=csrf value="{html.escape(csrf, quote=True)}">'
         '<label for=description>Asset brief</label><textarea id=description name=description minlength=20 maxlength=12000 required '
         'placeholder="A weathered stone well with an iron crank, built as a static game prop...">'
         f'{html.escape(preset_description)}</textarea>'
-        '<p class=field-hint>Use plain language. Studio compiles this into a typed production contract.</p>'
+        '<p class=field-hint>A description or reference image is enough to start.</p>'
+        '<label for=source-image>Reference image <span class=muted>(optional)</span></label>'
+        '<input id=source-image name=source_image type=file accept="image/png,image/jpeg,image/webp">'
+        '<label for=delivery-mode>Asset delivery</label><select id=delivery-mode name=delivery_mode>'
+        '<option value=auto>Choose from my request</option>'
+        '<option value=static>Static model</option></select>'
+        '<p class=field-hint>Choose a static model to finish without rigging or motion.</p>'
+        '<div class=form-grid><div><label for=autonomy>How often should Studio ask you?</label>'
+        '<select id=autonomy name=autonomy>'
+        '<option value="">Profile default</option>'
+        '<option value=1>Guided · Every review</option>'
+        '<option value=2>Checkpoints · Concept and final model</option>'
+        '<option value=3>Autopilot · AI reviews</option></select></div>'
+        '<div><label for=optimizer>AI corrections</label><select id=optimizer name=optimizer>'
+        '<option value="">Profile default</option><option value=on>On · Propose targeted fixes</option>'
+        '<option value=off>Off</option></select></div></div>'
         '<div class=form-grid><div><label for=intended-use>Intended use <span class=muted>(optional)</span></label>'
-        '<select id=intended-use name=intended_use><option value="">Not specified</option>'
-        '<option>Game-ready asset</option><option>Animation or cinematic</option>'
-        '<option>Visualization or prototype</option><option>Research or evaluation</option></select></div>'
+        '<select id=intended-use name=intended_use><option value="" data-help="Uses the profile’s export limits.">Default</option>'
+        f'{_use_options()}</select><p id=use-help class=field-hint>Sets the triangle and export file size targets.</p></div>'
         '<div><label for=must-have>Must-have features <span class=muted>(optional)</span></label>'
         '<input id=must-have name=must_have_features maxlength=1000 placeholder="For example: separate crank, clean silhouette"></div></div>'
         # Collapsed for "simple" (the point of that profile is exactly not
@@ -1848,10 +2012,13 @@ def _new_form(csrf: str, preset_description: str = "") -> str:
         # here. Still a plain <details>, so a simple-profile user who wants
         # one override can always click it open themselves -- this only
         # changes the default, not the access.
-        f'<details class=options{" open" if default != "simple" else ""}>'
-        '<summary>Generation and reviewer options</summary>'
+        f'<details class=options{" open" if provider else ""}>'
+        '<summary>Options</summary>'
         f'<label for=profile>Configuration profile</label><select id=profile name=profile>{options}</select>'
-        f'<p class=muted>Leave any field blank to inherit the selected profile.{_hint("Installed model names appear as suggestions in the checkpoint and reviewer fields once local services are running.")}</p>'
+        f'<p id=profile-help class=field-hint>{html.escape(_PROFILE_HELP.get(default, "Uses your saved defaults."))}</p>'
+        '<label for=reviewer-provider>Reviewer provider</label>'
+        f'<select id=reviewer-provider name=reviewer_provider>{_reviewer_options(provider)}</select>'
+        '<p id=cloud-review-note class=field-hint hidden>Cloud reviewers receive your brief and review images and can incur API charges.</p>'
         '<div class=option-grid>'
         # Costs quoted in the option text and hints below are wall-clock per
         # candidate at 768x1024 on an 8 GB RTX 3080, taken from a real
@@ -1862,22 +2029,31 @@ def _new_form(csrf: str, preset_description: str = "") -> str:
         f'<div><label for=concept-backend>Text-to-2D backend{_hint("Which model renders D1 concept images. Qwen and Z-Image ignore the checkpoint field below; SDXL uses it.")}</label>'
         '<select id=concept-backend name=concept_backend>'
         f'<option value="">Profile default: {backend_default}</option>'
-        '<option value=auto>Auto — Z-Image if installed, else Qwen, else SDXL</option>'
-        '<option value=z_image_turbo>Z-Image Turbo — stylized, ~50 s/image (recommended)</option>'
-        '<option value=qwen_image_2512>Qwen Image 2512 — best quality, ~10 min/image</option>'
-        '<option value=sdxl>SDXL checkpoint — fastest, ~20 s/image</option>'
+        '<option value=auto>Auto · Use installed models</option>'
+        '<option value=z_image_turbo>Z-Image Turbo</option>'
+        '<option value=qwen_image_2512>Qwen Image 2512</option>'
+        '<option value=sdxl>SDXL</option>'
         '</select></div>'
         f'<div><label for=checkpoint>SDXL / custom checkpoint{_hint("Only read when the backend above is SDXL. Leave blank to use the profile default.")}</label>'
         f'<input id=checkpoint name=checkpoint list=installed-checkpoints maxlength=300 placeholder="Profile default: {checkpoint_default}">'
         '<datalist id=installed-checkpoints></datalist></div>'
-        f'<div><label for=review-model>Qwen reviewer model{_hint("The vision model that compares D1 candidates and drives every later review gate. Leave blank to use the profile default.")}</label>'
-        f'<input id=review-model name=model list=installed-review-models maxlength=300 placeholder="Profile default: {model_default}">'
+        '<div><label for=surface-backend>Surface painting</label>'
+        '<select id=surface-backend name=surface_backend>'
+        '<option value="">Profile default</option><option value=views>Multiview painter</option>'
+        '<option value=trellis2>Reference-matched texture (experimental)</option></select>'
+        '<p class=field-hint>Reference-matched texturing needs a configured TRELLIS.2 worker. Static assets only.</p></div>'
+        '<div><label for=texture-size>Texture detail</label>'
+        '<select id=texture-size name=texture_size><option value="">Profile default</option>'
+        '<option value=1024>1K</option><option value=2048>2K</option><option value=4096>4K</option></select>'
+        '<p class=field-hint>For reference-matched texturing. Larger textures need more memory and time.</p></div>'
+        f'<div><label for=review-model>Reviewer model{_hint("The vision model that compares D1 candidates and drives every later review gate. Leave blank to use the profile default.")}</label>'
+        f'<input id=review-model name=model list=installed-review-models maxlength=300 placeholder="Default: {model_default}">'
         '<datalist id=installed-review-models></datalist></div>'
-        f'<div><label for=spec-strategy>D0 spec strategy{_hint("How your description becomes the typed asset contract. Chunked suits a 7-8B local reviewer; Monolithic expects the qualified 27B model.")}</label>'
+        f'<div><label for=spec-strategy>D0 spec strategy{_hint("How your description becomes the typed asset contract. Chunked suits local models such as qwen3.5:9b; Monolithic expects a 27B-class model.")}</label>'
         '<select id=spec-strategy name=spec_strategy>'
         f'<option value="">Profile default: {strategy_default}</option>'
-        '<option value=chunked>Chunked — best for 7–8B local models</option>'
-        '<option value=monolithic>Monolithic — qualified 27B model</option>'
+        '<option value=chunked>Chunked — for 7–9B local models</option>'
+        '<option value=monolithic>Monolithic — 27B-class models</option>'
         '</select></div>'
         f'<div><label for=concept-steps>Concept steps{_hint("Diffusion steps per D1 candidate. More steps cost more time for usually sharper detail.")}</label>'
         f'<input id=concept-steps name=concept_steps type=number min=1 max=150 placeholder="Profile default: {steps_default}"></div>'
@@ -1892,15 +2068,17 @@ def _new_form(csrf: str, preset_description: str = "") -> str:
         '<option value=prefer_gpu>Prefer GPU — CPU inference allowed</option>'
         '<option value=strict_device_only>Strict device only — experimental</option>'
         '</select></div>'
-        '</div><div id=setup-service-status class=service-status role=status aria-live=polite>Checking local AI services and installed models...</div>'
-        '</details><div class=hero-actions><button class=primary type=submit>Start build</button>'
+        '</div><details class=model-parameters><summary>Model parameters (TOML)</summary>'
+        '<p class=field-hint>Override reconstruction (D2), mesh cleanup (D3), or painting (D8) for this project.</p>'
+        '<label for=model-parameters>Overrides</label>'
+        '<textarea id=model-parameters name=model_parameters maxlength=4000 spellcheck=false></textarea>'
+        '<button id=copy-parameters class=secondary type=button>Load profile values</button></details>'
+        '</details><div class=hero-actions><button class=primary type=submit>Create project</button>'
         '<a class="button ghost" href=/>Cancel</a></div></form></div>'
-        '<aside class="card create-aside"><p class=eyebrow>What happens next</p><h2>A reviewable process</h2>'
-        '<ol><li>Studio turns the brief into a production contract.</li>'
-        '<li>You choose or reject the visual concept.</li><li>Each approved result becomes input to the next stage.</li>'
-        '<li>The final GLB and its provenance remain downloadable.</li></ol>'
-        '<p class=muted>Every human gate binds the decision to exact evidence hashes.</p>'
-        '<a href=/doctor>Check system readiness</a></aside></section>'
+        '<aside class="card create-aside"><h2>AI setup</h2>'
+        '<p id=setup-service-status class=service-status role=status aria-live=polite>Checking services…</p>'
+        '<a class="button secondary" href=/setup target=_blank rel=noopener>Models and providers</a>'
+        '</aside></section>'
         '<script src="/static/studio.js" defer></script>'
     )
 
@@ -1908,6 +2086,60 @@ def _new_form(csrf: str, preset_description: str = "") -> str:
 _CONCEPT_BACKENDS = {"auto", "qwen_image_2512", "qwen_image_edit_2511", "sdxl", "z_image_turbo"}
 _SPEC_STRATEGIES = {"monolithic", "chunked"}
 _DEVICE_POLICIES = {"prefer_gpu", "gpu_compute_only", "strict_device_only"}
+
+
+def _policy_overrides(values: dict[str, str]) -> dict[str, Any]:
+    """The autonomy level and optimizer switch from the New Project form; blank means inherit the profile."""
+    result: dict[str, Any] = {}
+    level = values.get("autonomy", "").strip()
+    if level:
+        if level not in {"1", "2", "3"}:
+            raise ValueError("autonomy must be 1, 2 or 3")
+        result["autonomy"] = {"level": int(level)}
+    optimizer = values.get("optimizer", "").strip()
+    if optimizer:
+        if optimizer not in {"on", "off"}:
+            raise ValueError("AI corrections must be on or off")
+        result["optimizer"] = {"enabled": optimizer == "on"}
+    return result
+
+
+_HELD_PICTURE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|webp)$")
+_HELD_PICTURE_SECONDS = 24 * 3600
+
+
+def _picture_extension(data: bytes) -> str:
+    """The extension an uploaded reference picture is stored under, or the plain reason it cannot be used."""
+    try:
+        with Image.open(io.BytesIO(data)) as probe:
+            probe.verify()
+            image_format = (probe.format or "PNG").lower()
+    except Exception as exc:
+        raise ValueError(f"the reference image is not a readable picture: {type(exc).__name__}") from exc
+    extension = {"jpeg": ".jpg", "png": ".png", "webp": ".webp"}.get(image_format)
+    if extension is None:
+        raise ValueError("the reference image must be a PNG, JPEG or WebP file")
+    return extension
+
+
+def _hold_picture(workspace: Path, data: bytes, extension: str) -> str:
+    """Keep a picture while the person starts the services it needs: a browser cannot refill a file field, so
+    without this the retry silently became a text-only project. Held pictures expire after a day."""
+    folder = workspace / "pending_uploads"
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.iterdir():
+        if _HELD_PICTURE.match(old.name) and time.time() - old.stat().st_mtime > _HELD_PICTURE_SECONDS:
+            old.unlink(missing_ok=True)
+    name = f"{secrets.token_hex(16)}{extension}"
+    (folder / name).write_bytes(data)
+    return name
+
+
+def _held_picture(workspace: Path, name: str) -> Path:
+    path = workspace / "pending_uploads" / name
+    if not _HELD_PICTURE.match(name) or not path.is_file():
+        raise ValueError("the reference picture from your earlier attempt is no longer held; please choose it again")
+    return path
 
 
 def _new_run_overrides(values: dict[str, str], profile: str) -> dict[str, Any]:
@@ -1918,6 +2150,31 @@ def _new_run_overrides(values: dict[str, str], profile: str) -> dict[str, Any]:
     the advanced controls were added.
     """
     result = studio_overrides(resolve_settings(profile=profile))
+    delivery_mode = values.get("delivery_mode", "auto").strip() or "auto"
+    if delivery_mode not in {"auto", "static"}:
+        raise ValueError("Unknown asset delivery choice.")
+    result["delivery_mode"] = delivery_mode
+    result["localdeploy_url"] = _reviewer_endpoint(
+        values.get("reviewer_provider", "").strip(), str(result.get("localdeploy_url", "")),
+    )
+    if cloud_provider(result["localdeploy_url"]) and not values.get("model", "").strip():
+        raise ValueError("Choose a vision-capable model ID for your cloud reviewer.")
+    if values.get("model_parameters", "").strip():
+        result["stage_parameters"] = parse_stage_parameters(values["model_parameters"])
+    surface_backend = values.get("surface_backend", "").strip()
+    if surface_backend:
+        if surface_backend not in {"views", "trellis2"}:
+            raise ValueError("Unknown surface painter.")
+        if surface_backend == "trellis2" and not resolve_settings(profile=profile).get("stages.D8.trellis2_command"):
+            raise ValueError("Reference-matched texturing needs a configured TRELLIS.2 worker. See the worker guide.")
+        result.setdefault("stage_parameters", {}).setdefault("D8", {})["backend"] = surface_backend
+    texture_size = values.get("texture_size", "").strip()
+    if texture_size:
+        if texture_size not in {"1024", "2048", "4096"}:
+            raise ValueError("Texture detail must be 1K, 2K, or 4K.")
+        result.setdefault("stage_parameters", {}).setdefault("D8", {})["trellis2_texture_size"] = int(texture_size)
+    for key, extra in _policy_overrides(values).items():
+        result[key] = {**result.get(key, {}), **extra}
     backend = values.get("concept_backend", "").strip()
     if backend:
         if backend not in _CONCEPT_BACKENDS:
@@ -2059,6 +2316,134 @@ def _preflight_html(hardware, checks, recommendation) -> str:
     )
 
 
+def _setup_page(installer: ModelInstaller, csrf: str, connected: str = "", key_error: str = "") -> str:
+    """First-run model setup: what is installed, what each model costs and under what terms, one button."""
+    import sys
+
+    platform = {"win32": "windows", "darwin": "darwin"}.get(sys.platform, "linux")
+    hardware = detect_hardware()
+    vram = hardware.vram_total_gb
+    rows = installer.overview(platform)
+    recommended = set(recommended_models(vram))
+    reviewer_down = next((row for row in rows if row["reviewer_server_reachable"] is False), None)
+    token = html.escape(csrf, quote=True)
+
+    def row_html(row: dict[str, Any]) -> str:
+        installed = row["installed"]
+        ticked = " checked" if (
+            row["model_id"] in recommended and not installed and row["reviewer_server_reachable"] is not False
+        ) else ""
+        gb = row["total_bytes"] / 1024**3
+        size = f"{gb:.1f} GB" if gb >= 0.5 else f"{row['total_bytes'] / 1024**2:.0f} MB"
+        terms = (
+            f'<label class=accept><input type=checkbox form=install-form name=accept value="{html.escape(row["model_id"])}"> '
+            f'I accept the terms: <a href="{html.escape(row["license_url"])}" target=_blank rel=noopener>{html.escape(row["license_name"])}</a></label>'
+            if row["needs_acceptance"]
+            else f'<small class=muted>License: <a href="{html.escape(row["license_url"])}" target=_blank rel=noopener>{html.escape(row["license_name"])}</a></small>'
+        )
+        vram_note = (
+            f' <span class="badge needs">needs about {row["minimum_vram_gb"]:.0f} GB of GPU memory</span>'
+            if vram is not None and row["minimum_vram_gb"] > vram
+            else ""
+        )
+        action = (
+            "<span class='badge recommended'>Installed</span>"
+            + (
+                f'<form method=post action=/setup/remove class=inline><input type=hidden name=csrf value="{token}">'
+                f'<input type=hidden name=model_id value="{html.escape(row["model_id"])}">'
+                "<button class=ghost type=submit>Remove</button></form>"
+                if row["role"] != "reviewer"
+                else ""
+            )
+            if installed
+            else f'<label><input type=checkbox form=install-form data-bytes={row["missing_bytes"]} '
+            f'name=models value="{html.escape(row["model_id"])}"{ticked}> Install</label>'
+        )
+        return (
+            f'<li class=model data-role="{html.escape(row["role"], quote=True)}"><div class=row><div><strong>{html.escape(row["label"])}</strong> '
+            f'<span class=muted>· {size}{" · " + html.escape(row["speed_note"]) if row["speed_note"] else ""}</span>{vram_note}'
+            f'<p class=muted>{html.escape(row["description"])}</p>{terms}</div><div class=action>{action}</div></div></li>'
+        )
+
+    pending = [row for row in rows if not row["installed"]]
+    connection = ""
+    if connected in CLOUD_REVIEWERS:
+        _, variable = CLOUD_REVIEWERS[connected]
+        if os.environ.get(variable):
+            connection = (f'<p class=good>{_REVIEWER_NAMES[connected]} connected for this session. '
+                          f'<a href="/new?reviewer={connected}">Create with this reviewer</a></p>')
+    engines = (
+        '<section class=setup-section><h2>Reviewer</h2><div class=setup-paths>'
+        '<article><h3>LocalDeploy <span class="badge recommended">Recommended for local AI</span></h3>'
+        '<p>Manage models and endpoints in one place. Start a vision model, then select LocalDeploy in project options.</p>'
+        '<a href="https://github.com/oney-erge/LocalDeploy" target=_blank rel=noopener>LocalDeploy setup</a></article>'
+        '<article><h3>Ollama</h3>'
+        + ('<p>Install and start Ollama, then download a reviewer below.</p>'
+           '<a href="https://ollama.com/download" target=_blank rel=noopener>Download Ollama</a>'
+           '<details><summary>Start from a terminal</summary><pre>ollama serve</pre></details>'
+           if reviewer_down else '<p>Ollama is connected. Choose a reviewer below.</p>')
+        + '</article><article><h3>Cloud API</h3><p>Connect an API key, then select a vision model in project options.</p>'
+        f'<form method=post action=/setup/reviewer><input type=hidden name=csrf value="{token}">'
+        '<label for=cloud-provider>Provider</label><select id=cloud-provider name=provider>'
+        '<option value=openai>OpenAI API</option><option value=anthropic>Claude API</option></select>'
+        '<label for=reviewer-key>API key</label>'
+        '<input id=reviewer-key type=password name=api_key maxlength=512 required autocomplete=off>'
+        '<p class=field-hint>Saved for this Studio session. Review images and briefs go to your provider.</p>'
+        '<button class=secondary type=submit>Connect</button></form></article></div>'
+        f'{connection}</section>'
+    )
+    gpu_line = (
+        f"{html.escape(hardware.primary.name)} · {vram:.0f} GB of GPU memory"
+        if vram is not None and hardware.primary is not None
+        else "No supported GPU detected: generation will be slow or unavailable"
+    )
+    total = sum(row["missing_bytes"] for row in pending)
+    ticked_bytes = sum(
+        row["missing_bytes"] for row in pending
+        if row["model_id"] in recommended and row["reviewer_server_reachable"] is not False
+    )
+    # The list is not wrapped in the install form: each installed model has its own Remove form, and HTML has no
+    # nested forms (a browser drops the inner tag and lets its end tag close the outer one, which left the Download
+    # button doing nothing). The install controls point at the form by id instead.
+    form = (
+        f'<form id=install-form method=post action=/setup/install><input type=hidden name=csrf value="{token}"></form>'
+        '<div class=form-grid><div><label for=model-search>Find a model</label>'
+        '<input id=model-search type=search placeholder="SDXL, reconstruction, reviewer…"></div>'
+        '<div><label for=model-role>Used for</label><select id=model-role><option value="">All</option>'
+        '<option value=reviewer>Review</option><option value=concept>Concept images</option>'
+        '<option value=geometry>Reconstruction</option><option value=surface>Surface painting</option>'
+        '<option value=tool>Tools</option></select></div></div><p id=model-no-results hidden>No matching models.</p>'
+        f'<ul class=models>{"".join(row_html(row) for row in rows)}</ul>'
+        '<div class=hero-actions><button class=primary type=submit form=install-form>Download selected models</button>'
+        '<button class=ghost type=submit form=install-form formaction=/setup/cancel id=cancel-install hidden>Cancel download</button>'
+        f'<span class=muted><strong id=selected-size>Selected: {ticked_bytes / 1024**3:.1f} GB</strong> of '
+        f'{total / 1024**3:.1f} GB available.</span></div>'
+    )
+    return (
+        '<div class=crumb><a href=/>&larr; Projects</a></div><section class="card hero"><h1>AI setup</h1>'
+        f'<p><span class=badge>{gpu_line}</span></p>'
+        + (f'<p class=error role=alert>{html.escape(key_error)}</p>' if key_error else '')
+        + f'{engines}'
+        '<section class=setup-section><h2>Image and 3D models</h2>'
+        '<p>ComfyUI runs these models. Select the ones you need below.</p>'
+        '<details><summary>Install or start ComfyUI</summary>'
+        '<p>Use the Forge launcher for a full local setup.</p>'
+        '<pre>Windows    .\\run.ps1 -AiStack sdxl\nLinux/macOS    ./run.sh --ai-stack sdxl</pre>'
+        '<p>For an existing ComfyUI install, point the catalog at its models folder with '
+        '<code>TEXT2MODEL_FORGE_COMFY_MODELS</code>.</p>'
+        f'<p class=muted>Downloading to {html.escape(str(installer.root))}</p>'
+        '<a href="https://docs.comfy.org/installation/getting_started" target=_blank rel=noopener>ComfyUI setup</a></details>'
+        '</section>'
+        '<div id=install-progress class="card progress-panel" aria-live=polite hidden></div>'
+        f'{form}</section>'
+        '<style>.models{list-style:none;padding:0;display:flex;flex-direction:column;gap:12px}.model{border:1px solid var(--border);border-radius:12px;padding:12px 14px}'
+        '.model .row,.files .row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.model .action{display:flex;gap:8px;align-items:center}'
+        '.bar{height:10px;border-radius:99px;background:var(--surface-sunken,#080c0e);overflow:hidden;margin:6px 0}.bar span{display:block;height:100%;background:var(--accent,#ec6f3d);transition:width .4s}'
+        '.files{list-style:none;padding:0}.accept{display:block;margin-top:6px}form.inline{display:inline}.progress-panel pre{max-height:200px;overflow:auto}</style>'
+        '<script src="/static/setup.js" defer></script>'
+    )
+
+
 def _doctor_shell() -> str:
     """What /doctor returns immediately, before any check has run.
 
@@ -2128,7 +2513,7 @@ def _doctor() -> str:
         issues.append(
             f'<article class=choice-card><h2>Resolve production assumptions</h2><p>'
             f'{len(failed_checks)} cross-stage check{"s" if len(failed_checks) != 1 else ""} failed. '
-            'Open the technical report below for the exact remedies.</p></article>'
+            'Setup details are below.</p></article>'
         )
     ready_for_build = not issues and ready == len(workers)
     status_title = "Ready to create" if ready_for_build else "Setup needs attention"
@@ -2146,7 +2531,7 @@ def _doctor() -> str:
         '<section class="card hero"><p class=eyebrow>System readiness</p>'
         f'<h1>{html.escape(status_title)}</h1><p class=lede>{html.escape(status_copy)}</p>'
         '<div class=health>'
-        f'<span class="{"" if localdeploy else "down"}">Qwen reviewer ({html.escape(reviewer_url)}): {html.escape(localdeploy_detail)}</span>'
+        f'<span class="{"" if localdeploy else "down"}">AI reviewer ({html.escape(reviewer_url)}): {html.escape(localdeploy_detail)}</span>'
         f'<span class="{"" if comfy else "down"}">ComfyUI ({html.escape(comfy_url)}): {html.escape(comfy_detail)}</span>'
         f'<span class="{"" if config else "down"}">Text2Model Forge config: {"loaded" if config else "missing (copy machine.example.toml to config.local.toml)"}</span>'
         f'<span class="{"" if ready else "down"}">Workers ready: {ready}/{len(workers)}</span>'
@@ -2154,15 +2539,14 @@ def _doctor() -> str:
         f'{html.escape((hardware.primary.name if hardware.primary else "not detected"))}'
         f'{f" · {hardware.vram_total_gb} GB" if hardware.vram_total_gb else ""}</span></div>'
         f'<div class=hero-actions><a class="button primary" href=/new>Create an asset</a>'
-        '<a class="button secondary" href=/>Open projects</a></div></section>'
+        '<a class="button secondary" href=/>Projects</a></div></section>'
         f'<section><div class=section-head><div><p class=eyebrow>Next actions</p>'
         f'<h2>{"Nothing to fix" if not issues else "What to fix"}</h2></div></div>{issue_grid}</section>'
         '<details class="card advanced-drawer"><summary>Technical readiness report</summary>'
         + _preflight_html(hardware, checks, recommendation)
         + '<h2>Deterministic worker preflight</h2>'
         f'<ul class="decisions">{rows or "<li>No worker manifests were found.</li>"}</ul>'
-        '<p class=muted>Studio binds to loopback by default. Qwen proposes structured decisions; '
-        'it never executes code or edits artifacts.</p></details>'
+        '</details>'
     )
 
 
@@ -2183,7 +2567,7 @@ def _golden_dashboard(store: StudioStore) -> str:
             attempted += 1
             completed += int(run.state == "completed")
             progress = _run_progress(run)
-            action = f'<a class=button href="/run/{quote(run.run_id)}">Open latest run</a>'
+            action = f'<a class=button href="/run/{quote(run.run_id)}">Latest project</a>'
             state = html.escape(run.state)
         else:
             progress = 0
@@ -2236,6 +2620,14 @@ class StudioServer(NamedTuple):
         return f"http://{host}:{port}"
 
 
+def _ollama_url() -> str:
+    """Where the reviewer server lives: the configured URL, or Ollama's own default when nothing is configured yet."""
+    configured = str(studio_overrides(resolve_settings(profile="simple")).get("localdeploy_url") or "")
+    if not configured or ":8000" in configured or cloud_provider(configured):
+        return "http://127.0.0.1:11434"
+    return configured.rstrip("/").removesuffix("/v1")
+
+
 def build_server(
     workspace: Path,
     *,
@@ -2243,6 +2635,7 @@ def build_server(
     port: int = 8766,
     allow_non_loopback: bool = False,
     coordinator_factory=None,
+    installer_factory=None,
 ) -> StudioServer:
     """Construct the Studio HTTP server without running it.
 
@@ -2261,24 +2654,30 @@ def build_server(
         )
     store = StudioStore(workspace)
     csrf = secrets.token_urlsafe(32)
+    installer = (installer_factory or (lambda: ModelInstaller(ollama_url=_ollama_url())))()
 
     class Handler(BaseHTTPRequestHandler):
-        def _headers(self, status: HTTPStatus, content_type: str, length: int) -> None:
+        def _headers(
+            self, status: HTTPStatus, content_type: str, length: int, *,
+            immutable: bool = False, model_viewer: bool = False,
+        ) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(length))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable" if immutable else "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+                "default-src 'self'; img-src 'self' data: blob:; style-src 'unsafe-inline'; "
+                "form-action 'self'; frame-ancestors 'none'"
+                + ("; script-src 'self' 'wasm-unsafe-eval'" if model_viewer else ""),
             )
             self.end_headers()
 
         def page(self, title: str, body: str, status: HTTPStatus = HTTPStatus.OK) -> None:
             payload = _page(title, body)
-            self._headers(status, "text/html; charset=utf-8", len(payload))
+            self._headers(status, "text/html; charset=utf-8", len(payload), model_viewer="<model-viewer " in body)
             self.wfile.write(payload)
 
         def redirect(self, path: str) -> None:
@@ -2298,8 +2697,11 @@ def build_server(
                         _dashboard(store, csrf, show_archived=show_archived),
                     )
                 elif path == "/new":
-                    preset = parse_qs(parsed.query).get("prompt", [""])[0]
-                    self.page("New asset", _new_form(csrf, preset))
+                    query = parse_qs(parsed.query)
+                    provider = query.get("reviewer", [""])[0]
+                    if provider not in _REVIEWER_NAMES:
+                        raise ValueError("Unknown reviewer provider.")
+                    self.page("New project", _new_form(csrf, query.get("prompt", [""])[0], provider))
                 elif path == "/golden":
                     self.page("Golden corpus", _golden_dashboard(store))
                 elif path == "/doctor":
@@ -2307,6 +2709,19 @@ def build_server(
                 elif path == "/favicon.ico":
                     self._headers(HTTPStatus.OK, "image/svg+xml", len(_FAVICON))
                     self.wfile.write(_FAVICON)
+                elif path.startswith("/run/") and path.endswith("/report"):
+                    from .run_report import build_run_report
+
+                    run_id = unquote(path.split("/")[2])
+                    payload = build_run_report(
+                        store.load(run_id), lambda relative: _artifact_url(run_id, relative)
+                    ).encode("utf-8")
+                    self._headers(HTTPStatus.OK, "text/html; charset=utf-8", len(payload))
+                    self.wfile.write(payload)
+                elif path.startswith("/run/") and path.endswith("/reviewer"):
+                    run_id = unquote(path.split("/")[2])
+                    selected = parse_qs(parsed.query).get("call", [""])[0]
+                    self.page("Reviewer workflow", reviewer_workflow(store.load(run_id), store.run_root(run_id), selected))
                 elif path.startswith("/run/"):
                     parts = path.split("/")
                     if len(parts) >= 5 and parts[3] == "stage":
@@ -2320,9 +2735,9 @@ def build_server(
                     payload = STUDIO_JS.encode("utf-8")
                     self._headers(HTTPStatus.OK, "text/javascript; charset=utf-8", len(payload))
                     self.wfile.write(payload)
-                elif path == "/static/glb-viewer.js":
-                    payload = GLB_VIEWER_JS.encode("utf-8")
-                    self._headers(HTTPStatus.OK, "text/javascript; charset=utf-8", len(payload))
+                elif path == "/static/model-viewer-4.4.0.min.js":
+                    payload = (resource_root() / "static" / "model-viewer-4.4.0.min.js").read_bytes()
+                    self._headers(HTTPStatus.OK, "text/javascript; charset=utf-8", len(payload), immutable=True)
                     self.wfile.write(payload)
                 elif path == "/static/active-runs.js":
                     payload = ACTIVE_RUNS_JS.encode("utf-8")
@@ -2337,14 +2752,47 @@ def build_server(
                     self._headers(HTTPStatus.OK, "text/html; charset=utf-8", len(payload))
                     self.wfile.write(payload)
                 elif path in {"/api/setup/options", "/api/v1/system/setup-options"}:
-                    profile = parse_qs(parsed.query).get("profile", ["simple"])[0]
+                    query = parse_qs(parsed.query)
+                    profile = query.get("profile", ["simple"])[0]
                     if profile not in _available_profiles():
                         raise ValueError(f"unknown configuration profile: {profile}")
-                    payload = json.dumps(_setup_options(profile)).encode("utf-8")
+                    payload = json.dumps(_setup_options(profile, query.get("reviewer", [""])[0])).encode("utf-8")
                     self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(payload))
                     self.wfile.write(payload)
                 elif path == "/api/active-runs":
                     payload = json.dumps(_active_runs_payload(store)).encode("utf-8")
+                    self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(payload))
+                    self.wfile.write(payload)
+                elif path == "/setup":
+                    connected = parse_qs(parsed.query).get("connected", [""])[0]
+                    self.page("AI setup", _setup_page(installer, csrf, connected))
+                elif path == "/static/setup.js":
+                    payload = SETUP_JS.encode("utf-8")
+                    self._headers(HTTPStatus.OK, "text/javascript; charset=utf-8", len(payload))
+                    self.wfile.write(payload)
+                elif path == "/api/setup/progress":
+                    payload = json.dumps(installer.snapshot()).encode("utf-8")
+                    self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(payload))
+                    self.wfile.write(payload)
+                elif path == "/api/setup/models":
+                    import sys as _sys
+
+                    hardware = detect_hardware()
+                    platform = {"win32": "windows", "darwin": "darwin"}.get(_sys.platform, "linux")
+                    payload = json.dumps(
+                        {
+                            "platform": platform,
+                            "gpu_memory_gb": hardware.vram_total_gb,
+                            "recommended": recommended_models(hardware.vram_total_gb),
+                            "models": installer.overview(platform),
+                        }
+                    ).encode("utf-8")
+                    self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(payload))
+                    self.wfile.write(payload)
+                elif path == "/api/v1/judge-agreement":
+                    from .agreement import agreement_report
+
+                    payload = json.dumps(agreement_report(store.list()), indent=2).encode("utf-8")
                     self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(payload))
                     self.wfile.write(payload)
                 elif path == "/api/v1/projects":
@@ -2418,15 +2866,42 @@ def build_server(
                         raise ValueError("another Studio job is already running for this asset")
                     self.redirect("/run/" + quote(run_id))
                     return
-                values = _form(self)
+                source_upload: tuple[str, bytes] | None = None
+                lists: dict[str, list[str]] = {}
+                if path == "/runs" and self.headers.get("Content-Type", "").startswith("multipart/form-data"):
+                    fields = _multipart_form(self, max_bytes=21 * 1024 * 1024)
+                    chosen = fields.pop("source_image", None)
+                    if isinstance(chosen, tuple) and chosen[0] and chosen[1]:
+                        source_upload = chosen
+                    values = {key: value for key, value in fields.items() if isinstance(value, str)}
+                else:
+                    lists = _form_lists(self)
+                    values = {key: items[-1] for key, items in lists.items()}
                 if not secrets.compare_digest(values.get("csrf", ""), csrf):
                     raise ValueError("invalid form token")
                 if path == "/demo":
                     run_id = "tutorial-" + _slug().removeprefix("asset-")
                     application.create_tutorial(run_id)
                     self.redirect("/run/" + quote(run_id))
+                elif path == "/setup/reviewer":
+                    if host not in {"127.0.0.1", "::1", "localhost"}:
+                        raise ValueError("Set the provider API key in the environment for a shared Studio server.")
+                    provider = values.get("provider", "")
+                    try:
+                        connect_cloud(provider, values.get("api_key", "").strip())
+                    except ValueError as exc:
+                        self.page("AI setup", _setup_page(installer, csrf, key_error=str(exc)), HTTPStatus.BAD_REQUEST)
+                        return
+                    self.redirect("/setup?connected=" + quote(provider))
                 elif path == "/runs":
                     description = values.get("description", "").strip()
+                    held = None
+                    if source_upload is None and values.get("pending_image", "").strip():
+                        held = _held_picture(store.workspace, values["pending_image"].strip())
+                        source_upload = (held.name, held.read_bytes())
+                    image_extension = _picture_extension(source_upload[1]) if source_upload is not None else ""
+                    if not description and source_upload is not None:
+                        description = DEFAULT_IMAGE_BRIEF
                     if len(description) < 20:
                         raise ValueError("description must contain at least 20 characters")
                     if len(description) > 12000:
@@ -2466,8 +2941,12 @@ def build_server(
                     # create nothing.
                     missing = coordinator.missing_services(overrides)
                     if missing:
+                        pending_image = held.name if held is not None else (
+                            _hold_picture(store.workspace, source_upload[1], image_extension)
+                            if source_upload is not None else ""
+                        )
                         self.page(
-                            "Start your local AI services",
+                            "Finish AI setup",
                             _services_needed(
                                 missing,
                                 description,
@@ -2475,11 +2954,33 @@ def build_server(
                                 csrf,
                                 intended_use=intended_use,
                                 must_have_features=must_have,
+                                generation_options={
+                                    key: values[key] for key in (
+                                        "autonomy", "optimizer",
+                                        "concept_backend", "spec_strategy", "device_policy", "checkpoint",
+                                        "model", "concept_steps", "concept_cfg", "concept_candidates",
+                                        "reviewer_provider", "model_parameters", "surface_backend", "delivery_mode", "texture_size",
+                                    ) if values.get(key, "").strip()
+                                },
+                                pending_image=pending_image,
                             ),
                         )
                         return
                     run_id = _slug()
-                    application.create_project(run_id, description, overrides)
+                    if source_upload is not None:
+                        # The picture was validated above; store it inside the run and only then start the run, so
+                        # D0 and D1 can rely on it being there.
+                        image_bytes = source_upload[1]
+                        overrides["source_image"] = f"source/reference{image_extension}"
+                        project = application.create_project(run_id, description, overrides, start=False)
+                        target = store.run_root(run_id) / "source" / f"reference{image_extension}"
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(image_bytes)
+                        if held is not None:
+                            held.unlink(missing_ok=True)
+                        application.resume(run_id)
+                    else:
+                        application.create_project(run_id, description, overrides)
                     self.redirect("/run/" + quote(run_id))
                 elif path.startswith("/run/") and path.endswith("/decision"):
                     run_id = unquote(path.split("/")[2])
@@ -2538,6 +3039,23 @@ def build_server(
                     run_id = unquote(path.split("/")[2])
                     application.set_archived(run_id, True)
                     self.redirect("/")
+                elif path == "/setup/install":
+                    selected = lists.get("models", [])
+                    if not selected:
+                        raise ValueError("tick at least one model to download")
+                    installer.start(selected, accepted=set(lists.get("accept", [])))
+                    self.redirect("/setup")
+                elif path == "/setup/cancel":
+                    installer.cancel()
+                    self.redirect("/setup")
+                elif path == "/setup/remove":
+                    freed = installer.remove(values.get("model_id", ""))
+                    print(f"Text2Model Forge Studio removed {values.get('model_id')} ({freed / 1024**3:.2f} GB)")
+                    self.redirect("/setup")
+                elif path.startswith("/run/") and path.endswith("/confirm-release"):
+                    run_id = unquote(path.split("/")[2])
+                    store.confirm_release(run_id, values.get("confirmed_by", ""), "Confirmed in Studio.")
+                    self.redirect("/run/" + quote(run_id))
                 elif path.startswith("/run/") and path.endswith("/unarchive"):
                     run_id = unquote(path.split("/")[2])
                     application.set_archived(run_id, False)

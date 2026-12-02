@@ -1,0 +1,8 @@
+# Five stool runs on a warm stack: the speed target (docs/plan.md). The first run also loads every model.
+name = "stool-speed"
+repeat = 5
+max_run_minutes = 10
+
+[[case]]
+id = "stool"
+brief = "A single sturdy three-legged wooden workshop stool with a round worn seat, simple joinery, no moving parts, and neutral studio presentation."

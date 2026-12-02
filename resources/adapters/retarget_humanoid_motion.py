@@ -1183,12 +1183,33 @@ def _validate_and_render(
     height = max(point.z for point in rest_positions) - min(point.z for point in rest_positions)
     clips: dict[str, object] = {}
     finite = True
+    edges = worker.np.empty(len(obj.data.edges) * 2, dtype=worker.np.int32)
+    obj.data.edges.foreach_get("vertices", edges)
+    edges = edges.reshape(-1, 2)
+    rest_array = worker.np.asarray(rest_positions, dtype=worker.np.float64)
     evidence_frames: list[tuple[str, bpy.types.Action, int]] = []
     evidence_minimum: Vector | None = None
     evidence_maximum: Vector | None = None
     for clip_name, action in actions.items():
         start, end = ranges[clip_name]
-        samples = _frame_samples(start, end)
+        worst_strain: dict[str, object] | None = None
+        armature.animation_data.action = action
+        for frame in range(start, end + 1):
+            bpy.context.scene.frame_set(frame)
+            evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            evaluated_mesh = evaluated.to_mesh()
+            try:
+                coordinates = worker.np.empty(len(evaluated_mesh.vertices) * 3, dtype=worker.np.float32)
+                evaluated_mesh.vertices.foreach_get("co", coordinates)
+                coordinates = coordinates.reshape(-1, 3)
+                matrix = worker.np.asarray(evaluated.matrix_world, dtype=worker.np.float64)
+                world = coordinates @ matrix[:3, :3].T + matrix[:3, 3]
+                strain = worker.edge_strain(rest_array, world, edges)
+                if worst_strain is None or strain["edge_length_share_over_twice_rest_length"] > worst_strain["edge_length_share_over_twice_rest_length"]:
+                    worst_strain = {"frame": frame, **strain}
+            finally:
+                evaluated.to_mesh_clear()
+        samples = sorted(set(_frame_samples(start, end)) | {int(worst_strain["frame"])})
         excursion = {name: 0.0 for name in CRITICAL_BONES[clip_name]}
         pose_reports: list[dict[str, object]] = []
         positions: dict[str, dict[str, list[float]]] = {}
@@ -1229,6 +1250,7 @@ def _validate_and_render(
             "frame_start": start,
             "frame_end": end,
             "sampled_frames": samples,
+            "edge_strain_all_frames": worst_strain,
             "critical_bones": list(CRITICAL_BONES[clip_name]),
             "critical_joint_excursion_degrees": excursion,
             "critical_joint_positions": positions,

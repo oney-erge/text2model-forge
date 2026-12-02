@@ -57,6 +57,7 @@ REVIEWER_VRAM_GB: dict[str, float] = {
     "4b": 3.6,
     "7b": 5.6,
     "8b": 6.3,
+    "9b": 7.0,
     "12b": 8.9,
     "27b": 17.0,
 }
@@ -333,7 +334,9 @@ def recommend_stack(
         reasons.append(f"{total:.1f} GB total, minus {margin:.1f} GB headroom = {budget:.1f} GB.")
 
     affordable = [size for size, need in REVIEWER_VRAM_GB.items() if need <= budget]
-    reviewer = max(affordable, key=lambda size: REVIEWER_VRAM_GB[size]) if affordable else "3b"
+    # The qualified default is the 9B (qwen3.5:9b), whenever it fits; a bigger card does not change the recommendation.
+    reviewer = ("9b" if "9b" in affordable
+                else max(affordable, key=lambda size: REVIEWER_VRAM_GB[size]) if affordable else "3b")
     if not affordable:
         warnings.append(
             f"Even a 3B reviewer needs {REVIEWER_VRAM_GB['3b']:.1f} GB and only {budget:.1f} GB "
@@ -341,7 +344,7 @@ def recommend_stack(
             "between stages."
         )
     reasons.append(
-        f"Largest reviewer that fits entirely on the GPU: {reviewer} "
+        f"Recommended reviewer that fits entirely on the GPU: {reviewer} "
         f"(~{REVIEWER_VRAM_GB[reviewer]:.1f} GB). A model that does not fit spills to CPU, "
         "which is ~100x slower for a vision tower, not marginally slower."
     )

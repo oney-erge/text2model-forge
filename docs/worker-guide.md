@@ -1,8 +1,47 @@
 # Worker guide
 
-Text2Model Forge keeps model runtimes outside the compiler process. Each worker
-is declared by a portable manifest, invoked through a typed request/response
-file contract, and evaluated against separate qualification evidence.
+## Experimental: texture the existing mesh with TRELLIS.2
+
+The optional D8 backend uses the approved cutout and the current mesh as inputs. Its output is unwrapped by the
+model, then its UVs are transferred back only if every triangle matches the original geometry. The original vertex
+indices stay intact. The integrated mage smoke run preserved 360,000 triangles and matched its render silhouette;
+other assets, articulated and animated masters are not yet qualified. D8 currently accepts static masters only for
+this backend. It still requires review of the result.
+
+Install the qualified TRELLIS.2 environment described in [the WSL2 guide](environments/wsl2-setup.md), including CUDA,
+the TRELLIS.2 weights, and access to Meta's gated DINOv3 image encoder. The first use downloads missing weights.
+Check the terms of the image encoder and the TRELLIS.2 dependencies as well as the model's MIT license. The worker
+requires the clean source revision pinned in `trellis2_texture_worker.py`, and records model and input hashes. The
+selected receipt is included in portable bundles; its `not_evaluated` license status means that Studio's approval
+does not determine whether the model and its dependencies can be used for a particular release. A 24 GB
+GPU is the existing conservative admission estimate; the mage run was made on an RTX 5090.
+
+In the machine-local configuration, set the worker command. Keep `backend = "views"` to opt in per project in
+Studio, or set `backend = "trellis2"` to make this experimental worker the machine default:
+
+```toml
+[stage_defaults.D8]
+backend = "views"
+trellis2_command = [
+  "C:/path/to/text2model-forge/.venv/Scripts/python.exe",
+  "C:/path/to/text2model-forge/resources/adapters/trellis2_texture_launcher.py",
+  "--wsl-python", "/home/user/miniconda3/envs/trellis2/bin/python",
+  "--source", "/home/user/AssetForgeDarknessWorkers/TRELLIS.2",
+]
+trellis2_resolution = 512
+trellis2_texture_size = 1024
+```
+
+On Linux, the command can instead run the environment's Python with
+`resources/adapters/trellis2_texture_worker.py --source <checkout>`. The worker writes stdout and stderr under the
+surface attempt directory. Current execution starts a new model process for each attempt: the first measured mage
+run took about 62 seconds in the worker, excluding Blender renders and other stages. Do not assume the under-15-second
+target has been met.
+
+Text2Model Forge keeps model runtimes outside the compiler process. The standard workers
+are declared by portable manifests, invoked through a typed request/response
+file contract, and evaluated against separate qualification evidence. The experimental D8
+texture command above has a separate hash-checked receipt and is not yet a qualified standard worker.
 
 ## Sources of truth
 

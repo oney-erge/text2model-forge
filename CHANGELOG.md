@@ -17,6 +17,178 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **The run checklist now steers the whole run.** Requirements keep positions ("on the front", "around the middle"),
+  your words correct the model's list, and two system rows (one object, nothing floating) are added. The judge no longer
+  sees the whole brief, counts by locating parts, judges small colors and materials on a crop, and keeps verdicts per
+  candidate. Reviews are written from those verdicts instead of broad model reviews. Every applied repair is recorded,
+  verified, and stopped after two ineffective tries; `[optimizer].chooser` runs the model, preset or retry arm.
+  Studio, the report and MCP list the repairs; `scripts/scorecard.py` scores the judge on a labelled set.
+- **Faster painting and diagnostics.** Painting skips the atlas bake whose output the vertex colors replaced; vertex
+  projection runs in NumPy (4.1 s to 0.8 s on a 180k-vertex chest, same colors); the geometry diagnostic renders shared
+  views once (6.5 s to 4.8 s, same pictures); ComfyUI is polled every 0.25 s.
+- From the first live runs of the checklist: part questions quote your words for that part (parts of crates were not
+  recognised without them); painted features such as stripes are no longer judged on bare 3D shape; "no back panel" no
+  longer also asks for a panel at the back; objects are placed from boxes alone (the head question left them empty);
+  "middle" means the middle; a part named with a material is checked for it; a floating piece fails only the item on
+  its side.
+- A stripe whose requested color covers under 8% of the object now fails (faint scratches had passed), a stopper that
+  is not tan or brown is not cork, and "at one end" is asked as where, with a look from above.
+- **Motion limits are said at intake**: an animated asset without exactly one right-hand weapon is warned at D0.
+- Fixed: a correction applied at an AI-decided gate was recorded on a discarded copy of the run, so it was never
+  verified. Concurrent model calls no longer overwrite each other's records.
+
+- **Faster 3D step.** The launchers install a vectorized surface-net node into ComfyUI; the same Hunyuan3D mesh
+  comes out and the shape job takes about half as long.
+- **Your requirements are judged one by one.** D0 lists what the brief asks for (parts, counts, materials, colors,
+  which hand, shapes, states, absences), each quoting your words. D1, D2, D3, D8 and D10 judge every requirement they
+  can show with the brief, measured numbers and chosen pictures; a failure rejects the attempt, and the optimizer
+  words the repair, repaints (`surface.repaint`) or routes the defect from the final check back to the concept, 3D or
+  paint. Verdicts per stage appear in Studio, the run report, `make`, campaigns and MCP status. A green asset is now
+  drawn on a magenta or blue backdrop instead of being keyed away with a green one, and painting starts from the
+  requested color.
+- **Autonomy levels 1 to 3** (`[autonomy]`): who signs off at each gate. AI-judge decisions use the same append-only,
+  hash-bound record, tagged `actor = "ai_judge"`; an AI-approved final asset is not releasable until a person runs
+  `confirm-release`. See `docs/autonomy-and-optimizer.md`.
+- **Judge-and-optimizer loop** (`[optimizer]`, on by default): a failed D2 or D3 attempt, or an AI-rejected D1 gate,
+  gets one typed, bounded correction from the vision model; blinded two-order A/B comparison keeps the best attempt;
+  every episode is logged. D3 hard-gate failures are corrected instead of ending the stage.
+- `text2model-forge make`, `export`, `report`, `confirm-release`, `judge-agreement`, `experiment` and
+  `score-preferences`; a portable export bundle with a hash manifest; a per-run HTML report.
+- `text2model-forge mcp`: a stdio Model Context Protocol server with typed tools.
+- **Image-first projects**: a reference image (CLI, Studio upload or MCP) is cut out deterministically and used as the
+  concept candidate; no learned matting model is involved.
+- Studio **Set up** page: model catalog with sizes, licences and pinned SHA-256, resumable verified downloads with
+  per-file progress, reviewer-model pull, and a header indicator while a download runs.
+- Pinned, checksum-verified portable Blender 4.5.17 LTS in the Linux and Windows installers; `--concept-model`
+  (Z-Image Turbo by default, about 12 GB, instead of Qwen Image 2512 at about 30 GB).
+- Output budgets by intended use, checked at D9; judge-versus-human agreement report.
+- `scripts/fresh-machine-check.sh` and a CI workflow that runs it on four distributions.
+- **Brief checks**: D1 checks every concept against what the brief counts (legs, wheels, drawers, one object, round
+  seat), adds prompt words that make the image model draw them, and keeps generating until one passes.
+- **Measured gates**: D2, D3 and D10 reject on measured geometry (supports, seat, sheets, strands, floating pieces,
+  holes, budget). Static D10 defaults to a checklist verdict when measured and visual results are available. `shadow` retains the broad review for comparison.
+- Directional sprite QA compares whole clips across directions, ignores fully transparent RGB and flags side views that may face the same way. [Directional consistency](docs/sprite-renderer.md#directional-consistency)
+- `judge-bench`, `profile` and `campaign` commands; run tracing (`trace.jsonl`, model calls, `env.json`);
+  `docs/pipeline.md` and `docs/run-data.md`.
+- `hands-off` profile: never asks and releases AI-approved assets.
+
+### Changed
+
+- `qwen3.5:9b` is the default reviewer (installer, launchers and profiles, through Ollama). Hidden reasoning is off for
+  structured calls unless a caller asks for it.
+
+### Fixed
+
+- Paint cameras were framed from the spec's size in metres while the mesh is in the generator's units, so the seat
+  and feet were never painted (28% of vertices on a 0.45 m stool, failing D8).
+- Backdrop seen through the subject (between a stool's legs) stayed in the cutout and became solid walls.
+- Every model call spent its token budget on hidden reasoning before retrying; AI approvals were all marked
+  "needs attention"; the D2/D3 reviewer rejected untextured meshes for missing wood grain.
+- A small hole could lose a measured leg, and a thin seat read as separate regions.
+
+- D2 is decided by its measured checks and one "same parts as the concept" question. The broad review it replaces
+  vetoed 28 of 54 failed mesh attempts in the 27 November campaigns although every measured check passed.
+- The optimizer repairs instead of guessing: a failed check produces a labelled failure card (where the stage sits,
+  the failed check and its value, what is normal there, what earlier attempts changed and did) and a short list of
+  changes from a versioned repair playbook. The model names the check it targets and the episode records whether it
+  was fixed. Seeds are drawn by code. A defect the concept caused (a hidden leg rebuilt as an extra one) can be routed
+  back to D1, with the playbook wording what the new drawing must show (never for a supplied picture). Software errors
+  and reviewer outages no longer reach the optimizer.
+- The thin-sheet and strand measurements no longer count the corners of solid parts (a plain cube reported four to
+  ten "ambiguous strands"). Measuring a cleaned mesh takes 0.5 s instead of 2.4 s.
+- The repair shortlist shows what each change actually did in saved runs, with plain retry as the baseline.
+- The surface mediator runs only when the surface review raises a problem.
+- Generated characters are checked for franchise likeness at D1 (the reviewer names the copied character or writes
+  none). An unsure final visual answer gets one second look with the renders cropped to the asset. After a
+  rollback, a correction no longer builds on settings from discarded attempts.
+- Painting caps its sampler steps at 10 (`stages.D8.steps`): on a stool, crate and chair the bake took 19.5 s instead
+  of 28 s with no visible difference. The cap never raises a Turbo checkpoint's own count.
+- Native Windows: painting looked for its models in the Linux ComfyUI folder, so D8 always failed and **Set up**
+  downloaded where ComfyUI does not read. The installer now unpacks ComfyUI with Windows' own `tar` (no 7-Zip, no
+  administrator prompt), resumes interrupted downloads and no longer prints internal JSON and worker lists.
+- Three-legged briefs: concepts now draw the single leg at the back (a front leg hid a fourth one from the image-to-3D
+  model), the leg count no longer drops that farther leg, and an unreliable "every leg reaches the floor" check is gone.
+- Props were prompted with character instructions (a standalone sword was drawn held by a person), and characters
+  carrying nothing were given a sword and shield.
+- Long thin subjects (swords, spears) failed the D1 framing gate; a concept whose subject was keyed away with the green
+  backdrop passed it.
+- The D1 reviewer counted the green cut-out backdrop as a defect; a reviewer pick of an unoffered base failed the run;
+  a veto that named no defect kept regenerating concepts that met the brief.
+- D8 measured the paint change over the whole frame (failing thin objects), started "oak" gray and "weathered"
+  materials red. Clean motion and surface verdicts no longer mark a result "needs attention".
+- Animation: the motion stage, `doctor` and `make --animate` name the CC0 donor download; an unarmed character stops
+  at motion with a plain reason instead of a Blender traceback. The completion page says which check failed.
+
+- A stock Ubuntu or Debian install failed on its first command (`python3` without `python3-venv`; the `uv` fallback
+  made an environment without pip, and an environment that cannot install packages was treated as healthy), and
+  `repair` could not recover it.
+- The Ollama installer step failed without `zstd` and reported the wrong cause.
+- `StudioCoordinator.submit()` silently dropped a decision that arrived while the drive thread was finishing, leaving
+  the run `running` with nothing driving it.
+- `concept_review_limit` defaulted to 3 while the qualified reviewer accepts one or two images, so the first live D1
+  review of a three-candidate run failed with "accepts one or two concept images". It is now capped at 2; the extra
+  candidates are still generated and selectable.
+- A fresh install could not complete stage D8: neither launcher nor the Studio installer fetched the depth ControlNet
+  (`controlnet_depth_sdxl_xinsir.safetensors`, 2.5 GB, Apache-2.0) that the surface pass loads, so ComfyUI refused the
+  workflow with an HTTP 400 after D1-D3 had already run. Found by the clean-container autopilot run. Both launchers and
+  the **Set up** page now install it, and Doctor has a check that names the missing file and the fix.
+- No install could pass stage D8: its lineage gate requires the painting weights' hashes in a model registry that
+  nothing wrote. Studio now records a file whose SHA-256 matches the pinned catalog value; any other is registered by
+  a person (`register-model`). D8 checks this before painting.
+- A static prop failed D8's coverage gate because every view looked down at it; static assets are now also painted
+  from below (on a three-legged stool, unseen vertices fell from 8.2% to 1.4%). The 8% gate is unchanged.
+- `make --image` and the MCP `create_asset` tool with `image_path` always failed ("studio run already exists"):
+  the picture was written into the run folder before the run was created.
+- The Set up page's **Remove** buttons were nested forms, so once any model was installed, **Download selected
+  models** did nothing and **Remove** started a download.
+- MCP decisions were recorded as a person's, and an agent could confirm its own release. They are now recorded as
+  an agent's, and `confirm_release` is no longer an MCP tool.
+- The retry after "start your AI services" dropped the reference image and the autonomy and correction choices. A
+  picture alone now starts a project in Studio and MCP, as it did on the command line.
+- The run time budget counted time spent waiting at gates, and `make --resume` ignored `--max-minutes`. The unused
+  `max_stage_minutes` setting is removed.
+- Reports said "within budget" for runs that never delivered a model, and repeated experiment trials overwrote
+  each other in the paired comparison.
+- Painted surfaces came out pale and washed out: sRGB pixels were written into Blender's linear vertex colour, which
+  encoded them twice. Vertices no camera saw now take the mean painted colour instead of an olive marker.
+- D8 painted SDXL base with Turbo-model settings (7 steps, CFG 2.5), flattening every surface; the settings now follow
+  the checkpoint. Its built-in style asked for dark-fantasy blackened metal on any asset; it is now neutral, and an
+  asset's look comes from its own brief.
+- A game asset shipped at three times its triangle budget: cleanup now decimates to fit the budget.
+- D10's AI "review" was written by code with a fixed confidence, so autopilot approved the final asset without looking
+  at it. The reviewer model now compares the delivery board with the approved concept.
+- The optimizer's corrections did not accumulate: each retry applied only the newest one, so a mesh needing both a
+  remesh and a fragment filter never got both. Corrections now build on the best (or last) attempt's settings.
+- A failed cleanup said only "failed the topology gates"; it now says which checks failed and by how much, which is
+  also what the optimizer sees.
+- The proposal schema cache was keyed by operation names, so a run could be offered a 3D backend only available to
+  an earlier one.
+- Exported run reports no longer carry local paths from worker errors, and Studio no longer calls an AI-approved,
+  unconfirmed asset "ready".
+- A reviewer answering `"confidence": 100` had its whole review discarded as unavailable.
+- The surface pass's ComfyUI client threw away the explanation ComfyUI sends with a 400 (which file or node it
+  rejected), leaving "Bad Request". The explanation is now part of the error.
+- The AI judge no longer treats its own failed review (a timeout or error placeholder) as a rejection of the work: it
+  goes straight to the stuck policy, and picks by deterministic quality score when it has to ship blind.
+- The optimizer only offers an image-to-3D backend that can run here, and a correction that crashes is rolled back
+  (recorded as `failed_to_run`, never proposed again) instead of failing the stage. Both were found on the first
+  live autopilot run, where the judge correctly caught a four-legged stool but proposed a backend that was not installed.
+- On Linux and macOS the model install script (`install_qwen_image_edit_models.py`) linked Hugging Face's symlinked
+  cache entry and left a dangling link, so a full local install failed on a clean Ubuntu at the first model. It now
+  resolves the link and names files from the requested filename. Found by the fresh-machine run, reproduced on the old
+  script on real Linux, regression-tested.
+- A freshly cloned ComfyUI refused to start from the launchers (`main.py: error: unrecognized arguments: --normalvram`),
+  because current ComfyUI removed the flag. Both launchers now pass only the flags `main.py --help` advertises. Found
+  by the fresh-machine run after the model install succeeded.
+- A correction that fails for any reason, memory included, is rolled back before the generic out-of-memory retry (which
+  used to replace it with settings the backend ignores), and a crash past the stage's attempt limit opens the gate on the
+  best attempt instead of failing the run. The crashed attempt gets its own review record, so an autopilot gate decides.
+- `make --out` writes a partial bundle (best geometry, report, hash manifest, marked `geometry_only`) when a run fails.
+- Launchers no longer say "Asset Forge", and a core install no longer announces that it is starting AI services.
+
+### Added (earlier in this release)
+
+
 - Public-release security, contribution, support, licensing, and release
   infrastructure.
 - Static-prop golden-corpus specification and evidence contract.

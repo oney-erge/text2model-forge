@@ -1,0 +1,210 @@
+{
+ "version": 1,
+ "runs_read": 76,
+ "entries": [
+  {
+   "stage": "D2",
+   "check": "sheets",
+   "operation": "geometry.reseed",
+   "fixed": 0,
+   "not_fixed": 1,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 12,
+   "runs": [
+    "character-6bd548a/character-1"
+   ]
+  },
+  {
+   "stage": "D2",
+   "check": "sheets",
+   "operation": "geometry.set_quality",
+   "fixed": 3,
+   "not_fixed": 2,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 76,
+   "runs": [
+    "native-optimizer-ab-699933f/crate-optimizer-on-2",
+    "native-optimizer-ab-699933f/crate-optimizer-on-3",
+    "native-optimizer-ab-d44d590/crate-optimizer-on-2",
+    "static-props-d0c4f3f/barrel-default-1",
+    "static-props-ee48647/crate-default-1"
+   ]
+  },
+  {
+   "stage": "D2",
+   "check": "sheets",
+   "operation": "retry",
+   "fixed": 3,
+   "not_fixed": 8,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 35,
+   "runs": [
+    "native-optimizer-ab-699933f/crate-optimizer-off-2",
+    "native-optimizer-ab-699933f/crate-optimizer-off-3",
+    "native-optimizer-ab-d44d590/crate-optimizer-off-1",
+    "native-optimizer-ab-d44d590/crate-optimizer-off-2",
+    "native-optimizer-ab-d44d590/crate-optimizer-off-3",
+    "native-optimizer-ab-d44d590/crate-optimizer-on-3",
+    "static-props-ee48647/barrel-default-1"
+   ]
+  },
+  {
+   "stage": "D2",
+   "check": "supports",
+   "operation": "geometry.set_quality",
+   "fixed": 0,
+   "not_fixed": 1,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 55,
+   "runs": [
+    "smoke-d35580b/stool-default-1"
+   ]
+  },
+  {
+   "stage": "D2",
+   "check": "supports",
+   "operation": "retry",
+   "fixed": 2,
+   "not_fixed": 4,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 19,
+   "runs": [
+    "native-optimizer-ab-699933f/chair-optimizer-off-2",
+    "native-optimizer-ab-d44d590/stool-optimizer-on-1",
+    "smoke-19deec6/stool-default-1",
+    "stool-speed-24edd66/stool-default-2",
+    "stool-speed-24edd66/stool-default-3",
+    "stool-speed-24edd66/stool-default-4"
+   ]
+  },
+  {
+   "stage": "D3",
+   "check": "floating",
+   "operation": "cleanup.set_component_policy",
+   "fixed": 0,
+   "not_fixed": 1,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 11,
+   "runs": [
+    "static-props-ee48647/sword-default-1"
+   ]
+  },
+  {
+   "stage": "D3",
+   "check": "floating",
+   "operation": "cleanup.set_voxel_remesh",
+   "fixed": 0,
+   "not_fixed": 1,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 17,
+   "runs": [
+    "static-props-ee48647/crate-default-1"
+   ]
+  },
+  {
+   "stage": "D3",
+   "check": "sheets",
+   "operation": "cleanup.set_voxel_remesh",
+   "fixed": 1,
+   "not_fixed": 1,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 17,
+   "runs": [
+    "native-optimizer-ab-699933f/crate-optimizer-on-2",
+    "static-props-ee48647/crate-default-1"
+   ]
+  },
+  {
+   "stage": "D3",
+   "check": "sheets",
+   "operation": "retry",
+   "fixed": 0,
+   "not_fixed": 4,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 18,
+   "runs": [
+    "native-optimizer-ab-699933f/crate-optimizer-off-3",
+    "native-optimizer-ab-d44d590/crate-optimizer-off-2"
+   ]
+  },
+  {
+   "stage": "D3",
+   "check": "strands",
+   "operation": "cleanup.set_component_policy",
+   "fixed": 0,
+   "not_fixed": 1,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 21,
+   "runs": [
+    "armed-character-0a61b04/character-1"
+   ]
+  },
+  {
+   "stage": "D3",
+   "check": "strands",
+   "operation": "cleanup.set_voxel_remesh",
+   "fixed": 0,
+   "not_fixed": 1,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 14,
+   "runs": [
+    "native-optimizer-ab-699933f/crate-optimizer-on-1"
+   ]
+  },
+  {
+   "stage": "D3",
+   "check": "strands",
+   "operation": "retry",
+   "fixed": 0,
+   "not_fixed": 6,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 14,
+   "runs": [
+    "native-optimizer-ab-699933f/crate-optimizer-off-3",
+    "native-optimizer-ab-d44d590/crate-optimizer-off-1",
+    "native-optimizer-ab-d44d590/crate-optimizer-off-2"
+   ]
+  },
+  {
+   "stage": "D3",
+   "check": "supports",
+   "operation": "cleanup.set_component_policy",
+   "fixed": 0,
+   "not_fixed": 4,
+   "regressed": 0,
+   "inconclusive": 0,
+   "median_seconds": 13,
+   "runs": [
+    "native-optimizer-ab-d44d590/stool-optimizer-on-1",
+    "smoke-19deec6/stool-default-1",
+    "stool-speed-24edd66/stool-default-3",
+    "stool-speed-24edd66/stool-default-4"
+   ]
+  },
+  {
+   "stage": "D3",
+   "check": "supports",
+   "operation": "cleanup.set_voxel_remesh",
+   "fixed": 0,
+   "not_fixed": 0,
+   "regressed": 1,
+   "inconclusive": 0,
+   "median_seconds": 27,
+   "runs": [
+    "stool-speed-24edd66/stool-default-2"
+   ]
+  }
+ ]
+}

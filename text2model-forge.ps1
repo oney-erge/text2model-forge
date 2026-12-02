@@ -11,7 +11,10 @@ param(
 
     [string]$Workspace = "",
     [string]$RuntimeRoot = "",
-    [string]$ReviewerModel = "qwen3-vl:8b-instruct",
+    [string]$ReviewerModel = "qwen3.5:9b",
+
+    [ValidateSet("z-image", "qwen-image", "both")]
+    [string]$ConceptModel = "z-image",
 
     [ValidateRange(1, 5)]
     [int]$MaxAttempts = 3,
@@ -34,7 +37,7 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
 
 $script:RepoRoot = [IO.Path]::GetFullPath($PSScriptRoot)
 . (Join-Path $script:RepoRoot "scripts\install-utils.ps1")
-Initialize-Install -RepositoryRoot $script:RepoRoot -ProductName "Asset Forge"
+Initialize-Install -RepositoryRoot $script:RepoRoot -ProductName "Text2Model Forge"
 if (-not $Workspace) {
     $Workspace = Join-Path $env:USERPROFILE "Text2ModelForgeRuns"
 }
@@ -53,6 +56,15 @@ $ComfyArchiveUrl = "https://github.com/comfyanonymous/ComfyUI/releases/latest/do
 $PythonInstallerUrl = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
 $OllamaInstallerUrl = "https://ollama.com/download/OllamaSetup.exe"
 $SdxlUrl = "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors"
+# Stage D8 holds the painted surface to the mesh's true depth with this ControlNet (Apache-2.0, 2.5 GB) and asks
+# ComfyUI for it by the destination name below. Without it D8 fails with a bare HTTP 400 on a fresh install.
+$DepthControlNetUrl = "https://huggingface.co/xinsir/controlnet-depth-sdxl-1.0/resolve/main/diffusion_pytorch_model.safetensors"
+# The pipeline's Blender scripts were qualified on 4.5 LTS. Windows installs this pinned, checksum-verified portable
+# build per user instead of whatever WinGet currently offers. The checksum is pinned here, not fetched, so a
+# tampered mirror is detected; the same archive was independently verified on 25 November 2026.
+$BlenderVersion = "4.5.17"
+$BlenderWindowsUrl = "https://ftp.nluug.nl/pub/graphics/blender/release/Blender4.5/blender-4.5.17-windows-x64.zip"
+$BlenderWindowsSha256 = "282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d"
 $HunyuanUrl = "https://huggingface.co/Comfy-Org/hunyuan3D_2.0_repackaged/resolve/main/split_files/hunyuan3d-dit-v2_fp16.safetensors"
 $PipVersion = "26.2.1"
 $SetuptoolsVersion = "84.2.1"
@@ -146,50 +158,14 @@ function Invoke-WingetInstall {
 
 function Save-Download {
     param([string]$Url, [string]$Destination, [string]$Label)
-    $directory = Split-Path -Parent $Destination
-    New-Item -ItemType Directory -Force -Path $directory | Out-Null
     if (Test-Path -LiteralPath $Destination) {
         Write-Host "$Label is already downloaded."
         return
     }
-    $partial = "$Destination.partial"
-    Invoke-WithRetry "$Label download" {
-        if (Test-Path -LiteralPath $partial) {
-            Remove-Item -LiteralPath $partial -Force
-        }
-        if (Get-Command Start-BitsTransfer -ErrorAction SilentlyContinue) {
-            $job = Start-BitsTransfer -Source $Url -Destination $partial -DisplayName $Label -Asynchronous
-            try {
-                while ($job.JobState -in @("Queued", "Connecting", "Transferring", "TransientError")) {
-                    $job = Get-BitsTransfer -Id $job.Id
-                    $downloadPercent = 0
-                    if ($job.BytesTotal -gt 0) {
-                        $downloadPercent = [Math]::Round(($job.BytesTransferred / $job.BytesTotal) * 100)
-                    }
-                    Write-Progress -Id 2 -ParentId 1 -Activity $Label -Status "$downloadPercent%" -PercentComplete $downloadPercent
-                    if ($job.JobState -eq "TransientError") {
-                        throw $job.ErrorDescription
-                    }
-                    Start-Sleep -Milliseconds 500
-                }
-                if ($job.JobState -ne "Transferred") {
-                    throw "BITS ended in state $($job.JobState): $($job.ErrorDescription)"
-                }
-                Complete-BitsTransfer -BitsJob $job
-            }
-            catch {
-                Remove-BitsTransfer -BitsJob $job -Confirm:$false -ErrorAction SilentlyContinue
-                throw
-            }
-            finally {
-                Write-Progress -Id 2 -ParentId 1 -Activity $Label -Completed
-            }
-        }
-        else {
-            Invoke-WebRequest -Uri $Url -OutFile $partial -UseBasicParsing
-        }
-        Move-Item -LiteralPath $partial -Destination $Destination -Force
-    }
+    # Resumes a partial file, retries over HTTP/1.1 and fails on HTTP errors (scripts/install-utils.ps1). The
+    # previous version deleted the partial before every retry, so a 7 GB checkpoint started over.
+    Write-Host "Downloading $Label"
+    Save-InstallDownload -Url $Url -Destination $Destination -Label $Label
 }
 
 function Test-PythonExecutable {
@@ -200,6 +176,13 @@ function Test-PythonExecutable {
         return ($LASTEXITCODE -eq 0 -and [version]$version.Trim() -ge [version]"3.12")
     }
     catch { return $false }
+}
+
+function Test-VenvHealthy {
+    param([string]$Path)
+    if (-not (Test-PythonExecutable $Path)) { return $false }
+    & $Path -m pip --version *> $null
+    return ($LASTEXITCODE -eq 0)
 }
 
 function Find-Python {
@@ -267,10 +250,10 @@ function Ensure-Core {
     Write-Step "Checking Python and the Text2Model Forge environment"
     $systemPython = Find-Python
     if (-not $systemPython) { $systemPython = Install-Python }
-    if (-not (Test-PythonExecutable $script:VenvPython)) {
+    if (-not (Test-VenvHealthy $script:VenvPython)) {
         if (Test-Path -LiteralPath (Split-Path -Parent $script:VenvPython)) {
             Invoke-WithRetry "virtual environment repair" {
-                Invoke-Native $systemPython @("-m", "venv", "--upgrade", (Join-Path $script:RepoRoot ".venv"))
+                Invoke-Native $systemPython @("-m", "venv", "--clear", (Join-Path $script:RepoRoot ".venv"))
             }
         }
         else {
@@ -403,16 +386,37 @@ function Ensure-Reviewer {
     }
 }
 
-function Resolve-SevenZip {
+function Expand-ComfyArchive {
+    param([string]$Archive, [string]$Destination)
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    $sevenZip = Find-SevenZip
+    # Windows' own tar (libarchive) unpacks the archive without installing anything: 7-Zip is a machine-wide installer,
+    # so a standard user would have been asked for an administrator password.
+    $tar = Join-Path $env:SystemRoot "System32\tar.exe"
+    if (-not $sevenZip -and (Test-Path -LiteralPath $tar)) {
+        Invoke-WithRetry "ComfyUI extraction with Windows tar" { Invoke-Native $tar @("-xf", $Archive, "-C", $Destination) } 1
+        return
+    }
+    if (-not $sevenZip) { $sevenZip = Resolve-SevenZip }
+    Invoke-WithRetry "ComfyUI extraction" {
+        Invoke-Native $sevenZip @("x", $Archive, "-o$Destination", "-y")
+    }
+}
+
+function Find-SevenZip {
     $command = Get-Command 7z -ErrorAction SilentlyContinue
     if ($command) { return $command.Source }
     $candidate = Join-Path $env:ProgramFiles "7-Zip\7z.exe"
     if (Test-Path -LiteralPath $candidate) { return $candidate }
+    return $null
+}
+
+# Only reached on a Windows without tar.exe.
+function Resolve-SevenZip {
     if (Invoke-WingetInstall "7zip.7zip" "7-Zip") {
         Refresh-ProcessPath
-        $command = Get-Command 7z -ErrorAction SilentlyContinue
-        if ($command) { return $command.Source }
-        if (Test-Path -LiteralPath $candidate) { return $candidate }
+        $found = Find-SevenZip
+        if ($found) { return $found }
     }
     throw "7-Zip is required to extract the official ComfyUI portable archive."
 }
@@ -427,17 +431,26 @@ function Ensure-ComfyUI {
     }
     $archive = Join-Path $RuntimeRoot "downloads\ComfyUI_windows_portable_nvidia.7z"
     Save-Download $ComfyArchiveUrl $archive "ComfyUI portable"
-    $sevenZip = Resolve-SevenZip
-    New-Item -ItemType Directory -Force -Path $RuntimeRoot | Out-Null
-    Invoke-WithRetry "ComfyUI extraction" {
-        Invoke-Native $sevenZip @("x", $archive, "-o$RuntimeRoot", "-y")
-    }
+    Expand-ComfyArchive $archive $RuntimeRoot
     if (-not ((Test-Path -LiteralPath $comfyPython) -and (Test-Path -LiteralPath $comfyMain))) {
         throw "The ComfyUI archive extracted without the expected portable folder at $script:ComfyRoot."
     }
 }
 
+function Install-ComfyNodes {
+    # Our own ComfyUI nodes (the vectorized surface net); copied on every start so an update is picked up.
+    $target = Join-Path $script:ComfyRoot "ComfyUI\custom_nodes"
+    $source = Join-Path $script:RepoRoot "resources\comfy_nodes"
+    if (-not (Test-Path -LiteralPath $target) -or -not (Test-Path -LiteralPath $source)) { return }
+    foreach ($node in Get-ChildItem -LiteralPath $source -Directory) {
+        $destination = Join-Path $target $node.Name
+        New-Item -ItemType Directory -Force -Path $destination | Out-Null
+        Copy-Item -Path (Join-Path $node.FullName "*.py") -Destination $destination -Force
+    }
+}
+
 function Start-ComfyUI {
+    Install-ComfyNodes
     if (Test-Url "http://127.0.0.1:8188/system_stats") { return }
     $python = Join-Path $script:ComfyRoot "python_embeded\python.exe"
     if (-not (Test-Path -LiteralPath $python)) {
@@ -448,7 +461,12 @@ function Start-ComfyUI {
     New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
     $arguments = @("-s", "ComfyUI\main.py", "--listen", "127.0.0.1", "--port", "8188", "--windows-standalone-build")
     if ($Gpu -in @("auto", "nvidia")) {
-        $arguments += @("--normalvram", "--reserve-vram", "0.75", "--preview-method", "none")
+        # ComfyUI removes and renames flags between releases and an unrecognised one stops it starting; pass only
+        # what this copy advertises.
+        $comfyHelp = (& $python -s (Join-Path $script:ComfyRoot "ComfyUI\main.py") --help 2>&1 | Out-String)
+        foreach ($flag in @(@("--normalvram"), @("--reserve-vram", "0.75"), @("--preview-method", "none"))) {
+            if ($comfyHelp.Contains($flag[0])) { $arguments += $flag }
+        }
     }
     elseif ($Gpu -eq "cpu") { $arguments += "--cpu" }
     Start-Process -FilePath $python -ArgumentList $arguments -WorkingDirectory $script:ComfyRoot `
@@ -473,11 +491,21 @@ function Ensure-AiModels {
     Write-Step "Installing selected text-to-2D and image-to-3D models"
     New-Item -ItemType Directory -Force -Path $script:ComfyModels | Out-Null
     if ($SelectedStack -eq "qwen") {
-        Invoke-WithRetry "Qwen Image 2512 model install" {
-            Invoke-Native $script:VenvPython @(
-                (Join-Path $script:RepoRoot "resources\adapters\install_qwen_image_edit_models.py"),
-                "--models-root", $script:ComfyModels, "--profile", "image-2512"
-            )
+        if ($ConceptModel -in @("z-image", "both")) {
+            Invoke-WithRetry "Z-Image Turbo model install" {
+                Invoke-Native $script:VenvPython @(
+                    (Join-Path $script:RepoRoot "resources\adapters\install_qwen_image_edit_models.py"),
+                    "--models-root", $script:ComfyModels, "--profile", "z-image-turbo"
+                )
+            }
+        }
+        if ($ConceptModel -in @("qwen-image", "both")) {
+            Invoke-WithRetry "Qwen Image 2512 model install" {
+                Invoke-Native $script:VenvPython @(
+                    (Join-Path $script:RepoRoot "resources\adapters\install_qwen_image_edit_models.py"),
+                    "--models-root", $script:ComfyModels, "--profile", "image-2512"
+                )
+            }
         }
     }
     $sdxlLicense = "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md"
@@ -488,6 +516,9 @@ function Ensure-AiModels {
     else {
         Write-Warning "SDXL was skipped. SDXL concept generation and the D8 ComfyUI surface pass need an installed checkpoint."
     }
+    # The surface pass also needs its depth ControlNet; it has no separate terms, so it is not gated.
+    New-Item -ItemType Directory -Force -Path (Join-Path $script:ComfyModels "controlnet") | Out-Null
+    Save-Download $DepthControlNetUrl (Join-Path $script:ComfyModels "controlnet\controlnet_depth_sdxl_xinsir.safetensors") "SDXL depth ControlNet"
     if (-not $SkipImageTo3D) {
         $hunyuanLicense = "https://huggingface.co/tencent/Hunyuan3D-2/blob/main/LICENSE"
         if (Confirm-License "Hunyuan3D-2" $hunyuanLicense ([bool]$AcceptHunyuanLicense)) {
@@ -501,6 +532,8 @@ function Ensure-AiModels {
 }
 
 function Find-Blender {
+    $pinned = Join-Path $RuntimeRoot "tools\blender-$BlenderVersion-windows-x64\blender.exe"
+    if (Test-Path -LiteralPath $pinned) { return $pinned }
     $command = Get-Command blender -ErrorAction SilentlyContinue
     if ($command) { return $command.Source }
     $root = Join-Path $env:ProgramFiles "Blender Foundation"
@@ -512,9 +545,35 @@ function Find-Blender {
     return $null
 }
 
+function Install-PinnedBlender {
+    $archive = Join-Path $RuntimeRoot "downloads\blender-$BlenderVersion-windows-x64.zip"
+    $target = Join-Path $RuntimeRoot "tools\blender-$BlenderVersion-windows-x64"
+    Save-Download $BlenderWindowsUrl $archive "Blender $BlenderVersion LTS (portable, ~380 MB)"
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+    if ($actual -ne $BlenderWindowsSha256) {
+        Remove-Item -LiteralPath $archive -Force
+        throw "The Blender download did not match its pinned checksum and was removed."
+    }
+    $staging = "$target.partial"
+    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+    Expand-Archive -LiteralPath $archive -DestinationPath $staging -Force
+    $inner = Get-ChildItem -LiteralPath $staging -Directory | Select-Object -First 1
+    Move-Item -LiteralPath $inner.FullName -Destination $target
+    Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Ensure-Blender {
     Write-Step "Checking Blender"
     $blender = Find-Blender
+    if (-not $blender) {
+        try {
+            Invoke-WithRetry "pinned Blender install" { Install-PinnedBlender }
+            $blender = Find-Blender
+        }
+        catch { Write-Warning "The pinned Blender install failed ($($_.Exception.Message)); trying WinGet." }
+    }
     if (-not $blender) {
         if (-not (Invoke-WingetInstall "BlenderFoundation.Blender" "Blender")) {
             Write-Warning "Blender was not installed. Studio starts, but Blender-backed D3-D10 stages remain unavailable."
@@ -538,15 +597,27 @@ function Ensure-LocalConfig {
     Write-Step "Checking machine-local configuration"
     $path = Join-Path $script:RepoRoot "config.local.toml"
     if (Test-Path -LiteralPath $path) {
-        Write-Host "Keeping the existing gitignored config.local.toml unchanged." -ForegroundColor Green
-        return
+        # The first plain run writes a core-only config. A later full install must not leave it as it was: without
+        # [studio_defaults] Studio looks for the reviewer on the wrong port, and a Blender installed since has no binding.
+        # Only a file this launcher generated, and that has no AI settings yet, is replaced (its copy is kept).
+        $existing = @(Get-Content -LiteralPath $path)
+        $generated = $existing.Count -gt 0 -and $existing[0] -like "# Generated once by text2model-forge*"
+        $hasAi = [bool]($existing | Where-Object { $_ -match '^\[studio_defaults\]' })
+        if ($SelectedStack -in @("qwen", "sdxl") -and $generated -and -not $hasAi) {
+            Copy-Item -LiteralPath $path -Destination "$path.core-backup" -Force
+            Write-Host "Upgrading the generated core config for the full local stack (the old copy is kept as config.local.toml.core-backup)." -ForegroundColor Yellow
+        }
+        else {
+            Write-Host "Keeping the existing gitignored config.local.toml unchanged." -ForegroundColor Green
+            return
+        }
     }
     $lines = New-Object System.Collections.Generic.List[string]
     $lines.Add("# Generated once by text2model-forge.ps1. Machine-local and gitignored.")
     $lines.Add("schema_version = 1")
     $lines.Add("workspace_root = $(ConvertTo-TomlString $Workspace)")
     if ($SelectedStack -in @("qwen", "sdxl")) {
-        $backend = if ($SelectedStack -eq "qwen") { "qwen_image_2512" } else { "sdxl" }
+        $backend = if ($SelectedStack -eq "qwen") { if ($ConceptModel -eq "qwen-image") { "qwen_image_2512" } else { "z_image_turbo" } } else { "sdxl" }
         $lines.Add("")
         $lines.Add("[studio_defaults]")
         $lines.Add("model = $(ConvertTo-TomlString $ReviewerModel)")
@@ -586,7 +657,7 @@ function Resolve-AiStack {
         return "core"
     }
     Write-Host "`nChoose the local AI setup:" -ForegroundColor Cyan
-    Write-Host "  1. Full Qwen stack (recommended): Qwen reviewer + Qwen Image + SDXL surface model + Hunyuan3D"
+    Write-Host "  1. Full local stack (recommended): Qwen reviewer + fast Z-Image concepts + SDXL surfaces + Hunyuan3D"
     Write-Host "  2. Full SDXL stack: Qwen reviewer + SDXL + Hunyuan3D"
     Write-Host "  3. Use services/models already installed on this machine"
     Write-Host "  4. Core Studio only (demo/control plane; no live generation)"
@@ -600,17 +671,20 @@ function Resolve-AiStack {
 }
 
 function Show-Doctor {
+    # -Workers adds every typed worker, research candidates included: useful to a developer, noise after an install.
+    param([switch]$Workers)
+    $comfyReady = Test-Url "http://127.0.0.1:8188/system_stats"
     Write-Host "`nText2Model Forge doctor" -ForegroundColor Cyan
     $checks = @(
         [pscustomobject]@{ Component = "Python 3.12+"; Ready = [bool](Find-Python); Detail = (Find-Python) },
         [pscustomobject]@{ Component = "Project environment"; Ready = (Test-PythonExecutable $script:VenvPython); Detail = $script:VenvPython },
         [pscustomobject]@{ Component = "Machine config"; Ready = (Test-Path -LiteralPath (Join-Path $script:RepoRoot "config.local.toml")); Detail = (Join-Path $script:RepoRoot "config.local.toml") },
         [pscustomobject]@{ Component = "Ollama reviewer"; Ready = (Test-Url "http://127.0.0.1:11434/api/tags"); Detail = "http://127.0.0.1:11434" },
-        [pscustomobject]@{ Component = "ComfyUI"; Ready = (Test-Url "http://127.0.0.1:8188/system_stats"); Detail = "http://127.0.0.1:8188" },
+        [pscustomobject]@{ Component = "ComfyUI"; Ready = $comfyReady; Detail = $(if ($comfyReady) { "http://127.0.0.1:8188" } else { "not running (Studio start launches it)" }) },
         [pscustomobject]@{ Component = "Blender"; Ready = [bool](Find-Blender); Detail = (Find-Blender) }
     )
     $checks | Format-Table -AutoSize | Out-Host
-    if (Test-PythonExecutable $script:VenvPython) {
+    if ($Workers -and (Test-PythonExecutable $script:VenvPython)) {
         Write-Host "`nTyped worker preflight:" -ForegroundColor Cyan
         try {
             $workerJson = (& $script:VenvPython -m text2model_forge workers) -join "`n"
@@ -644,14 +718,14 @@ function Show-Doctor {
 
 try {
     if ($Action -eq "doctor") {
-        $doctorReady = Show-Doctor
+        $doctorReady = Show-Doctor -Workers
         exit $(if ($doctorReady) { 0 } else { 1 })
     }
 
     $selectedStack = Resolve-AiStack
     $fullStack = $selectedStack -in @("qwen", "sdxl")
     Enter-InstallLock
-    Assert-InstallFreeSpace -Path $script:RepoRoot -RequiredGB $(if ($fullStack) { 25 } else { 3 })
+    Assert-InstallFreeSpace -Path $script:RepoRoot -RequiredGB $(if ($fullStack) { 45 } else { 3 })
     $installOnly = $Action -in @("install", "repair")
     $script:TotalSteps = if ($fullStack) { if ($installOnly) { 8 } else { 9 } } else { if ($installOnly) { 5 } else { 6 } }
     Write-Host "Text2Model Forge action: $Action; AI stack: $selectedStack; workspace: $Workspace" -ForegroundColor White
@@ -680,7 +754,9 @@ try {
     $smokeRoot = [IO.Path]::GetFullPath((Join-Path $smokeBase ([guid]::NewGuid().ToString("N"))))
     New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
     try {
-        Invoke-Native $script:VenvPython @("-m", "text2model_forge", "demo", "--workspace", $smokeRoot, "--run-id", "launcher.demo.v1")
+        # The demo prints its whole run record; only its exit code matters here, and errors still reach the screen.
+        & $script:VenvPython -m text2model_forge demo --workspace $smokeRoot --run-id "launcher.demo.v1" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "The offline smoke test failed with code $LASTEXITCODE" }
     }
     finally {
         $safePrefix = $smokeBase.TrimEnd("\") + "\"

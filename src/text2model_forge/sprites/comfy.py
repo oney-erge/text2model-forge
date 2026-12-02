@@ -9,7 +9,46 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .. import trace
 from .core import ForgeError, asset_root, build_prompt_pack, load_project, read_json, record_job, sha256_file, sha256_json, utc_now, write_json
+
+
+def _rejection_detail(error: urllib.error.HTTPError) -> str:
+    """Why ComfyUI refused a request, from the body it sends with the 400.
+
+    ComfyUI validates a workflow before queueing it and says exactly what is wrong (a model file it does not have,
+    a node it does not know, a value out of range). Dropping that leaves a bare "Bad Request" that a person cannot
+    act on, and a fresh install that lacks a ControlNet looks the same as a broken ComfyUI.
+    """
+    try:
+        raw = error.read(16384).decode("utf-8", errors="replace").strip()
+    except Exception:
+        return ""
+    if not raw:
+        return ""
+    try:
+        body = json.loads(raw)
+    except json.JSONDecodeError:
+        return f" ({raw[:400]})"
+    reasons: list[str] = []
+    if isinstance(body, dict):
+        top = body.get("error")
+        if isinstance(top, dict):
+            reasons.append(str(top.get("message") or top.get("type") or "").strip())
+        elif top:
+            reasons.append(str(top).strip())
+        node_errors = body.get("node_errors")
+        for node_id, info in (node_errors.items() if isinstance(node_errors, dict) else ()):
+            if not isinstance(info, dict):
+                continue
+            for item in info.get("errors") or ():
+                if isinstance(item, dict):
+                    reasons.append(
+                        f"node {node_id} ({info.get('class_type', '?')}): "
+                        f"{item.get('message', '')} {item.get('details', '')}".strip()
+                    )
+    reasons = [reason for reason in reasons if reason]
+    return f" ({'; '.join(reasons)[:900]})" if reasons else f" ({raw[:400]})"
 
 
 def _dimensions(profile: dict[str, Any], mode: str) -> tuple[int, int]:
@@ -110,6 +149,10 @@ class ComfyClient:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 value = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            raise ForgeError(
+                f"ComfyUI request failed for {path}: {error}{_rejection_detail(error)}"
+            ) from error
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
             raise ForgeError(f"ComfyUI request failed for {path}: {error}") from error
         if not isinstance(value, dict):
@@ -170,7 +213,13 @@ class ComfyClient:
             raise ForgeError(f"ComfyUI did not return prompt_id: {response}")
         return str(prompt_id)
 
-    def wait(self, prompt_id: str, timeout_seconds: float = 600.0, poll_seconds: float = 1.0) -> dict[str, Any]:
+    def wait(self, prompt_id: str, timeout_seconds: float = 600.0, poll_seconds: float = 0.25) -> dict[str, Any]:
+        with trace.span("comfy", "wait") as span:
+            entry = self._wait(prompt_id, timeout_seconds, poll_seconds)
+            span.update(trace.comfy_history_timing(entry))
+            return entry
+
+    def _wait(self, prompt_id: str, timeout_seconds: float, poll_seconds: float) -> dict[str, Any]:
         deadline = time.monotonic() + timeout_seconds
         while time.monotonic() < deadline:
             history = self._json(f"/history/{urllib.parse.quote(prompt_id)}")

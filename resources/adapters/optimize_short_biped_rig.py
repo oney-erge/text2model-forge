@@ -53,7 +53,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--run-id", default="blender.triposg.rig.optimize.qwen.v1")
     parser.add_argument("--iterations", type=int, default=6)
     parser.add_argument("--render-size", type=int, default=512)
-    parser.add_argument("--model", default="qwen3_6_27b")
+    parser.add_argument("--model", default="qwen3.5:9b")
     return parser.parse_args(argv)
 
 

@@ -21,7 +21,8 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         help="Optional prior retarget root; replaces the attack side strip with a labeled previous grip image.",
     )
-    parser.add_argument("--model", default="qwen3_6_27b")
+    parser.add_argument("--model", default="qwen3.5:9b")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     return parser.parse_args(argv)
 
 
@@ -50,6 +51,7 @@ def _summary(report: dict[str, object]) -> dict[str, object]:
                 "frame_end": clips[name]["frame_end"],
                 "collapsed_faces": clips[name]["collapsed_faces"],
                 "severely_compressed_faces": clips[name]["severely_compressed_faces"],
+                "edge_strain_all_frames": clips[name].get("edge_strain_all_frames"),
                 "critical_joint_excursion_degrees": clips[name][
                     "critical_joint_excursion_degrees"
                 ],
@@ -83,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
         if not previous:
             raise FileNotFoundError("previous retarget is missing grip close-up evidence")
         previous_grip = previous[0]
-    reviewer = LocalDeployRetargetReviewer(model=args.model)
+    reviewer = LocalDeployRetargetReviewer(model=args.model, base_url=args.base_url)
     comparison_content = (
         [
             {

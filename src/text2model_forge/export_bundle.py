@@ -1,0 +1,228 @@
+"""Portable delivery bundle for a run: the asset, its approved concept, a run report and a hash manifest.
+
+Everything inside refers to everything else by relative path, so the folder can be moved, zipped, committed or
+opened on another machine. (The runtime manifests the pipeline writes while a run is in flight record absolute
+machine-local paths; this is the form meant to leave the machine.)
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .autonomy import release_status
+from .run_policy import budget_report
+from .run_report import build_run_report
+from .studio_models import StudioEvidence, StudioRun
+from .studio_store import StudioStore
+from .studio_autonomy import evidence_iteration
+
+BUNDLE_KIND = "text2model-forge.bundle"
+
+# Absolute paths in worker error messages (some truncated mid-path) must not travel with a shared bundle.
+_LOCAL_PATH = re.compile(
+    r"(?<![A-Za-z])[A-Za-z]:[\\/](?!/)[^\s\"'<>&;]*"
+    r"|(?<![\w.:/])/(?:home|Users|root|mnt|tmp|var|opt|private)/[^\s\"'<>&;]*"
+)
+
+
+def _without_local_paths(text: str, workspace: Path) -> str:
+    for form in sorted({str(workspace), workspace.as_posix()}, key=len, reverse=True):
+        text = text.replace(form, "[workspace]")
+    return _LOCAL_PATH.sub("[local path]", text)
+
+
+# Where a deliverable GLB lives, best first. The first two are the validated, reimported delivery candidates; the
+# last two are earlier-stage geometry and are only used (and labelled) when nothing was delivered.
+_GLB_SOURCES = (
+    ("D10", "final_runtime_glb", "delivered"),
+    ("D9", "candidate_runtime_glb", "delivered"),
+    ("D3", "candidate_geometry", "geometry_only"),
+    ("D2", None, "geometry_only"),
+)
+
+
+class NothingToExport(ValueError):
+    pass
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def find_deliverable(run: StudioRun) -> tuple[StudioEvidence, str, str]:
+    """(evidence, stage id, "delivered" | "geometry_only") for the best GLB the run has produced."""
+    for stage_id, role, quality in _GLB_SOURCES:
+        for item in reversed(run.stage(stage_id).evidence):
+            if item.media_type != "model/gltf-binary":
+                continue
+            if role is not None and item.metrics.get("role") != role:
+                continue
+            return item, stage_id, quality
+    raise NothingToExport(f"{run.run_id} has not produced a GLB yet (stage {run.current_stage}, {run.state})")
+
+
+def approved_concept(run: StudioRun) -> StudioEvidence | None:
+    concept = run.stage("D1")
+    picks = [item for item in concept.human_decisions if item.decision == "approve" and item.selected_evidence_id]
+    if not picks:
+        return None
+    return next((item for item in concept.evidence if item.evidence_id == picks[-1].selected_evidence_id), None)
+
+
+def _count_triangles(path: Path) -> int | None:
+    try:
+        import trimesh
+
+        scene = trimesh.load(path, force="scene")
+        return int(sum(len(mesh.faces) for mesh in scene.geometry.values() if hasattr(mesh, "faces")))
+    except Exception:
+        return None
+
+
+def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_name: str = "asset.glb") -> dict[str, Any]:
+    """Write the bundle to ``destination`` (created, or replaced if it holds a previous bundle) and return its manifest."""
+    run = store.load(run_id)
+    deliverable, source_stage, quality = find_deliverable(run)
+    destination = Path(destination)
+    if destination.exists() and any(destination.iterdir()):
+        if not (destination / "manifest.json").is_file():
+            raise FileExistsError(f"{destination} is not empty and is not a previous bundle; choose another folder")
+        shutil.rmtree(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+
+    files: list[dict[str, Any]] = []
+
+    def add(source: Path, relative: str) -> dict[str, Any]:
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        entry = {"path": relative, "sha256": _sha256(target), "bytes": target.stat().st_size}
+        files.append(entry)
+        return entry
+
+    glb_entry = add(store.artifact_path(run_id, deliverable.relative_path), glb_name)
+    triangles = _count_triangles(destination / glb_name)
+    concept_entry = None
+    concept = approved_concept(run)
+    if concept is not None and concept.media_type.startswith("image/"):
+        suffix = Path(concept.relative_path).suffix or ".png"
+        concept_entry = add(store.artifact_path(run_id, concept.relative_path), f"concept{suffix}")
+
+    # Keep the selected texture worker's actual model and encoder provenance with
+    # the asset. Later retries may belong to a discarded surface candidate.
+    surface_provenance = None
+    surface = run.stage("D8")
+    selected = next((decision.selected_evidence_id for decision in reversed(surface.human_decisions)
+                     if decision.decision == "approve" and decision.selected_evidence_id), None)
+    selected_iteration = evidence_iteration(selected) if selected else None
+    if quality == "delivered":
+        receipts = [item for item in surface.evidence if item.metrics.get("role") == "texture_worker_receipt"]
+        if selected_iteration is not None:
+            receipts = [item for item in receipts if evidence_iteration(item.evidence_id) == selected_iteration]
+        if receipts:
+            item = receipts[-1]
+            source = store.artifact_path(run_id, item.relative_path)
+            if _sha256(source) != item.sha256:
+                raise ValueError("Selected surface model provenance no longer matches its recorded hash")
+            # A third-party worker may include local paths: retain the original
+            # receipt's identity while removing local paths from the portable copy.
+            receipt = json.loads(source.read_text(encoding="utf-8"))
+            portable = _without_local_paths(json.dumps(receipt, indent=2, sort_keys=True), store.workspace)
+            provenance_path = destination / "surface-provenance.json"
+            provenance_path.write_text(portable, encoding="utf-8")
+            entry = {"path": provenance_path.name, "sha256": _sha256(provenance_path),
+                     "bytes": provenance_path.stat().st_size}
+            files.append(entry)
+            surface_provenance = {"file": entry["path"], "source_sha256": item.sha256,
+                                  "selected_iteration": selected_iteration or evidence_iteration(item.evidence_id),
+                                  "license_status": "not_evaluated"}
+
+    # Evidence images the report shows, copied beside it so the report works offline.
+    copied: dict[str, str] = {}
+    for stage in run.stages:
+        for item in [e for e in stage.evidence if e.media_type.startswith("image/")][-8:]:
+            relative = f"evidence/{stage.stage_id.lower()}/{Path(item.relative_path).name}"
+            if relative in copied.values():
+                relative = f"evidence/{stage.stage_id.lower()}/{item.evidence_id}{Path(item.relative_path).suffix}"
+            try:
+                add(store.artifact_path(run_id, item.relative_path), relative)
+            except FileNotFoundError:
+                continue
+            copied[item.relative_path] = relative
+    report = build_run_report(run, lambda relative: copied.get(relative, ""))
+    (destination / "report.html").write_text(_without_local_paths(report, store.workspace), encoding="utf-8")
+    report_entry = {"path": "report.html", "sha256": _sha256(destination / "report.html"), "bytes": (destination / "report.html").stat().st_size}
+    files.append(report_entry)
+
+    status = release_status(run)
+    budget = budget_report(run.budgets, run.intended_use, triangles=triangles, glb_bytes=glb_entry["bytes"])
+    spec = run.spec
+    manifest: dict[str, Any] = {
+        "schema_version": 1,
+        "kind": BUNDLE_KIND,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "run_id": run.run_id,
+        "asset_id": spec.asset_id if spec else None,
+        "title": run.title,
+        "description": run.description,
+        "asset_kind": spec.asset_kind if spec else None,
+        "behavior": spec.behavior if spec else None,
+        "intended_use": run.intended_use,
+        "model": {
+            "file": glb_name,
+            "sha256": glb_entry["sha256"],
+            "bytes": glb_entry["bytes"],
+            "triangles": triangles,
+            "source_stage": source_stage,
+            "source_evidence_id": deliverable.evidence_id,
+            "quality": quality,
+        },
+        "concept": {"file": concept_entry["path"], "sha256": concept_entry["sha256"]} if concept_entry else None,
+        "report": "report.html",
+        "approval": {
+            "run_state": run.state,
+            "final_approved": status["final_approved"],
+            "final_approved_by": status["final_approved_by"],
+            "ai_approved_stages": status["ai_approved_stages"],
+            "needs_attention_stages": status["needs_attention_stages"],
+            "release_eligible": status["release_eligible"],
+            "release_confirmed_by": run.release_confirmed_by,
+            "reason": status["reason"],
+        },
+        "budget": budget,
+        "generator": {
+            "source_revision": run.source_revision,
+            "reviewer_model": run.model,
+            "autonomy_level": run.autonomy.level,
+            "optimizer_enabled": run.optimizer.enabled,
+            "surface_provenance": surface_provenance,
+        },
+        "files": sorted(files, key=lambda item: item["path"]),
+    }
+    (destination / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    return manifest
+
+
+def verify_bundle(destination: Path) -> list[str]:
+    """Problems found when re-hashing a bundle against its manifest (empty means intact)."""
+    destination = Path(destination)
+    manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+    problems: list[str] = []
+    for entry in manifest["files"]:
+        path = destination / entry["path"]
+        if Path(entry["path"]).is_absolute() or ".." in Path(entry["path"]).parts:
+            problems.append(f"{entry['path']}: not a relative path inside the bundle")
+        elif not path.is_file():
+            problems.append(f"{entry['path']}: missing")
+        elif _sha256(path) != entry["sha256"]:
+            problems.append(f"{entry['path']}: hash does not match the manifest")
+    return problems

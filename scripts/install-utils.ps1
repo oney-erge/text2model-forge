@@ -134,31 +134,47 @@ function Save-InstallDownload {
   param([string]$Url, [string]$Destination, [string]$Label = "download")
   $parent = Split-Path -Parent $Destination
   if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+  # curl first: it resumes a partial file (kept between attempts and runs) and Invoke-WebRequest is very slow for
+  # multi-gigabyte files on Windows PowerShell 5.1.
   $partial = "$Destination.partial"
-  Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
-  $methods = @()
-  $methods += { Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $partial }
-  if (Get-Command Start-BitsTransfer -ErrorAction SilentlyContinue) { $methods += { Start-BitsTransfer -Source $Url -Destination $partial } }
-  if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-    $methods += { & curl.exe --fail --location --silent --show-error --output $partial $Url; if ($LASTEXITCODE -ne 0) { throw "curl download failed with exit $LASTEXITCODE" } }
-  }
+  $curl = [bool](Get-Command curl.exe -ErrorAction SilentlyContinue)
+  $attempts = 5
   $lastError = $null
-  for ($attempt = 0; $attempt -lt 3; $attempt++) {
-    $method = $methods[$attempt % $methods.Count]
+  for ($attempt = 1; $attempt -le $attempts; $attempt++) {
     try {
-      & $method
-      if (-not (Test-Path -LiteralPath $partial) -or (Get-Item -LiteralPath $partial).Length -eq 0) { throw "$Label returned an empty file" }
+      if ($curl) {
+        $options = @('--fail', '--location', '--connect-timeout', '30', '--speed-limit', '1024', '--speed-time', '120')
+        # A progress bar when a person is watching; quiet in logs and pipes.
+        if ([Console]::IsErrorRedirected) { $options += @('--silent', '--show-error') } else { $options += '--progress-bar' }
+        # HTTP/2 stream errors (exit 92) are retried over HTTP/1.1.
+        if ($attempt -gt 1) { $options += '--http1.1' }
+        if ((Test-Path -LiteralPath $partial) -and (Get-Item -LiteralPath $partial).Length -gt 0) { $options += @('--continue-at', '-') }
+        $http = & curl.exe @options --output $partial --write-out '%{http_code}' $Url
+        $code = $LASTEXITCODE
+        if ($code -eq 22 -and "$http" -match '^4' -and "$http" -notmatch '^(408|416|429)$') {
+          Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
+          throw "$Label failed: the server refused the request (HTTP $http)"
+        }
+        # 416: the partial does not match what the server has now; 33: it cannot resume. Both start over.
+        if ("$http" -eq '416' -or $code -eq 33) { Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue }
+        # "network" marks it transient, so it is retried rather than ending the install.
+        if ($code -ne 0) { throw "network error: curl download interrupted with exit $code" }
+      } else {
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $partial
+      }
+      if (-not (Test-Path -LiteralPath $partial) -or (Get-Item -LiteralPath $partial).Length -eq 0) { throw "network error: $Label returned an empty file" }
       Move-Item -LiteralPath $partial -Destination $Destination -Force
       Add-InstallLog "$Label completed"
       return
     } catch {
       $lastError = $_
-      Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
+      if (-not $curl) { Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue }
       if (-not (Test-InstallTransientError $_)) { throw }
-      if ($attempt -lt 2) { Start-Sleep -Seconds ([Math]::Pow(2, $attempt)) }
+      if ($attempt -lt $attempts) { Write-Warning "$Label interrupted (attempt $attempt of $attempts); resuming..."; Start-Sleep -Seconds ($attempt * 2) }
     }
   }
-  throw "$Label failed after 3 bounded attempts: $($lastError.Exception.Message)"
+  throw "$Label failed after $attempts attempts; run the same command again to resume it: $($lastError.Exception.Message)"
 }
 
 function Assert-InstallFreeSpace {

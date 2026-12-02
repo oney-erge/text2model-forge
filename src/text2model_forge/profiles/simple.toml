@@ -5,11 +5,11 @@
 #
 # The simple-tier surface is: prompt text (given per-run, not here), asset
 # kind, animated yes/no and which clips, style preset, quality preset, and
-# whether the LLM optimizer runs. This file pins sensible values for the
+# how often to be asked (autonomy 1-3). This file pins sensible values for the
 # ones worth a named default; a run can still override any of them.
 
 [asset]
 quality = "standard"
 
-[optimizer]
-enabled = false
+[autonomy]
+level = 2

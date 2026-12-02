@@ -68,30 +68,39 @@ install_enable_traps() {
 }
 
 install_download() {
+  # A partial file is kept and resumed (also by a later run): a multi-gigabyte model interrupted near the end must not
+  # start over. Failed commands are captured with "&& ... ||": under "set -E" the ERR trap fires even after "set +e",
+  # which turned the first interrupted transfer (curl exit 92) into a failed install with no retry.
   local url=$1 destination=$2 label=${3:-download} partial="${2}.partial" method attempt code http
+  local attempts=5
   mkdir -p -- "$(dirname -- "$destination")"
-  rm -f -- "$partial"
-  for attempt in 1 2 3; do
-    if command -v curl >/dev/null 2>&1 && { [ "$attempt" -ne 2 ] || ! command -v wget >/dev/null 2>&1; }; then
+  for attempt in 1 2 3 4 5; do
+    if command -v curl >/dev/null 2>&1; then
       method=curl
-      set +e
-      http=$(curl --location --silent --show-error --output "$partial" --write-out '%{http_code}' "$url")
-      code=$?
-      set -e
+      local options=(--fail --location --connect-timeout 30 --speed-limit 1024 --speed-time 120)
+      if [ -t 2 ]; then options+=(--progress-bar); else options+=(--silent --show-error); fi
+      # HTTP/2 stream errors (exit 92) are retried over HTTP/1.1.
+      [ "$attempt" -eq 1 ] || options+=(--http1.1)
+      [ ! -s "$partial" ] || options+=(--continue-at -)
+      http=$(curl "${options[@]}" --output "$partial" --write-out '%{http_code}' "$url") && code=0 || code=$?
       if [ "$code" -eq 0 ] && [ -s "$partial" ]; then mv -f -- "$partial" "$destination"; install_note "$label completed with curl"; return 0; fi
-      case "$http" in 400|401|402|403|404|405|406|409|410|411|412|413|414|415|416|417|422) echo "$label failed with HTTP $http" >&2; return 1 ;; esac
+      case "$http" in
+        416) rm -f -- "$partial" ;;  # the partial does not match what the server has now: start over
+        400|401|402|403|404|405|406|409|410|411|412|413|414|415|417|422) echo "$label failed with HTTP $http" >&2; rm -f -- "$partial"; return 1 ;;
+      esac
+      [ "$code" -ne 33 ] || rm -f -- "$partial"  # the server cannot resume
     elif command -v wget >/dev/null 2>&1; then
       method=wget
-      if wget --quiet --timeout=30 --output-document="$partial" "$url" && [ -s "$partial" ]; then mv -f -- "$partial" "$destination"; install_note "$label completed with wget"; return 0; fi
+      if wget --quiet --timeout=30 --continue --output-document="$partial" "$url" && [ -s "$partial" ]; then mv -f -- "$partial" "$destination"; install_note "$label completed with wget"; return 0; fi
+      code=wget
     else
       echo "curl or wget is required for $label" >&2
       return 1
     fi
-    install_note "$label transient failure attempt=$attempt method=$method"
-    rm -f -- "$partial"
-    [ "$attempt" -eq 3 ] || sleep $((1 << (attempt - 1)))
+    install_note "$label transient failure attempt=$attempt method=$method exit=$code"
+    [ "$attempt" -eq "$attempts" ] || { echo "$label: interrupted (attempt $attempt of $attempts); resuming..." >&2; sleep $((attempt * 2)); }
   done
-  echo "$label failed after 3 bounded attempts" >&2
+  echo "$label failed after $attempts attempts; run the same command again to resume it" >&2
   return 1
 }
 

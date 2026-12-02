@@ -8,6 +8,9 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 from text2model_forge.paths import source_revision
 
+from .autonomy import AutonomyPolicy
+from .requirements import Requirement, RequirementResult
+from .run_policy import BudgetPolicy, OptimizerPolicy
 from .schemas import StrictModel
 
 
@@ -140,6 +143,17 @@ class StudioHumanDecision(StrictModel):
     # this field records the recommendation provenance without inventing a
     # second, unaudited gate path.
     assisted_by_review_id: str | None = None
+    # Who recorded this decision. "ai_judge" decisions come from the autonomy policy (see autonomy.py): they
+    # use the same append-only, hash-binding path as a person's, and carry the review that justified them so
+    # the audit trail never presents an AI sign-off as a human one.
+    actor: Literal["human", "ai_judge", "agent"] = "human"
+    judge_model: str | None = None
+    judge_review_id: str | None = None
+    judge_confidence: float | None = Field(default=None, ge=0, le=1)
+    # The judge approved something that did not fully clear its checks (it shipped the best available
+    # candidate rather than stopping). Surfaced in the UI, the run report and the release status.
+    needs_attention: bool = False
+    autonomy_level: int | None = Field(default=None, ge=1, le=3)
 
 
 # Decisions whose comment and overrides are a correction that the next attempt
@@ -152,7 +166,7 @@ CORRECTION_DECISIONS = frozenset({"reject", "edit"})
 
 def latest_correction(stage: "StudioStageState") -> "StudioHumanDecision | None":
     """The most recent decision carrying a correction for the next attempt."""
-    return next(
+    recent = next(
         (
             item
             for item in reversed(stage.human_decisions)
@@ -160,13 +174,20 @@ def latest_correction(stage: "StudioStageState") -> "StudioHumanDecision | None"
         ),
         None,
     )
+    requested = stage.revision_request
+    if requested and (recent is None or requested.created_at > recent.created_at):
+        return requested
+    return recent
 
 
 def awaiting_correction(stage: "StudioStageState") -> bool:
     """True when this stage's most recent decision asked for another attempt
     with a correction, rather than approving, skipping, or plain-retrying."""
+    previous = stage.human_decisions[-1] if stage.human_decisions else None
+    requested = stage.revision_request
     return bool(
-        stage.human_decisions and stage.human_decisions[-1].decision in CORRECTION_DECISIONS
+        (requested and (previous is None or requested.created_at > previous.created_at))
+        or (previous and previous.decision in CORRECTION_DECISIONS)
     )
 
 
@@ -185,6 +206,17 @@ def validate_stage_overrides(overrides: dict[str, Any] | None) -> None:
     """
     if not overrides:
         return
+    if overrides.get("reference_flatten", "palette") not in ("palette", "none"):
+        raise ValueError("reference_flatten must be palette or none")
+    edge = overrides.get("reference_edge_px", 3)
+    if not isinstance(edge, int) or isinstance(edge, bool) or not 3 <= edge <= 12:
+        raise ValueError("reference_edge_px must be an integer between 3 and 12")
+    facing = overrides.get("reference_facing", 0.35)
+    if not isinstance(facing, (int, float)) or isinstance(facing, bool) or not 0.35 <= facing <= 0.85:
+        raise ValueError("reference_facing must be between 0.35 and 0.85")
+    component_policy = overrides.get("component_policy")
+    if component_policy is not None and component_policy not in ("auto", "none", "drop_fragments", "keep_largest"):
+        raise ValueError("the 'component_policy' override must be auto, none, drop_fragments, or keep_largest")
     seed = overrides.get("seed")
     if seed is not None and (
         not isinstance(seed, int) or isinstance(seed, bool) or seed < 0
@@ -196,6 +228,13 @@ def validate_stage_overrides(overrides: dict[str, Any] | None) -> None:
             not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 150
         ):
             raise ValueError(f"the '{key}' override must be a whole number between 1 and 150")
+    for key in ("concept_show", "concept_avoid"):
+        value = overrides.get(key)
+        if value is not None and (
+            not isinstance(value, list) or len(value) > 3
+            or not all(isinstance(item, str) and 0 < len(item.strip()) <= 120 for item in value)
+        ):
+            raise ValueError(f"the '{key}' override must be up to three short phrases")
     concept_candidates = overrides.get("concept_candidates")
     if concept_candidates is not None and (
         not isinstance(concept_candidates, int)
@@ -290,11 +329,32 @@ class StudioStageState(StrictModel):
     evidence: list[StudioEvidence] = Field(default_factory=list)
     metrics: dict[str, float | int | bool | str | None] = Field(default_factory=dict)
     qwen_reviews: list[StudioQwenReview] = Field(default_factory=list)
+    # This attempt's verdict on each of the user's requirements it can show (requirement_judge).
+    requirement_results: list[RequirementResult] = Field(default_factory=list)
     human_decisions: list[StudioHumanDecision] = Field(default_factory=list)
     error: str | None = None
     # Set by a retry or edit decision; consumed and cleared by the next run
     # of this stage. Empty for an ordinary approve/reject-driven attempt.
     pending_overrides: dict[str, Any] = Field(default_factory=dict)
+    # The original rollback decision from a downstream gate. The target
+    # reads the note without adding a second decision to its own history.
+    revision_request: StudioHumanDecision | None = None
+    # The optimizer's recent typed proposals for this stage (newest last, capped), shown to a reviewer next to
+    # the evidence so a person can see what the judge would change and why. Cleared with the rest of the
+    # stage's evidence when an upstream decision invalidates it.
+    optimizer_proposals: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RepairRecord(StrictModel):
+    """One change made because a check failed, and whether the same check passed afterwards. The run keeps every
+    record across rollbacks: this is what stops the loop from repeating a repair that does nothing."""
+
+    target: str = Field(min_length=1, max_length=60)
+    stage_id: str = Field(pattern=r"^D(?:10|[0-9])$")  # where the failure was seen and is verified
+    operation: str = Field(min_length=1, max_length=60)
+    iteration: int = Field(default=0, ge=0)  # the attempt that failed
+    owner: str = Field(default="", max_length=8)  # the stage the change acts on, when it is an earlier one
+    outcome: Literal["pending", "fixed", "not_fixed", "inconclusive"] = "pending"
 
 
 class StudioRun(StrictModel):
@@ -311,6 +371,7 @@ class StudioRun(StrictModel):
     run_mode: Literal["production", "tutorial"] = "production"
     source_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
     description: str = Field(min_length=1)
+    delivery_mode: Literal["auto", "static"] = "auto"
     intended_use: str | None = Field(default=None, max_length=120)
     must_have_features: str | None = Field(default=None, max_length=1000)
     title: str = "New Text2Model Forge asset"
@@ -320,9 +381,10 @@ class StudioRun(StrictModel):
     current_stage: str = "D0"
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
-    model: str = "qwen3_6_27b"
+    model: str = "qwen3.5:9b"
     comfy_url: str = "http://127.0.0.1:8188"
-    localdeploy_url: str = "http://127.0.0.1:8000/v1"
+    localdeploy_url: str = "http://127.0.0.1:11434/v1"
+    stage_parameters: dict[str, dict[str, int | float | str]] = Field(default_factory=dict)
     # "auto" prefers native Qwen Image 2512 text-to-image generation when its
     # model trio is present in ComfyUI, while keeping the existing SDXL route
     # usable on a machine that has not installed Qwen yet.
@@ -362,7 +424,8 @@ class StudioRun(StrictModel):
     # D1's quality budget expands time, not peak memory: every candidate is
     # generated sequentially and only the best bounded subset reaches the VLM.
     concept_candidates: int = Field(default=2, ge=2, le=12)
-    concept_review_limit: int = Field(default=3, ge=1, le=6)
+    # The qualified reviewer accepts one or two images; see StudioQwen.review_concepts.
+    concept_review_limit: int = Field(default=2, ge=1, le=2)
     concept_width: int = Field(default=768, ge=256, le=2048)
     concept_height: int = Field(default=1024, ge=256, le=2048)
     concept_min_quality_score: float = Field(default=0.35, ge=0, le=1)
@@ -371,7 +434,20 @@ class StudioRun(StrictModel):
     # from. Stored so a resumed run keeps the configuration it started with
     # rather than silently adopting whatever the profile says today.
     profile: str = Field(default="simple", pattern=r"^[a-z0-9][a-z0-9_.-]*$")
+    # Who signs off at each gate, whether the judge proposes typed corrections, and the run's limits. Stored
+    # per run so a resumed run keeps the policy it started with.
+    autonomy: AutonomyPolicy = Field(default_factory=AutonomyPolicy)
+    optimizer: OptimizerPolicy = Field(default_factory=OptimizerPolicy)
+    budgets: BudgetPolicy = Field(default_factory=BudgetPolicy)
+    # Image-first projects: workspace-relative path of the user's reference image, stored under the run root.
+    source_image: str | None = None
+    # Set by StudioStore.confirm_release when a person accepts an AI-approved final asset.
+    release_confirmed_by: str | None = None
+    release_confirmed_at: datetime | None = None
     spec: StudioAssetSpec | None = None
+    # What the user asked for, one typed entry each, extracted at D0 and judged at every stage that can show it.
+    requirements: list[Requirement] = Field(default_factory=list, max_length=16)
+    repairs: list[RepairRecord] = Field(default_factory=list, max_length=200)
     stages: list[StudioStageState]
     event_count: int = 0
     # A visibility flag only -- hides a run from the dashboard's default view.

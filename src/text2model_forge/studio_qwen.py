@@ -9,7 +9,7 @@ import re
 import secrets
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import BeforeValidator, Field, StringConstraints, model_validator
 
 from .localdeploy import LocalDeployStructuredClient
 from .schemas import StrictModel
@@ -18,6 +18,7 @@ from .studio_models import (
     StudioAssetSpec,
     StudioQwenReview,
     StudioStageState,
+    latest_correction,
     utc_now,
 )
 
@@ -38,6 +39,26 @@ from .studio_models import (
 # card, not published.
 _ReviewSummary = Annotated[str, StringConstraints(min_length=1, max_length=700)]
 _ReviewPoint = Annotated[str, StringConstraints(min_length=1, max_length=240)]
+
+
+def _percent_as_fraction(value: object) -> object:
+    # A reviewer sometimes answers "confidence": 100. The grammar does not enforce numeric bounds, and rejecting it
+    # turned a completed review into "the reviewer did not answer" (seen with the 27B reviewer at D10).
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 1 < value <= 100:
+        return value / 100
+    return value
+
+
+_Confidence = Annotated[float, Field(ge=0, le=1), BeforeValidator(_percent_as_fraction)]
+
+class SurfaceColor(StrictModel):
+    part: Annotated[str, StringConstraints(min_length=1, max_length=50)]
+    color: Annotated[str, StringConstraints(min_length=1, max_length=40)]
+
+
+class SurfacePalette(StrictModel):
+    colors: list[SurfaceColor] = Field(default_factory=list, max_length=6)
+    main_material: Annotated[str, StringConstraints(max_length=50)] = ""
 
 
 class ConceptPlan(StrictModel):
@@ -126,12 +147,26 @@ class GateAssessment(StrictModel):
     candidate_ranking: list[str] = Field(min_length=1, max_length=8)
     recommended_evidence_id: str
     recommended_changes: list[_ReviewPoint] = Field(default_factory=list, max_length=6)
-    confidence: float = Field(ge=0, le=1)
+    confidence: _Confidence
     hard_requirements_satisfied: bool
-    request_human_review: bool = True
+    # A flag the model raises, not a default: it defaulted to true and every approval was marked "needs attention".
+    request_human_review: bool = False
 
 
 _NO_RECOMMENDATION = frozenset({"none", "no candidate", "neither candidate", "no recommendation"})
+
+
+# Raw-mesh topology that cleanup repairs. Given these, the 9B rejected a mesh that passed every check for "not
+# watertight (a hard gate)" and "2027 connected components".
+_CLEANUP_METRICS = frozenset({"watertight", "connected_components", "largest_component_fraction",
+                              "degenerate_face_fraction", "scene_meshes"})
+
+
+# Without this, the 9B rejected a correct cleaned mesh because it had "no wood grain".
+_SHAPE_ONLY = (
+    "The renders are untextured geometry: colour, material, texture, grain, wear and fine surface detail are painted "
+    "later and must not be judged or mentioned. "
+)
 
 
 def _validated_concept_selection(
@@ -174,7 +209,7 @@ class AutomaticAssessment(StrictModel):
     strengths: list[_ReviewPoint] = Field(default_factory=list, max_length=6)
     issues: list[_ReviewPoint] = Field(default_factory=list, max_length=6)
     recommended_changes: list[_ReviewPoint] = Field(default_factory=list, max_length=6)
-    confidence: float = Field(ge=0, le=1)
+    confidence: _Confidence
 
 
 class RigidPartPlan(StrictModel):
@@ -215,7 +250,7 @@ class RigidStructurePlan(StrictModel):
     parts: list[RigidPartPlan] = Field(min_length=1, max_length=32)
     static_component_ids: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
-    confidence: float = Field(ge=0, le=1)
+    confidence: _Confidence
 
 
 def _history(stage: StudioStageState) -> str:
@@ -256,6 +291,7 @@ def _history(stage: StudioStageState) -> str:
     decisions = [
         {
             "decision": item.decision,
+            "by": item.actor,
             "comment": short(item.comment),
             "selected_evidence_id": item.selected_evidence_id,
         }
@@ -267,6 +303,7 @@ def _history(stage: StudioStageState) -> str:
             "current_metrics": stage.metrics,
             "iteration_ledger": iterations,
             "ordered_human_decisions": decisions,
+            "downstream_revision_request": short(stage.revision_request.comment) if stage.revision_request else "",
         },
         separators=(",", ":"),
         sort_keys=True,
@@ -358,6 +395,42 @@ def _critic_history(stage: StudioStageState) -> str:
     )
 
 
+_BACKDROP_NOTE = (
+    "The flat single-colour background (green, magenta or blue) is the pipeline's own cut-out backdrop and is removed "
+    "before 3D: it is never a defect "
+    "or a missing feature, whatever the description says about presentation, background or lighting."
+)
+
+
+def _is_figure(spec: StudioAssetSpec) -> bool:
+    """Whether the asset has a body: only then do hands, grips and equipment sides mean anything."""
+    return spec.asset_kind in {"character", "creature"}
+
+
+def _is_armed(spec: StudioAssetSpec) -> bool:
+    """Whether a character holds something: only then are grips and equipment sides part of the picture."""
+    return _is_figure(spec) and any(item.category in {"weapon", "shield"} for item in spec.equipment)
+
+
+def _alone_rule(spec: StudioAssetSpec) -> str:
+    return _EMPTY_HANDED if _is_figure(spec) else _OBJECT_ONLY
+
+
+# A character whose spec listed only a tunic was given a sword and shield, which the reviewer then required.
+_EMPTY_HANDED = (
+    "This character carries nothing: do not add weapons, shields or held items the spec does not list, show both hands "
+    "empty and the whole body, and put those items in the negative prompt."
+)
+
+
+# Character instructions sent for every asset drew a standalone sword "held firmly in the right hand by a human figure":
+# the person came out in the backdrop's green and was keyed away, leaving a floating sword and shield.
+_OBJECT_ONLY = (
+    "This is an object, not a character: show only the object itself, whole and alone, with no person, hand, body or "
+    "mannequin holding or wearing it, and put those in the negative prompt."
+)
+
+
 class StudioQwen:
     def __init__(
         self,
@@ -383,6 +456,20 @@ class StudioQwen:
             raise ValueError("spec_strategy must be 'monolithic' or 'chunked'")
         self.spec_strategy = spec_strategy
         self.last_spec_trace: list[dict[str, object]] = []
+
+    def locate_part(self, subject: str, image_path: Path) -> list[int] | None:
+        """Locate one visible part without asking the model to judge the whole asset."""
+        from .requirement_judge import LocateAnswer
+
+        answer = self.client.request(
+            model=self.model,
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": f"Find the {subject} in the picture. Give one tight box as "
+                 "[x1,y1,x2,y2] using coordinates 0 to 1000. Set visible false if uncertain."},
+                _image_content(image_path),
+            ]}], response_model=LocateAnswer, max_attempts=2, temperature=0.0, max_tokens=300,
+        )
+        return answer.box if answer.visible else None
 
     def visual_presence(self, image_path: Path, question: str, *, max_tokens: int = 40) -> bool:
         """One bounded yes/no question about an already-prepared image,
@@ -417,6 +504,70 @@ class StudioQwen:
             max_tokens=max_tokens,
         )
         return result.present
+
+    def visual_checks(self, checks: list, views: dict[str, Path]) -> list:
+        """Narrow visual questions, one per check (see asset_judge)."""
+        from .asset_judge import ChecklistJudge
+
+        judge = ChecklistJudge(model=self.model, client=self.client)
+        return [judge.visual(check, views) for check in checks]
+
+    def extract_requirements(self, brief: str, *, asset_kind: str) -> list:
+        """The user's requirements as typed entries, each quoting the user's words (see requirements.py)."""
+        from .requirements import ExtractedRequirements, extraction_prompt
+
+        result = self.client.request(
+            model=self.model,
+            messages=[{"role": "user", "content": extraction_prompt(brief, asset_kind=asset_kind)}],
+            response_model=ExtractedRequirements, max_attempts=2, temperature=0.0, max_tokens=1600,
+        )
+        return result.requirements
+
+    def judge_requirements(self, requirements: list, views: dict[str, Path], context) -> list:
+        """One narrow question per requirement, with the brief, the measured numbers and chosen pictures."""
+        from .requirement_judge import RequirementJudge
+
+        return RequirementJudge(model=self.model, client=self.client).judge(requirements, views, context)
+
+    def describe_reference(self, image_path: Path) -> str:
+        """What a reference image shows, for a 3D modeller, in plain words.
+
+        Image-first projects start from a picture; the spec compiler reads text. This is the bridge, and it is told
+        not to invent what it cannot see so the contract is not polluted with guesses.
+        """
+        content = [
+            {
+                "type": "text",
+                "text": (
+                    "Describe the single main subject of this reference image for a 3D modeller in 2 to 4 plain sentences: "
+                    "what it is, its pose, clothing or armour, anything held and in which hand, dominant colours and "
+                    "materials. Mention anything cropped, hidden or unclear. Do not describe the background and do not "
+                    "invent details that are not visible."
+                ),
+            },
+            _image_content(image_path),
+        ]
+        return self.client.complete(
+            model=self.model, messages=[{"role": "user", "content": content}], temperature=0.1, max_tokens=320
+        ).strip()
+
+    def describe_surface_palette(self, image_path: Path, materials: list[str]) -> SurfacePalette:
+        return self.client.request(
+            model=self.model,
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": (
+                    "List up to six prominent visible object parts and their main colors in this approved concept. "
+                    "Describe only visible colors. Exclude the background, lighting, instructions, and speculation."
+                    " Also select the material covering the largest part of the object from this list exactly, "
+                    f"or leave main_material empty if uncertain: {materials}."
+                )},
+                _image_content(image_path),
+            ]}],
+            response_model=SurfacePalette,
+            max_attempts=2,
+            temperature=0.0,
+            max_tokens=450,
+        )
 
     def compile_spec(self, description: str) -> StudioAssetSpec:
         if self.spec_strategy == "chunked":
@@ -457,13 +608,17 @@ USER_DESCRIPTION={description}
             max_tokens=2048,
         )
         self._validate_explicit_handedness(description, spec)
-        return spec
+        from .chunked_spec import asset_features
+
+        return spec.model_copy(update={"locked_features": asset_features(spec.locked_features) or ["original identity"]})
 
     @staticmethod
     def _validate_explicit_handedness(description: str, spec: StudioAssetSpec) -> None:
         if spec.asset_kind not in {"character", "creature"}:
             return
-        normalized = re.sub(r"\s+", " ", description.lower())
+        from .requirements import without_negations
+
+        normalized = re.sub(r"\s+", " ", without_negations(description, ["shield", "sword"]).lower())
         right_sword_requested = "sword" in normalized and (
             "right hand" in normalized or "sword at the right" in normalized or "sword in the right" in normalized
         )
@@ -507,6 +662,8 @@ USER_DESCRIPTION={description}
             for item in stage.human_decisions
             if item.decision in CORRECTION_DECISIONS and item.comment
         ]
+        if stage.revision_request:
+            rejected.append(stage.revision_request.comment)
         failed_seeds = (
             sorted(
                 {
@@ -518,6 +675,17 @@ USER_DESCRIPTION={description}
             if rejected
             else []
         )
+        subject_rule = (
+            "For a character, show every equipment item simultaneously with correct\nanatomical handedness and "
+            "believable attachment/grip; the sword must be in the actual right hand and the shield on\nthe actual left "
+            "arm when specified. Favor a mobile-readable silhouette and original design. Do not mention or\ncopy "
+            "third-party IP. Avoid text, logos, cropping, missing components, duplicated components, floating "
+            "attachments,\nand wrong handedness."
+            if _is_armed(spec) else
+            f"Show its construction and any movable\npieces. {_alone_rule(spec)} Favor a mobile-readable silhouette and "
+            "original design. Do not mention or\ncopy third-party IP. Avoid text, logos, cropping, missing components, "
+            "duplicated components and floating parts."
+        )
         prompt = f"""
 You are Qwen in DOER mode for the D1 asset concept gate. Produce one precise SDXL prompt shared by two NEW seeds.
 Show the entire asset in a readable production concept, orthographic-feeling three-quarter view, centered and fully
@@ -525,12 +693,7 @@ inside frame on a FLAT PURE GREEN chroma-key background (RGB near 0,177,64) with
 gradient or vignette. That backdrop is not a style choice: D2 keys this exact approved image to RGBA by
 flood-filling the background inward from the border, and its test is green >= blue * 1.20, which a neutral
 grey studio backdrop fails -- see make_chroma_alpha in src/text2model_forge/studio_comfy.py. Apply the structured asset kind, behavior, components, dimensions,
-materials, and locked features literally. For a character, show every equipment item simultaneously with correct
-anatomical handedness and believable attachment/grip; the sword must be in the actual right hand and the shield on
-the actual left arm when specified. For a door, wall, prop, or other static/dynamic object, show its construction and
-movable pieces without inventing a body. Favor a mobile-readable silhouette and original design. Do not mention or
-copy third-party IP. Avoid text, logos, cropping, missing components, duplicated components, floating attachments,
-and wrong handedness.
+materials, and locked features literally. {subject_rule}
 The latest human rejection is the highest-authority diagnosis. Do not soften it, contradict it, or defer to an older
 critic that called the rejected feature correct. Explicitly correct every rejection point in the positive and negative
 prompts. Never reuse a seed from a rejected attempt.
@@ -548,18 +711,22 @@ FAILED_SEEDS_THAT_MUST_NOT_BE_REUSED={json.dumps(failed_seeds)}
             temperature=0.2,
             max_tokens=1600,
         )
+        referee_rule = (
+            "explicitly require all equipment simultaneously, and make missing, wrong, floating, or ungripped\n"
+            "equipment negative. If the user says the sword is not proper, treat the sword as failed even if an older "
+            "AI review\nsaid it was correct.\n\nThe deterministic ComfyUI worker renders the whole character in a "
+            "single pass locked to one OpenPose skeleton, never\nby compositing separate image regions, so there is "
+            "always exactly one body. Handedness still comes entirely from the\nprompt text: state which item is in the "
+            "anatomical right hand and which is on the anatomical left arm in plain\nlanguage, and do not use ambiguous "
+            "phrases such as \"his left side\" without also naming the anatomical side."
+            if _is_armed(spec) else
+            f"and keep it a single subject.\n\n{_alone_rule(spec)}"
+        )
         referee_prompt = f"""
 You are now Qwen in independent CRITIC/REFEREE mode. Audit the draft generation plan against the human's exact latest
 rejection, structured spec, and failed seeds. Return a corrected complete ConceptPlan, not commentary. The final plan
 must make the human feedback operational in both prompts, preserve correct features, use two distinct NEW seeds not in
-FAILED_SEEDS, explicitly require all equipment simultaneously, and make missing, wrong, floating, or ungripped
-equipment negative. If the user says the sword is not proper, treat the sword as failed even if an older AI review
-said it was correct.
-
-The deterministic ComfyUI worker renders the whole character in a single pass locked to one OpenPose skeleton, never
-by compositing separate image regions, so there is always exactly one body. Handedness still comes entirely from the
-prompt text: state which item is in the anatomical right hand and which is on the anatomical left arm in plain
-language, and do not use ambiguous phrases such as "his left side" without also naming the anatomical side.
+FAILED_SEEDS, {referee_rule}
 
 SPEC={spec.model_dump_json()}
 LATEST_HUMAN_REJECTION={json.dumps(rejected[-1] if rejected else "none")}
@@ -586,10 +753,8 @@ DRAFT={draft.model_dump_json()}
         source_handling: Literal["new_text_to_image", "replace_layout_style", "revise_existing_image"],
     ) -> QwenImageEditInstruction:
         """Rewrite a generic concept plan into one instruction appropriate for Qwen Image Edit."""
-        latest_rejection = next(
-            (item.comment for item in reversed(stage.human_decisions) if item.decision in CORRECTION_DECISIONS),
-            "none",
-        )
+        correction = latest_correction(stage)
+        latest_rejection = correction.comment if correction else "none"
         source_rule = (
             "No input image is supplied. Compose the complete original asset from the structured brief rather than "
             "describing an editing operation."
@@ -688,10 +853,8 @@ NUMERICAL_AND_DECISION_HISTORY={_history(stage)}
         candidate_ids: list[str],
         comparison_board: Path | None = None,
     ) -> ConceptCorrectionPlan:
-        latest_rejection = next(
-            (item.comment for item in reversed(stage.human_decisions) if item.decision in CORRECTION_DECISIONS),
-            "",
-        )
+        correction = latest_correction(stage)
+        latest_rejection = correction.comment if correction else ""
         failed_seeds = sorted(
             {
                 int(item.metrics["seed"])
@@ -699,23 +862,39 @@ NUMERICAL_AND_DECISION_HISTORY={_history(stage)}
                 if item.media_type.startswith("image/") and "seed" in item.metrics
             }
         )
+        if _is_armed(spec):
+            box_rule = (
+                "its physical attachment. For a sword/grip include the entire relevant arm, hand, sword, and clearance "
+                "around them.\nFor a shield include the entire relevant arm and shield. If both are defective, cover both "
+                "sides or regenerate."
+            )
+            workflow_rule = (
+                "two qualified workflows: (1) a fresh single-pass regeneration of the whole body locked to one OpenPose "
+                "skeleton, with\nhandedness stated directly in the prompt, or (2) a high-resolution local crop repaired "
+                "with VAEEncodeForInpaint and\ncomposited back onto the original image. If the human says both sword and "
+                "shield placement are bad, choose\nregenerate_complete_asset so the whole figure and its pose are solved "
+                "together. If only the grip/weapon is bad and\nthe rest is worth preserving, choose "
+                "inpaint_right_hand_weapon."
+            )
+        else:
+            box_rule = f"its physical attachment. {_alone_rule(spec)}"
+            workflow_rule = (
+                "two qualified workflows: (1) regenerate_complete_asset, a fresh single-pass regeneration of the whole "
+                "object, or\n(2) inpaint_requested_region, a local crop repaired and composited back onto the original "
+                "image."
+            )
         prompt = f"""
 You are Qwen in IMAGE CORRECTION DOER mode. The human rejected the latest D1 result. Choose exactly one allowlisted
 operation and one prior visual candidate as a base. Prefer a candidate that already preserves most of the asset.
 Use inpainting when the complaint is localized; use regenerate_complete_asset only when no prior candidate can be
 repaired. The box [x0,y0,x1,y1] uses normalized image coordinates and must tightly cover the defective object plus
-its physical attachment. For a sword/grip include the entire relevant arm, hand, sword, and clearance around them.
-For a shield include the entire relevant arm and shield. If both are defective, cover both sides or regenerate.
+{box_rule}
 The positive prompt must restate the WHOLE approved asset and explicitly say all required components must appear
 simultaneously. The negative prompt must forbid the exact rejected failure. Human text is authoritative. Use two new
 seeds and preserve everything not named for change.
 
 You choose semantic intent, not arbitrary graph edits. The deterministic worker implements your choice using one of
-two qualified workflows: (1) a fresh single-pass regeneration of the whole body locked to one OpenPose skeleton, with
-handedness stated directly in the prompt, or (2) a high-resolution local crop repaired with VAEEncodeForInpaint and
-composited back onto the original image. If the human says both sword and shield placement are bad, choose
-regenerate_complete_asset so the whole figure and its pose are solved together. If only the grip/weapon is bad and
-the rest is worth preserving, choose inpaint_right_hand_weapon.
+{workflow_rule}
 
 SPEC={spec.model_dump_json()}
 LATEST_HUMAN_REJECTION={json.dumps(latest_rejection)}
@@ -739,13 +918,17 @@ FULL_HISTORY={_history(stage)}
             temperature=0.15,
             max_tokens=1800,
         )
+        equipment_rule = (
+            "both required sword and shield are demanded simultaneously when\nspecified, "
+            if _is_armed(spec) else ""
+        )
+        object_rule = "" if _is_armed(spec) else f" {_alone_rule(spec)}"
         referee_prompt = f"""
 You are the independent Qwen CORRECTION REFEREE. Return a complete corrected ConceptCorrectionPlan. Verify that the
 chosen base_evidence_id is in AVAILABLE_IDS, the operation directly implements the human rejection, the edit box
-contains the defective component and attachment, both required sword and shield are demanded simultaneously when
-specified, and unrelated good features are preserved. Do not accept a vague style-only change. Do not reuse any
+contains the defective component and attachment, {equipment_rule}and unrelated good features are preserved. Do not accept a vague style-only change. Do not reuse any
 failed seed. If the base is missing one item but otherwise good, inpaint that missing item; if each candidate is
-missing a different required item, pick the better base and add the missing item.
+missing a different required item, pick the better base and add the missing item.{object_rule}
 
 SPEC={spec.model_dump_json()}
 HUMAN_REJECTION={json.dumps(latest_rejection)}
@@ -769,9 +952,15 @@ DRAFT={draft.model_dump_json()}
             temperature=0.0,
             max_tokens=1800,
         )
-        if final.base_evidence_id not in candidate_ids:
-            raise ValueError("Qwen correction referee selected an unavailable base image")
         updates: dict[str, object] = {"seeds": self._fresh_seeds(final.seeds, failed_seeds)}
+        if final.base_evidence_id not in candidate_ids:
+            # The model reads the whole history and can name a candidate that is no longer selectable. That is a poor
+            # answer, not a reason to fail the run: build on an offered one.
+            if not candidate_ids:
+                raise ValueError("there is no earlier concept to correct")
+            updates["base_evidence_id"] = (
+                draft.base_evidence_id if draft.base_evidence_id in candidate_ids else candidate_ids[-1]
+            )
         rejection_lower = latest_rejection.lower()
         needs_right_weapon = any(
             item.category == "weapon" and item.side == "right" for item in spec.equipment
@@ -828,24 +1017,32 @@ DRAFT={draft.model_dump_json()}
     ) -> StudioQwenReview:
         if not 1 <= len(images) <= 2:
             raise ValueError("the qualified Qwen profile accepts one or two concept images")
-        latest_rejection = next(
-            (item.comment for item in reversed(stage.human_decisions) if item.decision in CORRECTION_DECISIONS),
-            "none",
-        )
+        correction = latest_correction(stage)
+        latest_rejection = correction.comment if correction else "none"
         content: list[dict[str, object]] = [
             {
                 "type": "text",
                 "text": (
                     "You are the independent D1 visual/numerical reviewer. Rank the supplied candidates by exact "
-                    "evidence_id. Check identity, full-asset readability, original design, every locked component, "
+                    "evidence_id. " + _BACKDROP_NOTE + " "
+                    "Check identity, full-asset readability, original design, every locked component, "
                     "behavior cues, dimensions, silhouette, cropping, and obvious "
                     "generation defects. Human rejection is authoritative: never minimize it because an older critic "
-                    "disagreed. For equipped characters, check explicit equipment side, grip, and attachment; when "
-                    "required, sword AND shield must exist simultaneously and a candidate missing either fails. "
-                    "Use the labeled evidence IDs. Do not claim a change without visible evidence. A human must make "
-                    "the final decision. In a frontal or three-quarter-front view, anatomical right normally appears "
-                    "on the viewer-left; do not reverse this. The board contains both full views and enlarged hand / "
-                    "equipment crops. Inspect the crop before claiming an object is absent. Ignore conclusions from "
+                    "disagreed. "
+                    + (
+                        "For equipped characters, check explicit equipment side, grip, and attachment; when "
+                        "required, sword AND shield must exist simultaneously and a candidate missing either fails. In a "
+                        "frontal or three-quarter-front view, anatomical right normally appears on the viewer-left; do not "
+                        "reverse this. The board contains both full views and enlarged hand / equipment crops. Inspect the "
+                        "crop before claiming an object is absent. "
+                        if _is_armed(spec) else
+                        "This character carries nothing: a candidate holding a weapon, shield or other unlisted item "
+                        "fails. " if _is_figure(spec) else
+                        "This is an object: a candidate showing a person, hand or mannequin instead of the object alone "
+                        "fails. "
+                    )
+                    + "Use the labeled evidence IDs. Do not claim a change without visible evidence. A human must make "
+                    "the final decision. Ignore conclusions from "
                     "older reviews and judge only the current pixels. Set hard_requirements_satisfied=false if every "
                     "candidate misses, duplicates, "
                     "misplaces, or fails to attach/grip any locked component; style preference alone is not a hard "
@@ -881,11 +1078,18 @@ DRAFT={draft.model_dump_json()}
             {
                 "type": "text",
                 "text": (
-                    "You are a second independent vision referee. Re-check the CURRENT labeled pixels and enlarged "
-                    "hand/equipment crops, then return a complete corrected GateAssessment. Do not inherit a visual "
-                    "claim merely because the first critic wrote it. In particular, verify whether a sword blade, "
-                    "hilt and closed grip are visibly present on viewer-left/anatomical-right, and whether the shield "
-                    "is simultaneously present on viewer-right/anatomical-left. Candidate IDs and ranking must use "
+                    "You are a second independent vision referee. " + _BACKDROP_NOTE + " "
+                    "Re-check the CURRENT labeled pixels, then return a complete corrected GateAssessment. Do not "
+                    "inherit a visual claim merely because the first critic wrote it. "
+                    + (
+                        "In particular, check the enlarged hand/equipment crops: whether a sword blade, hilt and closed "
+                        "grip are visibly present on viewer-left/anatomical-right, and whether the shield is "
+                        "simultaneously present on viewer-right/anatomical-left. "
+                        if _is_armed(spec) else
+                        "A candidate holding a weapon, shield or other unlisted item fails. " if _is_figure(spec) else
+                        "A candidate showing a person, hand or mannequin instead of the object alone fails. "
+                    )
+                    + "Candidate IDs and ranking must use "
                     "each supplied current ID exactly once. Separate hard missing/misplaced components from softer "
                     "style shortcomings.\n\n"
                     f"SPEC={spec.model_dump_json()}\n"
@@ -928,7 +1132,7 @@ DRAFT={draft.model_dump_json()}
             recommended_changes=result.recommended_changes,
             confidence=result.confidence,
             hard_requirements_satisfied=result.hard_requirements_satisfied,
-            request_human_review=True,
+            request_human_review=result.request_human_review or not result.hard_requirements_satisfied,
         )
 
     def review_geometry(
@@ -944,13 +1148,16 @@ DRAFT={draft.model_dump_json()}
                 "type": "text",
                 "text": (
                     "Review a D2 image-to-3D candidate. Image 1 is the approved concept; image 2 is a deterministic "
-                    "four-view render of the current mesh. Compare silhouette, component identity, proportions, "
+                    "four-view render of the current mesh. " + _SHAPE_ONLY +
+                    "Compare silhouette, component identity, proportions, "
                     "complete structure, a neutral production-ready state, and catastrophic geometry. For characters, "
                     "equipment absence is intentional at this stage and must not be treated as a defect. Hard numeric "
-                    "gates are authoritative. goal_satisfied should be "
+                    "gates are authoritative. Holes, loose pieces and watertightness are repaired by the next stage: do "
+                    "not judge them. goal_satisfied should be "
                     "true only if this is a credible cleanup/rigging input, not if it is production-perfect. Give "
                     "bounded changes for the next seed if false.\n\n"
-                    f"SPEC={spec.model_dump_json()}\nCURRENT_METRICS={json.dumps(metrics, sort_keys=True)}\n"
+                    f"SPEC={spec.model_dump_json()}\n"
+                    f"CURRENT_METRICS={json.dumps({k: v for k, v in metrics.items() if k not in _CLEANUP_METRICS}, sort_keys=True)}\n"
                     f"FULL_HISTORY={_history(stage)}"
                 ),
             },
@@ -999,10 +1206,10 @@ DRAFT={draft.model_dump_json()}
                             "text": (
                                 "Review a D3 deterministic cleanup candidate. Image 1 is the human-approved concept; "
                                 "image 2 is a labeled fixed-view mesh diagnostic after cleanup/export/re-import. "
-                                "Numeric topology gates are authoritative. Judge identity preservation, missing or "
-                                "floating structural pieces, silhouette damage, and whether the result is credible "
-                                "for its typed behavior. Production-perfect materials are not required yet. Return "
-                                "goal_satisfied=true only when cleanup can advance.\n\n"
+                                + _SHAPE_ONLY +
+                                "Numeric topology gates are authoritative. Judge missing or floating structural "
+                                "pieces, silhouette damage, and whether the shape is credible for its typed behavior. "
+                                "Return goal_satisfied=true only when cleanup can advance.\n\n"
                                 f"SPEC={spec.model_dump_json()}\nMETRICS={json.dumps(metrics, sort_keys=True)}\n"
                                 f"HISTORY={_history(stage)}"
                             ),
@@ -1033,6 +1240,56 @@ DRAFT={draft.model_dump_json()}
             request_human_review=not result.goal_satisfied,
         )
         return review, result.goal_satisfied
+
+    def review_delivery(
+        self,
+        spec: StudioAssetSpec,
+        stage: StudioStageState,
+        selected_concept: Path | None,
+        delivery_board: Path,
+        metrics: dict[str, object],
+    ) -> StudioQwenReview:
+        """The one look at the finished asset before D10's approval; assembly passing says nothing about how it looks."""
+        concept = "Image 1 is the approved concept; image 2" if selected_concept is not None else "The image"
+        content = [
+            {
+                "type": "text",
+                "text": (
+                    f"Review a finished asset before it ships (D10). {concept} is the delivery board rendered from the "
+                    "exported asset. Judge identity preservation, required features and handedness, missing or floating "
+                    "parts, surface quality, and readability at runtime scale. Assembly and hard numeric gates already "
+                    "passed and are authoritative; do not restate them. goal_satisfied should be true only if you would "
+                    "ship it as it looks.\n\n"
+                    f"SPEC={spec.model_dump_json()}\nMETRICS={json.dumps(metrics, sort_keys=True)}\n"
+                    f"HISTORY={_history(stage)}"
+                ),
+            },
+            *([_image_content(selected_concept)] if selected_concept is not None else []),
+            _image_content(delivery_board),
+        ]
+        result = self.client.request(
+            model=self.model,
+            messages=[{"role": "user", "content": content}],
+            response_model=AutomaticAssessment,
+            max_attempts=2,
+            temperature=0.0,
+            max_tokens=1400,
+        )
+        evidence_id = f"d10-i{stage.iteration:02d}-final-board"
+        return StudioQwenReview(
+            review_id=f"d10.qwen.iteration-{stage.iteration:02d}",
+            stage_id="D10",
+            iteration=stage.iteration,
+            summary=result.summary,
+            strengths=result.strengths,
+            issues=result.issues,
+            candidate_ranking=[evidence_id],
+            recommended_evidence_id=evidence_id,
+            recommended_changes=result.recommended_changes,
+            confidence=result.confidence,
+            hard_requirements_satisfied=result.goal_satisfied,
+            request_human_review=not result.goal_satisfied,
+        )
 
     def review_deformable_rig(
         self,
@@ -1084,7 +1341,7 @@ DRAFT={draft.model_dump_json()}
             recommended_changes=result.recommended_changes,
             confidence=result.confidence,
             hard_requirements_satisfied=result.goal_satisfied,
-            request_human_review=True,
+            request_human_review=not result.goal_satisfied,
         )
 
     def rigid_structure_plan(
@@ -1172,7 +1429,7 @@ DRAFT={draft.model_dump_json()}
             recommended_changes=result.recommended_changes,
             confidence=result.confidence,
             hard_requirements_satisfied=result.goal_satisfied,
-            request_human_review=True,
+            request_human_review=not result.goal_satisfied,
         )
 
     def revision_plan(self, spec: StudioAssetSpec, stage: StudioStageState) -> RevisionPlan:

@@ -60,13 +60,13 @@ def test_first_run_and_creation_flow_reflow_without_page_overflow(browser_studio
         page = browser.new_page(viewport={"width": 1440, "height": 1000})
         page.goto(browser_studio.url, wait_until="networkidle")
         assert page.locator("h1").count() == 1
-        assert page.get_by_role("button", name="Open offline walkthrough").is_visible()
+        assert page.get_by_role("button", name="Try sample project").is_visible()
         assert page.evaluate("document.documentElement.scrollWidth") == 1440
         for width in (390, 320):
             page.set_viewport_size({"width": width, "height": 844})
             page.reload(wait_until="networkidle")
             assert page.evaluate("document.documentElement.scrollWidth") == width
-            assert page.get_by_role("button", name="Open offline walkthrough").is_visible()
+            assert page.get_by_role("button", name="Try sample project").is_visible()
 
         page.goto(browser_studio.url + "/new", wait_until="networkidle")
         assert page.get_by_label("Asset brief").is_visible()
@@ -89,7 +89,7 @@ def test_offline_walkthrough_has_an_obvious_completion_surface(browser_studio) -
             and response.url.endswith("/demo")
             and response.status == HTTPStatus.SEE_OTHER
         ):
-            page.get_by_role("button", name="Open offline walkthrough").click()
+            page.get_by_role("button", name="Try sample project").click()
         page.wait_for_load_state("networkidle")
 
         assert page.get_by_text("Offline tutorial.", exact=False).is_visible()
@@ -118,8 +118,9 @@ def test_review_gate_remains_usable_at_desktop_and_phone_widths(browser_studio) 
                 break
             page.wait_for_timeout(100)
         assert page.locator("#human-decision").count() == 1
-        assert page.get_by_role("button", name="Approve and continue").is_visible()
-        assert page.get_by_role("button", name="Request revision").is_visible()
+        assert page.get_by_role("button", name="Use selected concept").is_visible()
+        page.get_by_text("Request a revision", exact=True).click()
+        assert page.get_by_role("button", name="Request revision", exact=True).is_visible()
         unlabeled = page.evaluate(
             """[...document.querySelectorAll('input,select,textarea')]
             .filter(control => control.type !== 'hidden' && control.labels.length === 0).length"""
@@ -131,5 +132,5 @@ def test_review_gate_remains_usable_at_desktop_and_phone_widths(browser_studio) 
             page.reload(wait_until="networkidle")
             assert page.evaluate("document.documentElement.scrollWidth") == width
             assert page.locator("#human-decision").evaluate("form => form.scrollWidth <= form.clientWidth")
-            assert page.get_by_role("button", name="Approve and continue").is_visible()
+            assert page.get_by_role("button", name="Use selected concept").is_visible()
         browser.close()

@@ -54,6 +54,7 @@ dev = [
 [project.scripts]
 text2model-forge = "text2model_forge.cli:main"
 text2model-sprites = "text2model_forge.sprites.cli:main"
+forge-amms = "text2model_forge.articulation.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/oney-erge/text2model-forge"
@@ -66,7 +67,7 @@ where = ["src"]
 include = ["text2model_forge*"]
 
 [tool.setuptools.package-data]
-text2model_forge = ["profiles/*.toml"]
+text2model_forge = ["profiles/*.toml", "repair_playbook.toml", "repair_outcomes.json", "skills/*/*.md", "skills/*/*.toml"]
 
 # The live compiler invokes these files through typed subprocess contracts.
 # Source checkouts use the repository copies; wheels install the identical
@@ -80,6 +81,7 @@ text2model_forge = ["profiles/*.toml"]
 "share/text2model-forge/motion_library" = ["resources/motion_library/*.example.json"]
 "share/text2model-forge/presets" = ["resources/presets/*.json"]
 "share/text2model-forge/assets" = ["resources/assets/*.json"]
+"share/text2model-forge/static" = ["resources/static/*.js", "resources/static/*.LICENSE"]
 "share/text2model-forge/configs" = ["resources/configs/*.json"]
 "share/text2model-forge/characters" = ["resources/characters/*.json"]
 "share/text2model-forge/creatures" = ["resources/creatures/*.json"]
