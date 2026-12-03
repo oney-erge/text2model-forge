@@ -209,8 +209,12 @@ gitignored; copy `machine.example.toml` to get one.
 
 - Preserve unrelated changes and keep commits focused.
 - Use the configured repository-owner identity.
-- Do not add assistant names, co-author trailers, session links, or tool
-  attribution to Git artifacts.
+- The repository owner is the only author and contributor. Never add an
+  assistant, AI tool or bot as author, committer or co-author, and never add
+  co-author trailers, session links, "Generated with" lines or other tool
+  attribution to commits, branches, tags, pull requests (titles, descriptions,
+  comments), release notes, code comments or docs. Naming a tool the product
+  integrates with is fine; crediting a tool for the work is not.
 - Never commit `config.local.toml` (real machine paths) -- it is gitignored;
   keep it that way.
 - `resources/qualifications/*.json` records real hardware and licensing findings about
