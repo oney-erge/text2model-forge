@@ -67,6 +67,8 @@ class SearchRequest(StrictModel):
     variables: list[SearchVariable] = Field(min_length=1, max_length=64)
     goals: list[PositionGoal] = Field(min_length=1, max_length=64)
     contacts: list[PositionContact] = Field(default_factory=list, max_length=64)
+    primitive: Literal["smoothstep", "oscillator"] = "smoothstep"
+    cycles: int = Field(default=1, ge=1, le=16)
     seed: int = Field(default=0, ge=0, le=2**32 - 1)
     iterations: int = Field(default=12, ge=1, le=100)
     population: int = Field(default=64, ge=4, le=512)
@@ -78,6 +80,8 @@ class SearchRequest(StrictModel):
             raise ValueError("each joint may appear only once in the search")
         if self.iterations * self.population > 10000:
             raise ValueError("search budget exceeds 10000 candidates")
+        if self.primitive == "smoothstep" and self.cycles != 1:
+            raise ValueError("cycles apply only to the oscillator primitive")
         return self
 
 
@@ -123,10 +127,16 @@ def _check_request(rig: ArticulationSpec, request: SearchRequest) -> None:
     forward_kinematics(rig, {})
 
 
-def _positions(variables: list[SearchVariable], parameters: np.ndarray, t: float) -> dict[str, float]:
-    # Smoothstep starts and ends at zero velocity; it is a single transition,
-    # not a general motion program or a claim of natural movement.
-    fraction = t * t * (3.0 - 2.0 * t)
+def _positions(variables: list[SearchVariable], parameters: np.ndarray, t: float, *,
+               primitive: str = "smoothstep", cycles: int = 1) -> dict[str, float]:
+    # Smoothstep starts and ends at zero velocity; it is a single transition.
+    # The oscillator is one closed sinusoidal cycle whose amplitude sign sets
+    # phase opposition between joints. Neither is a general motion program, a
+    # phase/spline timeline, or a claim of natural movement.
+    if primitive == "oscillator":
+        fraction = math.sin(2.0 * math.pi * cycles * t)
+    else:
+        fraction = t * t * (3.0 - 2.0 * t)
     return {var.joint_id: float(value * fraction) for var, value in zip(variables, parameters, strict=True)}
 
 
@@ -143,7 +153,8 @@ def evaluate_candidate(rig: ArticulationSpec, request: SearchRequest, parameters
 
     def error(target: PositionGoal, t: float) -> float:
         if t not in cache:
-            cache[t] = forward_kinematics(rig, _positions(request.variables, values, t))
+            cache[t] = forward_kinematics(rig, _positions(request.variables, values, t,
+                                                          primitive=request.primitive, cycles=request.cycles))
         return float(np.linalg.norm(cache[t][target.joint_id][:3, 3] - np.asarray(target.position)))
 
     goal_errors = [error(goal, goal.time_fraction) for goal in request.goals]
@@ -157,7 +168,7 @@ def evaluate_candidate(rig: ArticulationSpec, request: SearchRequest, parameters
 
 
 def optimize(rig: ArticulationSpec, request: SearchRequest) -> SearchResult:
-    """Cross-entropy search over a bounded, single-transition motion family.
+    """Cross-entropy search over a bounded single-transition or closed-cycle family.
 
     All candidates and their errors are retained. Infeasible contacts never
     become elites; no VLM opinion can bypass the declared numerical checks.

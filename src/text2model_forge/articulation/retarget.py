@@ -1,0 +1,168 @@
+"""Retarget a clip between skeletons whose rest poses differ (T-pose source, A-pose target...).
+
+Joints are matched by semantic name (or an explicit map). For a matched target joint j driven by
+source joint i, let A rotate the target's rest bone direction onto the source's. The target's
+world rotation since rest is then ``D_t(t) = D_s(t) A``, so its bone points where the source's
+bone points at every frame (twist is carried over as well as it can be). Unmatched target joints
+follow their parent rigidly. The root path is scaled by the ratio of hip heights. Contacts can be
+re-planted afterwards with ``ik.plant_contacts``.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from .contracts import ArticulationSpec
+from .motion import MotionClip, clip_world, matrix_to_quat, rest_world
+
+
+def _rotation_between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    a = a / max(np.linalg.norm(a), 1e-12)
+    b = b / max(np.linalg.norm(b), 1e-12)
+    v = np.cross(a, b)
+    c = float(np.dot(a, b))
+    if c < -0.999999:
+        axis = np.cross(a, [1.0, 0.0, 0.0])
+        if np.linalg.norm(axis) < 1e-6:
+            axis = np.cross(a, [0.0, 1.0, 0.0])
+        axis /= np.linalg.norm(axis)
+        k = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+        return np.eye(3) + 2 * k @ k
+    k = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + k + k @ k / (1 + c)
+
+
+def _align_children(target_dirs: list[np.ndarray], source_dirs: list[np.ndarray]) -> np.ndarray | None:
+    """Rotation taking the target's child directions onto the source's (Kabsch on unit vectors).
+
+    None when the directions do not span a plane, so a single-direction alignment is used instead.
+    """
+    t = np.array([d / max(np.linalg.norm(d), 1e-12) for d in target_dirs])
+    s = np.array([d / max(np.linalg.norm(d), 1e-12) for d in source_dirs])
+    if np.linalg.matrix_rank(t, tol=1e-3) < 2 or np.linalg.matrix_rank(s, tol=1e-3) < 2:
+        return None
+    u, _, vt = np.linalg.svd(t.T @ s)
+    d = np.sign(np.linalg.det(vt.T @ u.T)) or 1.0
+    return vt.T @ np.diag([1.0, 1.0, d]) @ u.T
+
+
+def semantic_map(source: ArticulationSpec, target: ArticulationSpec) -> dict[str, str]:
+    """Target joint id -> source joint id for every semantic name both share.
+
+    When several source joints carry one semantic name (CMU's ``lhipjoint`` and ``lfemur`` are both
+    ``thigh_l``; ``upperback`` and ``thorax`` both ``chest``), the one whose own children carry the
+    target joint's child names wins, then the deeper one: the femur, not the fixed pelvis-to-hip
+    offset, must drive the thigh.
+    """
+    candidates: dict[str, list[str]] = {}
+    for joint in source.joints:
+        if joint.semantic:
+            candidates.setdefault(joint.semantic, []).append(joint.joint_id)
+    source_by_id = {j.joint_id: j for j in source.joints}
+    source_children = source.children()
+    target_by_id = {j.joint_id: j for j in target.joints}
+    target_children = target.children()
+
+    def score(source_id: str, target_id: str) -> int:
+        wanted = {target_by_id[c].semantic for c in target_children[target_id]} - {None}
+        have = {source_by_id[c].semantic for c in source_children[source_id]} - {None}
+        return len(wanted & have)
+
+    mapping = {}
+    for joint in target.joints:
+        options = candidates.get(joint.semantic or "", [])
+        if options:
+            # max keeps the first of equal scores; reversed() makes that the deeper (later) joint.
+            mapping[joint.joint_id] = max(reversed(options), key=lambda s: score(s, joint.joint_id))
+    return mapping
+
+
+def _bone_direction(spec: ArticulationSpec, world: np.ndarray, joint_id: str, mapped: set[str] | None = None) -> np.ndarray | None:
+    index = {j.joint_id: i for i, j in enumerate(spec.joints)}
+    children = spec.children()[joint_id]
+    preferred = [c for c in children if mapped is None or c in mapped] or children
+    if not preferred:
+        return None
+    direction = np.mean([world[index[c], :3, 3] for c in preferred], axis=0) - world[index[joint_id], :3, 3]
+    return direction if np.linalg.norm(direction) > 1e-9 else None
+
+
+def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpec, *,
+             mapping: dict[str, str] | None = None, scale_root: bool = True) -> tuple[MotionClip, dict]:
+    """Return the clip on ``target`` plus a report of matched and unmatched joints.
+
+    Both skeletons must use world-aligned binds (identity bind rotations), as every rig built by
+    this package does; deltas are then world rotations since rest.
+    """
+    for spec, label in ((source, "source"), (target, "target")):
+        if any(not np.allclose(j.rotation_xyzw, (0.0, 0.0, 0.0, 1.0), atol=1e-6) for j in spec.joints):
+            raise ValueError(f"{label} skeleton needs world-aligned binds (identity bind rotations)")
+    mapping = mapping if mapping is not None else semantic_map(source, target)
+    s_index = {j.joint_id: i for i, j in enumerate(source.joints)}
+    t_index = {j.joint_id: i for i, j in enumerate(target.joints)}
+    s_rest, t_rest = rest_world(source), rest_world(target)
+    s_world = clip_world(source, clip)                                  # (T, Js, 4, 4)
+    frames = clip.frames
+    reverse = {v: k for k, v in mapping.items()}
+    world_rotation = np.tile(np.eye(3), (frames, len(target.joints), 1, 1))
+    order = []
+    placed: set[str] = set()
+    pending = list(target.joints)
+    while pending:
+        nxt = []
+        for joint in pending:
+            if joint.parent_id is None or joint.parent_id in placed:
+                order.append(joint)
+                placed.add(joint.joint_id)
+            else:
+                nxt.append(joint)
+        pending = nxt
+    alignments = {}
+    for joint in order:
+        j = t_index[joint.joint_id]
+        source_id = mapping.get(joint.joint_id)
+        if source_id is None:
+            world_rotation[:, j] = world_rotation[:, t_index[joint.parent_id]] if joint.parent_id else np.eye(3)
+            continue
+        i = s_index[source_id]
+        # Source rest rotation is identity in world-aligned binds; the delta is the world rotation.
+        delta = s_world[:, i, :3, :3] @ s_rest[i, :3, :3].T
+        d_target = _bone_direction(target, t_rest, joint.joint_id, set(mapping))
+        d_source = None
+        alignment = None
+        child_targets = [c for c in target.children()[joint.joint_id] if c in mapping]
+        if len(child_targets) >= 2:
+            # Several mapped children (pelvis: spine and both hips) fix the joint's whole frame; their
+            # mean direction alone leaves the roll about it free, which tilts the hips.
+            alignment = _align_children(
+                [t_rest[t_index[c], :3, 3] - t_rest[j, :3, 3] for c in child_targets],
+                [s_rest[s_index[mapping[c]], :3, 3] - s_rest[i, :3, 3] for c in child_targets])
+        if alignment is None and d_target is not None:
+            if child_targets:
+                child_sources = [mapping[c] for c in child_targets]
+                d_source = np.mean([s_rest[s_index[c], :3, 3] for c in child_sources], axis=0) - s_rest[i, :3, 3]
+            else:
+                d_source = _bone_direction(source, s_rest, source_id)
+        if alignment is None:
+            alignment = _rotation_between(d_target, d_source) if d_target is not None and d_source is not None else np.eye(3)
+        alignments[joint.joint_id] = float(np.degrees(np.arccos(np.clip((np.trace(alignment) - 1) / 2, -1, 1))))
+        world_rotation[:, j] = delta @ alignment
+    local = np.empty_like(world_rotation)
+    for joint in order:
+        j = t_index[joint.joint_id]
+        local[:, j] = world_rotation[:, j] if joint.parent_id is None else \
+            np.swapaxes(world_rotation[:, t_index[joint.parent_id]], -1, -2) @ world_rotation[:, j]
+    s_root = next(i for i, j in enumerate(source.joints) if j.parent_id is None)
+    t_root = next(i for i, j in enumerate(target.joints) if j.parent_id is None)
+    ratio = 1.0
+    if scale_root:
+        s_height = s_rest[s_root, 2, 3] - s_rest[:, 2, 3].min()
+        t_height = t_rest[t_root, 2, 3] - t_rest[:, 2, 3].min()
+        ratio = float(t_height / s_height) if s_height > 1e-6 and t_height > 1e-6 else 1.0
+    root_path = (s_world[:, s_root, :3, 3] - s_rest[s_root, :3, 3]) * ratio
+    result = MotionClip(fps=clip.fps, joint_ids=[j.joint_id for j in target.joints], rotations=matrix_to_quat(local),
+                        root_translation=root_path, name=clip.name, source=f"{clip.source}+retarget", licence=clip.licence)
+    report = {"matched": len(mapping), "target_joints": len(target.joints),
+              "unmatched_target": [j.joint_id for j in target.joints if j.joint_id not in mapping][:40],
+              "root_scale": ratio, "rest_alignment_deg": {k: round(v, 1) for k, v in alignments.items()},
+              "reverse_map_size": len(reverse)}
+    return result, report

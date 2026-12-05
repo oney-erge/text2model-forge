@@ -53,6 +53,9 @@ def main():
 
     args.output_dir.mkdir(parents=True)
     arm.animation_data_clear()
+    for existing in list(bpy.data.actions):
+        existing.use_fake_user = False
+        bpy.data.actions.remove(existing)
     for bone in arm.pose.bones:
         bone.matrix_basis.identity()
     arm.animation_data_create()
@@ -95,9 +98,12 @@ def main():
     bpy.context.view_layer.objects.active = arm
     output_glb = args.output_dir / "UNQUALIFIED_search_trial.glb"
     bpy.ops.export_scene.gltf(filepath=str(output_glb), export_format="GLB", use_selection=True, export_animations=True)
+    driven = sorted({name for sample in samples for name in sample["joint_values"]})
+    primitive = report["request"].get("primitive", "smoothstep")
     result = {"source_sha256": report["rig"]["source_sha256"], "report_sha256": hashlib.sha256(args.report.read_bytes()).hexdigest(),
               "frames": frames, "fps": scene.render.fps, "status": "unqualified_diagnostic",
-              "limitations": ["This is a single-joint kinematic probe, not a complete action or a qualified animation.",
+              "primitive": primitive, "cycles": report["request"].get("cycles", 1), "driven_joints": driven,
+              "limitations": [f"This is a {primitive} kinematic search over {len(samples)} frames and {len(driven)} joints, not a qualified animation.",
                               "The joint axis and limits require independent evidence.", "GLB reimport and engine compatibility have not been verified."]}
     (args.output_dir / "trial.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     print("UNQUALIFIED diagnostic written to", args.output_dir, flush=True)

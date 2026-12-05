@@ -1,0 +1,223 @@
+"""One command per training milestone (``docs/plan.md``, "Training roadmap").
+
+    python -m forge_motion.go list
+    python -m forge_motion.go t2-loco            # M1: T2 walk / in-place / idle on dataset D1
+    python -m forge_motion.go t2-loco --smoke    # the one-hit check that the whole chain runs (~3 min)
+    python -m forge_motion.go t2-loco --resume   # continue after a stop; PAUSE in the run folder pauses
+    python -m forge_motion.go t2-loco-long       # M1b: train more on the same data if M1 is close
+    python -m forge_motion.go t3-loco            # M2: the critic on the same data
+
+M1's fail ladder, one change per rerun (plan, "Training roadmap"):
+
+    python -m forge_motion.go t2-loco --separate-root-stats
+    python -m forge_motion.exam --run RUN --checkpoint best --cfg 5          # no retraining
+    python -m forge_motion.go t2-loco --retarget-per-window 4
+    python -m forge_motion.go t2-loco --init-from ~/t2mf-native/train/t2-run2/ema_0060000.pt   # research lineage
+
+Each recipe builds its cache from the curated dataset once (CPU), trains with the guardrails on,
+runs the exam at every checkpoint and writes ``REPORT.md`` with the gate verdict in the run folder.
+Paths are under the data root (``FORGE_TRAIN_ROOT``, default ``~/t2mf-native``); ``--dataset`` and
+``--run`` override them.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from .manifest import data_root
+
+T2_BASE = {"kind": "t2", "dim": 384, "depth": 8, "heads": 6, "batch": 8, "lr": 2e-4, "max_tokens": 24_000,
+           "uniform_timestep_fraction": 1.0, "root_loss_weight": 0.35, "log_every": 50}
+
+RECIPES = {
+    "t2-loco": {
+        "milestone": "M1",
+        "what": "T2 (31M) on D1 locomotion, the pilot recipe: walk forward, walk in place, idle",
+        "dataset": "train/t2-loco-data-v1", "run": "train/m1-t2-loco",
+        "cache": {"retarget_per_window": 2, "native": True, "screen": True},
+        "train": {**T2_BASE, "steps": 5000, "warmup": 250, "schedule": "cosine", "save_every": 500},
+        "exam_every": 1000,
+    },
+    "t2-loco-long": {
+        "milestone": "M1b",
+        "what": "M1's model trained longer (WSD, so it can be paused and extended)",
+        "dataset": "train/t2-loco-data-v1", "run": "train/m1b-t2-loco-long",
+        "cache": {"retarget_per_window": 2, "native": True, "screen": True},
+        "train": {**T2_BASE, "steps": 30000, "warmup": 500, "schedule": "wsd", "save_every": 2500},
+        "exam_every": 5000,
+    },
+    "t3-loco": {
+        "milestone": "M2",
+        "what": "T3 critic (7M) on D1 windows and their automatic corruptions",
+        "dataset": "train/t2-loco-data-v1", "run": "train/m2-t3-loco",
+        "cache": {"retarget_per_window": 2, "native": True, "screen": True},
+        "train": {"kind": "t3", "dim": 256, "depth": 4, "heads": 4, "batch": 32, "lr": 2e-4, "max_tokens": 60_000,
+                  "steps": 6000, "warmup": 300, "schedule": "cosine", "save_every": 1000, "log_every": 100,
+                  "uniform_timestep_fraction": 0.0, "root_loss_weight": 0.0},
+        "exam_every": None,
+    },
+}
+
+
+def _log(path: Path):
+    def log(message: str) -> None:
+        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}"
+        print(line, flush=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    return log
+
+
+def preflight(log) -> None:
+    """Say what the card is doing before starting; the trainer itself waits while it is busy."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.used,memory.free,temperature.gpu",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=15)
+        name, used, free, temperature = [v.strip() for v in out.stdout.strip().splitlines()[0].split(",")]
+        log(f"GPU {name}: {used} MiB used, {free} MiB free, {temperature} C")
+        if float(used) > 3000:
+            log("another process holds the GPU (Strata, Ollama, ComfyUI or a game?); training waits until it is free")
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        log("nvidia-smi unavailable; the trainer still checks free memory itself")
+    log("reminder: NVIDIA Control Panel > CUDA Sysmem Fallback Policy = Prefer No Sysmem Fallback for this "
+        f"python.exe ({sys.executable}); the trainer's memory cap covers PyTorch's own allocations")
+
+
+def build_cache(dataset: Path, cache: Path, options: dict, log) -> dict:
+    from .data import compute_stats, embed_cache
+    from .manifest import build_cache_from_manifest, check_dataset
+
+    index_path = cache / "index.json"
+    if index_path.exists():
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        check_dataset(dataset, actions=options.get("actions"))
+        from .manifest import _sha256
+
+        if index.get("manifest_sha256") != _sha256(dataset / "manifest.jsonl"):
+            raise SystemExit(f"{cache} was built from a different manifest; delete it or pass --cache")
+        log(f"cache ready: {len(index['clips'])} clips ({cache})")
+        return index
+    log(f"building the cache from {dataset} (CPU, a few minutes)")
+    index = build_cache_from_manifest(dataset, cache, actions=options.get("actions"),
+                                      retarget_per_window=options.get("retarget_per_window", 2),
+                                      native=options.get("native", True), screen=options.get("screen", False),
+                                      log=log)
+    compute_stats(cache, separate_root=options.get("separate_root_stats", False))
+    embed_cache(cache)
+    return index
+
+
+def write_report(run: Path, recipe: str, spec: dict, result: dict, index: dict) -> Path:
+    summary_path = run / "exam" / "summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else []
+    lines = [f"# {spec['milestone']}: {spec['what']}", "",
+             f"Recipe `{recipe}`, finished {time.strftime('%Y-%m-%d %H:%M')}.", "",
+             f"- Steps: {result['steps']}; best validation loss {result['best'].get('loss')} at step "
+             f"{result['best'].get('step')}.",
+             f"- Cache: {len(index['clips'])} clips, census {json.dumps(index.get('census'))}; "
+             f"licence `{index['licence']['use']}`.", ""]
+    if summary:
+        lines += ["| checkpoint | gate | " + " | ".join(f"{rig}" for rig in summary[-1]["passes"]) + " |",
+                  "| --- | --- | " + " | ".join("---" for _ in summary[-1]["passes"]) + " |"]
+        for entry in summary:
+            cells = [" ".join(f"{a}:{c[0]}/{c[1]}" for a, c in sorted(entry["passes"].get(rig, {}).items()))
+                     for rig in summary[-1]["passes"]]
+            lines.append(f"| {entry['label']} | {'PASS' if entry['gate_numeric_pass'] else 'no'} | "
+                         + " | ".join(cells) + " |")
+        lines += ["", "Open `exam/index.html` for the GIFs. The numeric gate is a screen: the milestone passes only "
+                  "when you can name each action from the GIF without the prompt (plan, M1 exit)."]
+    report = run / "REPORT.md"
+    report.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="forge_motion.go")
+    parser.add_argument("recipe", choices=["list", *RECIPES])
+    parser.add_argument("--dataset", type=Path)
+    parser.add_argument("--run", type=Path)
+    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--steps", type=int, help="override the recipe's step count")
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--smoke", action="store_true", help="60 steps, one exam seed: proves the chain runs")
+    parser.add_argument("--no-exam", action="store_true")
+    parser.add_argument("--separate-root-stats", action="store_true", help="M1 fail step 1: UniMate-style root normalisation")
+    parser.add_argument("--retarget-per-window", type=int, help="Forge-rig copies per window (recipe default 2)")
+    parser.add_argument("--cfg", type=float, default=3.0, help="sampling guidance for the exam (no retraining)")
+    parser.add_argument("--init-from", type=Path, help="start from another run's EMA checkpoint (fine-tune)")
+    parser.add_argument("--device", default="cuda")
+    args = parser.parse_args()
+    if args.recipe == "list":
+        for name, spec in RECIPES.items():
+            print(f"{name:14s} {spec['milestone']:4s} {spec['what']}")
+        return
+    spec = RECIPES[args.recipe]
+    root = data_root()
+    dataset = args.dataset or root / spec["dataset"]
+    run = args.run or root / (spec["run"] + ("-smoke" if args.smoke else ""))
+    cache_options = dict(spec["cache"])
+    if args.separate_root_stats:
+        cache_options["separate_root_stats"] = True
+    if args.retarget_per_window is not None:
+        cache_options["retarget_per_window"] = args.retarget_per_window
+    cache = args.cache or root / "train" / "caches" / (f"{dataset.name}-rt{cache_options['retarget_per_window']}"
+                                                       + ("-screened" if cache_options.get("screen") else "")
+                                                       + ("-rootstats" if cache_options.get("separate_root_stats") else ""))
+    variant = "".join([f"-rt{args.retarget_per_window}" if args.retarget_per_window is not None else "",
+                       "-rootstats" if args.separate_root_stats else "", "-init" if args.init_from else ""])
+    if variant and not args.run:
+        run = run.with_name(run.name + variant)
+    run.mkdir(parents=True, exist_ok=True)
+    log = _log(run / "go.log")
+    log(f"{spec['milestone']} {args.recipe}: {spec['what']}")
+    log(f"dataset {dataset}; cache {cache}; run {run}")
+    preflight(log)
+    index = build_cache(dataset, cache, cache_options, log)
+    t = dict(spec["train"])
+    if args.smoke:
+        t.update(steps=60, warmup=10, save_every=30, log_every=10)
+    if args.steps:
+        t["steps"] = args.steps
+    seeds = (1,) if args.smoke else (1, 2, 3)
+    exam_every = None if args.no_exam or spec["exam_every"] is None else (30 if args.smoke else spec["exam_every"])
+
+    def on_checkpoint(step: int, path: Path) -> None:
+        if exam_every and (step % exam_every == 0 or step >= t["steps"]):
+            from .exam import run_exam
+
+            run_exam(run, path.name, seeds=seeds, device=args.device, cfg=args.cfg, log=log)
+
+    from .train import build_t3_data, train
+
+    if t["kind"] == "t3" and not (cache / "t3_index.json").exists():
+        log("building T3 corruption data (CPU)")
+        build_t3_data(cache, per_clip=3, limit=20_000, log=log)
+    result = train(t["kind"], cache, run, steps=t["steps"], batch_size=t["batch"], lr=t["lr"],
+                   save_every=t["save_every"], resume=args.resume, dim=t["dim"], depth=t["depth"], heads=t["heads"],
+                   device=args.device, warmup_steps=t["warmup"], log_every=t["log_every"], max_tokens=t["max_tokens"],
+                   min_free_gib=8.0, root_loss_weight=t["root_loss_weight"],
+                   uniform_timestep_fraction=t["uniform_timestep_fraction"], schedule=t["schedule"],
+                   require_manifest_split=True, memory_cap_gib=26.0, max_temp=83.0, min_disk_gib=50.0,
+                   on_checkpoint=on_checkpoint,
+                   init_from=args.init_from.expanduser() if args.init_from else None)
+    if t["kind"] == "t3":
+        from .eval_t3 import evaluate
+
+        scores = evaluate(cache, run, args.device)
+        (run / "t3_eval.json").write_text(json.dumps(scores, indent=1), encoding="utf-8")
+        log(f"T3 held-out: clip AUC {scores['clip_auc']}, frame AUC {scores['frame_auc']}, by kind "
+            f"{scores['clip_auc_by_kind']}")
+    elif exam_every and (run / "best.pt").exists():
+        from .exam import run_exam
+
+        run_exam(run, "best", seeds=seeds, device=args.device, cfg=args.cfg, log=log)
+    report = write_report(run, args.recipe, spec, result, index)
+    log(f"done: {report}")
+
+
+if __name__ == "__main__":
+    main()

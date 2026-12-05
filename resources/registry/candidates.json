@@ -12,7 +12,9 @@
       "priority": "open_source_first",
       "research_allowed": true,
       "release_eligibility": "permitted",
-      "notes": ["Qualify through LocalDeploy before optimizer promotion."]
+      "notes": [
+        "Qualify through LocalDeploy before optimizer promotion."
+      ]
     },
     {
       "schema_version": 1,
@@ -161,7 +163,9 @@
       "priority": "open_source_first",
       "research_allowed": true,
       "release_eligibility": "permitted",
-      "notes": ["Audit third-party NOTICE entries and benchmark its low-VRAM mode."]
+      "notes": [
+        "Audit third-party NOTICE entries and benchmark its low-VRAM mode."
+      ]
     },
     {
       "schema_version": 1,
@@ -176,7 +180,9 @@
       "release_eligibility": "permitted",
       "min_vram_gb": 27,
       "max_vram_gb": 29,
-      "notes": ["Narrow 5090 margin; schedule only after measured process isolation."]
+      "notes": [
+        "Narrow 5090 margin; schedule only after measured process isolation."
+      ]
     },
     {
       "schema_version": 1,
@@ -190,7 +196,9 @@
       "research_allowed": true,
       "release_eligibility": "review_required",
       "min_vram_gb": 14,
-      "notes": ["Checkpoint training mixture includes VRoid Hub and ModelsResource; review output risk before release."]
+      "notes": [
+        "Checkpoint training mixture includes VRoid Hub and ModelsResource; review output risk before release."
+      ]
     },
     {
       "schema_version": 1,
@@ -203,7 +211,9 @@
       "priority": "open_source_first",
       "research_allowed": true,
       "release_eligibility": "review_required",
-      "notes": ["Code is Apache-2.0; record and review the exact checkpoint license before release."]
+      "notes": [
+        "Code is Apache-2.0; record and review the exact checkpoint license before release."
+      ]
     },
     {
       "schema_version": 1,
@@ -218,7 +228,9 @@
       "release_eligibility": "review_required",
       "min_vram_gb": 10,
       "max_vram_gb": 29,
-      "notes": ["Active local research candidate; lineage must preserve territorial output restrictions."]
+      "notes": [
+        "Active local research candidate; lineage must preserve territorial output restrictions."
+      ]
     },
     {
       "schema_version": 1,
@@ -232,7 +244,9 @@
       "research_allowed": true,
       "release_eligibility": "review_required",
       "min_vram_gb": 10,
-      "notes": ["Evaluate skeleton, point, voxel, and bounding-box controls."]
+      "notes": [
+        "Evaluate skeleton, point, voxel, and bounding-box controls."
+      ]
     },
     {
       "schema_version": 1,
@@ -245,7 +259,9 @@
       "priority": "research_primary",
       "research_allowed": true,
       "release_eligibility": "review_required",
-      "notes": ["Use for component-graph research with inherited lineage."]
+      "notes": [
+        "Use for component-graph research with inherited lineage."
+      ]
     },
     {
       "schema_version": 1,
@@ -259,7 +275,9 @@
       "research_allowed": true,
       "release_eligibility": "review_required",
       "min_vram_gb": 26,
-      "notes": ["No native seamless-loop/in-place/non-humanoid support; require Text2Model cleanup."]
+      "notes": [
+        "No native seamless-loop/in-place/non-humanoid support; require Text2Model cleanup."
+      ]
     },
     {
       "schema_version": 1,
@@ -274,7 +292,9 @@
       "release_eligibility": "review_required",
       "min_vram_gb": 7,
       "max_vram_gb": 10.5,
-      "notes": ["Fast baseline after first-wave permissive generators."]
+      "notes": [
+        "Fast baseline after first-wave permissive generators."
+      ]
     },
     {
       "schema_version": 1,
@@ -287,7 +307,9 @@
       "priority": "later_candidate",
       "research_allowed": false,
       "release_eligibility": "blocked",
-      "notes": ["Do not install/run until exact code and checkpoint terms plus VRAM are recorded."]
+      "notes": [
+        "Do not install/run until exact code and checkpoint terms plus VRAM are recorded."
+      ]
     },
     {
       "schema_version": 1,
@@ -300,7 +322,26 @@
       "priority": "later_candidate",
       "research_allowed": false,
       "release_eligibility": "blocked",
-      "notes": ["Repository exposes no clear license or VRAM requirement; Wan2.2 dependency also requires review."]
+      "notes": [
+        "Repository exposes no clear license or VRAM requirement; Wan2.2 dependency also requires review."
+      ]
+    },
+    {
+      "schema_version": 1,
+      "candidate_id": "unimate-uniml3d-f60-v3",
+      "display_name": "UniMate (UniML3D, 60 frames, v3)",
+      "capability": "text_to_motion_any_skeleton",
+      "source_url": "https://github.com/Friedrich-M/UniMate",
+      "license_id": "CC-BY-NC-4.0 checkpoint; MIT code",
+      "license_url": "https://huggingface.co/Linzhan/UniMate",
+      "priority": "research_primary",
+      "research_allowed": true,
+      "release_eligibility": "review_required",
+      "min_vram_gb": 4,
+      "notes": [
+        "Any skeleton up to 71 joints from text; non-commercial checkpoint, research lineage only.",
+        "Forge adapter: resources/adapters/unimate_motion.py (rig -> cond, sample, clip back)."
+      ]
     }
   ]
 }

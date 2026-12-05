@@ -82,6 +82,10 @@ workspaces/
 # Local run output, never checked in.
 /Text2ModelForgeRuns/
 
+# Generated benchmark and training-plan review pages, including their media.
+/forge-bench/results-page-*/
+/forge-bench/training-plan-*/
+
 # Machine-local recovery notes produced while repairing a ComfyUI install.
 /.comfyui-revert-to.txt
 /.comfyui-torch-before.txt

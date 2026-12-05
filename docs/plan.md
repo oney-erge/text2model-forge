@@ -1,6 +1,6 @@
 # Text2Model Forge plan
 
-Updated 1 December 2026 · **the only plan for this repository.** It absorbs the earlier plans, the roadmap and the
+Updated 3 December 2026 · **the only plan for this repository.** It absorbs the earlier plans, the roadmap and the
 public-readiness execution order (their full text is in Git history). Change this file instead of starting another
 plan, and date every number you add.
 
@@ -18,6 +18,13 @@ important regions could be aligned, the painter skipped the reference projection
 reroll the paint. N.0 defines what geometry, paint, and the optimizer must hand to one another and what users can
 control in Studio. The rest of [the surface and supervisor work](#next-paint-that-matches-the-concept-and-one-supervisor-that-sees-the-whole-run-30-november)
 supplies the underlying contracts.
+
+**2 December: rigging and motion follow [Any asset, any motion](#any-asset-any-motion-2-december) in §4.** None
+of the four methods compared on 1–2 December can work alone. All four animate a fused statue that has no part types
+and no motion knowledge. The new plan assembles the asset as games do: a body, props on sockets, simulated cloth.
+It then moves the skeleton with learned or video-derived motion and measures every frame. It trains models of its
+own on the RTX 5090: an anatomy model first, then a motion model and a critic, and later heads on a generator. It
+scores every provider against exact ground truth.
 
 ## What done means
 
@@ -42,7 +49,7 @@ judgement. Run IDs are local records in the sibling `forge-bench/` folder.
 | Static props (native, 27–28 November) | Stool 14/14, chair 6/6, crate 8/12 accepted. All 4 crate rejections are thin-sheet or strand flags. |
 | Final judge | 21 of 32 verdicts uncertain; 23 of 32 assets delivered flagged "needs attention". |
 | Repair loop | Failure card, playbook, code-drawn seeds, verification against the retained parent, rollback to the concept. One live route worked. On-versus-off acceptance showed no difference (8/9 each). |
-| Characters | Not working end to end: the heuristic rig does not fit generated meshes, and motion needs exactly one right-hand weapon. |
+| Characters | Studio D4–D7 unchanged: the heuristic rig does not fit generated meshes, and motion needs exactly one right-hand weapon. Outside Studio (3 December), the any-motion kernel keeps the frozen warrior's sword rigid and cape cloth-like in every frame and exports verified GLBs; UniMate runs on our rigs; see [implementation status](#implementation-status-3-december). |
 | First run | Windows full install measured once. Fresh Ubuntu GPU install not repeated since the download-resume fix. |
 | Your requirements | Judged per requirement at D1, D2, D3, D8 and D10 since 29 November. Calibration on 29 finished assets in §5.2 (judge before the run-checklist change): reliable for parts, materials, states and absences; weak for counts of repeated parts (14/18), shades and colours on lit renders (10/13) and attachment. Intent lost something in 10 of 17 brief families, mostly positions. |
 | Run checklist (29 November, later) | Built: positions and corrections from the user's words, system rows, the observer no longer sees the brief, located counts, part crops, mesh checks for floating, separate pieces and base shape, verdicts per candidate, reviews written from the verdicts, a repair ledger with verification and a stop after two ineffective changes, composed concept prompts for generator backends, skills on the failure card, a `chooser` setting. 30 November: scorecard in §5.2; ten briefs rebuilt in 1699 s (2292 s before) with 73 rows against 41. **Biggest gap:** D8 paints vertical lines for a horizontal stripe and cannot give one part its own colour (a cork stopper stays purple) although the concept shows both. |
@@ -944,6 +951,1137 @@ Native code: nothing measured justifies C or Rust now. The keyer (0.25 s), quali
 The warm-time figure above is an aspirational target, not a measured guarantee. Character qualification and the
 broader joint and motion work now follow the plan below; do not treat two bipeds as proof for every asset family.
 
+### Any asset, any motion (2 December)
+
+**The goal, in the owner's words.** Give Forge any 3D asset (a humanoid, a dragon, a rat, a box) and a request
+("walk", "fly", "attack", "open three fingers of the hand holding the hammer") and it moves the way a game asset
+moves. A sword stays a sword and a shield stays a shield. A cape behaves like cloth and a whip like a whip. The body
+bends only where it has joints. This section is the plan of record for that goal. The 1 December material below
+stays as evidence, and its kernel is reused.
+
+**What the four methods showed.** Renders and numbers are in `t2mf-native/amms-three-methods/`
+(`comparison-four-methods.png`, `comparison-attack-front.png`, `four_method_scorecard.json`).
+
+| Method | What the renders show | Why |
+| --- | --- | --- |
+| Baseline donor retarget | The motion is recognisable. The sword folds into a V in the walk's side view, and in the attack and death the back panel (the cape) tears into sheets. Max edge ratio is 142× in the walk; 5.1% of edge length is beyond 2× at attack frame 15. | Proximity weights gave blade and cape vertices influence from arm and leg bones. |
+| A. UniRig | Low strain (0.036% beyond 2×), but the mean vertex motion is 0.043 against the baseline's 0.121. It barely moves, and no attack exists. | The learned rig is reasonable on the body. Nothing knew what to do with its 34 unnamed bones. |
+| C. Adaptive search | Lowest strain (0.031%), reached by reproducing smaller oscillations of the incumbent walk. The attack is a weak arm swing. | It searches amplitudes it is given. It has no knowledge of what an attack or a flight looks like. |
+| B. PartCrafter | The head is fused into the torso, the legs float and the sword is missing. | Provider quality. Blocked. |
+| D. Video | Not run. | — |
+
+Choosing among A–D cannot work, because three things are missing from all four:
+
+1. **Asset anatomy.** Every method animates one fused, watertight statue. TRELLIS.2 welds the sword to the hand and
+   the cape to the back, and the concept itself had holes in the legs from the cutout. Nothing records that the
+   sword is rigid steel held in the right hand, or that the cape is cloth pinned at the shoulders.
+   `articulation.contracts.Part.kind` knows only `deformable`, `rigid` and `fixed`, and nothing fills it automatically.
+2. **Motion knowledge for an arbitrary skeleton.** Donor clips exist for one humanoid set, and oscillators know no
+   actions. Nothing in Forge knows how a dragon takes off or how a rat lunges.
+3. **Measurement over time.** Edge strain was the only check, and low strain was achieved by not moving. The 9B
+   approved visibly broken poses.
+
+**The methodology: assemble, type, then move.** Games do not animate statues. An artist delivers:
+
+- a body in a neutral pose;
+- props that attach to sockets;
+- garments that the engine simulates;
+- a skeleton whose joints have names and limits.
+
+Animation drives only the skeleton, and physics drives the cloth. Forge will build that same structure automatically.
+Each step has competing providers, so they can be compared and the best kept:
+
+```
+brief / image / mesh
+ 1. Anatomy   E: generate it apart | F: take a fused mesh apart | T0: a generator that also outputs the rig (AniGen)
+ 2. Typing    Part Behaviour Sheet: T1 (trained anatomy model) proposes; geometry confirms; the 9B maps the user's words
+ 3. Joints    T1 named skeleton + weights | G: detected joints down to fingers | learned riggers (UniRig, SkinTokens, TailorRig)
+ 4. Motion    donor library | H: learned any-skeleton motion (UniMate now, our T2 later) | I: video prior fitted to the rig
+ 5. Physics   J: cloth, ropes, chains and jiggle, driven by the skeleton
+ 6. Measure   temporal metric suite + T3 learned critic + 9B verdict on the worst frames
+ 7. Direct    K: the 9B picks one typed edit; code applies it, re-measures and keeps the best
+```
+
+Trained models (T0–T3) are first-class providers, not a later research option. See
+[Training our own models](#t-training-our-own-models-which-transformer-at-which-level). Every provider is scored on
+the [fused-statue benchmark](#proof-set-and-order-of-work). That benchmark has exact ground truth.
+
+#### Shared foundation (F1–F4), used by every method
+
+**F1. The Part Behaviour Sheet.** These are the property values each part declares, as game engines declare them.
+Extend `articulation.contracts.Part`; do not fork it. Add a `behaviour` discriminated union whose properties follow
+established engine components: sockets, physics-asset capsules, cloth pin and stiffness settings, and spring bones.
+Every number has pydantic bounds. The 9B selects a behaviour and a material preset, and it may scale a property only
+within its bounds.
+
+| Behaviour | Moved by | Key properties | Examples |
+| --- | --- | --- | --- |
+| `skin` | weighted bones | allowed influence joints, detail level, volume preservation | body, face |
+| `rigid_held` | one socket on a hand | socket joint, grip point and axis, contact fingers, mass | sword, hammer, staff |
+| `rigid_mounted` | one socket on a body joint | socket, offset, clearance | shield on the forearm, helmet, pauldron |
+| `rigid_jointed` | its own hinge or slider | axis, limits, damping | visor, chest lid, jaw |
+| `cloth` | simulation | pinned region and pin joints, stretch and bend stiffness, damping, density, collision set | cape, robe, banner, skirt |
+| `rod` | simulation | anchor end, segment count, bend and twist stiffness, density | whip, rope, chain |
+| `spring_chain` | simulated bone chain | stiffness, gravity, drag, collision radius | hair, tassels, ears, antennae |
+| `jiggle` | damped spring on a parent joint | stiffness, damping, maximum offset | belly, pouches |
+| `static` | nothing | — | base, scenery |
+
+```yaml
+# The warrior, as the sheet would record it
+body:       {behaviour: skin, skeleton: humanoid, detail: L2}
+sword:      {behaviour: rigid_held, socket: hand_r, grip: handle_center, material: steel, mass_kg: 1.4,
+             contact_fingers: [thumb_r, index_r, middle_r, ring_r, pinky_r]}
+cape:       {behaviour: cloth, pin: shoulder_band, pin_joints: [clavicle_l, clavicle_r, spine_03], material: wool,
+             stretch: 0.01, bend: 0.15, damping: 0.05, collide: body_capsules}
+belt_pouch: {behaviour: jiggle, parent: pelvis, stiffness: 0.6, damping: 0.4}
+```
+
+Geometry confirms the 9B's typing:
+
+- a `cloth` part must be thin relative to its extent;
+- a `rod` must be elongated;
+- a rigid prop must be one component after separation;
+- a pinned region must touch its pin joints.
+
+When geometry disagrees, the row is **unknown**, never a pass. Material presets come from one table (steel, wood,
+leather, wool, silk, chain, rope, hair) with densities, so masses and centres of mass follow. Candidate second
+opinions for materials and object articulation are
+[VoMP](https://arxiv.org/abs/2510.22975) (per-voxel Young's modulus, Poisson's ratio and density),
+[PhysX-Anything](https://openaccess.thecvf.com/content/CVPR2026/html/Cao_PhysX-Anything_Simulation-Ready_Physical_3D_Assets_from_Single_Image_CVPR_2026_paper.html)
+and [PhysX-Omni](https://arxiv.org/abs/2605.21572). The sheet is hash-bound and travels from D0 to D10. It ships
+beside the GLB for engines that simulate at runtime.
+
+**F2. Named skeletons at a requested level of detail.** Every joint carries a semantic name and a short description,
+such as "left wing, second digit, tip". The 9B can then map a request to joints, and learned motion models can embed
+the names. There are three levels:
+
+- **L1:** coarse limbs.
+- **L2:** game standard, with fingers.
+- **L3:** fine detail: finger phalanges, toes, jaw, and tail and wing chains at a chosen resolution.
+
+D0 sets the level from the request; "open three fingers" needs L2 hands. A geometry check refuses a level the mesh
+cannot support: a fused mitten hand is reported, with a hand repair offered through E or F. Family templates cover
+humanoid, quadruped, bird and dragon, serpent, arthropod and mechanical. In a dragon, each wing is an arm with long
+digits and a membrane. Unknown families get a discovered graph.
+
+**F3. Temporal metric suite: the mathematical representation.** Compute these on the exported, reimported clip, at
+every frame and for each part. Summarise them as the worst frames per signal. Each signal applies only to behaviours
+where it means something. Calibrate the thresholds per behaviour and family, on good controls and on deliberately
+broken ones.
+
+| Signal | Definition (frame t, part p) | Catches |
+| --- | --- | --- |
+| Rigidity residual | `min over R,T of RMS(R·X_p(0) + T − X_p(t)) / diag_p` (Kabsch) | a bending sword or warping shield |
+| Socket drift | change of `T_socket(t)^-1 · T_prop(t)` from its bind value, in mm and degrees | the sword sliding in the hand |
+| Behaviour stretch | per edge `ℓ_e(t)/ℓ_e(0)`: P99, and the length-weighted share outside that behaviour's band (skin wide near joints, cloth about 3%, rod about 1%) | cape sheets |
+| Volume and area | local signed volume and triangle-area ratio around each joint | candy-wrapper wrists, collapsing shoulders |
+| Penetration | depth and count of cloth and prop vertices inside the body's capsules or SDF | the cape through the legs, the blade through the thigh |
+| Pin drift | distance of pinned cloth or rod vertices from their anchors | the cape sliding off |
+| Contacts | foot skate (horizontal speed while in contact), ground penetration, contact timing against the program | ice-skating, sinking |
+| Balance and flight | centre of mass against the support polygon in stance; root acceleration against gravity when airborne; lift against wing stroke | walks that would fall, floating jumps, a dragon rising without flapping |
+| Joint limits | frames outside each joint's swing and twist bounds (family priors learned from data, H) | backwards knees |
+| Smoothness | jerk energy `Σ‖d³q/dt³‖²`, spectral energy above a family cut-off, per-frame pops | jitter, popping |
+| Self-intersection | intersecting triangle pairs between non-adjacent parts (BVH) | an arm through the torso |
+| Motion amount | RMS excursion per joint group against the request's minimum and maximum | "it barely moved" (the UniRig and C rows) |
+| Action predicates | written by the 9B from the request and computed by code. Walk: alternating contacts, stride against leg length, loop closure. Fly: stroke frequency in a band, symmetric wings, root lift. Attack: anticipation, strike, recovery, and a peak in weapon-tip speed | an "attack" that never strikes |
+| Rest identity | maximum vertex and texture change at the bind pose | rigging that alters the asset |
+| Learned critic | plausibility score from the critic in H | what the formulas miss |
+
+Extend `articulation.deformation`, `rigidity` and `probes` and the edge-strain audit; do not build a parallel
+package. Vectorise each signal per clip. The reference cost is the 1 December audit: 189 frames in 2.81 s.
+
+**F4. The 9B in five narrow roles.** The rest of Forge's rules apply here too: measure first, use strict schemas,
+compute verdicts in code. The 9B never overrules a number. The 9B's spatial grounding is its weakest skill. On
+2 December it claimed the warrior concept had no head and no sword. So once T1 exists, T1 does the spatial work:
+finding parts, typing them and naming joints. The 9B then maps the user's words onto T1's parts and judges
+semantics. Typer and Labeller remain as fallbacks for families T1 does not cover, and geometry must still confirm
+them.
+
+- **Typer:** sees a part crop with a numbered overlay and the user's words for that part. It returns a behaviour and a
+  material preset.
+- **Labeller:** sees the numbered branches of a discovered skeleton and names each joint (Set-of-Mark style).
+- **Motion compiler:** turns the request into a `MotionProgram`: phases with durations, effector goals, contacts,
+  style words, and the action predicates F3 computes.
+- **Judge:** sees the metric card, the worst frames and the matching rest frame. It answers semantic questions only,
+  for example "is this a take-off?" or "which end is the handle, 1 or 2?".
+- **Director:** picks one typed edit from K's catalogue. It cites the evidence and states the measurable change it
+  expects.
+
+#### The methods
+
+**E. Generate it apart: animation-ready generation and assembly.** This is the main bet for generated assets: do not
+rig the posed statue. Instead, start from the approved concept and use a local image-edit model in ComfyUI (Qwen-Image-Edit
+or FLUX Kontext class) to produce:
+
+- the same character in A-pose, with empty hands and no loose garments;
+- each prop alone, in an orthographic view;
+- each garment flat, or on an invisible form.
+
+Hunyuan3D Studio uses the same A-pose standardisation step ([paper](https://arxiv.org/abs/2509.12815)). Each piece
+then goes through TRELLIS.2.
+
+Simple garments (cape, banner, loincloth, skirt panel) are rebuilt as procedural cloth panels. They take their width,
+length and attachment line from measurements, and their texture is projected from the concept. Ropes and whips become
+tubes along a fitted centreline. Fitted garments such as a mage's robe get auxiliary bone chains, as in
+[TailorRig](https://arxiv.org/abs/2611.02902) (garment-aware skeleton chains; code and its Human-Mix dataset are
+listed).
+
+To place a prop, the 9B names the handle end. Code puts the grip centre on the hand socket, aligns the grip axis and
+closes the fingers by IK until they touch. Identity between the original concept and the A-pose body is checked with
+part crops judged per requirement, plus feature similarity on face and armour crops. If identity drifts, fall back to
+F.
+
+Each piece is painted by the D8 projection painter (N.2) from its own crop of the approved concept, so colours match
+across pieces.
+
+- *Fixes:* the bending sword, the tearing cape and the cutout holes, by construction. It also gives the riggers the
+  pose they were trained on.
+- *Risks:*
+  - identity drift in the edit;
+  - time: E adds an image edit and a 3D job per piece, against the target of under 3 minutes for a rigged humanoid
+    with one clip. Measure it on the first proof, and skip pieces the request does not move.
+- *Alternative to compare:* T0 (AniGen) generates shape, skeleton and skin in one pass from the same image. It is
+  faster if it works. It does not separate props or type them.
+- *First proof:* the frozen warrior as an A-pose body, a sword and a cape, then walk and attack. Render them in the
+  layout of `comparison-attack-front.png`.
+
+**F. Take it apart: decompose a fused mesh into typed parts.** This serves user-supplied meshes, and generated assets
+when E drifts.
+
+1. Render calibrated views.
+2. Collect text-prompted 2D masks ("sword", "cape", "shield", "hair") from SAM 3 class models, and 3D part proposals
+   from [P3-SAM](https://arxiv.org/abs/2509.06784) and [PartField](https://arxiv.org/abs/2504.11451).
+3. Vote the masks onto faces, with visibility. Refine each boundary with a graph cut on geodesic and normal terms.
+4. The Typer labels each part.
+5. For each part, either:
+   - **cut and complete:** fill the hidden surface behind a removed part (the palm under the grip, the back under the
+     cape) with [X-Part](https://arxiv.org/abs/2509.08643) or a HoloPart-style completion; or
+   - **lock in place:** use region-constrained binding. This is already prototyped: on 1 December, region binding kept
+     the hand-marked blade's maximum edge ratio below 1.00005.
+
+F automates the marks that the 1 December probe drew by hand. Steps 2–4 are what T1 replaces with one feed-forward
+pass once it is trained. Keep them as the fallback, and as a second opinion when T1's confidence is low.
+
+Two extra points:
+
+- A completed surface (the palm, the back) has never been painted. It goes through the N.2 projection painter, with
+  inpainting where no view saw it.
+- Where a dense generated surface has thin bridges that tear under any skinning, deform a clean proxy instead. Use
+  a quad remesh that preserves part boundaries, and transfer the deformation back to the master. Then verify that
+  the transfer reproduces the rest pose.
+
+- *First proof:* the same frozen warrior mesh, without regeneration, compared with E.
+
+**G. Detect the anatomy: deterministic joints, down to fingers.** This is the detection route the owner described.
+Render calibrated multi-view images and run per-family detectors:
+
+- **Humans:** whole-body keypoints (133-point DWPose or RTMPose class).
+- **Hands:** 3D hand models (HaMeR or WiLoR class, 21 joints per hand) for the finger chains.
+- **Quadrupeds:** animal keypoint models (SuperAnimal or ViTPose++ class).
+- **Anything else:** a curve skeleton of the mesh (mean-curvature-flow skeletonisation), whose branches the Labeller
+  names.
+
+Then build the skeleton:
+
+1. Triangulate across views with confidence-weighted DLT and RANSAC.
+2. Pull each joint inside the volume, towards the medial axis.
+3. Fit the family template, with bone-length priors and only a weak symmetry prior.
+
+Every joint gets a confidence and evidence IDs. Run the learned riggers (UniRig, SkinTokens, TailorRig) on the same
+body, and choose per joint by agreement with the detections. Skin weights come from the best learned rigger,
+restricted by F1 ownership.
+
+Finger commands become joint targets. Take "open three fingers of the hand holding the hammer":
+
+1. The compiler names three finger chains, and code extends them.
+2. The `rigid_held` contact check decides whether the thumb and remaining finger still hold the hammer.
+3. If they do not, Forge says so and offers two choices: keep a two-finger grip, or let the hammer drop under J.
+
+- *First proof:* the hammer variant of the warrior, opening three fingers, with contact evidence.
+
+**H. Learned motion for any skeleton.** The motion model works on the skeleton only, never on vertices. It receives
+the named skeleton and the Behaviour Sheet from step 2 and moves bones. Props follow their sockets and cloth follows
+J. That separation is what guarantees the sword cannot bend, whatever the model does.
+
+- **H1. Use pretrained any-topology models now.** Feed them F2's named skeleton. Our solver then enforces F3's
+  contacts, limits and sockets, and J adds secondary motion. Non-commercial checkpoints are for preview and
+  research only, and lineage marks them that way. A commercial release needs our own T2. Candidates:
+  - [UniMate](https://arxiv.org/abs/2609.05415) (SIGGRAPH Asia 2026) generates motion for arbitrary skeletons from
+    a rigged asset and text. It is a flow-matching transformer, 8 blocks × 512 wide. It was trained on UniML3D:
+    13,006 sequences across bipeds, quadrupeds, birds, marine animals, insects, serpents and rigid objects. Code is
+    MIT; checkpoints are reported as CC BY-NC 4.0 (verify).
+  - [AnyTop](https://arxiv.org/abs/2502.17327), trained on Truebones Zoo.
+  - [SAMoR](https://arxiv.org/abs/2607.02148), with functional joint groups shared across species (check the code).
+  - HY-Motion 1.0, for humanoids.
+- **H2. Our own motion model (T2), trained as described below.** It is conditioned on the Behaviour Sheet as well
+  as the skeleton and the text, and it is fine-tuned on rewards.
+- **Why skeleton-level, not vertex-level.** Per-vertex animators such as
+  [AnimateAnyMesh++](https://arxiv.org/abs/2604.26917) and [AnimaSpark](https://arxiv.org/abs/2606.10988) move
+  every vertex. Unless they were told what is rigid, they would learn the bent sword all over again. Keep them as a
+  comparison, not the main path.
+- **First proof:** H1 UniMate on the E/F warrior (walk, attack), a dragon (take-off, bite) and a rat (run, attack).
+
+**I. Borrow motion from video models: a video prior fitted to the typed rig.** This is for creatures and actions with
+little motion data. Its main role is offline: it is a teacher that makes training data for T2. Generating a video
+takes minutes and a single view leaves depth ambiguous, so in a live run I is a fallback, used when H has no
+confident answer. Offline it can run unattended:
+
+- generate many dragon take-offs, crab scuttles or tail swipes;
+- fit each one to rigs from the training set;
+- keep only the fits that pass F3 and T3;
+- add them to T2's data, with the video model's licence in their lineage.
+
+The fitting procedure is the same in both roles:
+
+1. Render the assembled, textured asset.
+2. Animate it with a local image-to-video model, for example "the dragon beats its wings and takes off, side view,
+   fixed camera".
+3. Track points on joints we can already project (CoTracker-class tracker).
+4. Fit **only the rig's joint angles and root**. Minimise reprojection error plus F3 regularisers through
+   differentiable skinning, with props kept rigid and cloth left to J.
+
+Several views, or a second generated view, reduce depth ambiguity. A single view gives a lower-confidence hypothesis.
+Precedents:
+
+- [AnimaX](https://arxiv.org/abs/2506.19851);
+- [Puppeteer](https://arxiv.org/abs/2508.10898);
+- [MoCapAnything](https://arxiv.org/abs/2512.10881) (monocular video to arbitrary skeletons, CVPR 2026);
+- NVIDIA's [JCA](https://arxiv.org/abs/2610.28632), which co-generates video and rig motion. No verified code yet.
+
+I replaces Method D.
+
+- *First proof:* the dragon's take-off, compared with H1. Then ten offline teacher clips, to measure how many
+  survive F3 and T3.
+
+**J. Physics for secondary motion: cloth, ropes, chains, jiggle.** This is not a motion source. It is a mandatory
+layer after H, I or library motion.
+
+- Spring chains (hair, tassels, ears) run in a small deterministic solver.
+- Capes, robes, whips and chains use XPBD cloth and rods. They collide with capsules fitted to the skeleton and are
+  pinned as F1 declares.
+
+Implement it first in NumPy or Warp. Compare it with [Newton](https://newton-physics.github.io/newton/guide/overview.html):
+open source, from NVIDIA, Google DeepMind and Disney Research, with XPBD and VBD solvers for cloth and cables, and
+differentiable. On export, bake the simulated cloth into bone chains fitted by least squares (skinning decomposition),
+so the GLB plays in any engine. Ship the Behaviour Sheet for engines that simulate at runtime. Physics-based control
+of the whole character (RL on a morphology-agnostic policy) stays research until H is done.
+
+- *First proof:* the warrior's cape in the walk and the attack, plus a whip strike.
+
+**K. The director loop: the 9B as optimizer across all methods.** K wraps E–J. Each attempt runs:
+
+1. Compile.
+2. Build or fit.
+3. Measure (F3 and the critic).
+4. The Judge reviews the worst frames.
+5. The Director picks one typed edit.
+6. Code validates and applies it, re-measures, and keeps the best result.
+
+Two ineffective edits on the same cause escalate. Each typed operation has bounds and a reader:
+
+- `set_behaviour`;
+- `set_property`, within bounds;
+- `move_joint`, citing detections;
+- `add_chain`, for a region and bone count;
+- `set_contact`, for an effector and interval;
+- `scale_amplitude`, for a joint group, 0.5–1.5;
+- `shift_phase`;
+- `switch_motion_source`: library, H or I;
+- `switch_anatomy_source`: E, F, T0 or T1;
+- `regenerate_part`, through E;
+- `resegment`, through F.
+
+The Director cannot relax a limit or a hard check. Precedents for agent loops on articulation are
+[ArtiMo](https://arxiv.org/abs/2608.20699) (URDF plus VLM self-correction) and
+[3AGameFactory-Motion](https://arxiv.org/abs/2611.30013).
+
+#### T. Training our own models: which transformer, at which level
+
+**Why training was a non-goal, and what changes.** Before 2 December the plan listed "training a foundation model"
+as a non-goal. That holds for pretraining an image-to-3D generator. TRELLIS.2 has 4 B parameters and was trained on a
+large asset corpus on a GPU cluster, and one RTX 5090 cannot compete with that. As a blanket rule it was wrong. The
+models Forge actually lacks are small enough to train here, because their data are skeletons, point clouds and
+labels, not images.
+
+The rule now: do not pretrain a generator from scratch. Do train or fine-tune task models, and do train new heads on
+a frozen generator.
+
+**Where a transformer can sit, and the recommendation.**
+
+| Level | Input → output | Exists today | Trainable on one 5090? | Recommendation |
+| --- | --- | --- | --- | --- |
+| **T0. Generator with rig** | image → mesh, paint, skeleton, skin, plus our part and behaviour field | [AniGen](https://arxiv.org/abs/2604.08746) (SIGGRAPH 2026, built on TRELLIS, [public code](https://github.com/VAST-AI-Research/AniGen); shape, skeleton and skin); [Rigel3D](https://arxiv.org/abs/2605.13129) (NeurIPS 2026, code pending); PhysX-Anything for articulated objects | Not from scratch. Yes as new decoder heads on its frozen structured latent, with LoRA if needed | Use AniGen as a provider now. Fine-tune heads **third**, once T1's data exists. It is the fastest end state (one pass), but it is tied to one generator family and cannot take a user's mesh. |
+| **T1. Anatomy model** | any mesh → parts, behaviour, material, named skeleton, skin weights | Pieces exist: UniRig, SkinTokens (MIT), TailorRig (garment chains), PartField, P3-SAM. None predicts behaviour. | Yes: fine-tune from a rigger's weights | **Train first.** That is where the 2 December failures are. It works on every generator's output and on users' meshes, and it takes over the 9B's weakest job. |
+| **T2. Motion model** | named skeleton, Behaviour Sheet and text → root, joint rotations, contacts | UniMate (MIT code, non-commercial checkpoints), AnyTop, SAMoR | Yes, from scratch, at UniMate scale | **Train second.** This gives weights we can release commercially, plus conditioning on props and masses. |
+| **T3. Critic** | clip and per-part trajectories → plausibility per part and frame | MotionCritic (human SMPL only) | Yes, in hours | Train with T2, from the same data. |
+| T4. Vertex animator | mesh and text → per-vertex trajectories | AnimateAnyMesh++, AnimaSpark | Fine-tuning is possible | Do not train. Keep as a comparison only: it breaks rigidity and produces no game rig. |
+| 9B adapter | images and a question → structured answer | `qwen3.5:9b` | QLoRA on a 9B fits | Optional, after calibration labels exist, and only for the semantic questions the 9B keeps. |
+
+**Painting.** The concept's pixels are the colour source (N.2). The projection painter is more faithful than a
+generator's own texture, as the cork and stripe cases showed. A generator that paints (T0) fills unseen sides; it
+does not replace projection.
+
+**T1 design: the anatomy model.**
+
+- **Input:** 32–64 K surface samples with normals. Each sample also carries image features lifted from 8–12 rendered
+  views by a frozen DINO-class encoder, as PartField and VoMP do. The brief's text embedding is optional.
+- **Backbone:** the point encoder of a pretrained rigger (SkinTokens or UniRig, both MIT), fine-tuned, not pretrained.
+- **Heads:**
+  1. a part-embedding field, clustered into part instances (PartField-style contrastive training);
+  2. behaviour class and material per point;
+  3. the skeleton as autoregressive joint tokens, each with a semantic name and a joint type (UniRig-style);
+  4. skin weights by point–joint attention, masked by behaviour: a rigid part goes one-hot to its socket, and cloth
+     goes to its chain or to J.
+- **Output:** the Behaviour Sheet and an `ArticulationSpec`, with a confidence per part and per joint. It plugs into
+  F1, F2 and K unchanged.
+
+**Labels come free from rigged, animated assets.** Nothing is labelled by hand:
+
+- **Part instances:** mesh components, material groups and weight clusters.
+- **Behaviour,** read from the asset's own animations:
+  - a component that follows one bone, with a Kabsch residual that stays at zero, is rigid: held if that bone is a
+    hand, mounted otherwise;
+  - weights blended across a joint mean skin;
+  - bone chains outside the main skeleton (cape, skirt, hair and tail-cloth chains) mean cloth or a spring chain;
+  - long, thin chains mean a rod.
+- **Joint names:** bone names, normalised to F2's vocabulary by the 9B as a text-only task, which it does well.
+  Check them against the hierarchy.
+- **Materials:** material names and textures, mapped to the preset table by the 9B as text, with VoMP as a second
+  opinion.
+
+**The fusion augmentation: the key trick.** Clean game assets have a separate sword and cape; generated assets are
+fused statues. Close the gap during training:
+
+1. Voxel-remesh each training asset into one watertight surface at the generator's resolution. Sometimes pose the
+   props and the cape against the body first.
+2. Transfer the labels to the fused surface by nearest point.
+3. Re-render a subset and rebuild it with TRELLIS.2, to get the real artefacts: holes, welds and noise.
+
+T1 then learns to find a sword inside a statue, which is exactly the warrior's failure.
+
+**T2 design: the motion model.** A skeleton-agnostic flow-matching transformer in UniMate's style, with graph-aware
+attention and a spectral position embedding from the joint graph. It is conditioned on:
+
+- the text;
+- the named skeleton: name embeddings, rest offsets and graph distances;
+- the Behaviour Sheet: which joints carry rigid props, and the part masses;
+- optionally, the compiler's phases and contacts.
+
+It outputs a root trajectory, joint rotations and contact labels. Size it to the data, not to the GPU. UniMate is
+8 blocks × 512 wide, a few tens of millions of parameters, trained on 13 K sequences. Grow only as the data grows.
+
+After supervised training, fine-tune on rewards, GRPO-style: F3, T3 and the Judge's semantic verdict.
+[SkelGen4D](https://arxiv.org/abs/2607.08246) uses such a Motion-GRPO step. This is where the 9B's judgement becomes
+a training signal instead of a per-run retry.
+
+**T3 design: the critic.** A small transformer over per-part trajectories and per-frame F3 features. Positives are the
+dataset's own clips. Negatives are automatic corruptions of them:
+
+- proximity-weighted props (bending);
+- cloth skinned to the legs (tearing);
+- foot skate and jitter;
+- joint-limit violations;
+- crushed amplitude, time reversal and frozen limbs.
+
+[MotionCritic](https://arxiv.org/abs/2407.02272) showed that a learned critic tracks human judgement better than
+formula metrics.
+
+**T0 design: generator heads.** AniGen already decodes shape, skeleton and skin from a TRELLIS-style structured
+latent. Add decoder heads for part, behaviour and material on that frozen latent, with LoRA only if needed. Train
+them on the same assets as T1, rendered to images for conditioning. Do this after T1, because T1's labels and
+benchmark are its training data and its yardstick.
+
+**One data pipeline serves every model.** (Design note from 2 December. The executable version, with exact sources, rules and
+contracts, is `docs/data-curation-plan.md`.)
+
+1. **Crawl,** keeping a licence row for every asset:
+   - [Articulation-XL2.0](https://huggingface.co/datasets/Seed3D/Articulation-XL2.0): 48 K+, CC BY 4.0;
+   - [Anymate](https://github.com/yfde/Anymate): about 230 K rigged assets from Objaverse-XL, licensed per asset;
+   - TailorRig's Human-Mix: 38 K humanoids with garments (check its terms);
+   - [UniML3D](https://huggingface.co/datasets/Linzhan/UniML3D): 13 K motion sequences;
+   - Truebones Zoo: licence unclear, so research use only until checked;
+   - animated CC0 and CC-BY models from Objaverse-XL, Sketchfab and CC0 creature packs, plus CMU mocap;
+   - research-only sets (AMASS, DeformingThings4D), which go only into research weights.
+
+   Take nothing whose terms forbid ML training, such as game rips or services that forbid it.
+2. **Convert** in headless Blender to one record per asset: mesh, components, materials, skeleton, weights, clips,
+   eight renders, licence and hashes.
+3. **Label and caption:** auto-label as above, caption each clip with the 9B from rendered frames, and apply the
+   fusion augmentation.
+4. **Shard,** holding out whole assets and whole families for the benchmark.
+
+Record the most restrictive training licence in each trained model's qualification record
+(`resources/qualifications/`), so lineage and `export_policy` treat it like any third-party model. The PC's Ethernet
+negotiated 100 Mbps on 2 December, which allows about 1 TB a day. Start with subsets, and check the link first.
+
+**Where and when training runs.** On the 5090 under WSL2, the Linux stack the geometry workers already use. Run it as
+an unattended queue that pauses while the owner games, with hourly checkpoints and Windows sleep disabled. These
+estimates are to be measured, not promised:
+
+| Model | Estimated GPU time |
+| --- | --- |
+| T1 fine-tune | 2–4 days |
+| T2 at UniMate scale | 1–2 days per run |
+| T3 | hours |
+| T0 heads | 2–5 days |
+
+Each trained model ships as a worker, with its weights' hash and licence in lineage. It competes with the untrained
+providers on the same benchmark.
+
+**The flywheel, later.** Assets Forge delivers that pass F3, T3 and a person's acceptance become training data. They
+are flagged as Forge-made, so evaluation never uses them.
+
+#### First usable T2 milestone: humanoid walk and idle
+
+Deliver a reusable `WalkForward` loop and a stationary `Idle` loop on the frozen warrior rig. Keep `WalkInPlace`
+as a separate candidate for engine-driven movement. Use the existing rig, skin and equipment bindings so the test
+isolates motion. Deliver an editable Blender file with both named
+actions, one skinned GLB per action, and a short side-by-side preview on the textured character. The decision is
+which provider should supply these clips and whether T2 is ready to expand.
+
+**Starting evidence, 3 December.** The 31M-parameter model’s 300-step smoke run produced near-random motion.
+With the corrected warmup and a batch of eight, a 64-step pilot reported 10.6 GiB peak PyTorch allocation. On four
+fixed held-out examples, prediction error went from 2.00 to 1.11. The two prompts still produced nearly identical
+motion. The owner recognized and liked the gait in the later 60K-step preview. Preserve it as the visual baseline.
+The three forward-walk samples travelled 0.3–1.5% of rig height over two seconds. Score stride and travel separately.
+
+**Research, 3 December.** [UniMate](https://arxiv.org/html/2609.05415) labels in-place motions explicitly and
+normalizes root and non-root features separately. Its appendix measures foot slide before and after IK foot locking.
+[Human Motion Diffusion Model](https://arxiv.org/abs/2209.14916) uses position, velocity and contact supervision on
+predicted motion. For Forge, establish forward travel with paired examples and a fixed benchmark first. Compare
+normalization and loss changes one at a time. Save raw and corrected animations so the same checks distinguish
+what the model learned from what the runtime fixed.
+
+**Procedural results, 3 December.** The 2,500-step diagnostic used 240 clips across 20 first-party fixture rigs,
+with a separate root-position loss weighted at 0.35. Peak training allocation was 3.1 GiB. The final checkpoint
+passed the basic idle check and failed the forward and in-place gait checks across all three seeds on the warrior
+and the held-out fixture. On a training example, the model recovered about 0.56 rig heights of forward travel from
+a noisy input that still contained the example's motion. From pure noise it recovered less than 0.01, even when
+varying sampler steps, guidance and EMA versus live weights. This points to generation from noise as the next
+thing to test. Run a matched diagnostic with half of training timesteps drawn uniformly along the flow, motivated
+by UniMate's uniform timestep training. Keep the dataset, root loss, initialization and exam fixed.
+
+With half uniform timesteps, the held-out fixture passed the basic forward-walk check on 3/3 seeds and the
+in-place walk on 2/3. On the warrior, two forward samples travelled 0.77 rig heights, but only one had sufficient
+lift in both ankles. The third barely travelled. The in-place walk also passed 1/3, and idle passed 3/3. The
+first candidate's near-floor ankles still skate, so retain the 60K walk as the gait reference and use the new
+side-by-side as evidence of forward travel. At the same budget, fully uniform timesteps gave 3/3 basic passes on
+each of forward walk, in-place walk and idle on the warrior. The forward samples travelled 0.60–0.73 rig heights
+over two seconds. The held-out fixture passed 3/3 forward, 2/3 in-place and 3/3 idle. Near-floor ankle speed on
+the warrior's forward walk was still 0.45–0.54 rig heights/s at the 95th percentile. Use fully uniform timesteps
+for the reviewed-data comparison and qualify foot contacts and loop seams before export. The comparison video
+and per-seed measurements are in `t2mf-native/train/t2-locomotion-uniform-pilot-20261203/`.
+
+1. **Freeze the references and evaluation.** Reopen the existing donor walk and idle exports and verify they play
+   cleanly on the warrior. Keep the warrior and a second qualified humanoid from the proof set out of training.
+   Use three fixed sampling seeds for both prompts, with the same camera and post-processing for T2 and the donor
+   reference. Include the H1 comparison when it can drive the same rig. Keep raw and corrected clips for review.
+2. **Build a targeted locomotion cache** with dataset D1 of `docs/data-curation-plan.md`, then "T2 locomotion training run" below. Use reviewed sources and separate forward walk, in-place walk and idle
+   by both caption and measured travel. Balance the actions and prefer examples of each on the same rig, so the
+   skeleton cannot substitute for the prompt. Rebase horizontal root positions to the start of each window. Keep each
+   original take, its variants and related rigs in the same split. Hold out complete rigs for the transfer test and
+   compute normalization on training data only. Record clip counts, source hashes and usage rights in the manifest.
+   The 3 December 467-clip candidate has 252 clips shorter than 60 frames and zero rigs with all three labels after
+   a caption and root-travel screen. Rebuild the candidate before using it for this comparison. Only repeat a short
+   walk cycle after checking its seam and carrying the forward trajectory across repeats.
+3. **Run the procedural diagnostic.** Train a fresh 31M model on first-party procedural fixtures with equal counts
+   of forward walks, in-place walks and idles. Reserve a whole fixture rig and keep the production warrior out of
+   training. Compare early and final checkpoints across three seeds for signed forward travel, lateral drift and
+   ankle lift. Confirm the model can learn all three actions on the fixtures before scaling.
+4. **Train the first candidate on reviewed motion.** Use the 31M model (width 384, eight layers, six heads) for 5,000 steps with
+   60-frame windows, batch 8, BF16, base learning rate `0.0002`, and 250 warmup steps followed by cosine decay.
+   Use `--uniform-timestep-fraction 1`, with `--root-loss-weight 0.35` for the pilot recipe. Save every 500 steps
+   and log every 50. Measure time and peak memory on the curated cache. Inspect the first two checkpoints against
+   the fixed tests. If the prompts still yield the same motion and the clips show no useful
+   progress, pause and verify that a small set of paired walk and idle examples can be learned before spending more
+   GPU time. Record the exact checkpoint used for each preview and retain the best one by motion quality.
+5. **Qualify the animation and export.** Watch each clip for three loops at normal speed. Both walks need alternating
+   foot plants and a clean cycle boundary. `WalkForward` also needs coherent forward root motion. Idle needs stable root placement and planted
+   feet with no visible jitter. Check foot slide, floor penetration and equipment attachment against the accepted donor
+   clips. Reimport both GLBs in Blender and verify the skin, named animations and playback match the previews.
+   Record passes across all seeds. Use T2 for an action only if at least two of the three warrior samples pass those
+   checks and a reviewer can identify the action without seeing the prompt. Repeat on a second qualified rig before
+   the size ladder. Compare the same prompts, seeds and GPU time at every size.
+   If it falls short, deliver the qualified donor clip for that action and record the failure that blocks T2.
+
+Use the mixed-source checkpoints for research previews under their recorded lineage. For release, use clips or
+weights cleared for the intended use. Add running, other skeleton families and equipment-aware training after this
+milestone gives an editable result and a comparison that explains where T2 helps.
+
+#### T2 locomotion data (3 December)
+
+The data for the next real-motion T2 run is dataset D1 in `docs/data-curation-plan.md` (section 7). It covers
+humanoid `walk_forward`, `walk_in_place` and `idle` from CMU mocap, ACCAD and rights-checked UniML3D Objaverse
+clips, and excludes Mixamo and Truebones. The data-preparation AI follows that document up to `ready_for_training`.
+Training starts only when the owner asks, with the next section.
+
+#### T2 locomotion training run (after curation, when the owner asks)
+
+This is a separate step from data curation, and it starts only on the owner's word. It consumes dataset D1 in the
+data contract of `docs/data-curation-plan.md` (sections 5 and 7).
+
+**Status, 3 December evening: the three trainer gaps are closed** (`resources/training/forge_motion/`). The run
+is one command: M1 in the "Training roadmap" below.
+
+- **Gap 1, the cache pulled disallowed sources.**
+  - `cache-manifest` (`manifest.build_cache_from_manifest`) reads only a `ready_for_training` dataset.
+  - It refuses Mixamo, Truebones, unregistered or excluded sources, and unresolved rights.
+  - It checks every file hash and records the manifest and splits hashes and the cache's own licence.
+  - The generic `cache` command now requires `--datasets`, refuses Mixamo and Truebones, and says it builds a
+    research cache.
+- **Gap 2, the split was ignored.** `compute_stats`, `WindowDataset` and validation use the dataset's own
+  `split`, and statistics come from train windows only. The trainer refuses other caches with
+  `--require-manifest-split`.
+- **Gap 3, the windows were wrong.**
+  - Windows are exact: no sub-window and no padding.
+  - Captions are the canonical one, or an approved paraphrase half the time in training.
+  - `meta.json` records the cache's licence.
+
+Tests: `tests/test_motion_manifest_cache.py`.
+
+#### How the methods compare
+
+| Method | Solves | Training | Extra cost per asset | Main risk |
+| --- | --- | --- | --- | --- |
+| E. Generate apart | fused props and garments; gives riggers the pose they expect | none | one image edit and one 3D job per piece | identity drift in the edit |
+| F. Take apart | fused meshes from users | none | segmentation and completion | boundary errors, hidden surfaces |
+| G. Detect anatomy | joint placement, fingers, unknown families | none | detectors only | stylised anatomy, hidden joints |
+| H. Learned motion | actions for any skeleton | H1 none; H2 is T2 | seconds at inference | data licences, style |
+| I. Video prior | actions with no data, such as dragon flight; teacher data for T2 | none | one video generation and a fit (offline as teacher) | depth ambiguity, video artefacts |
+| J. Physics | cloth, ropes, hair | none | seconds | stability, collisions |
+| K. Director | choosing and repairing | none (T2 uses its reward later) | 9B calls | false approvals until calibrated |
+| T0. Generator with rig | one-pass shape, skeleton and skin | provider now; heads later | one generation | tied to one generator; no user meshes |
+| T1. Anatomy model | parts, behaviour, joints and weights on any mesh, in seconds | yes (fine-tune) | seconds | data coverage of rare families |
+| T2. Motion model | motion for any skeleton, conditioned on props and masses; commercial weights | yes | seconds | data volume per family |
+| T3. Critic | plausibility the formulas miss | yes | milliseconds | learning the corruptions instead of plausibility |
+
+#### Proof set and order of work
+
+**Proof set.** Five frozen assets:
+
+- the 2 December warrior, with sword and cape: walk, attack;
+- a mage, with staff and robe: walk, cast;
+- a dragon, with wings and tail: take-off and flight, bite;
+- a rat: run, attack;
+- the warrior with a hammer (open three fingers), plus a whip variant (strike).
+
+Verify each method once on the cases it applies to. Use the same renders as the 2 December figures, plus the F3
+numbers, the critic's score once it exists, and a blind visual label.
+
+**The fused-statue benchmark: exact ground truth, no labelling.** Blind labels are subjective, and F3's thresholds are
+not calibrated yet. The benchmark fixes both:
+
+1. Take held-out, professionally rigged and animated CC0 or CC-BY assets: humanoids with swords, shields, capes and
+   hair; dragons; quadrupeds; one mechanical object.
+2. Fuse each one into a single watertight statue, with the same fusion augmentation T1 trains on.
+3. Run every anatomy and joint provider on the statue: E (from a render), F, G, T0 and T1.
+4. Compare with the original asset:
+   - part IoU and behaviour accuracy;
+   - joint position error;
+   - skin-weight error on matched surface points;
+   - most important: drive the recovered rig with the asset's **own** clip, and measure surface error and F3 against
+     the ground-truth animated mesh.
+
+The original clips also calibrate F3. Their values are the "good" band, and T3's corruptions of them are the "bad"
+band.
+
+The benchmark and the five-asset proof set are the only comparisons this plan needs. Together they serve one named
+decision: which provider becomes the default at each step (anatomy, joints, motion), for each family.
+
+**Phase 1: make the warrior look right, and start the data.**
+
+- F1, F3, J's spring chains and cloth, and E for the warrior, with the existing donor clips on the A-pose body.
+- AniGen (T0) on the same concept, as the one-pass comparison.
+- In parallel, on the CPU and the network: the crawler, the Blender converter, auto-labels and the first
+  fused-statue benchmark. Training needs that lead time.
+
+*Exit:*
+
+- the sword's rigidity residual and socket drift stay at noise level in every frame;
+- the cape stays pinned, with no body penetration beyond tolerance;
+- a blind label reads the walk as a walk and the attack as an attack;
+- the benchmark runs on at least twenty held-out assets.
+
+**Phase 2: any family, and the first trained model.**
+
+- F; G (hands, plus the curve skeleton and the Labeller); H1 (UniMate, AnyTop, HY-Motion); I for the dragon; and K's
+  first operations.
+- Train T1 and score it on the benchmark against E, F, G and T0.
+
+*Exit:*
+
+- the dragon's take-off and the rat's attack pass F3 and a blind label;
+- "open three fingers" moves exactly the named fingers and reports what happens to the grip;
+- T1 matches or beats F and G on the benchmark, at a fraction of their time.
+
+**Phase 3: train motion and the critic.** T3 and T2, then T2's reward fine-tune, with I generating teacher clips for
+thin families. Qualify [humanoid walk and idle](#first-usable-t2-milestone-humanoid-walk-and-idle) before expanding
+T2 to more actions and rigs. T0's heads come last. Training runs unattended on the 5090 while the owner is not using it.
+
+*Exit:*
+
+- on held-out clips, T3 agrees with blind labels and with the benchmark's ground truth better than F3 alone;
+- T2 beats H1 on held-out families, with weights whose lineage allows commercial release.
+
+**Phase 4: Studio.** Wire E–K and the trained models into D2–D7 behind the autonomy gates, as *Prepare asset →
+Parts and materials → Find joints → Choose motion → Check movement → Export*. The Behaviour Sheet is an editable
+table.
+
+**Retired or reframed.**
+
+- **A (UniRig):** one joint and weight provider inside G.
+- **B (PartCrafter):** dropped for now; blocked on quality.
+- **C's bounded search:** stays as the solver for mechanical objects and for F3-constrained clean-up of H and I output.
+- **D:** replaced by I.
+- **The donor clips:** remain the humanoid library.
+
+**Second review, 2 December: what changed, and why.**
+
+1. **Training is a method, not a non-goal.** The old non-goal was kept too broad. Only pretraining a generator from
+   scratch is ruled out, and that is for compute reasons. T0–T3 are planned providers.
+2. **Ground truth was missing.** The first version leaned on blind labels and uncalibrated F3 thresholds. The
+   fused-statue benchmark gives exact errors and calibrates F3 from real clips.
+3. **Too much spatial work sat on the 9B,** whose grounding failed on 2 December. T1 takes over parts, types and joint
+   names. The 9B keeps word mapping and semantic judgement.
+4. **The motion model's size was wrong.** 50–300 M parameters on about 13 K sequences would overfit. T2 starts at
+   UniMate scale and grows with the data.
+5. **I was misplaced as a per-run method.** It is slow and ambiguous per run, but valuable as an offline teacher for
+   T2's thin families.
+6. **Gaps that were missing:**
+   - paint for surfaces revealed by separation or completion;
+   - a deformation proxy for meshes with thin bridges;
+   - E's time against the 3-minute target;
+   - AniGen as an available one-pass comparison;
+   - the licence path from non-commercial checkpoints to our own commercial weights.
+7. **Order.** Data preparation starts in Phase 1, because training needs the lead time. T1 is trained before T2,
+   because anatomy, not motion, is what broke the warrior.
+
+#### Implementation status, 3 December
+
+The owner asked for everything to be implemented, then to stop using the GPU. All code below runs on the CPU except
+the model training and the GPU-sized providers, which are built but were not run beyond smoke tests. Local data is in
+`t2mf-native/any-motion-20261202/` (renders, GLBs, reports) and `t2mf-native/data/` (downloads, licences recorded in
+each `FORGE_SOURCE.json`).
+
+**Built, in `src/text2model_forge/articulation/`:**
+
+| Plan item | Module | What it does |
+| --- | --- | --- |
+| F1 Behaviour Sheet | `behaviour.py`, `contracts.py` | Nine typed behaviours with bounded properties and material presets. `Part.behaviour` replaces free-form part kinds. Geometry confirms a part or marks it unknown, checking cloth thinness, rod slenderness, a rigid part's single piece, the grip on the hand's surface and the pin on the body's surface. |
+| F2 Named skeletons | `skeletons.py`, `blend_import.py` | Templates at L1–L3 for humanoid, quadruped, dragon, bird, serpent, arthropod and mechanical. Rig-name normalisation covers Mixamo, Unreal, Rigify, Unity, CMU and joint-named rigs. `required_level` reads the request's words. `finger_support` counts separable fingers. |
+| F3 Temporal metrics | `metrics.py`, `predicates.py`, `capsules.py` | Every signal in the F3 table, per frame and per part, with thresholds that stay hypotheses until `calibrate` fits them. Action predicates: gait, flight, strike, reach, fingers, jaw, fall, moves, still, loop. |
+| F4 9B roles | `roles.py` | Motion compiler (the 9B classifies; code writes predicates on real joint IDs), Typer, Labeller, Judge and Director, all with strict schemas and rule fallbacks. |
+| J Physics | `physics.py`, `bake.py`, `export.py` | Small-step XPBD cloth and rods with edge-coloured Gauss–Seidel, long-range tethers, skin-following pins and rest-aware capsule collision. Spring chains and jiggle. Cloth is baked to bones for any engine. |
+| K Director | `director.py`, `ik.py` | Fifteen typed operations, keep-best, escalation after two ineffective edits, and hard checks the proposer cannot reach. IK covers hinge-limited foot planting, two-bone reach and finger curls. |
+| G Detect anatomy | `joint_fit.py`, `detection.py`, `voxel_binding.py` | Joint centring with consensus global-offset correction. DLT+RANSAC triangulation with whole-body and hand keypoint maps. A Reeb-graph curve skeleton with component bridging. Geodesic voxel binding (Dionne & de Lasa 2013). |
+| F Take apart | `segmentation.py` | Multi-view mask voting with visibility, then Potts smoothing over face adjacency. |
+| E Generate apart | `assembly.py` | Qwen-Image-Edit-2511 requests for an A-pose body, isolated props and flat garments. Procedural cloth panels, prop placement on sockets, grip closing and part merging. |
+| I Video prior | `video_fit.py` | Levenberg–Marquardt fit of rig rotations to 2D tracks from one or more views, with temporal and rest priors. |
+| Retargeting | `retarget.py` | Semantic, rest-pose-aligned retargeting (T-pose to A-pose is exact). |
+| Runner and CLI | `typed_run.py`, `cli.py` | A config-driven typed run: baseline, typed and director variants, metrics, renders and figures. `forge-amms typed-run`, `voxel-weights`, `centre-joints`, `retarget`, `compile`. |
+
+**Built, in `src/text2model_forge/learn/` and `resources/`:** a source registry with the most-restrictive licence for
+any weights (`sources.py`). UniML3D and Articulation-XL2.0 readers, with a data-only unpickler for downloaded pickles
+(`records.py`, `anatomy_data.py`). Behaviour auto-labels from animation (`autolabel.py`). T3 corruptions
+(`corruptions.py`). The fused-statue benchmark (`benchmark.py`, `statue.py`, `adapters/articulation_fuse.py`). The
+T1/T2/T3 PyTorch models and trainer, with token-budget batching and a free-GPU-memory guard
+(`resources/training/forge_motion`). Blender adapters for rig export, import and GLB export with a reimport check
+(`articulation_blend_export.py`, `articulation_export_glb.py`, `articulation_render_frames.py`). Provider adapters
+for UniMate, HY-Motion and AniGen.
+
+**Measured on the frozen warrior (2–3 December, CPU):**
+
+- **Rig defect found.** The 1 December rig sat about 0.09–0.12 body heights in front of the body: its joints were
+  placed in the bounding box, which the sword and cape widen. Joint centring brought 17 of 21 bones inside the
+  volume. It is the cause behind much of the earlier deformation.
+- **Sword and cape.** Typed binding keeps the sword exactly rigid in every frame of every clip: rigidity residual
+  0, socket drift 0. The untyped rig gave 0.17–0.33. On the walk, cape stretch outside the cloth band fell from 21%
+  to 0.2%, against the 2 December rig with untyped weights. Figures:
+  `any-motion-20261202/phase1-figures/{walk_left,attack_back,attack_front}.png`.
+- **F3 scores** (lower is better). Each row reads 2 December rig → typed → typed with the director:
+
+  | Clip | 2 December rig | Typed | Typed with director |
+  | --- | ---: | ---: | ---: |
+  | Walk | 192 | 12.9 | 3.6 |
+  | Attack | 306 | 36.9 | 26.1 |
+
+  The donor clips' own defects remain: foot skate, joint-limit excess, and a missing wind-up in the attack.
+- **UniMate on our rig.** A text-generated attack scored 3.5 (2.9 after the director) and satisfied the strike
+  predicate; the donor attack did not. The UniMate walk satisfied the gait predicate; the donor walk did not. Both
+  ran on the CPU, and our conversion matches UniMate's own FK to 9e-16. Research lineage only (CC BY-NC
+  checkpoint).
+- **Exports.** Walk, attack, idle and death export as GLBs with 33 bones (21 body and 12 baked cape bones). Each
+  reimports within 0.09% of height. Files: `any-motion-20261202/glb/`.
+- **Fused-statue benchmark.** On the welded warrior statue, both untyped rigs recall neither the sword nor the cape
+  (recall 0, part IoU 0.33). Proximity weights give a motion error of 0.020 heights against the typed truth, and
+  voxel weights 0.016.
+
+**Not run (no GPU, by the owner's instruction on 3 December):**
+
+- T1, T2 and T3 training. Only a 300-step T2 smoke test ran. It took 130 minutes beside the Strata server, which held
+  29 GB; the trainer now waits for free memory instead.
+- HY-Motion generation (about 26 GB). The SMPL-H conversion matches SMPL FK to 1e-16.
+- AniGen. Its weights (about 22 GB) are not downloaded, and its setup script is written but not run.
+- Image edits for E, video generation and tracking for I, and the 2D segmenters for F.
+
+**Next, in order** (superseded on 3 December evening by "Training roadmap: milestones, gates and one command
+each", below):
+
+1. Train T1 on Articulation-XL2.0. The test split is converted into `train/t1-axl-test`; convert the train split
+   next.
+2. Score T1, F and G on the fused-statue benchmark with more assets.
+3. Train T3, then T2, on UniML3D: `forge_motion.train cache` first, then `t3-data`, `t3` and `t2`.
+4. Run the dragon and rat proof cases with UniMate on dataset skeletons.
+5. Wire the qualified providers into D4–D7 (Phase 4). D7 needs per-vertex part masks, which only T1 or F produce,
+   so Studio wiring waits for one of them to pass the benchmark.
+
+**Update, 3 December afternoon (GPU freed by the owner).** T3 trained 6,000 steps: held-out clip AUC 0.93 and frame
+AUC 0.99. T2 run 2 trained 60,000 steps (31M parameters, 8,796 clips, 0.05 s per step, 7 GB). T1 run 1 stopped at
+step 2,400, out of memory when T2 started beside it. At step 2,000 it found 62% of named joints and none of the rigid
+props. T1 run 2, with class-weighted behaviour loss, follows T2 automatically. The warrior's sword mask was found to
+cover only the blade, so the guard and grip bent at the hand. The whole sword is now rigid
+(`any-motion-20261202/sword_full_mask.py`), and every clip shows zero rigidity residual. Owner-facing report:
+`forge-bench/results-page-20261203/`.
+
+#### Training programme for T1–T3: data, guardrails, stages and checks (3 December)
+
+The owner's direction, 3 December:
+
+- train each model for a day or more of GPU time, in pausable windows rather than continuously;
+- never let training spill into shared memory, RAM or the CPU;
+- after the proof of concept, widen the data with more online sources, made uniform and curated by the
+  data-preparation AI (itself a Qwen model, so it needs no second local model);
+- show the owner random samples of every source to accept or reject;
+- check progress at checkpoints;
+- end with models better and larger than UniMate.
+
+The software packaging plan follows once this programme is accepted.
+
+**What the proof of concept must show first (today).** These are the gates for spending more GPU time:
+
+- T2 run 2 gives distinct, believable walk, strike and jump on the warrior's skeleton, shown as GIFs.
+- T1 run 2 finds the sword on the fused warrior statue, with recall above 50%.
+- If T2 fails, prove first that it can learn walk against idle on a small set (plan above, "First usable T2
+  milestone").
+- If T1 fails, build the fusion augmentation before any longer run.
+
+**Proof and run checkpoint, 3 December.** On the fused warrior, T1 run 2 recalled 91.5% of the sampled sword
+points but marked 100% of sampled body points rigid; it does not meet the combined gate. On 97 held-out assets,
+its rigid precision was 23.4%. Fusion augmentation and better labels are still required before a longer T1 run.
+
+T2 run 2's 60,000-step checkpoint generated very little root travel for a forward-walk request on the warrior
+(seed 1): its largest root-axis range was 0.0088 of skeleton extent. A cache census found forward travel in source
+examples, but captions and conversions still need review. This single seed and a skeleton preview do not establish
+that the full motion exam passes. A second, 31M-parameter T2 run completed 60,000 steps at 13:16 with batch 8
+and a 24,000-token cap; it restarted after the earlier attempt stalled before its first checkpoint. Its three
+forward-walk samples moved only 0.0030, 0.0149 and 0.0032 skeleton extents from their starting positions over two
+seconds. Walk, idle, jump and strike samples and untextured warrior previews are in
+`C:/Users/oneye/t2mf-native/train/t2-recovery-checks-20261203/`. Neither the full motion exam nor the walk milestone
+is passed by these diagnostics. A T1 confidence threshold fitted on 48 held-out assets still marked all sampled
+warrior body points rigid, so it did not remedy that failure.
+
+The old cache's normalization sampled across the skeleton split: 86 of its 2,000 sampled clips were from held-out
+skeletons. That is preprocessing leakage, not evidence that those clips were used as training batches. Future cache
+normalization uses training skeletons only; existing run statistics are retained for checkpoint compatibility.
+
+A 467-clip walk/idle candidate and a 24-example preliminary preview exist under
+`C:/Users/oneye/t2mf-native/train/programme-checks-20261203/`. The candidate is unapproved and is not a substitute
+for the per-source board: individual licences, code flags and the AI's frame-check verdict are still missing. The first-party
+procedural diagnostic above can run while that board is being prepared. Start a full run on external sources
+once the proof and owner-review gates pass.
+
+The completed run had temperature, shared-memory, disk, RAM and sustained-throughput pause checks, plus keep-awake.
+These do not implement every guardrail below: automatic out-of-memory recovery, a full exclusive-GPU preflight,
+exact sampler/RNG resume and a checkpoint at the instant of pause remain to be implemented and verified.
+
+**Targets against UniMate.** UniMate v3 has a 74.1M-parameter denoiser trained 150 K steps on UniML3D: 13,769 clips
+on 7,430 skeletons, 60 frames (2 s) per sample, frozen flan-t5-base text
+([paper](https://arxiv.org/abs/2609.05415), [checkpoints](https://huggingface.co/dung1234f/UniMate)).
+
+| | UniMate v3 | Forge T2 target |
+| --- | --- | --- |
+| Denoiser size | 74M | Qualify the 31M model on locomotion first. Promote 120M or 300M only if the scaling ladder shows a visible gain on the same exam. |
+| Data | 13.8 K clips, 7.4 K skeletons | ≥ 100 K clips and ≥ 20 K skeletons (research). ≥ 30 K commercially usable clips. |
+| Clip length | 2 s | 4 s in pretraining, 8–10 s in fine-tuning, plus loops and continuation. |
+| Conditioning | text, skeleton | text, skeleton, Behaviour Sheet (props, masses, rigid chains), loop and contacts |
+| Post-training | none published | preference (DPO) and reward (Flow-GRPO) fine-tuning, as HY-Motion 1.0 does ([paper](https://arxiv.org/abs/2512.23464)) |
+| Licence | research only | one research model, then a commercially clean retrain |
+| Acceptance | — | Owner prefers T2 in ≥ 60% of blind pairs on the exam (below). Action checks pass at least as often as UniMate's. |
+
+T1 targets are:
+
+- on held-out assets, joint recall ≥ 85% and joint error ≤ 0.05 of height;
+- prop recall ≥ 90% on fused statues, with ≤ 2% of body points called rigid;
+- the whole sword found on the warrior statue.
+
+T3 targets are:
+
+- AUC ≥ 0.9 for every defect, including single-frame pops and prop bending;
+- a text–motion alignment head;
+- ≥ 80% agreement with the owner on review pairs.
+
+**Data: see `docs/data-curation-plan.md`.** Everything about training data lives in that document:
+
+- sources and exact downloads;
+- licence buckets and per-object rights;
+- the Mixamo and Truebones exclusions;
+- the uniform motion and anatomy formats;
+- how the data-preparation AI inspects data visually;
+- the owner's review boards;
+- the data contract the trainer reads.
+
+It is organised as four datasets:
+
+- **D1:** T2 locomotion v1, ready now;
+- **D2:** T2 motion v2, with more actions and families;
+- **D3:** T3 critic data;
+- **D4:** T1 anatomy data, including synthetic fused props.
+
+This plan covers only what happens after a dataset reaches `ready_for_training`. Training reads that dataset's
+accepted manifest rows, its splits and the files they name, and builds its own cache.
+
+**Guardrails: the run must never slow down silently.** We train natively on Windows, as the proof of concept did. The
+Control Panel fallback setting is reported not to apply under WSL2.
+
+1. **No silent spill to system RAM.** Set NVIDIA Control Panel → Manage 3D settings → Program settings → the training
+   env's `python.exe` → CUDA Sysmem Fallback Policy = Prefer No Sysmem Fallback
+   ([PyTorch forum](https://discuss.pytorch.org/t/documented-fix-slow-execution-pytorch-using-gpu-shared-memory/218909)).
+   An oversized allocation then fails with out-of-memory instead of crawling. That is what happened on 2 December:
+   300 steps took 130 minutes.
+2. **Measured memory budget.** A 200-step probe at the planned batch records peak memory. The run starts only if the
+   peak plus 15% fits under a cap of 26 GB of the 32 GB card. `set_per_process_memory_fraction` enforces the cap, and
+   `expandable_segments` limits fragmentation. On an out-of-memory error, the trainer checkpoints, halves the
+   micro-batch, doubles gradient accumulation (so the effective batch is unchanged) and resumes.
+3. **Exclusive GPU.** The preflight refuses to start while another process holds more than 1 GB of VRAM: the Strata
+   server, Ollama with a model loaded, ComfyUI or a game. It does not start beside them; it waits. Data curation
+   is a separate phase that uses no GPU.
+4. **Watchdog every 50 steps.** The trainer checkpoints and pauses, with the reason logged, when:
+   - the median step time exceeds 1.5× the probe's for three windows;
+   - the process's shared GPU memory (Windows counter `GPU Process Memory\Shared Usage`) exceeds 256 MB;
+   - the GPU passes 83 °C;
+   - available RAM falls below 8 GB, or the process's RAM keeps growing;
+   - free disk falls below 50 GB.
+5. **Data loading in bounded RAM.** Shards are uncompressed and memory-mapped, with at most four workers and a small
+   prefetch. Process memory is logged every window.
+6. **Heat and disk.**
+   - Power limit 500 W of 600; it drew 467 W today.
+   - Checkpoints are atomic (write, then rename) and spaced 30–60 minutes apart, given the earlier SSD heat stalls.
+   - Keep the last three checkpoints, the best one and each stage's end.
+7. **Pause and resume.**
+   - The existing PAUSE file, plus training windows set by the owner.
+   - Exact resume: model, EMA, optimiser, scheduler, RNG and sampler position.
+   - A warmup–stable–decay schedule, so pausing and extending do not distort the learning rate
+     ([WSD analysis](https://arxiv.org/abs/2410.05192)).
+   - Keep-awake while running, because Windows sleep killed a run before.
+8. **Status without file locks.** Logs are append-only. The status JSON is written atomically, and viewers read a
+   copy.
+
+**T3 v2: the critic and judge, trained first because everything else uses it** (about half a GPU day).
+
+- **Heads:**
+  - plausibility per frame and joint (existing);
+  - a text–motion alignment head trained contrastively, TMR-style, which is T2's semantic reward;
+  - a prop and cloth head on per-part trajectories, for bending and tearing.
+- **Data:** clean clips from accepted sources. Negatives:
+  - the existing corruptions, plus penetration, prop bending, cloth tearing, root floating and pops;
+  - shuffled captions for the alignment head;
+  - hard negatives from UniMate and T2 samples that fail F3 or the owner's review.
+- **Size and schedule:** about 30M parameters (7M today); 20–40 K steps; AdamW with WSD.
+- **Calibration:** temperature scaling on the owner's review labels.
+- **Also a curation filter:** it scores every clip in the corpus, and the lowest scores go to the review board.
+
+**T2 v2: the motion model** (2.5–3 GPU days for the research model, then about 1.5 for the commercial retrain).
+
+- **Architecture:**
+  - keep factorised spatial graph attention (hop-distance bias, joint-name embeddings, rest offsets) and temporal
+    attention with RoPE;
+  - add cross-attention to text tokens, alongside adaLN-zero for time and the pooled text;
+  - add QK-norm, RMSNorm and SwiGLU;
+  - add per-joint Behaviour Sheet tokens: prop socket, prop type, mass and rigid chain;
+  - add loop and continuation masks, so clips can loop and extend.
+- **Text encoder:** a frozen encoder that gives token sequences instead of CLIP's single vector. Candidates are
+  flan-t5-base, as UniMate uses, and an Apache-licensed Qwen embedding model. Pick by retrieval accuracy on our
+  captions.
+- **Objective:**
+  - rectified flow with velocity prediction and uniform timestep sampling as the initial recipe, based on the
+    3 December locomotion comparison;
+  - 10% text dropout for classifier-free guidance;
+  - small auxiliary losses on forward-kinematics positions, foot contacts and velocity;
+  - EMA 0.9999.
+- **Optimiser and schedule:**
+  - AdamW (β 0.9/0.95, weight decay 0.05), peak learning rate 3e-4 (120M) or 2e-4 (300M), warmup 2 K;
+  - WSD: stable until 85% of the budget, then decay;
+  - gradient clipping at 1.0; bf16, SDPA attention and `torch.compile`;
+  - token-budget micro-batches with accumulation.
+  - Muon is tried in the ladder and kept if it reaches the same validation loss in at least 15% fewer steps. Moonlight
+    reports about half the FLOPs of AdamW ([paper](https://arxiv.org/abs/2502.16982)).
+- **Scaling ladder** (about 4 hours, after qualifying the locomotion milestone): 30M, 120M and 300M for one hour
+  each on the same shards. Compare validation loss, retrieval R@3, action pass rate, foot slide and blind GIFs.
+  Record clips seen, steps, time and peak VRAM for each size. Choose the smallest size that delivers the gain.
+- **Stage A, pretraining** (1.5 days): all accepted research data; 4 s windows; up to 64 joints, with joint dropout
+  for larger skeletons.
+- **Stage B, fine-tuning** (4–6 hours): the owner-approved, high-scoring subset, weighted towards locomotion, attacks
+  with props, flight and idles; 8–10 s windows.
+- **Stage C, post-training** (half to three-quarters of a day):
+  1. **DPO.** Sample four motions per prompt from stage B for 2–5 K prompts. Rank them by a reward made of T3
+     plausibility, T3 alignment, the F3 physics signals (skate, penetration, floating, jitter), action predicates
+     (gait, strike, flight…) and prop constraints. Train on best-versus-worst pairs; owner-labelled pairs count
+     double.
+  2. **Flow-GRPO.** Groups of eight samples per prompt, with exploration noise. Advantages are normalised within
+     each group, and the update is held close to stage B by a KL penalty.
+  3. **Reward hacking:** stop when the reward rises but the owner's blind win rate does not.
+- **Commercial retrain:** the winning recipe on the C bucket only, with the same exam.
+
+**T1 v2: the anatomy model** (about 2 GPU days for the research model, then about 1 for the commercial one).
+
+- **Backbone:** fine-tune a pretrained 3D rigging encoder (UniRig or SkinTokens, both MIT; check the release) instead
+  of training from scratch. Input is 32 K points with normals, and optionally multi-view DINO features. The heads are
+  as designed above.
+- **Losses:** class-balanced focal loss for behaviour, because props are rare. Hungarian matching for free joints,
+  and KL for skin weights. Layer-wise learning-rate decay of 0.7 on the backbone.
+- **Stage A, supervised** (about 1 day): Articulation-XL2.0 in full, plus the R sources, plus synthetic fused props.
+- **Stage B, fusion emphasis** (about 6 hours): fused statues and generator-style artefacts (holes, welds, noise).
+- **Stage C, self-training by verification** (about half a day, two or three rounds):
+  1. T1 rigs unlabelled Forge generator meshes.
+  2. Three test motions play on each rig.
+  3. F3 checks the result: are the props rigid, is the stretch low? The 9B checks renders: is the sword one rigid
+     piece, does the cape hang?
+  4. Accepted rigs become pseudo-labels for the next round.
+
+**The exam: fixed evaluation at every checkpoint (5–10 minutes of GPU).**
+
+- **Skeletons:**
+  - the typed warrior with sword and cape;
+  - a held-out humanoid;
+  - the eagle;
+  - a quadruped;
+  - a dragon skeleton with a stand-in mesh;
+  - a serpent;
+  - a six- or eight-legged creature.
+- **Prompts per family:**
+  - humanoid: walk, run, idle, turn, jump, strike with the sword, wave, fall;
+  - quadruped: walk, trot, sit, attack;
+  - bird and dragon: flap, take off, glide, dive, land;
+  - serpent: slither.
+- **Runs:** about 40 prompt–skeleton pairs × 3 seeds, scored by:
+  - T3 plausibility and alignment (R@3);
+  - action predicates;
+  - F3 physics;
+  - diversity across seeds.
+- **Owner's view:** UniMate runs the same pairs as the baseline. Twelve headline pairs become GIFs on a training
+  progress page, showing the latest checkpoint against the previous one.
+- **Gates:**
+  - A stage ends early when validation loss improves by less than 1% over three evaluations, or the exam regresses
+    twice. A regression rolls back to the best checkpoint.
+  - The owner looks at the GIFs at the end of each stage, about ten minutes each.
+
+**Order and budget.** GPU days are estimates, to be replaced by measured throughput after the probe and the ladder.
+
+| Week | Work | GPU | Owner time |
+| --- | --- | --- | --- |
+| 0 (now) | Proof-of-concept gates; guardrails; FMF adapters; review board; the exam | ~0.5 day (POC) | the POC GIFs |
+| 1 | Data curation by the data-preparation AI: source census, downloads, FMF conversion, captions and frame checks; review round 1 | none (curation uses no GPU) | ~1 h |
+| 2 | T3 v2; T2 ladder; T2 stage A | ~2.25 days | ~20 min |
+| 3 | T1 v2 stages A–C while the owner reviews T2; T2 stages B–C | ~3 days | ~40 min |
+| 4 | Blind comparison against UniMate; commercial retrains of T2 and T1 | ~2.5 days | ~30 min |
+
+That is about 8 GPU days over about four weeks, in the owner's training windows.
+
+#### Training roadmap: milestones, gates and one command each (3 December, evening)
+
+This section is the order of work for training. Each milestone names its data, the command, the measured or
+estimated time, the gate, and what happens on a pass or a fail. Commands run from any folder with
+`C:/Users/oneye/t2mf-native/envs/motion/Scripts/python.exe -m forge_motion.go <recipe>`. Add `--resume` after a
+stop; put a `PAUSE` file in the run folder to pause; `go list` shows the recipes.
+
+**Training comes after its own dataset, not after all curation.** Each milestone needs one dataset at
+`ready_for_training`:
+
+- M1 and M2 need D1, which is ready now;
+- M3 needs D4;
+- M4 and M5 need D2, D3 and the D5 exam set.
+
+Curation of the next dataset runs on the CPU while the GPU trains the current milestone.
+
+**What the review found and fixed before any long run.** The training side was not ready, and D1 had a serious
+defect (`docs/data-curation-plan.md` section 0).
+
+- **CMU kinematics (data).** The ASF reader applied every rotation one segment too far down: locked thighs and
+  T-posed upper arms in all 434 CMU windows.
+  - The reader is fixed, with regression tests that fail on the old reader.
+  - The cache converts D1's frozen windows exactly and re-grounds them.
+  - D1.1 re-converts them at the source.
+- **Mislabelled in-place walks (data).** With correct kinematics, 65 of 66 native `walk_in_place` windows turn,
+  travel or do not step (dance, boxing, uneven terrain). The cache's screen drops them, so `walk_in_place` is now
+  the root-stripped forward walk, which is what a game's in-place loop is.
+- **Skeleton mismatch (training).** D1 has two mocap topologies. Every exam rig is a Forge skeleton (A-pose, facing
+  −Y, 19–22 joints).
+  - The cache now adds two retargeted copies of each window, on 22 Forge humanoid fixture rigs in three
+    topologies. They stay in the parent's group and split.
+  - Each copy is re-grounded and gated on travel, ankle height, lift and slide, so a bad copy is dropped, not
+    trained on. 96% of copies pass.
+  - Two fixtures stay out of every cache, for the exam.
+- **Root convention (training).** CMU rests at the origin with the standing height in `root_translation`; ACCAD
+  rests at hip height, some facing +X. The root channel therefore disagreed by about 0.7 h between sources. Every
+  window is now re-expressed on a rest that faces −Y, with the root over the lowest joint; world motion is
+  unchanged to 1e-15.
+- **The retargeter (shared code).**
+  - A joint with several mapped children (the pelvis) is now aligned on all of them (Kabsch), not their mean
+    direction, which left the hips free to roll: ACCAD idle copies went from 30% to 100% accepted.
+  - Duplicate semantic names now pick the joint whose children match.
+- **Joint names.** The model embeds each joint's vocabulary description ("left hip and thigh"), the same text at
+  training and sampling, whatever the source calls the bone.
+- **Screen.** The cache keeps only rows whose own motion passes the exam's check for their label, and counts every
+  drop by reason. On D1 it drops 151 of 591 rows: 65 in-place, 86 idle with steps or turns. 96–100% of the kept
+  windows pass the rule they will be examined on.
+
+**What is built and verified, and what is not.**
+
+| Piece | State |
+| --- | --- |
+| `forge_motion.go` runner: recipes `t2-loco` (M1), `t2-loco-long` (M1b) and `t3-loco` (M2); cache → train → exam → `REPORT.md` | built; one smoke run passed end to end on 3 December |
+| `cache-manifest`: rights, splits, exact windows, Forge-rig copies, root and ASF fixes, screen | built and tested |
+| Validation loss on the dataset's val split with fixed noise, `best.pt`, WSD schedule, RNG in checkpoints | built |
+| Guardrails: wait on `PAUSE`, a busy GPU, GPU ≥ 83 °C or under 50 GB of disk, saving a checkpoint first; a 26 GB PyTorch memory cap (out-of-memory instead of spilling to RAM); on out-of-memory, halve the token budget and carry on; keep-awake | built |
+| The exam (`forge_motion.exam`): warrior, two held-out Forge fixtures and the dataset's test rig × each action × seeds 1–3; 7.5 rules; GIFs; progress page `exam/index.html`; numeric gate | built (locomotion only) |
+| NVIDIA "Prefer No Sysmem Fallback" for the env's `python.exe` | owner's one-time setting; the runner reminds |
+| Step-time, RAM and Windows shared-GPU-memory watchdogs; exact sampler position on resume (resume is per epoch) | not built; low risk at M1's size |
+| M1 deliverables: loop extraction (best cycle by pose and velocity match, crossfade), in-place by stripping root XY, GLB export and textured preview wired to the runner | not built: about half a day, done after M1's gate passes |
+| T2 v2: token text encoder with cross-attention, QK-norm/RMSNorm/SwiGLU, Behaviour Sheet tokens, loop and continuation masks, 4 s and 8–10 s windows, joint dropout above 64 joints, size ladder, Muon, DPO, Flow-GRPO | not built; needed from M4 |
+| T3 v2 heads (text–motion alignment, prop and cloth), calibration on owner labels | not built; needed from M5 |
+| T1: training on D4 records with manifest splits, the statue gate as a script, then the pretrained rigger backbone | not built; needed for M3 |
+| Exam for non-humanoid families | waits for D5 |
+
+**Measured speed.** T2 at 31M with batch 8 on 60-frame humanoid windows takes about 0.1 s per step with a
+5.3 GB peak, so about 36 K steps an hour. An exam with GIFs takes about 50 seconds. D1's cache has about 1,000
+train windows, so 5,000 steps is about 40 passes over it.
+
+**Until D2 exists, data limits progress, not the GPU.** Longer runs on D1 cannot add variety, so the multi-day
+budgets belong to M4.
+
+**The milestones.**
+
+| | Data | Command and time | Gate (numbers screen; the owner's eyes decide) | Pass → | Fail → |
+| --- | --- | --- | --- | --- | --- |
+| **M0** ready | D1 | `go t2-loco --smoke`, 3 min | the chain runs end to end | done 3 Dec | — |
+| **M1** T2 locomotion proof of concept | D1 (D1.1 when ready) | `go t2-loco`, about 15 min | Every action passes on at least 2 of 3 seeds on both the warrior and `forge-l1-01`, and the owner names each action from the GIFs without the prompt. | Build the M1 deliverables (loops, GLBs, textured preview), then M2 | One change per rerun, about 15 min each, in this order: (1) `--separate-root-stats` (UniMate's normalisation); (2) sampling CFG 3 → 5, which needs no retraining; (3) four Forge copies per window; (4) fine-tune from `t2-run2` (research lineage) to tell "too little data" from "wrong recipe". After three failed changes, stop and grow the data (D1.1 plus rights-resolved UniML3D bipedal). |
+| **M1b** train more | same | `go t2-loco-long`, about 1 h, WSD (extend with `--steps` and `--resume`) | M1's gate plus less foot slide and jitter than M1 at the same seeds | M2 | keep M1's checkpoint |
+| **M2** T3 critic | D1 cache plus corruptions | `go t3-loco`, about 30 min | Held-out clip AUC ≥ 0.9 for every corruption kind, frame AUC ≥ 0.95 | T3 scores every M1 sample and becomes a curation screen for D2 | Raise severities (D3 9.4) and retrain |
+| **M3** T1 finds props in fused statues | D4 (Source B fused props) | recipe to add once D4 exists, about 4–8 h | On the warrior statue, sword recall ≥ 50% with ≤ 10% of body points called rigid; held-out fused-prop recall ≥ 70% | T1 v2 with the pretrained backbone toward the plan's targets (90% / 2%) | Generator-style artefacts (re-rendered through TRELLIS) before any longer run |
+| **M4** T2 broad | D2 + D1.1 + D5 | build the T2 v2 items first; 31M for about 1 day, then 120M only if train windows ≥ 30 K | On humanoid exam prompts, action checks pass at least as often as UniMate; the owner prefers T2 in ≥ 50% of blind pairs; every other family passes on at least 1 of 3 seeds | M5 | More data per failing family (I-method teacher clips, procedural), not more steps |
+| **M5** post-training | M4 plus T3 v2 | DPO, then Flow-GRPO, half to one day | Blind win rate up ≥ 10 points with no exam regression | M6 | Stop when the reward rises but the win rate does not |
+| **M6** release | commercial bucket only | retrain the winning recipes | Within 5 points of the research models on the exam | Wire into Studio D4–D7 (Phase 4) | Ship the research models as research-only previews |
+
+**Changes to the training programme above.**
+
+- The size ladder (30M/120M/300M) waits for at least 30 K train windows. At D1's or D2's size, 300M would
+  memorise.
+- `walk_in_place` is an export option: the forward walk with root XY removed. It is not a separate skill for the
+  model to learn, and the M1 deliverable makes it that way.
+- Loops are made at export from a generated clip (best cycle plus crossfade) until M4's loop conditioning exists.
+- Every trained model is examined only through `forge_motion.exam` and its page, so all checkpoints, runs and
+  recipes compare on the same rigs, prompts and seeds.
+
 ### General-purpose joints, deformation and motion: 1 December priority addendum
 
 **Goal.** Preserve the approved asset while producing a useful, editable, anatomically or mechanically appropriate
@@ -1053,6 +2191,9 @@ Learned, component-first and adaptive approaches must remain separately benchmar
 weights need independent availability and license checks. None is qualified by the work below.
 
 ##### Four methodologies and the comparisons we owe
+
+*2 December: the results below are evidence. The plan of record for motion is now
+[Any asset, any motion](#any-asset-any-motion-2-december), which reframes A–D.*
 
 The goal is an editable, animation-ready asset from a brief, image or existing mesh, with optional reference
 motion. This work must produce **actual artifacts and visual results**, not mock renders, model-shaped placeholders,
@@ -1706,7 +2847,8 @@ each with zero clips, verify weights, joints, attachment and clearance in two po
 clip without regenerating the geometry. Render matched directional frames from that same rig and validate
 one-sided equipment. The earlier knight statue run used the static path.
 *Exit:* both case types complete the rig, clip and reimport checks in §4. Surface unsupported character and clip
-combinations at intake.
+combinations at intake. From 2 December, M5 runs as Phases 1–4 of [Any asset, any motion](#any-asset-any-motion-2-december).
+Phase 1 (the warrior with a straight sword and a cloth cape) comes first.
 
 **M6 — First use and release.** Run Windows and cold Ubuntu GPU setup through a real export and macOS core
 through the walkthrough. Verify interruption and resume. Studio should show the retained result, latest attempted
@@ -1789,7 +2931,7 @@ and issue templates as part of the linked release checklist.
 
 ## Non-goals and risks
 
-**Non-goals:** training a foundation model; claiming generated output is production-ready by itself; hosting Studio
+**Non-goals:** claiming generated output is production-ready by itself; hosting Studio
 unauthenticated; hiding model or territory restrictions behind the installer.
 
 **Risks:** speed changes can quietly lower quality, so every one reports the scorecard; labels from one person can be

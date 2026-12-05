@@ -5,14 +5,23 @@
     "worker_id": "hy-motion.1.0",
     "worker_version": "acb5ed",
     "candidate_id": "hy-motion-1.0-standard",
-    "stages": ["D7_motion"],
-    "operations": ["motion.generate"],
+    "stages": [
+      "D7_motion"
+    ],
+    "operations": [
+      "motion.generate"
+    ],
     "requires_gpu": true,
     "exclusive_gpu": true,
     "supports_cancel": true,
     "deterministic": false,
-    "input_media_types": ["application/json"],
-    "output_media_types": ["application/json", "application/octet-stream"]
+    "input_media_types": [
+      "application/json"
+    ],
+    "output_media_types": [
+      "application/json",
+      "application/octet-stream"
+    ]
   },
   "adapter": "subprocess",
   "lifecycle": "discovered",
@@ -21,5 +30,9 @@
   "environment_kind": "wsl2",
   "executable_candidates": [],
   "license_gate": "review_required",
-  "blockers": ["Parked behind the project-owned procedural motion baseline.", "Canonical motion conversion adapter is not implemented.", "Outputs remain research lineage pending release review."]
+  "blockers": [
+    "Parked behind the project-owned procedural motion baseline.",
+    "Outputs remain research lineage pending release review.",
+    "Weights and text encoders (Qwen3-8B, CLIP-L) not downloaded; ~26 GB VRAM. Conversion: resources/adapters/hy_motion_motion.py (SMPL-H -> Forge rig, retarget by semantics; checked against SMPL FK to 1e-16)."
+  ]
 }
