@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "capability": {
+    "schema_version": 1,
+    "worker_id": "unimate.v3",
+    "worker_version": "b78c780",
+    "candidate_id": "unimate-uniml3d-f60-v3",
+    "stages": [
+      "D7_motion"
+    ],
+    "operations": [
+      "motion.generate"
+    ],
+    "requires_gpu": false,
+    "exclusive_gpu": false,
+    "supports_cancel": true,
+    "deterministic": false,
+    "input_media_types": [
+      "application/json"
+    ],
+    "output_media_types": [
+      "application/json",
+      "application/octet-stream"
+    ]
+  },
+  "adapter": "subprocess",
+  "lifecycle": "discovered",
+  "source_url": "https://github.com/Friedrich-M/UniMate",
+  "pinned_revision": "b78c7807df7cf4231d4e67f8d0ece29c5e11025b",
+  "environment_kind": "windows",
+  "executable_candidates": [],
+  "license_gate": "review_required",
+  "blockers": [
+    "Checkpoint is CC-BY-NC-4.0: outputs are research lineage only.",
+    "Adapter resources/adapters/unimate_motion.py ran on the CPU on 2026-12-03 (warrior walk and attack, FK cross-check 9e-16); GPU timing not measured.",
+    "At most 71 joints with the released checkpoint."
+  ]
+}

@@ -1,0 +1,675 @@
+"""Train and sample Forge's motion models (T2 generator, T3 critic).
+
+    python -m forge_motion.train cache-manifest --dataset DATASET_RUN --cache CACHE   # curated data (preferred)
+    python -m forge_motion.train cache   --uniml3d DATA/uniml3d --cache CACHE --datasets objaverse  # research only
+    python -m forge_motion.train t2      --cache CACHE --out RUN [--steps 200000] [--resume]
+    python -m forge_motion.train t3-data --cache CACHE --per-clip 3
+    python -m forge_motion.train t3      --cache CACHE --out RUN
+    python -m forge_motion.train sample  --run RUN --spec SPEC.json --prompt "A person walks forward." --out CLIP.npz
+
+The one-command runner for a whole milestone is ``python -m forge_motion.go`` (``go.py``).
+
+Unattended-friendly: checkpoints every ``--save-every`` steps with optimizer, EMA and RNG state,
+``--resume`` continues from the latest, and an existing ``PAUSE`` file in the run directory pauses
+training until it is removed (so the owner can game on the GPU). Before any wait the trainer saves
+a checkpoint. It also waits while another process holds the card, while the GPU is hotter than
+``--max-temp`` or while the disk is nearly full, caps its own memory (``--memory-cap-gib``) so an
+oversized batch fails with out-of-memory instead of spilling into system RAM, and on out-of-memory
+halves its token budget and carries on. Each checkpoint records its training sources and their
+combined licence (``text2model_forge.learn.sources``), taken from the cache.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import ctypes
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from text2model_forge.learn.sources import weights_licence
+
+from .data import (WindowDataset, build_cache, collate, compute_stats, denormalize, embed_cache, load_stats,
+                   manifest_split, normalize, skeleton_root)
+from .model import Critic, FlowT2, count_parameters
+
+
+def _to_device(batch: dict, device: str) -> dict:
+    return {k: torch.as_tensor(v).to(device, non_blocking=True) for k, v in batch.items()}
+
+
+def _bucketed_batches(dataset: WindowDataset, batch_size: int, rng: np.random.Generator, *,
+                      max_tokens: int | None = None):
+    """Batches of clips with similar joint counts, so padding stays small.
+
+    With ``max_tokens``, a batch also stops growing once ``clips x window x joints`` would exceed
+    it, so a batch of 128-joint skeletons is smaller than one of 22-joint humanoids and peak
+    memory stays bounded (spatial attention memory grows with joints squared).
+    """
+    joints = np.array([dataset.skeletons[c["skeleton"]]["joints"] for c in dataset.clips])
+    order = np.argsort(joints + rng.random(len(joints)) * 4)
+    window = getattr(dataset, "window", 60)
+    batches, current = [], []
+    for index in order:
+        largest = max([joints[i] for i in current] + [joints[index]])
+        if current and (len(current) >= batch_size or
+                        (max_tokens is not None and (len(current) + 1) * window * largest > max_tokens)):
+            batches.append(np.asarray(current))
+            current = []
+        current.append(index)
+    if current:
+        batches.append(np.asarray(current))
+    rng.shuffle(batches)
+    return batches
+
+
+# ---------------------------------------------------------------------------------------------
+# Guardrails
+
+
+def gpu_free_gib(device: str = "cuda") -> float:
+    """Memory free for this process: the device's free memory plus what this process's own caching
+    allocator already holds (counting our own cache as 'held by another process' deadlocked T3)."""
+    free, _ = torch.cuda.mem_get_info(torch.device(device))
+    return (free + torch.cuda.memory_reserved(torch.device(device))) / 2**30
+
+
+def gpu_temperature() -> float | None:
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10)
+        return float(out.stdout.strip().splitlines()[0])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def keep_awake(enable: bool = True) -> None:
+    """Stop Windows from sleeping while training runs (sleep killed a run on 5 October)."""
+    if sys.platform == "win32":
+        flags = 0x80000000 | (0x00000001 if enable else 0)          # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+
+
+def cap_memory(cap_gib: float, device: str = "cuda") -> None:
+    """Make PyTorch raise out-of-memory above ``cap_gib`` instead of letting Windows page to RAM."""
+    if cap_gib and torch.cuda.is_available() and device.startswith("cuda"):
+        index = torch.device(device).index
+        index = torch.cuda.current_device() if index is None else index
+        total = torch.cuda.get_device_properties(index).total_memory
+        torch.cuda.set_per_process_memory_fraction(min(cap_gib * 2**30 / total, 0.95), index)
+
+
+def _wait_reason(run: Path, *, min_free_gib: float, max_temp: float, min_disk_gib: float, device: str) -> str | None:
+    if (run / "PAUSE").exists():
+        return "paused: remove PAUSE to continue"
+    if min_free_gib and torch.cuda.is_available() and gpu_free_gib(device) < min_free_gib:
+        return f"waiting: under {min_free_gib:.0f} GiB free on the GPU (another process holds it)"
+    if max_temp:
+        temperature = gpu_temperature()
+        if temperature is not None and temperature >= max_temp:
+            return f"waiting: GPU at {temperature:.0f} C (limit {max_temp:.0f})"
+    if min_disk_gib and shutil.disk_usage(run).free / 2**30 < min_disk_gib:
+        return f"waiting: under {min_disk_gib:.0f} GiB free on the disk"
+    return None
+
+
+def _wait_if_paused(run: Path, log, *, min_free_gib: float = 0.0, device: str = "cuda", max_temp: float = 0.0,
+                    min_disk_gib: float = 0.0, before_wait=None) -> None:
+    """Hold while a PAUSE file exists, the card lacks ``min_free_gib`` free, it is too hot or the disk is full.
+
+    On Windows an oversubscribed card does not fail: it pages to system memory and crawls (a
+    300-step run took 130 minutes beside a 29 GB model server). Waiting is better.
+    ``before_wait`` runs once before the first wait (the trainer saves a checkpoint there).
+    """
+    announced = None
+    while True:
+        reason = _wait_reason(run, min_free_gib=min_free_gib, max_temp=max_temp, min_disk_gib=min_disk_gib,
+                              device=device)
+        if reason is None:
+            if announced:
+                log("resuming")
+            return
+        if announced is None and before_wait is not None:
+            before_wait()
+        if reason != announced:
+            log(reason)
+            announced = reason
+        time.sleep(15)
+
+
+def _learning_rate(step: int, steps: int, lr: float, warmup_steps: int, schedule: str = "cosine",
+                   decay_fraction: float = 0.15) -> float:
+    """Warm up to the base rate, then cosine decay, or warmup-stable-decay (WSD).
+
+    WSD holds the base rate until the last ``decay_fraction`` of the steps and decays linearly to
+    zero there, so a run can be paused, extended (raise ``--steps`` and ``--resume``) or stopped
+    early without a distorted schedule.
+    """
+    if step < warmup_steps:
+        return lr * (step + 1) / warmup_steps
+    if schedule == "wsd":
+        decay_start = int(steps * (1 - decay_fraction))
+        if step < decay_start:
+            return lr
+        return lr * max(0.0, (steps - step) / max(steps - decay_start, 1))
+    progress = (step - warmup_steps) / (steps - warmup_steps)
+    return lr * 0.5 * (1 + math.cos(math.pi * progress))
+
+
+def _licence(cache: Path, kind: str, procedural_pilot: bool) -> dict:
+    index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
+    if procedural_pilot:
+        if kind != "t2" or {c.get("dataset") for c in index["clips"]} != {"forge-procedural-fixture"}:
+            raise ValueError("a procedural pilot must start fresh on Forge motion fixtures only")
+        return {"use": "research", "sources": {"forge-procedural-fixture": "Forge procedural test motions"}}
+    if isinstance(index.get("licence"), dict):
+        return index["licence"]
+    return weights_licence(["uniml3d"])
+
+
+@torch.no_grad()
+def validation_loss(model: FlowT2, dataset: WindowDataset, device: str, *, batch_size: int = 16,
+                    root_loss_weight: float = 0.0, uniform_timestep_fraction: float = 0.0, seed: int = 1234) -> float | None:
+    """Flow loss on every held-out window with fixed noise, so checkpoints compare fairly."""
+    if not len(dataset):
+        return None
+    rng = np.random.default_rng(seed)
+    total, count = 0.0, 0
+    devices = [torch.device(device).index or 0] if device.startswith("cuda") and torch.cuda.is_available() else []
+    with torch.random.fork_rng(devices=devices):
+        torch.manual_seed(seed)
+        for start in range(0, len(dataset), batch_size):
+            items = [dataset.__getitem__(i, rng) for i in range(start, min(start + batch_size, len(dataset)))]
+            batch = _to_device(collate(items), device)
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.startswith("cuda")):
+                loss = model.loss(batch, root_loss_weight=root_loss_weight,
+                                  uniform_timestep_fraction=uniform_timestep_fraction)
+            total += float(loss) * len(items)
+            count += len(items)
+    return total / count
+
+
+def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr: float, save_every: int,
+          resume: bool, dim: int, depth: int, heads: int, device: str = "cuda", workers: int = 0,
+          warmup_steps: int | None = None, log_every: int = 100, max_tokens: int | None = 120_000,
+          min_free_gib: float = 0.0, root_loss_weight: float = 0.0, procedural_pilot: bool = False,
+          uniform_timestep_fraction: float = 0.0, schedule: str = "cosine", eval_every: int | None = None,
+          require_manifest_split: bool = False, memory_cap_gib: float = 0.0, max_temp: float = 0.0,
+          min_disk_gib: float = 0.0, on_checkpoint=None, seed: int = 0, init_from: Path | None = None) -> dict:
+    """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
+
+    ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
+    ``init_from`` starts a fresh run from another run's EMA weights (same size); the result inherits
+    that run's licence when it is more restrictive.
+    """
+    if min(steps, batch_size, save_every, log_every) < 1:
+        raise ValueError("steps, batch size, save interval, and log interval must be positive")
+    warmup_steps = min(2000, steps // 20) if warmup_steps is None else warmup_steps
+    if not 0 <= warmup_steps < steps:
+        raise ValueError("warmup steps must be nonnegative and below total steps")
+    if not math.isfinite(root_loss_weight) or root_loss_weight < 0:
+        raise ValueError("root loss weight must be finite and nonnegative")
+    if not 0 <= uniform_timestep_fraction <= 1:
+        raise ValueError("uniform timestep fraction must be between zero and one")
+    if schedule not in ("cosine", "wsd"):
+        raise ValueError("schedule must be cosine or wsd")
+    index = json.loads((Path(cache) / "index.json").read_text(encoding="utf-8"))
+    if require_manifest_split and not manifest_split(index):
+        raise ValueError("this run requires a cache built by cache-manifest (dataset splits), not a random split")
+    licence = _licence(Path(cache), kind, procedural_pilot)
+    if procedural_pilot and resume:
+        raise ValueError("a procedural pilot must start fresh on Forge motion fixtures only")
+    run.mkdir(parents=True, exist_ok=True)
+    log_file = (run / "train.log").open("a", encoding="utf-8")
+
+    def log(message: str) -> None:
+        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}"
+        print(line, flush=True)
+        log_file.write(line + "\n")
+        log_file.flush()
+
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+    cap_memory(memory_cap_gib, device)
+    keep_awake(True)
+    if kind == "t2":
+        dataset = WindowDataset(cache, split="train")
+        model = FlowT2(dim=dim, depth=depth, heads=heads).to(device)
+        validation = WindowDataset(cache, split="val") if manifest_split(index) else None
+    else:
+        dataset = CorruptionDataset(cache)
+        model = Critic(dim=dim, depth=depth, heads=heads).to(device)
+        validation = None
+    ema = copy.deepcopy(model).eval()
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01, betas=(0.9, 0.99))
+    step = 0
+    best = {"loss": None, "step": None}
+    latest = run / "latest.pt"
+    rng = np.random.default_rng(seed)
+    if resume and latest.exists():
+        state = torch.load(latest, map_location=device, weights_only=False)
+        previous_training = state.get("meta", {}).get("training", {})
+        if (previous_training.get("root_loss_weight", 0.0) != root_loss_weight or
+                previous_training.get("uniform_timestep_fraction", 0.0) != uniform_timestep_fraction):
+            raise ValueError("resume must use the checkpoint's root loss weight and timestep mix")
+        model.load_state_dict(state["model"])
+        ema.load_state_dict(state["ema"])
+        optimizer.load_state_dict(state["optimizer"])
+        step = int(state["step"])
+        best = state.get("best", best)
+        if "numpy_rng" in state:
+            rng.bit_generator.state = state["numpy_rng"]
+        if "torch_rng" in state:
+            torch.set_rng_state(state["torch_rng"].cpu())
+        log(f"resumed at step {step}")
+    elif init_from is not None:
+        state = torch.load(init_from, map_location=device, weights_only=True)
+        model.load_state_dict(state["ema"])
+        ema.load_state_dict(state["ema"])
+        parent = state.get("meta", {}).get("licence", {"use": "research", "sources": {"unknown": str(init_from)}})
+        if parent.get("use") != licence.get("use") and "research" in (parent.get("use"), licence.get("use")):
+            licence = {"use": "research", "sources": {**licence.get("sources", {}), **parent.get("sources", {})}}
+        log(f"initialised from {init_from} (licence now {licence['use']})")
+    meta = {"kind": kind, "dim": dim, "depth": depth, "heads": heads, "parameters": count_parameters(model),
+            "cache": str(Path(cache).resolve()), "licence": licence, "window": getattr(dataset, "window", 60),
+            "split_source": index.get("split_source", "random-skeleton"),
+            "manifest_sha256": index.get("manifest_sha256"), "splits_sha256": index.get("splits_sha256"),
+            "joint_text": index.get("joint_text", "description"), "init_from": str(init_from) if init_from else None,
+            "training": {"steps": steps, "batch_size": batch_size, "lr": lr, "warmup_steps": warmup_steps,
+                         "schedule": schedule, "save_every": save_every, "log_every": log_every,
+                         "root_loss_weight": root_loss_weight, "procedural_pilot": procedural_pilot,
+                         "uniform_timestep_fraction": uniform_timestep_fraction, "max_tokens": max_tokens}}
+    (run / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    log(f"{kind}: {meta['parameters'] / 1e6:.1f}M parameters, {len(dataset)} training items"
+        + (f", {len(validation)} validation items" if validation is not None else ""))
+    log(f"steps {steps}, batch {batch_size}, base lr {lr:.2e}, warmup {warmup_steps} steps, {schedule} schedule, "
+        f"licence {licence.get('use')}")
+    eval_every = eval_every or save_every
+    last_saved = step
+
+    def save(reason: str = "") -> Path:
+        nonlocal last_saved
+        state = {"model": model.state_dict(), "ema": ema.state_dict(), "optimizer": optimizer.state_dict(),
+                 "step": step, "meta": meta, "best": best, "numpy_rng": rng.bit_generator.state,
+                 "torch_rng": torch.get_rng_state()}
+        torch.save(state, run / "latest.tmp")
+        os.replace(run / "latest.tmp", latest)
+        path = run / f"ema_{step:07d}.pt"
+        torch.save({"ema": ema.state_dict(), "step": step, "meta": meta}, run / "ema.tmp")
+        os.replace(run / "ema.tmp", path)
+        last_saved = step
+        log(f"saved step {step}{' (' + reason + ')' if reason else ''}")
+        return path
+
+    def save_before_wait() -> None:
+        if step > last_saved:
+            save("before waiting")
+
+    initial_step = step
+    started = time.monotonic()
+    if torch.cuda.is_available() and min_free_gib:
+        log(f"GPU free {gpu_free_gib(device):.1f} GiB (needs {min_free_gib:.0f})")
+    guard = dict(min_free_gib=min_free_gib, device=device, max_temp=max_temp, min_disk_gib=min_disk_gib)
+    while step < steps:
+        for batch_index in _bucketed_batches(dataset, batch_size, rng, max_tokens=max_tokens):
+            if step % 50 == 0 or (run / "PAUSE").exists():
+                _wait_if_paused(run, log, before_wait=save_before_wait, **guard)
+            items = [dataset.__getitem__(int(i), rng) for i in batch_index]
+            batch = _to_device(collate(items) if kind == "t2" else collate_corruptions(items), device)
+            current_lr = _learning_rate(step, steps, lr, warmup_steps, schedule)
+            for group in optimizer.param_groups:
+                group["lr"] = current_lr
+            try:
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    if kind == "t2":
+                        loss = model.loss(batch, root_loss_weight=root_loss_weight,
+                                          uniform_timestep_fraction=uniform_timestep_fraction)
+                    else:
+                        logits, pooled = model(batch)
+                        weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]
+                        dense = torch.nn.functional.binary_cross_entropy_with_logits(logits.float(), batch["bad"], reduction="none")
+                        loss = (dense * weight).sum() / weight.sum().clamp(min=1) + \
+                            torch.nn.functional.binary_cross_entropy_with_logits(pooled.float(), batch["clip_bad"])
+                optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+            except torch.cuda.OutOfMemoryError:
+                optimizer.zero_grad(set_to_none=True)
+                del batch
+                torch.cuda.empty_cache()
+                if max_tokens is None or max_tokens < 2_000:
+                    raise
+                max_tokens //= 2
+                meta["training"]["max_tokens"] = max_tokens
+                log(f"out of memory: halved the token budget to {max_tokens} and continuing")
+                break                                                     # re-batch with the smaller budget
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            with torch.no_grad():
+                decay = min(0.999, (1 + step) / (10 + step))
+                for e, p in zip(ema.parameters(), model.parameters()):
+                    e.lerp_(p, 1 - decay)
+            step += 1
+            if step % log_every == 0 or step >= steps:
+                batch_loss = loss.item()
+                seconds_per_step = (time.monotonic() - started) / (step - initial_step)
+                log(f"step {step} loss {batch_loss:.4f} lr {current_lr:.2e} "
+                    f"{seconds_per_step:.3f} s/step mem {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB")
+            if validation is not None and (step % eval_every == 0 or step >= steps):
+                value = validation_loss(ema, validation, device, root_loss_weight=root_loss_weight,
+                                        uniform_timestep_fraction=uniform_timestep_fraction)
+                improved = best["loss"] is None or value < best["loss"]
+                if improved:
+                    best = {"loss": value, "step": step}
+                    torch.save({"ema": ema.state_dict(), "step": step, "meta": meta}, run / "best.tmp")
+                    os.replace(run / "best.tmp", run / "best.pt")
+                log(f"step {step} validation loss {value:.4f}{' (best)' if improved else ''}")
+            if step % save_every == 0 or step >= steps:
+                path = save()
+                if on_checkpoint is not None:
+                    on_checkpoint(step, path)
+            if step >= steps:
+                break
+    keep_awake(False)
+    log("training complete")
+    return {"steps": step, "best": best, "latest": str(latest)}
+
+
+# ---------------------------------------------------------------------------------------------
+# T3 data: corruptions of cached clips
+
+
+class CorruptionDataset:
+    def __init__(self, cache: Path, split: str | None = "train"):
+        self.cache = Path(cache)
+        index = json.loads((self.cache / "t3_index.json").read_text(encoding="utf-8"))
+        self.items = [item for item in index["items"] if split is None or item.get("split", "train") == split]
+        base = WindowDataset(cache, split="train", text_dropout=0.0)
+        self.base = base
+        self.skeletons = base.skeletons
+        self.clips = [{"skeleton": item["skeleton"]} for item in self.items]
+        self.window = base.window
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def __getitem__(self, i: int, rng: np.random.Generator | None = None) -> dict:
+        rng = rng or np.random.default_rng()
+        item = self.items[i]
+        with np.load(self.cache / item["file"], allow_pickle=False) as data:
+            x, bad_frames, bad_joints = data["x"].astype(np.float32), data["bad_frames"], data["bad_joints"]
+        frames = x.shape[0]
+        start = int(rng.integers(0, max(frames - self.window, 0) + 1))
+        x = x[start:start + self.window]
+        bad_frames = bad_frames[start:start + self.window]
+        valid = x.shape[0]
+        if valid < self.window:
+            x = np.concatenate([x, np.repeat(x[-1:], self.window - valid, axis=0)])
+            bad_frames = np.concatenate([bad_frames, np.zeros(self.window - valid, bool)])
+        skeleton = self.base.skeleton(item["skeleton"])
+        bad = (bad_frames[:, None] & bad_joints[None, :]).astype(np.float32) if item["kind"] != "clean" else \
+            np.zeros((self.window, x.shape[1]), np.float32)
+        return {"x": normalize(x, self.base.stats, skeleton["root"]), "skeleton": skeleton["skeleton"],
+                "graph": skeleton["graph"], "names": skeleton["names"], "text": np.zeros(512, np.float32), "has_text": 0.0,
+                "frame_mask": (np.arange(self.window) < valid).astype(np.float32), "bad": bad,
+                "clip_bad": float(item["kind"] != "clean")}
+
+
+def collate_corruptions(items: list[dict]) -> dict:
+    out = collate(items)
+    joints = out["x"].shape[2]
+    bad = np.zeros((len(items), items[0]["bad"].shape[0], joints), np.float32)
+    for b, item in enumerate(items):
+        bad[b, :, :item["bad"].shape[1]] = item["bad"]
+    out["bad"] = bad
+    out["clip_bad"] = np.array([i["clip_bad"] for i in items], np.float32)
+    return out
+
+
+def build_t3_data(cache: Path, *, per_clip: int = 3, limit: int = 6000, seed: int = 0, log=print) -> None:
+    """Clean clips and corrupted copies. Each item keeps its clip's split in a manifest cache."""
+    from text2model_forge.articulation.contracts import ArticulationSpec
+    from text2model_forge.learn.corruptions import corrupt
+
+    from .features import clip_features, features_to_clip
+
+    index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
+    rng = np.random.default_rng(seed)
+    kinds = ("jitter", "limit_violation", "crushed_amplitude", "frozen_limb", "foot_skate", "pop")
+    specs: dict[str, ArticulationSpec] = {}
+    items = []
+    out = cache / "t3"
+    out.mkdir(exist_ok=True)
+    picks = rng.choice(len(index["clips"]), size=min(limit, len(index["clips"])), replace=False)
+    for n, i in enumerate(picks):
+        clip_entry = index["clips"][int(i)]
+        key = clip_entry["skeleton"]
+        if key not in specs:
+            with np.load(cache / index["skeletons"][key]["file"], allow_pickle=False) as data:
+                specs[key] = ArticulationSpec.model_validate_json(str(data["spec_json"]))
+        spec = specs[key]
+        split = clip_entry.get("split", "train")
+        features = np.load(cache / clip_entry["file"]).astype(np.float32)
+        clip = features_to_clip(spec, features)
+        stem = f"{int(i):06d}"
+        np.savez_compressed(out / f"{stem}_clean.npz", x=features.astype(np.float16),
+                            bad_frames=np.zeros(len(features), bool), bad_joints=np.zeros(features.shape[1], bool))
+        items.append({"file": f"t3/{stem}_clean.npz", "skeleton": key, "kind": "clean", "split": split})
+        for k in range(per_clip):
+            kind = kinds[int(rng.integers(len(kinds)))]
+            corrupted = corrupt(clip, spec, kind, rng)
+            np.savez_compressed(out / f"{stem}_{k}_{kind}.npz", x=clip_features(spec, corrupted.clip).astype(np.float16),
+                                bad_frames=corrupted.bad_frames, bad_joints=corrupted.bad_joints)
+            items.append({"file": f"t3/{stem}_{k}_{kind}.npz", "skeleton": key, "kind": kind, "split": split})
+        if (n + 1) % 200 == 0:
+            log(f"t3 data: {n + 1} clips")
+    (cache / "t3_index.json").write_text(json.dumps({"items": items}, indent=1), encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------------------------
+# Sampling on any ArticulationSpec
+
+
+def resolve_checkpoint(run: Path, checkpoint: str | None = None) -> Path:
+    """``None`` or ``latest``: the newest EMA checkpoint; ``best``: lowest validation loss; else a file name or path."""
+    if checkpoint in (None, "latest"):
+        checkpoints = sorted(run.glob("ema_*.pt"))
+        if not checkpoints:
+            raise FileNotFoundError(f"no EMA checkpoint in {run}")
+        return checkpoints[-1]
+    if checkpoint == "best":
+        return run / "best.pt" if (run / "best.pt").exists() else resolve_checkpoint(run)
+    path = Path(checkpoint)
+    return path if path.is_absolute() else run / path
+
+
+def joint_texts(spec, meta: dict) -> list[str]:
+    """The joint text a run was trained with (vocabulary descriptions for manifest caches)."""
+    if meta.get("joint_text") == "vocabulary-v1":
+        from .manifest import joint_text
+
+        return [joint_text(j) for j in spec.joints]
+    return [(j.description or j.semantic or j.joint_id).split(" (")[0] for j in spec.joints]
+
+
+def load_generator(run: Path, checkpoint: str | None = None, device: str = "cuda") -> tuple[FlowT2, dict, dict, Path]:
+    meta = json.loads((run / "meta.json").read_text(encoding="utf-8"))
+    path = resolve_checkpoint(run, checkpoint)
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    model = FlowT2(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"]).to(device)
+    model.load_state_dict(state["ema"])
+    model.eval()
+    return model, meta, load_stats(Path(meta["cache"])), path
+
+
+def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *, frames: int = 60, cfg: float = 3.0,
+             steps: int = 40, seed: int = 0, device: str = "cuda", prop_joints: list[str] | None = None,
+             text_cache: dict | None = None) -> list[np.ndarray]:
+    """Features (frames, J, 12) for each prompt on ``spec``, one seed."""
+    from .data import embed_texts
+    from .features import graph_distances, skeleton_features
+
+    text_cache = {} if text_cache is None else text_cache
+    names = joint_texts(spec, meta)
+    missing = sorted({*names, *prompts} - set(text_cache))
+    if missing:
+        text_cache.update(zip(missing, embed_texts(missing, device)))
+    flags = np.array([1.0 if prop_joints and j.joint_id in prop_joints else 0.0 for j in spec.joints])
+    skeleton = skeleton_features(spec, prop_flags=flags)
+    root = skeleton_root(skeleton)
+    results = []
+    for prompt in prompts:
+        batch = {"skeleton": skeleton[None], "graph": graph_distances(spec)[None],
+                 "names": np.stack([text_cache[n] for n in names])[None],
+                 "joint_mask": np.ones((1, len(spec.joints)), np.float32),
+                 "frame_mask": np.ones((1, frames), np.float32), "text": text_cache[prompt][None],
+                 "has_text": np.ones(1, np.float32)}
+        batch = _to_device(batch, device)
+        generator = torch.Generator(device=device).manual_seed(seed)
+        with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
+            x = model.sample(batch, steps=steps, cfg=cfg, generator=generator)
+        results.append(denormalize(x.float().cpu().numpy()[0], stats, root))
+    return results
+
+
+def sample(run: Path, spec_json: Path, prompt: str, out: Path, *, frames: int = 60, cfg: float = 3.0, steps: int = 40,
+           seed: int = 0, device: str = "cuda", prop_joints: list[str] | None = None, checkpoint: str | None = None) -> dict:
+    from text2model_forge.articulation.contracts import ArticulationSpec
+
+    from .features import features_to_clip
+
+    model, meta, stats, path = load_generator(run, checkpoint, device)
+    spec = ArticulationSpec.model_validate_json(spec_json.read_text(encoding="utf-8"))
+    features = generate(model, meta, stats, spec, [prompt], frames=frames, cfg=cfg, steps=steps, seed=seed,
+                        device=device, prop_joints=prop_joints)[0]
+    clip = features_to_clip(spec, features, name=prompt[:60], source=f"forge-t2:{path.name}",
+                            licence=meta["licence"]["use"])
+    clip.save(out)
+    return {"clip": str(out), "checkpoint": path.name, "frames": clip.frames}
+
+
+def _training_arguments(command: argparse.ArgumentParser, name: str) -> None:
+    command.add_argument("--cache", type=Path, required=True)
+    command.add_argument("--out", type=Path, required=True)
+    command.add_argument("--steps", type=int, default=200000 if name == "t2" else 40000)
+    command.add_argument("--batch", type=int, default=8 if name == "t2" else 32)
+    command.add_argument("--lr", type=float, default=2e-4)
+    command.add_argument("--warmup-steps", type=int, help="steps to reach the base LR (default: 5%% of total, capped at 2000)")
+    command.add_argument("--schedule", choices=("cosine", "wsd"), default="cosine")
+    command.add_argument("--save-every", type=int, default=2000)
+    command.add_argument("--eval-every", type=int, help="validation-loss interval (manifest caches; default: save interval)")
+    command.add_argument("--log-every", type=int, default=100)
+    command.add_argument("--resume", action="store_true")
+    command.add_argument("--max-tokens", type=int, default=120_000,
+                         help="cap on clips x frames x joints per batch (bounds peak memory)")
+    command.add_argument("--min-free-gib", type=float, default=12.0,
+                         help="wait while the GPU has less free memory than this (shared card)")
+    command.add_argument("--memory-cap-gib", type=float, default=26.0,
+                         help="PyTorch memory cap; above it the trainer gets out-of-memory instead of spilling to RAM")
+    command.add_argument("--max-temp", type=float, default=83.0, help="wait while the GPU is at or above this (C)")
+    command.add_argument("--min-disk-gib", type=float, default=50.0, help="wait while free disk is below this")
+    command.add_argument("--require-manifest-split", action="store_true",
+                         help="refuse any cache not built by cache-manifest")
+    command.add_argument("--dim", type=int, default=384 if name == "t2" else 256)
+    command.add_argument("--depth", type=int, default=8 if name == "t2" else 4)
+    command.add_argument("--heads", type=int, default=6 if name == "t2" else 4)
+    if name == "t2":
+        command.add_argument("--root-loss-weight", type=float, default=0.0,
+                             help="weight of the separate root translation loss")
+        command.add_argument("--uniform-timestep-fraction", type=float, default=0.0,
+                             help="fraction of flow timesteps sampled uniformly instead of logit-normal")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="forge_motion.train")
+    commands = parser.add_subparsers(dest="command", required=True)
+    manifest_cmd = commands.add_parser("cache-manifest", help="build a cache from a ready_for_training dataset (CPU)")
+    manifest_cmd.add_argument("--dataset", type=Path, required=True)
+    manifest_cmd.add_argument("--cache", type=Path, required=True)
+    manifest_cmd.add_argument("--actions", help="comma-separated subset of the dataset's actions")
+    manifest_cmd.add_argument("--retarget-per-window", type=int, default=2,
+                              help="Forge humanoid copies per window (0 keeps only the dataset's own skeletons)")
+    manifest_cmd.add_argument("--no-native", action="store_true", help="keep only the Forge-rig copies")
+    manifest_cmd.add_argument("--separate-root-stats", action="store_true")
+    manifest_cmd.add_argument("--screen", action="store_true",
+                              help="drop rows whose own motion fails the exam check for their label (counted)")
+    cache_cmd = commands.add_parser("cache", help="research cache from UniML3D with a random skeleton split")
+    cache_cmd.add_argument("--uniml3d", type=Path, required=True)
+    cache_cmd.add_argument("--cache", type=Path, required=True)
+    cache_cmd.add_argument("--datasets", required=True, help="comma-separated UniML3D subsets, e.g. objaverse")
+    cache_cmd.add_argument("--limit", type=int)
+    for name in ("t2", "t3"):
+        _training_arguments(commands.add_parser(name), name)
+    t1_data = commands.add_parser("t1-data", help="convert Articulation-XL2.0 into T1 records (CPU)")
+    t1_data.add_argument("--axl", type=Path, required=True)
+    t1_data.add_argument("--out", type=Path, required=True)
+    t1_data.add_argument("--limit", type=int)
+    t1_cmd = commands.add_parser("t1", help="train the anatomy model")
+    t1_cmd.add_argument("--data", type=Path, required=True)
+    t1_cmd.add_argument("--out", type=Path, required=True)
+    t1_cmd.add_argument("--steps", type=int, default=60000)
+    t1_cmd.add_argument("--batch", type=int, default=8)
+    t1_cmd.add_argument("--device", default="cuda")
+    t1_cmd.add_argument("--min-free-gib", type=float, default=12.0)
+    t3_data = commands.add_parser("t3-data")
+    t3_data.add_argument("--cache", type=Path, required=True)
+    t3_data.add_argument("--per-clip", type=int, default=3)
+    t3_data.add_argument("--limit", type=int, default=6000)
+    sample_cmd = commands.add_parser("sample")
+    sample_cmd.add_argument("--run", type=Path, required=True)
+    sample_cmd.add_argument("--spec", type=Path, required=True)
+    sample_cmd.add_argument("--prompt", required=True)
+    sample_cmd.add_argument("--out", type=Path, required=True)
+    sample_cmd.add_argument("--checkpoint", help="latest (default), best, or an ema_*.pt file")
+    sample_cmd.add_argument("--frames", type=int, default=60)
+    sample_cmd.add_argument("--cfg", type=float, default=3.0)
+    sample_cmd.add_argument("--seed", type=int, default=0)
+    sample_cmd.add_argument("--prop-joint", action="append", default=[])
+    args = parser.parse_args()
+    if args.command == "cache-manifest":
+        from .manifest import build_cache_from_manifest
+
+        actions = [a.strip() for a in args.actions.split(",")] if args.actions else None
+        build_cache_from_manifest(args.dataset, args.cache, actions=actions,
+                                  retarget_per_window=args.retarget_per_window, native=not args.no_native,
+                                  screen=args.screen)
+        compute_stats(args.cache, separate_root=args.separate_root_stats)
+        embed_cache(args.cache)
+    elif args.command == "cache":
+        index = build_cache(args.uniml3d, args.cache, datasets=tuple(d.strip() for d in args.datasets.split(",")),
+                            limit=args.limit)
+        print(f"cached {len(index['clips'])} clips, skipped {index['skipped']}")
+        compute_stats(args.cache)
+        embed_cache(args.cache)
+    elif args.command in {"t2", "t3"}:
+        train(args.command, args.cache, args.out, steps=args.steps, batch_size=args.batch, lr=args.lr,
+              save_every=args.save_every, resume=args.resume, dim=args.dim, depth=args.depth, heads=args.heads,
+              warmup_steps=args.warmup_steps, log_every=args.log_every, max_tokens=args.max_tokens,
+              min_free_gib=args.min_free_gib, root_loss_weight=getattr(args, "root_loss_weight", 0.0),
+              uniform_timestep_fraction=getattr(args, "uniform_timestep_fraction", 0.0), schedule=args.schedule,
+              eval_every=args.eval_every, require_manifest_split=args.require_manifest_split,
+              memory_cap_gib=args.memory_cap_gib, max_temp=args.max_temp, min_disk_gib=args.min_disk_gib)
+    elif args.command == "t1-data":
+        from text2model_forge.learn.anatomy_data import convert_articulation_xl
+
+        print(convert_articulation_xl(args.axl, args.out, limit=args.limit))
+    elif args.command == "t1":
+        from .t1 import train_t1
+
+        train_t1(args.data, args.out, steps=args.steps, batch_size=args.batch, device=args.device, min_free_gib=args.min_free_gib)
+    elif args.command == "t3-data":
+        build_t3_data(args.cache, per_clip=args.per_clip, limit=args.limit)
+    else:
+        print(json.dumps(sample(args.run, args.spec, args.prompt, args.out, frames=args.frames, cfg=args.cfg, seed=args.seed,
+                                prop_joints=args.prop_joint, checkpoint=args.checkpoint)))
+
+
+if __name__ == "__main__":
+    main()

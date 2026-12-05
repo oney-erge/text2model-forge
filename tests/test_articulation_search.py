@@ -6,7 +6,7 @@ import pytest
 from text2model_forge.articulation.cli import _fixture
 from text2model_forge.articulation.repair import RepairProposal, apply_repair, request_repair
 from text2model_forge.articulation.probes import probe_joint
-from text2model_forge.articulation.search import SearchRequest, optimize
+from text2model_forge.articulation.search import SearchRequest, _positions, optimize
 from text2model_forge.articulation.skinning import rigid_residual, skin_vertices
 
 
@@ -19,6 +19,30 @@ def test_search_reaches_a_known_kinematic_target_reproducibly():
     assert first.best.parameters["hinge"] == pytest.approx(math.pi / 2, abs=0.01)
     assert first.model_dump() == second.model_dump()
     assert len(first.candidates) == request.iterations * request.population
+
+
+def test_oscillator_primitive_closes_the_cycle_and_recovers_amplitude():
+    rig, request = _fixture()
+    data = request.model_dump()
+    data["primitive"] = "oscillator"
+    data["goals"][0]["time_fraction"] = 0.25
+    result = optimize(rig, SearchRequest.model_validate(data))
+    assert result.status == "target_reached"
+    assert result.best.parameters["hinge"] == pytest.approx(math.pi / 2, abs=0.02)
+    amplitude = np.array([result.best.parameters["hinge"]])
+    for t in (0.0, 1.0):
+        closed = _positions(request.variables, amplitude, t, primitive="oscillator")
+        assert closed["hinge"] == pytest.approx(0.0, abs=1e-12)
+    peak = _positions(request.variables, amplitude, 0.25, primitive="oscillator")
+    assert peak["hinge"] == pytest.approx(math.pi / 2, abs=0.02)
+
+
+def test_cycles_are_only_meaningful_for_the_oscillator_primitive():
+    _, request = _fixture()
+    data = request.model_dump()
+    data["cycles"] = 2
+    with pytest.raises(ValueError, match="oscillator primitive"):
+        SearchRequest.model_validate(data)
 
 
 def test_contact_cannot_be_overridden_by_a_good_goal():

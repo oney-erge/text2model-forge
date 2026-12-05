@@ -32,7 +32,7 @@ def _fixture() -> tuple[ArticulationSpec, SearchRequest]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="forge-amms", description="Experimental bounded kinematic search; does not produce a rigged GLB.")
+    parser = argparse.ArgumentParser(prog="forge-amms", description="Articulation kernel (plan §4): kinematic search, typed animation with physics, F3 metrics, retargeting. Exports go through resources/adapters/articulation_export_glb.py.")
     commands = parser.add_subparsers(dest="command", required=True)
     benchmark = commands.add_parser("benchmark", help="Run a labelled synthetic hinge control")
     benchmark.add_argument("--out", type=Path, required=True, help="New JSON report path")
@@ -51,9 +51,32 @@ def main() -> int:
     probe.add_argument("--joint", required=True)
     probe.add_argument("--value", type=float, action="append", required=True, help="Joint value; repeat for multiple poses")
     probe.add_argument("--out", type=Path, required=True)
+    typed = commands.add_parser("typed-run", help="Type an exported rig's parts, animate with physics, measure (F3), optionally direct and render")
+    typed.add_argument("--config", type=Path, required=True, help="JSON: export, masks, parts, clips, requests, director, render")
+    typed.add_argument("--out", type=Path, required=True, help="New output directory")
+    typed.add_argument("--blender", help="Blender executable for diagnostic renders (omit to skip renders)")
+    voxel = commands.add_parser("voxel-weights", help="Geodesic voxel skin weights for an exported rig")
+    voxel.add_argument("--rig", type=Path, required=True, help="articulation_blend_export.py NPZ")
+    voxel.add_argument("--out", type=Path, required=True, help="New .npy (vertices x joints)")
+    voxel.add_argument("--resolution", type=int, default=96)
+    voxel.add_argument("--centre-joints", action="store_true", help="Pull joints into the body first")
+    centre = commands.add_parser("centre-joints", help="Move an exported rig's joints into the centres of their body cross-sections")
+    centre.add_argument("--rig", type=Path, required=True)
+    centre.add_argument("--out", type=Path, required=True, help="New ArticulationSpec JSON")
+    move = commands.add_parser("retarget", help="Retarget a clip between rigs by semantic joint names")
+    move.add_argument("--source", type=Path, required=True)
+    move.add_argument("--target", type=Path, required=True)
+    move.add_argument("--clip", type=Path, required=True)
+    move.add_argument("--out", type=Path, required=True)
+    compile_ = commands.add_parser("compile", help="Turn a request into a motion program on a rig (rules; the 9B role is in roles.py)")
+    compile_.add_argument("--spec", type=Path, required=True)
+    compile_.add_argument("--request", required=True)
+    compile_.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.out.exists():
         parser.error(f"output already exists: {args.out}")
+    if args.command in {"typed-run", "voxel-weights", "centre-joints", "retarget", "compile"}:
+        return _any_motion(args)
     if args.command == "probe":
         rig = ArticulationSpec.model_validate_json(args.rig.read_text(encoding="utf-8"))
         with np.load(args.mesh, allow_pickle=False) as mesh, np.load(args.edges, allow_pickle=False) as edge_data:
@@ -121,6 +144,56 @@ def main() -> int:
         handle.write("\n")
     print(f"{result.status}: {args.out} ({len(result.candidates)} candidates; experimental kinematics)")
     return 3 if review_failed else 0 if result.status == "target_reached" else 2
+
+
+def _any_motion(args) -> int:
+    """Commands for plan §4 "Any asset, any motion"; every output is new and records its inputs."""
+    if args.command == "typed-run":
+        from .typed_run import run
+
+        config = json.loads(args.config.read_text(encoding="utf-8"))
+        script = Path(__file__).resolve().parents[3] / "resources" / "adapters" / "articulation_render_frames.py"
+        result = run(config, args.config.resolve().parent, args.out, blender=[args.blender] if args.blender else None,
+                     render_script=script if args.blender else None)
+        print(json.dumps(result))
+        return 0
+    if args.command in {"voxel-weights", "centre-joints"}:
+        from .blend_import import load_export
+        from .joint_fit import centre_joints
+
+        export = load_export(args.rig)
+        spec = export["spec"]
+        if args.command == "centre-joints" or getattr(args, "centre_joints", False):
+            spec, report = centre_joints(spec, export["vertices"], export["faces"])
+            print(json.dumps({"global_offset": report["global_offset"], "moved_joints": report["moved_joints"]}))
+        if args.command == "centre-joints":
+            args.out.write_text(spec.model_dump_json(indent=1), encoding="utf-8")
+            return 0
+        from .voxel_binding import voxel_weights
+
+        weights, report = voxel_weights(spec, export["vertices"], export["faces"], resolution=args.resolution)
+        np.save(args.out, weights.astype(np.float32))
+        print(json.dumps(report))
+        return 0
+    if args.command == "retarget":
+        from .motion import MotionClip
+        from .retarget import retarget
+
+        source = ArticulationSpec.model_validate_json(args.source.read_text(encoding="utf-8"))
+        target = ArticulationSpec.model_validate_json(args.target.read_text(encoding="utf-8"))
+        clip, report = retarget(MotionClip.load(args.clip), source, target)
+        clip.save(args.out)
+        print(json.dumps({k: v for k, v in report.items() if k != "rest_alignment_deg"}))
+        return 0
+    from .roles import classify_rules, compile_program
+
+    spec = ArticulationSpec.model_validate_json(args.spec.read_text(encoding="utf-8"))
+    compiled = classify_rules(args.request, spec)
+    program, notes = compile_program(compiled, spec)
+    args.out.write_text(json.dumps({"compiled": compiled.model_dump(mode="json"), "program": program.model_dump(mode="json"),
+                                    "notes": notes}, indent=1), encoding="utf-8")
+    print(f"{compiled.action}: {len(program.predicates)} predicates; notes: {notes}")
+    return 0
 
 
 if __name__ == "__main__":

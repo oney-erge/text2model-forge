@@ -1,0 +1,9 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+    "compaction":  {
+                       "auto":  true
+                   },
+    "instructions":  [
+                         ".kilo/plan-reading.md"
+                     ]
+}
