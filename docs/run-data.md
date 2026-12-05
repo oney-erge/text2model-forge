@@ -1,6 +1,6 @@
 # Run data: what every run and campaign leaves behind
 
-This is for a person or an AI agent looking for where to optimize. The files a run produces depend on its revision, enabled checks and furthest completed stage. Start with `run.json` and inspect the evidence for the selected candidate.
+This is for a person or an AI agent looking for where to optimize. The files a run produces depend on its revision, enabled checks and furthest completed stage. Start with `run.json` and inspect the evidence for the selected candidate. A 29 November audit found examples where the selected candidate, requirement interpretation and recorded review evidence diverged; do not assume that a stage-level pass proves the selected asset met the original brief. Compare the selected artifact, its IDs and hashes, the original requirement and the underlying observations. See the [audit and evidence contract](plan.md#28-carry-context-through-the-whole-run).
 
 ## A run folder
 
