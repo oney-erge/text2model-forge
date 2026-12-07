@@ -107,6 +107,11 @@ def main():
         start, end = (int(round(x)) for x in action.frame_range)
         frames = list(range(start, min(end, start + args.max_frames - 1) + 1))
         arm.animation_data.action = action
+        # Blender 4.4+ (slotted actions): an action made in another file is not bound to this armature until one of its
+        # slots is chosen; without one it plays nothing and every frame is the rest pose.
+        slots = list(getattr(action, "slots", []) or [])
+        if slots and getattr(arm.animation_data, "action_slot", None) is None:
+            arm.animation_data.action_slot = next((s for s in slots if getattr(s, "target_id_type", "") == "OBJECT"), slots[0])
         poses = np.empty((len(frames), len(names), 4, 4))
         for k, frame in enumerate(frames):
             scene.frame_set(frame)

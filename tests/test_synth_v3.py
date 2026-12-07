@@ -1,0 +1,230 @@
+"""D6 v3 (data-curation-plan 11A item 13): reference clips moved onto Forge rigs, varied, and accepted by measurement.
+
+The Mesh2Motion files need Blender, so these tests build their "reference" from engine-made clips on template rigs and
+register a role map for it; every rule the real references go through is exercised here.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from text2model_forge.articulation.motion import MotionClip, clip_world, joint_positions, rest_world
+from text2model_forge.articulation.retarget import retarget
+from text2model_forge.learn.synth import reference as R
+from text2model_forge.learn.synth import v3
+from text2model_forge.learn.synth.engine import synthesize
+from text2model_forge.learn.synth.program import parse
+from text2model_forge.learn.synth.rigs import body_scale, make_rig
+
+WALK = {"brief": "x", "rig": "template:dragon", "duration_s": 2.0, "loop": True, "root": {"path": "still"},
+        "gait": {"pattern": "walk", "cycle_s": 1.0, "duty": 0.65, "lift_h": 0.05}}
+IDLE = {"brief": "x", "rig": "template:dragon", "duration_s": 2.0,
+        "layers": [{"joints": "spine_02", "amp_deg": 2, "period_s": 2.0}]}
+
+
+def _self_reference(spec, clips: dict[str, MotionClip], rig: str = "test/dragon") -> dict:
+    """A reference rig that is a template rig itself: every template joint plays its own role."""
+    R.ROLE_MAPS[rig] = {j.semantic: j.joint_id for j in spec.joints if j.semantic}
+    return {"spec": spec, "clips": clips, "rig": rig, "source_sha256": "test", "fps_source": 30.0}
+
+
+@pytest.fixture()
+def dragon_reference(monkeypatch):
+    spec = make_rig("dragon", seed=3)
+    walk, _ = synthesize(parse(WALK)[0], spec)
+    idle, _ = synthesize(parse(IDLE)[0], spec)
+    monkeypatch.setattr(R, "CHAINS", {**R.CHAINS})
+    reference = _self_reference(spec, {"Walk": walk, "Idle": idle})
+    yield reference
+    R.ROLE_MAPS.pop("test/dragon", None)
+
+
+# --------------------------------------------------------------------------- role maps and chains
+
+
+def test_a_tail_is_shared_out_by_position_whatever_its_bone_count() -> None:
+    short, long = make_rig("dragon", "L1", seed=3), make_rig("dragon", "L3", seed=3)
+    for spec, count in ((short, 6), (long, 10)):
+        mapping = R.role_mapping("mesh2motion/dragon", spec)
+        tail = [mapping[j.joint_id] for j in spec.joints if j.semantic and j.semantic.startswith("tail_")]
+        assert len(tail) == count and tail[0] == "tail_1" and tail[-1] == "tail_tip"
+        assert tail == sorted(tail, key=["tail_1", "tail_2", "tail_3", "tail_4", "tail_5", "tail_6", "tail_tip"].index)
+
+
+def test_a_serpent_chain_runs_head_to_tail_over_a_root_behind_its_neck() -> None:
+    spec = make_rig("serpent", "L1", seed=3)
+    mapping = R.role_mapping("mesh2motion/snake", spec)
+    by_semantic = {j.semantic: mapping[j.joint_id] for j in spec.joints if j.joint_id in mapping}
+    assert by_semantic["head"] == "head" and by_semantic["spine_08"] == "tail_tip"
+    order = ["head", "neck"] + [f"tail{n:02d}" for n in range(1, 21)] + ["tail_tip"]
+    path = [by_semantic[s] for s in ("head", "neck_03", "neck_02", "neck_01", "pelvis", "spine_01", "spine_04", "spine_08")]
+    assert [order.index(b) for b in path] == sorted(order.index(b) for b in path)
+
+
+def _chain(points: list[tuple[str, tuple[float, float, float]]], family: str = "serpent"):
+    """A straight chain whose first point is the root; each joint's parent is the point before it."""
+    from text2model_forge.articulation.contracts import ArticulationSpec, Joint
+
+    joints = []
+    for n, (name, at) in enumerate(points):
+        parent = points[n - 1] if n else None
+        offset = np.subtract(at, parent[1]) if parent else np.asarray(at, dtype=float)
+        joints.append(Joint(joint_id=name, parent_id=parent[0] if parent else None, kind="ball",
+                            translation=tuple(float(x) for x in offset), rotation_xyzw=(0.0, 0.0, 0.0, 1.0),
+                            swing_limit=3.0, confidence=1.0))
+    return ArticulationSpec(source_sha256="0" * 64, family=family, coordinate_system="z-up", joints=joints)
+
+
+def test_reversed_chains_keep_a_segment_that_hangs_the_other_way_from_flipping() -> None:
+    """A snake rig hung from its head, moved onto one rooted at its tail: every segment points the other way.
+
+    The source's root (its head end) tips 30 degrees about X, so its head ends half a unit below its neighbour. The
+    target's head segment must do the same, and stay ahead of the body instead of flipping back over it."""
+    xs = [0.0, 1.0, 2.0, 3.0]
+    target = _chain([(f"t{k}", (0.0, -x, 0.1)) for k, x in enumerate(xs)])                    # tail first, head last
+    source = _chain([(f"s{k}", (0.0, -x, 0.1)) for k, x in reversed(list(enumerate(xs)))])     # head first
+    # The same places, opposite bone directions. t3 is left unmapped, so t2's direction is read from the source bone's
+    # own child (s1, behind it): the case where an unaligned reversal flips the segment.
+    mapping = {f"t{k}": f"s{k}" for k in range(3)}
+    half = np.radians(30.0) / 2
+    up = np.array([np.sin(half), 0.0, 0.0, np.cos(half)])                  # about +X: the head (at -Y) tips up
+    rotations = np.tile([0.0, 0.0, 0.0, 1.0], (4, 4, 1))
+    rotations[:, 0] = up                                                    # s3 (the head end, the root) turns
+    still = MotionClip(fps=30.0, joint_ids=[j.joint_id for j in source.joints], rotations=rotations,
+                       root_translation=np.zeros((4, 3)))
+
+    s = joint_positions(clip_world(source, still))[0]
+    source_drop = float(s[0, 2] - s[1, 2])                       # s3 (index 0, the head) against s2: -0.5
+    moved, _ = retarget(still, source, target, mapping=mapping, scale_root=False, reversed_chains=True)
+    p = joint_positions(clip_world(target, moved))[0]
+    assert abs(float(p[3, 2] - p[2, 2]) - source_drop) < 0.05 and source_drop < -0.4
+    assert p[3, 1] < p[2, 1]                                     # the head (t3) is still ahead (-Y) of its neighbour
+
+
+def test_a_variant_whose_body_moves_far_more_than_its_reference_is_rejected_in_both_branches(dragon_reference) -> None:
+    recipe = v3.Recipe("idle", "Idle", loop=True, lead="none", checks=v3.STANDING)
+    target = make_rig("dragon", "L1", seed=101)
+    clip, params = v3.make_variant(recipe, dragon_reference, target, "dragon", np.random.default_rng(0), {})
+    lively = {**params, "reference_energy_h_s": 0.5, "energy_h_s": 1.5, "energy_ratio": 3.0}
+    quiet = {**params, "reference_energy_h_s": 0.02, "energy_h_s": 0.4, "energy_ratio": 20.0}
+    for case in (lively, quiet):
+        ok, reasons, _ = v3.accept(recipe, target, clip, "dragon", case)
+        assert not ok and any("reference envelope" in r for r in reasons), case
+
+
+def test_a_landing_counts_toes_by_any_name() -> None:
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
+    from forge_motion.exam_rules import creature_numbers, creature_rule
+
+    land = {"brief": "x", "rig": "template:dragon", "duration_s": 2.0,
+            "root": {"path": "line", "speed_h_s": 1.0, "height_keys": [[0, 1.5], [1.5, 0.0], [2.0, 0.0]]},
+            "gait": {"pattern": "flap", "cycle_s": 0.4, "amplitude_deg": 45},
+            "poses": [{"t": 0, "pose": "wings_spread"}, {"t": 1.6, "pose": "neutral"}]}
+    spec = make_rig("dragon", "L2", seed=11)                    # front_toe_l / back_toe_l: below the feet
+    clip, _ = synthesize(parse(land)[0], spec)
+    # The clip ends standing on its toes: the lowest foot or toe is on the floor, not a foot 0.05 above it.
+    assert creature_numbers(spec, clip)["feet_end_h"] < 0.02
+    assert creature_rule(spec, "dragon", "land", clip)["pass"] is True
+
+
+# --------------------------------------------------------------------------- clean-up passes
+
+
+def _clip(rotations: np.ndarray) -> MotionClip:
+    return MotionClip(fps=30.0, joint_ids=[f"j{k}" for k in range(rotations.shape[1])], rotations=rotations,
+                      root_translation=np.zeros((len(rotations), 3)))
+
+
+def _turn(degrees: float) -> np.ndarray:
+    half = np.radians(degrees) / 2
+    return np.array([np.sin(half), 0.0, 0.0, np.cos(half)])
+
+
+def test_a_stray_first_key_is_trimmed_and_a_flip_inside_a_clip_is_eased() -> None:
+    frames = np.stack([_turn(2.0 * t) for t in range(30)])[:, None]
+    stray = frames.copy()
+    stray[0, 0] = _turn(150.0)                                  # a 140-degree pop between frames 0 and 1
+    assert R.trim_pops(_clip(stray)).frames == 29
+    flip = frames.copy()
+    flip[15:, 0] = np.stack([_turn(2.0 * t + 130.0) for t in range(15, 30)])     # a lasting 130-degree jump at 15
+    eased = R.repair_pops(_clip(flip))
+    assert v3.max_step_deg(_clip(flip)) > 100 and v3.max_step_deg(eased) < 30
+
+
+def test_a_tail_that_would_go_through_the_ground_is_lifted() -> None:
+    from text2model_forge.learn.synth.engine import Builder
+
+    spec = make_rig("dragon", "L3", seed=3)
+    tail_ids = [j.joint_id for j in spec.joints if j.joint_id.startswith("tail_")]
+    tail = [i for i, j in enumerate(spec.joints) if j.joint_id in tail_ids]
+    standing, _ = synthesize(parse({**IDLE, "duration_s": 1.0})[0], spec)
+
+    def drooped(sign: float) -> MotionClip:              # the engine grounds what it makes, so bend the tail directly
+        builder = Builder(spec, standing.frames, standing.fps)
+        builder.load(standing)
+        for joint in tail_ids:
+            builder.rotate(joint, "pitch", np.full(standing.frames, sign * 12.0))
+        return builder.clip()
+
+    def lowest(c: MotionClip) -> float:
+        return float(clip_world(spec, c)[:, tail, 2, 3].min())
+
+    clip = min((drooped(1.0), drooped(-1.0)), key=lowest)
+    assert lowest(clip) < 0
+    assert lowest(R.lift_tail(spec, clip)) >= 0.009 * body_scale(spec)
+
+
+def test_a_chained_clip_keeps_its_own_height_unless_it_carries_on_flying() -> None:
+    low = MotionClip(fps=30.0, joint_ids=["a"], rotations=np.tile([0, 0, 0, 1.0], (20, 1, 1)),
+                     root_translation=np.tile([0.0, 0.0, 1.0], (20, 1)))
+    high = MotionClip(fps=30.0, joint_ids=["a"], rotations=np.tile([0, 0, 0, 1.0], (20, 1, 1)),
+                      root_translation=np.tile([0.0, 0.0, 1.3], (20, 1)))
+    assert abs(v3.chain(low, high).root_translation[-1, 2] - 1.3) < 1e-9
+    assert abs(v3.chain(low, high, carry_height=True).root_translation[-1, 2] - 1.0) < 1e-9
+
+
+def test_an_in_place_walk_travels_at_the_speed_its_stance_feet_slide(dragon_reference) -> None:
+    spec = dragon_reference["spec"]
+    walk = dragon_reference["clips"]["Walk"]
+    # Slide the stance feet backward the way an in-place game walk does: the root moves back, the feet with it.
+    root = walk.root_translation.copy()
+    root[:, 1] += np.linspace(0.0, 0.6, walk.frames)
+    sliding = MotionClip(fps=walk.fps, joint_ids=walk.joint_ids, rotations=walk.rotations, root_translation=root)
+    assert v3.stance_speed(spec, sliding, "dragon") > 0.1
+
+
+def test_a_clip_below_the_ground_is_raised_never_lowered(dragon_reference) -> None:
+    spec = dragon_reference["spec"]
+    idle = dragon_reference["clips"]["Idle"]
+    sunk = v3._clip(idle, idle.rotations, idle.root_translation - np.array([0.0, 0.0, 0.2]))
+    raised = v3.lift_to_ground(spec, sunk, "dragon")
+    assert clip_world(spec, raised)[:, :, 2, 3].min() == pytest.approx(0.0, abs=1e-6)     # the lowest joint, on the floor
+    lifted = v3._clip(idle, idle.rotations, idle.root_translation + np.array([0.0, 0.0, 0.5]))
+    assert np.array_equal(v3.lift_to_ground(spec, lifted, "dragon").root_translation, lifted.root_translation)
+
+
+# --------------------------------------------------------------------------- variants and acceptance
+
+
+def test_a_variant_fills_one_window_and_is_accepted_by_measurement(dragon_reference, monkeypatch) -> None:
+    recipe = v3.Recipe("idle", "Idle", loop=True, lead="none", checks=v3.STANDING)
+    target = make_rig("dragon", "L2", seed=101)
+    clip, params = v3.make_variant(recipe, dragon_reference, target, "dragon", np.random.default_rng(0), {})
+    assert clip.frames == v3.WINDOW and params["reference"] == "test/dragon:Idle"
+    ok, reasons, _ = v3.accept(recipe, target, clip, "dragon", params)
+    assert ok, reasons
+    assert v3.caption("dragon", recipe, params) == "A dragon stands idle."
+
+
+def test_every_recipe_names_a_taxonomy_action_its_family_has() -> None:
+    from text2model_forge.learn.curation import taxonomy as T
+
+    for family, recipes in v3.RECIPES.items():
+        for key, recipe in recipes.items():
+            assert family in T.ACTIONS[recipe.action].tier, (family, key)
+            for source in recipe.sources():
+                folder = source.split(":")[0] if ":" in source else v3.REFERENCES[family][0][1]
+                assert folder in {f for _, f in v3.REFERENCES[family]}, (family, key, source)
