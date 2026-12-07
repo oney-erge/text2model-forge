@@ -56,7 +56,7 @@ if it fails. Never guess around a failed step: report it.
 | D5 | The owner approved all 100 open prompts on 6 December. The current nine rigs and prompts are frozen. An exact holdout audit of 10,599 saved windows, 329 M1 cache skeletons and 31,555 text records found no frozen-rig or open-prompt matches. One of 156 canonical UniMate pairs was run as a CPU smoke test and its clip hash is excluded. | Complete the 156-pair baseline on the queued GPU run after M1. Recheck overlap on the full D2.1 manifest and later add held-out UniML3D rigs. The audit and CPU sample are in `exam-set-v1/review/audit-20261206/`. |
 | D6 synthetic | v1 trot 51/65, strike 64/65. The owner-board audit (6 December) verified 20/28 agreement and 4/24 false accepts among accepted clips with owner decisions. All four received full visual scores for the action and missed a requested style. Saved cases and frames are in `d6-pilot-v1/review/audit-20261206/`. v2 style calibration was unfit, and v2 stopped for GPU memory before producing a clip. | Retest the already authorized unstyled v2 pilot on an idle GPU and score its blind board before scaling D6 (11A). |
 | D6 v3 | `ready_for_owner_review` (7 December): reference-anchored synthetic motion, 3,189 rows over seven families (dragon 660, quadruped 829, bird 420, serpent 300, arthropod 320, marine 180, kaiju 480), each passing `verify --profile d2.1`; `d6-v3/REVIEWER.md`. | The owner's boards, one per family (`d6-v3/<family>/review/board/index.html`). |
-| D7 characters | 7 December, evening (11B): human set 2,697 rows (`d7-characters/human`) and floating set 289 rows (`d7-characters/floating`), each passing `verify --profile d2.1`; kaiju 480 rows in D6 v3; 933 D2.1 rows with persona captions; lexicon and measured signs in `resources/registry/`. | Reviewer note `d7-characters/REVIEWER.md`; the owner's boards (`d7-characters/<set>/review/board/index.html`). Not built: the kaiju's 100STYLE source. |
+| D7 characters | 7 December, evening (11B): human set 2,747 rows (`d7-characters/human`) and floating set 289 rows (`d7-characters/floating`), each passing `verify --profile d2.1`; kaiju 480 rows in D6 v3; 933 D2.1 rows with persona captions; lexicon and measured signs in `resources/registry/`. | Reviewer note `d7-characters/REVIEWER.md`; the owner's boards (`d7-characters/<set>/review/board/index.html`). Not built: the kaiju's 100STYLE source. |
 
 **D2.1 measured trial audit (6 December).** The trial is separate from the full run. Its 7,010 rows come from
 2,317 takes and 14 groups (SAM 6,630 rows from 12 groups; motion matching 380 rows from 2 groups). The verifier
@@ -2368,7 +2368,7 @@ lower body comes from a walk, the upper body from a hold pose.
   - Trial: 80 of 82 variants accepted (2 slow sword runs fail the run rule).
 
 **Built on 7 December (evening).**
-- D7.1: 82 recipes in `v3.HUMAN_RECIPES`, run on 39 rigs (three of each of 13 bodies); 2,697 rows. The hands were read
+- D7.1: 82 recipes in `v3.HUMAN_RECIPES`, run on 39 rigs (three of each of 13 bodies); 2,747 rows after the layered recipes joined. The hands were read
   from the clips: the forward or raised hand holds the shield, torch, bow and spell.
 - D7.2: `learn/motion_qualities.py`; signs per 100STYLE style in `resources/registry/archetype_signs.json`. Archetypes
   without a 100STYLE seed (warrior, archer, wizard, dwarf, brawler, spirit) have no signs yet; the exam reports them

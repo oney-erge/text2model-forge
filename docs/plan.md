@@ -2474,7 +2474,7 @@ GPU.
 | Kaiju family | 480 D6 v3 rows, eight actions; verify passes; board built; `ready_for_owner_review` | `d6-v3/kaiju`, `d6-v3/REVIEWER.md` |
 | Anatomy rule for kaiju | two legs and a tail at least 0.7 of the height; relabels 16 D2.1 rows (5 raptor-like rigs) at D2.1's next window run | `learn/curation/anatomy.py` |
 | Floating humanoid family | template (humanoid above the hips, a 6-joint smoke tail below), rig, taxonomy, anatomy rule (no legs, two arms, a head), 289 rows; idle, drift, cast, gesture, shriek | `d7-characters/floating` |
-| D7.1 human library | 250 clips exported; 82 recipes with held items, lead-in idles, verbs, personas and allowed bodies; 2,697 rows on 39 rigs (13 bodies); verify passes | `learn/synth/v3.py` (`HUMAN_RECIPES`), `d7-characters/human` |
+| D7.1 human library | 250 clips exported; 82 recipes with held items, lead-in idles, verbs, personas and allowed bodies; 2,747 rows on 39 rigs (13 bodies), 154 of them layered held-item walks; verify passes | `learn/synth/v3.py` (`HUMAN_RECIPES`), `d7-characters/human` |
 | D7.2 movement qualities | 14 qualities per clip; signs measured per 100STYLE style against its neutral style (96 styles); a style's own windows fit its signs 60–100% of the time, neutral windows 10–45% | `learn/motion_qualities.py`, `learn/curation/archetypes.py`, `resources/registry/archetype_signs.json` |
 | Archetype lexicon | 17 archetypes with words, gendered words kept apart, held-out exam words, verbs, bodies and seeds | `resources/registry/archetypes.json` |
 | D7.3 body bank | ogre, troll, orc, dwarf, goblin and elf presets beside the earlier ones; 13 bodies, each with a build and, for a woman's body, its sex | `learn/synth/rigs.py` |
