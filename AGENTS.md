@@ -21,6 +21,9 @@ Use these durable sources of truth:
 - `docs/data-curation-plan.md`, the companion to `docs/plan.md`, for preparing training data: sources, licences,
   conversion, visual review by the data-preparation AI, owner review boards and the data contracts training reads.
   `docs/plan.md` points to it and covers training.
+- `docs/dataset-survey.md` with `resources/registry/datasets.json` for which training datasets exist and which
+  we may train on (licence verdicts, legal background). Refresh it with
+  `python -m text2model_forge.learn.dataset_survey all`; change verdicts in the registry, never in the tables.
 - `README.md` for the pipeline overview, configuration, and human-control
   actions.
 - `docs/pipeline.md` for Studio stages and their relationship to worker protocol IDs. Preserve serialized `AssetStage` values for existing requests and artifacts.
@@ -207,6 +210,23 @@ gitignored; copy `machine.example.toml` to get one.
   supervisor). Each role gets its context from one shared run record, built by code to a token budget. Behaviour
   that must always happen is a hook in code, not an instruction in a prompt. Repairs are typed skills that code
   validates, applies and re-measures (`docs/plan.md`, "Next").
+
+## Who Does What (development agents)
+
+Three kinds of agent work on this repository. Work goes to the cheapest one that can do it safely. The test: a step
+that **changes a number other steps depend on** is reviewer work. That covers a definition, threshold, reader,
+label rule, family, split rule or licence call. Code written to a written spec is builder work. Running a written
+runbook many times is volume work. Find which kind you are, and stop at your limit.
+
+| Role | Who | Does | Never |
+| --- | --- | --- | --- |
+| **Reviewer and planner** | a strong model (Claude Opus) | plans and gates in `docs/plan.md` and `docs/data-curation-plan.md`; the reviewer pass (`data-curation-plan.md` 6A) on every dataset; new readers and coordinate maths; measurement definitions; licence calls; label and family design; training design and diagnosis; result reports; final review of shared code before a commit | skip the pictures: every verdict on motion or meshes comes with rendered evidence |
+| **Builder** | a mid model (Claude Sonnet) | features to a written spec, with tests; boards, renderers and results pages; refactors; running training recipes and collecting exams; CI, lint and docs consistency | change a definition, threshold, label rule or reader on its own judgement; it proposes, the reviewer decides |
+| **Data worker** | the local data-preparation model (Qwen with vision, through Kilo) | the runbooks of `data-curation-plan.md`: downloads, provenance, conversion, gates, windows, verify, captions and paraphrases, visual review of every card, boards, reports from files, applying the owner's decisions, tidying; running the D6 generate-and-judge loop (11A), which calls local models as generator and judge by the owner's decision of 5 December | change readers, `src/`, `resources/training/`, thresholds, label tables, families or split rules, or the D6 schema, rubric and budgets; move a dataset past `ready_for_review`; work around a failed or impossible check. It stops and reports (rules 1.9–1.15) |
+
+The product's own local judge (`qwen3.5:9b` in Studio) is not one of these agents. Datasets move: the data worker
+takes a dataset to `ready_for_review`, the reviewer to `ready_for_owner_review`, and the owner's decisions to
+`ready_for_training` (`data-curation-plan.md` section 6).
 
 ## Git and Safety
 

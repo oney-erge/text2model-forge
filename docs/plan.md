@@ -50,12 +50,14 @@ judgement. Run IDs are local records in the sibling `forge-bench/` folder.
 | Final judge | 21 of 32 verdicts uncertain; 23 of 32 assets delivered flagged "needs attention". |
 | Repair loop | Failure card, playbook, code-drawn seeds, verification against the retained parent, rollback to the concept. One live route worked. On-versus-off acceptance showed no difference (8/9 each). |
 | Characters | Studio D4–D7 unchanged: the heuristic rig does not fit generated meshes, and motion needs exactly one right-hand weapon. Outside Studio (3 December), the any-motion kernel keeps the frozen warrior's sword rigid and cape cloth-like in every frame and exports verified GLBs; UniMate runs on our rigs; see [implementation status](#implementation-status-3-december). |
+| Rig side names (5 December) | The short-biped rigger names sides by screen position: `resources/adapters/blender_worker.py` calls its -X limbs `*_l` while the rig faces -Y. The product handles it (the retargeter matches limbs by rest-space side; the shield socket notes `hand_r` is the anatomical left), but the articulation and learning code read sides from semantics, so the D5 warrior's exam would have run turned around. Fixed at the import boundary: `articulation.blend_import.anatomical_sides` gives semantics the body's sides (joint names unchanged) and reports `sides_swapped`; on the warrior's export it swaps, and the sword hand reads `hand_r`. Renaming the rig's bones themselves is a product convention choice, not needed for correctness. |
+| Leg hinge directions (5 December) | The quadruped, dragon and bird templates (`articulation/skeletons.py`) reverse their zigzag leg hinges: stifle, hock and front elbow (bird knee and intertarsal joint) allow 10° of natural flexion and up to 140° the other way. The product's two-bone IK and joint-limit metric read these ranges, so an IK-solved leg that needs more flexion bends the wrong way. Ruled ranges and the builder's work (poses, exam rebuild, product check) are in `data-curation-plan.md` 11A item 10; evidence in `train/d6-pilot-v1/review/hock/reviewer_*`. Fixed 5 December (11A item 11): ranges, two IK defects in `articulation/ik.py` (bent-rest bend solve; hinged effector held off its axis), poses re-authored. |
 | First run | Windows full install measured once. Fresh Ubuntu GPU install not repeated since the download-resume fix. |
 | Your requirements | Judged per requirement at D1, D2, D3, D8 and D10 since 29 November. Calibration on 29 finished assets in §5.2 (judge before the run-checklist change): reliable for parts, materials, states and absences; weak for counts of repeated parts (14/18), shades and colours on lit renders (10/13) and attachment. Intent lost something in 10 of 17 brief families, mostly positions. |
 | Run checklist (29 November, later) | Built: positions and corrections from the user's words, system rows, the observer no longer sees the brief, located counts, part crops, mesh checks for floating, separate pieces and base shape, verdicts per candidate, reviews written from the verdicts, a repair ledger with verification and a stop after two ineffective changes, composed concept prompts for generator backends, skills on the failure card, a `chooser` setting. 30 November: scorecard in §5.2; ten briefs rebuilt in 1699 s (2292 s before) with 73 rows against 41. **Biggest gap:** D8 paints vertical lines for a horizontal stripe and cannot give one part its own colour (a cork stopper stays purple) although the concept shows both. |
 | Thin-sheet detector | Flags all 28 meshes of the detector set, including the 12 that two labellers call clean; misses the four crates with junk inside (§5.2). |
-| Tests | Windows working tree, 1 December: 891 passed, 7 skipped; offline demo completes D10. Earlier Linux snapshot: 737 passed. |
-| Repository | Work is on `work/first-run-ux`; keep checkpoints focused and preserve machine-local configuration (§10). |
+| Tests | Windows working tree, 6 December: 1,262 passed, 9 skipped, including the reader, body-height, curation-package, fused-props, baseline, D2.1-tools, D2.1-pipeline, D6 synthetic-loop (with the style question, grips, archery and human bodies), creature exam-rule and T2 v2 data work; the 21 T2 v2 model tests need torch, so they skip in the repo venv and pass in the motion env; offline demo completes D10. Earlier Linux snapshot: 737 passed. |
+| Repository | Work is on `work/unirig-trials-and-plan-docs` (pushed; no PR to main yet). The 5 December reader, height and recipe fixes are uncommitted. Keep checkpoints focused and preserve machine-local configuration (§10). |
 
 ## Next: paint that matches the concept, and one supervisor that sees the whole run (30 November)
 
@@ -76,7 +78,64 @@ correspondence. Do not claim that the mage's surface is fixed by the projection.
 calibrate it on the four controls, and retain an explicit unknown/escalation when no mapping is reliable.
 
 The dossier and narrow supervisor are initial integrations: the full typed hook set, all role-specific contexts,
-calibration of D8/D10 part measurements, `surface.recolor_part`, hidden-side and exclusion repairs remain open. The existing
+calibration of D8/D10 part measurements, `surface.recolor_part`, hidden-side and exclusion repairs remain open.
+**6 December:** skills now load in two steps (`skills_registry.py`, N.4 item 5). The supervisor's first call sees
+each offered operation's skill by name and description. The optimizer loads the chosen skill's body (it was
+hard-coded to `surface.reproject`). Every `skill.toml` is checked against its stage's catalog, so a skill for an
+operation no stage offers is refused (`tests/test_skills_registry.py`).
+**6 December, later (builder): the rest of N-b and N-c, as code and unit tests.**
+- **Projection-time surface repairs.** Three new D8 operations and skills: `surface.recolor_part`,
+  `surface.fill_hidden` and `surface.exclude_region`.
+  - They run at the vertex projection with the same paint (`resources/adapters/surface_edit_ops.py`, wired through
+    `bake_surface.py --surface-edits`).
+  - Each requirement's box and colour come from the hash-checked D1 anchors (`surface_edits.py`), never from the
+    model. The registration now records its crop box, so a concept box maps into the registered image.
+  - D8 offers recolor and exclude only for a failed colour or material requirement with a located anchor, and fill
+    only when some surface went unseen.
+  - The coverage gate still counts unseen vertices before any fill.
+- **Hooks** (`hooks.py`). Every recorded event maps to one of the eight typed hooks.
+  - `continuity` records new and resolved findings after a selected candidate, a completed stage, a failed check,
+    a verified repair and a finished run.
+  - `budget_guard` records once that the repairs are used up.
+  - Handlers only append events, and a failing one is recorded, never raised.
+  - `run_resumed` has no emitter yet: the resume path is the drive loop's, which AGENTS.md says to leave alone.
+- **Context builders** for the observer (never the brief) and the planner (brief, requirements, anchors), with
+  budgets. The 38 call sites have not moved: each move changes a live prompt and needs a replay.
+- **Still open:**
+  - continuity's drift tolerance, which needs the calibrated part measurements;
+  - the call-site migration;
+  - the first live D8 replay of the three repairs on the four controls, which needs the GPU.
+  None of the new repairs has run on a real model yet.
+**Pre-commit review (reviewer, 6 December).** Reviewed the product-path changes:
+- `articulation/ik.py` (the exact hinge solve, re-derived by hand, and the side rule);
+- `skeletons.py`, `blend_import.py`, `motion.standing_height`;
+- `studio_store.event` with `hooks.py`;
+- the D8 repair wiring in `studio_pipeline.py`, `studio_autonomy.py`, `stage_optimizer.py` and `studio_models.py`;
+- the projection adapter and `surface_edit_ops.py`.
+
+One defect was found and fixed:
+- **The projection-time repairs would have repainted.** Any override adds the bake's `--force`, and every attempt
+  bakes into its own folder.
+- Repair operations now set `surface_reuse_paint`, and every paint-changing operation clears it, so accumulated
+  corrections cannot carry it into a repaint.
+- A repair attempt seeds its folder with the latest earlier paint. The bake's cache check (master, checkpoint,
+  concept, projection settings) still decides whether to reuse it. Tested.
+
+Other notes:
+- The D8 repair order is now a reviewer ruling: recolor_part, reproject, repaint, fill_hidden, exclude_region,
+  retexture, route.concept.
+- The hooks save the run object they were given, which the event itself already did.
+- No defect found in the learn/ and training changes beyond those fixed in their own reviews.
+
+**Ready to commit, as focused commits:**
+1. leg hinges and IK;
+2. D6 variety and judge;
+3. D8 repairs, hooks and skills;
+4. M1 deliverables and exam rules;
+5. curation and D2.1 tooling;
+6. docs.
+
+Committing is the owner's call. No live check of the D8 repairs exists yet (needs the GPU). The existing
 grid painter and broad review remain in place until measured alternatives and repair verification work. The planned
 under-15-second D8 target is not yet measured or achieved.
 
@@ -1724,24 +1783,10 @@ for UniMate, HY-Motion and AniGen.
 - AniGen. Its weights (about 22 GB) are not downloaded, and its setup script is written but not run.
 - Image edits for E, video generation and tracking for I, and the 2D segmenters for F.
 
-**Next, in order** (superseded on 3 December evening by "Training roadmap: milestones, gates and one command
-each", below):
+**Earlier proof-of-concept runs are retired** (owner, 5 December). The 3 December T1, T2 and T3 runs and the caches and candidate sets they used are not starting points, baselines or evidence, and nothing derived from them ships. Training restarts from rights-checked datasets: D1.1 onward (`docs/data-curation-plan.md`).
 
-1. Train T1 on Articulation-XL2.0. The test split is converted into `train/t1-axl-test`; convert the train split
-   next.
-2. Score T1, F and G on the fused-statue benchmark with more assets.
-3. Train T3, then T2, on UniML3D: `forge_motion.train cache` first, then `t3-data`, `t3` and `t2`.
-4. Run the dragon and rat proof cases with UniMate on dataset skeletons.
-5. Wire the qualified providers into D4–D7 (Phase 4). D7 needs per-vertex part masks, which only T1 or F produce,
-   so Studio wiring waits for one of them to pass the benchmark.
-
-**Update, 3 December afternoon (GPU freed by the owner).** T3 trained 6,000 steps: held-out clip AUC 0.93 and frame
-AUC 0.99. T2 run 2 trained 60,000 steps (31M parameters, 8,796 clips, 0.05 s per step, 7 GB). T1 run 1 stopped at
-step 2,400, out of memory when T2 started beside it. At step 2,000 it found 62% of named joints and none of the rigid
-props. T1 run 2, with class-weighted behaviour loss, follows T2 automatically. The warrior's sword mask was found to
-cover only the blade, so the guard and grip bent at the hand. The whole sword is now rigid
-(`any-motion-20261202/sword_full_mask.py`), and every clip shows zero rigidity residual. Owner-facing report:
-`forge-bench/results-page-20261203/`.
+The warrior's sword mask was found to cover only the blade, so the guard and grip bent at the hand. The whole
+sword is now rigid (`any-motion-20261202/sword_full_mask.py`), and every clip shows zero rigidity residual.
 
 #### Training programme for T1–T3: data, guardrails, stages and checks (3 December)
 
@@ -1759,40 +1804,16 @@ The software packaging plan follows once this programme is accepted.
 
 **What the proof of concept must show first (today).** These are the gates for spending more GPU time:
 
-- T2 run 2 gives distinct, believable walk, strike and jump on the warrior's skeleton, shown as GIFs.
-- T1 run 2 finds the sword on the fused warrior statue, with recall above 50%.
+- T2 gives distinct, believable walk, strike and jump on the warrior's skeleton, shown as GIFs.
+- T1 finds the sword on the fused warrior statue, with recall above 50%.
 - If T2 fails, prove first that it can learn walk against idle on a small set (plan above, "First usable T2
   milestone").
 - If T1 fails, build the fusion augmentation before any longer run.
 
-**Proof and run checkpoint, 3 December.** On the fused warrior, T1 run 2 recalled 91.5% of the sampled sword
-points but marked 100% of sampled body points rigid; it does not meet the combined gate. On 97 held-out assets,
-its rigid precision was 23.4%. Fusion augmentation and better labels are still required before a longer T1 run.
-
-T2 run 2's 60,000-step checkpoint generated very little root travel for a forward-walk request on the warrior
-(seed 1): its largest root-axis range was 0.0088 of skeleton extent. A cache census found forward travel in source
-examples, but captions and conversions still need review. This single seed and a skeleton preview do not establish
-that the full motion exam passes. A second, 31M-parameter T2 run completed 60,000 steps at 13:16 with batch 8
-and a 24,000-token cap; it restarted after the earlier attempt stalled before its first checkpoint. Its three
-forward-walk samples moved only 0.0030, 0.0149 and 0.0032 skeleton extents from their starting positions over two
-seconds. Walk, idle, jump and strike samples and untextured warrior previews are in
-`C:/Users/oneye/t2mf-native/train/t2-recovery-checks-20261203/`. Neither the full motion exam nor the walk milestone
-is passed by these diagnostics. A T1 confidence threshold fitted on 48 held-out assets still marked all sampled
-warrior body points rigid, so it did not remedy that failure.
-
-The old cache's normalization sampled across the skeleton split: 86 of its 2,000 sampled clips were from held-out
-skeletons. That is preprocessing leakage, not evidence that those clips were used as training batches. Future cache
-normalization uses training skeletons only; existing run statistics are retained for checkpoint compatibility.
-
-A 467-clip walk/idle candidate and a 24-example preliminary preview exist under
-`C:/Users/oneye/t2mf-native/train/programme-checks-20261203/`. The candidate is unapproved and is not a substitute
-for the per-source board: individual licences, code flags and the AI's frame-check verdict are still missing. The first-party
-procedural diagnostic above can run while that board is being prepared. Start a full run on external sources
-once the proof and owner-review gates pass.
-
-The completed run had temperature, shared-memory, disk, RAM and sustained-throughput pause checks, plus keep-awake.
-These do not implement every guardrail below: automatic out-of-memory recovery, a full exclusive-GPU preflight,
-exact sampler/RNG resume and a checkpoint at the instant of pause remain to be implemented and verified.
+**What the retired runs taught, kept as requirements.** T1 needs fused props and capes in its data (D4 Source
+B): without them it calls a fused statue rigid. Cache normalization uses training skeletons only. The trainer
+has temperature, shared-memory, disk, RAM and throughput pause checks plus keep-awake; the guardrails below say
+what is still to verify.
 
 **Targets against UniMate.** UniMate v3 has a 74.1M-parameter denoiser trained 150 K steps on UniML3D: 13,769 clips
 on 7,430 skeletons, 60 frames (2 s) per sample, frozen flan-t5-base text
@@ -1997,9 +2018,57 @@ stop; put a `PAUSE` file in the run folder to pause; `go list` shows the recipes
 **Training comes after its own dataset, not after all curation.** Each milestone needs one dataset at
 `ready_for_training`:
 
-- M1 and M2 need D1, which is ready now;
+- M1 and M2 need D1.1. The recipes read `train/t2-loco-data-v1.1`, and `go` refuses until it is
+  `ready_for_training`.
+- **D1 is no longer usable** (5 December). The CMU reader also composed Euler angles in the wrong order, which
+  the cache's placement fix cannot repair. On large root turns the CMU bodies tumbled.
+  - D1.1 is `ready_for_training` for the M1 proof (6 December). The owner approved 507 rows from 37 CMU and
+    ACCAD groups and the restored 15 v1.4 paraphrases. The verifier passed and the rebuilt screened cache has
+    1,385 clips (1,131 train, 132 val, 122 test). Idle is short (27 native rows and one in test). Use the D5
+    idle prompts for the proof. The full M1 run and canonical UniMate baseline are queued in
+    `t2mf-native/train/m1-t2-loco/queue_status.json`, behind the existing GPU jobs.
+  - **M1 exam input fix (6 December).** A known forward translation scored −0.9386 h on the previous warrior
+    input and +0.9386 h on the frozen D5 warrior, which has the corrected anatomical side labels. M1 now reads
+    the hash-verified D5 warrior and Forge fixtures when the D5 manifest exists. Both gate rigs are required
+    for a numeric pass. The regression test failed on the previous lookup and passed after the change.
+  - **First CPU smoke exam (6 December).** Step 30 ran all three actions on four rigs at seed 1. Zero of twelve
+    samples passed. The warrior walk and idle were visually similar despite distinct prompt embeddings, with
+    backward travel in the walk and poor planted-foot contact in idle. This verifies the exam path only. The
+    full 5,000-step, three-seed M1 proof is queued. Evidence is in
+    `t2mf-native/train/m1-t2-loco/smoke-cpu-20261206/first_exam_audit/REPORT.md`.
+  - **M1's data path is checked** (5 December, CPU dry run on a scratch copy marked ready). The cache builds
+    from D1.1:
+    - 1,415 clips: 505 native, 910 copies on Forge rigs. 100 copies were dropped for foot slide, mostly ACCAD
+      Female1.
+    - **Rerun on the 507-row v1.1r1, 6 December** (CPU, scratch copy with the rows marked accepted): 1,385 clips,
+      507 native and 878 copies (136 dropped by the screen). Train 1,131 (idle 54, walk_forward 527,
+      walk_in_place 550), val 132, test 122 (idle 3). Commercial licences only.
+    - Commercial licences only; 1 row screened out; no ASF placement fixes needed.
+    - Train holds 1,125 clips, with idle the thinnest at 48 train and 3 val. M1 needs only the owner's approval
+      of D1.1 and its paraphrases.
+  - **Retarget copies dropped for foot slide** (100 of 1,010, mostly ACCAD Female1) were investigated on
+    5 December, with no change made.
+    - The cause is the swinging foot passing lower over the floor on the target's proportions. It is not
+      sliding while planted.
+    - Planting feet on the plan's contact frames (7.5) clears 3 of 75. Keeping each ankle's height as in the
+      source clears 21, but breaks 8 of 60 accepted copies.
+    - The gate is right as it is. For more copies, raise `--retarget-per-window`.
+    - ACCAD Female1's own walks read 1.6–1.9 h/s of near-floor ankle speed. Answered in the reviewer pass
+      (5 December): heel strike and toe-off, not skate. Every performer reads alike (Female1 1.98, Male1 1.90,
+      CMU 1.89 h/s at p95), and the slide while planted, the median over real contacts, is 0.025 h/s for
+      Female1 (0.023–0.039 for the others). Near-floor speed is not a slide measure; the gate stays as it is.
+- **Builder work done on 5 December** (`AGENTS.md`, "Who Does What"):
+  - the shared curation package `learn/curation` (D1.1 rebuilds identically through it);
+  - D4 Source B, `learn/fused_props` (checked with Blender on a real character);
+  - the UniMate baseline on the exam set, `forge_motion.baseline` (one CPU pair run end to end);
+  - the mechanical review checks (`curation review`);
+  - `forge_motion/features.py` moved to `learn/motion_features.py`, with a re-export left behind.
 - M3 needs D4;
-- M4 and M5 need D2, D3 and the D5 exam set.
+- M4 and M5 need D2.1, D6 (after the synthetic pilot MS), D3 and the D5 exam set. Gaps and what counts as enough: `docs/data-curation-plan.md` 8A.
+- **Body height:** measurements in `h` use `articulation.motion.standing_height`, in the cache screen, the
+  retarget gate and the exam. Rest extents are not standing heights; ACCAD's was 30% short. Feature
+  normalisation in `features.py` still uses the rest extent. That is self-consistent, because skeleton and
+  motion share the scale, and it keeps existing checkpoints valid.
 
 Curation of the next dataset runs on the CPU while the GPU trains the current milestone.
 
@@ -2046,11 +2115,133 @@ defect (`docs/data-curation-plan.md` section 0).
 | The exam (`forge_motion.exam`): warrior, two held-out Forge fixtures and the dataset's test rig × each action × seeds 1–3; 7.5 rules; GIFs; progress page `exam/index.html`; numeric gate | built (locomotion only) |
 | NVIDIA "Prefer No Sysmem Fallback" for the env's `python.exe` | owner's one-time setting; the runner reminds |
 | Step-time, RAM and Windows shared-GPU-memory watchdogs; exact sampler position on resume (resume is per epoch) | not built; low risk at M1's size |
-| M1 deliverables: loop extraction (best cycle by pose and velocity match, crossfade), in-place by stripping root XY, GLB export and textured preview wired to the runner | not built: about half a day, done after M1's gate passes |
-| T2 v2: token text encoder with cross-attention, QK-norm/RMSNorm/SwiGLU, Behaviour Sheet tokens, loop and continuation masks, 4 s and 8–10 s windows, joint dropout above 64 joints, size ladder, Muon, DPO, Flow-GRPO | not built; needed from M4 |
+| M1 deliverables: loop extraction (best cycle by pose and velocity match, crossfade), in-place by stripping root XY, GLB export and textured preview wired to the runner | built 6 December (`forge_motion.deliver`, `resources/adapters/render_glb_preview.py`; `go` runs it when the numeric gate passes; tests in `tests/test_motion_deliver.py`). Checked once on the real warrior on the CPU: both GLBs reimport within 0.01%, seamless wraps (×1.0 a normal step), previews rendered by Cycles on the CPU. Model sampling not exercised (no M1 checkpoint yet). The warrior source has no material (its Studio run stopped before paint), so the preview is shaded, not textured; holes in the generated mesh show as dark specks |
+| T2 v2: token text encoder with cross-attention, QK-norm/RMSNorm/SwiGLU, Behaviour Sheet tokens, loop and continuation masks, 4 s and 8–10 s windows, joint dropout above 64 joints, size ladder, Muon, DPO, Flow-GRPO | designed 6 December ("T2 v2 design for M4" below; Muon, DPO and Flow-GRPO moved to M5). **Steps 1–4 built 6 December** behind `v2` (builder; "T2 v2 build status" below); steps 5–6 (recipe, ablations) wait for D2.1 |
 | T3 v2 heads (text–motion alignment, prop and cloth), calibration on owner labels | not built; needed from M5 |
 | T1: training on D4 records with manifest splits, the statue gate as a script, then the pretrained rigger backbone | not built; needed for M3 |
-| Exam for non-humanoid families | waits for D5 |
+| Exam for non-humanoid families | built 6 December (`forge_motion.exam_rules`; tests in `tests/test_exam_rules.py`): M1's rules for human locomotion, D2.1's ruled measurements (walk, run, flap, take-off, strikes) for every family; the creature rules below (trot, sit, slither, glide, dive, land) are measured (`creature-v1`, built 6 December, tests with positive and negative clips for each); actions with no rule yet (turn, jump, wave, fall, …) are reported unruled, with the D6 code judge's action check as information. The UniMate baseline scores every pair through it. **Reviewer rules, 6 December** (below, "Exam rules for creature actions") |
+
+**T2 v2 design for M4, any family (reviewer, 6 December).** Today's T2 already runs on any skeleton:
+- tokens are (frame, joint) pairs;
+- joint identity comes from CLIP embeddings of joint names, rest geometry and spectral features;
+- spatial attention carries a graph-hop bias, temporal attention rotary positions;
+- adaLN carries flow time and a pooled CLIP text vector.
+
+v2 keeps that core and changes what M4 needs: richer text, per-family root statistics, loops and continuation, and
+bigger skeletons. In build order (builder, each step with unit tests and a CPU smoke run; recipes still go through
+`go` and `exam`):
+1. **Token text.** Cache CLIP ViT-B/32's 77 token states (MIT, already in the cache step; no second text model in
+   VRAM) and add cross-attention to them in every block, after temporal attention. The pooled vector stays in adaLN.
+   Also, behind the same `v2` config flag: RMSNorm, QK-norm and SwiGLU.
+2. **Family and root.**
+   - A learned family token (the six families and other) in the conditioning.
+   - Root statistics per family: speeds in `h` differ by family (UniMate's separate root normalisation, M1's fail
+     step 1, made per family).
+   - Flying families keep root height absolute (not relative to the ground).
+3. **Frame-mask conditioning.** A known-frame channel: known frames are clamped to their values in the flow, and
+   the model learns to fill the rest.
+   - Continuation: the first k frames are known.
+   - Loops: windows the profile marked as cycles get the flag, plus a loss tying the first frame to the frame after
+     the last.
+   - This replaces export-time loop cutting once it passes the exam; until then `forge_motion.deliver` cuts loops.
+4. **Joint dropout above 64 joints** (dragon wings with digits, eight-legged arthropods). Training samples 64
+   joints, always keeping the root, every limb's end effector and the spine. Inference runs every joint.
+5. **Recipe `t2-any` (M4).**
+   - Data: D2.1, plus D1.1 for humanoids. 120-frame (4 s) windows; 240-frame (8 s) windows in a second phase.
+   - Size: 31M first. 120M only when D2.1 yields at least 30K train windows (the size ladder rule).
+   - The exam is `forge_motion.exam_rules` on the D5 set: every ruled cell passes 2 of 3 seeds on the template
+     rigs. The owner names each family's actions from the GIFs, and a 40-card board of the open prompts is judged.
+6. **Ablations, one change per rerun (as M1):**
+   - with and without D6;
+   - token text against pooled;
+   - 31M against 120M (if the data allows).
+7. **Later (M5 and after):** Muon, DPO on owner boards, and Flow-GRPO with T3 as the reward. Not in M4's first
+   run.
+
+Compute: 31M at 120 frames is about 0.2 s per step at batch 8 (twice M1's tokens), so 50K steps take about 3 h;
+120M is about 4× that. Each run needs the GPU free (check WSL and Strata first). M4 waits for D2.1 at
+`ready_for_training`. The data path's CPU half is running (6 December).
+
+**T2 v2 build status (builder, 6 December).** Steps 1–4 are in `resources/training/forge_motion` behind `v2=True`
+(`--v2` on `train t2`); with it off every v1 name, shape and checkpoint is unchanged. Tests: `tests/test_motion_v2_data.py`
+(numpy only) and `tests/test_motion_t2_v2.py` (torch; skipped without it). One tiny CPU run was done end to end:
+train, validate, checkpoint, resume, then `generate` with real CLIP token states.
+
+| Step | Built | Where |
+| --- | --- | --- |
+| 1. Token text | CLIP ViT-B/32 per-token states (the end token's state, projected, equals the pooled embedding to 2e-5); `embed-tokens --cache` adds them to an existing cache; cross-attention after temporal attention in every block, with a learned null token so a dropped prompt never leaves a row with nothing to read; RMSNorm, QK-norm and SwiGLU in the v2 block. The pooled vector stays in adaLN | `model.py` (`BlockV2`, `CrossAttention`), `data.embed_text_tokens` |
+| 2. Family and root | A learned family token (the taxonomy's eight families; position-indexed, only ever append) and a loop flag, both added to the conditioning; `compute_stats(family_root=True)` keeps root statistics per family, and a family with under 30 training windows keeps the shared ones. The root channel already counts from the rest standing position, so flying families keep absolute height with no change | `families.py`, `data.py`, manifest clips carry `family` |
+| 3. Known frames and loops | A known-frame input (clamped values and a flag per frame): training clamps a random first part (`--known-probability`, default 0.3) in the noisy input and leaves it out of the flow loss; sampling holds those frames through the whole flow. `generate(..., prefix=, loop=)` continues from given frames. Loop seam loss `--loop-loss-weight`: the first frame must equal `2·x[T−1] − x[T−2]` on the model's own clean estimate, over rotations and positions only (frame 0's velocity is zero by construction, and the root's position is travel) | `model.FlowT2.loop_loss`, `train.generate` |
+| 4. Joint dropout | Training keeps at most `--joint-budget` (64) joints of a larger skeleton: the root, then the spine, then every end effector, then random joints, with the whole skeleton's hop distances; validation and inference use every joint | `data.select_joints` |
+
+Size: at 384 wide with 6 heads, v2 is 39.3M with 8 layers (v1: 30.9M), 34.6M with 7 and 29.9M with 6. The plan's "31M
+first" fits 6 layers; the size ladder is the reviewer's call.
+
+**Reviewer rulings on v2 (evening of 6 December).**
+- **No loop windows from data in M4.** Raw mocap has no seamless loops to learn from. On 227 CMU and 100STYLE walk
+  windows, cut to whole cycles at the profile's own period, the seam's largest joint jump is 7–17 times a normal
+  frame step (median 10.8; evidence in `t2-motion-data-v2.1/review/gate_review/measure_loops.py` and
+  `loop_measurements.json`). `loop_error_h` does not separate walks (median 0.022 h) from non-cyclic windows
+  (0.011 h).
+  - The manifest's `loop` stays false and `--loop-loss-weight` stays 0.
+  - Loops stay with `forge_motion.deliver`, whose crossfaded seams measure ×1.0 a normal step.
+  - Revisit only if the exam shows deliver's seams pop. The next step would then be crossfaded cycle windows
+    (`derived` rows), not raw ones.
+  - The flag and loss code stay, idle at their defaults.
+- **Known-frame prefixes:** accepted as built (30% of training windows, a uniform 1 to 60 frames). Continuation in
+  the product gives 0.5–1 s of context, which this covers.
+- **Size:** M4's first run is v2 at 384 wide, 6 layers and 6 heads (29.9M). That matches M1's 30.9M, so the
+  comparison holds parameters equal. 120M follows the size ladder rule, as planned.
+- **Joint dropout:** a reviewer pass found that `select_joints` read parents from the cached depth channel. That
+  channel is depth over 16, so the lookup never matched and would have crashed on the first skeleton over 64 joints.
+  The test cache had stored raw depth, so the test passed for the wrong reason. Parents now come from the hop
+  distances, and the test cache stores depth the way the real one does; the test fails on the old code.
+- **The `t2-any` recipe** waits for D2.1 at `ready_for_training`: a cache built with `--family-root-stats
+  --text-tokens`, and a recipe entry with `"v2": True, "depth": 6`.
+- Not exercised: a GPU run, and `generate` on a real v2 checkpoint (none exists).
+
+**Exam rules for creature actions (reviewer, 6 December).** These are first values, measured on engine-made
+positive and negative clips and on the 51 accepted pilot trots, re-made with the fixed leg limits (evidence script:
+`train/d6-pilot-v1/review/leg_fix/reviewer_rules_measure.py`). Lengths are in `body_scale` units: standing height,
+or body length for serpents and arthropods. The builder adds the measurements to `forge_motion.exam_rules`; D2.1's
+own window rules are unchanged.
+
+| Action | Rule | Positive | Negatives |
+| --- | --- | --- | --- |
+| trot | forward ≥ 0.25 (or in place); diagonal pairs' foot-height correlation ≥ 0.4; same-side ≤ 0.3 | engine trot 0.94 / −0.77; 41 of 51 pilot trots | engine walk −0.28 / 0.07; gallop −0.72; idle 0 |
+| sit | pelvis drops ≥ 0.25; chest ends ≥ 0.2 above the pelvis; root range ≤ 0.10 | sit pose 0.42 / 0.42 | lie 0.29 / 0.00; crouch 0.08; rear-up 0 |
+| slither | forward ≥ 0.25; median lateral spine wave ≥ 0.03 | 0.57 / 0.084 | straight glide 0.59 / 0; wave in place 0 / 0.084 |
+| glide | airborne (root ≥ 0.5 above rest); wing-tip span ≥ 2× its rest span; wing stroke < 0.15; forward ≥ 0.5 | span 1.28 (rest 0.29), stroke 0.07 | flapping (stroke 0.70); wings folded; standing |
+| dive | root falls ≥ 1.0 over the clip; forward ≥ 0.5; feet still above 0.1 at the end | falls 2.5, feet 0.51 | landing; standing |
+| land | root falls ≥ 0.5; feet within 0.05 of the ground at the end | falls 1.5, feet 0.01 | dive; standing |
+
+- The 10 pilot trots that fail are slow, cautious, sneaky or tired ones. The generator's leg layers broke the
+  diagonal rhythm there, and the exam should catch exactly that.
+- The saved v1 trots, made under the reversed leg limits, have a median diagonal correlation of only 0.28 (0.79
+  re-made). The leg fix changed the gait itself, not only the joint angles.
+
+**Exam rules for the remaining humanoid actions (reviewer, night of 6 December).** The D5 exam set prompts four
+humanoid actions that no rule covered: jump, fall, turn ("A person turns around.") and wave. These rules complete the
+humanoid exam (rule name `humanoid-v1`); quadruped `bite` is already scored by D2.1's strike rule. The values were measured
+on captioned D2.1 takes (each take's best 4 s window) and on 4 s windows of other motion: 100STYLE walks, runs,
+idles and sidesteps, and CMU takes whose captions name none of the four. Evidence:
+`t2-motion-data-v2.1/review/exam_rules/` (`measure.py`, `numbers.json`, `render.py`, `sheets/`). Lengths are in
+`body_scale` units. "The ground" is the feet's 5th-percentile height in the clip.
+
+| Action | Rule | Positives pass | Other motion that passes |
+| --- | --- | --- | --- |
+| jump | both feet at least 0.05 above the ground together for at least 0.2 s; the root rises at least 0.05 above its median; the root ends within 0.1 of its start height | 55 of 60 (CMU, Adult2Child, ACCAD) | 4% of runs (leaping styles), 0.9% of walks (a bouncy style), 0 idles or sidesteps |
+| fall | the root drops at least 0.3 (median of the first 0.5 s to median of the last 0.5 s), and the head ends at most 0.5 above the ground | 8 of 8 | 1 of 6,019 (a breakdance handstand) |
+| turn | the heading changes at least 135° within at most 0.5 of root range, with at least one foot lift | in-place turns: 7 of 11 motion matching, 40% of SAM's (many turn 90° toward a sound) | 1.4% of walks (turn-arounds at the edge of the capture area), spinning idle styles |
+| wave | a hand stays above its shoulder (the upper-arm joint) for at least 0.5 s and swings side to side at least twice by at least 0.04, with at most 0.5 of root range | 8 of 10 CMU waves | none of the 5,801 walk, run, idle and sidestep windows; 9 of 218 other CMU windows (dances waving raised arms) |
+
+- What fails is meant to fail. The jump misses are running jumps whose best window has no clean take-off, and a
+  standing broad jump whose root stays low. The wave misses are a raised hand held still and a beckon.
+- `cmu-36-10` (stepping up onto a platform) reads as 1.4 s airborne. The landing rule (end within 0.1 of the start
+  height) excludes it; a generated clip has no platform.
+- Turn needs 135° because the prompt says "around". The measured `turn` label of 8.0a item 8 stays at 90°.
+- **Builder:** add these to `forge_motion.exam_rules` as `humanoid-v1`, with a passing and a failing clip per action
+  (engine-made, like the creature rules' tests), and report the four actions as ruled on the exam page.
 
 **Measured speed.** T2 at 31M with batch 8 on 60-frame humanoid windows takes about 0.1 s per step with a
 5.3 GB peak, so about 36 K steps an hour. An exam with GIFs takes about 50 seconds. D1's cache has about 1,000
@@ -2064,15 +2255,25 @@ budgets belong to M4.
 | | Data | Command and time | Gate (numbers screen; the owner's eyes decide) | Pass → | Fail → |
 | --- | --- | --- | --- | --- | --- |
 | **M0** ready | D1 | `go t2-loco --smoke`, 3 min | the chain runs end to end | done 3 Dec | — |
-| **M1** T2 locomotion proof of concept | D1 (D1.1 when ready) | `go t2-loco`, about 15 min | Every action passes on at least 2 of 3 seeds on both the warrior and `forge-l1-01`, and the owner names each action from the GIFs without the prompt. | Build the M1 deliverables (loops, GLBs, textured preview), then M2 | One change per rerun, about 15 min each, in this order: (1) `--separate-root-stats` (UniMate's normalisation); (2) sampling CFG 3 → 5, which needs no retraining; (3) four Forge copies per window; (4) fine-tune from `t2-run2` (research lineage) to tell "too little data" from "wrong recipe". After three failed changes, stop and grow the data (D1.1 plus rights-resolved UniML3D bipedal). |
+| **M1** T2 locomotion proof of concept | D1.1 (D1 is unusable, 5 December) | `go t2-loco`, about 15 min | Every action passes on at least 2 of 3 seeds on both the warrior and `forge-l1-01`, and the owner names each action from the GIFs without the prompt. | Build the M1 deliverables (loops, GLBs, textured preview), then M2 | One change per rerun, about 15 min each, in this order: (1) `--separate-root-stats` (UniMate's normalisation); (2) sampling CFG 3 → 5, which needs no retraining; (3) four Forge copies per window. After three failed changes, stop and grow the data (D1.1 plus rights-resolved UniML3D bipedal). |
 | **M1b** train more | same | `go t2-loco-long`, about 1 h, WSD (extend with `--steps` and `--resume`) | M1's gate plus less foot slide and jitter than M1 at the same seeds | M2 | keep M1's checkpoint |
-| **M2** T3 critic | D1 cache plus corruptions | `go t3-loco`, about 30 min | Held-out clip AUC ≥ 0.9 for every corruption kind, frame AUC ≥ 0.95 | T3 scores every M1 sample and becomes a curation screen for D2 | Raise severities (D3 9.4) and retrain |
+| **M2** T3 critic | D1.1 cache plus corruptions | `go t3-loco`, about 30 min | Held-out clip AUC ≥ 0.9 for every corruption kind, frame AUC ≥ 0.95 | T3 scores every M1 sample, screens D2.1, and joins D6's code judge | Raise severities (D3 9.4) and retrain |
 | **M3** T1 finds props in fused statues | D4 (Source B fused props) | recipe to add once D4 exists, about 4–8 h | On the warrior statue, sword recall ≥ 50% with ≤ 10% of body points called rigid; held-out fused-prop recall ≥ 70% | T1 v2 with the pretrained backbone toward the plan's targets (90% / 2%) | Generator-style artefacts (re-rendered through TRELLIS) before any longer run |
-| **M4** T2 broad | D2 + D1.1 + D5 | build the T2 v2 items first; 31M for about 1 day, then 120M only if train windows ≥ 30 K | On humanoid exam prompts, action checks pass at least as often as UniMate; the owner prefers T2 in ≥ 50% of blind pairs; every other family passes on at least 1 of 3 seeds | M5 | More data per failing family (I-method teacher clips, procedural), not more steps |
-| **M5** post-training | M4 plus T3 v2 | DPO, then Flow-GRPO, half to one day | Blind win rate up ≥ 10 points with no exam regression | M6 | Stop when the reward rises but the win rate does not |
-| **M6** release | commercial bucket only | retrain the winning recipes | Within 5 points of the research models on the exam | Wire into Studio D4–D7 (Phase 4) | Ship the research models as research-only previews |
+| **MS** synthetic pilot | D6 pilot: quadruped trot and humanoid sword attack (`docs/data-curation-plan.md` 11A) | the D6 loop on local models (tooling built 5 December; `calibrate` passes first); about a day of LLM time, CPU synthesis | The visual judge agrees with the owner on ≥ 85% of 200 pilot cards, accepts ≤ 10% of what the owner rejects, and ≥ 50 accepted clips per cell | D6 at scale over 8A's gap list, family by family, re-checking agreement on 24 cards per family | Fix the rubric, the views or the judge model. Still failing: fill the gaps by own capture and procedural gaits only |
+| **M4** T2 broad | D2.1 + D1.1 + D6 (capped, 11A) + D5 | build the T2 v2 items first; 31M for about 1 day, then 120M (D2.1 alone is about 95K windows) | Humanoid exam action checks pass at least as often as the UniMate baseline. The owner prefers T2 in ≥ 50% of blind pairs. Open-prompt exam ≥ 60% judged right. Every creature family passes on ≥ 1 of 3 seeds. Trained with and without D6: D6 must win on its target cells (≥ 60% blind preference) and lose nowhere | M5 | More data for each failing cell, in 8A's filling order (another ✅ source, own capture, D6), not more steps |
+| **M5** post-training | M4 plus T3 v2; T2 as the generator in the D6 loop | T2 writes clips for gap and open prompts; the code judge, T3 and the visual judge rank them into pairs; DPO then Flow-GRPO, half to one day | Blind win rate up ≥ 10 points with no exam regression | M6 | Stop when the reward rises but the win rate does not |
+| **M6** release | every training row is ✅ by construction (`docs/dataset-survey.md`) | retrain the winning recipes from scratch on the final data | Matches the best M4 or M5 checkpoint on the exam | Wire into Studio D4–D7 (Phase 4) | Fix the failing cells; never add a non-✅ source to close a gap |
 
 **Changes to the training programme above.**
+
+- **Data, 5 December.** Every training row comes from a ✅ source in `docs/dataset-survey.md`.
+  - **Real data:** about 53 h of human motion, roughly 95K windows (D2.1). That is enough for a good humanoid
+    game-motion model at 120M.
+  - **Gaps:** creatures, weapon attacks, hit reactions, deaths and open prompts. They are filled in 8A's order:
+    another ✅ source, then our own capture, then D6 synthetic motion (generate and judge, with local models).
+  - **Synthetic data has to prove itself:** M4 runs with D6 and without it.
+  - **Restricted data:** research-only and ⛔ data are never trained on, for experiments either. The 3 December
+    proof-of-concept runs are retired.
 
 - The size ladder (30M/120M/300M) waits for at least 30 K train windows. At D1's or D2's size, 300M would
   memorise.
