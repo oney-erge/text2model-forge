@@ -261,3 +261,111 @@ def test_read_asf_amc_accepts_d1_cmu_sample_when_available() -> None:
     thigh /= np.linalg.norm(thigh, axis=1, keepdims=True)
     swing = np.degrees(np.ptp(np.arctan2(thigh[:, 2], -thigh[:, 1])))
     assert swing > 30, swing
+
+
+_TWO_BONE_ASF = """
+:root
+end
+:units
+length 1
+end
+:bonedata
+begin
+name hip
+id 1
+direction 0 1 0
+length 2
+axis 0 0 0 XYZ
+dof rx ry rz
+end
+begin
+name knee
+id 2
+direction 0 -1 0
+length 1
+axis 0 0 0 XYZ
+dof rx ry rz
+end
+end
+:hierarchy
+root hip
+hip knee
+end
+"""
+
+
+def test_read_amc_composes_euler_angles_in_acclaim_order(tmp_path: Path) -> None:
+    # Acclaim "rx ry rz" turns about X first, then Z, about fixed axes: R = Rz @ Ry @ Rx. With two
+    # axes at 90 degrees the orders disagree. Rz(90) @ Rx(90) sends the hip segment (0, 2, 0) to
+    # (0, 0, 2), so the knee sits at the root (1, 0, 0) plus (0, 0, 2). The BVH order Rx @ Rz would
+    # send it to (-2, 0, 0).
+    asf_path = _write_asf(tmp_path, _TWO_BONE_ASF)
+    amc_path = _write_amc(tmp_path, "\n1\nroot 1 0 0 0 0 0\nhip 90 0 90\nknee 0 0 0\n")
+    result = read_amc(amc_path, read_asf(asf_path, scale=1.0), fps=10.0)
+    names = [joint.joint_id for joint in result.spec.joints]
+    knee_world = clip_world(result.spec, result.clip)[0, names.index("knee"), :3, 3]
+    assert knee_world == pytest.approx((1.0, 0.0, 2.0), abs=1e-9)
+
+
+def test_read_amc_keeps_cmu_walk_upright_at_large_root_angles(tmp_path: Path) -> None:
+    # CMU 81_02 ("walk forward") starts with the root at (-10, 87, -31) degrees. Under the wrong
+    # Euler order the body tumbles: knees above hips and the head below the ankles in 154 of 544
+    # frames.
+    import zipfile
+
+    archive = Path(
+        os.environ.get(
+            "T2MF_CMU_ZIP",
+            "C:/Users/oneye/t2mf-native/train/t2-loco-data-v1/sources/cmu-mocap/allasfamc.zip",
+        )
+    )
+    if not archive.is_file():
+        pytest.skip("CMU archive is not available")
+    with zipfile.ZipFile(archive) as bundle:
+        for member in ("81.asf", "81_02.amc"):
+            (tmp_path / member).write_bytes(bundle.read(f"all_asfamc/subjects/81/{member}"))
+    result = read_amc(tmp_path / "81_02.amc", read_asf(tmp_path / "81.asf"), fps=120.0)
+    index = {joint.semantic: i for i, joint in enumerate(result.spec.joints) if joint.semantic}
+    pos = clip_world(result.spec, result.clip)[..., :3, 3]
+    up = 1  # CMU is Y-up
+    thigh = pos[:, index["calf_l"]] - pos[:, index["thigh_l"]]
+    assert (thigh[:, up] < 0).all(), "a knee rose above its hip"
+    assert (pos[:, index["head"], up] > pos[:, index["foot_l"], up] + 0.5).all(), "the body turned over"
+    elevation = np.degrees(np.arccos(np.clip(-thigh[:, up] / np.linalg.norm(thigh, axis=1), -1.0, 1.0)))
+    assert 20.0 < float(np.percentile(elevation, 95)) < 50.0
+    arm = pos[:, index["lower_arm_l"]] - pos[:, index["upper_arm_l"]]
+    arm_elevation = np.degrees(np.arccos(np.clip(-arm[:, up] / np.linalg.norm(arm, axis=1), -1.0, 1.0)))
+    assert float(np.median(arm_elevation)) < 30.0
+
+
+def test_read_bvh_accepts_child_positions_that_repeat_the_offset(tmp_path: Path) -> None:
+    """Vicon-style exports write each bone's offset into its position channels every frame (Adult2Child): accepted,
+    and they never move the root (reviewer, 6 December)."""
+    path = _write(
+        tmp_path,
+        """
+HIERARCHY
+ROOT Root
+{
+  OFFSET 0 0 0
+  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+  JOINT Chest
+  {
+    OFFSET 0 10 0
+    CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+    End Site
+    {
+      OFFSET 0 5 0
+    }
+  }
+}
+MOTION
+Frames: 2
+Frame Time: 0.1
+1 2 3 0 0 0 0 10.00004 0 0 0 0
+4 5 6 0 0 0 0 9.99996 0 0 0 0
+""",
+    )
+    result = read_bvh(path, scale=1.0)
+    assert result.clip.root_translation[0] == pytest.approx((1.0, 2.0, 3.0))
+    assert result.clip.root_translation[1] == pytest.approx((4.0, 5.0, 6.0))

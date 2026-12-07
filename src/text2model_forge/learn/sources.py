@@ -33,10 +33,10 @@ class Source(StrictModel):
 
 SOURCES: dict[str, Source] = {source.name: source for source in (
     Source(name="uniml3d", kind="hf_dataset", location="Linzhan/UniML3D",
-           licence="mixed: Objaverse-XL per object, Mixamo terms; annotations ODC-BY 1.0", use="research",
+           licence="mixed: Objaverse-XL per object; annotations ODC-BY 1.0", use="research",
            provides=["motion", "rig", "skin", "captions", "mesh"],
            families=["humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod", "marine", "mechanical"],
-           notes="features/ is training-ready (~2.3 GB); filter Objaverse-XL objects to CC0/CC-BY for commercial weights"),
+           notes="the objaverse subset only (the other subsets are excluded); filter Objaverse-XL objects to CC0/CC-BY for commercial weights"),
     Source(name="articulation-xl2", kind="hf_dataset", location="Seed3D/Articulation-XL2.0",
            licence="CC-BY-4.0 annotations; meshes per Objaverse-XL object", use="research",
            provides=["rig", "skin", "mesh"], families=["humanoid", "quadruped", "bird", "mechanical", "other"],
@@ -65,6 +65,65 @@ SOURCES: dict[str, Source] = {source.name: source for source in (
            notes="D1 uses Female1_bvh.zip, Male1_bvh.zip and Male2_bvh.zip plus description PDFs; attribution required",
            terms_url="https://creativecommons.org/licenses/by/3.0/",
            attribution="Open Motion Project by ACCAD/The Ohio State University is licensed under a Creative Commons Attribution 3.0 Unported License."),
+    # D2.1 sources (docs/data-curation-plan.md 8.0a; docs/dataset-survey.md). Where the survey says "confirm at the
+    # source", the source is `research` until the data worker records the licence it found there (rule 1.2).
+    Source(name="100style", kind="url", location="https://zenodo.org/records/8127870",
+           licence="CC BY 4.0 (Zenodo record 8127870 and the project page agree, checked 5 December 2026)",
+           use="commercial", provides=["motion"], families=["humanoid"],
+           notes="100STYLE.zip (1.47 GB): 810 BVH takes of one performer, 100 styles x 8 movements, 60 fps, cm; "
+                 "Frame_Cuts.csv trims each take, Dataset_List.csv describes each style. Not the 14.8 GB labelled zip",
+           terms_url="https://creativecommons.org/licenses/by/4.0/",
+           attribution="100STYLE dataset by Ian Mason, Sebastian Starke and Taku Komura (\"Real-Time Style Modelling of "
+                       "Human Locomotion via Feature-Wise Transformations and Local Motion Phases\", 2022), CC BY 4.0."),
+    Source(name="hdm05", kind="url", location="https://resources.mpi-inf.mpg.de/HDM05/",
+           licence="CC BY-SA 3.0", use="research", provides=["motion"], families=["humanoid"],
+           notes="ASF/AMC at 120 fps, 5 actors. Share-alike: research until the owner decides whether it reaches weights. "
+                 "Dropped from D2.1 (owner, 6 December 2026): its host refuses all access (HTTP 403, also in a browser), and "
+                 "it adds little over CMU and ACCAD",
+           terms_url="https://creativecommons.org/licenses/by-sa/3.0/",
+           attribution="M. Müller, T. Röder, M. Clausen, B. Eberhardt, B. Krüger, A. Weber: Documentation Mocap Database "
+                       "HDM05. Technical report CG-2007-2, Universität Bonn, 2007. CC BY-SA 3.0."),
+    Source(name="aistpp", kind="url", location="https://google.github.io/aistplusplus_dataset/",
+           licence="annotations CC BY 4.0 (Google); videos and music under the AIST Dance Video Database terms (not used)",
+           use="commercial", provides=["motion"], families=["humanoid"],
+           notes="keypoints3d annotations only, fitted to a Forge rig (learn.keypoint_fit); never the SMPL files, videos or music",
+           terms_url="https://google.github.io/aistplusplus_dataset/factsfigures.html",
+           attribution="AIST++ annotations (Li, Yang, Ross, Kanazawa: \"AI Choreographer\", ICCV 2021), CC BY 4.0, built on "
+                       "the AIST Dance Video Database (Tsuchida et al., ISMIR 2019)."),
+    # Reviewer, 6 December: SAM, Adult2Child and motion matching confirmed CC BY 4.0 at their sources; Edinburgh has
+    # no terms at its source and bundles other labs' mocap, so it stays research and unused.
+    Source(name="sam", kind="hf_dataset", location="JimSYXu/SAM",
+           licence="CC BY 4.0 (Hugging Face dataset card JimSYXu/SAM, licence field cc-by-4.0, checked 6 December 2026)",
+           use="commercial", provides=["motion"], families=["humanoid"],
+           notes="Vicon BVH at 120 fps (bvh/ and retarget/), 25.2 GB with audio, C3D and NPZ: take only the BVH. Motions "
+                 "are reactions to spatial audio, so read the label mapping",
+           terms_url="https://creativecommons.org/licenses/by/4.0/",
+           attribution="SAM spatial-audio-driven motion dataset (Hugging Face JimSYXu/SAM), CC BY 4.0."),
+    Source(name="edinburgh-locomotion", kind="manual",
+           location="https://theorangeduck.com/page/deep-learning-framework-character-motion-synthesis-and-editing",
+           licence="none stated at the source (checked 6 December 2026); bundles other labs' mocap", use="research",
+           provides=["motion"], families=["humanoid"],
+           notes="not used: no terms at the source, and its CMU and HDM05 parts are taken from their own sources"),
+    Source(name="adult2child", kind="url", location="https://zenodo.org/records/4079507",
+           licence="CC BY 4.0 (Zenodo record 4079507, Kinder-Gator 2.0, checked 6 December 2026)", use="commercial",
+           provides=["motion"], families=["humanoid"],
+           notes="Kinder_Gator_MIG2020.zip (2.4 GB): children's and adults' locomotion and exercise motions",
+           terms_url="https://creativecommons.org/licenses/by/4.0/",
+           attribution="Kinder-Gator 2.0 dataset (Dong, Aristidou, Shamir, Mahler, Jain: \"Adult2Child: Motion Style Transfer "
+                       "using CycleGANs\", MIG 2020, doi:10.5281/zenodo.4079507), CC BY 4.0."),
+    Source(name="motion-matching-env", kind="url", location="https://zenodo.org/records/17220516",
+           licence="CC BY 4.0 (Zenodo record 17220516, data only; checked 6 December 2026)", use="commercial",
+           provides=["motion"], families=["humanoid"],
+           notes="DataEMM.zip (53 MB): over 50 minutes of Xsens Awinda capture. The project website is CC BY-SA; the data "
+                 "is CC BY",
+           terms_url="https://creativecommons.org/licenses/by/4.0/",
+           attribution="Environment-aware Motion Matching data (Ponton, Andrews, Andújar, Pelechano, ACM TOG 2025, "
+                       "doi:10.1145/3763334), CC BY 4.0."),
+    Source(name="quaternius-animated", kind="manual", location="https://quaternius.com/",
+           licence="CC0 1.0 (per pack; each pack folder records it in licence.json)", use="commercial",
+           provides=["motion", "rig"], families=["quadruped", "bird", "humanoid", "other"],
+           notes="animated animal, monster and character packs; not the Universal Animation Library, which stays evaluation-only",
+           terms_url="https://creativecommons.org/publicdomain/zero/1.0/"),
     Source(name="quaternius-ual-standard", kind="manual",
            location="C:/Users/oneye/Text2ModelForgeRuns/sources/quaternius_universal_animation_library_standard/",
            licence="CC0", use="excluded", provides=["motion", "rig"], families=["humanoid"],

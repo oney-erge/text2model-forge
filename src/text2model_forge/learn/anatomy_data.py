@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import zipfile
 from pathlib import Path
 
@@ -67,6 +68,34 @@ def _nearest_vertices(points: np.ndarray, vertices: np.ndarray, chunk: int = 102
     return result
 
 
+def joints_inside(points: np.ndarray, joints: np.ndarray, *, radius: float = 0.15, min_directions: int = 5) -> np.ndarray:
+    """Per joint: is it inside the body the surface points describe? (``data-curation-plan.md`` 10.3)
+
+    A joint is inside when surface points surround it: within ``radius`` (record units, about body
+    heights) there is a point in at least ``min_directions`` of the six axis directions, each direction a
+    45° cone. The 1 December warrior rig failed this way: its joints sat in front of the body because the
+    sword and cape had widened its bounding box.
+    """
+    points = np.asarray(points, dtype=np.float64)
+    result = np.zeros(len(joints), dtype=bool)
+    directions = np.vstack([np.eye(3), -np.eye(3)])
+    for index, joint in enumerate(np.asarray(joints, dtype=np.float64)):
+        offsets = points - joint
+        distance = np.linalg.norm(offsets, axis=1)
+        near = offsets[(distance <= radius) & (distance > 1e-9)]
+        if not len(near):
+            continue
+        cosines = (near @ directions.T) / np.linalg.norm(near, axis=1, keepdims=True)
+        result[index] = int((cosines >= math.cos(math.pi / 4)).any(axis=0).sum()) >= min_directions
+    return result
+
+
+def joints_inside_fraction(points: np.ndarray, joints: np.ndarray, **kwargs) -> float:
+    """Share of joints inside the body; plan 10.3 rejects a record under 0.9 (``joints_outside``)."""
+    inside = joints_inside(points, joints, **kwargs)
+    return float(inside.mean()) if len(inside) else 0.0
+
+
 def convert_record(item: dict, *, max_vertices: int = 60000) -> dict | None:
     vertices = np.asarray(item["vertices"], dtype=np.float64)
     faces = np.asarray(item["faces"], dtype=np.int64)
@@ -100,6 +129,14 @@ def convert_record(item: dict, *, max_vertices: int = 60000) -> dict | None:
             "licence": np.array("research (CC-BY-4.0 annotations; Objaverse-XL per-object mesh terms)")}
 
 
+def is_mixamo_rig(item: dict) -> bool:
+    """An item whose joints carry Mixamo auto-rig names (``mixamorig*``), whatever its file path says.
+
+    Such items are always excluded (data-curation-plan rule 1.1); the file path alone does not show them.
+    """
+    return any("mixamo" in str(name).lower() for name in item.get("joint_names", []))
+
+
 def convert_articulation_xl(npz_path: Path, out: Path, *, limit: int | None = None, log=print) -> dict:
     """Split an Articulation-XL2.0 NPZ into per-asset T1 records (pickles read data-only)."""
     from .records import DataOnlyUnpickler, _read_header
@@ -109,10 +146,13 @@ def convert_articulation_xl(npz_path: Path, out: Path, *, limit: int | None = No
         version = np.lib.format.read_magic(handle)
         _read_header(handle, version)
         records = DataOnlyUnpickler(io.BufferedReader(handle)).load()
-    kept, skipped = [], 0
+    kept, skipped, mixamo = [], 0, 0
     for index, item in enumerate(records):
         if limit is not None and len(kept) >= limit:
             break
+        if is_mixamo_rig(item):
+            mixamo += 1
+            continue
         converted = convert_record(item)
         if converted is None:
             skipped += 1
@@ -124,7 +164,7 @@ def convert_articulation_xl(npz_path: Path, out: Path, *, limit: int | None = No
                      "rigid_points": int((converted["behaviour"] > 0).sum())})
         if len(kept) % 200 == 0:
             log(f"converted {len(kept)} assets")
-    index = {"records": kept, "skipped": skipped, "vocabulary": VOCABULARY, "behaviours": list(BEHAVIOUR_CLASSES),
-             "source": str(npz_path), "licence": "research"}
+    index = {"records": kept, "skipped": skipped, "skipped_mixamo_rigs": mixamo, "vocabulary": VOCABULARY,
+             "behaviours": list(BEHAVIOUR_CLASSES), "source": str(npz_path), "licence": "research"}
     (out / "index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
-    return {"kept": len(kept), "skipped": skipped}
+    return {"kept": len(kept), "skipped": skipped, "skipped_mixamo_rigs": mixamo}

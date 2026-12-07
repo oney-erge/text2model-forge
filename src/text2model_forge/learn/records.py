@@ -140,8 +140,17 @@ def uniml3d_clip(cond: dict, clip: dict, spec: ArticulationSpec, *, name: str, l
                       name=name, source="uniml3d", licence=licence)
 
 
-def iter_uniml3d(root: Path | str, datasets: tuple[str, ...] = ("objaverse", "mixamo"), *, limit: int | None = None):
-    """Yield (object_type, cond, clip name, clip arrays, caption) from a downloaded ``features/`` tree."""
+EXCLUDED_UNIML3D_SUBSETS = frozenset({"mixamo", "truebones"})
+
+
+def iter_uniml3d(root: Path | str, datasets: tuple[str, ...] = ("objaverse",), *, limit: int | None = None):
+    """Yield (object_type, cond, clip name, clip arrays, caption) from a downloaded ``features/`` tree.
+
+    Only the ``objaverse`` subset may be read; the excluded subsets are refused (data-curation-plan rule 1.1).
+    """
+    refused = sorted(set(datasets) & EXCLUDED_UNIML3D_SUBSETS)
+    if refused:
+        raise ValueError(f"UniML3D subsets {refused} are excluded and may not be read")
     root = Path(root)
     count = 0
     for dataset in datasets:
