@@ -97,6 +97,12 @@ TURN_LAST_QUARTER_MAX = 0.6                                    # a measured turn
 # A performer who is a child: the take's caption says "A child" (Adult2Child names them `child013`).
 CHILD_PERFORMERS = {"adult2child": re.compile(r"-child\d+$", re.IGNORECASE)}
 BANNED = ("mixamo", "truebones")
+# 6A ruling, 7 December (labels against text): a source caption that names another gait, an apparatus or terrain is not
+# a plain walk or run, and the closed style list has no word for it, so the take is dropped rather than captioned as
+# one. 100STYLE is exempt: its own style phrase carries the gait into the caption (8.0a item 9).
+NOT_PLAIN_LOCOMOTION = re.compile(r"\b(?:skip(?:s|ping)?|beam|step(?:s|ping)? over|uneven terrain|stairs?|ladder"
+                                  r"|march(?:es|ing)?)\b", re.IGNORECASE)
+STYLE_PHRASE_SOURCES = {"100style"}
 # Reviewer ruling of 6 December, evening (data-curation-plan 8.0a item 9): D2.1's gate keeps only rest and skeleton checks
 # per take; what the motion does is judged per window, here, with a recorded reason for every drop.
 FROZEN_RANGE_H = 0.005          # no joint moves this far in the window: dead mocap (the stillest real idle moves 0.019 h)
@@ -445,6 +451,54 @@ class Row:
     array_sha256: str = ""
 
 
+TPOSE_LEVEL_H = 0.06            # 6A ruling, 7 December: both hands within this of their shoulder's height ...
+TPOSE_SPREAD = 0.92             # ... and the hands this far apart, as a share of the arms' full span: a T-pose
+CALIBRATION_GAP_FRAMES = 15     # a T-pose run at a take's end lasts until the pose is gone this long
+CALIBRATION_MARGIN_FRAMES = 15  # and the arms coming down (or going up) is skipped too
+
+
+def tpose_frames(spec: ArticulationSpec, positions: np.ndarray, h: float) -> np.ndarray | None:
+    """Per frame, whether both arms are held straight out at shoulder height (a capture's calibration pose). None when
+    the rig names no arms. The shoulder is the parent of the lower arm, which every humanoid reader names."""
+    sem = {j.semantic: n for n, j in enumerate(spec.joints) if j.semantic}
+    index = {j.joint_id: n for n, j in enumerate(spec.joints)}
+    if not all(k in sem for k in ("lower_arm_l", "lower_arm_r", "hand_l", "hand_r")):
+        return None
+    shoulder = [index.get(spec.joints[sem[f"lower_arm_{side}"]].parent_id) for side in "lr"]
+    if None in shoulder:
+        return None
+    sl, sr = positions[:, shoulder[0]], positions[:, shoulder[1]]
+    hl, hr = positions[:, sem["hand_l"]], positions[:, sem["hand_r"]]
+    level = (np.abs(hl[:, 2] - sl[:, 2]) < TPOSE_LEVEL_H * h) & (np.abs(hr[:, 2] - sr[:, 2]) < TPOSE_LEVEL_H * h)
+    span = np.linalg.norm(hl - sl, axis=1) + np.linalg.norm(hr - sr, axis=1) + np.linalg.norm(sl[:, :2] - sr[:, :2], axis=1)
+    return level & (np.linalg.norm(hl[:, :2] - hr[:, :2], axis=1) > TPOSE_SPREAD * span)
+
+
+def _run_end(mask: np.ndarray) -> int:
+    """Where a T-pose run that opens ``mask`` ends: the frame after its last T-pose before a gap of the set length."""
+    last, gap = -1, 0
+    for k, on in enumerate(mask):
+        if on:
+            last, gap = k, 0
+        else:
+            gap += 1
+            if gap >= CALIBRATION_GAP_FRAMES:
+                break
+    return last + 1
+
+
+def calibration_span(spec: ArticulationSpec, positions: np.ndarray, h: float) -> tuple[int, int]:
+    """Frames [start, end) of a take outside the calibration T-pose it opens or ends in (6A ruling, 7 December):
+    Kinder-Gator takes open in one, and windows cut from their start held it. A T-pose later in a take is motion."""
+    frames = len(positions)
+    mask = tpose_frames(spec, positions, h)
+    if mask is None or not mask.any():
+        return 0, frames
+    start = _run_end(mask) + CALIBRATION_MARGIN_FRAMES if mask[:3].any() else 0
+    end = frames - _run_end(mask[::-1]) - CALIBRATION_MARGIN_FRAMES if mask[-3:].any() else frames
+    return (start, end) if end > start else (0, 0)
+
+
 def _starts(frames: int, length: int) -> list[int]:
     starts = list(range(0, frames - length + 1, length // 2))
     if len(starts) <= MAX_WINDOWS_PER_TAKE:
@@ -529,12 +583,14 @@ def windows_of(take: Take, action: str | None, reading: dict[str, Any], family: 
                visual_required: bool, review: list[str]) -> tuple[list[Row], list[dict[str, Any]]]:
     """The take's windows. ``action=None`` (a measured source) gives each window its own measured action."""
     rows, dropped = [], []
-    frames = take.clip.frames
-    spans = [(subset, s, s + length) for subset, length in WINDOWS.items() for s in _starts(frames, length)]
+    first, last = calibration_span(take.spec, take.positions, take.h)     # a calibration T-pose is never a window
+    frames = last - first
+    spans = [(subset, first + s, first + s + length) for subset, length in WINDOWS.items() for s in _starts(frames, length)]
     if frames < WINDOWS["standard"]:
-        spans = [("short", 0, frames)] if frames >= MIN_FRAMES else []
+        spans = [("short", first, last)] if frames >= MIN_FRAMES else []
         if not spans:
-            dropped.append({"take_id": take.take_id, "reason": f"shorter than {MIN_FRAMES} frames"})
+            dropped.append({"take_id": take.take_id, "reason": f"shorter than {MIN_FRAMES} frames"
+                            + (" outside its calibration T-pose" if (first, last) != (0, take.clip.frames) else "")})
     style = reading.get("style") if reading.get("style") in ({"neutral"} | set(T.STYLES)) or str(
         reading.get("style", "")).startswith("animal:") else T.detect_style(take.caption, family)
     for subset, start, end in spans:
@@ -801,6 +857,11 @@ def run(converted_dirs: list[Path], *, prepare: bool = False, seed: int = 1729, 
         if action not in T.ACTIONS:
             dropped.append({"take_id": take.take_id, "reason": f"action {action!r} is not in the taxonomy (step 8)"})
             agreement["other"] += 1
+            continue
+        if (T.ACTIONS[action].locomotion and take.source_id not in STYLE_PHRASE_SOURCES
+                and NOT_PLAIN_LOCOMOTION.search(take.caption or "")):
+            dropped.append({"take_id": take.take_id, "reason": f"caption names a gait, apparatus or terrain {action} does not "
+                                                               f"cover (6A ruling): {take.caption[:60]!r}"})
             continue
         if family not in T.ACTIONS[action].tier:
             review.append({"take_id": take.take_id, "reason": f"no ({family}, {action}) cell in the taxonomy", "family": family})

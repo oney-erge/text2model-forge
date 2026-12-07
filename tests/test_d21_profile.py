@@ -580,3 +580,67 @@ def test_a_100style_take_is_captioned_with_its_own_style(tmp_path: Path) -> None
     assert ", hopping on the left foot." in captions["100style-LeftHop_FW"]
     assert len(T.STYLE_PHRASES_100STYLE) == 100 and T.STYLE_PHRASES_100STYLE["neutral"] == ""
     assert T.style_phrase_100style("neutral style: Normal walking. walking forwards.") == ""
+
+
+# --------------------------------------------------------------------------- calibration T-poses (6A ruling, 7 December)
+
+
+def _arms_out(spec, clip, frames: int, at: int):
+    """``frames`` frames of the rig standing with both upper arms raised to horizontal, at the root of frame ``at``."""
+    from text2model_forge.articulation.motion import MotionClip, rest_world
+
+    rest = rest_world(spec)[:, :3, 3]
+    sem = {j.semantic: n for n, j in enumerate(spec.joints) if j.semantic}
+    rotations = np.tile(np.array([0.0, 0.0, 0.0, 1.0]), (frames, len(clip.joint_ids), 1))
+    order = {j: n for n, j in enumerate(clip.joint_ids)}
+    for side, sign in (("l", 1.0), ("r", -1.0)):
+        upper = spec.joints[sem[f"lower_arm_{side}"]].parent_id
+        shoulder, hand = rest[[n for n, j in enumerate(spec.joints) if j.joint_id == upper][0]], rest[sem[f"hand_{side}"]]
+        angle = np.arctan2(shoulder[2] - hand[2], abs(hand[0] - shoulder[0]))          # down from horizontal
+        half = -sign * angle / 2                                                        # raise it about the forward axis
+        rotations[:, order[upper]] = [0.0, np.sin(half), 0.0, np.cos(half)]
+    root = np.tile(clip.root_translation[at], (frames, 1))
+    return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations, root_translation=root)
+
+
+def test_a_take_that_opens_and_ends_in_a_calibration_t_pose_is_windowed_between_them(tmp_path: Path) -> None:
+    from text2model_forge.articulation.motion import MotionClip, clip_world, joint_positions
+
+    configure(tmp_path)
+    spec = make_rig("humanoid", seed=1)
+    walk, _ = synthesize(parse(WALK)[0].model_copy(update={"duration_s": 9.0}), spec)
+    lead, tail = _arms_out(spec, walk, 40, 0), _arms_out(spec, walk, 30, walk.frames - 1)
+    clip = MotionClip(fps=walk.fps, joint_ids=list(walk.joint_ids),
+                      rotations=np.concatenate([lead.rotations, walk.rotations, tail.rotations]),
+                      root_translation=np.concatenate([lead.root_translation, walk.root_translation, tail.root_translation]))
+    h = float(standing_height(spec))
+    mask = P.tpose_frames(spec, joint_positions(clip_world(spec, clip)), h)
+    assert mask[:40].all() and not mask[40:-30].any() and mask[-30:].all()           # the detector sees only the T-poses
+    first, last = P.calibration_span(spec, joint_positions(clip_world(spec, clip)), h)
+    assert (first, last) == (40 + P.CALIBRATION_MARGIN_FRAMES, clip.frames - 30 - P.CALIBRATION_MARGIN_FRAMES)
+    assert P.calibration_span(spec, joint_positions(clip_world(spec, walk)), h) == (0, walk.frames)
+    pc._save_converted(tmp_path / "converted" / "adult2child" / "a2c-t.npz", spec, clip, source_id="adult2child",
+                       take_id="a2c-t", performer_id="adult01", rig_id="adult2child-adult01", caption_original="walk",
+                       fps_source=30.0, units_to_m=1.0, rest_height=h, ground_z_source=0.0, transform=np.eye(4),
+                       provenance=pc._provenance_json("adult2child", category="bipedal"), flags={}, measurements={})
+    (tmp_path / "caption_ai.jsonl").write_text(json.dumps({"take_id": "a2c-t", "action": "walk_forward", "style": "neutral"}) + "\n",
+                                               encoding="utf-8")
+    P.run(sorted((tmp_path / "converted").glob("*")), overwrite=True)
+    rows = [json.loads(line) for line in (tmp_path / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows and min(r["window"]["start_frame"] for r in rows) == first
+    assert max(r["window"]["end_frame"] for r in rows) <= last
+
+
+def test_a_walk_whose_caption_names_terrain_or_another_gait_is_not_a_plain_walk(tmp_path: Path) -> None:
+    configure(tmp_path)
+    takes = {"cmu-01-plain": ("cmu-mocap", "walk forward"), "cmu-02-terrain": ("cmu-mocap", "walk on uneven terrain"),
+             "a2c-03-skip": ("adult2child", "pose child 002 skip"), "100style-Skip_FW": ("100style", "skip style: Skipping. walking forwards.")}
+    for n, (take_id, (source, caption)) in enumerate(takes.items()):
+        _save(tmp_path, source, take_id, f"0{n}", "humanoid", parse(WALK)[0], caption, seed=10 + n)
+    (tmp_path / "caption_ai.jsonl").write_text(
+        "".join(json.dumps({"take_id": t, "action": "walk_forward", "style": "neutral"}) + "\n" for t in takes), encoding="utf-8")
+    P.run(sorted((tmp_path / "converted").glob("*")), overwrite=True)
+    kept = {json.loads(line)["take_id"] for line in (tmp_path / "manifest.jsonl").read_text(encoding="utf-8").splitlines()}
+    assert kept == {"cmu-01-plain", "100style-Skip_FW"}                 # 100STYLE's phrase carries its gait
+    dropped = [json.loads(line) for line in (tmp_path / "dropped.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {d["take_id"] for d in dropped if d["reason"].startswith("caption names")} == {"cmu-02-terrain", "a2c-03-skip"}
