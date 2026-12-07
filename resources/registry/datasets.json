@@ -1,0 +1,4142 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-05",
+  "about": "Training-data survey for the Forge's learned models (T1 anatomy/rigging, T2 text-to-motion, T3 motion critic). One entry per dataset; `verdict` answers 'may weights trained on it ship in the Apache-2.0 Forge?'. Not legal advice: see docs/dataset-survey.md. Refresh with `python -m text2model_forge.learn.dataset_survey refresh`.",
+  "verdicts": {
+    "yes": "Permissive licence (CC0, CC BY, MIT/Apache, ODC-BY or explicit commercial permission) and no ML restriction found. Train and ship, with attribution where required.",
+    "per-item": "A collection whose items carry their own licences. Train only on items whose own licence is permissive, after per-item checks (and the Mixamo-rig check).",
+    "research-only": "Non-commercial or academic-only terms, without an outright ML ban. Usable for internal experiments; weights must not ship in the Forge.",
+    "paid": "A commercial licence that covers training can be bought.",
+    "ask": "No usable licence found, or the terms are silent or contradictory. Ask the authors in writing before any use.",
+    "no": "Terms explicitly bar ML training, the data has no rights holder's permission (ripped assets), or it derives from such data. Never use."
+  },
+  "fits": {
+    "direct": "Our readers already handle it; retarget to Forge rigs.",
+    "convert": "Needs a format or skeleton conversion (SMPL/FBX/glTF to a Forge rig).",
+    "derive": "Needs extraction: pose estimation from video, or rig/part labels from meshes.",
+    "reference": "Benchmark or evaluation use only."
+  },
+  "datasets": [
+    {
+      "id": "cmu-mocap",
+      "name": "CMU Graphics Lab Motion Capture Database",
+      "group": "Human motion",
+      "data": "Optical mocap, ASF/AMC skeletons, trial descriptions",
+      "size": "2,605 trials, 144 subjects (~9 h)",
+      "year": 2003,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "direct",
+      "licence": "Free for research and inside commercially sold products; no resale of the data",
+      "licence_url": "http://mocap.cs.cmu.edu/",
+      "verdict": "yes",
+      "why": "Terms allow use in commercial products; no ML restriction. In use (D1.1).",
+      "status": "in use",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "accad",
+      "name": "ACCAD Open Motion Project",
+      "group": "Human motion",
+      "data": "Optical mocap, BVH",
+      "size": "~300 files, 3 performers (+ figure sets)",
+      "year": 2017,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "direct",
+      "licence": "CC BY 3.0",
+      "licence_url": "https://accad.osu.edu/research/motion-lab/mocap-system-and-data",
+      "verdict": "yes",
+      "why": "CC BY; attribution in ATTRIBUTION.md. In use (D1.1).",
+      "status": "in use",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {
+          "permissive": [
+            "Motion Capture Data\n Break Dancer 1: mov | c3d | tvd | txt \n Dance Motion 1: mov | c3d | txt \n Female 1 (81 files): bvh | pdf \n Female 1 General (18 files, subject calibration): c3d | pdf \n Female 1 Gestures (6 files, su"
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "yes",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "100style",
+      "name": "100STYLE",
+      "group": "Human motion",
+      "data": "Optical mocap BVH, 100 locomotion styles, phase labels",
+      "size": "~4M frames, 810 clips (~22 h)",
+      "year": 2022,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "direct",
+      "licence": "CC BY 4.0 (project page)",
+      "licence_url": "https://ianxmason.github.io/100style/",
+      "verdict": "yes",
+      "why": "CC BY 4.0 on the project page; confirm the Zenodo record shows the same before download. Best permissive source of styled locomotion.",
+      "status": "candidate",
+      "paper": "Real-Time Style Modelling of Human Locomotion via Feature-Wise Transformations and Local Motion Phases",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "citations": 90,
+        "scan": {
+          "ml_mention": [
+            "Researching artificial intelligence and machine learning."
+          ],
+          "permissive": [
+            "This work is licensed under a Creative Commons Attribution 4.0 International License ."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "yes",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "hdm05",
+      "name": "HDM05 (MPI)",
+      "group": "Human motion",
+      "data": "Optical mocap C3D/ASF/AMC, 70 motion classes",
+      "size": "~1,500 clips, 5 actors (~3 h)",
+      "year": 2007,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "direct",
+      "licence": "CC BY-SA 3.0",
+      "licence_url": "https://resources.mpi-inf.mpg.de/HDM05/",
+      "verdict": "yes",
+      "why": "CC BY-SA: share-alike may reach adapted data we redistribute. Dropped from D2.1 on 6 December 2026: the host returns HTTP 403 for every page and file, also in a browser; record doi:10.17616/R38P9K.",
+      "status": "unavailable",
+      "paper": "Documentation Mocap Database HDM05",
+      "checked": "2026-12-06 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned no response"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "aistpp",
+      "name": "AIST++",
+      "group": "Human motion",
+      "data": "SMPL fits + 3D keypoints of dance from multi-view video, 10 genres",
+      "size": "1,408 sequences (~5.2 h)",
+      "year": 2021,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Annotations CC BY 4.0 (Google); videos and music under AIST Dance Video DB terms",
+      "licence_url": "https://google.github.io/aistplusplus_dataset/factsfigures.html",
+      "verdict": "yes",
+      "why": "Use the motion annotations only; never the videos or music. SMPL fits need conversion to a Forge rig without the SMPL model files.",
+      "status": "candidate",
+      "paper": "AI Choreographer: Music Conditioned 3D Dance Generation with AIST++",
+      "github": "google/aistplusplus_api",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 391,
+          "licence_tag": "apache-2.0",
+          "pushed": "2023-04-10T00:02:26Z"
+        },
+        "citations": 615,
+        "scan": {
+          "permissive": [
+            "The annotations are licensed by Google LLC under CC BY 4.0 license."
+          ]
+        },
+        "licence_tag": "apache-2.0",
+        "suggested": "yes",
+        "needs_review": false
+      },
+      "reviewed": {
+        "date": "2026-12-05",
+        "suggested": "no",
+        "note": "False alarm: 'training set does not overlap'. Annotations CC BY 4.0."
+      }
+    },
+    {
+      "id": "sam-spatial-audio",
+      "name": "SAM (spatial-audio-driven motion)",
+      "group": "Human motion",
+      "data": "Vicon mocap C3D/BVH at 120 fps + spatial audio",
+      "size": ">9 h",
+      "year": 2025,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "direct",
+      "licence": "CC BY 4.0 (dataset card licence field)",
+      "licence_url": "https://huggingface.co/datasets/JimSYXu/SAM",
+      "verdict": "yes",
+      "why": "Confirmed at the source 6 December 2026: the Hugging Face card's licence field is cc-by-4.0. Take the BVH only.",
+      "status": "candidate",
+      "hf": "JimSYXu/SAM",
+      "checked": "2026-12-06 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "hf": {
+          "downloads": 160,
+          "likes": 0,
+          "gated": false,
+          "licence_tag": "cc-by-4.0"
+        },
+        "scan": {
+          "permissive": [
+            "---\nlicense: cc-by-4.0\nlanguage:",
+            "SAM \n Like 0 \n \n Languages: English \n \n Size: 10K<n<100K \n \n Tags: code \n \n License: cc-by-4.0 \n \n \n \n \n \n \n Dataset card Files Files and versions xet \n Community"
+          ]
+        },
+        "licence_tag": "cc-by-4.0",
+        "suggested": "yes",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "adult2child",
+      "name": "Adult2Child",
+      "group": "Human motion",
+      "data": "Mocap of adults acting as children (style)",
+      "size": "973 clips (~3.1 h)",
+      "year": 2020,
+      "for": [
+        "T2"
+      ],
+      "fit": "direct",
+      "licence": "CC BY 4.0 (Zenodo record 4079507)",
+      "licence_url": "https://zenodo.org/records/4079507",
+      "verdict": "yes",
+      "why": "Confirmed at the source 6 December 2026: Zenodo Rights CC BY 4.0 (Kinder-Gator 2.0). Children's motion: rare.",
+      "status": "candidate",
+      "checked": "2026-12-06 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence_url is a secondary source (e.g. a community list): not scanned"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "scan": false
+    },
+    {
+      "id": "emm",
+      "name": "Environment-aware Motion Matching data",
+      "group": "Human motion",
+      "data": "Locomotion mocap among obstacles",
+      "size": "60 clips (~0.85 h)",
+      "year": 2025,
+      "for": [
+        "T2"
+      ],
+      "fit": "direct",
+      "licence": "CC BY 4.0 (Zenodo record 17220516, data only)",
+      "licence_url": "https://zenodo.org/records/17220516",
+      "verdict": "yes",
+      "why": "Confirmed at the source 6 December 2026: Zenodo Rights CC BY 4.0 for the data (the website is CC BY-SA).",
+      "status": "candidate",
+      "paper": "Environment-aware Motion Matching",
+      "checked": "2026-12-06 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence_url is a secondary source (e.g. a community list): not scanned"
+        ],
+        "citations": 4,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "scan": false
+    },
+    {
+      "id": "edinburgh-locomotion",
+      "name": "Edinburgh locomotion (Holden et al.)",
+      "group": "Human motion",
+      "data": "Locomotion mocap BVH",
+      "size": "47 clips (~0.3 h)",
+      "year": 2016,
+      "for": [
+        "T2"
+      ],
+      "fit": "direct",
+      "licence": "none stated at the source",
+      "licence_url": "https://theorangeduck.com/page/deep-learning-framework-character-motion-synthesis-and-editing",
+      "verdict": "ask",
+      "why": "Checked 6 December 2026: the official page states no terms, and the archive bundles other labs' mocap. Not used; CMU and HDM05 come from their own sources.",
+      "status": "candidate",
+      "paper": "A Deep Learning Framework for Character Motion Synthesis and Editing",
+      "checked": "2026-12-06 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence_url is a secondary source (e.g. a community list): not scanned"
+        ],
+        "citations": 2,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "scan": false
+    },
+    {
+      "id": "robomocap",
+      "name": "RoboMoCap",
+      "group": "Human motion",
+      "data": "Optical marker mocap + egocentric cameras, whole body",
+      "size": "200+ h, 14 subjects",
+      "year": 2026,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "CC BY 4.0 per community list; not found at the source",
+      "licence_url": "https://arxiv.org/abs/2611.10994",
+      "verdict": "ask",
+      "why": "Would be the largest permissive mocap set by far; confirm the licence at the release page first (high priority).",
+      "status": "candidate",
+      "paper": "RoboMoCap: A Large-Scale Whole-Body Motion Capture Dataset with Egocentric Vision for Robot Learning",
+      "checked": "2026-12-05 (paper only)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned no response"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "kit-ml",
+      "name": "KIT Motion-Language",
+      "group": "Human motion",
+      "data": "Mocap (KIT Whole-Body DB) + crowd-sourced sentences",
+      "size": "3,911 motions, 6,278 texts (~11 h)",
+      "year": 2016,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Not stated on the download page",
+      "licence_url": "https://motion-annotation.humanoids.kit.edu/dataset/",
+      "verdict": "ask",
+      "why": "Classic benchmark without a stated licence; the KIT database host did not resolve on 2026-12-05. Ask KIT H2T.",
+      "status": "candidate",
+      "paper": "The KIT Motion-Language Dataset",
+      "checked": "2026-12-05 (source, no licence found)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "citations": 334,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "bones-seed",
+      "name": "BONES-SEED (Bones Studio)",
+      "group": "Human motion",
+      "data": "Studio mocap, SOMA and Unitree G1 formats",
+      "size": "71,132 motions (+71,088 mirrored), 522 actors (~144 h)",
+      "year": 2026,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "Gated custom BONES-SEED License: academic research and qualifying startups; commercial licence separate",
+      "licence_url": "https://huggingface.co/datasets/bones-studio/seed",
+      "verdict": "ask",
+      "why": "Large, clean and recent; terms are a custom gated licence. Read LICENSE.md and ask licensing@bones.studio whether an open-source tool qualifies.",
+      "status": "candidate",
+      "hf": "bones-studio/seed",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "hf": {
+          "downloads": 20146,
+          "likes": 598,
+          "gated": true,
+          "licence_tag": "other"
+        },
+        "scan": {},
+        "licence_tag": "other",
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "amass",
+      "name": "AMASS",
+      "group": "Human motion",
+      "data": "SMPL fits of 15+ mocap datasets",
+      "size": "11,000+ motions (~41.5 h)",
+      "year": 2019,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "MPI non-commercial scientific research licence; registration",
+      "licence_url": "https://amass.is.tue.mpg.de/license.html",
+      "verdict": "no",
+      "why": "Licence text: 'prohibits the use of the Dataset to train methods/algorithms/neural networks/etc. for commercial use of any kind'. Commercial licence via ps-license@tue.mpg.de.",
+      "status": "excluded",
+      "paper": "AMASS: Archive of Motion Capture as Surface Shapes",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "citations": 1366,
+        "scan": {
+          "noncommercial": [
+            "License\n\r\n Dataset Copyright License for non-commercial scientific research purposes\n\r\n Please read carefully the following terms and conditions and any accompanying documentation before you download and/or use the AMASS",
+            "To use the Dataset for the sole purpose of performing non-commercial scientific research, non-commercial education, or non-commercial artistic projects;"
+          ],
+          "research_only": [
+            "License\n\r\n Dataset Copyright License for non-commercial scientific research purposes\n\r\n Please read carefully the following terms and conditions and any accompanying documentation before you download and/or use the AMASS"
+          ],
+          "ml_restriction": [
+            "This license also prohibits the use of the Dataset to train methods/algorithms/neural networks/etc."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "no",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "humanml3d",
+      "name": "HumanML3D",
+      "group": "Human motion",
+      "data": "AMASS + HumanAct12 motions with crowd-sourced captions",
+      "size": "14,616 motions, 44,970 texts (~28.6 h)",
+      "year": 2022,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Captions and code MIT; motions under AMASS/HumanAct12 terms",
+      "licence_url": "https://github.com/EricGuo5513/HumanML3D",
+      "verdict": "no",
+      "why": "The standard benchmark, but every motion comes from AMASS, which bars training for commercial use.",
+      "status": "excluded",
+      "paper": "Generating Diverse and Natural 3D Human Motions from Text",
+      "github": "EricGuo5513/HumanML3D",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 1579,
+          "licence_tag": "mit",
+          "pushed": "2024-08-18T00:18:36Z"
+        },
+        "citations": 740,
+        "scan": {
+          "permissive": [
+            "ericguo5513.github.io/text-to-motion/ \n Topics \n dataset deep-learning motion-generation text-annotation \n Resources \n Readme \n MIT license \n Activity",
+            "Repository files navigation\n \n README \n MIT license \n \n More items \n \n \n HumanML3D: 3D Human Motion-Language Dataset"
+          ]
+        },
+        "licence_tag": "mit",
+        "suggested": "yes",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "babel",
+      "name": "BABEL",
+      "group": "Human motion",
+      "data": "Frame-level action labels on AMASS",
+      "size": "~43.5 h, 250+ action categories",
+      "year": 2021,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "MPI non-commercial; motions under AMASS terms",
+      "licence_url": "https://babel.is.tue.mpg.de/",
+      "verdict": "no",
+      "why": "Built on AMASS.",
+      "status": "excluded",
+      "paper": "BABEL: Bodies, Action and Behavior with English Labels",
+      "checked": "prior knowledge, not re-read 2026-12-05",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "citations": 222,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "motion-x",
+      "name": "Motion-X / Motion-X++",
+      "group": "Human motion",
+      "data": "Whole-body SMPL-X motion from video + text",
+      "size": "81.1K sequences (Motion-X), 120.5K (++)",
+      "year": 2023,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "CC BY-NC-SA 4.0 annotations + each sub-dataset's licence; form-gated",
+      "licence_url": "https://github.com/IDEA-Research/Motion-X",
+      "verdict": "research-only",
+      "why": "Non-commercial, and sub-datasets (AMASS, GRAB, HuMMan) add their own restrictions.",
+      "status": "excluded",
+      "paper": "Motion-X: A Large-scale 3D Expressive Whole-body Human Motion Dataset",
+      "github": "IDEA-Research/Motion-X",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 908,
+          "licence_tag": null,
+          "pushed": "2025-03-03T12:29:28Z"
+        },
+        "citations": 47,
+        "scan": {
+          "ml_mention": [
+            "- Others: Motion pretraining, multi-modality pre-trained models for motion understanding and generation, etc.",
+            "Others: Motion pretraining, multi-modality pre-trained models for motion understanding and generation, etc."
+          ],
+          "noncommercial": [
+            "Please fill out [this form](https://docs.google.com/forms/d/e/1FAIpQLSeb1DwnzGPxXWWjXr8cLFPAYd3ZHlWUtRDAzYoGvAKmS4uBlA/viewform) to request authorization to use Motion-X for non-commercial purposes.",
+            "Please fill out this form to request authorization to use Motion-X for non-commercial purposes."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "motionmillion",
+      "name": "MotionMillion",
+      "group": "Human motion",
+      "data": "Motion extracted from web video + text",
+      "size": "~2M sequences (~2,000 h)",
+      "year": 2025,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "CC BY-NC-SA 4.0; gated",
+      "licence_url": "https://huggingface.co/datasets/InternRobotics/MotionMillion",
+      "verdict": "research-only",
+      "why": "Largest open text-motion set; non-commercial.",
+      "status": "excluded",
+      "paper": "Go to Zero: Towards Zero-shot Motion Generation with Million-scale Data",
+      "hf": "InternRobotics/MotionMillion",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "hf": {
+          "downloads": 908,
+          "likes": 58,
+          "gated": true,
+          "licence_tag": null
+        },
+        "citations": 29,
+        "scan": {
+          "noncommercial": [
+            "MotionMillion COMMUNITY LICENSE AGREEMENT</h3>\\n<p>MotionMillion Release Date: July 30, 2025 All the data and code within this repo are under <a href=\\\"https://creativecommons.org/licenses/by-nc-sa/4.0/\\\" rel=\\\"nofollow\\",
+            "MotionMillion Release Date: July 30, 2025 All the data and code within this repo are under CC BY-NC-SA 4.0 ."
+          ],
+          "share_alike": [
+            "MotionMillion COMMUNITY LICENSE AGREEMENT</h3>\\n<p>MotionMillion Release Date: July 30, 2025 All the data and code within this repo are under <a href=\\\"https://creativecommons.org/licenses/by-nc-sa/4.0/\\\" rel=\\\"nofollow\\",
+            "MotionMillion Release Date: July 30, 2025 All the data and code within this repo are under CC BY-NC-SA 4.0 ."
+          ],
+          "ml_mention": [
+            "@inproceedings{fieraru2021learning,\n title={Learning complex 3D human self-contact},\n author={Fieraru, Mihai and Zanfir, Mihai and Oneata, Elisabeta and Popa, Alin-Ionut and Olaru, Vlad and Sminchisescu, Cristian},\n book"
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "romo",
+      "name": "RoMo (+ RoMo Hands)",
+      "group": "Human motion",
+      "data": "Motion + text",
+      "size": "813,938 sequences (~1,238 h)",
+      "year": 2026,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "CC BY-NC 4.0",
+      "licence_url": "https://romodataset.github.io/",
+      "verdict": "research-only",
+      "why": "Non-commercial.",
+      "status": "excluded",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {
+          "ml_mention": [
+            "Generative models in other fields scaled because the community shared large, well-curated data and agreed on how to measure progress.",
+            "Researchers choose between high-fidelity motion capture that is too small for modern generative models and\n in-the-wild collections dominated by static or low-quality sequences."
+          ],
+          "noncommercial": [
+            "RoMo and RoMo Hands are released under CC BY-NC 4.0 for non-commercial research use."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "opent2m",
+      "name": "OpenT2M",
+      "group": "Human motion",
+      "data": "Motion from video + text",
+      "size": ">1M sequences (~2,800 h)",
+      "year": 2026,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Not found; sources include 3DPW and Ego-Exo4D (restricted)",
+      "licence_url": "https://arxiv.org/abs/2603.18623",
+      "verdict": "ask",
+      "why": "Likely inherits non-commercial terms from its video sources.",
+      "status": "candidate",
+      "paper": "OpenT2M: No-frill Motion Generation with Open-source, Large-scale, High-quality Data",
+      "checked": "2026-12-05 (paper only)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned no response"
+        ],
+        "citations": 4,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "snapmogen",
+      "name": "SnapMoGen",
+      "group": "Human motion",
+      "data": "Mocap + expressive captions",
+      "size": "20k clips (~43.7 h)",
+      "year": 2025,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Snap Inc. non-commercial licence",
+      "licence_url": "https://github.com/Shimingyi/awesome-animation-datasets",
+      "verdict": "research-only",
+      "why": "Non-commercial.",
+      "status": "excluded",
+      "paper": "SnapMoGen: Human Motion Generation from Expressive Texts",
+      "checked": "2026-12-05 (community list)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence_url is a secondary source (e.g. a community list): not scanned"
+        ],
+        "citations": 10,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "scan": false
+    },
+    {
+      "id": "embody3d",
+      "name": "Embody 3D (Meta)",
+      "group": "Human motion",
+      "data": "Multi-person body, hand and face motion",
+      "size": "~500 h, 9,151 clips",
+      "year": 2025,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Meta non-commercial research licence",
+      "licence_url": "https://github.com/Shimingyi/awesome-animation-datasets",
+      "verdict": "research-only",
+      "why": "Non-commercial.",
+      "status": "excluded",
+      "checked": "2026-12-05 (community list)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence_url is a secondary source (e.g. a community list): not scanned"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "scan": false
+    },
+    {
+      "id": "hiphi",
+      "name": "HiPHI (Noitom)",
+      "group": "Human motion",
+      "data": "High-precision inertial/optical mocap",
+      "size": "~309 h, 18k clips",
+      "year": 2026,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "ModalityNet Open Research License v1.0 (non-commercial)",
+      "licence_url": "https://github.com/Shimingyi/awesome-animation-datasets",
+      "verdict": "research-only",
+      "why": "Non-commercial research licence.",
+      "status": "excluded",
+      "checked": "2026-12-05 (community list)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence_url is a secondary source (e.g. a community list): not scanned"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "scan": false
+    },
+    {
+      "id": "seamless-interaction",
+      "name": "Seamless Interaction (Meta)",
+      "group": "Human motion",
+      "data": "Dyadic conversation video + body/face motion",
+      "size": "~4,000 h",
+      "year": 2025,
+      "for": [
+        "T2"
+      ],
+      "fit": "derive",
+      "licence": "CC BY-NC 4.0",
+      "licence_url": "https://github.com/Shimingyi/awesome-animation-datasets",
+      "verdict": "research-only",
+      "why": "Non-commercial; conversational gestures only.",
+      "status": "excluded",
+      "paper": "Seamless Interaction: Dyadic Audiovisual Motion Modeling and Large-Scale Dataset",
+      "checked": "2026-12-05 (community list)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence_url is a secondary source (e.g. a community list): not scanned"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "scan": false
+    },
+    {
+      "id": "interhuman",
+      "name": "InterHuman (InterGen)",
+      "group": "Human motion",
+      "data": "Two-person interaction mocap + text",
+      "size": "7,779 interactions (~20.9 h)",
+      "year": 2023,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "CC BY-NC-SA 4.0; redistribution prohibited",
+      "licence_url": "https://github.com/tr3e/InterGen",
+      "verdict": "research-only",
+      "why": "Non-commercial.",
+      "status": "excluded",
+      "paper": "InterGen: Diffusion-based Multi-human Motion Generation under Complex Interactions",
+      "github": "tr3e/InterGen",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 335,
+          "licence_tag": null,
+          "pushed": "2024-07-20T02:05:00Z"
+        },
+        "citations": 148,
+        "scan": {
+          "ml_mention": [
+            "We further introduce two novel regularization terms to encode spatial relations, equipped with a corresponding damping scheme during the training of our interaction diffusion model."
+          ],
+          "noncommercial": [
+            "It is made available under [Creative Commons BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode) license.",
+            "You can access the dataset in our [webpage](https://tr3e.github.io/intergen-page/) with the google drive link for **non-commercial purposes**, as long as you give appropriate credit by **citing our paper** and **indicati"
+          ],
+          "share_alike": [
+            "It is made available under [Creative Commons BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode) license.",
+            "## Licenses\n<a rel=\"license\" href=\"http://creativecommons.org/licenses/by-nc-sa/4.0/\"><img alt=\"Creative Commons License\" style=\"border-width:0\" src=\"https://i.creativecommons.org/l/by-nc-sa/4.0/80x15.png\" /></a><br />Th"
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "inter-x",
+      "name": "Inter-X",
+      "group": "Human motion",
+      "data": "Two-person interaction mocap + text",
+      "size": "11k clips (~37.5 h)",
+      "year": 2024,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Research use only",
+      "licence_url": "https://github.com/Shimingyi/awesome-animation-datasets",
+      "verdict": "research-only",
+      "why": "Research only.",
+      "status": "excluded",
+      "paper": "Inter-X: Towards Versatile Human-Human Interaction Analysis",
+      "checked": "2026-12-05 (community list)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence_url is a secondary source (e.g. a community list): not scanned"
+        ],
+        "citations": 143,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "scan": false
+    },
+    {
+      "id": "lafan1",
+      "name": "LaFAN1 (Ubisoft La Forge)",
+      "group": "Human motion",
+      "data": "Studio mocap BVH, locomotion and actions",
+      "size": "77 sequences, 496,672 frames (~4.6 h), 5 subjects",
+      "year": 2020,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "direct",
+      "licence": "CC BY-NC-ND 4.0",
+      "licence_url": "https://github.com/ubisoft/ubisoft-laforge-animation-dataset",
+      "verdict": "research-only",
+      "why": "Non-commercial, no derivatives.",
+      "status": "excluded",
+      "paper": "Robust Motion In-betweening",
+      "github": "ubisoft/ubisoft-laforge-animation-dataset",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 1671,
+          "licence_tag": null,
+          "pushed": "2022-09-10T09:16:51Z"
+        },
+        "citations": 296,
+        "scan": {
+          "noncommercial": [
+            "This dataset can be used under the Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International Public License (see license.txt).",
+            "This dataset can be used under the Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International Public License (see license.txt)."
+          ],
+          "no_derivatives": [
+            "This dataset can be used under the Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International Public License (see license.txt).",
+            "This dataset can be used under the Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International Public License (see license.txt)."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "bandai-namco",
+      "name": "Bandai Namco Research Motiondataset 1+2",
+      "group": "Human motion",
+      "data": "Studio mocap BVH, actions in many styles",
+      "size": "~3,100 clips (~3.9 h), 3 actors",
+      "year": 2022,
+      "for": [
+        "T2"
+      ],
+      "fit": "direct",
+      "licence": "CC BY-NC 4.0 (repository README; some press says NC-ND)",
+      "licence_url": "https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset",
+      "verdict": "research-only",
+      "why": "Non-commercial.",
+      "status": "excluded",
+      "github": "BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 3410,
+          "licence_tag": null,
+          "pushed": "2023-07-04T05:40:13Z"
+        },
+        "scan": {
+          "ml_mention": [
+            "These can be used as training data for MST models.",
+            "These can be used as training data for MST models."
+          ],
+          "noncommercial": [
+            "- Bandai-Namco-Research-Motiondataset-1: [CC BY-NC 4.0](dataset/Bandai-Namco-Research-Motiondataset-1/LICENSE)",
+            "- Bandai-Namco-Research-Motiondataset-2: [CC BY-NC 4.0](dataset/Bandai-Namco-Research-Motiondataset-2/LICENSE)"
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "zeroeggs",
+      "name": "ZeroEGGS (Ubisoft)",
+      "group": "Human motion",
+      "data": "Speech + gesture mocap, 19 styles",
+      "size": "67 clips (~2.2 h)",
+      "year": 2022,
+      "for": [
+        "T2"
+      ],
+      "fit": "direct",
+      "licence": "CC BY-NC-ND 4.0",
+      "licence_url": "https://github.com/ubisoft/ubisoft-laforge-ZeroEGGS",
+      "verdict": "research-only",
+      "why": "Non-commercial, no derivatives.",
+      "status": "excluded",
+      "paper": "ZeroEGGS: Zero-shot Example-based Gesture Generation from Speech",
+      "github": "ubisoft/ubisoft-laforge-ZeroEGGS",
+      "checked": "2026-12-05 (community list)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 434,
+          "licence_tag": null,
+          "pushed": "2026-11-24T18:07:26Z"
+        },
+        "citations": 101,
+        "scan": {
+          "noncommercial": [
+            "[![Paper](https://img.shields.io/badge/CGF-2023-orange.svg)](https://doi.org/10.1111/cgf.14734)\n[![arXiv](https://img.shields.io/badge/arXiv-2209.07556-b31b1b.svg)](https://arxiv.org/abs/2209.07556)\n[![Video](https://img",
+            "The Geno\ncharacter is free for non-commercial research use and is not redistributed in this repository;"
+          ],
+          "ml_mention": [
+            "Pre-trained models are in `data/outputs/v1` (example-based) and `data/outputs/v2` (label-based).",
+            "After training is finished or using provided pretrained models (provided in `data/outputs`), you can generate gestures\ngiven speech and style as input using `zeggs-generate`."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      },
+      "reviewed": {
+        "date": "2026-12-05",
+        "suggested": "no",
+        "note": "False alarm ('styles it never saw in training'); recorded NC-ND stands."
+      }
+    },
+    {
+      "id": "beat",
+      "name": "BEAT / BEAT2",
+      "group": "Human motion",
+      "data": "Speech + full-body gesture mocap",
+      "size": "~76 h, 30 speakers",
+      "year": 2022,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Non-commercial (BEAT); BEAT2 contradictory (Apache-2.0 claims vs CC BY-NC-SA)",
+      "licence_url": "https://github.com/PantoMatrix/PantoMatrix",
+      "verdict": "research-only",
+      "why": "Treat as non-commercial until the authors resolve the conflict.",
+      "status": "excluded",
+      "paper": "BEAT: A Large-Scale Semantic and Emotional Multi-Modal Dataset for Conversational Gestures Synthesis",
+      "checked": "2026-12-05 (secondary sources)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "citations": 178,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "finedance",
+      "name": "FineDance",
+      "group": "Human motion",
+      "data": "Dance mocap (FBX, SMPL) + music",
+      "size": "14.6 h (7.7 h public), 22 genres",
+      "year": 2023,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Non-commercial scientific research licence",
+      "licence_url": "https://github.com/THUSIGSICLAB/FineDance",
+      "verdict": "research-only",
+      "why": "Non-commercial.",
+      "status": "excluded",
+      "paper": "FineDance: A Fine-grained Choreography Dataset for 3D Full Body Dance Generation",
+      "github": "THUSIGSICLAB/FineDance",
+      "checked": "2026-12-05 (community list)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 5,
+          "licence_tag": null,
+          "pushed": "2024-03-11T08:04:16Z"
+        },
+        "citations": 94,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "reviewed": {
+        "date": "2026-12-05",
+        "suggested": "no",
+        "note": "False alarm ('training and testing sets')."
+      }
+    },
+    {
+      "id": "motorica-dance",
+      "name": "Motorica Dance",
+      "group": "Human motion",
+      "data": "Dance mocap",
+      "size": "121 clips (~6 h)",
+      "year": 2023,
+      "for": [
+        "T2"
+      ],
+      "fit": "direct",
+      "licence": "Motorica terms of use (non-commercial)",
+      "licence_url": "https://github.com/Shimingyi/awesome-animation-datasets",
+      "verdict": "research-only",
+      "why": "Non-commercial.",
+      "status": "excluded",
+      "checked": "2026-12-05 (community list)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence_url is a secondary source (e.g. a community list): not scanned"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "scan": false
+    },
+    {
+      "id": "sfu",
+      "name": "SFU Motion Capture Database",
+      "group": "Human motion",
+      "data": "Optical mocap BVH/C3D",
+      "size": "~30 subjects × 12 categories",
+      "year": 2011,
+      "for": [
+        "T2"
+      ],
+      "fit": "direct",
+      "licence": "'Free for research purposes'; 'cannot be used for commercial products or resale'",
+      "licence_url": "http://mocap.cs.sfu.ca/",
+      "verdict": "research-only",
+      "why": "Explicitly not for commercial products.",
+      "status": "excluded",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {
+          "noncommercial": [
+            "The data cannot be used for commercial products or resale,\nunfortunately."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "human36m",
+      "name": "Human3.6M",
+      "group": "Human motion",
+      "data": "Mocap + video, 17 scenarios",
+      "size": "3.6M poses, 11 subjects (~2.9 h mocap)",
+      "year": 2014,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Academic licence; commercial licence on request",
+      "licence_url": "http://vision.imar.ro/human3.6m/",
+      "verdict": "research-only",
+      "why": "Academic only.",
+      "status": "excluded",
+      "paper": "Human3.6M: Large Scale Datasets and Predictive Methods for 3D Human Sensing in Natural Environments",
+      "checked": "2026-12-05 (community list)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "citations": 4236,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "humanact12",
+      "name": "HumanAct12",
+      "group": "Human motion",
+      "data": "Action-labelled 3D poses",
+      "size": "1,191 clips, 12 actions",
+      "year": 2020,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Academic research only",
+      "licence_url": "https://ericguo5513.github.io/action-to-motion/",
+      "verdict": "research-only",
+      "why": "Academic only.",
+      "status": "excluded",
+      "paper": "Action2Motion: Conditioned Generation of 3D Human Motions",
+      "checked": "prior knowledge, not re-read 2026-12-05",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "ntu-rgbd",
+      "name": "NTU RGB+D 120",
+      "group": "Human motion",
+      "data": "Kinect skeletons + RGB-D video, 120 actions",
+      "size": "114,480 samples",
+      "year": 2019,
+      "for": [
+        "T3"
+      ],
+      "fit": "derive",
+      "licence": "Research use only (registration)",
+      "licence_url": "https://rose1.ntu.edu.sg/dataset/actionRecognition/",
+      "verdict": "research-only",
+      "why": "Research only; Kinect skeletons are noisy.",
+      "status": "excluded",
+      "paper": "NTU RGB+D 120: A Large-Scale Benchmark for 3D Human Activity Understanding",
+      "checked": "prior knowledge, not re-read 2026-12-05",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "citations": 1718,
+        "scan": {
+          "noncommercial": [
+            "Terms & Conditions of Use \n\r\n\r\n The datasets are released for academic research only, and are free to researchers from educational or research institutes for non-commercial purposes."
+          ],
+          "research_only": [
+            "Terms & Conditions of Use \n\r\n\r\n The datasets are released for academic research only, and are free to researchers from educational or research institutes for non-commercial purposes."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "humoto",
+      "name": "HUMOTO (Adobe Research)",
+      "group": "Human motion",
+      "data": "Human-object interaction mocap",
+      "size": "735 clips (~2.2 h)",
+      "year": 2025,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Adobe Research License v1.1 (commercial on request)",
+      "licence_url": "https://github.com/Shimingyi/awesome-animation-datasets",
+      "verdict": "research-only",
+      "why": "Research licence.",
+      "status": "excluded",
+      "checked": "2026-12-05 (community list)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence_url is a secondary source (e.g. a community list): not scanned"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "scan": false
+    },
+    {
+      "id": "animationgpt",
+      "name": "AnimationGPT (CMP combat motions)",
+      "group": "Human motion",
+      "data": "Game-style combat motions + text",
+      "size": "15k clips (~26.4 h)",
+      "year": 2024,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Not specified (repository MIT)",
+      "licence_url": "https://github.com/Shimingyi/awesome-animation-datasets",
+      "verdict": "ask",
+      "why": "Source of the motions and their rights unclear.",
+      "status": "candidate",
+      "checked": "2026-12-05 (community list)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence_url is a secondary source (e.g. a community list): not scanned"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      },
+      "scan": false
+    },
+    {
+      "id": "quaternius-animals",
+      "name": "Quaternius animated packs (animals, monsters, characters)",
+      "group": "Animal and creature motion",
+      "data": "Rigged low-poly FBX/glTF with walk/run/idle/attack/death clips",
+      "size": "dozens of rigs, ~5–15 clips each",
+      "year": 2019,
+      "for": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "CC0",
+      "licence_url": "https://quaternius.itch.io/lowpoly-animated-animals",
+      "verdict": "yes",
+      "why": "Public domain; the main permissive source of non-human motion. (The Universal Animation Library stays evaluation-only by our choice.)",
+      "status": "candidate",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {
+          "permissive": [
+            "CC0 License  https://creativecommons.org/publicdomain/zero/1.0/ \n\r\n Consider supporting me on Patreon, even $1 helps me a lot!"
+          ],
+          "ml_mention": [
+            "(11 total ratings ) \n \n Author Quaternius \n Tags Animals , Animated , cow , Horses , llama , Low-poly , pig , pug \n Asset license Creative Commons Zero v1.0 Universal \n Content No generative AI was used"
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "yes",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "objaverse-animated",
+      "name": "Animated Objaverse / Objaverse-XL assets",
+      "group": "Animal and creature motion",
+      "data": "Rigged, animated user models (all families)",
+      "size": "~16,190 clips (~21 h) per community count",
+      "year": 2026,
+      "for": [
+        "T1",
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Per object (CC BY, CC0, some NC/SA); metadata ODC-BY",
+      "licence_url": "https://huggingface.co/datasets/allenai/objaverse",
+      "verdict": "per-item",
+      "why": "Use objects whose own licence is CC0/CC BY, and drop Mixamo-rigged ones (joint names).",
+      "status": "candidate",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {
+          "noncommercial": [
+            "CC-BY-NC 4.0 - 25K objects",
+            "CC-BY-NC-SA 4.0 - 52K objects"
+          ],
+          "share_alike": [
+            "CC-BY-NC-SA 4.0 - 52K objects",
+            "CC-BY-SA 4.0 - 16K objects"
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      },
+      "reviewed": {
+        "date": "2026-12-05",
+        "suggested": "research-only",
+        "note": "Objaverse lists 25K CC BY-NC and 52K CC BY-NC-SA objects; they are filtered out per item."
+      }
+    },
+    {
+      "id": "uniml3d",
+      "name": "UniML3D",
+      "group": "Animal and creature motion",
+      "data": "Captioned clips on many skeletons; subsets objaverse / mixamo / truebones",
+      "size": "~13,769 clips on ~7,430 skeletons",
+      "year": 2025,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Mixed: objaverse subset per object; mixamo and truebones subsets carry those vendors' terms; captions ODC-BY",
+      "licence_url": "https://huggingface.co/datasets/Linzhan/UniML3D",
+      "verdict": "per-item",
+      "why": "Only the objaverse subset, per object (32-hex Sketchfab ids resolvable; 24-hex ids not). The other subsets are refused in code.",
+      "status": "partial",
+      "hf": "Linzhan/UniML3D",
+      "checked": "2026-12-05 (registry)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "hf": {
+          "downloads": null,
+          "likes": null,
+          "gated": false,
+          "licence_tag": null
+        },
+        "scan": {
+          "permissive": [
+            "Everything this repository adds (captions, joint labels, facing pairs, categories, quality lists, index tables and figures) was produced by this project and is offered under **ODC-BY 1.0**, matching the derived-metadata ",
+            "Everything this repository adds (captions, joint labels, facing pairs, categories, quality lists, index tables and figures) was produced by this project and is offered under ODC-BY 1.0 , matching the derived-metadata lic"
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "yes",
+        "needs_review": false
+      },
+      "reviewed": {
+        "date": "2026-12-05",
+        "suggested": "no",
+        "note": "False alarm ('does not imply that the clip reaches training'); subsets handled in code."
+      }
+    },
+    {
+      "id": "truebones-zoo",
+      "name": "Truebones Zoo",
+      "group": "Animal and creature motion",
+      "data": "Animal rigs + mocap/keyframe animations, 70+ species",
+      "size": "1,219 clips (~1.4 h)",
+      "year": 2022,
+      "for": [
+        "T1",
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Paid pack (~US$99); 'royalty free, any purpose including commercial and research'; no resale or redistribution",
+      "licence_url": "https://truebones.gumroad.com/l/skZMC",
+      "verdict": "ask",
+      "why": "Terms found are silent on ML training; plan rule 1.1 bars it today. Only with Truebones' written OK.",
+      "status": "excluded",
+      "checked": "2026-12-05 (vendor pages)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "mann-dog",
+      "name": "MANN dog mocap (AI4Animation)",
+      "group": "Animal and creature motion",
+      "data": "Dog optical mocap BVH",
+      "size": "51 clips (~0.5 h)",
+      "year": 2018,
+      "for": [
+        "T2"
+      ],
+      "fit": "direct",
+      "licence": "CC BY-NC 4.0 (secondary sources)",
+      "licence_url": "https://github.com/sebastianstarke/AI4Animation",
+      "verdict": "research-only",
+      "why": "Non-commercial per the sources found; no licence in the original download seen.",
+      "status": "excluded",
+      "paper": "Mode-Adaptive Neural Networks for Quadruped Motion Control",
+      "github": "sebastianstarke/AI4Animation",
+      "checked": "2026-12-05 (secondary sources)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 8955,
+          "licence_tag": null,
+          "pushed": "2026-04-17T17:03:39Z"
+        },
+        "citations": 252,
+        "scan": {
+          "ml_mention": [
+            "It aims to be a comprehensive framework for data-driven character animation, including data processing, neural network training and runtime control.",
+            "The various projects below demonstrate such capabilities using neural networks for animating biped locomotion, quadruped locomotion, and character-scene interactions with objects and the environment, plus sports and figh"
+          ],
+          "noncommercial": [
+            "The motion capture data is available only under the terms of the [Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/legalcode) (CC BY-NC 4.0) license.",
+            "The motion capture data is available only under the terms of the Attribution-NonCommercial 4.0 International (CC BY-NC 4.0) license."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "quadfm",
+      "name": "QuadFM",
+      "group": "Animal and creature motion",
+      "data": "Quadruped motion + text",
+      "size": "11,784 clips, 35,352 descriptions",
+      "year": 2026,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Not yet released",
+      "licence_url": "https://github.com/GaoLii/QuadFM",
+      "verdict": "ask",
+      "why": "Exactly our gap (captioned quadruped motion). The repository is Apache-2.0, which covers the code; the data licence comes with the release. Recheck then.",
+      "status": "watch",
+      "github": "GaoLii/QuadFM",
+      "checked": "2026-12-05 (paper only)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 18,
+          "licence_tag": "apache-2.0",
+          "pushed": "2026-03-25T06:55:52Z"
+        },
+        "scan": {},
+        "licence_tag": "apache-2.0",
+        "suggested": "yes",
+        "needs_review": false
+      },
+      "reviewed": {
+        "date": "2026-12-05",
+        "suggested": "yes",
+        "note": "Apache-2.0 tag is the code repository's."
+      }
+    },
+    {
+      "id": "dogml",
+      "name": "DogML (T2QRM)",
+      "group": "Animal and creature motion",
+      "data": "Dog/quadruped motion + text",
+      "size": "not stated",
+      "year": 2025,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Not found",
+      "licence_url": "https://arxiv.org/abs/2603.24021",
+      "verdict": "ask",
+      "why": "No licence found.",
+      "status": "watch",
+      "checked": "2026-12-05 (paper only)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned no response"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "deformingthings4d",
+      "name": "DeformingThings4D",
+      "group": "Animal and creature motion",
+      "data": "Animated meshes (humanoids from Mixamo, animals)",
+      "size": "1,972 sequences (1,772 animal, 200 humanoid)",
+      "year": 2021,
+      "for": [
+        "T1",
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Non-commercial terms of use; characters from Adobe Mixamo",
+      "licence_url": "https://github.com/rabbityl/DeformingThings4D",
+      "verdict": "no",
+      "why": "Non-commercial and built on Mixamo content.",
+      "status": "excluded",
+      "paper": "4DComplete: Non-Rigid Motion Estimation Beyond the Observable Surface",
+      "github": "rabbityl/DeformingThings4D",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 370,
+          "licence_tag": null,
+          "pushed": "2022-10-18T15:06:21Z"
+        },
+        "citations": 197,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "animalml3d",
+      "name": "AnimalML3D (OmniMotionGPT)",
+      "group": "Animal and creature motion",
+      "data": "Animal motion + captions",
+      "size": "1,240 motions, 3,720 texts, 36 animals",
+      "year": 2024,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Motions from DeformingThings4D",
+      "licence_url": "https://arxiv.org/abs/2311.18303",
+      "verdict": "no",
+      "why": "Inherits DeformingThings4D.",
+      "status": "excluded",
+      "paper": "OmniMotionGPT: Animal Motion Generation with Limited Data",
+      "checked": "2026-12-05 (paper)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned no response"
+        ],
+        "citations": 30,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "articulation-xl2",
+      "name": "Articulation-XL2.0",
+      "group": "Rigged and skinned 3D assets",
+      "data": "Rigged meshes with skeletons + skin weights, from Objaverse-XL",
+      "size": "48K+ models",
+      "year": 2025,
+      "for": [
+        "T1"
+      ],
+      "fit": "derive",
+      "licence": "Annotations CC BY 4.0; each mesh under its Objaverse-XL licence",
+      "licence_url": "https://huggingface.co/datasets/Seed3D/Articulation-XL2.0",
+      "verdict": "per-item",
+      "why": "Filter to permissive object licences, and drop Mixamo-rigged items (mixamorig joints; 707 of 1,997 in the test split). Converter enforces the Mixamo check.",
+      "status": "partial",
+      "paper": "MagicArticulate: Make Your 3D Models Articulation-Ready",
+      "hf": "Seed3D/Articulation-XL2.0",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "hf": {
+          "downloads": 2725,
+          "likes": 36,
+          "gated": false,
+          "licence_tag": "cc-by-4.0"
+        },
+        "citations": 25,
+        "scan": {
+          "permissive": [
+            "---\nlicense: cc-by-4.0\ntags:",
+            "Articulation-XL2.0 \n Like 36 \n \n Follow \n Seed3D 35 \n \n \n Size: 10K<n<100K \n \n Tags: automatic-rigging \n \n License: cc-by-4.0 \n \n \n \n \n \n \n Dataset card Files Files and versions xet \n Community 2"
+          ]
+        },
+        "licence_tag": "cc-by-4.0",
+        "suggested": "yes",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "anymate",
+      "name": "Anymate",
+      "group": "Rigged and skinned 3D assets",
+      "data": "Rigged/skinned assets from Objaverse-XL",
+      "size": "230K assets",
+      "year": 2025,
+      "for": [
+        "T1"
+      ],
+      "fit": "derive",
+      "licence": "Dataset licence not stated; assets inherit Objaverse-XL per-object terms",
+      "licence_url": "https://github.com/yfde/Anymate",
+      "verdict": "ask",
+      "why": "Largest rigging set; no dataset licence found. Per-item at best, with the Mixamo-rig check.",
+      "status": "candidate",
+      "paper": "Anymate: A Dataset and Baselines for Learning 3D Object Rigging",
+      "github": "yfde/Anymate",
+      "checked": "2026-12-05 (source, no licence found)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 144,
+          "licence_tag": null,
+          "pushed": "2025-08-28T02:21:45Z"
+        },
+        "citations": 11,
+        "scan": {
+          "ml_mention": [
+            "Train the Model (After downloading the datset)  \nYou can modify the training configuration through config file at `Anymate/configs`",
+            "#Train Joints Prediction Model\npython Train.py --config joints --split"
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "rig-xl",
+      "name": "Rig-XL + VRoid (UniRig)",
+      "group": "Rigged and skinned 3D assets",
+      "data": "Rigged models from Objaverse(-XL); 2,061 VRoid Hub characters",
+      "size": "14K+ models",
+      "year": 2025,
+      "for": [
+        "T1"
+      ],
+      "fit": "derive",
+      "licence": "Repository MIT; assets per Objaverse object; VRoid models under each model's VRoid Hub conditions",
+      "licence_url": "https://github.com/VAST-AI-Research/UniRig",
+      "verdict": "per-item",
+      "why": "Objaverse part per object; skip the VRoid subset (per-model conditions often restrict use).",
+      "status": "candidate",
+      "paper": "One Model to Rig Them All: Diverse Skeleton Rigging with UniRig",
+      "github": "VAST-AI-Research/UniRig",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 2496,
+          "licence_tag": "mit",
+          "pushed": "2026-06-04T07:15:34Z"
+        },
+        "citations": 21,
+        "scan": {
+          "ml_mention": [
+            "We also filtered out 31 broken models in the training dataset which do not affect the performance of the final model.",
+            "Generate a skeleton for your 3D model using our pre-trained model."
+          ],
+          "permissive": [
+            "About \n [SIGGRAPH 2025] One Model to Rig Them All: Diverse Skeleton Rigging with UniRig\n zjp-shadow.github.io/works/UniRig/ \n Topics \n animation animation-ready auto-rigging autoregressive character-animation computer-gr",
+            "Repository files navigation\n \n README \n MIT license \n \n More items \n \n \n UniRig: One Model to Rig Them All"
+          ]
+        },
+        "licence_tag": "mit",
+        "suggested": "yes",
+        "needs_review": false
+      },
+      "reviewed": {
+        "date": "2026-12-05",
+        "suggested": "no",
+        "note": "False alarm (training notes in the README)."
+      }
+    },
+    {
+      "id": "humanrig",
+      "name": "HumanRig",
+      "group": "Rigged and skinned 3D assets",
+      "data": "AI-generated T-pose humanoid meshes on one skeleton",
+      "size": "11,434 meshes",
+      "year": 2024,
+      "for": [
+        "T1"
+      ],
+      "fit": "derive",
+      "licence": "Not found",
+      "licence_url": "https://c8241998.github.io/HumanRig/",
+      "verdict": "ask",
+      "why": "No licence found; meshes come from a generator whose terms also matter.",
+      "status": "candidate",
+      "paper": "HumanRig: Learning Automatic Rigging for Humanoid Character in a Large Scale Dataset",
+      "checked": "2026-12-05 (paper only)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "citations": 18,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "tailorrig",
+      "name": "TailorRig human-mix",
+      "group": "Rigged and skinned 3D assets",
+      "data": "Humanoids with garment chains",
+      "size": "~38K",
+      "year": 2025,
+      "for": [
+        "T1"
+      ],
+      "fit": "derive",
+      "licence": "Unverified",
+      "licence_url": "https://huggingface.co/tencent/TailorRig",
+      "verdict": "ask",
+      "why": "Read the terms before use (registry note since 2 December).",
+      "status": "candidate",
+      "checked": "prior registry note",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned 401"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "3dbicar",
+      "name": "3DBiCar (RaBit)",
+      "group": "Rigged and skinned 3D assets",
+      "data": "Biped cartoon characters, topology-consistent",
+      "size": "1,500 models",
+      "year": 2023,
+      "for": [
+        "T1"
+      ],
+      "fit": "derive",
+      "licence": "Not checked",
+      "licence_url": "https://gaplab.cuhk.edu.cn/projects/RaBit/",
+      "verdict": "ask",
+      "why": "Not checked online yet.",
+      "status": "candidate",
+      "paper": "RaBit: Parametric Modeling of 3D Biped Cartoon Characters with a Topological-consistent Dataset",
+      "checked": "not checked",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned no response"
+        ],
+        "citations": 28,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "rignet",
+      "name": "RigNet ModelsResource-RigNetv1",
+      "group": "Rigged and skinned 3D assets",
+      "data": "Rigged characters ripped from video games (The Models Resource)",
+      "size": "2,703 models",
+      "year": 2020,
+      "for": [
+        "T1"
+      ],
+      "fit": "derive",
+      "licence": "No licence from the games' rights holders; code dual-licensed",
+      "licence_url": "https://github.com/zhan-xu/RigNet",
+      "verdict": "no",
+      "why": "The models are game assets without the owners' permission.",
+      "status": "excluded",
+      "paper": "RigNet: Neural Rigging for Articulated Characters",
+      "github": "zhan-xu/RigNet",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "github": {
+          "stars": 1530,
+          "licence_tag": "gpl-3.0",
+          "pushed": "2024-11-04T07:25:05Z"
+        },
+        "scan": {
+          "ml_mention": [
+            "First download our trained models from [here](https://drive.google.com/file/d/1gM2Lerk7a2R0g9DwlK3IvCfp8c2aFVXs/view?usp=sharing).",
+            "We split it into 80% for training (2,163‬ models), 10%\nfor validation (270 models), and 10% for testing."
+          ]
+        },
+        "licence_tag": "gpl-3.0",
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "mixamo",
+      "name": "Adobe Mixamo (and Mixamo-rigged meshes)",
+      "group": "Rigged and skinned 3D assets",
+      "data": "Characters, auto-rigs and animations",
+      "size": "~2,500 animations, ~100 characters",
+      "year": 2015,
+      "for": [
+        "T1",
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Mixamo Additional Terms (2021)",
+      "licence_url": "https://wwwimages2.adobe.com/content/dam/cc/en/legal/servicetou/Mixamo-Addl-Terms-en_US-20210623.pdf",
+      "verdict": "no",
+      "why": "Terms bar using Mixamo content to 'create, train, test, or otherwise improve any machine learning algorithms or artificial intelligence systems'.",
+      "status": "excluded",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page is a PDF: not scanned"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "kenney",
+      "name": "Kenney asset packs",
+      "group": "Rigged and skinned 3D assets",
+      "data": "Low-poly models, a few rigged/animated characters",
+      "size": "thousands of assets",
+      "year": 2012,
+      "for": [
+        "T1",
+        "props"
+      ],
+      "fit": "convert",
+      "licence": "CC0",
+      "licence_url": "https://kenney.nl/support",
+      "verdict": "yes",
+      "why": "Public domain.",
+      "status": "candidate",
+      "checked": "prior knowledge, not re-read 2026-12-05",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {
+          "permissive": [
+            "Yes, all game assets on the asset pages are public domain licensed (CC0)."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "yes",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "poly-pizza",
+      "name": "Poly Pizza",
+      "group": "Rigged and skinned 3D assets",
+      "data": "Low-poly models (some animated)",
+      "size": "~10K models",
+      "year": 2021,
+      "for": [
+        "T1",
+        "props"
+      ],
+      "fit": "convert",
+      "licence": "Per model: CC0 or CC BY",
+      "licence_url": "https://poly.pizza/",
+      "verdict": "per-item",
+      "why": "Keep the per-model credit.",
+      "status": "candidate",
+      "checked": "prior knowledge, not re-read 2026-12-05",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "opengameart",
+      "name": "OpenGameArt 3D",
+      "group": "Rigged and skinned 3D assets",
+      "data": "Game assets, some rigged/animated",
+      "size": "thousands of 3D entries",
+      "year": 2009,
+      "for": [
+        "T1",
+        "T2",
+        "props"
+      ],
+      "fit": "convert",
+      "licence": "Per asset: CC0, CC BY, CC BY-SA, GPL…",
+      "licence_url": "https://opengameart.org/",
+      "verdict": "per-item",
+      "why": "Prefer CC0/CC BY; avoid GPL for weights.",
+      "status": "candidate",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {
+          "permissive": [
+            "[CC0] 80s Heavy Metal Concept Soundtrack (\"M68K Free the Software\" — 35 Tracks)",
+            "The Ones Stormwindsky Loved (CC0 1.0 only)"
+          ],
+          "share_alike": [
+            "The assets don't need to be the same as your stuff on OGA, but they must be shared under one of the free licenses accepted on OGA (or be compatible with such licenses): CC0, OGA-BY, CC-BY, CC-BY-SA, WTFPL, Public Domain,"
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "yes",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "smpl-family",
+      "name": "SMPL / SMPL-X / MANO body models",
+      "group": "Rigged and skinned 3D assets",
+      "data": "Parametric body models",
+      "size": "models, not data",
+      "year": 2015,
+      "for": [],
+      "fit": "reference",
+      "licence": "MPI non-commercial; commercial via Meshcapade",
+      "licence_url": "https://smpl-x.is.tue.mpg.de/modellicense.html",
+      "verdict": "no",
+      "why": "Licence: 'prohibits the use of the Software to train methods/algorithms/neural networks/etc.' We don't need SMPL; it is why AMASS-family data is closed to us.",
+      "status": "excluded",
+      "paper": "SMPL: A Skinned Multi-Person Linear Model",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "citations": 1289,
+        "scan": {
+          "noncommercial": [
+            "Software Copyright License for non-commercial scientific research purposes\n\r\n Please read carefully the following terms and conditions and any accompanying documentation before you download and/or use the SMPL-X/SMPLify-",
+            "To use the Model & Software for the sole purpose of performing non-commercial scientific research, non-commercial education, or non-commercial artistic projects;"
+          ],
+          "research_only": [
+            "Software Copyright License for non-commercial scientific research purposes\n\r\n Please read carefully the following terms and conditions and any accompanying documentation before you download and/or use the SMPL-X/SMPLify-"
+          ],
+          "ml_restriction": [
+            "This license also prohibits the use of the Software to train methods/algorithms/neural networks/etc."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "no",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "objaverse",
+      "name": "Objaverse 1.0",
+      "group": "Static 3D shapes and scans",
+      "data": "Sketchfab models with metadata (some rigged/animated)",
+      "size": "800K+ objects (~721K CC BY 4.0 per the card)",
+      "year": 2022,
+      "for": [
+        "T1",
+        "props"
+      ],
+      "fit": "derive",
+      "licence": "Per object (mostly CC BY; some CC0, NC, SA); collection ODC-BY 1.0",
+      "licence_url": "https://huggingface.co/datasets/allenai/objaverse",
+      "verdict": "per-item",
+      "why": "Use the per-object licence field; drop NC/ND items and Mixamo-rigged ones.",
+      "status": "candidate",
+      "paper": "Objaverse: A Universe of Annotated 3D Objects",
+      "hf": "allenai/objaverse",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "hf": {
+          "downloads": null,
+          "likes": null,
+          "gated": false,
+          "licence_tag": null
+        },
+        "citations": 998,
+        "scan": {
+          "noncommercial": [
+            "- [CC-BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) - 25K objects",
+            "- [CC-BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) - 52K objects"
+          ],
+          "share_alike": [
+            "- [CC-BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) - 52K objects",
+            "- [CC-BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) - 16K objects"
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "research-only",
+        "needs_review": false
+      },
+      "reviewed": {
+        "date": "2026-12-05",
+        "suggested": "research-only",
+        "note": "Objaverse lists 25K CC BY-NC and 52K CC BY-NC-SA objects; they are filtered out per item."
+      }
+    },
+    {
+      "id": "objaverse-xl",
+      "name": "Objaverse-XL",
+      "group": "Static 3D shapes and scans",
+      "data": "Objects from GitHub, Thingiverse, Sketchfab, Polycam, Smithsonian",
+      "size": "10.2M objects",
+      "year": 2023,
+      "for": [
+        "T1",
+        "props"
+      ],
+      "fit": "derive",
+      "licence": "Per object; metadata ODC-BY 1.0",
+      "licence_url": "https://huggingface.co/datasets/allenai/objaverse-xl",
+      "verdict": "per-item",
+      "why": "Per-object licences vary widely; skip GitHub files without a licence and the Polycam part (non-commercial, on request).",
+      "status": "candidate",
+      "paper": "Objaverse-XL: A Universe of 10M+ 3D Objects",
+      "hf": "allenai/objaverse-xl",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "hf": {
+          "downloads": 7114,
+          "likes": 238,
+          "gated": false,
+          "licence_tag": "odc-by"
+        },
+        "citations": 210,
+        "scan": {
+          "ml_mention": [
+            "With it, we train Zero123-XL, a foundation model for 3D, observing incredible 3D generalization abilities: 🧵👇",
+            "Ctrl K \n \n \n \n Models \n Datasets \n Spaces \n Buckets \n Docs \n Enterprise \n Pricing \n More Website \n Tasks \n HuggingChat \n Collections \n Languages \n Organizations \n \n Community \n Blog \n Posts \n Daily Papers \n Hardware \n Le"
+          ],
+          "noncommercial": [
+            "Polycam data is available by Polycam to academic researchers for non-commercial use upon request and approval from Polycam.",
+            "Polycam data is available by Polycam to academic researchers for non-commercial use upon request and approval from Polycam."
+          ]
+        },
+        "licence_tag": "odc-by",
+        "suggested": "research-only",
+        "needs_review": false
+      },
+      "reviewed": {
+        "date": "2026-12-05",
+        "suggested": "research-only",
+        "note": "Polycam subset is NC; handled per item."
+      }
+    },
+    {
+      "id": "gso",
+      "name": "Google Scanned Objects",
+      "group": "Static 3D shapes and scans",
+      "data": "High-quality scans of household items",
+      "size": "1,030 objects",
+      "year": 2022,
+      "for": [
+        "props"
+      ],
+      "fit": "convert",
+      "licence": "CC BY 4.0",
+      "licence_url": "https://app.gazebosim.org/GoogleResearch/fuel/collections/Scanned%20Objects%20by%20Google%20Research",
+      "verdict": "yes",
+      "why": "Props for fused statues; static only.",
+      "status": "candidate",
+      "paper": "Google Scanned Objects: A High-Quality Dataset of 3D Scanned Household Items",
+      "checked": "prior knowledge, not re-read 2026-12-05",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned 404"
+        ],
+        "citations": 474,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "smithsonian",
+      "name": "Smithsonian Open Access 3D",
+      "group": "Static 3D shapes and scans",
+      "data": "Museum scans",
+      "size": "thousands of models",
+      "year": 2020,
+      "for": [
+        "props"
+      ],
+      "fit": "convert",
+      "licence": "CC0 (Open Access items)",
+      "licence_url": "https://www.si.edu/openaccess",
+      "verdict": "yes",
+      "why": "Public domain items only (check each item's CC0 flag).",
+      "status": "candidate",
+      "checked": "prior knowledge, not re-read 2026-12-05",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned 403"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "shapenet",
+      "name": "ShapeNet",
+      "group": "Static 3D shapes and scans",
+      "data": "Categorised CAD models",
+      "size": "~51,300 models (ShapeNetCore)",
+      "year": 2015,
+      "for": [
+        "props"
+      ],
+      "fit": "convert",
+      "licence": "Terms of use: non-commercial research and education",
+      "licence_url": "https://shapenet.org/terms",
+      "verdict": "research-only",
+      "why": "Non-commercial terms.",
+      "status": "excluded",
+      "paper": "ShapeNet: An Information-Rich 3D Model Repository",
+      "checked": "prior knowledge, not re-read 2026-12-05",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "partnet-mobility",
+      "name": "PartNet-Mobility (SAPIEN)",
+      "group": "Static 3D shapes and scans",
+      "data": "Articulated objects with hinge/slider joints",
+      "size": "2,346 objects",
+      "year": 2020,
+      "for": [
+        "T1"
+      ],
+      "fit": "derive",
+      "licence": "Research terms (ShapeNet-derived)",
+      "licence_url": "https://sapien.ucsd.edu/",
+      "verdict": "research-only",
+      "why": "Would suit the mechanical family; non-commercial.",
+      "status": "excluded",
+      "paper": "SAPIEN: A SimulAted Part-based Interactive ENvironment",
+      "checked": "prior knowledge, not re-read 2026-12-05",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned no response"
+        ],
+        "citations": 413,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "abo",
+      "name": "Amazon Berkeley Objects (ABO)",
+      "group": "Static 3D shapes and scans",
+      "data": "Product models with materials",
+      "size": "7,953 models",
+      "year": 2022,
+      "for": [
+        "props"
+      ],
+      "fit": "convert",
+      "licence": "CC BY 4.0",
+      "licence_url": "https://amazon-berkeley-objects.s3.amazonaws.com/index.html",
+      "verdict": "yes",
+      "why": "The ABO page states 'licensed under the Creative Commons Attribution 4.0 International Public License'. Static product models with materials: good props for fused statues.",
+      "status": "candidate",
+      "paper": "ABO: Dataset and Benchmarks for Real-World 3D Object Understanding",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "citations": 194,
+        "scan": {
+          "permissive": [
+            "A CC BY 4.0-licensed dataset of Amazon products with metadata, catalog images, and 3D models.",
+            "This work is licensed under the Creative Commons Attribution 4.0 International Public\n License (CC BY 4.0) ."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "yes",
+        "needs_review": false
+      },
+      "reviewed": {
+        "date": "2026-12-05",
+        "suggested": "yes",
+        "note": "Corrected from CC BY-NC (my prior knowledge was wrong)."
+      }
+    },
+    {
+      "id": "kinetics",
+      "name": "Kinetics-700",
+      "group": "Video and image sources",
+      "data": "YouTube action clips",
+      "size": "~650K clips, 700 classes",
+      "year": 2020,
+      "for": [
+        "T2"
+      ],
+      "fit": "derive",
+      "licence": "Annotations CC BY 4.0; videos stay under YouTube's terms",
+      "licence_url": "https://github.com/cvdfoundation/kinetics-dataset",
+      "verdict": "no",
+      "why": "Downloading YouTube videos breaks YouTube's terms; the annotations alone are useless to us.",
+      "status": "excluded",
+      "paper": "The Kinetics Human Action Video Dataset",
+      "checked": "prior knowledge, not re-read 2026-12-05",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "citations": 4836,
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "pexels",
+      "name": "Pexels videos",
+      "group": "Video and image sources",
+      "data": "Stock video",
+      "size": "millions",
+      "year": 2014,
+      "for": [
+        "T2"
+      ],
+      "fit": "derive",
+      "licence": "Pexels Licence; terms prohibit data mining and automated collection, explicitly including machine-learning purposes, without permission",
+      "licence_url": "https://www.pexels.com/terms-of-service/",
+      "verdict": "no",
+      "why": "Terms bar ML collection without Pexels' permission.",
+      "status": "excluded",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned 403"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "pixabay",
+      "name": "Pixabay videos",
+      "group": "Video and image sources",
+      "data": "Stock video",
+      "size": "millions",
+      "year": 2010,
+      "for": [
+        "T2"
+      ],
+      "fit": "derive",
+      "licence": "Content Licence; Pixabay's guide says content can't be used to train machine-learning models",
+      "licence_url": "https://pixabay.com/service/license-summary/",
+      "verdict": "no",
+      "why": "Pixabay states its content may not train ML models.",
+      "status": "excluded",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [
+          "licence page returned 403"
+        ],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "mocaponline",
+      "name": "MoCap Online animation packs",
+      "group": "Commercial libraries",
+      "data": "Commercial mocap packs",
+      "size": "thousands of clips",
+      "year": 2005,
+      "for": [
+        "T2"
+      ],
+      "fit": "direct",
+      "licence": "AI Usage Permit prohibits training AI/ML models on the files",
+      "licence_url": "https://mocaponline.com/pages/ai-usage-permit",
+      "verdict": "no",
+      "why": "Explicit AI-training ban.",
+      "status": "excluded",
+      "checked": "2026-12-05 (source)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {
+          "ml_mention": [
+            "AI Development — Build AI models using MoCap Online animation data",
+            "AI Deployment — Run AI systems that incorporate our data in production"
+          ],
+          "ml_restriction": [
+            "Our animation files may not be used to train AI models, neural networks, or machine learning systems that generate or synthesize new motion capture data for distribution."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "no",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "rokoko-dataset",
+      "name": "Rokoko motion dataset (for AI)",
+      "group": "Commercial libraries",
+      "data": "Studio and user mocap",
+      "size": "1.2M+ clips (10,000+ h)",
+      "year": 2025,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "Commercial licence; Rokoko says it is cleared for commercial training",
+      "licence_url": "https://www.rokoko.com/mocap/motion-dataset",
+      "verdict": "paid",
+      "why": "The cleanest large option if a budget appears.",
+      "status": "candidate",
+      "checked": "2026-12-05 (vendor page)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {
+          "ml_mention": [
+            "Unlock the power of professional quality motion data for advanced machine learning and AI applications."
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "uthana",
+      "name": "Uthana motion data",
+      "group": "Commercial libraries",
+      "data": "Studio mocap",
+      "size": "75,000+ clips",
+      "year": 2025,
+      "for": [
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Commercial licence available",
+      "licence_url": "https://uthana.com/solutions/data",
+      "verdict": "paid",
+      "why": "Paid alternative.",
+      "status": "candidate",
+      "checked": "2026-12-05 (vendor page)",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {
+          "ml_mention": [
+            "Overview Human motion data for training and evaluation\n Studio motion dataset Studio-captured motion for training\n Motion data from video Turn video collections into structured 3D motion data\n Motion labeling & enrichmen",
+            "Overview Workflows for simulation, robotics, and 3D production\n Simulation Populate simulations with realistic human motion\n Robot training Retarget human demonstrations for robot training\n World models Bring human reali"
+          ]
+        },
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "own-capture",
+      "name": "Our own capture (phone video + pose estimation, or an inertial suit)",
+      "group": "First-party",
+      "data": "Motions we record ourselves",
+      "size": "as much as we record",
+      "year": 2026,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "derive",
+      "licence": "Ours (check the capture tool's terms on output ownership)",
+      "licence_url": "",
+      "verdict": "yes",
+      "why": "Fills gaps (in-place loops, idle variety, attacks) with no third-party terms.",
+      "status": "idea",
+      "checked": "n/a",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    },
+    {
+      "id": "forge-procedural",
+      "name": "Forge procedural motion and fused props",
+      "group": "First-party",
+      "data": "Code-generated gaits, fused props, corruptions",
+      "size": "unlimited",
+      "year": 2026,
+      "for": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "fit": "direct",
+      "licence": "First-party",
+      "licence_url": "",
+      "verdict": "yes",
+      "why": "Capped per plan (procedural ≤ 20% of an action's train windows).",
+      "status": "in use",
+      "checked": "n/a",
+      "auto": {
+        "checked": "2026-12-05",
+        "notes": [],
+        "scan": {},
+        "licence_tag": null,
+        "suggested": "ask",
+        "needs_review": false
+      }
+    }
+  ],
+  "groups": [
+    "Human motion",
+    "Animal and creature motion",
+    "Rigged and skinned 3D assets",
+    "Static 3D shapes and scans",
+    "Video and image sources",
+    "Commercial libraries",
+    "First-party"
+  ],
+  "refreshed": "2026-12-05",
+  "discovered": [
+    {
+      "id": "hf:hudsonburke/rat-hindlimb-mocap",
+      "source": "huggingface",
+      "name": "hudsonburke/rat-hindlimb-mocap",
+      "url": "https://huggingface.co/datasets/hudsonburke/rat-hindlimb-mocap",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "downloads": 11768,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:codepawl/cmu-mocap-glb",
+      "source": "huggingface",
+      "name": "codepawl/cmu-mocap-glb",
+      "url": "https://huggingface.co/datasets/codepawl/cmu-mocap-glb",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 9326,
+      "likes": 29,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:kehong/MoCapAnythingV2-data-sample",
+      "source": "huggingface",
+      "name": "kehong/MoCapAnythingV2-data-sample",
+      "url": "https://huggingface.co/datasets/kehong/MoCapAnythingV2-data-sample",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 8301,
+      "likes": 1,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:EntVista/metrixel-cmu-mocap-clean",
+      "source": "huggingface",
+      "name": "EntVista/metrixel-cmu-mocap-clean",
+      "url": "https://huggingface.co/datasets/EntVista/metrixel-cmu-mocap-clean",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 3315,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Tdongxu/A_Synchronized_Lower_Limb_AMG_sEMG_and_Mocap",
+      "source": "huggingface",
+      "name": "Tdongxu/A_Synchronized_Lower_Limb_AMG_sEMG_and_Mocap",
+      "url": "https://huggingface.co/datasets/Tdongxu/A_Synchronized_Lower_Limb_AMG_sEMG_and_Mocap",
+      "licence_tag": "cc-by-4.0",
+      "hint": "yes",
+      "downloads": 2542,
+      "likes": 1,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Zhutengjie/human_motion",
+      "source": "huggingface",
+      "name": "Zhutengjie/human_motion",
+      "url": "https://huggingface.co/datasets/Zhutengjie/human_motion",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 1846,
+      "likes": 2,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:kehong/MoCapAnythingV2-data",
+      "source": "huggingface",
+      "name": "kehong/MoCapAnythingV2-data",
+      "url": "https://huggingface.co/datasets/kehong/MoCapAnythingV2-data",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 1748,
+      "likes": 3,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:codepawl/parkour-mocap-glb",
+      "source": "huggingface",
+      "name": "codepawl/parkour-mocap-glb",
+      "url": "https://huggingface.co/datasets/codepawl/parkour-mocap-glb",
+      "licence_tag": "apache-2.0",
+      "hint": "yes",
+      "downloads": 1593,
+      "likes": 5,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:DenisKochetov/Diffusion4D-Animated-Mocap-7440",
+      "source": "huggingface",
+      "name": "DenisKochetov/Diffusion4D-Animated-Mocap-7440",
+      "url": "https://huggingface.co/datasets/DenisKochetov/Diffusion4D-Animated-Mocap-7440",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 1325,
+      "likes": 2,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:neosapience/TA2.0_animation_dataset",
+      "source": "huggingface",
+      "name": "neosapience/TA2.0_animation_dataset",
+      "url": "https://huggingface.co/datasets/neosapience/TA2.0_animation_dataset",
+      "licence_tag": "apache-2.0",
+      "hint": "yes",
+      "downloads": 1324,
+      "likes": 3,
+      "query": "animation dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:YaojieShen/hhtools_parkour_mocap",
+      "source": "huggingface",
+      "name": "YaojieShen/hhtools_parkour_mocap",
+      "url": "https://huggingface.co/datasets/YaojieShen/hhtools_parkour_mocap",
+      "licence_tag": "apache-2.0",
+      "hint": "yes",
+      "downloads": 1300,
+      "likes": 8,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:human-motion-capture/OmniHuMo",
+      "source": "huggingface",
+      "name": "human-motion-capture/OmniHuMo",
+      "url": "https://huggingface.co/datasets/human-motion-capture/OmniHuMo",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 984,
+      "likes": 4,
+      "query": "motion capture",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:microsoft/mocapact-data",
+      "source": "huggingface",
+      "name": "microsoft/mocapact-data",
+      "url": "https://huggingface.co/datasets/microsoft/mocapact-data",
+      "licence_tag": "cdla-permissive-2.0",
+      "hint": "ask",
+      "downloads": 853,
+      "likes": 6,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:chadfaulk/A_PROBE_HUMAN_MOTION_DATA_FOR_HUMANOID_CONTROL",
+      "source": "huggingface",
+      "name": "chadfaulk/A_PROBE_HUMAN_MOTION_DATA_FOR_HUMANOID_CONTROL",
+      "url": "https://huggingface.co/datasets/chadfaulk/A_PROBE_HUMAN_MOTION_DATA_FOR_HUMANOID_CONTROL",
+      "licence_tag": "cc0-1.0",
+      "hint": "yes",
+      "downloads": 719,
+      "likes": 0,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:datapointai/text-2-video-human-preferences-motion",
+      "source": "huggingface",
+      "name": "datapointai/text-2-video-human-preferences-motion",
+      "url": "https://huggingface.co/datasets/datapointai/text-2-video-human-preferences-motion",
+      "licence_tag": "cc-by-4.0",
+      "hint": "yes",
+      "downloads": 714,
+      "likes": 17,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:AmmarkoV/MocapNET-CMUBVH-Dataset",
+      "source": "huggingface",
+      "name": "AmmarkoV/MocapNET-CMUBVH-Dataset",
+      "url": "https://huggingface.co/datasets/AmmarkoV/MocapNET-CMUBVH-Dataset",
+      "licence_tag": "afl-3.0",
+      "hint": "ask",
+      "downloads": 655,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:introvoyz045/mocap-infra-0828-trial22223",
+      "source": "huggingface",
+      "name": "introvoyz045/mocap-infra-0828-trial22223",
+      "url": "https://huggingface.co/datasets/introvoyz045/mocap-infra-0828-trial22223",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 629,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:ohad204/human-motion",
+      "source": "huggingface",
+      "name": "ohad204/human-motion",
+      "url": "https://huggingface.co/datasets/ohad204/human-motion",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "downloads": 611,
+      "likes": 0,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Ahaskar04/aloha-handover-no-mocap",
+      "source": "huggingface",
+      "name": "Ahaskar04/aloha-handover-no-mocap",
+      "url": "https://huggingface.co/datasets/Ahaskar04/aloha-handover-no-mocap",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "downloads": 559,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Mickey27tsing/mocap-infra-0828-trial22223",
+      "source": "huggingface",
+      "name": "Mickey27tsing/mocap-infra-0828-trial22223",
+      "url": "https://huggingface.co/datasets/Mickey27tsing/mocap-infra-0828-trial22223",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 557,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:codepawl/sign-language-mocap-glb",
+      "source": "huggingface",
+      "name": "codepawl/sign-language-mocap-glb",
+      "url": "https://huggingface.co/datasets/codepawl/sign-language-mocap-glb",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 539,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:introvoyz042/mocap-infra-0828-trial22223",
+      "source": "huggingface",
+      "name": "introvoyz042/mocap-infra-0828-trial22223",
+      "url": "https://huggingface.co/datasets/introvoyz042/mocap-infra-0828-trial22223",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 513,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:StudioGaltMocap/sign-language-mocap-archive",
+      "source": "huggingface",
+      "name": "StudioGaltMocap/sign-language-mocap-archive",
+      "url": "https://huggingface.co/datasets/StudioGaltMocap/sign-language-mocap-archive",
+      "licence_tag": "cc0-1.0",
+      "hint": "yes",
+      "downloads": 488,
+      "likes": 1,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:nekomata-project/motion-capture-data",
+      "source": "huggingface",
+      "name": "nekomata-project/motion-capture-data",
+      "url": "https://huggingface.co/datasets/nekomata-project/motion-capture-data",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 481,
+      "likes": 0,
+      "query": "motion capture",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:eyesjapan/eyesjapan-mocap",
+      "source": "huggingface",
+      "name": "eyesjapan/eyesjapan-mocap",
+      "url": "https://huggingface.co/datasets/eyesjapan/eyesjapan-mocap",
+      "licence_tag": "cc-by-nc-4.0",
+      "hint": "research-only",
+      "downloads": 443,
+      "likes": 5,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:OpenLoong/mocap_dataes",
+      "source": "huggingface",
+      "name": "OpenLoong/mocap_dataes",
+      "url": "https://huggingface.co/datasets/OpenLoong/mocap_dataes",
+      "licence_tag": "apache-2.0",
+      "hint": "yes",
+      "downloads": 412,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:datapointai/text-2-video-human-preferences-motion-v2-large",
+      "source": "huggingface",
+      "name": "datapointai/text-2-video-human-preferences-motion-v2-large",
+      "url": "https://huggingface.co/datasets/datapointai/text-2-video-human-preferences-motion-v2-large",
+      "licence_tag": "cc-by-4.0",
+      "hint": "yes",
+      "downloads": 299,
+      "likes": 6,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:squaredcuber/animacy-human-motion",
+      "source": "huggingface",
+      "name": "squaredcuber/animacy-human-motion",
+      "url": "https://huggingface.co/datasets/squaredcuber/animacy-human-motion",
+      "licence_tag": "cc-by-4.0",
+      "hint": "yes",
+      "downloads": 269,
+      "likes": 0,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:human-motion-capture/processed_test_dataset_of_AnyMo",
+      "source": "huggingface",
+      "name": "human-motion-capture/processed_test_dataset_of_AnyMo",
+      "url": "https://huggingface.co/datasets/human-motion-capture/processed_test_dataset_of_AnyMo",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 249,
+      "likes": 0,
+      "query": "motion capture",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:ACICULA/mocap2radar",
+      "source": "huggingface",
+      "name": "ACICULA/mocap2radar",
+      "url": "https://huggingface.co/datasets/ACICULA/mocap2radar",
+      "licence_tag": "cc-by-4.0",
+      "hint": "yes",
+      "downloads": 237,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:januaryonlakestreet/ku_mocap_vr",
+      "source": "huggingface",
+      "name": "januaryonlakestreet/ku_mocap_vr",
+      "url": "https://huggingface.co/datasets/januaryonlakestreet/ku_mocap_vr",
+      "licence_tag": "cc-by-3.0",
+      "hint": "yes",
+      "downloads": 212,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:una-dinosauria/cmu-mocap",
+      "source": "github",
+      "name": "una-dinosauria/cmu-mocap",
+      "url": "https://github.com/una-dinosauria/cmu-mocap",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 206,
+      "description": "The CMU mocap dataset in bvh format",
+      "query": "mocap dataset bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:dnaveenr/cmu_mocap",
+      "source": "huggingface",
+      "name": "dnaveenr/cmu_mocap",
+      "url": "https://huggingface.co/datasets/dnaveenr/cmu_mocap",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 167,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:rxr1/cmu-mocap-glb",
+      "source": "huggingface",
+      "name": "rxr1/cmu-mocap-glb",
+      "url": "https://huggingface.co/datasets/rxr1/cmu-mocap-glb",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 166,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:gulucaptain/Human-Motion-Video-for-Generative-Model",
+      "source": "huggingface",
+      "name": "gulucaptain/Human-Motion-Video-for-Generative-Model",
+      "url": "https://huggingface.co/datasets/gulucaptain/Human-Motion-Video-for-Generative-Model",
+      "licence_tag": "apache-2.0",
+      "hint": "yes",
+      "downloads": 163,
+      "likes": 8,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:pratikshapai/human-motion-tracking-deeplabcut",
+      "source": "huggingface",
+      "name": "pratikshapai/human-motion-tracking-deeplabcut",
+      "url": "https://huggingface.co/datasets/pratikshapai/human-motion-tracking-deeplabcut",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 154,
+      "likes": 1,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Appleartsstudios/Full_Length_Motion_Capture_Dataset",
+      "source": "huggingface",
+      "name": "Appleartsstudios/Full_Length_Motion_Capture_Dataset",
+      "url": "https://huggingface.co/datasets/Appleartsstudios/Full_Length_Motion_Capture_Dataset",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 140,
+      "likes": 0,
+      "query": "motion capture",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:eyesjapan/eyesjapan-mocap-smplx",
+      "source": "huggingface",
+      "name": "eyesjapan/eyesjapan-mocap-smplx",
+      "url": "https://huggingface.co/datasets/eyesjapan/eyesjapan-mocap-smplx",
+      "licence_tag": "cc-by-nc-4.0",
+      "hint": "research-only",
+      "downloads": 139,
+      "likes": 2,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:datapointai/text-2-video-human-preferences-motion-v2-medium",
+      "source": "huggingface",
+      "name": "datapointai/text-2-video-human-preferences-motion-v2-medium",
+      "url": "https://huggingface.co/datasets/datapointai/text-2-video-human-preferences-motion-v2-medium",
+      "licence_tag": "cc-by-4.0",
+      "hint": "yes",
+      "downloads": 138,
+      "likes": 6,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:squaredcuber/animacy-human-motion-large",
+      "source": "huggingface",
+      "name": "squaredcuber/animacy-human-motion-large",
+      "url": "https://huggingface.co/datasets/squaredcuber/animacy-human-motion-large",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 118,
+      "likes": 0,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:amathislab/ultra-mocap-emg-preprocessed",
+      "source": "huggingface",
+      "name": "amathislab/ultra-mocap-emg-preprocessed",
+      "url": "https://huggingface.co/datasets/amathislab/ultra-mocap-emg-preprocessed",
+      "licence_tag": "cc-by-4.0",
+      "hint": "yes",
+      "downloads": 115,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:zju3dv/iMoCap",
+      "source": "github",
+      "name": "zju3dv/iMoCap",
+      "url": "https://github.com/zju3dv/iMoCap",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 115,
+      "description": "dataset for ECCV 2020 \"Motion Capture from Internet Videos\"",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:Zilize/awesome-text-to-motion",
+      "source": "github",
+      "name": "Zilize/awesome-text-to-motion",
+      "url": "https://github.com/Zilize/awesome-text-to-motion",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 109,
+      "description": "Text-driven human motion generation surveys, datasets and models.",
+      "query": "text-to-motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Chris-davis-thor/motioncapture",
+      "source": "huggingface",
+      "name": "Chris-davis-thor/motioncapture",
+      "url": "https://huggingface.co/datasets/Chris-davis-thor/motioncapture",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 107,
+      "likes": 0,
+      "query": "motion capture",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:MAli-Farooq/Event-Human-Motion-Tracking-Dataset",
+      "source": "huggingface",
+      "name": "MAli-Farooq/Event-Human-Motion-Tracking-Dataset",
+      "url": "https://huggingface.co/datasets/MAli-Farooq/Event-Human-Motion-Tracking-Dataset",
+      "licence_tag": "cc-by-4.0",
+      "hint": "yes",
+      "downloads": 107,
+      "likes": 1,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:bones-studio/seed-viewer",
+      "source": "github",
+      "name": "bones-studio/seed-viewer",
+      "url": "https://github.com/bones-studio/seed-viewer",
+      "licence_tag": "apache-2.0",
+      "hint": "yes",
+      "stars": 107,
+      "description": "A web application for browsing and viewing the BONES-SEED motion capture dataset",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:juniorrios/beat-samples-bvh",
+      "source": "huggingface",
+      "name": "juniorrios/beat-samples-bvh",
+      "url": "https://huggingface.co/datasets/juniorrios/beat-samples-bvh",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 106,
+      "likes": 0,
+      "query": "bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:NguyenHuuChi/rokoko-mocap-csv-5090",
+      "source": "huggingface",
+      "name": "NguyenHuuChi/rokoko-mocap-csv-5090",
+      "url": "https://huggingface.co/datasets/NguyenHuuChi/rokoko-mocap-csv-5090",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 105,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:GT-Neuronext/human-motion-tracking-deeplabcut",
+      "source": "huggingface",
+      "name": "GT-Neuronext/human-motion-tracking-deeplabcut",
+      "url": "https://huggingface.co/datasets/GT-Neuronext/human-motion-tracking-deeplabcut",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 99,
+      "likes": 1,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:c8241998/HumanRig",
+      "source": "github",
+      "name": "c8241998/HumanRig",
+      "url": "https://github.com/c8241998/HumanRig",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 94,
+      "description": "Official implementation of \"HumanRig: Learning Automatic Rigging for Humanoid Character in a Large Scale Dataset\"",
+      "query": "rigging dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Zer0pa/ZPE-Mocap-lane-state",
+      "source": "huggingface",
+      "name": "Zer0pa/ZPE-Mocap-lane-state",
+      "url": "https://huggingface.co/datasets/Zer0pa/ZPE-Mocap-lane-state",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 85,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:psdn-ai/motion-capture-asset-samples",
+      "source": "huggingface",
+      "name": "psdn-ai/motion-capture-asset-samples",
+      "url": "https://huggingface.co/datasets/psdn-ai/motion-capture-asset-samples",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 80,
+      "likes": 0,
+      "query": "motion capture",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:Shimingyi/awesome-animation-datasets",
+      "source": "github",
+      "name": "Shimingyi/awesome-animation-datasets",
+      "url": "https://github.com/Shimingyi/awesome-animation-datasets",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 76,
+      "description": "Every motion dataset in one place: 3D previews, measured hours, quality red flags. Human bodies, hands, interaction, animals, objects and robots.",
+      "query": "animal motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:ami-iit/human_upperbody_motions",
+      "source": "huggingface",
+      "name": "ami-iit/human_upperbody_motions",
+      "url": "https://huggingface.co/datasets/ami-iit/human_upperbody_motions",
+      "licence_tag": "bsd-3-clause-clear",
+      "hint": "ask",
+      "downloads": 73,
+      "likes": 0,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:hiroyasuakada/UnrealEgo",
+      "source": "github",
+      "name": "hiroyasuakada/UnrealEgo",
+      "url": "https://github.com/hiroyasuakada/UnrealEgo",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 73,
+      "description": "The official implementation of our ECCV 2022 paper, \"UnrealEgo: A New Dataset for Robust Egocentric 3D Human Motion Capture\".",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:yizequan110/MoCapAnythingV2-data-sample",
+      "source": "huggingface",
+      "name": "yizequan110/MoCapAnythingV2-data-sample",
+      "url": "https://huggingface.co/datasets/yizequan110/MoCapAnythingV2-data-sample",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 69,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:ZGTZ-2026/MultiView-4D-Human-Motion-Dataset",
+      "source": "huggingface",
+      "name": "ZGTZ-2026/MultiView-4D-Human-Motion-Dataset",
+      "url": "https://huggingface.co/datasets/ZGTZ-2026/MultiView-4D-Human-Motion-Dataset",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 63,
+      "likes": 1,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:AnnaKlez/STS-Mocap-v1",
+      "source": "huggingface",
+      "name": "AnnaKlez/STS-Mocap-v1",
+      "url": "https://huggingface.co/datasets/AnnaKlez/STS-Mocap-v1",
+      "licence_tag": "cc-by-nc-sa-4.0",
+      "hint": "research-only",
+      "downloads": 61,
+      "likes": 2,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:nusdufv/text-2-video-human-preferences-motion",
+      "source": "huggingface",
+      "name": "nusdufv/text-2-video-human-preferences-motion",
+      "url": "https://huggingface.co/datasets/nusdufv/text-2-video-human-preferences-motion",
+      "licence_tag": "cc-by-4.0",
+      "hint": "yes",
+      "downloads": 61,
+      "likes": 0,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:gourav-wadhwa/MoCapDataset",
+      "source": "huggingface",
+      "name": "gourav-wadhwa/MoCapDataset",
+      "url": "https://huggingface.co/datasets/gourav-wadhwa/MoCapDataset",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 59,
+      "likes": 0,
+      "query": "mocap",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:MOVIN3D/ELMO_SIGASIA2024",
+      "source": "github",
+      "name": "MOVIN3D/ELMO_SIGASIA2024",
+      "url": "https://github.com/MOVIN3D/ELMO_SIGASIA2024",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 54,
+      "description": "Official dataset and code for \"ELMO: Enhanced Real-time LiDAR Motion Capture through Upsampling\" and \"MOVIN: Real-time Motion Capture using a Single LiDAR\"",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:zuoch22/MS-Human-700-Motions",
+      "source": "huggingface",
+      "name": "zuoch22/MS-Human-700-Motions",
+      "url": "https://huggingface.co/datasets/zuoch22/MS-Human-700-Motions",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 53,
+      "likes": 0,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:FireZealot/AL_Ironblood_rigging",
+      "source": "huggingface",
+      "name": "FireZealot/AL_Ironblood_rigging",
+      "url": "https://huggingface.co/datasets/FireZealot/AL_Ironblood_rigging",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 53,
+      "likes": 0,
+      "query": "rigging",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:josh1234566532/bvh-testing",
+      "source": "huggingface",
+      "name": "josh1234566532/bvh-testing",
+      "url": "https://huggingface.co/datasets/josh1234566532/bvh-testing",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 52,
+      "likes": 0,
+      "query": "bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:zhangyux15/multiview_human_dataset",
+      "source": "github",
+      "name": "zhangyux15/multiview_human_dataset",
+      "url": "https://github.com/zhangyux15/multiview_human_dataset",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 47,
+      "description": "dataset for cvpr2020 \"4D Association Graph for Realtime Multi-person Motion Capture Using Multiple Video Cameras\"",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:benjiebob/BADJA",
+      "source": "github",
+      "name": "benjiebob/BADJA",
+      "url": "https://github.com/benjiebob/BADJA",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 46,
+      "description": "Benchmark Animal Dataset of Joint Annotations (BADJA) with example code, as introduced in \"Creatures Great and SMAL: Recovering the shape and motion of animals ",
+      "query": "animal motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Ragab-Adel/privacy-preserving-real-world-human-motion-sample",
+      "source": "huggingface",
+      "name": "Ragab-Adel/privacy-preserving-real-world-human-motion-sample",
+      "url": "https://huggingface.co/datasets/Ragab-Adel/privacy-preserving-real-world-human-motion-sample",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 43,
+      "likes": 1,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Chimanwakis/manim_animation_dataset",
+      "source": "huggingface",
+      "name": "Chimanwakis/manim_animation_dataset",
+      "url": "https://huggingface.co/datasets/Chimanwakis/manim_animation_dataset",
+      "licence_tag": "apache-2.0",
+      "hint": "yes",
+      "downloads": 40,
+      "likes": 0,
+      "query": "animation dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Ragab-Adel/human-motion-skeleton-sample",
+      "source": "huggingface",
+      "name": "Ragab-Adel/human-motion-skeleton-sample",
+      "url": "https://huggingface.co/datasets/Ragab-Adel/human-motion-skeleton-sample",
+      "licence_tag": "other",
+      "hint": "ask",
+      "downloads": 39,
+      "likes": 0,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:aiot-lab/OctoNet",
+      "source": "github",
+      "name": "aiot-lab/OctoNet",
+      "url": "https://github.com/aiot-lab/OctoNet",
+      "licence_tag": "gpl-3.0",
+      "hint": "ask",
+      "stars": 32,
+      "description": "A Large-Scale Multi-Modal Dataset for Human Activity Understanding Grounded in Motion-Captured 3D Pose Labels",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:HORA-DB/Human_motion",
+      "source": "huggingface",
+      "name": "HORA-DB/Human_motion",
+      "url": "https://huggingface.co/datasets/HORA-DB/Human_motion",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 30,
+      "likes": 0,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:RRGGZZ/soma_kneeling_and_lying_bvh",
+      "source": "huggingface",
+      "name": "RRGGZZ/soma_kneeling_and_lying_bvh",
+      "url": "https://huggingface.co/datasets/RRGGZZ/soma_kneeling_and_lying_bvh",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 30,
+      "likes": 0,
+      "query": "bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:OpenLoong/Motion-Capture",
+      "source": "huggingface",
+      "name": "OpenLoong/Motion-Capture",
+      "url": "https://huggingface.co/datasets/OpenLoong/Motion-Capture",
+      "licence_tag": "cc-by-2.0",
+      "hint": "yes",
+      "downloads": 29,
+      "likes": 0,
+      "query": "motion capture",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:RRGGZZ/soma20h_bvh",
+      "source": "huggingface",
+      "name": "RRGGZZ/soma20h_bvh",
+      "url": "https://huggingface.co/datasets/RRGGZZ/soma20h_bvh",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 27,
+      "likes": 0,
+      "query": "bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:numediart/UMONS-TAICHI",
+      "source": "github",
+      "name": "numediart/UMONS-TAICHI",
+      "url": "https://github.com/numediart/UMONS-TAICHI",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 27,
+      "description": "UMONS-TAICHI: A Multimodal Motion Capture Dataset of Expertise in Taijiquan Gestures",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:cheryl-tootty/Human-Motion-Capture",
+      "source": "huggingface",
+      "name": "cheryl-tootty/Human-Motion-Capture",
+      "url": "https://huggingface.co/datasets/cheryl-tootty/Human-Motion-Capture",
+      "licence_tag": "cc-by-4.0",
+      "hint": "yes",
+      "downloads": 26,
+      "likes": 0,
+      "query": "motion capture",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:alexhang212/Dataset-3DPOP",
+      "source": "github",
+      "name": "alexhang212/Dataset-3DPOP",
+      "url": "https://github.com/alexhang212/Dataset-3DPOP",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 25,
+      "description": "CVPR2023- 3DPOP: An automated annotation approach to facilitate markerless 2D-3D tracking of freely moving birds with marker-based motion capture",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Perfume6179/human-motion-raw-buffer-3d-2022",
+      "source": "huggingface",
+      "name": "Perfume6179/human-motion-raw-buffer-3d-2022",
+      "url": "https://huggingface.co/datasets/Perfume6179/human-motion-raw-buffer-3d-2022",
+      "licence_tag": "openrail",
+      "hint": "ask",
+      "downloads": 23,
+      "likes": 0,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:OpenLoong-Official/Motion-Capture",
+      "source": "huggingface",
+      "name": "OpenLoong-Official/Motion-Capture",
+      "url": "https://huggingface.co/datasets/OpenLoong-Official/Motion-Capture",
+      "licence_tag": "cc-by-2.0",
+      "hint": "yes",
+      "downloads": 20,
+      "likes": 1,
+      "query": "motion capture",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Thouph/animation_dataset",
+      "source": "huggingface",
+      "name": "Thouph/animation_dataset",
+      "url": "https://huggingface.co/datasets/Thouph/animation_dataset",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "downloads": 19,
+      "likes": 0,
+      "query": "animation dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:mounika-v/Rigging-sketches-for-2D-character-animation",
+      "source": "github",
+      "name": "mounika-v/Rigging-sketches-for-2D-character-animation",
+      "url": "https://github.com/mounika-v/Rigging-sketches-for-2D-character-animation",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 17,
+      "description": "To automate the rigging process of 2D skeletal animation, we finetuned a human pose estimation model to work for sketches as well. The data mimics the COCO Data",
+      "query": "rigging dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:L0ading/Pixel-Art-Animation_Dataset",
+      "source": "huggingface",
+      "name": "L0ading/Pixel-Art-Animation_Dataset",
+      "url": "https://huggingface.co/datasets/L0ading/Pixel-Art-Animation_Dataset",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 15,
+      "likes": 0,
+      "query": "animation dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:petteriTeikari/KiMoRe_wrapper",
+      "source": "github",
+      "name": "petteriTeikari/KiMoRe_wrapper",
+      "url": "https://github.com/petteriTeikari/KiMoRe_wrapper",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 14,
+      "description": "MATLAB/R wrangling for the KiMoRe kinematic rehabilitation dataset (Capecci et al., 2019, IEEE TNSRE). Kinect motion capture for stroke and Parkinson's",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:LizSloot/Readin_MatlabStruct_toPython",
+      "source": "github",
+      "name": "LizSloot/Readin_MatlabStruct_toPython",
+      "url": "https://github.com/LizSloot/Readin_MatlabStruct_toPython",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 14,
+      "description": "Read-in the MAT. structure in Python to support further analysis. Created for the van Criekinge: A full-body motion capture gait dataset of 138 able-bodied adul",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:34data/human-motion-tracking-deeplabcut",
+      "source": "huggingface",
+      "name": "34data/human-motion-tracking-deeplabcut",
+      "url": "https://huggingface.co/datasets/34data/human-motion-tracking-deeplabcut",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 13,
+      "likes": 0,
+      "query": "human motion",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:krowiemlekommm/animation_dataset",
+      "source": "huggingface",
+      "name": "krowiemlekommm/animation_dataset",
+      "url": "https://huggingface.co/datasets/krowiemlekommm/animation_dataset",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 12,
+      "likes": 0,
+      "query": "animation dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:krowiemlekommm/animation_dataset_03_01_2025",
+      "source": "huggingface",
+      "name": "krowiemlekommm/animation_dataset_03_01_2025",
+      "url": "https://huggingface.co/datasets/krowiemlekommm/animation_dataset_03_01_2025",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 11,
+      "likes": 0,
+      "query": "animation dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:shashi9323/Human-Activity-Recognition-using-LSTM",
+      "source": "github",
+      "name": "shashi9323/Human-Activity-Recognition-using-LSTM",
+      "url": "https://github.com/shashi9323/Human-Activity-Recognition-using-LSTM",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 8,
+      "description": "The Human Activity Recognition database was built from the recordings of 30 study participants performing activities of daily living (ADL) while carrying a wais",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:zhengzitian/YM_MotionCapture_Datasets",
+      "source": "github",
+      "name": "zhengzitian/YM_MotionCapture_Datasets",
+      "url": "https://github.com/zhengzitian/YM_MotionCapture_Datasets",
+      "licence_tag": "apache-2.0",
+      "hint": "yes",
+      "stars": 7,
+      "description": "200 motion data samples, including dancing, walking, and more.",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:michaelchughes/mocap6dataset",
+      "source": "github",
+      "name": "michaelchughes/mocap6dataset",
+      "url": "https://github.com/michaelchughes/mocap6dataset",
+      "licence_tag": "bsd-2-clause",
+      "hint": "yes",
+      "stars": 7,
+      "description": "Annotated dataset of simple human exercises (jumping jacks/arm circles/etc) recorded as motion capture traces.",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:connahKendrickMMU/Towards-Real-Time-Facial-Landmark-Detection-in-Depth-Data-using-Auxiliary-Information",
+      "source": "github",
+      "name": "connahKendrickMMU/Towards-Real-Time-Facial-Landmark-Detection-in-Depth-Data-using-Auxiliary-Information",
+      "url": "https://github.com/connahKendrickMMU/Towards-Real-Time-Facial-Landmark-Detection-in-Depth-Data-using-Auxiliary-Information",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 7,
+      "description": "Modern facial motion capture systems employ a two-pronged approach for capturing and rendering facial motion. Visual data (2D) is used for tracking the facial f",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:minhthong/flashdeal_data_BVH_historical_signal",
+      "source": "huggingface",
+      "name": "minhthong/flashdeal_data_BVH_historical_signal",
+      "url": "https://huggingface.co/datasets/minhthong/flashdeal_data_BVH_historical_signal",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 6,
+      "likes": 0,
+      "query": "bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:EmaroLab/Handover-Dataset",
+      "source": "github",
+      "name": "EmaroLab/Handover-Dataset",
+      "url": "https://github.com/EmaroLab/Handover-Dataset",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 6,
+      "description": "Dataset containing data collected from smartwatches, motion capture and kinect while two person perfom an Handover task.",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:Logan-Shi/GPDM-trajectory-generation",
+      "source": "github",
+      "name": "Logan-Shi/GPDM-trajectory-generation",
+      "url": "https://github.com/Logan-Shi/GPDM-trajectory-generation",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 6,
+      "description": "human trajectory generation based on CMU motion capture dataset with Gaussian Process Dynamic Model",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:urceolate-genusophioglossum435/awesome-human-activity-recognition",
+      "source": "github",
+      "name": "urceolate-genusophioglossum435/awesome-human-activity-recognition",
+      "url": "https://github.com/urceolate-genusophioglossum435/awesome-human-activity-recognition",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 6,
+      "description": "🤖 Explore curated resources for Human Activity Recognition (HAR), including datasets for action recognition, motion capture, and pose estimation.",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:yingtian22/SkiPose",
+      "source": "github",
+      "name": "yingtian22/SkiPose",
+      "url": "https://github.com/yingtian22/SkiPose",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 6,
+      "description": "This dataset captures motion data of skiers in real-world dynamic environments using IMUs, providing 3D positional coordinates and quaternion-based orientation ",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:neurogeriatricskiel/Validation-dataset",
+      "source": "github",
+      "name": "neurogeriatricskiel/Validation-dataset",
+      "url": "https://github.com/neurogeriatricskiel/Validation-dataset",
+      "licence_tag": "gpl-3.0",
+      "hint": "ask",
+      "stars": 5,
+      "description": "First few participants from a full-body dataset with inertial measurement units and optical motion capture data.",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:anl13/Beagle_dog_dataset",
+      "source": "github",
+      "name": "anl13/Beagle_dog_dataset",
+      "url": "https://github.com/anl13/Beagle_dog_dataset",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 5,
+      "description": "Beagle dog dataset used in paper \"Three-dimensional surface motion capture of multiple freely moving pigs using MAMMAL\" (Nature Communications 2023)",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:NatSalaz/xmopipe",
+      "source": "github",
+      "name": "NatSalaz/xmopipe",
+      "url": "https://github.com/NatSalaz/xmopipe",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 5,
+      "description": "XmoPipe: Multi-stage motion capture pipeline from internet videos, producing a dataset in SMPL-X & HumanML3D format.",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:sheikhbadar/IM-WSHA-Dataset",
+      "source": "github",
+      "name": "sheikhbadar/IM-WSHA-Dataset",
+      "url": "https://github.com/sheikhbadar/IM-WSHA-Dataset",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 5,
+      "description": "We have introduced a smart home dataset using three triaxial IMU(inertial measurement unit) sensors attached to the subject wrist, chest, and thigh region to ca",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:01Yanyi/animation-dataset",
+      "source": "huggingface",
+      "name": "01Yanyi/animation-dataset",
+      "url": "https://huggingface.co/datasets/01Yanyi/animation-dataset",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 4,
+      "likes": 0,
+      "query": "animation dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:sumulee/BodyShapeMocap-Dataset",
+      "source": "github",
+      "name": "sumulee/BodyShapeMocap-Dataset",
+      "url": "https://github.com/sumulee/BodyShapeMocap-Dataset",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 4,
+      "description": "One motion capture dataset with human body scans. Aim at learning human motion in PFNN.",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:Jacobs-University/ICCV---AMASS---Archive-of-Motion-ICCV---AMASS---Archive-of-Motion-Capture-as-Surface-Shapes",
+      "source": "github",
+      "name": "Jacobs-University/ICCV---AMASS---Archive-of-Motion-ICCV---AMASS---Archive-of-Motion-Capture-as-Surface-Shapes",
+      "url": "https://github.com/Jacobs-University/ICCV---AMASS---Archive-of-Motion-ICCV---AMASS---Archive-of-Motion-Capture-as-Surface-Shapes",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 4,
+      "description": "Deep Learning Computer Vision models depend on massive datasets for their advance computations. There are multiple human motion capture datasets available which",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:charleswangyanan/Dynamic-RGB-D-Inertial-Dataset",
+      "source": "github",
+      "name": "charleswangyanan/Dynamic-RGB-D-Inertial-Dataset",
+      "url": "https://github.com/charleswangyanan/Dynamic-RGB-D-Inertial-Dataset",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 4,
+      "description": "captured using a RealSense D455 camera. The dataset provides high-precision ground truth obtained from motion capture devices, designed to support the evaluatio",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:BlazeWild/Blaze2Cap_AI_Motioner",
+      "source": "github",
+      "name": "BlazeWild/Blaze2Cap_AI_Motioner",
+      "url": "https://github.com/BlazeWild/Blaze2Cap_AI_Motioner",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 4,
+      "description": "3D Human Pose Estimation: BlazePose to TotalCapture Motion Dataset Pipeline with PyTorch DataLoader for motion capture research and machine learning",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:Shaashwat05/Movement-classification",
+      "source": "github",
+      "name": "Shaashwat05/Movement-classification",
+      "url": "https://github.com/Shaashwat05/Movement-classification",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 4,
+      "description": "Classification of movement types like walking, running using motion capture(BVH) file from CMU dataset.",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:lilin12123/JamaicanDancer_GenderClassification",
+      "source": "github",
+      "name": "lilin12123/JamaicanDancer_GenderClassification",
+      "url": "https://github.com/lilin12123/JamaicanDancer_GenderClassification",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 4,
+      "description": "Do gender classification on dancer dataset, which consist of motion capture data of the Jamaican dancers.",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:CJcool06/AnimalSyn3D",
+      "source": "github",
+      "name": "CJcool06/AnimalSyn3D",
+      "url": "https://github.com/CJcool06/AnimalSyn3D",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 4,
+      "description": "A synthetic dataset containing a variety of 3D animal skeletons with motion sequences.",
+      "query": "animal motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Grovergf/bvhgfg",
+      "source": "huggingface",
+      "name": "Grovergf/bvhgfg",
+      "url": "https://huggingface.co/datasets/Grovergf/bvhgfg",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 3,
+      "likes": 0,
+      "query": "bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:Varsha177/SeqK-means_Princeton",
+      "source": "github",
+      "name": "Varsha177/SeqK-means_Princeton",
+      "url": "https://github.com/Varsha177/SeqK-means_Princeton",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 3,
+      "description": "Implementation of sequential k-means. Specific to motion capture custom dataset. ",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:klevis-a/process-vicon-biplane",
+      "source": "github",
+      "name": "klevis-a/process-vicon-biplane",
+      "url": "https://github.com/klevis-a/process-vicon-biplane",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 3,
+      "description": "Code for analyzing biplane fluoroscopy and skin marker motion capture datasets.",
+      "query": "motion capture dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Dorothyfgdg/bvhxdtrhfd",
+      "source": "huggingface",
+      "name": "Dorothyfgdg/bvhxdtrhfd",
+      "url": "https://huggingface.co/datasets/Dorothyfgdg/bvhxdtrhfd",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 2,
+      "likes": 0,
+      "query": "bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Oswaldfd/bvhxdtrhfd",
+      "source": "huggingface",
+      "name": "Oswaldfd/bvhxdtrhfd",
+      "url": "https://huggingface.co/datasets/Oswaldfd/bvhxdtrhfd",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 2,
+      "likes": 0,
+      "query": "bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:hongify/awesome-text-to-motion",
+      "source": "github",
+      "name": "hongify/awesome-text-to-motion",
+      "url": "https://github.com/hongify/awesome-text-to-motion",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 2,
+      "description": "A method-based collection of text-to-motion generation papers, models, datasets, and benchmarks.",
+      "query": "text-to-motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:mesnico/MOTpp",
+      "source": "github",
+      "name": "mesnico/MOTpp",
+      "url": "https://github.com/mesnico/MOTpp",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 2,
+      "description": "Official implementation for the paper \"Joint-Dataset Learning and Cross-Consistent Regularization for Text-to-Motion Retrieval\"",
+      "query": "text-to-motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:Evelinaggf/bvhxdtrhfd",
+      "source": "huggingface",
+      "name": "Evelinaggf/bvhxdtrhfd",
+      "url": "https://huggingface.co/datasets/Evelinaggf/bvhxdtrhfd",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 1,
+      "likes": 0,
+      "query": "bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "hf:kjngansgfa/dataset_bvhsa59t",
+      "source": "huggingface",
+      "name": "kjngansgfa/dataset_bvhsa59t",
+      "url": "https://huggingface.co/datasets/kjngansgfa/dataset_bvhsa59t",
+      "licence_tag": null,
+      "hint": "ask",
+      "downloads": 1,
+      "likes": 0,
+      "query": "bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:TaggedDev/text-to-motion-diploma-pytorch",
+      "source": "github",
+      "name": "TaggedDev/text-to-motion-diploma-pytorch",
+      "url": "https://github.com/TaggedDev/text-to-motion-diploma-pytorch",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 0,
+      "description": "Text to motion model (pytorch) trained on HumanML3D dataset",
+      "query": "text-to-motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:Xukai-UoA/Text-to-Motion-Generation",
+      "source": "github",
+      "name": "Xukai-UoA/Text-to-Motion-Generation",
+      "url": "https://github.com/Xukai-UoA/Text-to-Motion-Generation",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 0,
+      "description": "Current model use seq2seq and GAN to generation meaningful motions. Use HumanML3D Dataset.",
+      "query": "text-to-motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:polats/reachy",
+      "source": "github",
+      "name": "polats/reachy",
+      "url": "https://github.com/polats/reachy",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 0,
+      "description": "Text-to-motion + sound toolkit for the Reachy Mini robot: dataset viewer, interactive 3D, live robot control",
+      "query": "text-to-motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:gwiman/BAR-based-Hybrid-Deep-Learning-Framework-for-Bid-Rigging-Detection",
+      "source": "github",
+      "name": "gwiman/BAR-based-Hybrid-Deep-Learning-Framework-for-Bid-Rigging-Detection",
+      "url": "https://github.com/gwiman/BAR-based-Hybrid-Deep-Learning-Framework-for-Bid-Rigging-Detection",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 0,
+      "description": "This repository provides a structured dataset for research on bid-rigging detection in public procurement. The dataset is derived from real-world procurement re",
+      "query": "rigging dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:KayD128/HNG-Task-2",
+      "source": "github",
+      "name": "KayD128/HNG-Task-2",
+      "url": "https://github.com/KayD128/HNG-Task-2",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 0,
+      "description": "Task 2 contains two different tasks. First one is for SQL queries. Where the riders and drivers dataset are cleaned and analysed with SQL and the needed informa",
+      "query": "rigging dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:X-Sherry/Final-Project-2022",
+      "source": "github",
+      "name": "X-Sherry/Final-Project-2022",
+      "url": "https://github.com/X-Sherry/Final-Project-2022",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 0,
+      "description": "The dataset consists of 5000 images from the CalTech Camera Traps dataset, which is a large dataset with 243,187 images from 140 camera locations.  Camera traps",
+      "query": "animal motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:Richard6195/Movement-Verified-GPS-Filtering-Protocol",
+      "source": "github",
+      "name": "Richard6195/Movement-Verified-GPS-Filtering-Protocol",
+      "url": "https://github.com/Richard6195/Movement-Verified-GPS-Filtering-Protocol",
+      "licence_tag": "mit",
+      "hint": "yes",
+      "stars": 0,
+      "description": "R script and example dataset to implement the Movement Verified Filtering (MVF) Protocol, designed to classify genuine movement in animals from high-resolution ",
+      "query": "animal motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:Saif1Shahzad/cv-wildlife",
+      "source": "github",
+      "name": "Saif1Shahzad/cv-wildlife",
+      "url": "https://github.com/Saif1Shahzad/cv-wildlife",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 0,
+      "description": "This project processes massive datasets from remote camera traps and aerial surveillance to automatically detect, classify, and track endangered animal species.",
+      "query": "animal motion dataset",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    },
+    {
+      "id": "gh:VINCECRO/bvh-to-anny-pipeline",
+      "source": "github",
+      "name": "VINCECRO/bvh-to-anny-pipeline",
+      "url": "https://github.com/VINCECRO/bvh-to-anny-pipeline",
+      "licence_tag": null,
+      "hint": "ask",
+      "stars": 0,
+      "description": "GestureAI pose dataset pipeline — CMU Mocap BVH → Anny 3D mesh → Blender render",
+      "query": "mocap dataset bvh",
+      "first_seen": "2026-12-05",
+      "reviewed": false
+    }
+  ]
+}
