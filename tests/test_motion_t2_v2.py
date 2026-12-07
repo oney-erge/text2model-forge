@@ -1,0 +1,204 @@
+"""T2 v2's model and trainer on tiny synthetic data (needs torch; CPU only, a few seconds)."""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+from motion_v2_support import TOKENS, WINDOW, spider, tree, write_cache
+
+torch = pytest.importorskip("torch")
+
+from forge_motion.data import WindowDataset, collate, compute_stats  # noqa: E402
+from forge_motion.features import CHANNELS, SKELETON_CHANNELS  # noqa: E402
+from forge_motion.model import FlowT2, SwiGLU, count_parameters  # noqa: E402
+from forge_motion.train import _to_device, load_generator, train  # noqa: E402
+
+B, T, J, L = 2, 8, 5, 4
+
+
+def make_batch(*, tokens: bool = True) -> dict:
+    """A random batch on a five-joint chain (the first joint is the root)."""
+    generator = torch.Generator().manual_seed(0)
+    graph, depth = tree([-1, 0, 1, 2, 3])
+    skeleton = torch.randn(B, J, SKELETON_CHANNELS, generator=generator)
+    skeleton[..., 6] = torch.as_tensor(depth, dtype=torch.float32) / 16.0      # as skeleton_features stores it
+    batch = {"x": torch.randn(B, T, J, CHANNELS, generator=generator), "skeleton": skeleton,
+             "names": torch.randn(B, J, 512, generator=generator), "graph": torch.as_tensor(graph)[None].repeat(B, 1, 1),
+             "joint_mask": torch.ones(B, J), "frame_mask": torch.ones(B, T), "text": torch.randn(B, 512, generator=generator),
+             "has_text": torch.ones(B)}
+    if tokens:
+        batch.update(text_tokens=torch.randn(B, L, 512, generator=generator), text_token_mask=torch.ones(B, L),
+                     family=torch.tensor([1, 2]), loop=torch.tensor([0.0, 1.0]), known=torch.zeros(B, T))
+    return batch
+
+
+def awake(model: FlowT2) -> FlowT2:
+    """Undo the zero initialisation, so every input can reach the output."""
+    for name, parameter in model.named_parameters():
+        if any(w in name for w in ("modulation", "output", "final_mod", "loop_flag")):
+            torch.nn.init.normal_(parameter, std=0.1)
+    return model.eval()
+
+
+def run(model: FlowT2, batch: dict, **change) -> torch.Tensor:
+    kw = {**batch, **change}
+    t = torch.full((B,), 0.5)
+    net_inputs = {k: kw[k] for k in ("skeleton", "names", "graph", "joint_mask", "frame_mask", "text", "has_text")}
+    extras = {k: kw[k] for k in ("text_tokens", "text_token_mask", "family", "loop", "known", "known_x") if k in kw}
+    with torch.no_grad():
+        return model.net(kw["x"], t, **net_inputs, **extras)
+
+
+def small(v2: bool) -> FlowT2:
+    torch.manual_seed(0)
+    return FlowT2(dim=32, depth=2, heads=2, v2=v2)
+
+
+def test_v1_has_no_v2_parameters_and_swiglu_costs_what_the_gelu_mlp_did() -> None:
+    v1 = small(False)
+    assert not [k for k in v1.state_dict() if any(w in k for w in ("cross", "family", "token", "q_norm", "loop_flag"))]
+    assert run(v1, make_batch(tokens=False)).shape == (B, T, J, CHANNELS)
+    dim = 96
+    swiglu, gelu = count_parameters(SwiGLU(dim)), dim * dim * 4 * 2 + dim * 4 + dim
+    assert abs(swiglu - gelu) / gelu < 0.03
+
+
+def test_v2_runs_with_and_without_prompt_tokens() -> None:
+    v2 = awake(small(True))
+    batch = make_batch()
+    out = run(v2, batch)
+    assert out.shape == (B, T, J, CHANNELS) and torch.isfinite(out).all()
+    plain = {k: v for k, v in batch.items() if k not in ("text_tokens", "text_token_mask", "family", "loop", "known")}
+    assert torch.isfinite(run(v2, plain)).all()                       # a caller that gives only v1's inputs still works
+
+
+def test_the_prompts_tokens_are_read_and_a_dropped_prompt_ignores_them() -> None:
+    v2 = awake(small(True))
+    batch = make_batch()
+    other = torch.randn_like(batch["text_tokens"])
+    assert not torch.allclose(run(v2, batch), run(v2, batch, text_tokens=other), atol=1e-5)
+    dropped = torch.zeros(B)
+    same = run(v2, batch, has_text=dropped, text_tokens=batch["text_tokens"])
+    assert torch.isfinite(same).all()
+    assert torch.allclose(same, run(v2, batch, has_text=dropped, text_tokens=other), atol=1e-6)
+    masked = torch.zeros(B, L)                                        # no real tokens at all: only the null token to read
+    assert torch.isfinite(run(v2, batch, text_token_mask=masked)).all()
+
+
+def test_the_family_token_and_the_loop_flag_condition_the_output() -> None:
+    v2 = awake(small(True))
+    batch = make_batch()
+    assert not torch.allclose(run(v2, batch), run(v2, batch, family=torch.tensor([3, 2])), atol=1e-5)
+    assert not torch.allclose(run(v2, batch), run(v2, batch, loop=torch.tensor([1.0, 1.0])), atol=1e-5)
+
+
+def test_known_frames_are_an_input_only_where_flagged() -> None:
+    v2 = awake(small(True))
+    batch = make_batch()
+    values = torch.randn(B, T, J, CHANNELS)
+    flagged = torch.zeros(B, T)
+    flagged[:, :3] = 1
+    assert not torch.allclose(run(v2, batch, known=flagged, known_x=values), run(v2, batch, known=flagged, known_x=2 * values), atol=1e-5)
+    assert torch.allclose(run(v2, batch, known=torch.zeros(B, T), known_x=values),
+                          run(v2, batch, known=torch.zeros(B, T), known_x=2 * values), atol=1e-6)
+
+
+def test_the_flow_loss_leaves_known_frames_out_and_trains_the_rest() -> None:
+    model = small(True)
+    batch = make_batch()
+    loss = model.loss(batch, loop_loss_weight=0.1)
+    loss.backward()
+    assert torch.isfinite(loss) and all(torch.isfinite(p.grad).all() for p in model.parameters() if p.grad is not None)
+    batch["known"] = torch.ones(B, T)                                  # nothing left to predict
+    assert model.loss(batch).item() == 0.0
+    batch["known"][:, 4:] = 0
+    assert model.loss(batch).item() > 0                               # the unknown half still counts
+
+
+def test_sampling_holds_the_known_frames_and_fills_the_rest() -> None:
+    model = awake(small(True))
+    batch = make_batch()
+    batch.pop("x")
+    known = torch.zeros(B, T)
+    known[:, :3] = 1
+    values = torch.randn(B, T, J, CHANNELS)
+    batch.update(known=known, known_x=values)
+    out = model.sample(batch, steps=4, cfg=2.0, generator=torch.Generator().manual_seed(1))
+    assert out.shape == (B, T, J, CHANNELS) and torch.isfinite(out).all()
+    assert torch.equal(out[:, :3], values[:, :3])
+    assert not torch.allclose(out[:, 3:], values[:, 3:])
+
+
+def _loop_batch(sequence: torch.Tensor, loop: float = 1.0) -> dict:
+    batch = make_batch()
+    batch.update(x=sequence, loop=torch.full((B,), loop))
+    return batch
+
+
+def test_the_loop_loss_asks_the_first_frame_to_follow_the_last() -> None:
+    frames = torch.arange(WINDOW, dtype=torch.float32)
+    cycle = torch.sin(2 * torch.pi * frames / WINDOW)[None, :, None, None].expand(B, WINDOW, J, CHANNELS).clone()
+    ramp = (frames / WINDOW)[None, :, None, None].expand(B, WINDOW, J, CHANNELS).clone()
+    ones, zeros = torch.ones(B), torch.zeros(B, WINDOW, J, CHANNELS)
+
+    def seam(sequence: torch.Tensor, loop: float = 1.0) -> float:
+        batch = _loop_batch(sequence, loop)
+        return float(FlowT2.loop_loss(batch, sequence, ones, zeros))        # t = 1: the estimate is the sequence itself
+
+    assert seam(cycle) < 0.1 * seam(ramp)                             # a closed cycle is cheap, a ramp that never returns is not
+    assert seam(ramp, loop=0.0) == 0.0                                 # only windows flagged as loops are tied
+    travelling = cycle.clone()
+    travelling[:, :, 0, 6:9] += 100 * ramp[:, :, 0, 6:9]               # the root's own position is travel: not tied
+    travelling[..., 9:12] += 100 * ramp[..., 9:12]                     # frame 0's velocity is zero by construction: not tied
+    assert seam(travelling) == pytest.approx(seam(cycle), rel=1e-4)
+
+
+def test_the_loop_loss_ignores_a_padded_window() -> None:
+    sequence = torch.rand(B, WINDOW, J, CHANNELS)
+    batch = _loop_batch(sequence)
+    batch["frame_mask"] = torch.ones(B, WINDOW)
+    batch["frame_mask"][:, -2:] = 0
+    assert float(FlowT2.loop_loss(batch, sequence, torch.ones(B), torch.zeros_like(sequence))) == 0.0
+
+
+def test_v2_options_are_refused_where_they_make_no_sense(tmp_path) -> None:
+    for options, message in ((dict(kind="t3", v2=True), "T3 has no v2"), (dict(kind="t2", loop_loss_weight=0.1), "needs v2")):
+        with pytest.raises(ValueError, match=message):
+            train(options.pop("kind"), tmp_path, tmp_path / "run", steps=2, batch_size=1, lr=1e-3, save_every=1, resume=False,
+                  dim=16, depth=1, heads=1, **options)
+
+
+def test_a_tiny_v2_run_trains_validates_checkpoints_resumes_and_samples(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)    # keep the test off the GPU, whatever else is running
+    clips = ([{"split": "train", "family": "quadruped", "caption": "a quadruped trots", "loop": n % 2 == 0} for n in range(6)]
+             + [{"split": "train", "family": "bird", "caption": "a bird flaps", "root_offset": 2.0} for _ in range(6)]
+             + [{"split": "val", "family": "quadruped", "caption": "a quadruped trots"}])
+    cache = write_cache(tmp_path / "cache", parents=spider(legs=6, segments=3, toes=8), clips=clips)   # 69 joints: dropout on
+    monkeypatch.setattr("forge_motion.data.MIN_FAMILY_WINDOWS", 5)       # six windows per family is enough for this test
+    compute_stats(cache, family_root=True)
+    run_dir = tmp_path / "run"
+    options = dict(steps=6, batch_size=2, lr=1e-3, save_every=3, resume=False, dim=32, depth=2, heads=2, device="cpu",
+                   log_every=2, eval_every=3, max_tokens=None, warmup_steps=1, v2=True, loop_loss_weight=0.1,
+                   known_probability=0.5, min_disk_gib=0.0)
+    summary = train("t2", cache, run_dir, **options)
+    assert summary["steps"] == 6 and (run_dir / "latest.pt").exists() and (run_dir / "best.pt").exists()
+    meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+    assert meta["v2"] is True and meta["training"]["loop_loss_weight"] == 0.1 and meta["training"]["joint_budget"] == 64
+    log = (run_dir / "train.log").read_text(encoding="utf-8")
+    losses = [float(line.split(" loss ")[1].split()[0]) for line in log.splitlines() if " loss " in line and " validation" not in line]
+    assert len(losses) == 3 and all(np.isfinite(losses))
+
+    with pytest.raises(ValueError, match="v2 setting"):
+        train("t2", cache, run_dir, **{**options, "resume": True, "v2": False, "loop_loss_weight": 0.0})
+    assert train("t2", cache, run_dir, **{**options, "resume": True, "steps": 8})["steps"] == 8   # same settings continue
+
+    model, meta, stats, _ = load_generator(run_dir, device="cpu")
+    assert model.net.v2 and "family_root" in stats
+    item = WindowDataset(cache, split="val", v2=True)[0]
+    batch = _to_device(collate([item]), "cpu")
+    batch["known"][:, :4] = 1
+    batch["known_x"] = batch["x"] * batch["known"][:, :, None, None]
+    out = model.sample(batch, steps=3, cfg=2.0)
+    assert out.shape == batch["x"].shape and torch.isfinite(out).all()
+    assert torch.equal(out[:, :4], batch["x"][:, :4]) and TOKENS == batch["text_tokens"].shape[1]

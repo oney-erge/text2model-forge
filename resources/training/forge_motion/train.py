@@ -37,8 +37,10 @@ import torch
 
 from text2model_forge.learn.sources import weights_licence
 
-from .data import (WindowDataset, build_cache, collate, compute_stats, denormalize, embed_cache, load_stats,
-                   manifest_split, normalize, skeleton_root)
+from .data import (WindowDataset, add_token_states, build_cache, collate, compute_stats, denormalize, embed_cache,
+                   embed_text_tokens, load_stats, manifest_split, normalize, skeleton_root)
+from .families import family_index
+from .features import CHANNELS
 from .model import Critic, FlowT2, count_parameters
 
 
@@ -54,7 +56,8 @@ def _bucketed_batches(dataset: WindowDataset, batch_size: int, rng: np.random.Ge
     it, so a batch of 128-joint skeletons is smaller than one of 22-joint humanoids and peak
     memory stays bounded (spatial attention memory grows with joints squared).
     """
-    joints = np.array([dataset.skeletons[c["skeleton"]]["joints"] for c in dataset.clips])
+    used = getattr(dataset, "joints_used", None)       # v2 joint dropout caps a big skeleton's tokens while training
+    joints = np.array([used(c) if used else dataset.skeletons[c["skeleton"]]["joints"] for c in dataset.clips])
     order = np.argsort(joints + rng.random(len(joints)) * 4)
     window = getattr(dataset, "window", 60)
     batches, current = [], []
@@ -177,7 +180,8 @@ def _licence(cache: Path, kind: str, procedural_pilot: bool) -> dict:
 
 @torch.no_grad()
 def validation_loss(model: FlowT2, dataset: WindowDataset, device: str, *, batch_size: int = 16,
-                    root_loss_weight: float = 0.0, uniform_timestep_fraction: float = 0.0, seed: int = 1234) -> float | None:
+                    root_loss_weight: float = 0.0, uniform_timestep_fraction: float = 0.0, seed: int = 1234,
+                    loop_loss_weight: float = 0.0) -> float | None:
     """Flow loss on every held-out window with fixed noise, so checkpoints compare fairly."""
     if not len(dataset):
         return None
@@ -191,7 +195,7 @@ def validation_loss(model: FlowT2, dataset: WindowDataset, device: str, *, batch
             batch = _to_device(collate(items), device)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.startswith("cuda")):
                 loss = model.loss(batch, root_loss_weight=root_loss_weight,
-                                  uniform_timestep_fraction=uniform_timestep_fraction)
+                                  uniform_timestep_fraction=uniform_timestep_fraction, loop_loss_weight=loop_loss_weight)
             total += float(loss) * len(items)
             count += len(items)
     return total / count
@@ -203,13 +207,23 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           min_free_gib: float = 0.0, root_loss_weight: float = 0.0, procedural_pilot: bool = False,
           uniform_timestep_fraction: float = 0.0, schedule: str = "cosine", eval_every: int | None = None,
           require_manifest_split: bool = False, memory_cap_gib: float = 0.0, max_temp: float = 0.0,
-          min_disk_gib: float = 0.0, on_checkpoint=None, seed: int = 0, init_from: Path | None = None) -> dict:
+          min_disk_gib: float = 0.0, on_checkpoint=None, seed: int = 0, init_from: Path | None = None,
+          v2: bool = False, loop_loss_weight: float = 0.0, joint_budget: int = 64,
+          known_probability: float = 0.3) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
     ``init_from`` starts a fresh run from another run's EMA weights (same size); the result inherits
-    that run's licence when it is more restrictive.
+    that run's licence when it is more restrictive. ``v2`` trains T2 v2 (``model.py``): prompt tokens, family token,
+    loop flag, known-frame prefixes (``known_probability`` of training windows), joint dropout above ``joint_budget``
+    joints and, with ``loop_loss_weight`` > 0, the loop seam loss. T2 only.
     """
+    if v2 and kind != "t2":
+        raise ValueError("v2 is the generator's design; T3 has no v2")
+    if loop_loss_weight and not v2:
+        raise ValueError("the loop loss needs v2")
+    if not math.isfinite(loop_loss_weight) or loop_loss_weight < 0:
+        raise ValueError("loop loss weight must be finite and nonnegative")
     if min(steps, batch_size, save_every, log_every) < 1:
         raise ValueError("steps, batch size, save interval, and log interval must be positive")
     warmup_steps = min(2000, steps // 20) if warmup_steps is None else warmup_steps
@@ -241,9 +255,10 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     cap_memory(memory_cap_gib, device)
     keep_awake(True)
     if kind == "t2":
-        dataset = WindowDataset(cache, split="train")
-        model = FlowT2(dim=dim, depth=depth, heads=heads).to(device)
-        validation = WindowDataset(cache, split="val") if manifest_split(index) else None
+        v2_options = dict(v2=v2, joint_budget=joint_budget, known_probability=known_probability)
+        dataset = WindowDataset(cache, split="train", **v2_options)
+        model = FlowT2(dim=dim, depth=depth, heads=heads, v2=v2).to(device)
+        validation = WindowDataset(cache, split="val", **v2_options) if manifest_split(index) else None
     else:
         dataset = CorruptionDataset(cache)
         model = Critic(dim=dim, depth=depth, heads=heads).to(device)
@@ -258,8 +273,10 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         state = torch.load(latest, map_location=device, weights_only=False)
         previous_training = state.get("meta", {}).get("training", {})
         if (previous_training.get("root_loss_weight", 0.0) != root_loss_weight or
-                previous_training.get("uniform_timestep_fraction", 0.0) != uniform_timestep_fraction):
-            raise ValueError("resume must use the checkpoint's root loss weight and timestep mix")
+                previous_training.get("uniform_timestep_fraction", 0.0) != uniform_timestep_fraction or
+                previous_training.get("loop_loss_weight", 0.0) != loop_loss_weight or
+                bool(state.get("meta", {}).get("v2", False)) != v2):
+            raise ValueError("resume must use the checkpoint's root loss weight, timestep mix, loop loss and v2 setting")
         model.load_state_dict(state["model"])
         ema.load_state_dict(state["ema"])
         optimizer.load_state_dict(state["optimizer"])
@@ -278,7 +295,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         if parent.get("use") != licence.get("use") and "research" in (parent.get("use"), licence.get("use")):
             licence = {"use": "research", "sources": {**licence.get("sources", {}), **parent.get("sources", {})}}
         log(f"initialised from {init_from} (licence now {licence['use']})")
-    meta = {"kind": kind, "dim": dim, "depth": depth, "heads": heads, "parameters": count_parameters(model),
+    meta = {"kind": kind, "dim": dim, "depth": depth, "heads": heads, "v2": v2, "parameters": count_parameters(model),
             "cache": str(Path(cache).resolve()), "licence": licence, "window": getattr(dataset, "window", 60),
             "split_source": index.get("split_source", "random-skeleton"),
             "manifest_sha256": index.get("manifest_sha256"), "splits_sha256": index.get("splits_sha256"),
@@ -286,7 +303,9 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             "training": {"steps": steps, "batch_size": batch_size, "lr": lr, "warmup_steps": warmup_steps,
                          "schedule": schedule, "save_every": save_every, "log_every": log_every,
                          "root_loss_weight": root_loss_weight, "procedural_pilot": procedural_pilot,
-                         "uniform_timestep_fraction": uniform_timestep_fraction, "max_tokens": max_tokens}}
+                         "uniform_timestep_fraction": uniform_timestep_fraction, "max_tokens": max_tokens,
+                         "loop_loss_weight": loop_loss_weight, "joint_budget": joint_budget if v2 else None,
+                         "known_probability": known_probability if v2 else None}}
     (run / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     log(f"{kind}: {meta['parameters'] / 1e6:.1f}M parameters, {len(dataset)} training items"
         + (f", {len(validation)} validation items" if validation is not None else ""))
@@ -328,10 +347,11 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             for group in optimizer.param_groups:
                 group["lr"] = current_lr
             try:
-                with torch.autocast("cuda", dtype=torch.bfloat16):
+                with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.startswith("cuda")):
                     if kind == "t2":
                         loss = model.loss(batch, root_loss_weight=root_loss_weight,
-                                          uniform_timestep_fraction=uniform_timestep_fraction)
+                                          uniform_timestep_fraction=uniform_timestep_fraction,
+                                          loop_loss_weight=loop_loss_weight)
                     else:
                         logits, pooled = model(batch)
                         weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]
@@ -364,7 +384,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                     f"{seconds_per_step:.3f} s/step mem {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB")
             if validation is not None and (step % eval_every == 0 or step >= steps):
                 value = validation_loss(ema, validation, device, root_loss_weight=root_loss_weight,
-                                        uniform_timestep_fraction=uniform_timestep_fraction)
+                                        uniform_timestep_fraction=uniform_timestep_fraction,
+                                        loop_loss_weight=loop_loss_weight)
                 improved = best["loss"] is None or value < best["loss"]
                 if improved:
                     best = {"loss": value, "step": step}
@@ -503,7 +524,7 @@ def load_generator(run: Path, checkpoint: str | None = None, device: str = "cuda
     meta = json.loads((run / "meta.json").read_text(encoding="utf-8"))
     path = resolve_checkpoint(run, checkpoint)
     state = torch.load(path, map_location="cpu", weights_only=True)
-    model = FlowT2(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"]).to(device)
+    model = FlowT2(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"], v2=bool(meta.get("v2", False))).to(device)
     model.load_state_dict(state["ema"])
     model.eval()
     return model, meta, load_stats(Path(meta["cache"])), path
@@ -511,8 +532,11 @@ def load_generator(run: Path, checkpoint: str | None = None, device: str = "cuda
 
 def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *, frames: int = 60, cfg: float = 3.0,
              steps: int = 40, seed: int = 0, device: str = "cuda", prop_joints: list[str] | None = None,
-             text_cache: dict | None = None) -> list[np.ndarray]:
-    """Features (frames, J, 12) for each prompt on ``spec``, one seed."""
+             text_cache: dict | None = None, loop: bool = False, prefix: np.ndarray | None = None) -> list[np.ndarray]:
+    """Features (frames, J, 12) for each prompt on ``spec``, one seed.
+
+    For a v2 model (``meta["v2"]``) the prompt's token states, the spec's family and ``loop`` condition the sample, and
+    ``prefix`` (k, J, 12) raw features, the first k frames, are held while the rest is generated (continuation)."""
     from .data import embed_texts
     from .features import graph_distances, skeleton_features
 
@@ -521,6 +545,12 @@ def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *
     missing = sorted({*names, *prompts} - set(text_cache))
     if missing:
         text_cache.update(zip(missing, embed_texts(missing, device)))
+    v2 = bool(getattr(model.net, "v2", False))
+    if v2:
+        new = sorted({p for p in prompts if ("tokens", p) not in text_cache})
+        if new:
+            states, lengths = embed_text_tokens(new, device)
+            text_cache.update({("tokens", p): (states[i], int(lengths[i])) for i, p in enumerate(new)})
     flags = np.array([1.0 if prop_joints and j.joint_id in prop_joints else 0.0 for j in spec.joints])
     skeleton = skeleton_features(spec, prop_flags=flags)
     root = skeleton_root(skeleton)
@@ -531,16 +561,28 @@ def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *
                  "joint_mask": np.ones((1, len(spec.joints)), np.float32),
                  "frame_mask": np.ones((1, frames), np.float32), "text": text_cache[prompt][None],
                  "has_text": np.ones(1, np.float32)}
+        if v2:
+            states, length = text_cache[("tokens", prompt)]
+            batch.update(text_tokens=states.astype(np.float32)[None],
+                         text_token_mask=(np.arange(len(states)) < length).astype(np.float32)[None],
+                         family=np.array([family_index(spec.family)], np.int64), loop=np.array([float(loop)], np.float32))
+            if prefix is not None:
+                known = np.zeros((1, frames), np.float32)
+                known[0, :len(prefix)] = 1.0
+                known_x = np.zeros((1, frames, len(spec.joints), CHANNELS), np.float32)
+                known_x[0, :len(prefix)] = normalize(np.asarray(prefix, np.float32), stats, root, spec.family)
+                batch.update(known=known, known_x=known_x)
         batch = _to_device(batch, device)
         generator = torch.Generator(device=device).manual_seed(seed)
         with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
             x = model.sample(batch, steps=steps, cfg=cfg, generator=generator)
-        results.append(denormalize(x.float().cpu().numpy()[0], stats, root))
+        results.append(denormalize(x.float().cpu().numpy()[0], stats, root, spec.family))
     return results
 
 
 def sample(run: Path, spec_json: Path, prompt: str, out: Path, *, frames: int = 60, cfg: float = 3.0, steps: int = 40,
-           seed: int = 0, device: str = "cuda", prop_joints: list[str] | None = None, checkpoint: str | None = None) -> dict:
+           seed: int = 0, device: str = "cuda", prop_joints: list[str] | None = None, checkpoint: str | None = None,
+           loop: bool = False) -> dict:
     from text2model_forge.articulation.contracts import ArticulationSpec
 
     from .features import features_to_clip
@@ -548,7 +590,7 @@ def sample(run: Path, spec_json: Path, prompt: str, out: Path, *, frames: int = 
     model, meta, stats, path = load_generator(run, checkpoint, device)
     spec = ArticulationSpec.model_validate_json(spec_json.read_text(encoding="utf-8"))
     features = generate(model, meta, stats, spec, [prompt], frames=frames, cfg=cfg, steps=steps, seed=seed,
-                        device=device, prop_joints=prop_joints)[0]
+                        device=device, prop_joints=prop_joints, loop=loop)[0]
     clip = features_to_clip(spec, features, name=prompt[:60], source=f"forge-t2:{path.name}",
                             licence=meta["licence"]["use"])
     clip.save(out)
@@ -585,6 +627,13 @@ def _training_arguments(command: argparse.ArgumentParser, name: str) -> None:
                              help="weight of the separate root translation loss")
         command.add_argument("--uniform-timestep-fraction", type=float, default=0.0,
                              help="fraction of flow timesteps sampled uniformly instead of logit-normal")
+        command.add_argument("--v2", action="store_true",
+                             help="T2 v2: prompt tokens, family token, loop flag, known frames, joint dropout "
+                                  "(needs `embed-tokens` on the cache)")
+        command.add_argument("--loop-loss-weight", type=float, default=0.0, help="v2: weight of the loop seam loss")
+        command.add_argument("--joint-budget", type=int, default=64, help="v2: joints a training item keeps")
+        command.add_argument("--known-probability", type=float, default=0.3,
+                             help="v2: share of training windows given a known first part to continue from")
 
 
 def main() -> None:
@@ -598,8 +647,13 @@ def main() -> None:
                               help="Forge humanoid copies per window (0 keeps only the dataset's own skeletons)")
     manifest_cmd.add_argument("--no-native", action="store_true", help="keep only the Forge-rig copies")
     manifest_cmd.add_argument("--separate-root-stats", action="store_true")
+    manifest_cmd.add_argument("--family-root-stats", action="store_true",
+                              help="T2 v2: root statistics per skeleton family (implies --separate-root-stats)")
+    manifest_cmd.add_argument("--text-tokens", action="store_true", help="T2 v2: also cache CLIP's per-token prompt states")
     manifest_cmd.add_argument("--screen", action="store_true",
                               help="drop rows whose own motion fails the exam check for their label (counted)")
+    tokens_cmd = commands.add_parser("embed-tokens", help="add CLIP's per-token prompt states to an existing cache (T2 v2)")
+    tokens_cmd.add_argument("--cache", type=Path, required=True)
     cache_cmd = commands.add_parser("cache", help="research cache from UniML3D with a random skeleton split")
     cache_cmd.add_argument("--uniml3d", type=Path, required=True)
     cache_cmd.add_argument("--cache", type=Path, required=True)
@@ -632,6 +686,7 @@ def main() -> None:
     sample_cmd.add_argument("--cfg", type=float, default=3.0)
     sample_cmd.add_argument("--seed", type=int, default=0)
     sample_cmd.add_argument("--prop-joint", action="append", default=[])
+    sample_cmd.add_argument("--loop", action="store_true", help="v2 models: ask for a window that closes into a loop")
     args = parser.parse_args()
     if args.command == "cache-manifest":
         from .manifest import build_cache_from_manifest
@@ -640,8 +695,10 @@ def main() -> None:
         build_cache_from_manifest(args.dataset, args.cache, actions=actions,
                                   retarget_per_window=args.retarget_per_window, native=not args.no_native,
                                   screen=args.screen)
-        compute_stats(args.cache, separate_root=args.separate_root_stats)
-        embed_cache(args.cache)
+        compute_stats(args.cache, separate_root=args.separate_root_stats, family_root=args.family_root_stats)
+        embed_cache(args.cache, tokens=args.text_tokens)
+    elif args.command == "embed-tokens":
+        add_token_states(args.cache)
     elif args.command == "cache":
         index = build_cache(args.uniml3d, args.cache, datasets=tuple(d.strip() for d in args.datasets.split(",")),
                             limit=args.limit)
@@ -655,7 +712,9 @@ def main() -> None:
               min_free_gib=args.min_free_gib, root_loss_weight=getattr(args, "root_loss_weight", 0.0),
               uniform_timestep_fraction=getattr(args, "uniform_timestep_fraction", 0.0), schedule=args.schedule,
               eval_every=args.eval_every, require_manifest_split=args.require_manifest_split,
-              memory_cap_gib=args.memory_cap_gib, max_temp=args.max_temp, min_disk_gib=args.min_disk_gib)
+              memory_cap_gib=args.memory_cap_gib, max_temp=args.max_temp, min_disk_gib=args.min_disk_gib,
+              v2=getattr(args, "v2", False), loop_loss_weight=getattr(args, "loop_loss_weight", 0.0),
+              joint_budget=getattr(args, "joint_budget", 64), known_probability=getattr(args, "known_probability", 0.3))
     elif args.command == "t1-data":
         from text2model_forge.learn.anatomy_data import convert_articulation_xl
 
@@ -668,7 +727,7 @@ def main() -> None:
         build_t3_data(args.cache, per_clip=args.per_clip, limit=args.limit)
     else:
         print(json.dumps(sample(args.run, args.spec, args.prompt, args.out, frames=args.frames, cfg=args.cfg, seed=args.seed,
-                                prop_joints=args.prop_joint, checkpoint=args.checkpoint)))
+                                prop_joints=args.prop_joint, checkpoint=args.checkpoint, loop=args.loop)))
 
 
 if __name__ == "__main__":

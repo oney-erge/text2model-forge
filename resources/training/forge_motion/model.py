@@ -6,6 +6,12 @@ then temporal attention across frames with rotary positions, then an MLP; all th
 by adaLN-zero from the conditioning vector (flow time and text for T2). Joint identity comes from
 CLIP embeddings of the joint names plus rest geometry, spectral features and Behaviour Sheet
 flags, so the same weights run on any skeleton.
+
+``v2=True`` is the T2 v2 of ``docs/plan.md`` ("T2 v2 design for M4"); every v1 name, shape and checkpoint is unchanged
+when it is off. v2 adds, per block, cross-attention from the tokens to CLIP's 77 token states (a learned null token
+stands in when the text is dropped), RMSNorm, QK-norm and a SwiGLU MLP; a learned family token and a loop flag in
+the conditioning; and a known-frame input (clamped values and a mask), so a window can continue given frames or close
+into a loop.
 """
 from __future__ import annotations
 
@@ -15,9 +21,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .families import FAMILIES, family_index  # noqa: F401  (family_index is re-exported)
 from .features import CHANNELS, SKELETON_CHANNELS
 
 TEXT_DIM = 512
+TEXT_TOKENS = 77                  # CLIP ViT-B/32 context length; the token states have TEXT_DIM channels
 MAX_HOPS = 16
 
 
@@ -40,22 +48,102 @@ def timestep_embedding(t: torch.Tensor, dim: int) -> torch.Tensor:
     return torch.cat([args.cos(), args.sin()], dim=-1)
 
 
+class RMSNorm(nn.Module):
+    """Root-mean-square norm; ``affine=False`` leaves the scale to adaLN."""
+
+    def __init__(self, dim: int, *, affine: bool = True, eps: float = 1e-6):
+        super().__init__()
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(dim)) if affine else None
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        y = (x.float() * torch.rsqrt(x.float().square().mean(dim=-1, keepdim=True) + self.eps)).to(x.dtype)
+        return y if self.weight is None else y * self.weight.to(x.dtype)
+
+
+class SwiGLU(nn.Module):
+    """Gated MLP with the parameter count of a 4x GELU MLP (hidden = 8/3 of the width)."""
+
+    def __init__(self, dim: int):
+        super().__init__()
+        hidden = (dim * 8 // 3 + 7) // 8 * 8
+        self.gate_up = nn.Linear(dim, hidden * 2)
+        self.down = nn.Linear(hidden, dim)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        gate, up = self.gate_up(x).chunk(2, dim=-1)
+        return self.down(F.silu(gate) * up)
+
+
 class Attention(nn.Module):
-    def __init__(self, dim: int, heads: int):
+    def __init__(self, dim: int, heads: int, *, qk_norm: bool = False):
         super().__init__()
         self.heads = heads
         self.qkv = nn.Linear(dim, dim * 3)
         self.out = nn.Linear(dim, dim)
+        self.q_norm = RMSNorm(dim // heads) if qk_norm else None
+        self.k_norm = RMSNorm(dim // heads) if qk_norm else None
 
     def forward(self, x: torch.Tensor, mask: torch.Tensor | None, *, rope: bool = False) -> torch.Tensor:
         *batch, length, dim = x.shape
         qkv = self.qkv(x).reshape(*batch, length, 3, self.heads, dim // self.heads)
         q, k, v = qkv.unbind(dim=-3)
         q, k, v = (t.transpose(-2, -3) for t in (q, k, v))               # (..., H, L, Dh)
+        if self.q_norm is not None:
+            q, k = self.q_norm(q), self.k_norm(k)
         if rope:
             q, k = rotary(q), rotary(k)
         y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
         return self.out(y.transpose(-2, -3).reshape(*batch, length, dim))
+
+
+class CrossAttention(nn.Module):
+    """Every (frame, joint) token reads the prompt's tokens. ``keep`` (B, L) marks real tokens; a null token (always
+    kept) means a fully dropped prompt never leaves a row with nothing to attend to."""
+
+    def __init__(self, dim: int, heads: int):
+        super().__init__()
+        self.heads = heads
+        self.q = nn.Linear(dim, dim)
+        self.kv = nn.Linear(dim, dim * 2)
+        self.out = nn.Linear(dim, dim)
+        self.q_norm, self.k_norm = RMSNorm(dim // heads), RMSNorm(dim // heads)
+
+    def forward(self, x: torch.Tensor, text: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
+        b, frames, joints, dim = x.shape
+        tokens = x.reshape(b, frames * joints, dim)
+        q = self.q(tokens).reshape(b, -1, self.heads, dim // self.heads).transpose(1, 2)
+        k, v = (t.reshape(b, -1, self.heads, dim // self.heads).transpose(1, 2) for t in self.kv(text).chunk(2, dim=-1))
+        q, k = self.q_norm(q), self.k_norm(k)
+        y = F.scaled_dot_product_attention(q, k, v, attn_mask=keep[:, None, None, :].bool())
+        return self.out(y.transpose(1, 2).reshape(b, frames * joints, dim)).reshape(b, frames, joints, dim)
+
+
+class BlockV2(nn.Module):
+    """Spatial and temporal attention (QK-norm), cross-attention to the prompt tokens, SwiGLU; RMSNorm throughout and
+    all four sub-layers modulated by adaLN-zero."""
+
+    def __init__(self, dim: int, heads: int, cond_dim: int):
+        super().__init__()
+        self.norms = nn.ModuleList([RMSNorm(dim, affine=False) for _ in range(4)])
+        self.spatial = Attention(dim, heads, qk_norm=True)
+        self.temporal = Attention(dim, heads, qk_norm=True)
+        self.cross = CrossAttention(dim, heads)
+        self.mlp = SwiGLU(dim)
+        self.modulation = nn.Sequential(nn.SiLU(), nn.Linear(cond_dim, dim * 12))
+        nn.init.zeros_(self.modulation[-1].weight)
+        nn.init.zeros_(self.modulation[-1].bias)
+
+    def forward(self, x, cond, spatial_mask, temporal_mask, text, text_keep):
+        shift = self.modulation(cond)[:, None, None, :].chunk(12, dim=-1)
+        h = self.norms[0](x) * (1 + shift[1]) + shift[0]
+        x = x + shift[2] * self.spatial(h, spatial_mask)
+        h = self.norms[1](x) * (1 + shift[4]) + shift[3]
+        x = x + shift[5] * self.temporal(h.transpose(1, 2), temporal_mask, rope=True).transpose(1, 2)
+        h = self.norms[2](x) * (1 + shift[7]) + shift[6]
+        x = x + shift[8] * self.cross(h, text, text_keep)
+        h = self.norms[3](x) * (1 + shift[10]) + shift[9]
+        return x + shift[11] * self.mlp(h)
 
 
 class Block(nn.Module):
@@ -82,18 +170,26 @@ class Block(nn.Module):
 
 
 class MotionTransformer(nn.Module):
-    def __init__(self, dim: int = 384, heads: int = 6, depth: int = 8, *, out_channels: int = CHANNELS, use_text: bool = True):
+    def __init__(self, dim: int = 384, heads: int = 6, depth: int = 8, *, out_channels: int = CHANNELS, use_text: bool = True,
+                 v2: bool = False):
         super().__init__()
-        self.dim, self.heads, self.use_text = dim, heads, use_text
-        self.input = nn.Linear(CHANNELS, dim)
+        self.dim, self.heads, self.use_text, self.v2 = dim, heads, use_text, v2
+        # v2 also sees the known frames: their clamped values and a 0/1 flag per frame.
+        self.input = nn.Linear(CHANNELS * 2 + 1 if v2 else CHANNELS, dim)
         self.skeleton = nn.Sequential(nn.Linear(SKELETON_CHANNELS + TEXT_DIM, dim), nn.GELU(), nn.Linear(dim, dim))
         cond_dim = dim
         self.time = nn.Sequential(nn.Linear(dim, dim), nn.SiLU(), nn.Linear(dim, dim))
         self.text = nn.Sequential(nn.Linear(TEXT_DIM, dim), nn.SiLU(), nn.Linear(dim, dim))
         self.null_text = nn.Parameter(torch.zeros(dim))
         self.hop_bias = nn.Embedding(MAX_HOPS + 2, heads)
-        self.blocks = nn.ModuleList([Block(dim, heads, cond_dim) for _ in range(depth)])
-        self.final_norm = nn.LayerNorm(dim, elementwise_affine=False, eps=1e-6)
+        if v2:
+            self.family = nn.Embedding(len(FAMILIES), dim)               # added to the conditioning
+            nn.init.normal_(self.family.weight, std=0.02)
+            self.loop_flag = nn.Parameter(torch.zeros(dim))              # added to the conditioning on loop windows
+            self.token_proj = nn.Sequential(nn.LayerNorm(TEXT_DIM), nn.Linear(TEXT_DIM, dim))
+            self.null_token = nn.Parameter(torch.zeros(dim))             # first prompt token; always attendable
+        self.blocks = nn.ModuleList([(BlockV2 if v2 else Block)(dim, heads, cond_dim) for _ in range(depth)])
+        self.final_norm = RMSNorm(dim, affine=False) if v2 else nn.LayerNorm(dim, elementwise_affine=False, eps=1e-6)
         self.final_mod = nn.Sequential(nn.SiLU(), nn.Linear(cond_dim, dim * 2))
         self.output = nn.Linear(dim, out_channels)
         nn.init.zeros_(self.final_mod[-1].weight)
@@ -109,9 +205,16 @@ class MotionTransformer(nn.Module):
         temporal = ((1.0 - frame_mask)[:, None, None, None, :].to(dtype) * -1e4)  # (B, 1, 1, 1, T) over joints, heads
         return spatial, temporal
 
-    def forward(self, x, t, *, skeleton, names, graph, joint_mask, frame_mask, text=None, has_text=None):
+    def forward(self, x, t, *, skeleton, names, graph, joint_mask, frame_mask, text=None, has_text=None,
+                text_tokens=None, text_token_mask=None, family=None, loop=None, known=None, known_x=None):
+        """v1 uses ``text``; v2 also uses ``text_tokens`` (B, L, 512) with ``text_token_mask`` (B, L), ``family`` (B,)
+        indices, ``loop`` (B,) flags and ``known`` (B, T) with ``known_x`` (B, T, J, 12), the clamped frames."""
         b, frames, joints, _ = x.shape
         joint_feat = self.skeleton(torch.cat([skeleton, names], dim=-1))  # (B, J, D)
+        if self.v2:
+            known = torch.zeros(b, frames, device=x.device, dtype=x.dtype) if known is None else known.to(x.dtype)
+            known_x = torch.zeros_like(x) if known_x is None else known_x.to(x.dtype)
+            x = torch.cat([x, known_x * known[:, :, None, None], known[:, :, None, None].expand(-1, -1, joints, 1)], dim=-1)
         h = self.input(x) + joint_feat[:, None]
         cond = self.time(timestep_embedding(t, self.dim))
         if self.use_text and text is not None:
@@ -119,21 +222,52 @@ class MotionTransformer(nn.Module):
             gate = has_text[:, None] if has_text is not None else 1.0
             cond = cond + gate * text_feat + (1 - gate) * self.null_text[None]
         spatial, temporal = self.masks(graph, joint_mask, frame_mask, frames, h.dtype)
-        for block in self.blocks:
-            h = block(h, cond, spatial, temporal)
+        if not self.v2:
+            for block in self.blocks:
+                h = block(h, cond, spatial, temporal)
+        else:
+            if family is not None:
+                cond = cond + self.family(family)
+            if loop is not None:
+                cond = cond + loop[:, None].to(cond.dtype) * self.loop_flag[None]
+            tokens, keep = self._prompt_tokens(b, h.device, text_tokens, text_token_mask, has_text)
+            for block in self.blocks:
+                h = block(h, cond, spatial, temporal, tokens, keep)
         shift, scale = self.final_mod(cond)[:, None, None, :].chunk(2, dim=-1)
         return self.output(self.final_norm(h) * (1 + scale) + shift)
 
+    def _prompt_tokens(self, b: int, device, text_tokens, text_token_mask, has_text):
+        """(B, 1 + L, D) keys for cross-attention and which of them may be read."""
+        null = self.null_token[None, None].expand(b, 1, -1)
+        always = torch.ones(b, 1, dtype=torch.bool, device=device)
+        if text_tokens is None:
+            return null, always
+        tokens = torch.cat([null, self.token_proj(text_tokens.to(null.dtype))], dim=1)
+        keep = text_token_mask.bool()
+        if has_text is not None:
+            keep = keep & (has_text[:, None] > 0)                          # a dropped prompt leaves only the null token
+        return tokens, torch.cat([always, keep], dim=1)
+
 
 class FlowT2(nn.Module):
-    """Rectified-flow generator: predicts the velocity from noise to data."""
+    """Rectified-flow generator: predicts the velocity from noise to data.
+
+    With ``v2=True`` a batch may also carry ``text_tokens``/``text_token_mask``, ``family``, ``loop`` and ``known``
+    (see ``MotionTransformer.forward``). In training the known frames are the clean data: clamped in the noisy input and
+    left out of the flow loss, so the model learns to fill the rest; ``loop_loss_weight`` adds the loop seam loss.
+    """
+
+    V2_INPUTS = ("text_tokens", "text_token_mask", "family", "loop")
 
     def __init__(self, **kwargs):
         super().__init__()
         self.net = MotionTransformer(**kwargs)
 
-    def loss(self, batch: dict, *, root_loss_weight: float = 0.0,
-             uniform_timestep_fraction: float = 0.0) -> torch.Tensor:
+    def _v2_inputs(self, batch: dict) -> dict:
+        return {k: batch[k] for k in self.V2_INPUTS if k in batch} if self.net.v2 else {}
+
+    def loss(self, batch: dict, *, root_loss_weight: float = 0.0, uniform_timestep_fraction: float = 0.0,
+             loop_loss_weight: float = 0.0) -> torch.Tensor:
         x1 = batch["x"]
         x0 = torch.randn_like(x1)
         uniform = torch.rand(x1.shape[0], device=x1.device)
@@ -143,10 +277,16 @@ class FlowT2(nn.Module):
             t = torch.where(uniform < uniform_timestep_fraction, uniform / uniform_timestep_fraction, t)
         xt = (1 - t)[:, None, None, None] * x0 + t[:, None, None, None] * x1
         target = x1 - x0
+        known = batch.get("known") if self.net.v2 else None                  # (B, T), 1 = a frame the caller gives
+        extra = self._v2_inputs(batch)
+        weight = (batch["joint_mask"][:, None, :, None] * batch["frame_mask"][:, :, None, None])
+        if known is not None:
+            xt = torch.where(known[:, :, None, None] > 0, x1, xt)
+            extra.update(known=known, known_x=x1)
+            weight = weight * (1 - known)[:, :, None, None]
         prediction = self.net(xt, t, skeleton=batch["skeleton"], names=batch["names"], graph=batch["graph"],
                               joint_mask=batch["joint_mask"], frame_mask=batch["frame_mask"], text=batch["text"],
-                              has_text=batch["has_text"])
-        weight = (batch["joint_mask"][:, None, :, None] * batch["frame_mask"][:, :, None, None])
+                              has_text=batch["has_text"], **extra)
         error = (prediction - target).square()
         loss = (error * weight).sum() / (weight.sum() * x1.shape[-1]).clamp(min=1)
         if root_loss_weight:
@@ -155,20 +295,48 @@ class FlowT2(nn.Module):
             root_weight = weight * root[:, None, :, None]
             travel_error = (error[..., 6:9] * root_weight).sum() / (3 * root_weight.sum()).clamp(min=1)
             loss = loss + root_loss_weight * travel_error
+        if loop_loss_weight and self.net.v2 and "loop" in batch:
+            loss = loss + loop_loss_weight * self.loop_loss(batch, xt, t, prediction, known)
         return loss
+
+    @staticmethod
+    def loop_loss(batch: dict, xt: torch.Tensor, t: torch.Tensor, prediction: torch.Tensor,
+                  known: torch.Tensor | None = None) -> torch.Tensor:
+        """The first frame must be what the last frame's motion continues to: x[0] = 2 x[T-1] - x[T-2], on the model's
+        own clean-sample estimate, for windows flagged as loops. Rotations and positions only: frame 0's velocity is
+        zero by construction, and the root's own position is travel, which a looping walk keeps adding to."""
+        estimate = xt + (1 - t)[:, None, None, None] * prediction
+        if known is not None:
+            estimate = torch.where(known[:, :, None, None] > 0, batch["x"], estimate)
+        seam = estimate[:, 0] - (2 * estimate[:, -1] - estimate[:, -2])       # (B, J, C)
+        root = (batch["skeleton"][..., 6] == 0)[:, :, None]
+        channels = torch.zeros_like(seam)
+        channels[..., :6] = 1
+        channels[..., 6:9] = (~root).to(seam.dtype)
+        whole = batch["frame_mask"].min(dim=1).values                       # a padded window has no seam
+        weight = batch["loop"][:, None, None] * whole[:, None, None] * batch["joint_mask"][:, :, None] * channels
+        return (seam.square() * weight).sum() / weight.sum().clamp(min=1)
 
     @torch.no_grad()
     def sample(self, batch: dict, *, steps: int = 40, cfg: float = 3.0, generator: torch.Generator | None = None,
                keep: torch.Tensor | None = None, keep_values: torch.Tensor | None = None) -> torch.Tensor:
-        """Euler integration with classifier-free guidance; ``keep`` pins entries (in-betweening, editing)."""
+        """Euler integration with classifier-free guidance; ``keep`` pins entries (in-betweening, editing).
+
+        v2 batches may carry ``known`` (B, T) and ``known_x`` (B, T, J, 12): those frames are held at ``known_x`` through
+        the whole flow (continuation; a loop's ends), and the model fills the rest."""
         shape = batch["x"].shape if "x" in batch else (batch["skeleton"].shape[0], batch["frame_mask"].shape[1],
                                                         batch["skeleton"].shape[1], CHANNELS)
         x = torch.randn(shape, device=batch["skeleton"].device, generator=generator)
         ones = torch.ones(shape[0], device=x.device)
+        extra = self._v2_inputs(batch)
+        pinned = batch["known"][:, :, None, None] > 0 if self.net.v2 and "known" in batch else None
+        if pinned is not None:
+            extra.update(known=batch["known"], known_x=batch["known_x"])
+            x = torch.where(pinned, batch["known_x"], x)
         for k in range(steps):
             t = torch.full((shape[0],), k / steps, device=x.device)
             kwargs = dict(skeleton=batch["skeleton"], names=batch["names"], graph=batch["graph"],
-                          joint_mask=batch["joint_mask"], frame_mask=batch["frame_mask"], text=batch["text"])
+                          joint_mask=batch["joint_mask"], frame_mask=batch["frame_mask"], text=batch["text"], **extra)
             conditional = self.net(x, t, has_text=ones, **kwargs)
             if cfg != 1.0:
                 unconditional = self.net(x, t, has_text=0 * ones, **kwargs)
@@ -176,6 +344,8 @@ class FlowT2(nn.Module):
             else:
                 velocity = conditional
             x = x + velocity / steps
+            if pinned is not None:
+                x = torch.where(pinned, batch["known_x"], x)
             if keep is not None:
                 tt = (k + 1) / steps
                 noise = torch.randn_like(x)

@@ -15,8 +15,10 @@ import numpy as np
 from text2model_forge.learn.records import iter_uniml3d, uniml3d_clip, uniml3d_spec
 
 from .features import CHANNELS, clip_features, graph_distances, skeleton_features
+from .families import FAMILIES as FAMILY_NAMES, family_index
 
 MAX_JOINTS = 128
+JOINT_BUDGET = 64                  # v2 trains on at most this many joints of a larger skeleton
 
 
 REFUSED_DATASETS = {"mixamo", "truebones"}
@@ -94,13 +96,18 @@ def skeleton_root(skeleton_features_array: np.ndarray) -> int:
     return int(np.argmin(skeleton_features_array[:, 6]))
 
 
+MIN_FAMILY_WINDOWS = 30            # a family with fewer training windows keeps the shared root statistics
+
+
 def compute_stats(cache: Path, sample: int = 2000, *, holdout: float = 0.05, seed: int = 0,
-                  window: int = 60, separate_root: bool = False) -> dict:
+                  window: int = 60, separate_root: bool = False, family_root: bool = False) -> dict:
     """Channel statistics from training clips only.
 
     Manifest caches use every train window (up to 20,000) and nothing else. ``separate_root`` adds
     statistics for the root token alone (its channels carry travel, unlike every other joint's),
-    as UniMate normalises root and non-root features separately.
+    as UniMate normalises root and non-root features separately. ``family_root`` (T2 v2) also
+    keeps them per skeleton family, because speeds in standing heights differ by family; it implies
+    ``separate_root``, and a family with fewer than ``MIN_FAMILY_WINDOWS`` training windows keeps the shared ones.
     """
     index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
     if manifest_split(index):
@@ -118,17 +125,29 @@ def compute_stats(cache: Path, sample: int = 2000, *, holdout: float = 0.05, see
     stacked = np.concatenate([a.reshape(-1, CHANNELS) for a in arrays])
     mean, std = stacked.mean(axis=0), stacked.std(axis=0) + 1e-4
     extra = {}
-    if separate_root:
-        roots = []
+    families: dict[str, int] = {}
+    if separate_root or family_root:
+        roots, root_family = [], []
         for i, a in zip(picks, arrays):
             with np.load(cache / index["skeletons"][clips[int(i)]["skeleton"]]["file"], allow_pickle=False) as data:
                 roots.append(a[:, skeleton_root(data["skeleton"])])
+            root_family.append(np.full(len(roots[-1]), FAMILY_NAMES[family_index(clips[int(i)].get("family"))]))
+        root_family = np.concatenate(root_family)
         roots = np.concatenate(roots)
         extra = {"root_mean": roots.mean(axis=0), "root_std": roots.std(axis=0) + 1e-4}
+        if family_root:
+            window_length = max(int(arrays[0].shape[0]), 1)
+            for name in FAMILY_NAMES:
+                rows = roots[root_family == name]
+                if len(rows) // window_length >= MIN_FAMILY_WINDOWS:
+                    extra[f"root_mean__{name}"] = rows.mean(axis=0)
+                    extra[f"root_std__{name}"] = rows.std(axis=0) + 1e-4
+                    families[name] = len(rows) // window_length
     np.savez(cache / "stats.npz", mean=mean, std=std, split_seed=seed, holdout=holdout,
              window=window, sample_count=len(picks), **extra)
     return {"mean": mean.tolist(), "std": std.tolist(), "split_seed": seed, "holdout": holdout,
-            "window": window, "sample_count": len(picks), "separate_root": separate_root}
+            "window": window, "sample_count": len(picks), "separate_root": separate_root or family_root,
+            "family_root": families}
 
 
 def load_stats(cache: Path) -> dict:
@@ -137,20 +156,34 @@ def load_stats(cache: Path) -> dict:
         if "root_mean" in data:
             stats["root_mean"] = data["root_mean"].astype(np.float32)
             stats["root_std"] = data["root_std"].astype(np.float32)
+        by_family = {name: (data[f"root_mean__{name}"].astype(np.float32), data[f"root_std__{name}"].astype(np.float32))
+                     for name in FAMILY_NAMES if f"root_mean__{name}" in data}
+        if by_family:
+            stats["family_root"] = by_family
     return stats
 
 
-def normalize(features: np.ndarray, stats: dict, root: int) -> np.ndarray:
+def _root_stats(stats: dict, family: str | None) -> tuple[np.ndarray, np.ndarray] | None:
+    """The root token's mean and std for a family (its own when the cache has them), else the shared ones, else None."""
+    own = stats.get("family_root", {}).get(FAMILY_NAMES[family_index(family)])
+    if own is not None:
+        return own
+    return (stats["root_mean"], stats["root_std"]) if "root_mean" in stats else None
+
+
+def normalize(features: np.ndarray, stats: dict, root: int, family: str | None = None) -> np.ndarray:
     x = (features - stats["mean"]) / stats["std"]
-    if "root_mean" in stats:
-        x[:, root] = (features[:, root] - stats["root_mean"]) / stats["root_std"]
+    root_stats = _root_stats(stats, family)
+    if root_stats is not None:
+        x[:, root] = (features[:, root] - root_stats[0]) / root_stats[1]
     return x
 
 
-def denormalize(x: np.ndarray, stats: dict, root: int) -> np.ndarray:
+def denormalize(x: np.ndarray, stats: dict, root: int, family: str | None = None) -> np.ndarray:
     features = x * stats["std"] + stats["mean"]
-    if "root_mean" in stats:
-        features[:, root] = x[:, root] * stats["root_std"] + stats["root_mean"]
+    root_stats = _root_stats(stats, family)
+    if root_stats is not None:
+        features[:, root] = x[:, root] * root_stats[1] + root_stats[0]
     return features
 
 
@@ -172,11 +205,39 @@ def embed_texts(texts: list[str], device: str = "cuda", batch: int = 256) -> np.
     return np.concatenate(result) if result else np.zeros((0, 512), dtype=np.float32)
 
 
-def embed_cache(cache: Path, device: str = "cuda") -> None:
+def embed_text_tokens(texts: list[str], device: str = "cuda", batch: int = 128) -> tuple[np.ndarray, np.ndarray]:
+    """CLIP ViT-B/32's per-token text states (the transformer's output after its final norm, 512-D), for T2 v2's
+    cross-attention. Returns float16 states (N, L, 512) trimmed to the longest prompt, and the token counts (N,),
+    which include the start and end tokens. Frozen weights, MIT licence, the same model as ``embed_texts``."""
+    import clip
+    import torch
+
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        device = "cpu"
+    model, _ = clip.load("ViT-B/32", device=device, jit=False)
+    model.eval()
+    states, lengths = [], []
+    with torch.no_grad():
+        for start in range(0, len(texts), batch):
+            tokens = clip.tokenize([t[:300] for t in texts[start:start + batch]], truncate=True).to(device)
+            x = model.token_embedding(tokens).type(model.dtype) + model.positional_embedding.type(model.dtype)
+            x = model.transformer(x.permute(1, 0, 2)).permute(1, 0, 2)
+            states.append(model.ln_final(x).float().cpu().numpy())
+            lengths.append((tokens.argmax(dim=-1) + 1).cpu().numpy())          # the end token has the largest id
+    if not texts:
+        return np.zeros((0, 1, 512), np.float16), np.zeros(0, np.int64)
+    lengths = np.concatenate(lengths).astype(np.int64)
+    longest = int(lengths.max())
+    return np.concatenate(states)[:, :longest].astype(np.float16), lengths
+
+
+def embed_cache(cache: Path, device: str = "cuda", *, tokens: bool = False) -> None:
     index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
     captions = sorted({c["caption"] for c in index["clips"]} |
                       {p for c in index["clips"] for p in c.get("paraphrases", [])})
     np.savez(cache / "captions.npz", texts=np.array(captions), embeddings=embed_texts(captions, device))
+    if tokens:
+        add_token_states(cache, device)
     names = set()
     for skeleton in index["skeletons"].values():
         if "file" in skeleton:
@@ -184,6 +245,50 @@ def embed_cache(cache: Path, device: str = "cuda") -> None:
                 names.update(str(n) for n in data["names"])
     names = sorted(names)
     np.savez(cache / "joint_names.npz", texts=np.array(names), embeddings=embed_texts(names, device))
+
+
+def add_token_states(cache: Path, device: str = "cuda") -> None:
+    """Write ``caption_tokens.npy`` (float16, N x L x 512) and ``caption_token_lengths.npy`` in the order of
+    ``captions.npz``, so a cache built for T2 v1 can train v2 without a rebuild."""
+    texts = [str(t) for t in np.load(cache / "captions.npz", allow_pickle=False)["texts"]]
+    states, lengths = embed_text_tokens(texts, device)
+    np.save(cache / "caption_tokens.npy", states)
+    np.save(cache / "caption_token_lengths.npy", lengths)
+
+
+def select_joints(graph: np.ndarray, root: int, budget: int, rng: np.random.Generator) -> np.ndarray:
+    """The sorted indices of at most ``budget`` joints, for training on a skeleton with more (T2 v2 joint dropout).
+
+    Always kept first: the root, then the spine (every joint on the way from the root to a joint that branches into
+    limbs), then the limbs' end effectors (joints with no children), then random others. A skeleton with fewer joints than
+    the budget is returned whole. If even the spine and end effectors do not fit, the spine stays and a random part of
+    the end effectors is kept. Hop distances are those of the whole skeleton, so the kept joints keep their relations.
+
+    Parents come from the hop distances alone (a joint's parent is its neighbour one hop nearer the root): the cached
+    skeleton features hold depth divided by 16, which an equality test on depth - 1 never matches.
+    """
+    count = len(graph)
+    if count <= budget:
+        return np.arange(count)
+    depth = graph[root]
+    parent = np.full(count, -1)
+    for joint in range(count):
+        if joint != root:
+            parent[joint] = int(np.flatnonzero((graph[joint] == 1) & (depth == depth[joint] - 1))[0])
+    children = np.bincount(parent[parent >= 0], minlength=count)
+    spine: set[int] = set()
+    for joint in np.flatnonzero(children >= 2):
+        while joint >= 0 and joint != root:
+            spine.add(int(joint))
+            joint = parent[joint]
+    chosen = [root] + sorted(spine)[:budget - 1]
+    taken = set(chosen)
+    for group in (np.flatnonzero(children == 0), np.arange(count)):
+        rest = [int(j) for j in rng.permutation(group) if int(j) not in taken]
+        room = budget - len(chosen)
+        chosen += rest[:room]
+        taken.update(rest[:room])
+    return np.array(sorted(chosen))
 
 
 class WindowDataset:
@@ -196,8 +301,10 @@ class WindowDataset:
     """
 
     def __init__(self, cache: Path, *, window: int = 60, split: str = "train", holdout: float = 0.05, seed: int = 0,
-                 text_dropout: float = 0.1):
+                 text_dropout: float = 0.1, v2: bool = False, joint_budget: int = JOINT_BUDGET,
+                 known_probability: float = 0.3):
         self.cache = Path(cache)
+        self.v2, self.joint_budget, self.known_probability = v2, joint_budget, known_probability
         index = json.loads((self.cache / "index.json").read_text(encoding="utf-8"))
         self.manifest = manifest_split(index)
         if self.manifest:
@@ -219,11 +326,21 @@ class WindowDataset:
         self.name_embeddings = names["embeddings"].astype(np.float32)
         self.stats = load_stats(self.cache)
         self.mean, self.std = self.stats["mean"], self.stats["std"]
+        if v2:
+            if not (self.cache / "caption_tokens.npy").exists():
+                raise FileNotFoundError("T2 v2 needs the prompt token states: run `forge_motion.train embed-tokens --cache ...`")
+            self.token_states = np.load(self.cache / "caption_tokens.npy", mmap_mode="r")
+            self.token_lengths = np.load(self.cache / "caption_token_lengths.npy")
         self._skeleton_cache: dict[str, dict] = {}
         self.held_out = sorted(held)
 
     def __len__(self) -> int:
         return len(self.clips)
+
+    def joints_used(self, clip: dict) -> int:
+        """Joints a training item of this clip has: v2 drops joints above the budget while training."""
+        joints = int(self.skeletons[clip["skeleton"]]["joints"])
+        return min(joints, self.joint_budget) if self.v2 and self.split == "train" else joints
 
     def skeleton(self, key: str) -> dict:
         if key not in self._skeleton_cache:
@@ -257,9 +374,30 @@ class WindowDataset:
         skeleton = self.skeleton(clip["skeleton"])
         text = self.caption_embeddings[self.caption_index[caption]]
         keep_text = rng.random() >= self.text_dropout
-        return {"x": normalize(window, self.stats, skeleton["root"]), "skeleton": skeleton["skeleton"], "graph": skeleton["graph"],
+        x = normalize(window, self.stats, skeleton["root"], clip.get("family"))
+        item = {"x": x, "skeleton": skeleton["skeleton"], "graph": skeleton["graph"],
                 "names": skeleton["names"], "text": text * keep_text, "has_text": float(keep_text),
                 "frame_mask": (np.arange(self.window) < valid_frames).astype(np.float32)}
+        if self.v2:
+            item.update(self._v2_item(clip, caption, keep_text, valid_frames, rng))
+            if self.split == "train" and item["x"].shape[1] > self.joint_budget:
+                kept = select_joints(skeleton["graph"], skeleton["root"], self.joint_budget, rng)
+                item["x"], item["skeleton"], item["names"] = item["x"][:, kept], item["skeleton"][kept], item["names"][kept]
+                item["graph"] = item["graph"][np.ix_(kept, kept)]
+        return item
+
+    def _v2_item(self, clip: dict, caption: str, keep_text: bool, valid_frames: int, rng: np.random.Generator) -> dict:
+        """The prompt's token states, the family token, the loop flag and (training) a known-frames prefix."""
+        row = self.caption_index[caption]
+        length = int(self.token_lengths[row])
+        states = np.zeros((self.token_states.shape[1], self.token_states.shape[2]), np.float32)
+        states[:length] = self.token_states[row, :length]
+        known = np.zeros(self.window, np.float32)
+        if self.split == "train" and valid_frames == self.window and rng.random() < self.known_probability:
+            known[:int(rng.integers(1, self.window // 2 + 1))] = 1.0                    # continue a given beginning
+        return {"text_tokens": states * keep_text,
+                "text_token_mask": (np.arange(len(states)) < length).astype(np.float32) * keep_text,
+                "family": family_index(clip.get("family")), "loop": float(bool(clip.get("loop"))), "known": known}
 
 
 def collate(items: list[dict]) -> dict:
@@ -274,6 +412,11 @@ def collate(items: list[dict]) -> dict:
            "joint_mask": np.zeros((batch, joints), np.float32), "text": np.stack([i["text"] for i in items]),
            "has_text": np.array([i["has_text"] for i in items], np.float32),
            "frame_mask": np.stack([i["frame_mask"] for i in items])}
+    if "text_tokens" in items[0]:
+        out.update(text_tokens=np.stack([i["text_tokens"] for i in items]),
+                   text_token_mask=np.stack([i["text_token_mask"] for i in items]),
+                   family=np.array([i["family"] for i in items], np.int64),
+                   loop=np.array([i["loop"] for i in items], np.float32), known=np.stack([i["known"] for i in items]))
     for b, item in enumerate(items):
         j = item["x"].shape[1]
         out["x"][b, :, :j] = item["x"]

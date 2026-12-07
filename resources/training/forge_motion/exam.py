@@ -11,8 +11,8 @@ seeds, measures every clip with the locomotion rules of ``docs/data-curation-pla
   and the milestone gate;
 * ``RUN/exam/index.html``, the progress page: latest checkpoint against the previous one.
 
-The rigs: the warrior (benchmark, from the data root), two Forge humanoid fixtures held out of every
-cache (``manifest.EXAM_FIXTURES``) and the dataset's own test-split skeleton with the most windows.
+The rigs: the warrior and two Forge humanoid fixtures from the frozen D5 exam set, and the dataset's
+own test-split skeleton with the most windows. Earlier runs can still be read without a D5 manifest.
 The numbers are a screen; the owner's look at the GIFs is the verdict.
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from text2model_forge.articulation.contracts import ArticulationSpec
-from text2model_forge.articulation.motion import MotionClip, clip_world, rest_world
+from text2model_forge.articulation.motion import MotionClip, clip_world, standing_height
 
 from .features import features_to_clip
 from .manifest import EXAM_FIXTURES, data_root, fixture_rigs
@@ -55,7 +55,7 @@ def _lift_events(height: np.ndarray, *, rise: float = 0.02, rearm: float = 0.005
 def measure(spec: ArticulationSpec, clip: MotionClip) -> dict:
     """Locomotion measurements in body heights (h) and seconds, from the clip alone."""
     world = clip_world(spec, clip)[..., :3, 3]
-    height = float(np.ptp(rest_world(spec)[:, 2, 3])) or 1.0
+    height = standing_height(spec)
     world = world / height
     index = _semantic_index(spec)
     root = world[:, next(i for i, j in enumerate(spec.joints) if j.parent_id is None)]
@@ -113,14 +113,26 @@ def passes(action: str, m: dict) -> bool:
 
 
 def exam_rigs(meta: dict) -> dict[str, ArticulationSpec]:
-    """Fixed rigs. Missing benchmark files are skipped with a note, never replaced."""
+    """Use D5's verified rigs when available and keep the pre-D5 path for older runs."""
     rigs: dict[str, ArticulationSpec] = {}
-    warrior = data_root() / "any-motion-20261202" / "warrior_centred_spec.json"
-    if warrior.exists():
-        rigs["warrior"] = ArticulationSpec.model_validate_json(warrior.read_text(encoding="utf-8"))
-    fixtures = dict(fixture_rigs())
-    for key in EXAM_FIXTURES:
-        rigs[key] = fixtures[key]
+    folder = data_root() / "train" / "exam-set-v1"
+    if (folder / "exam_set.json").is_file():
+        from .baseline import load_exam_set
+
+        _, verified, _ = load_exam_set(folder)
+        required = ("warrior", *EXAM_FIXTURES)
+        missing = [key for key in required if key not in verified]
+        if missing:
+            raise ValueError(f"D5 exam rigs missing or failing their hash check: {', '.join(missing)}")
+        for key in required:
+            rigs[key] = ArticulationSpec.model_validate_json(verified[key].read_text(encoding="utf-8"))
+    else:
+        warrior = data_root() / "any-motion-20261202" / "warrior_centred_spec.json"
+        if warrior.exists():
+            rigs["warrior"] = ArticulationSpec.model_validate_json(warrior.read_text(encoding="utf-8"))
+        fixtures = dict(fixture_rigs())
+        for key in EXAM_FIXTURES:
+            rigs[key] = fixtures[key]
     cache = Path(meta["cache"])
     index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
     test = [c for c in index["clips"] if c.get("split") == "test" and c.get("rig") == "native"]
@@ -174,7 +186,7 @@ def run_exam(run: Path, checkpoint: str | None = None, *, seeds: tuple[int, ...]
         cell[1] += 1
     need = math.ceil(2 * len(seeds) / 3)
     gate_rigs = [r for r in GATE_RIGS if r in counts]
-    gate = {action: all(counts[r][action][0] >= need for r in gate_rigs) for action in actions}
+    gate = {action: all(r in counts and counts[r][action][0] >= need for r in GATE_RIGS) for action in actions}
     images = []
     if gifs:
         from text2model_forge.learn.previews import motion_gif

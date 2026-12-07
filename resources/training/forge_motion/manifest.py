@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 
 from text2model_forge.articulation.contracts import ArticulationSpec, Joint
-from text2model_forge.articulation.motion import MotionClip, clip_world, quat_multiply, rest_world
+from text2model_forge.articulation.motion import MotionClip, clip_world, quat_multiply, rest_world, standing_height
 from text2model_forge.articulation.retarget import retarget
 from text2model_forge.articulation.skeletons import fit_template, template, vocabulary
 from text2model_forge.articulation.synthetic import LANDMARKS
@@ -246,7 +246,7 @@ def _ankles(spec: ArticulationSpec) -> list[int]:
 def _motion_summary(spec: ArticulationSpec, clip: MotionClip) -> dict:
     """Root travel and ankle measurements in body heights (ankles, because every rig has them)."""
     world = clip_world(spec, clip)[..., :3, 3]
-    height = float(np.ptp(rest_world(spec)[:, 2, 3])) or 1.0
+    height = standing_height(spec)
     root = world[:, _root(spec)] / height
     ankles = world[:, _ankles(spec)] / height
     lowest = ankles[..., 2].min(axis=1)
@@ -268,7 +268,7 @@ def retarget_window(spec: ArticulationSpec, clip: MotionClip, target: Articulati
     than 0.25 h/s. Returns ``(None, report)`` on rejection.
     """
     moved, report = retarget(clip, spec, target)
-    height = float(np.ptp(rest_world(target)[:, 2, 3])) or 1.0
+    height = standing_height(target)
     before = _motion_summary(spec, clip)
     summary = _motion_summary(target, moved)
     shift = (summary["ground"] - before["ground"]) * height
@@ -449,7 +449,11 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
                 "caption": text.get("caption_canonical") or row.get("caption_canonical"),
                 "paraphrases": paraphrases.get(_action(row), []), "source_id": _rights(row)["source_id"],
                 "derived": (row.get("lineage") or {}).get("derived"),
-                "mirrored": bool((row.get("lineage") or {}).get("mirrored")), "frames": window}
+                "mirrored": bool((row.get("lineage") or {}).get("mirrored")), "frames": window,
+                # For T2 v2: the profile's own cycle flag, and the measured loop error it may be decided from. No threshold
+                # is applied here; a row with no flag trains as a non-loop.
+                "loop": bool(row.get("loop") or (row.get("flags") or {}).get("loop")),
+                "loop_error_h": (row.get("measurements") or {}).get("loop_error_h")}
         if not base["caption"]:
             raise ValueError(f"row {row['row_id']}: no canonical caption")
         variants = [("native", spec, clip, None)] if native else []
@@ -469,7 +473,7 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
             name = "clip_" + hashlib.sha1(f"{row['row_id']}|{rig}".encode()).hexdigest()[:16] + ".npy"
             np.save(out / name, features.astype(np.float32))
             clips.append({**base, "clip": f"{row['row_id']}|{rig}", "file": name, "rig": rig,
-                          "skeleton": skeleton_key(variant_spec),
+                          "skeleton": skeleton_key(variant_spec), "family": variant_spec.family,
                           "retarget": None if quality is None else {"matched": quality["matched"],
                                                                     "target_joints": quality["target_joints"]}})
         if (n + 1) % 100 == 0:

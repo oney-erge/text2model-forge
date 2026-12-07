@@ -1,7 +1,7 @@
 """One command per training milestone (``docs/plan.md``, "Training roadmap").
 
     python -m forge_motion.go list
-    python -m forge_motion.go t2-loco            # M1: T2 walk / in-place / idle on dataset D1
+    python -m forge_motion.go t2-loco            # M1: T2 walk / in-place / idle on dataset D1.1
     python -m forge_motion.go t2-loco --smoke    # the one-hit check that the whole chain runs (~3 min)
     python -m forge_motion.go t2-loco --resume   # continue after a stop; PAUSE in the run folder pauses
     python -m forge_motion.go t2-loco-long       # M1b: train more on the same data if M1 is close
@@ -12,7 +12,6 @@ M1's fail ladder, one change per rerun (plan, "Training roadmap"):
     python -m forge_motion.go t2-loco --separate-root-stats
     python -m forge_motion.exam --run RUN --checkpoint best --cfg 5          # no retraining
     python -m forge_motion.go t2-loco --retarget-per-window 4
-    python -m forge_motion.go t2-loco --init-from ~/t2mf-native/train/t2-run2/ema_0060000.pt   # research lineage
 
 Each recipe builds its cache from the curated dataset once (CPU), trains with the guardrails on,
 runs the exam at every checkpoint and writes ``REPORT.md`` with the gate verdict in the run folder.
@@ -36,8 +35,8 @@ T2_BASE = {"kind": "t2", "dim": 384, "depth": 8, "heads": 6, "batch": 8, "lr": 2
 RECIPES = {
     "t2-loco": {
         "milestone": "M1",
-        "what": "T2 (31M) on D1 locomotion, the pilot recipe: walk forward, walk in place, idle",
-        "dataset": "train/t2-loco-data-v1", "run": "train/m1-t2-loco",
+        "what": "T2 (31M) on D1.1 locomotion, the pilot recipe: walk forward, walk in place, idle",
+        "dataset": "train/t2-loco-data-v1.1", "run": "train/m1-t2-loco",
         "cache": {"retarget_per_window": 2, "native": True, "screen": True},
         "train": {**T2_BASE, "steps": 5000, "warmup": 250, "schedule": "cosine", "save_every": 500},
         "exam_every": 1000,
@@ -45,15 +44,15 @@ RECIPES = {
     "t2-loco-long": {
         "milestone": "M1b",
         "what": "M1's model trained longer (WSD, so it can be paused and extended)",
-        "dataset": "train/t2-loco-data-v1", "run": "train/m1b-t2-loco-long",
+        "dataset": "train/t2-loco-data-v1.1", "run": "train/m1b-t2-loco-long",
         "cache": {"retarget_per_window": 2, "native": True, "screen": True},
         "train": {**T2_BASE, "steps": 30000, "warmup": 500, "schedule": "wsd", "save_every": 2500},
         "exam_every": 5000,
     },
     "t3-loco": {
         "milestone": "M2",
-        "what": "T3 critic (7M) on D1 windows and their automatic corruptions",
-        "dataset": "train/t2-loco-data-v1", "run": "train/m2-t3-loco",
+        "what": "T3 critic (7M) on D1.1 windows and their automatic corruptions",
+        "dataset": "train/t2-loco-data-v1.1", "run": "train/m2-t3-loco",
         "cache": {"retarget_per_window": 2, "native": True, "screen": True},
         "train": {"kind": "t3", "dim": 256, "depth": 4, "heads": 4, "batch": 32, "lr": 2e-4, "max_tokens": 60_000,
                   "steps": 6000, "warmup": 300, "schedule": "cosine", "save_every": 1000, "log_every": 100,
@@ -130,6 +129,19 @@ def write_report(run: Path, recipe: str, spec: dict, result: dict, index: dict) 
                          + " | ".join(cells) + " |")
         lines += ["", "Open `exam/index.html` for the GIFs. The numeric gate is a screen: the milestone passes only "
                   "when you can name each action from the GIF without the prompt (plan, M1 exit)."]
+    for record_path in sorted((run / "deliver").glob("*/deliver.json")):
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        folder = record_path.parent.relative_to(run).as_posix()
+        lines += ["", f"## Deliverables ({record['checkpoint']}): `{folder}/`", "",
+                  "| clip | loop | seam (wrap over a normal step) | exam check, two loops | GLB | textured preview |",
+                  "| --- | --- | --- | --- | --- | --- |"]
+        for item in record["items"]:
+            glb = item.get("glb") or {}
+            lines.append(f"| {item['name']} (seed {item.get('seed')}) | {item['loop']['seconds']} s | "
+                         f"x{item['loop']['wrap_jump_h']} | {'pass' if item['exam_check_on_two_loops'] else 'FAIL'} | "
+                         f"{glb.get('glb') or ('failed' if glb else '-')} | "
+                         f"{(item.get('preview') or {}).get('gif') or '-'} |")
+        lines += [f"- skipped: {s['action']}: {s['why']}" for s in record.get("skipped", [])]
     report = run / "REPORT.md"
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return report
@@ -145,6 +157,7 @@ def main() -> None:
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--smoke", action="store_true", help="60 steps, one exam seed: proves the chain runs")
     parser.add_argument("--no-exam", action="store_true")
+    parser.add_argument("--no-deliver", action="store_true", help="skip M1's loops and GLBs after a passing gate")
     parser.add_argument("--separate-root-stats", action="store_true", help="M1 fail step 1: UniMate-style root normalisation")
     parser.add_argument("--retarget-per-window", type=int, help="Forge-rig copies per window (recipe default 2)")
     parser.add_argument("--cfg", type=float, default=3.0, help="sampling guidance for the exam (no retraining)")
@@ -203,7 +216,10 @@ def main() -> None:
                    uniform_timestep_fraction=t["uniform_timestep_fraction"], schedule=t["schedule"],
                    require_manifest_split=True, memory_cap_gib=26.0, max_temp=83.0, min_disk_gib=50.0,
                    on_checkpoint=on_checkpoint,
-                   init_from=args.init_from.expanduser() if args.init_from else None)
+                   init_from=args.init_from.expanduser() if args.init_from else None,
+                   # T2 v2 (a recipe sets "v2": True; there is none until D2.1 is ready for training)
+                   v2=t.get("v2", False), loop_loss_weight=t.get("loop_loss_weight", 0.0),
+                   joint_budget=t.get("joint_budget", 64), known_probability=t.get("known_probability", 0.3))
     if t["kind"] == "t3":
         from .eval_t3 import evaluate
 
@@ -214,7 +230,16 @@ def main() -> None:
     elif exam_every and (run / "best.pt").exists():
         from .exam import run_exam
 
-        run_exam(run, "best", seeds=seeds, device=args.device, cfg=args.cfg, log=log)
+        best = run_exam(run, "best", seeds=seeds, device=args.device, cfg=args.cfg, log=log)
+        if best["gate_numeric_pass"] and not args.no_deliver and not args.smoke:
+            # M1's deliverables (plan, "Training roadmap"): loops, in-place walk and textured GLBs on the warrior,
+            # made as soon as the numeric gate passes, so the owner judges them with the GIFs.
+            from .deliver import deliver
+
+            try:
+                deliver(run, "best", seeds=seeds, device=args.device, cfg=args.cfg, preview=True, log=log)
+            except Exception as error:  # a failed export is reported, never a lost training run
+                log(f"deliver failed: {error}")
     report = write_report(run, args.recipe, spec, result, index)
     log(f"done: {report}")
 
