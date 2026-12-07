@@ -2483,11 +2483,11 @@ GPU.
 | Training data path | persona captions replace the caption half the time in training (0 for the ablation); held items become prop tokens, hidden 30% of the time; the source style travels with each clip | `forge_motion/data.py`, `manifest.py` |
 | T2 v2 prop tokens | each held item's kind and hand are summed into the conditioning (index 0 adds nothing); `generate(..., props=)` | `forge_motion/model.py`, `families.py`, `train.py` |
 | Size retime | `deliver_clip(..., height_m=)` plays a giant slower by the square root of its height | `forge_motion/deliver.py` |
+| D7.5 held-item locomotion | layering (arms from the item's idle, torso steadied); seven recipes; validated against four native clips | `v3.layer_hold`, `d7-characters/layering/` |
 | Character Card | typed card, the 9B's prompt (lexicon included, so an unknown creature takes the nearest archetype), a strict parser, a keyword fallback, the motion request and the measured checks for the judge | `character_card.py` |
 | Archetype exam | 20 held-out words, 8 contrast pairs, 5 look-only pairs, 3 two-handed grips, with their scoring | `forge_motion/exam_archetypes.py` |
 
 **Not yet built.**
-- D7.5 held-item locomotion by layering.
 - The kaiju's second source (100STYLE Dinosaur and Heavyset walks on kaiju rigs).
 - Punches and hit reactions for the floating family: short clips break the envelope check.
 - The Character Card in the Studio run, and composites.

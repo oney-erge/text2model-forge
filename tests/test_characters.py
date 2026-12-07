@@ -244,3 +244,49 @@ def test_every_card_field_becomes_a_measured_check() -> None:
     assert checks["archetype"]["passed"] in (True, None)                                 # None before signs are measured
     wrong = motion_checks(card, "walk_forward", heavy, family_read="quadruped", held_rigid={"club": False})
     assert [c["passed"] for c in wrong[:2]] == [False, False]
+
+
+# --------------------------------------------------------------------------- held-item locomotion by layering (D7.5)
+
+
+def _twisting(spec, frames: int = 40, amp: float = 0.4, seed: int = 0) -> MotionClip:
+    """Every joint turning a little about its own axis, the spine twisting by ``amp`` radians."""
+    from text2model_forge.articulation.motion import axis_angle_to_quat
+
+    rng = np.random.default_rng(seed)
+    angles = rng.normal(0, 0.15, size=(frames, len(spec.joints), 3)) * np.sin(np.linspace(0, 6, frames))[:, None, None]
+    for n, j in enumerate(spec.joints):
+        if j.semantic in v3.HOLD_SPINE:
+            angles[:, n] = [0.0, 0.0, 1.0] * (0.2 + amp * np.sin(np.linspace(0, 6, frames)))[:, None]
+    norms = np.linalg.norm(angles, axis=-1, keepdims=True)
+    q = axis_angle_to_quat(angles / np.maximum(norms, 1e-9), norms[..., 0])
+    return MotionClip(fps=30.0, joint_ids=[j.joint_id for j in spec.joints], rotations=q,
+                      root_translation=np.zeros((frames, 3)))
+
+
+def test_layering_takes_the_arms_from_the_hold_and_everything_else_from_the_body() -> None:
+    spec = make_rig("humanoid", "L2", seed=2)
+    body, hold = _twisting(spec, seed=1), _twisting(spec, frames=25, seed=2)
+    out = v3.layer_hold(spec, body, hold, "r")
+    arms = v3.arm_joints(spec, "r")
+    named = {spec.joints[n].semantic for n in arms}
+    assert {"clavicle_r", "upper_arm_r", "lower_arm_r", "hand_r", "index_01_r"} <= named and "hand_l" not in named
+    frames = np.arange(body.frames) % hold.frames
+    assert np.allclose(out.rotations[:, arms], hold.rotations[frames][:, arms])
+    legs = [n for n, j in enumerate(spec.joints) if (j.semantic or "").startswith(("thigh", "calf", "foot", "hand_l"))]
+    assert np.allclose(out.rotations[:, legs], body.rotations[:, legs])
+
+
+def test_a_two_handed_hold_keeps_the_hands_spacing_while_the_torso_twists_less() -> None:
+    from text2model_forge.articulation.motion import clip_world, joint_positions
+
+    spec = make_rig("humanoid", "L2", seed=2)
+    body, hold = _twisting(spec, amp=0.5, seed=3), _twisting(spec, frames=1, amp=0.0, seed=4)   # a still hold pose
+    out = v3.layer_hold(spec, body, hold, "both")
+    sem = {j.semantic: n for n, j in enumerate(spec.joints) if j.semantic}
+    p = joint_positions(clip_world(spec, out))
+    spacing = np.linalg.norm(p[:, sem["hand_l"]] - p[:, sem["hand_r"]], axis=1)
+    assert np.ptp(spacing) < 1e-6                                       # rigid: both arms hang from the chest
+    chest = sem["chest"]
+    twist = lambda clip: np.ptp(2 * np.arccos(np.clip(np.abs(clip.rotations[:, chest, 3]), 0, 1)))
+    assert twist(out) < 0.5 * twist(body)                                # the torso keeps 30% of its swing

@@ -70,6 +70,8 @@ class Recipe:
     personas: tuple[str, ...] = ()               # archetypes whose bodies may say who moves so ("An ogre lumbers ...")
     bodies: tuple[str, ...] = ()                 # body-bank bodies this recipe may go on; empty: any
     source_style: str = "keyframed"              # mocap or keyframed, as the reference clip was made
+    hold: str = ""                               # D7.5: arms from this idle ("human:Idle_Sword"), legs and body from the source
+    hold_arms: str = "r"                         # which arms the hold gives: "l", "r" or "both"
 
     @property
     def key(self) -> str:
@@ -121,10 +123,29 @@ HUMAN_RECIPES = (
            props=(("phone", "r", "one_hand"),), name="walk_texting"),
     Recipe("walk_forward", _h("Zombie_Walk", "Zombie_Walk_2", "Zombie_Walk_3"), loop=True, walk=True, lead="none",
            checks=GROUND, style="zombie", personas=("zombie",), name="walk_zombie"),
-    Recipe("walk_forward", _h("Pistol Walk"), loop=True, walk=True, lead="none", checks=STANDING, props=(PISTOL,),
-           name="walk_pistol"),
+    Recipe("walk_forward", _h("Pistol Walk"), loop=True, walk=True, lead="none", checks=STANDING,
+           props=(("pistol", "r", "one_hand"),), name="walk_pistol"),         # held low in one hand, unlike the aim idles
     Recipe("walk_forward", _h("Rifle_Walk"), loop=True, walk=True, lead="none", checks=STANDING, props=(RIFLE,),
            name="walk_rifle"),
+    # D7.5: held-item locomotion by layering (arms from the item's idle, the rest from the walk or run, the torso
+    # steadied). Validated against native clips (d7-characters/layering/validation.json): a two-handed grip's spacing
+    # varies by 0.01 h at most, and on a polearm run the hands' spacing is 0.598 h against the native 0.583 h.
+    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
+           hold=H + "Idle_Sword", hold_arms="r", props=(SWORD,), personas=FIGHTERS, name="walk_sword"),
+    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
+           hold=H + "Idle_Shield", hold_arms="both", props=(SWORD, SHIELD), personas=("knight", "warrior"),
+           name="walk_sword_shield"),
+    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
+           hold=H + "Idle_Torch", hold_arms="l", props=(("torch", "l", "one_hand"),), name="walk_torch"),
+    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
+           hold=H + "Idle_Lantern", hold_arms="r", props=(("lantern", "r", "one_hand"),), name="walk_lantern"),
+    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
+           hold=H + "Polearm Idle", hold_arms="both", props=(SPEAR,), personas=("knight", "warrior"), name="walk_spear"),
+    Recipe("walk_forward", _h("Walk_Large"), loop=True, walk=True, lead="none", checks=STANDING,
+           hold=H + "One Hand Weapon Idle", hold_arms="r", props=(("club", "r", "one_hand"),), personas=("ogre", "orc"),
+           bodies=("ogre", "troll", "orc", "warrior"), name="walk_large_club"),
+    Recipe("run", _h("Sprint"), loop=True, walk=True, lead="none", checks=FALLING, hold=H + "Idle_Sword", hold_arms="r",
+           props=(SWORD,), personas=FIGHTERS, name="run_sword"),
     Recipe("jog", _h("Jog"), loop=True, walk=True, lead="none", checks=GROUND, speed_words=True),
     Recipe("run", _h("Sprint"), loop=True, walk=True, lead="none", checks=FALLING, speed_words=True),
     Recipe("run", _h("Run_Anime"), loop=True, walk=True, lead="none", checks=FALLING, personas=("rogue",), name="run_ninja"),
@@ -582,6 +603,9 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
     # An in-place walk is measured unplanted: planting first locks the stance feet, and no slide means no speed.
     core = moved(source, airborne=recipe.airborne, plant=False if recipe.walk else None)
     core = resample(core, max(2, round(core.frames * factor)))
+    if recipe.hold:                                           # layered first, so the envelope compares like with like
+        params["hold"] = recipe.hold
+        core = layer_hold(spec, core, moved(recipe.hold.split(":")[-1]), recipe.hold_arms)
     reference_core = core                                     # unvaried, for the envelope (measured like the variant)
     params["reference_jerk_p95"] = round(float(judge(spec, core, action=recipe.action).numbers.get("jerk_p95", 0.0)), 2)
     params["reference_max_step_deg"] = round(max_step_deg(core), 1)
@@ -785,6 +809,50 @@ def character_fields(family: str, recipe: Recipe, params: dict, body: str, spec:
                      "height_m": round(float(body_scale(spec)), 3)},
             "persona_captions": persona_captions(family, recipe, params, body, key),
             "qualities": {k: (round(v, 4) if v == v else None) for k, v in q.items()}}
+
+
+def arm_joints(spec: ArticulationSpec, sides: str) -> list[int]:
+    """Indices of each chosen arm, from the collarbone down to the fingertips ("l", "r" or "both")."""
+    children = spec.children()
+    by_semantic = {j.semantic: j.joint_id for j in spec.joints if j.semantic}
+    index = {j.joint_id: n for n, j in enumerate(spec.joints)}
+    out: list[int] = []
+    for side in ("l", "r") if sides == "both" else (sides,):
+        start = by_semantic.get(f"clavicle_{side}") or by_semantic.get(f"upper_arm_{side}")
+        stack = [start] if start else []
+        while stack:
+            joint = stack.pop()
+            out.append(index[joint])
+            stack.extend(children.get(joint, []))
+    return sorted(out)
+
+
+def layer_hold(spec: ArticulationSpec, body: MotionClip, hold: MotionClip, sides: str) -> MotionClip:
+    """D7.5, as games build weapon locomotion: the holding arms take the hold idle's local rotations, frame by frame
+    (the idle's own sway cycled to the clip's length), and every other joint keeps the body clip's. Both arms hang from
+    the chest, so a two-handed grip keeps its hands' spacing exactly, and the item moves with the body."""
+    arms = arm_joints(spec, sides)
+    if not arms:
+        return body
+    frames = np.arange(body.frames) % hold.frames
+    rotations = body.rotations.copy()
+    rotations[:, arms] = hold.rotations[frames][:, arms]
+    # A body carrying something steadies its torso: keep the spine's average lean and HOLD_SPINE_SWING of its twist
+    # and sway around it (data plan 11B D7.5; a native rifle run's hands move 0.01 h against its chest, a run with
+    # the full twist 0.3 h).
+    from ...articulation.motion import quat_normalize, quat_slerp
+
+    spine = [n for n, j in enumerate(spec.joints) if (j.semantic or "") in HOLD_SPINE]
+    for joint in spine:
+        q = rotations[:, joint]
+        q = np.where((q @ q[0])[:, None] < 0, -q, q)
+        mean = quat_normalize(q.mean(axis=0))
+        rotations[:, joint] = quat_slerp(np.repeat(mean[None], len(q), axis=0), q, HOLD_SPINE_SWING)
+    return _clip(body, rotations, body.root_translation)
+
+
+HOLD_SPINE = ("spine_01", "spine_02", "chest", "neck", "head")
+HOLD_SPINE_SWING = 0.3
 
 
 def persona_captions(family: str, recipe: Recipe, params: dict, body: str, key: str) -> list[str]:
