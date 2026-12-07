@@ -160,6 +160,30 @@ def test_the_rights_step_resolves_objects_and_flags_mixamo(tmp_path: Path) -> No
     assert records[good]["bucket"] == "commercial" and records[bad]["bucket"] == "excluded"
 
 
+def test_a_take_the_rights_step_excluded_never_reaches_the_manifest(tmp_path: Path) -> None:
+    configure(tmp_path)
+    kept, excluded = "1" * 32, "2" * 32
+    for seed, uid in enumerate((kept, excluded)):
+        _save(tmp_path, R.SOURCE_ID, f"{uid}-0", uid, "humanoid", parse(WALK)[0], "An object walks forward.", seed=5 + seed)
+    (tmp_path / "rights_handcheck.json").write_text(json.dumps({"checked": True, "matches": True}), encoding="utf-8")
+    readings = [{"take_id": f"{uid}-0", "action": "walk_forward", "style": "neutral"} for uid in (kept, excluded)]
+    (tmp_path / "caption_ai.jsonl").write_text("".join(json.dumps(r) + "\n" for r in readings), encoding="utf-8")
+    folders = sorted((tmp_path / "converted").glob("*"))
+    P.run(folders, overwrite=True)                       # before the rights step ruled: both have windows
+    before = {p.name for p in (tmp_path / "windows").glob("*/*.npz")}
+    assert any(name.startswith(excluded) for name in before)
+    (tmp_path / "rights.json").write_text(json.dumps({kept: {"bucket": "commercial", "licence": "by", "attribution": "a"},
+                                                      excluded: {"bucket": "excluded", "reason": "rig names a banned source"}}),
+                                          encoding="utf-8")
+    P.run(folders, overwrite=True)
+    rows = [json.loads(line) for line in (tmp_path / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows and {r["take_id"] for r in rows} == {f"{kept}-0"}
+    dropped = [json.loads(line) for line in (tmp_path / "dropped.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert any(d["take_id"] == f"{excluded}-0" and d["reason"].startswith("rights excluded") for d in dropped)
+    after = {p.name for p in (tmp_path / "windows").glob("*/*.npz")}
+    assert after == {f"{r['row_id']}.npz" for r in rows}  # the rebuild removed the excluded take's windows
+
+
 def test_a_walk_that_curves_is_still_a_walk_forward() -> None:
     from text2model_forge.articulation.motion import clip_world, joint_positions
 

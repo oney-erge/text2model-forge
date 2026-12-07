@@ -756,6 +756,10 @@ def run(converted_dirs: list[Path], *, prepare: bool = False, seed: int = 1729, 
             if any(word in f"{take.take_id} {take.caption} {' '.join(take.clip.joint_ids)}".lower() for word in BANNED):
                 dropped.append({"take_id": take.take_id, "reason": "banned source token (rule 1.1)"})
                 continue
+            take_rights = _rights(take, rights, handcheck)
+            if take_rights["bucket"] == "excluded":       # the rights step excluded it (8.0a step 9): never a row
+                dropped.append({"take_id": take.take_id, "reason": f"rights excluded: {take_rights.get('bucket_reason') or 'source bucket'}"})
+                continue
             problems = general_checks(take)
             if problems:
                 dropped.append({"take_id": take.take_id, "reason": f"general checks (8.0a step 2): {problems}"})
@@ -842,6 +846,10 @@ def run(converted_dirs: list[Path], *, prepare: bool = False, seed: int = 1729, 
         path = RUN_ROOT / "windows" / row.split / f"{row.row_id}.npz"
         sha = _write_window(row, path)
         out_rows.append(_row_json(row, path, sha, rights, handcheck))
+    written = {(RUN_ROOT / "windows" / row.split / f"{row.row_id}.npz").resolve() for row in rows}
+    for stale in (RUN_ROOT / "windows").glob("*/*.npz"):     # a rebuild leaves no window its manifest does not list
+        if stale.resolve() not in written:
+            stale.unlink()
     manifest.write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in out_rows), encoding="utf-8")
     for name, items in (("review_queue.jsonl", review), ("dropped.jsonl", dropped)):
         (RUN_ROOT / name).write_text("".join(json.dumps(i, sort_keys=True, default=str) + "\n" for i in items), encoding="utf-8")
