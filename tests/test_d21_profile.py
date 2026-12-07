@@ -232,37 +232,106 @@ def _save_clip(run: Path, source: str, take_id: str, performer: str, spec, clip,
                        ground_z_source=0.0, transform=np.eye(4), provenance=prov, flags={}, measurements={})
 
 
-def _walk_then_stand(spec):
+def _walk_then_stand(spec, walk_s: float = 4.0, stand_s: float = 6.0):
     """One take of 10 s: 4 s of walking, then 6 s standing where the walk ended (a whole 4 s window of each)."""
     from text2model_forge.articulation.motion import MotionClip
 
-    walk, _ = synthesize(parse({**WALK, "duration_s": 4.0})[0], spec)
-    stand, _ = synthesize(parse({**IDLE, "duration_s": 6.0})[0], spec)
+    walk, _ = synthesize(parse({**WALK, "duration_s": walk_s})[0], spec)
+    stand, _ = synthesize(parse({**IDLE, "duration_s": stand_s})[0], spec)
     root = np.concatenate([walk.root_translation, stand.root_translation + (walk.root_translation[-1] - stand.root_translation[0])
                            * np.array([1.0, 1.0, 0.0])])
     return MotionClip(fps=walk.fps, joint_ids=walk.joint_ids, rotations=np.concatenate([walk.rotations, stand.rotations]),
                       root_translation=root, name="walk then stand")
 
 
-def test_measured_sources_hold_mixed_walks_and_standing_gestures_for_review(tmp_path: Path) -> None:
+def _step(tmp_path: Path) -> tuple[list[dict], list[dict], list[dict]]:
+    """Run the window step; its manifest rows, dropped windows and review queue."""
+    P.run(sorted((tmp_path / "converted").glob("*")), overwrite=True)
+
+    def read(name: str) -> list[dict]:
+        path = tmp_path / name
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+    return read("manifest.jsonl"), read("dropped.jsonl"), read("review_queue.jsonl")
+
+
+# Reviewer ruling of 6 December, night (data-curation-plan 8.0a item 9, "Reviewer ruling: measured labels").
+
+
+def test_a_reaction_source_gives_no_measured_walks_but_motion_matching_does(tmp_path: Path) -> None:
+    configure(tmp_path)
+    walk = parse(WALK)[0]
+    _save(tmp_path, "sam", "sam-walk", "p1", "humanoid", walk, "reacts to a sound", seed=3)
+    _save(tmp_path, "motion-matching-env", "emm-walk", "p2", "humanoid", walk, "a1 1", seed=4)
+    rows, dropped, queue = _step(tmp_path)
+    assert any(r["take_id"] == "emm-walk" and r["action"] == "walk_forward" for r in rows)
+    assert not any(r["take_id"] == "sam-walk" and r["action"] in ("walk_forward", "run") for r in rows)
+    assert any(d["take_id"] == "sam-walk" and "not used for a reaction source" in d["reason"] for d in dropped)
+    assert queue == []                       # a failed measured window is dropped, not held for review
+
+
+def test_a_measured_walk_has_to_walk_for_at_least_half_its_window(tmp_path: Path) -> None:
     configure(tmp_path)
     spec = make_rig("humanoid", seed=3)
-    _save_clip(tmp_path, "motion-matching-env", "walk-with-stop", "actor", spec, _walk_then_stand(spec), "a 1")
-    gesture = {**IDLE, "layers": [{"joints": "upper_arm_l", "axis": "pitch", "amp_deg": 55, "period_s": 2}]}
-    _save(tmp_path, "sam", "reaction", "actor", "humanoid", parse(gesture)[0], "reacts to a sound", seed=3)
-    arc = {**WALK, "root": {"path": "arc", "speed_h_s": 0.8, "turn_deg": 180}}
-    _save(tmp_path, "motion-matching-env", "curved-walk", "actor", "humanoid", parse(arc)[0], "a 2", seed=3)
+    # 1.5 s of walking and 2.5 s standing: one 4 s window that reads as a walk by distance, but walks in a third of it.
+    _save_clip(tmp_path, "motion-matching-env", "step-and-stop", "p1", spec, _walk_then_stand(spec, 1.5, 2.5), "a3 1")
+    _save_clip(tmp_path, "motion-matching-env", "long-walk", "p2", spec, _walk_then_stand(spec, 3.0, 1.0), "a4 1")
+    rows, dropped, _ = _step(tmp_path)
+    assert not any(r["take_id"] == "step-and-stop" and r["action"] == "walk_forward" for r in rows)
+    assert any(d["take_id"] == "step-and-stop" and "measured walk is not sustained" in d["reason"] for d in dropped)
+    assert any(r["take_id"] == "long-walk" and r["action"] == "walk_forward" for r in rows)
+    spec_w, walk_positions, height = _walk_positions(120)
+    from text2model_forge.articulation.motion import clip_world, joint_positions
 
-    P.run(sorted((tmp_path / "converted").glob("*")))
-    rows = [json.loads(line) for line in (tmp_path / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
-    queue = [json.loads(line) for line in (tmp_path / "review_queue.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert any(r["take_id"] == "curved-walk" and r["action"] == "walk_forward" for r in rows)
-    assert any(r["take_id"] == "walk-with-stop" and r["action"] == "idle" for r in rows)
-    assert any(r["take_id"] == "walk-with-stop" and r["start"] == 60 and r["proposed_action"] == "walk_forward"
-               for r in queue)
-    assert any(r["take_id"] == "reaction" and r["proposed_action"] == "idle" for r in queue)
-    assert all(r["take_id"] != "reaction" for r in rows)
-    assert all(not (r["take_id"] == "walk-with-stop" and r["window"]["start_frame"] == 60) for r in rows)
+    stand_clip, _ = synthesize(parse({**IDLE, "duration_s": 4.0})[0], spec_w)
+    assert P.walking_share(spec_w, walk_positions, height, 30.0) > 0.9
+    assert P.walking_share(spec_w, joint_positions(clip_world(spec_w, stand_clip)), height, 30.0) == 0.0
+
+
+def test_a_measured_idle_allows_the_upper_body_to_move_at_most_a_tenth_of_a_body_height(tmp_path: Path) -> None:
+    configure(tmp_path)
+    spec = make_rig("humanoid", seed=3)
+    from text2model_forge.articulation.motion import clip_world, joint_positions
+
+    def excursion(amp: float) -> float:
+        clip, _ = synthesize(parse({**IDLE, "duration_s": 4.0, "layers": [
+            {"joints": "upper_arm_l", "axis": "pitch", "amp_deg": amp, "period_s": 2}]})[0], spec)
+        return P.upper_body_excursion_h(spec, joint_positions(clip_world(spec, clip)), standing_height(spec))
+
+    # Arm swings the old 0.20 h limit let through, and a plain stand with a breathing layer.
+    amp = next(a for a in range(6, 60, 2) if excursion(a) > 0.12)
+    assert 0.10 < excursion(amp) < 0.20
+    _save(tmp_path, "sam", "gesturing", "p1", "humanoid",
+          parse({**IDLE, "layers": [{"joints": "upper_arm_l", "axis": "pitch", "amp_deg": amp, "period_s": 2}]})[0],
+          "reacts to a sound", seed=3)
+    _save(tmp_path, "sam", "standing", "p2", "humanoid", parse(IDLE)[0], "reacts to a sound", seed=3)
+    rows, dropped, queue = _step(tmp_path)
+    assert any(r["take_id"] == "standing" and r["action"] == "idle" for r in rows)
+    assert not any(r["take_id"] == "gesturing" for r in rows)
+    assert any(d["take_id"] == "gesturing" and "upper-body movement" in d["reason"] for d in dropped)
+    assert queue == []
+
+
+def test_a_measured_turn_that_happens_in_the_last_quarter_is_a_startle_not_a_turn(tmp_path: Path) -> None:
+    from text2model_forge.articulation.motion import MotionClip, clip_world, joint_positions
+
+    configure(tmp_path)
+    spec = make_rig("humanoid", seed=3)
+    still, _ = synthesize(parse({**IDLE, "duration_s": 3.0})[0], spec)
+    spin, _ = synthesize(parse({**TURN, "duration_s": 1.0})[0], spec)
+    late = MotionClip(fps=still.fps, joint_ids=still.joint_ids, rotations=np.concatenate([still.rotations, spin.rotations]),
+                      root_translation=np.concatenate([still.root_translation, spin.root_translation
+                                                       + (still.root_translation[-1] - spin.root_translation[0])]),
+                      name="still then spin")
+    assert len(late.rotations) == 120                                  # one whole 4 s window
+    _save_clip(tmp_path, "sam", "startle", "p1", spec, late, "reacts to a sound")
+    _save(tmp_path, "sam", "turn-round", "p2", "humanoid", parse(TURN)[0], "reacts to a sound", seed=3)
+    # The spread-out turn is kept and the late one is dropped, whatever else the measurements say of them.
+    positions = joint_positions(clip_world(spec, late))
+    assert P.turn_last_quarter_share(spec, positions) > 0.9
+    rows, dropped, _ = _step(tmp_path)
+    assert any(r["take_id"] == "turn-round" and r["action"] == "turn" for r in rows)
+    assert not any(r["take_id"] == "startle" for r in rows)
+    assert any(d["take_id"] == "startle" and "last quarter" in d["reason"] for d in dropped)
 
 
 def test_measured_sources_skip_reading_and_get_per_window_actions_and_child_captions(tmp_path: Path) -> None:

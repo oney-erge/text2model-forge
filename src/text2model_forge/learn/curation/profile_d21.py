@@ -52,7 +52,6 @@ from . import taxonomy as T
 from .anatomy import agrees_with_hint, family_from_anatomy
 from .gate import GATE_VERSION_D21, THRESHOLDS_D21, _inversion
 from .paths import RunPaths
-from .window import _lift_events as _foot_lift_spans
 
 PROFILE = "d2.1"
 WINDOWS = {"standard": 120, "long": 240}                  # 8.5
@@ -86,11 +85,15 @@ TURN_DEG_MIN, TURN_RANGE_MAX_H = 90.0, 0.5                # ruled: a turn is at 
 IDLE_RANGE_MAX_H, IDLE_HEADING_MAX_DEG, IDLE_CONTACT_MIN = 0.06, 30.0, 0.90
 LIFT_H, LIFT_REARM_H = 0.02, 0.005                        # lift_height_h and its hysteresis
 CONTACT_H, CONTACT_SPEED_H_S = 0.02, 0.15
-# Measured-only review checks (8.0a item 8). These hold uncertain windows without changing an action rule.
-WALK_MIN_ALTERNATIONS = 2
-WALK_MIN_QUARTER_PACE_SHARE = 0.25
-WALK_STANCE_HEIGHT_CHANGE_H = 0.14
-IDLE_UPPER_EXCURSION_H = 0.20
+# Reviewer ruling of 6 December, night (8.0a item 9, "Reviewer ruling: measured labels"): which actions a caption-less
+# source may give by measurement, and the checks a measured window must pass. A window that fails is dropped with its
+# reason (it has no text to read; the 20-window visual sample per action still checks what is kept).
+MEASURED_ACTIONS = {"motion-matching-env": {"walk_forward", "run", "turn", "idle"},
+                    "sam": {"turn", "idle"}}                   # SAM is reactions to sounds: its "walks" are not walks
+WALK_PACE_H_S = 0.3                                            # a frame walks when its pace along the facing (0.5 s mean) is this
+WALK_SHARE_MIN = 0.5                                           # a measured walk walks in at least this share of its frames
+IDLE_UPPER_MAX_H = 0.10                                        # a measured idle's hands and head move at most this (facing frame)
+TURN_LAST_QUARTER_MAX = 0.6                                    # a measured turn is not a startle: at most this share of it is in the last quarter
 # A performer who is a child: the take's caption says "A child" (Adult2Child names them `child013`).
 CHILD_PERFORMERS = {"adult2child": re.compile(r"-child\d+$", re.IGNORECASE)}
 BANNED = ("mixamo", "truebones")
@@ -256,37 +259,52 @@ def upper_body_excursion_h(spec: ArticulationSpec, positions: np.ndarray, h: flo
     return float(np.linalg.norm(high - low, axis=-1).max())
 
 
-def measured_label_review(action: str, spec: ArticulationSpec, positions: np.ndarray, h: float) -> list[str]:
-    """Why a measured-only walk or idle needs a person to confirm its label."""
-    if action == "idle":
-        upper = upper_body_excursion_h(spec, positions, h)
-        if upper is None:
-            return ["missing upper-body joints for idle"]
-        return ["upper-body movement during idle"] if upper > IDLE_UPPER_EXCURSION_H else []
-    if action != "walk_forward":
-        return []
-
-    reasons = []
-    feet = _feet(spec)
-    if len(feet) == 2:
-        ankle_z = positions[:, feet, 2] / h
-        ankle_z -= np.percentile(ankle_z, 5, axis=0)
-        events = sorted((start, side) for side in range(2)
-                        for start, _, _ in _foot_lift_spans(ankle_z[:, side], LIFT_H, LIFT_REARM_H))
-        # Simultaneous lifts offer no evidence of alternating steps.
-        alternations = sum(a[0] != b[0] and a[1] != b[1] for a, b in zip(events, events[1:]))
-        if alternations < WALK_MIN_ALTERNATIONS:
-            reasons.append("too few alternating steps for a walk")
-    else:
-        reasons.append("missing a pair of feet for walk review")
+def walking_share(spec: ArticulationSpec, positions: np.ndarray, h: float, fps: float) -> float:
+    """The share of a window's frames in which the body walks: its pace along its own facing, averaged over 0.5 s,
+    is at least ``WALK_PACE_H_S`` (body heights a second). A step and a stop, a duck or a flail has a low share."""
     root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
     xy = positions[:, root, :2] / h
-    progress = (np.diff(xy, axis=0) * _facing(spec, positions)[:-1]).sum(axis=1)
-    if min(part.mean() for part in np.array_split(progress, 4)) < WALK_MIN_QUARTER_PACE_SHARE * progress.mean():
-        reasons.append("forward pace is not sustained through the walk")
-    if np.ptp(np.percentile(positions[:, root, 2] / h, [10, 90])) > WALK_STANCE_HEIGHT_CHANGE_H:
-        reasons.append("stance height changes substantially during the walk")
-    return reasons
+    if len(xy) < 2:
+        return 0.0
+    pace = (np.diff(xy, axis=0) * _facing(spec, positions)[:-1]).sum(axis=1) * fps
+    width = max(1, int(0.5 * fps))
+    smooth = np.convolve(pace, np.ones(width) / width, mode="same")
+    return float((smooth >= WALK_PACE_H_S).mean())
+
+
+def turn_last_quarter_share(spec: ArticulationSpec, positions: np.ndarray) -> float:
+    """The share of a window's heading change that falls in its last quarter (a startle spins at the very end)."""
+    facing = _facing(spec, positions)
+    heading = np.degrees(np.unwrap(np.arctan2(facing[:, 1], facing[:, 0])))
+    total = heading[-1] - heading[0]
+    if abs(total) < 1e-6:
+        return 0.0
+    return float((heading[-1] - heading[len(heading) * 3 // 4]) / total)
+
+
+def measured_window_defect(source_id: str, action: str, spec: ArticulationSpec, positions: np.ndarray, h: float,
+                           fps: float) -> str | None:
+    """Why a window measured as ``action`` in a caption-less source is dropped, or None (reviewer, 8.0a item 9).
+
+    The reason carries its numbers in parentheses, so a summary groups the drops by what the rule says."""
+    if action not in MEASURED_ACTIONS.get(source_id, set()):
+        name = "walk" if action == "walk_forward" else action
+        return f"measured {name} not used for a reaction source ({source_id}, 8.0a item 9)"
+    if action == "walk_forward":
+        share = walking_share(spec, positions, h, fps)
+        if share < WALK_SHARE_MIN:
+            return f"measured walk is not sustained (walking {share:.0%} of the window, at least {WALK_SHARE_MIN:.0%})"
+    elif action == "idle":
+        upper = upper_body_excursion_h(spec, positions, h)
+        if upper is None:
+            return "measured idle has no upper-body joints to check"
+        if upper > IDLE_UPPER_MAX_H:
+            return f"measured idle has upper-body movement ({upper:.2f} h, at most {IDLE_UPPER_MAX_H:.2f} h)"
+    elif action == "turn":
+        late = turn_last_quarter_share(spec, positions)
+        if late > TURN_LAST_QUARTER_MAX:
+            return f"measured turn happens in the last quarter of the window ({late:.0%}, at most {TURN_LAST_QUARTER_MAX:.0%})"
+    return None
 
 
 def _cycle(positions: np.ndarray, root: int, h: float, fps: float) -> tuple[int | None, float | None]:
@@ -541,12 +559,10 @@ def windows_of(take: Take, action: str | None, reading: dict[str, Any], family: 
                             "reason": f"window fails the {chosen} rule (8.3)"})
             continue
         if action is None:
-            findings = measured_label_review(chosen, spec_w, positions, take.h)
-            if findings:
-                dropped.append({"take_id": take.take_id, "source_id": take.source_id, "family": family,
-                                "start": start, "end": end, "subset": subset, "proposed_action": chosen,
-                                "reason": "measured label needs motion review: " + "; ".join(findings),
-                                "findings": findings, "review_required": True})
+            why = measured_window_defect(take.source_id, chosen, spec_w, positions, take.h, clip.fps)
+            if why:
+                dropped.append({"take_id": take.take_id, "source_id": take.source_id, "start": start, "end": end,
+                                "subset": subset, "proposed_action": chosen, "reason": why})
                 continue
         if chosen in LOOP_ACTIONS:
             root = next(n for n, j in enumerate(spec_w.joints) if j.parent_id is None)
@@ -767,8 +783,7 @@ def run(converted_dirs: list[Path], *, prepare: bool = False, seed: int = 1729, 
                 review.append({"take_id": take.take_id, "reason": "; ".join(notes), "family": family, "rows_kept": True})
             made, cut = windows_of(take, None, {"style": "neutral", "confidence": 1.0}, family, anatomy, True, notes)
             rows += made
-            for entry in cut:
-                (review if entry.get("review_required") else dropped).append(entry)
+            dropped += cut
             continue
         reading = readings.get(take.take_id)
         if reading is None:

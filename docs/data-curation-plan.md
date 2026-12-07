@@ -1046,6 +1046,26 @@ python -m text2model_forge.learn.curation --run <run> verify --profile d2.1
        about 1,785 of 2,286 idles; about 1,150 of 1,338 turns.
      - **Builder:** implement 1–6 in `profile_d21`, with a test for each that fails without it. Use the controls named
        here and in the trial audit, replay the trial and report the counts.
+     - **Built (builder, 6 December, night).** `profile_d21.MEASURED_ACTIONS`, `walking_share`,
+       `turn_last_quarter_share` and `measured_window_defect`; the item 8 checks are removed, and a failed window goes to
+       `dropped.jsonl`, not the review queue. Each of the five rules has a test that was checked to fail with the rule
+       switched off. Replayed on the trial's 7,010 windows (`review/sam_labels/replay_ruling.py`): 3,084 kept. SAM walks
+       3,024 → 0; motion-matching walks 362 → 152; idles 2,286 → 1,785; turns 1,338 → 1,147. Dropped: 3,024 SAM walks,
+       210 walks not sustained, 501 idles with upper-body movement, 191 late turns. The older
+       `cpu-label-review-20261206/replay.py` imports the removed function and no longer runs.
+   - **Open for the reviewer: 100STYLE's styles are lost from its captions (builder, night of 6 December).** 8.0a item 6
+     says D2.1 keeps styled rows with the style in the caption. The closed style list names only a few of 100STYLE's 100
+     styles: of its 810 takes in the reading queue, `taxonomy.detect_style` finds a listed style in 136 and gives 674
+     `neutral`, although only 8 takes are 100STYLE's own `Neutral` style. So "arms raised above the head", "hands on
+     hips" and the like would be captioned "A person walks forward." Training reads `caption_canonical` only
+     (`forge_motion.manifest`); `caption_original` keeps the style but is not used. This affects the core walk, run,
+     idle, strafe and backward cells. Nothing is changed; the reading is unaffected (it labels the action), and the
+     window step re-runs on the CPU once ruled. Options:
+     1. a short caption phrase per 100STYLE style (about 90 phrases from `Dataset_List.csv`'s descriptions), added to
+        the caption;
+     2. the style's name in the caption ("… in an aeroplane style"), with no new phrases but weaker text for the model;
+     3. keep only 100STYLE's neutral and listed styles in D2.1 (136 + 8 takes).
+     The builder recommends 1: it keeps the data and tells the model what it is seeing.
    - **The height check** (8.0a step 1) stays a report. None of the outliers is a units error: each source has one
      unit and human rest heights (1.0–1.6 m).
      - Over 1.25: arms overhead (AIST++ ballet jazz, SAM reactions, children jumping).
