@@ -322,3 +322,25 @@ def test_voxel_weights_do_not_leak_between_legs(warrior):
     names = [j.joint_id for j in spec.joints]
     left_shin = (v[:, 0] > 0.08) & (v[:, 2] < 0.45) & (v[:, 2] > 0.15)
     assert weights[left_shin][:, names.index("calf_r")].max() < 0.05
+
+
+def test_import_reads_sides_from_the_body_not_the_names() -> None:
+    # Reviewer, 5 December: Forge's short-biped rig names its -X limbs "_l" while it faces -Y.
+    from text2model_forge.articulation.blend_import import anatomical_sides
+    from text2model_forge.articulation.contracts import Joint
+
+    def joints(names_and_x):
+        return [Joint(joint_id=name, parent_id=None if n == 0 else "hips", translation=(0.0, 0.0, 0.0),
+                      rotation_xyzw=(0.0, 0.0, 0.0, 1.0), semantic=semantic, kind="ball", confidence=0.8,
+                      side=semantic[-1] if semantic[-2:] in ("_l", "_r") else None)
+                for n, (name, semantic, _) in enumerate(names_and_x)]
+
+    rig = [("hips", "pelvis", 0.0), ("hip_l", "thigh_l", -0.1), ("hip_r", "thigh_r", 0.1),
+           ("wrist_l", "hand_l", -0.3), ("wrist_r", "hand_r", 0.3)]
+    heads = np.array([[x, 0.0, 1.0] for _, _, x in rig])
+    fixed, swapped = anatomical_sides(joints(rig), heads, np.array([0.0, -1.0, 0.0]))
+    assert swapped and {j.joint_id: j.semantic for j in fixed}["hip_l"] == "thigh_r"
+    assert {j.joint_id: j.side for j in fixed}["wrist_l"] == "r" and fixed[0].semantic == "pelvis"
+    # The same rig facing +Y is anatomical as named: nothing changes.
+    same, swapped = anatomical_sides(joints(rig), heads, np.array([0.0, 1.0, 0.0]))
+    assert not swapped and [j.semantic for j in same] == [s for _, s, _ in rig]

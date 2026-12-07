@@ -285,6 +285,56 @@ def rest_world(spec: ArticulationSpec) -> np.ndarray:
     return clip_world(spec, MotionClip.rest(spec))[0]
 
 
+def standing_height(spec: ArticulationSpec) -> float:
+    """Body height ``h`` for measurements in body heights, the same whatever pose the rest is in.
+
+    For a humanoid with named legs and head, the height of the head joint when standing straight:
+    ankle height, shin and thigh bone lengths, the pelvis's height above the hips, then the bone
+    lengths up the spine to the head joint. The vertical extent of the rest is not used, because
+    rests are not standing poses: ACCAD's BVH rest has the trunk pitched about 90 degrees forward
+    (1.29 m for a performer whose head stands at 1.72 m), and CMU's has the legs spread in a V (about
+    10% short). Other rigs fall back to the rest's vertical extent. Z is up.
+    """
+    rest = rest_world(spec)[:, :3, 3]
+    fallback = float(np.ptp(rest[:, 2])) or 1.0
+    index = {joint.joint_id: i for i, joint in enumerate(spec.joints)}
+    by_semantic = {joint.semantic: i for i, joint in enumerate(spec.joints) if joint.semantic}
+    sides = [side for side in ("l", "r") if all(f"{part}_{side}" in by_semantic for part in ("thigh", "calf", "foot"))]
+    head = by_semantic.get("head")
+    if not sides or head is None:
+        return fallback
+    hips = [by_semantic[f"thigh_{side}"] for side in sides]
+    lowest = float(rest[:, 2].min())
+    legs = []
+    for side in sides:
+        hip, knee, ankle = (by_semantic[f"{part}_{side}"] for part in ("thigh", "calf", "foot"))
+        legs.append(float(rest[ankle, 2] - lowest)
+                    + float(np.linalg.norm(rest[knee] - rest[ankle]))
+                    + float(np.linalg.norm(rest[hip] - rest[knee])))
+    hip_height = float(np.mean(legs))
+    parent_of = {joint.joint_id: joint.parent_id for joint in spec.joints}
+    hip_ancestors: set[str] = set()
+    for i in hips:
+        walker = parent_of.get(spec.joints[i].joint_id)
+        while walker is not None:
+            hip_ancestors.add(walker)
+            walker = parent_of.get(walker)
+    trunk = 0.0
+    current = spec.joints[head].joint_id
+    while current is not None and current not in hip_ancestors:
+        parent = parent_of.get(current)
+        if parent is None:
+            return fallback  # the head is not above the hips' parent: not a humanoid chain
+        trunk += float(np.linalg.norm(rest[index[current]] - rest[index[parent]]))
+        current = parent
+    # The trunk starts at the hips' common ancestor (the pelvis), which sits a little above the hips;
+    # the pelvis is upright in every rest we know, so its vertical offset is used as is.
+    base = index[current] if current is not None else index[spec.joints[hips[0]].joint_id]
+    pelvis_above_hips = max(float(rest[base, 2] - rest[hips, 2].mean()), 0.0)
+    height = hip_height + pelvis_above_hips + trunk
+    return height if height > 1e-6 else fallback
+
+
 def clip_world(spec: ArticulationSpec, clip: MotionClip) -> np.ndarray:
     """(T, J, 4, 4) world transforms in spec joint order. Joints missing from the clip stay at bind."""
     frames = clip.frames

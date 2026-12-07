@@ -138,17 +138,21 @@ def _quadruped(level: str, *, tail: int, neck: int, ears: bool = True) -> list[J
         defs += [JointDef("ear_l", "head", "left ear", "head", side="l", level="L2", swing_deg=40),
                  JointDef("ear_r", "head", "right ear", "head", side="r", level="L2", swing_deg=40)]
     defs += _chain("tail", "pelvis", tail, "tail", "tail", swing=30, effector="tail_tip", mass=0.03)
+    # Zigzag leg hinges (reviewer, 5 December, data-curation-plan 11A item 10): a hinge's angle turns the bone below
+    # it backward when positive (about +X for a standing leg). Stifle flexion is positive (the hock moves back and
+    # up), hock and front-elbow flexion negative (the paw folds forward). The ranges were reversed before: 10 degrees
+    # of natural flexion and up to 140 the other way. Values from canine goniometry against the rest pose.
     front = [
         JointDef("front_shoulder", "chest", "{side} front shoulder blade", "front_leg", swing_deg=25, mass=0.02),
         JointDef("front_upper_leg", "front_shoulder_X", "{side} front upper leg", "front_leg", swing_deg=70, mass=0.03),
-        JointDef("front_lower_leg", "front_upper_leg_X", "{side} front elbow and forearm", "front_leg", kind="revolute", hinge="knee", hinge_deg=(-10.0, 140.0), mass=0.015),
+        JointDef("front_lower_leg", "front_upper_leg_X", "{side} front elbow and forearm", "front_leg", kind="revolute", hinge="knee", hinge_deg=(-140.0, 10.0), mass=0.015),
         JointDef("front_foot", "front_lower_leg_X", "{side} front wrist and paw", "front_leg", swing_deg=50, effector="paw", mass=0.005),
         JointDef("front_toe", "front_foot_X", "{side} front toes or claws", "front_leg", level="L2", kind="revolute", hinge="lateral", hinge_deg=(-40.0, 60.0)),
     ]
     back = [
         JointDef("back_thigh", "pelvis", "{side} hind hip and thigh", "back_leg", swing_deg=70, mass=0.04),
-        JointDef("back_calf", "back_thigh_X", "{side} hind knee and shin", "back_leg", kind="revolute", hinge="knee", hinge_deg=(-140.0, 10.0), mass=0.02),
-        JointDef("back_foot", "back_calf_X", "{side} hind hock and foot", "back_leg", kind="revolute", hinge="knee", hinge_deg=(-10.0, 140.0), effector="paw", mass=0.008),
+        JointDef("back_calf", "back_thigh_X", "{side} hind knee and shin", "back_leg", kind="revolute", hinge="knee", hinge_deg=(-20.0, 100.0), mass=0.02),
+        JointDef("back_foot", "back_calf_X", "{side} hind hock and foot", "back_leg", kind="revolute", hinge="knee", hinge_deg=(-95.0, 30.0), effector="paw", mass=0.008),
         JointDef("back_toe", "back_foot_X", "{side} hind toes or claws", "back_leg", level="L2", kind="revolute", hinge="lateral", hinge_deg=(-40.0, 60.0)),
     ]
     for side in ("l", "r"):
@@ -201,8 +205,9 @@ def template(family: str, level: str = "L2", *, tail_segments: int | None = None
         defs += _chain("tail", "pelvis", tail_segments or 2, "tail", "tail feathers", swing=30, effector="tail_tip", mass=0.02)
         leg = [
             JointDef("thigh", "pelvis", "{side} thigh", "leg", swing_deg=60, mass=0.05),
-            JointDef("calf", "thigh_X", "{side} knee and drumstick", "leg", kind="revolute", hinge="knee", hinge_deg=(-140.0, 10.0), mass=0.02),
-            JointDef("foot", "calf_X", "{side} ankle and foot", "leg", kind="revolute", hinge="knee", hinge_deg=(-10.0, 140.0), effector="foot", mass=0.005),
+            # Knee flexion positive, intertarsal flexion negative (a perched bird folds it almost flat); see _quadruped.
+            JointDef("calf", "thigh_X", "{side} knee and drumstick", "leg", kind="revolute", hinge="knee", hinge_deg=(-20.0, 110.0), mass=0.02),
+            JointDef("foot", "calf_X", "{side} ankle and foot", "leg", kind="revolute", hinge="knee", hinge_deg=(-120.0, 30.0), effector="foot", mass=0.005),
             JointDef("toe", "foot_X", "{side} toes", "leg", level="L2", kind="revolute", hinge="lateral", hinge_deg=(-60.0, 60.0)),
         ]
         for side in ("l", "r"):

@@ -96,6 +96,9 @@ def load_export(path: Path | str, *, family: str = "humanoid", forward: tuple[fl
             kwargs.update(kind="ball", axis=tuple(float(x) for x in bone), swing_limit=math.radians(max(swing, 0.5)),
                           twist_lower=math.radians(twist[0]), twist_upper=math.radians(twist[1]))
         joints.append(Joint(**kwargs))
+    joints, sides_swapped = anatomical_sides(joints, heads, fwd, defs)
+    if sides_swapped:
+        semantics = {j.joint_id: j.semantic for j in joints}
     source = sidecar.get("source_sha256") or hashlib.sha256(path.read_bytes()).hexdigest()
     spec = ArticulationSpec(source_sha256=source, family=family, coordinate_system="right-handed z-up, blender world",
                             joints=joints)
@@ -110,7 +113,43 @@ def load_export(path: Path | str, *, family: str = "humanoid", forward: tuple[fl
                                                 source=f"blend:{Path(sidecar.get('source', path)).name}")
     return {"spec": spec, "vertices": np.asarray(data["vertices"], dtype=np.float64),
             "faces": np.asarray(data["faces"], dtype=np.int64), "weights": weights, "clips": clips,
-            "semantics": semantics, "fps": fps, "sidecar": sidecar}
+            "semantics": semantics, "fps": fps, "sidecar": sidecar, "sides_swapped": sides_swapped}
+
+
+def anatomical_sides(joints: list[Joint], heads: np.ndarray, forward: np.ndarray,
+                     defs: dict[str, JointDef] | None = None) -> tuple[list[Joint], bool]:
+    """Semantics whose ``_l``/``_r`` match the body: left is ``up x forward`` (+X for a rig facing -Y).
+
+    Bone names can name sides by screen position instead: Forge's short-biped rig calls its -X limbs ``*_l``
+    while it faces -Y, a documented historical convention that the product's retargeter handles by rest-space
+    side. Semantics are what the articulation and learning code read, so when the joints a name calls left sit
+    on the body's right, every sided semantic swaps (``thigh_l`` <-> ``thigh_r``); joint ids stay as they are,
+    because Blender and the product drive bones by name. Returns the joints and whether they were swapped.
+    (Reviewer, 5 December: the D5 warrior came through here with its sides mirrored.)
+    """
+    defs = defs if defs is not None else _template_defs()
+    left = _unit(np.cross(np.array([0.0, 0.0, 1.0]), _unit(np.asarray(forward, dtype=np.float64))))
+    lateral = {j.semantic: float(np.asarray(heads[n]) @ left) for n, j in enumerate(joints) if j.semantic}
+    votes = [lateral[s] - lateral[s[:-2] + "_r"] for s in lateral if s.endswith("_l") and s[:-2] + "_r" in lateral]
+    votes = [v for v in votes if abs(v) > 1e-6]
+    if not votes or sum(v < 0 for v in votes) <= len(votes) / 2:
+        return joints, False
+
+    def swap(semantic: str | None) -> str | None:
+        if semantic and semantic.endswith(("_l", "_r")):
+            return semantic[:-2] + ("_r" if semantic.endswith("_l") else "_l")
+        return semantic
+
+    out = []
+    for joint in joints:
+        semantic = swap(joint.semantic)
+        if semantic == joint.semantic:
+            out.append(joint)
+            continue
+        d = defs.get(semantic)
+        out.append(joint.model_copy(update={"semantic": semantic, "side": d.side if d else {"l": "r", "r": "l"}.get(joint.side, joint.side),
+                                            "description": (d.description if d else joint.description)[:200]}))
+    return out, True
 
 
 def clip_from_poses(names: list[str], parents: list[int], rest: np.ndarray, poses: np.ndarray, *, fps: float,
