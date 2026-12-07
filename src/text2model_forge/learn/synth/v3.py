@@ -140,12 +140,22 @@ RECIPES: dict[str, dict[str, Recipe]] = {
         Recipe("roar", ("spider:Threat",), checks=GROUND),                 # the rearing threat display
         Recipe("die", ("spider:Death", "spider:Death 2"), lead="in", checks=("no_glitch", "smooth")),
     )},
+    # Mesh2Motion's shark. Every clip happens in open water, so every recipe is airborne (no ground, no planted
+    # feet), its lowest point 0.3-1.0 body lengths above the floor; lead-ins hover at the same depth.
+    "marine": {r.key: r for r in (
+        Recipe("swim", ("shark:Swim Horizontal",), airborne=True, loop=True, travel=(0.4, 1.2), altitude=(0.3, 1.0),
+               lead="none", speed_words=True),
+        Recipe("idle", ("shark:Idle",), airborne=True, loop=True, altitude=(0.3, 1.0), lead="none"),
+        Recipe("hit_react", ("shark:Hit",), airborne=True, altitude=(0.3, 1.0)),
+        # Not used: "Bite" snaps the jaw with no lunge (it fails the bite rule, rightly), and "Dead Floating" is belly
+        # up from its first frame, a dead fish rather than a dying one.
+    )},
 }
 # family -> [(rig key, Mesh2Motion rig folder)]; a recipe source "fox:Walk" names the folder.
 REFERENCES = {"dragon": [("mesh2motion/dragon", "dragon")],
               "quadruped": [("mesh2motion/fox", "fox"), ("mesh2motion/horse", "horse")],
               "bird": [("mesh2motion/bird", "bird")], "serpent": [("mesh2motion/snake", "snake")],
-              "arthropod": [("mesh2motion/spider", "spider")]}
+              "arthropod": [("mesh2motion/spider", "spider")], "marine": [("mesh2motion/shark", "shark")]}
 MESH2MOTION = Path("C:/Users/oneye/t2mf-native/data/mesh2motion/assets/rigs")
 LICENCE = "CC0 1.0 (Mesh2Motion, github.com/Mesh2Motion/mesh2motion-assets)"
 ENVELOPE = (0.6, 1.7)                 # a variant's body motion against its unvaried reference, over the action's frames
@@ -366,6 +376,7 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
         return on_rig[key]
 
     params: dict = {"recipe": recipe.key, "reference": f"{reference['rig']}:{source}", "style": recipe.style}
+    lift = 0.0
     factor = float(rng.uniform(*recipe.retime))
     params["retime"] = round(factor, 3)
     # An in-place walk is measured unplanted: planting first locks the stance feet, and no slide means no speed.
@@ -396,9 +407,11 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
         params["altitude_h"] = round(a, 3)
         feet = R.feet_of(spec, family)
         index = {j.joint_id: i for i, j in enumerate(spec.joints)}
-        lowest = float(clip_world(spec, core)[:, [index[f] for f in feet], 2, 3].min()) if feet else 0.0
+        world = clip_world(spec, core)[..., 2, 3]
+        lowest = float(world[:, [index[f] for f in feet]].min() if feet else world.min())   # no feet: the lowest joint
+        lift = a * h - lowest
         root = core.root_translation.copy()
-        root[:, 2] += a * h - lowest
+        root[:, 2] += lift
         core = _clip(core, core.rotations, root)
     if recipe.then:
         follow = resample(moved(recipe.then, airborne=True), max(2, round(moved(recipe.then, True).frames * factor)))
@@ -409,8 +422,18 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
         follow = tile(follow, WINDOW)
         core = chain(core, follow, carry_height=True)
     idle = next((name for name in ("Idle", "Idle Alert", "Coiled") if name in reference["clips"]), None)
-    before = moved(idle) if idle and recipe.lead in ("both", "in") else None
-    after = moved(idle) if idle and recipe.lead in ("both", "out") else None
+    hover = recipe.airborne and recipe.lead != "none"
+
+    def lead_clip() -> MotionClip:
+        clip = moved(idle, airborne=hover)
+        if not hover:
+            return clip
+        root = clip.root_translation.copy()
+        root[:, 2] += lift
+        return _clip(clip, clip.rotations, root)
+
+    before = lead_clip() if idle and recipe.lead in ("both", "in") else None
+    after = lead_clip() if idle and recipe.lead in ("both", "out") else None
     core_frames = core.frames
     clip, start = to_window(core, before, after, rng, recipe.anchor, recipe.fade_s)
     params["action_start_frame"] = start
@@ -516,7 +539,9 @@ def caption(family: str, recipe: Recipe, params: dict) -> str:
         low, high = recipe.travel
         third = (high - low) / 3
         speed = "slowly" if params["travel_h_s"] < low + third else "quickly" if params["travel_h_s"] > high - third else ""
-    return T.caption(family, recipe.action, style=recipe.style, speed=speed)
+    # A clip that travels says so, as D2.1's captions do: there "A person walks." is a walk in place.
+    travels = bool(recipe.walk or recipe.travel) and T.ACTIONS[recipe.action].locomotion
+    return T.caption(family, recipe.action, style=recipe.style, speed=speed, direction="forward" if travels else "")
 
 
 # --------------------------------------------------------------------------- the run

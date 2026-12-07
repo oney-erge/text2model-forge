@@ -83,6 +83,11 @@ ROLE_MAPS.update({
                  sides=(("l", "L"), ("r", "R"))),
     },
     "mesh2motion/snake": {"jaw": "mouth"},                 # the body is one chain (CHAINS)
+    # Mesh2Motion's shark: its root is behind the head, like ours; the body and tail are one chain (CHAINS).
+    "mesh2motion/shark": {"pelvis": "pelvis", "head": "head", "jaw": "mouth_1",
+                          # Fin roots to fin roots: a joint with two mapped children is aligned by their positions.
+                          **_sided((("fin_front", "front_fin_0"), ("fin_front_tip", "front_fin_1"),
+                                    ("fin_back", "back_fin_0"), ("fin_back_tip", "back_fin_1")))},
     "mesh2motion/spider": {
         "pelvis": "spine_1", "head": "head", "abdomen": "tail_1",
         **_sided((("mandible", "teeth"),) + tuple(
@@ -102,9 +107,10 @@ CHAINS: dict[str, list[tuple[list[tuple[str, str]], list[str]]]] = {
     "mesh2motion/snake": [([("head", ""), (r"neck_\d+", "desc"), ("pelvis", ""), (r"spine_\d+", "asc")],
                            ["head", "neck"] + [f"tail{n:02d}" for n in range(1, 21)] + ["tail_tip"])],
     "mesh2motion/spider": [([(r"abdomen", "")], ["tail_1"])],
+    "mesh2motion/shark": [([(r"tail_\d+", "asc")], [f"tail_{n}" for n in range(1, 9)] + ["tail_tip"])],
 }
 # Families whose length, not height, sets their scale (``rigs.body_scale``): their root path scales by body length.
-LENGTH_FAMILIES = ("serpent", "arthropod")
+LENGTH_FAMILIES = ("serpent", "arthropod", "marine")
 
 
 def export_blend(path: Path, out: Path, *, append: list[Path] | tuple[Path, ...] = (), blender: Path = BLENDER,

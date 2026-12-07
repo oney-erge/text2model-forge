@@ -30,9 +30,10 @@ def _all(tier: str, *families: str) -> dict[str, str]:
 CREATURES = ("quadruped", "bird", "dragon", "serpent", "arthropod")
 LEGGED = ("quadruped", "bird", "dragon", "arthropod")
 WINGED = ("bird", "dragon")
+MARINE = ("marine",)          # fish and sharks (D6 v3, 7 December): no roar, sleep or legged actions
 
 ACTIONS: dict[str, Action] = {a.name: a for a in (
-    Action("idle", "stands idle", _all("A", "humanoid", *CREATURES), (r"\bidle\b", r"\bstand(?:s|ing)? still\b", r"\bwait\w*", r"\bbreath\w*"), False),
+    Action("idle", "stands idle", _all("A", "humanoid", *CREATURES, *MARINE), (r"\bidle\b", r"\bstand(?:s|ing)? still\b", r"\bwait\w*", r"\bbreath\w*"), False),
     Action("walk_forward", "walks", {**_all("A", "humanoid", *LEGGED)}, (r"\bwalk\w*", r"\bstroll\w*", r"\bmarch\w*", r"\bstep\w* forward"), True),
     Action("walk_backward", "walks backward", _all("A", "humanoid"), (r"\bwalk\w* back\w*", r"\bbackward\w*", r"\bback(?:s|ing)? up\b"), True),
     Action("run", "runs", {**_all("A", "humanoid"), **_all("B", "bird")}, (r"\brun\w*", r"\bsprint\w*", r"\bdash\w*"), True),
@@ -40,19 +41,19 @@ ACTIONS: dict[str, Action] = {a.name: a for a in (
     Action("trot", "trots", _all("A", "quadruped", "dragon"), (r"\btrot\w*",), True),
     Action("gallop", "gallops", _all("A", "quadruped", "dragon"), (r"\bgallop\w*", r"\bcanter\w*", r"\bbound\w*"), True),
     Action("strafe", "steps sideways", _all("A", "humanoid"), (r"\bstrafe\w*", r"\bside ?step\w*", r"\bsideways\b"), True),
-    Action("turn", "turns around", _all("A", "humanoid", *CREATURES), (r"\bturn\w*", r"\bspin\w* around\b", r"\bpivot\w*"), False),
+    Action("turn", "turns around", _all("A", "humanoid", *CREATURES, *MARINE), (r"\bturn\w*", r"\bspin\w* around\b", r"\bpivot\w*"), False),
     Action("jump", "jumps", {**_all("A", "humanoid"), **_all("B", "quadruped")}, (r"\bjump\w*", r"\bhop\w*", r"\bleap\w*"), False),
     Action("attack_strike", "swings a weapon down", _all("A", "humanoid"), (r"\bswing\w*", r"\bslash\w*", r"\bsword\w*", r"\baxe\b", r"\bstrike\w*", r"\bchop\w*"), False),
     Action("attack_thrust", "thrusts a weapon forward", _all("A", "humanoid"), (r"\bthrust\w*", r"\bstab\w*", r"\bspear\b", r"\blunge\w*"), False),
     Action("punch", "throws a punch", _all("A", "humanoid"), (r"\bpunch\w*", r"\bjab\w*", r"\bbox\w*", r"\buppercut\w*"), False),
     Action("kick", "kicks", _all("A", "humanoid"), (r"\bkick\w*",), False),
     Action("block", "blocks", _all("A", "humanoid"), (r"\bblock\w*", r"\bparr\w*", r"\bguard\w*"), False),
-    Action("hit_react", "is hit and flinches", _all("A", "humanoid", *CREATURES), (r"\bhit\b", r"\bflinch\w*", r"\bstagger\w*", r"\breact\w*", r"\bknocked\b"), False),
-    Action("die", "collapses and dies", _all("A", "humanoid", *CREATURES), (r"\bdie\w*", r"\bdeath\b", r"\bdead\b", r"\bdying\b"), False),
+    Action("hit_react", "is hit and flinches", _all("A", "humanoid", *CREATURES, *MARINE), (r"\bhit\b", r"\bflinch\w*", r"\bstagger\w*", r"\breact\w*", r"\bknocked\b"), False),
+    Action("die", "collapses and dies", _all("A", "humanoid", *CREATURES, *MARINE), (r"\bdie\w*", r"\bdeath\b", r"\bdead\b", r"\bdying\b"), False),
     Action("fall", "falls down", _all("A", "humanoid"), (r"\bfall\w*", r"\btrip\w*", r"\bstumbl\w*", r"\bfell\b"), False),
     Action("get_up", "gets up from the ground", _all("A", "humanoid"), (r"\bget\w* up\b", r"\bgot up\b", r"\brise\w*", r"\bstand\w* up from\b"), False),
     Action("crouch", "crouches", _all("A", "humanoid"), (r"\bcrouch\w*", r"\bsquat\w*", r"\bduck\w*"), False),
-    Action("bite", "lunges and bites", _all("A", *CREATURES), (r"\bbite\w*", r"\bbiting\b", r"\bsnap\w* at\b"), False),
+    Action("bite", "lunges and bites", _all("A", *CREATURES, *MARINE), (r"\bbite\w*", r"\bbiting\b", r"\bsnap\w* at\b"), False),
     Action("claw", "claws", _all("B", "quadruped", "dragon", "bird"), (r"\bclaw\w*", r"\bswipe\w*", r"\bscratch\w*"), False),
     Action("fly_flap", "flies, flapping its wings", _all("A", *WINGED), (r"\bfl(?:y|ies|ying)\b", r"\bflap\w*", r"\bhover\w*"), True),
     Action("glide", "glides", _all("A", *WINGED), (r"\bglid\w*", r"\bsoar\w*"), True),
@@ -65,7 +66,7 @@ ACTIONS: dict[str, Action] = {a.name: a for a in (
     Action("lie", "lies down", _all("B", "humanoid", "quadruped", "dragon"), (r"\blie\b", r"\blies\b", r"\blying\b", r"\blay\b"), False),
     Action("crawl", "crawls", _all("B", "humanoid"), (r"\bcrawl\w*",), True),
     Action("climb", "climbs", _all("B", "humanoid"), (r"\bclimb\w*", r"\bladder\b"), False),
-    Action("swim", "swims", _all("B", "humanoid"), (r"\bswim\w*", r"\bbreaststroke\b", r"\bfreestyle\b"), True),
+    Action("swim", "swims", {**_all("B", "humanoid"), **_all("A", *MARINE)}, (r"\bswim\w*", r"\bbreaststroke\b", r"\bfreestyle\b"), True),
     Action("wave", "waves", _all("B", "humanoid"), (r"\bwav(?:e|es|ing)\b",), False),
     Action("gesture", "gestures while talking", _all("B", "humanoid"), (r"\bgestur\w*", r"\btalk\w*", r"\bpoint\w*", r"\bclap\w*", r"\bshrug\w*",
                                                                           r"\bflap\w* (?:its |his |her |their )?arms\b"), False),
@@ -82,7 +83,7 @@ ACTIONS: dict[str, Action] = {a.name: a for a in (
     Action("roar", "roars", _all("B", *CREATURES), (r"\broar\w*", r"\bgrowl\w*", r"\bhowl\w*", r"\bhiss\w*"), False),
     # Reviewer, 7 December (data-curation-plan 11A item 13): the dragon's signature attack, from Mesh2Motion's dragon.
     Action("breathe_fire", "breathes fire", _all("B", "dragon"), (r"\bbreath\w* fire\b", r"\bfire ?breath\w*", r"\bflame\w*"), False),
-    Action("eat", "eats", _all("B", *CREATURES), (r"\beat\w*", r"\bgraz\w*", r"\bdrink\w*", r"\bpeck\w*"), False),
+    Action("eat", "eats", _all("B", *CREATURES, *MARINE), (r"\beat\w*", r"\bgraz\w*", r"\bdrink\w*", r"\bpeck\w*"), False),
     Action("sleep", "sleeps", _all("B", *CREATURES), (r"\bsleep\w*", r"\bnap\w*", r"\brest\w* on the ground\b"), False),
     Action("tail_swing", "swings its tail", _all("B", "dragon", "quadruped"), (r"\btail (?:swing|whip|lash)\w*",), False),
 )}
@@ -205,6 +206,10 @@ def detect_style(text: str, family: str) -> str:
 CHILD_SUBJECT = "A child"      # a child performer's takes (reviewer, 6 December: Adult2Child; D6's briefs say "a child")
 
 
+# A verb that reads wrong for a body plan: a fish does not stand, and it does not collapse.
+FAMILY_VERBS = {("marine", "idle"): "hovers in place", ("marine", "die"): "dies and rolls belly up"}
+
+
 def caption(family: str, action: str, *, style: str = "neutral", speed: str = "", direction: str = "",
             turn_deg: float = 0.0, subject: str | None = None, phrase: str = "") -> str:
     """The canonical caption, in words only (8.0a step 7): 'A person walks sneakily forward, turning left.'
@@ -214,7 +219,10 @@ def caption(family: str, action: str, *, style: str = "neutral", speed: str = ""
     hips.'"""
     subject = subject or FAMILY_SUBJECT.get(family, "A creature")
     act = ACTIONS.get(action)
-    words = [subject, act.verb if act else action.replace("_", " ")]
+    verb = FAMILY_VERBS.get((family, action)) or (act.verb if act else action.replace("_", " "))
+    # A verb with a clause ("flies, flapping its wings"): how and where go with the main verb, before the clause.
+    verb, _, clause = verb.partition(", ")
+    words = [subject, verb]
     if phrase:
         pass                                                    # the phrase says more than an adverb would
     elif style.startswith("animal:"):
@@ -225,7 +233,7 @@ def caption(family: str, action: str, *, style: str = "neutral", speed: str = ""
         words.append(speed)
     if direction and act and act.locomotion and direction not in act.verb:
         words.append(direction)
-    text = " ".join(words)
+    text = " ".join(words) + (f", {clause}" if clause else "")
     if phrase:
         # "with ...", "like ...", "on tiptoe": straight on; a participle or an adverb ("hopping ...", "angrily, ..."):
         # after a comma.

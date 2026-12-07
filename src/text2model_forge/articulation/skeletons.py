@@ -20,7 +20,7 @@ import numpy as np
 from .contracts import ArticulationSpec, Joint
 
 LEVELS = ("L1", "L2", "L3")
-FAMILIES = ("humanoid", "quadruped", "dragon", "bird", "serpent", "arthropod", "mechanical")
+FAMILIES = ("humanoid", "quadruped", "dragon", "bird", "serpent", "arthropod", "marine", "mechanical")
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
 
 
@@ -238,6 +238,21 @@ def template(family: str, level: str = "L2", *, tail_segments: int | None = None
                                     mass=0.1 / leg_pairs / 4))
             for side in ("l", "r"):
                 defs += _sided(leg, side)
+    elif family == "marine":
+        # A fish or shark: the root sits behind the head, and one body-and-tail chain runs back to the tail fin. It
+        # has the same segments at every level, since the chain is most of the body. Pectoral fins hang from the
+        # first segment; pelvic fins (L2) hang from the middle.
+        count = tail_segments or 8
+        defs = [JointDef("pelvis", None, "body root, behind the head", "spine", mass=0.3),
+                JointDef("head", "pelvis", "head", "head", swing_deg=20, effector="head", mass=0.15),
+                JointDef("jaw", "head", "lower jaw", "head", level="L2", kind="revolute", hinge="lateral", hinge_deg=(0.0, 60.0))]
+        defs += _chain("tail", "pelvis", count, "tail", "body and tail", swing=25, effector="tail_tip", mass=0.55)
+        fins = [JointDef("fin_front", "tail_01", "{side} pectoral fin", "fin", swing_deg=50, mass=0.01),
+                JointDef("fin_front_tip", "fin_front_X", "{side} pectoral fin tip", "fin", level="L2", swing_deg=40),
+                JointDef("fin_back", f"tail_{max(count // 2, 1):02d}", "{side} pelvic fin", "fin", level="L2", swing_deg=40),
+                JointDef("fin_back_tip", "fin_back_X", "{side} pelvic fin tip", "fin", level="L3", swing_deg=30)]
+        for side in ("l", "r"):
+            defs += _sided(fins, side)
     else:  # mechanical: a base only; parts are discovered
         defs = [JointDef("base", None, "fixed base of the object", "base", kind="fixed", mass=1.0)]
     rank = _level_rank(level)

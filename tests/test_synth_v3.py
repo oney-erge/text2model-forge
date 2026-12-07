@@ -269,3 +269,46 @@ def test_the_action_cap_cuts_train_rows_and_their_files_like_d21(tmp_path) -> No
     assert len(rejected) == len(manifest) - len(kept) > 0
     assert all(not (tmp_path / "accepted" / f"{r['id']}.npz").exists() for r in rejected)
     assert all((tmp_path / r["file"]).exists() for r in kept)
+
+
+# --------------------------------------------------------------------------- marine (fish), 7 December
+
+
+@pytest.fixture()
+def fish_reference():
+    spec = make_rig("marine", "L2", seed=3)
+    beat = {"brief": "x", "rig": "template:marine", "duration_s": 2.0, "loop": True,
+            "layers": [{"joints": "tail_*", "curve": "sine", "axis": "yaw", "amp_deg": 8, "period_s": 1.0, "lag_per_joint": 0.1}]}
+    swim, _ = synthesize(parse(beat)[0], spec)
+    hover, _ = synthesize(parse({**beat, "layers": [{**beat["layers"][0], "amp_deg": 2}]})[0], spec)
+    hit = synthesize(parse({**beat, "duration_s": 0.8, "loop": False,
+                            "layers": [{"joints": "tail_*", "curve": "sine", "axis": "pitch", "amp_deg": 12, "period_s": 0.8}]})[0], spec)[0]
+    reference = _self_reference(spec, {"Swim": swim, "Idle": hover, "Hit": hit}, rig="test/fish")
+    yield reference
+    R.ROLE_MAPS.pop("test/fish", None)
+
+
+def test_a_body_with_no_feet_takes_its_altitude_from_its_lowest_joint(fish_reference) -> None:
+    recipe = v3.Recipe("swim", "Swim", airborne=True, loop=True, travel=(0.5, 0.5), altitude=(0.5, 0.5), lead="none")
+    target = make_rig("marine", "L2", seed=101)
+    clip, params = v3.make_variant(recipe, fish_reference, target, "marine", np.random.default_rng(0), {})
+    lowest = float(joint_positions(clip_world(target, clip))[..., 2].min())
+    assert abs(lowest - 0.5 * body_scale(target)) < 0.02 * body_scale(target), (lowest, body_scale(target))
+
+
+def test_an_airborne_lead_in_hovers_at_the_actions_depth(fish_reference) -> None:
+    recipe = v3.Recipe("hit_react", "Hit", airborne=True, altitude=(0.6, 0.6))           # idle before and after it
+    target = make_rig("marine", "L2", seed=101)
+    clip, params = v3.make_variant(recipe, fish_reference, target, "marine", np.random.default_rng(1), {})
+    start = params["action_start_frame"]
+    assert start > 15                                                                   # it has a lead-in
+    lowest = joint_positions(clip_world(target, clip))[: start - 10, :, 2].min()         # the lead-in, before the blend
+    assert lowest > 0.4 * body_scale(target), lowest                                    # hovering at depth, not on the floor
+
+
+def test_a_clip_that_travels_says_forward_as_d21_captions_do() -> None:
+    assert v3.caption("dragon", v3.RECIPES["dragon"]["walk_forward"], {"travel_h_s": 0.3}) == "A dragon walks forward."
+    assert v3.caption("dragon", v3.RECIPES["dragon"]["fly_flap"], {"travel_h_s": 2.4}) == \
+        "A dragon flies quickly forward, flapping its wings."
+    assert v3.caption("dragon", v3.RECIPES["dragon"]["idle"], {}) == "A dragon stands idle."
+    assert v3.caption("marine", v3.RECIPES["marine"]["idle"], {}) == "A fish hovers in place."

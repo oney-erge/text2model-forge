@@ -16,10 +16,11 @@ from ...articulation.contracts import ArticulationSpec
 from ...articulation.skeletons import fit_template, template
 from ...articulation.synthetic import LANDMARKS as HUMANOID
 
-SYNTH_FAMILIES = ("humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod")
+SYNTH_FAMILIES = ("humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod", "marine")
 # Detail level per family: enough joints for the motion that matters (ears and tails for quadrupeds; an ankle on
 # the ground for arthropods, which L1 lacks).
-DEFAULT_LEVEL = {"humanoid": "L1", "quadruped": "L2", "bird": "L2", "dragon": "L1", "serpent": "L1", "arthropod": "L2"}
+DEFAULT_LEVEL = {"humanoid": "L1", "quadruped": "L2", "bird": "L2", "dragon": "L1", "serpent": "L1", "arthropod": "L2",
+                 "marine": "L2"}
 
 
 def _quadruped(scale: float = 1.0) -> dict[str, tuple[float, float, float]]:
@@ -105,8 +106,30 @@ def _arthropod(scale: float = 1.0, pairs: int = 4) -> dict[str, tuple[float, flo
     return {k: (v[0] * scale, v[1] * scale, v[2] * scale) for k, v in points.items()}
 
 
+def _marine(scale: float = 1.0, segments: int = 8) -> dict[str, tuple[float, float, float]]:
+    """A 1.5 m shark-like fish level along +Y, head at -Y, its fin tips just clear of the ground.
+
+    Laid out as Mesh2Motion's shark is, because a joint's direction is the mean of its children's positions
+    (``retarget._bone_direction``): the root sits near the front with the head ahead of it and the body behind, each
+    fin starts at the next body joint (so the joint it hangs from still points along the body), and the head and
+    jaw sit as the shark's do: a joint with two or more mapped children is aligned by where they are."""
+    points = {"pelvis": (0, -0.55, 0.38), "head": (0, -0.612, 0.423), "jaw": (0, -0.646, 0.323)}
+    for i in range(1, segments + 1):
+        t = (i - 1) / max(segments - 1, 1)
+        points[f"tail_{i:02d}"] = (0, -0.15 + 0.90 * t, 0.40 - 0.05 * t)
+    front = points["tail_02"]
+    back = points[f"tail_{min(max(segments // 2, 1) + 1, segments):02d}"]
+    for side, x in (("l", 1.0), ("r", -1.0)):
+        points[f"fin_front_{side}"] = front
+        points[f"fin_front_tip_{side}"] = (x * 0.36, front[1] + 0.06, 0.14)
+        points[f"fin_back_{side}"] = back
+        points[f"fin_back_tip_{side}"] = (x * 0.16, back[1] + 0.08, back[2] - 0.20)
+    return {k: (v[0] * scale, v[1] * scale, v[2] * scale) for k, v in points.items()}
+
+
 _LANDMARKS = {"humanoid": lambda s: {k: (v[0] * s, v[1] * s, v[2] * s) for k, v in HUMANOID.items()},
-              "quadruped": _quadruped, "bird": _bird, "dragon": _dragon, "serpent": _serpent, "arthropod": _arthropod}
+              "quadruped": _quadruped, "bird": _bird, "dragon": _dragon, "serpent": _serpent, "arthropod": _arthropod,
+              "marine": _marine}
 
 # Body shape per brief subject (the pilot of 5 December gave a lion, a fox, a cat and a bear one set of proportions).
 # size scales the whole body; legs, length, neck, tail and width scale those parts of the dog-sized base.
@@ -222,11 +245,11 @@ def body_scale(spec: ArticulationSpec) -> float:
     """The length ``h`` that D6 programs and judges measure in.
 
     Standing height for families that stand up (humanoid, bird, quadruped, dragon). Body length for
-    serpents and arthropods, whose height says nothing about their size.
+    serpents, arthropods and fish, whose height says nothing about their size.
     """
     from ...articulation.motion import joint_positions, rest_world, standing_height
 
-    if spec.family in ("serpent", "arthropod"):
+    if spec.family in ("serpent", "arthropod", "marine"):
         rest = joint_positions(rest_world(spec))
         return float(max(np.ptp(rest[:, 0]), np.ptp(rest[:, 1]))) or 1.0
     return standing_height(spec)

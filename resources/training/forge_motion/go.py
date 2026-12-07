@@ -61,11 +61,11 @@ RECIPES = {
     },
     "t2-any": {
         "milestone": "M4",
-        "what": "T2 v2 (29.9M: 384 wide, 6 layers) on D2.1 and D6 v3, every family, 4 s windows",
+        "what": "T2 v2 (29.9M: 384 wide, 6 layers) on D2.1 and D6 v3's six families, 4 s windows",
         # D1.1 (2 s windows of CMU and ACCAD) is left out: D2.1 holds the same sources at 4 s. Every dataset must be
         # ready_for_training, so the recipe waits for the owner's boards (plan, M4).
         "datasets": ["train/t2-motion-data-v2.1", "train/d6-v3/dragon", "train/d6-v3/quadruped", "train/d6-v3/bird",
-                     "train/d6-v3/serpent", "train/d6-v3/arthropod"],
+                     "train/d6-v3/serpent", "train/d6-v3/arthropod", "train/d6-v3/marine"],
         "run": "train/m4-t2-any",
         "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,
                   "family_root_stats": True, "text_tokens": True},

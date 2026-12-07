@@ -81,7 +81,7 @@ def heatmap(result: dict, out: Path) -> Path:
     import matplotlib.pyplot as plt
     import numpy as np
 
-    families = sorted({c["family"] for c in result["cells"]}, key=["humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod"].index)
+    families = sorted({c["family"] for c in result["cells"]}, key=["humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod", "marine"].index)
     actions = sorted({c["action"] for c in result["cells"]})
     grid = np.full((len(families), len(actions)), np.nan)
     labels = {}

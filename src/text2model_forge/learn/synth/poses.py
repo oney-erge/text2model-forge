@@ -134,6 +134,11 @@ SERPENT = {
     "coiled": {"joints": [("spine_*", "yaw", 22)]},
     "raised": {"joints": [("neck_*", "pitch", -28), ("head", "pitch", 30)]},
 }
+MARINE = {
+    "neutral": {"joints": []},
+    "bend": {"joints": [("tail_*", "yaw", 8)]},
+    "jaw_open": {"joints": [("jaw", "pitch", -40)]},          # this jaw hinge opens on negative pitch
+}
 ARTHROPOD = {
     "neutral": {"joints": []},
     "crouch": {"joints": [("leg_*_femur_?", "roll", 0), ("leg_*_tibia_?", "pitch", 20)], "root_drop_h": 0.15},
@@ -141,4 +146,5 @@ ARTHROPOD = {
     "dead_back": {"joints": [("leg_*_tibia_?", "pitch", 60)], "root_roll": 180},
 }
 POSES: dict[str, dict[str, Pose]] = {"humanoid": HUMANOID, "quadruped": QUADRUPED, "bird": BIRD, "dragon": DRAGON,
-                                     "serpent": SERPENT, "arthropod": ARTHROPOD}
+                                     "serpent": SERPENT, "arthropod": ARTHROPOD,
+                                     "marine": MARINE}
