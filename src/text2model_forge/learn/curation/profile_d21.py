@@ -48,6 +48,7 @@ from text2model_forge.articulation.motion import MotionClip, clip_world, joint_p
 
 from . import convert as pc
 from . import rights as rights_step
+from . import archetypes as A
 from . import taxonomy as T
 from .anatomy import agrees_with_hint, family_from_anatomy
 from .gate import GATE_VERSION_D21, THRESHOLDS_D21, _inversion
@@ -449,6 +450,7 @@ class Row:
     row_id: str = ""
     caption: str = ""
     array_sha256: str = ""
+    persona: list[str] = field(default_factory=list)
 
 
 TPOSE_LEVEL_H = 0.06            # 6A ruling, 7 December: both hands within this of their shoulder's height ...
@@ -719,6 +721,38 @@ def speed_words(rows: list[Row]) -> None:
                                     direction="" if row.measurement["in_place"] else row.measurement["direction"],
                                     turn_deg=row.measurement["turn_deg"], subject=subject_for(row.take, family),
                                     phrase=phrase or "")
+            persona_captions(row, words, phrase or "")
+
+
+def style_100(caption: str) -> str | None:
+    """A 100STYLE take's style key ("heavyset") from its original caption."""
+    match = re.match(r"\s*([a-z ]+?) style\b", (caption or "").lower())
+    return re.sub(r"[^a-z]", "", match.group(1)) if match else None
+
+
+def persona_captions(row: Row, speed: str, phrase: str) -> None:
+    """Persona captions (11B D7.4): a 100STYLE window whose style seeds an archetype, and whose measured movement shows
+    that style (``archetypes.fits_style``), also says who moves so: "An ogre lumbers forward." At most two, and the
+    plain caption stays. The window's movement qualities are kept in its measurements."""
+    if row.take.source_id != "100style":
+        return
+    style = style_100(row.take.caption)
+    names = A.seeds_100style(style) if style else []
+    if not names:
+        return
+    from ..motion_qualities import measure as measure_qualities
+
+    qualities = measure_qualities(row.take.spec, row.clip, h=row.take.h)
+    row.measurement["qualities"] = {k: (round(v, 4) if v == v else None) for k, v in qualities.items()}
+    if not A.fits_style(style, row.action, qualities):
+        return
+    direction = "" if row.measurement["in_place"] else row.measurement["direction"]
+    for k, name in enumerate(names[:2]):
+        if A.lexicon()[name]["family"] != row.family:
+            continue
+        row.persona.append(A.persona_caption(name, row.family, row.action, key=row.row_id or row.take.take_id, k=k,
+                                             style=row.style, speed=speed, direction=direction, phrase=phrase,
+                                             turn_deg=row.measurement["turn_deg"]))
 
 
 # --------------------------------------------------------------------------- writing
@@ -748,7 +782,7 @@ def _row_json(row: Row, path: Path, sha: str, rights: dict[str, Any], handcheck:
         "group_id": row.group_id, "split": row.split, "subset": row.subset,
         "rights": {**_rights(take, rights, handcheck), "window_sha256": row.array_sha256},
         "text": {"caption_canonical": row.caption, "caption_original": take.caption, "caption_detailed": detailed,
-                 "caption_ai": row.caption_ai},
+                 "caption_ai": row.caption_ai, "persona_captions": row.persona},
         "measurements": row.measurement,
         "flags": {"visual_required": row.visual_required, "review": row.review, "derived": False},
         "lineage": {"derived": False, "parent_row_id": None},
@@ -944,6 +978,38 @@ def summarize(rows: list[dict[str, Any]], review: list[dict[str, Any]], dropped:
 # --------------------------------------------------------------------------- verify --profile d2.1
 
 
+SOURCE_STYLES = ("mocap", "keyframed", "synthetic")
+PROP_HANDS = ("l", "r", "both")
+
+
+def character_errors(row: dict[str, Any]) -> list[str]:
+    """The character fields' contract (data plan 11B D7.8), on rows that have them:
+
+    - persona captions are words only, end with a full stop, and never name an archetype exam's held-out word;
+    - each held item has a category, a hand (``l``, ``r`` or ``both``) and a grip;
+    - the source style is mocap, keyframed or synthetic;
+    - a body names its bank id, build and height."""
+    rid, out = row.get("row_id"), []
+    held_out = A.held_out_words()
+    for caption in [(row.get("text") or {}).get("caption_canonical") or ""] + list((row.get("text") or {}).get("persona_captions") or []):
+        words = set(re.findall(r"[a-z]+", caption.lower()))
+        if words & held_out:
+            out.append(f"row {rid}: a caption names a held-out archetype word {sorted(words & held_out)} (11B D7.4)")
+    for caption in (row.get("text") or {}).get("persona_captions") or []:
+        if re.search(r"[0-9()]", caption) or not caption.endswith("."):
+            out.append(f"row {rid}: persona caption is not words only: {caption!r}")
+    for prop in row.get("props") or []:
+        if not (isinstance(prop, dict) and prop.get("category") and prop.get("hand") in PROP_HANDS and prop.get("grip")):
+            out.append(f"row {rid}: held item {prop!r} needs a category, a hand (l, r, both) and a grip (11B D7.8)")
+    if "source_style" in row and row["source_style"] not in SOURCE_STYLES:
+        out.append(f"row {rid}: source_style {row['source_style']!r} is not one of {SOURCE_STYLES}")
+    body = row.get("body")
+    if body is not None and not (isinstance(body, dict) and body.get("bank_id") and body.get("build")
+                                 and isinstance(body.get("height_m"), (int, float)) and body["height_m"] > 0):
+        out.append(f"row {rid}: body {body!r} needs a bank id, a build and a height (11B D7.8)")
+    return out
+
+
 def verify(exam_hashes: set[str] | None = None) -> dict[str, Any]:
     """The D2.1 contract (rule 1.13): errors block the dataset, warnings are reported."""
     errors: list[str] = []
@@ -978,6 +1044,7 @@ def verify(exam_hashes: set[str] | None = None) -> dict[str, Any]:
         for word in BANNED:
             if word in text:
                 errors.append(f"row {rid}: banned token {word!r}")
+        errors += character_errors(row)
         path = RUN_ROOT / str(row.get("file", ""))
         if not path.exists():
             errors.append(f"row {rid}: missing window file")

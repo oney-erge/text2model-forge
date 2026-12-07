@@ -11,6 +11,7 @@ Every clip keeps its source file, its hash and its licence; a source without a r
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -221,6 +222,38 @@ def load_reference(blend: Path, *, rig: str, family: str, licence: str, workdir:
         clips[name] = clip
     return {"spec": spec, "clips": clips, "rig": rig, "source_sha256": loaded["sidecar"].get("source_sha256"),
             "fps_source": loaded["fps"]}
+
+
+def load_reference_exports(leans: list[Path], *, rig: str, family: str, licence: str) -> dict:
+    """``load_reference`` from Blender exports already made (``deform_only`` files of one rig, clips split over several
+    files, as Mesh2Motion's 250 human clips are exported in batches). Every file must hold the same skeleton."""
+    if not licence:
+        raise ValueError("record the reference's licence before importing it (rule 1.2)")
+    if not leans:
+        raise ValueError(f"{rig}: no exports given")
+    role_map = ROLE_MAPS[rig]
+    role_of = {bone: role for role, bone in role_map.items()}
+    spec, clips, hashes, fps = None, {}, [], None
+    for lean in sorted(Path(p) for p in leans):
+        loaded = load_export(lean, family=family)
+        bones = [(j.joint_id, j.parent_id) for j in loaded["spec"].joints]
+        if spec is None:
+            spec, first_bones, fps = loaded["spec"], bones, loaded["fps"]
+            missing = sorted(set(role_map.values()) - {j for j, _ in bones})
+            if missing:
+                raise ValueError(f"{lean.name}: role-map bones missing from the rig: {missing}")
+        elif bones != first_bones:
+            raise ValueError(f"{lean.name}: a different skeleton from the first export")
+        hashes.append(loaded["sidecar"].get("source_sha256") or "")
+        for name, clip in loaded["clips"].items():
+            clip = clip.resampled(FPS) if abs(clip.fps - FPS) > 1e-6 else clip
+            clip = repair_pops(trim_pops(clip))
+            clip.licence = licence
+            clip.source = f"{rig}:{lean.name}:{name}"
+            clips[name] = clip
+    spec = spec.model_copy(update={"joints": [j.model_copy(update={"semantic": role_of.get(j.joint_id)}) for j in spec.joints]})
+    digest = hashlib.sha256("|".join(hashes).encode()).hexdigest()
+    return {"spec": spec, "clips": clips, "rig": rig, "source_sha256": digest, "fps_source": fps}
 
 
 def role_mapping(rig: str, target: ArticulationSpec) -> dict[str, str]:

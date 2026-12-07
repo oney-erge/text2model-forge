@@ -45,7 +45,8 @@ REFERENCE_TAKES = {
 PLAUSIBLE = {"thigh_swing_deg": (0.0, 150.0), "upper_arm_median_deg": (0.0, 180.0),
              "knee_above_hip_fraction": (0.0, 1.0), "head_below_hips_fraction": (0.0, 1.0)}
 HEIGHT_RATIO = (0.95, 1.10)  # plan 4.6: h against the p95 head height in the take's own motion
-ANATOMY_FAMILIES = ("humanoid", "quadruped", "bird", "dragon", "serpent", "marine", "arthropod", "kaiju", "other")
+ANATOMY_FAMILIES = ("humanoid", "quadruped", "bird", "dragon", "serpent", "marine", "arthropod", "kaiju", "floating",
+                    "other")
 READY_STATUSES = ("ready_for_review", "ready_for_owner_review", "ready_for_training")
 SHRINK_LIMIT = 0.30  # rule 1.14
 LITTER_PATTERNS = ("tmp_*", "*.asf", "*.amc", "debug_*.py")

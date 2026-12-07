@@ -240,16 +240,41 @@ def textured_preview(glb: Path, out_gif: Path, *, frames: int = 8, size: int = 3
 
 # --------------------------------------------------------------------------- one clip, one run
 
+def retime_for_size(clip: MotionClip, height_m: float | None, *, reference_height_m: float = 1.75) -> MotionClip:
+    """The clip played as a body ``height_m`` tall would move it (docs/plan.md "Characters from words": equal Froude
+    number, so a 3 m ogre's clip runs 1.31 times longer and a 50 m kaiju's 5.3 times). The path is unchanged in body
+    heights; only time stretches. ``None`` leaves the clip as it is."""
+    if not height_m:
+        return clip
+    from text2model_forge.learn.motion_qualities import froude_retime
+
+    factor = froude_retime(height_m, reference_height_m)
+    frames = max(2, round(clip.frames * factor))
+    if frames == clip.frames:
+        return clip
+    t = np.linspace(0.0, clip.frames - 1, frames)
+    low = np.floor(t).astype(int)
+    high = np.minimum(low + 1, clip.frames - 1)
+    w = (t - low)[:, None]
+    rotations = np.stack([quat_slerp(clip.rotations[low, j], clip.rotations[high, j], w[:, 0])
+                          for j in range(clip.rotations.shape[1])], axis=1)
+    root = clip.root_translation[low] * (1 - w) + clip.root_translation[high] * w
+    return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations, root_translation=root,
+                      name=clip.name, source=clip.source, licence=clip.licence)
+
+
 def deliver_clip(spec: ArticulationSpec, action: str, clip: MotionClip, out: Path, *, asset: dict | None = None,
-                 glb: bool = True, preview: bool = False, blender: Path = BLENDER, runner=subprocess.run) -> list[dict]:
+                 glb: bool = True, preview: bool = False, blender: Path = BLENDER, runner=subprocess.run,
+                 height_m: float | None = None) -> list[dict]:
     """Every deliverable made from one sampled clip of ``action``: the loop and, for a forward walk, its in-place
-    loop, each with a stick GIF and (``glb``) a GLB."""
+    loop, each with a stick GIF and (``glb``) a GLB. ``height_m`` (the Character Card's) retimes the clip for size."""
     from text2model_forge.learn.previews import motion_gif
 
     from .exam import measure, passes
 
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    clip = retime_for_size(clip, height_m)
     items = []
     loop, info = best_loop(spec, clip, travel=action != "idle")
     made = [(action, loop, info)]

@@ -9,6 +9,7 @@ Code assigns a rig's family from its skeleton, never from the action or the capt
 - fins and no legs: ``marine``;
 - six or more legs: ``arthropod``;
 - two legs and a tail at least ``KAIJU_TAIL_SHARE`` of the rig's height long: ``kaiju`` (7 December);
+- no legs, two arms and a head: ``floating`` (a djinn or a ghost, 7 December);
 - otherwise ``other``.
 
 Joint names decide first: Forge semantics and common names (``thigh``, ``front_*_leg``, ``leg_3_*``, ``wing``,
@@ -89,6 +90,8 @@ def _rule(legs: int, arms: int, wings: bool, fins: bool, head: bool, long_tail: 
         return "kaiju"
     if legs == 2 and arms == 2 and head:
         return "humanoid"
+    if legs == 0 and arms == 2 and head:
+        return "floating"
     if legs == 0 and arms == 0:
         return "serpent"
     return "other"

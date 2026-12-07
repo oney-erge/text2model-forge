@@ -145,6 +145,11 @@ KAIJU = {
     "roar": {"joints": [("neck_*", "pitch", -15), ("head", "pitch", -15), ("jaw", "pitch", 35)]},
     "tail_up": {"joints": [("tail_*", "pitch", -8)]},
 }
+FLOATING = {
+    "neutral": {"joints": []},
+    "arms_out": {"joints": [("upper_arm_l", "roll", 30), ("upper_arm_r", "roll", -30)]},
+    "tail_curl": {"joints": [("tail_*", "pitch", -10)]},
+}
 ARTHROPOD = {
     "neutral": {"joints": []},
     "crouch": {"joints": [("leg_*_femur_?", "roll", 0), ("leg_*_tibia_?", "pitch", 20)], "root_drop_h": 0.15},
@@ -153,4 +158,4 @@ ARTHROPOD = {
 }
 POSES: dict[str, dict[str, Pose]] = {"humanoid": HUMANOID, "quadruped": QUADRUPED, "bird": BIRD, "dragon": DRAGON,
                                      "serpent": SERPENT, "arthropod": ARTHROPOD,
-                                     "marine": MARINE, "kaiju": KAIJU}
+                                     "marine": MARINE, "kaiju": KAIJU, "floating": FLOATING}

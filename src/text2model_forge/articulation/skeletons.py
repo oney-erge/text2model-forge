@@ -20,7 +20,8 @@ import numpy as np
 from .contracts import ArticulationSpec, Joint
 
 LEVELS = ("L1", "L2", "L3")
-FAMILIES = ("humanoid", "quadruped", "dragon", "bird", "serpent", "arthropod", "marine", "kaiju", "mechanical")
+FAMILIES = ("humanoid", "quadruped", "dragon", "bird", "serpent", "arthropod", "marine", "kaiju", "floating",
+            "mechanical")
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
 
 
@@ -284,6 +285,12 @@ def template(family: str, level: str = "L2", *, tail_segments: int | None = None
                         hinge_deg=(-40.0, 60.0))]
         for side in ("l", "r"):
             defs += _sided(arm, side) + _sided(leg, side)
+    elif family == "floating":
+        # A floating humanoid (djinn, genie, ghost, wraith; 7 December): a humanoid from the hips up, and below the hips a
+        # tail of smoke or cloth instead of legs.
+        defs = [d for d in _humanoid(level) if d.group not in ("leg_l", "leg_r")]
+        defs += _chain("tail", "pelvis", tail_segments or 6, "tail", "lower body of smoke or cloth", swing=35,
+                       effector="tail_tip", mass=0.1)
     else:  # mechanical: a base only; parts are discovered
         defs = [JointDef("base", None, "fixed base of the object", "base", kind="fixed", mass=1.0)]
     rank = _level_rank(level)

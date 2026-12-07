@@ -12,6 +12,7 @@ from dataclasses import dataclass
 TIER_TARGETS = {"A": {"windows": 1000, "groups": 20}, "B": {"windows": 300, "groups": 10}}
 FAMILY_SUBJECT = {"humanoid": "A person", "quadruped": "A four-legged animal", "bird": "A bird", "dragon": "A dragon",
                   "serpent": "A snake", "arthropod": "A creature with many legs", "marine": "A fish", "kaiju": "A kaiju",
+                  "floating": "A floating spirit",
                   "other": "A creature"}
 
 
@@ -33,30 +34,31 @@ LEGGED = ("quadruped", "bird", "dragon", "arthropod")
 WINGED = ("bird", "dragon")
 MARINE = ("marine",)          # fish and sharks (D6 v3, 7 December): no roar, sleep or legged actions
 KAIJU = ("kaiju",)            # two legs and a heavy tail (7 December): Mesh2Motion's kaiju and raptor-like rigs
+FLOATING = ("floating",)      # a humanoid above the hips and smoke below (djinn, ghost, wraith; 7 December)
 
 ACTIONS: dict[str, Action] = {a.name: a for a in (
-    Action("idle", "stands idle", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU), (r"\bidle\b", r"\bstand(?:s|ing)? still\b", r"\bwait\w*", r"\bbreath\w*"), False),
-    Action("walk_forward", "walks", {**_all("A", "humanoid", *LEGGED, *KAIJU)}, (r"\bwalk\w*", r"\bstroll\w*", r"\bmarch\w*", r"\bstep\w* forward"), True),
+    Action("idle", "stands idle", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU, *FLOATING), (r"\bidle\b", r"\bstand(?:s|ing)? still\b", r"\bwait\w*", r"\bbreath\w*"), False),
+    Action("walk_forward", "walks", {**_all("A", "humanoid", *LEGGED, *KAIJU, *FLOATING)}, (r"\bwalk\w*", r"\bstroll\w*", r"\bmarch\w*", r"\bstep\w* forward"), True),
     Action("walk_backward", "walks backward", _all("A", "humanoid"), (r"\bwalk\w* back\w*", r"\bbackward\w*", r"\bback(?:s|ing)? up\b"), True),
     Action("run", "runs", {**_all("A", "humanoid"), **_all("B", "bird", *KAIJU)}, (r"\brun\w*", r"\bsprint\w*", r"\bdash\w*"), True),
     Action("jog", "jogs", _all("A", "humanoid"), (r"\bjog\w*",), True),
     Action("trot", "trots", _all("A", "quadruped", "dragon"), (r"\btrot\w*",), True),
     Action("gallop", "gallops", _all("A", "quadruped", "dragon"), (r"\bgallop\w*", r"\bcanter\w*", r"\bbound\w*"), True),
     Action("strafe", "steps sideways", _all("A", "humanoid"), (r"\bstrafe\w*", r"\bside ?step\w*", r"\bsideways\b"), True),
-    Action("turn", "turns around", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU), (r"\bturn\w*", r"\bspin\w* around\b", r"\bpivot\w*"), False),
+    Action("turn", "turns around", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU, *FLOATING), (r"\bturn\w*", r"\bspin\w* around\b", r"\bpivot\w*"), False),
     Action("jump", "jumps", {**_all("A", "humanoid"), **_all("B", "quadruped")}, (r"\bjump\w*", r"\bhop\w*", r"\bleap\w*"), False),
     Action("attack_strike", "swings a weapon down", _all("A", "humanoid"), (r"\bswing\w*", r"\bslash\w*", r"\bsword\w*", r"\baxe\b", r"\bstrike\w*", r"\bchop\w*"), False),
     Action("attack_thrust", "thrusts a weapon forward", _all("A", "humanoid"), (r"\bthrust\w*", r"\bstab\w*", r"\bspear\b", r"\blunge\w*"), False),
-    Action("punch", "throws a punch", _all("A", "humanoid"), (r"\bpunch\w*", r"\bjab\w*", r"\bbox\w*", r"\buppercut\w*"), False),
+    Action("punch", "throws a punch", {**_all("A", "humanoid"), **_all("B", *FLOATING)}, (r"\bpunch\w*", r"\bjab\w*", r"\bbox\w*", r"\buppercut\w*"), False),
     Action("kick", "kicks", _all("A", "humanoid"), (r"\bkick\w*",), False),
     Action("block", "blocks", _all("A", "humanoid"), (r"\bblock\w*", r"\bparr\w*", r"\bguard\w*"), False),
-    Action("hit_react", "is hit and flinches", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU), (r"\bhit\b", r"\bflinch\w*", r"\bstagger\w*", r"\breact\w*", r"\bknocked\b"), False),
+    Action("hit_react", "is hit and flinches", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU, *FLOATING), (r"\bhit\b", r"\bflinch\w*", r"\bstagger\w*", r"\breact\w*", r"\bknocked\b"), False),
     Action("die", "collapses and dies", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU), (r"\bdie\w*", r"\bdeath\b", r"\bdead\b", r"\bdying\b"), False),
     Action("fall", "falls down", _all("A", "humanoid"), (r"\bfall\w*", r"\btrip\w*", r"\bstumbl\w*", r"\bfell\b"), False),
     Action("get_up", "gets up from the ground", _all("A", "humanoid"), (r"\bget\w* up\b", r"\bgot up\b", r"\brise\w*", r"\bstand\w* up from\b"), False),
     Action("crouch", "crouches", {**_all("A", "humanoid"), **_all("B", *KAIJU)}, (r"\bcrouch\w*", r"\bsquat\w*", r"\bduck\w*"), False),
     Action("bite", "lunges and bites", _all("A", *CREATURES, *MARINE, *KAIJU), (r"\bbite\w*", r"\bbiting\b", r"\bsnap\w* at\b"), False),
-    Action("claw", "claws", _all("B", "quadruped", "dragon", "bird", *KAIJU), (r"\bclaw\w*", r"\bswipe\w*", r"\bscratch\w*"), False),
+    Action("claw", "claws", _all("B", "humanoid", "quadruped", "dragon", "bird", *KAIJU), (r"\bclaw\w*", r"\bswipe\w*", r"\bscratch\w*"), False),
     Action("fly_flap", "flies, flapping its wings", _all("A", *WINGED), (r"\bfl(?:y|ies|ying)\b", r"\bflap\w*", r"\bhover\w*"), True),
     Action("glide", "glides", _all("A", *WINGED), (r"\bglid\w*", r"\bsoar\w*"), True),
     Action("take_off", "takes off", _all("A", *WINGED), (r"\btake\w* off\b", r"\btakeoff\b", r"\blift\w* off\b"), False),
@@ -70,7 +72,7 @@ ACTIONS: dict[str, Action] = {a.name: a for a in (
     Action("climb", "climbs", _all("B", "humanoid"), (r"\bclimb\w*", r"\bladder\b"), False),
     Action("swim", "swims", {**_all("B", "humanoid", *KAIJU), **_all("A", *MARINE)}, (r"\bswim\w*", r"\bbreaststroke\b", r"\bfreestyle\b"), True),
     Action("wave", "waves", _all("B", "humanoid"), (r"\bwav(?:e|es|ing)\b",), False),
-    Action("gesture", "gestures while talking", _all("B", "humanoid"), (r"\bgestur\w*", r"\btalk\w*", r"\bpoint\w*", r"\bclap\w*", r"\bshrug\w*",
+    Action("gesture", "gestures while talking", _all("B", "humanoid", *FLOATING), (r"\bgestur\w*", r"\btalk\w*", r"\bpoint\w*", r"\bclap\w*", r"\bshrug\w*",
                                                                           r"\bflap\w* (?:its |his |her |their )?arms\b"), False),
     Action("pick_up", "picks something up", _all("B", "humanoid"), (r"\bpick\w* up\b", r"\blift\w* (?:a|the|an)\b"), False),
     Action("throw", "throws", _all("B", "humanoid"), (r"\bthrow\w*", r"\btoss\w*"), False),
@@ -81,8 +83,13 @@ ACTIONS: dict[str, Action] = {a.name: a for a in (
             r"\b(?:draw\w*|drew|shoot\w*|shot|aim\w*|nock\w*|loos\w*|fir(?:e|es|ed|ing))\b[^.]{0,25}?\b(?:bow|arrow)s?\b"), False),
     # Reviewer, 5 December (D5 exam REPORT: bird and dragon dive cells had no action).
     Action("dive", "dives through the air", _all("B", *WINGED), (r"\bdiv(?:e|es|ing)\b", r"\bswoop\w*", r"\bstoop(?:s|ing)? on\b"), False),
+    # Characters (7 December, D7): a wizard's spell, a gunman's shot and a rogue's dodge, from Mesh2Motion's library.
+    Action("cast", "casts a spell", {**_all("B", "humanoid"), **_all("A", *FLOATING)}, (r"\bcast\w* (?:a )?spell\w*", r"\bspell\w*", r"\bmagic\b",
+                                                            r"\bsorcer\w*"), False),
+    Action("shoot", "aims and fires a gun", _all("B", "humanoid"), (r"\b(?:pistol|rifle|gun|handgun|shotgun)s?\b",), False),
+    Action("dodge", "dodges", _all("B", "humanoid"), (r"\bdodg\w*", r"\bevad\w*"), False),
     Action("dance", "dances", _all("B", "humanoid"), (r"\bdanc\w*", r"\bballet\b", r"\bsalsa\b", r"\bwaltz\w*", r"\bhip ?hop\b", r"\bbreak ?danc\w*"), False),
-    Action("roar", "roars", _all("B", *CREATURES, *KAIJU), (r"\broar\w*", r"\bgrowl\w*", r"\bhowl\w*", r"\bhiss\w*"), False),
+    Action("roar", "roars", _all("B", "humanoid", *CREATURES, *KAIJU, *FLOATING), (r"\broar\w*", r"\bgrowl\w*", r"\bhowl\w*", r"\bhiss\w*"), False),
     # Reviewer, 7 December (data-curation-plan 11A item 13): the dragon's signature attack, from Mesh2Motion's dragon.
     Action("breathe_fire", "breathes fire", _all("B", "dragon"), (r"\bbreath\w* fire\b", r"\bfire ?breath\w*", r"\bflame\w*"), False),
     Action("eat", "eats", _all("B", *CREATURES, *MARINE), (r"\beat\w*", r"\bgraz\w*", r"\bdrink\w*", r"\bpeck\w*"), False),
@@ -209,32 +216,42 @@ CHILD_SUBJECT = "A child"      # a child performer's takes (reviewer, 6 December
 
 
 # A verb that reads wrong for a body plan: a fish does not stand, and it does not collapse.
-FAMILY_VERBS = {("marine", "idle"): "hovers in place", ("marine", "die"): "dies and rolls belly up"}
+FAMILY_VERBS = {("marine", "idle"): "hovers in place", ("marine", "die"): "dies and rolls belly up",
+                ("floating", "idle"): "hovers in place", ("floating", "walk_forward"): "drifts",
+                ("floating", "roar"): "shrieks"}
 
 
 def caption(family: str, action: str, *, style: str = "neutral", speed: str = "", direction: str = "",
-            turn_deg: float = 0.0, subject: str | None = None, phrase: str = "") -> str:
+            turn_deg: float = 0.0, subject: str | None = None, phrase: str = "", verb: str = "") -> str:
     """The canonical caption, in words only (8.0a step 7): 'A person walks sneakily forward, turning left.'
 
     ``subject`` replaces the family's ("A child" for a child performer's take). ``phrase`` describes how the body moves
     (a 100STYLE style, ``STYLE_PHRASES_100STYLE``) and replaces the style adverb: 'A person walks forward with hands on
-    hips.'"""
+    hips.' ``verb`` replaces the action's verb (a persona's: "An ogre lumbers forward.")."""
     subject = subject or FAMILY_SUBJECT.get(family, "A creature")
     act = ACTIONS.get(action)
-    verb = FAMILY_VERBS.get((family, action)) or (act.verb if act else action.replace("_", " "))
+    verb = verb or FAMILY_VERBS.get((family, action)) or (act.verb if act else action.replace("_", " "))
     # A verb with a clause ("flies, flapping its wings"): how and where go with the main verb, before the clause.
     verb, _, clause = verb.partition(", ")
     words = [subject, verb]
+    manner = ""
     if phrase:
         pass                                                    # the phrase says more than an adverb would
     elif style.startswith("animal:"):
-        words.append(f"like a {style.split(':', 1)[1]}")
+        manner = f"like a {style.split(':', 1)[1]}"
     elif style in STYLES:
-        words.append(STYLES[style][1])
+        manner = STYLES[style][1]
+    # An adverb goes before speed and direction ("walks sneakily forward"); a "like ..." or "with ..." phrase after them
+    # ("walks forward like a zombie", not "walks like a zombie forward"; 7 December).
+    trailing = manner.startswith(("like ", "with "))
+    if manner and not trailing:
+        words.append(manner)
     if speed in ("slowly", "quickly"):
         words.append(speed)
     if direction and act and act.locomotion and direction not in act.verb:
         words.append(direction)
+    if manner and trailing:
+        words.append(manner)
     text = " ".join(words) + (f", {clause}" if clause else "")
     if phrase:
         # "with ...", "like ...", "on tiptoe": straight on; a participle or an adverb ("hopping ...", "angrily, ..."):

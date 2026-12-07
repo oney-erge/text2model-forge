@@ -448,6 +448,11 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
         base = {"row_id": row["row_id"], "split": row["split"], "group_id": row["group_id"], "action": _action(row),
                 "caption": text.get("caption_canonical") or row.get("caption_canonical"),
                 "paraphrases": paraphrases.get(_action(row), []), "source_id": _rights(row)["source_id"],
+                # Who moves so (data plan 11B D7.4): "An ogre lumbers forward."; the dataset only gives them where
+                # the measured movement shows the archetype.
+                "persona_captions": list(text.get("persona_captions") or []),
+                # Held items and where the motion comes from (11B D7.8): T2 v2's prop tokens and source-style token.
+                "props": list(row.get("props") or []), "source_style": row.get("source_style") or "mocap",
                 "derived": (row.get("lineage") or {}).get("derived"),
                 "mirrored": bool((row.get("lineage") or {}).get("mirrored")), "frames": window,
                 # For T2 v2: the profile's own cycle flag, and the measured loop error it may be decided from. No threshold

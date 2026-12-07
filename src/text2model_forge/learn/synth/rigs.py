@@ -16,11 +16,11 @@ from ...articulation.contracts import ArticulationSpec
 from ...articulation.skeletons import fit_template, template
 from ...articulation.synthetic import LANDMARKS as HUMANOID
 
-SYNTH_FAMILIES = ("humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod", "marine", "kaiju")
+SYNTH_FAMILIES = ("humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod", "marine", "kaiju", "floating")
 # Detail level per family: enough joints for the motion that matters (ears and tails for quadrupeds; an ankle on
 # the ground for arthropods, which L1 lacks).
 DEFAULT_LEVEL = {"humanoid": "L1", "quadruped": "L2", "bird": "L2", "dragon": "L1", "serpent": "L1", "arthropod": "L2",
-                 "marine": "L2", "kaiju": "L2"}
+                 "marine": "L2", "kaiju": "L2", "floating": "L1"}
 
 
 def _quadruped(scale: float = 1.0) -> dict[str, tuple[float, float, float]]:
@@ -151,9 +151,18 @@ def _kaiju(scale: float = 1.0, tail: int = 8) -> dict[str, tuple[float, float, f
     return {k: (v[0] * scale, v[1] * scale, v[2] * scale) for k, v in points.items()}
 
 
+def _floating(scale: float = 1.0, tail: int = 6) -> dict[str, tuple[float, float, float]]:
+    """A floating humanoid: the base humanoid from the hips up, hips 1 m up, and a tail curling down and back to 0.25 m."""
+    points = {k: v for k, v in HUMANOID.items() if not k.startswith(("thigh", "calf", "foot", "toe"))}
+    for i in range(1, tail + 1):
+        t = i / tail
+        points[f"tail_{i:02d}"] = (0.0, 0.18 * t * t, 1.0 - 0.75 * t)
+    return {k: (v[0] * scale, v[1] * scale, v[2] * scale) for k, v in points.items()}
+
+
 _LANDMARKS = {"humanoid": lambda s: {k: (v[0] * s, v[1] * s, v[2] * s) for k, v in HUMANOID.items()},
               "quadruped": _quadruped, "bird": _bird, "dragon": _dragon, "serpent": _serpent, "arthropod": _arthropod,
-              "marine": _marine, "kaiju": _kaiju}
+              "marine": _marine, "kaiju": _kaiju, "floating": _floating}
 
 # Body shape per brief subject (the pilot of 5 December gave a lion, a fox, a cat and a bear one set of proportions).
 # size scales the whole body; legs, length, neck, tail and width scale those parts of the dog-sized base.
@@ -176,7 +185,23 @@ HUMAN_BODY: dict[str, dict[str, float]] = {
     "soldier": {"shoulders": 1.1},
     "old": {"size": 0.96, "legs": 0.95, "shoulders": 0.95},
     "robot": {"shoulders": 1.3, "hips": 1.15, "arms": 1.1, "head": 0.8, "legs": 1.05},
+    # The body bank's fantasy bodies (data plan 11B D7.3, 7 December): a persona's rows go onto bodies it allows.
+    "ogre": {"size": 1.35, "legs": 0.85, "shoulders": 1.45, "hips": 1.3, "arms": 1.15, "head": 0.85},
+    "troll": {"size": 1.5, "legs": 0.9, "shoulders": 1.35, "hips": 1.2, "arms": 1.25, "head": 0.9},
+    "orc": {"size": 1.1, "shoulders": 1.3, "hips": 1.1, "arms": 1.08, "head": 0.95},
+    "dwarf": {"size": 0.75, "legs": 0.7, "shoulders": 1.25, "hips": 1.15, "head": 1.1},
+    "goblin": {"size": 0.65, "legs": 0.8, "shoulders": 0.85, "hips": 0.9, "arms": 1.15, "head": 1.35},
+    "elf": {"size": 1.03, "legs": 1.1, "shoulders": 0.85, "hips": 0.9, "head": 0.95},
 }
+# Each body's build (the Character Card's word) and, where the body says it, its sex: a persona's gendered words
+# ("queen", "sorceress") go only on a body that is a woman's.
+BODY_BUILD = {"base": "average", "woman": "average", "child": "small", "knight": "average", "warrior": "heavy",
+              "soldier": "average", "old": "slight", "robot": "heavy", "ogre": "hulking", "troll": "hulking",
+              "orc": "heavy", "dwarf": "stocky", "goblin": "small", "elf": "slight"}
+BODY_SEX = {"woman": "female"}
+# The bodies D7's humanoid rigs cycle through, so every body has rigs in train, val and test.
+BODY_BANK = ("base", "woman", "warrior", "elf", "ogre", "dwarf", "goblin", "orc", "knight", "troll", "old", "robot",
+             "soldier")
 _BODIES = {"quadruped": SUBJECT_BODY, "humanoid": HUMAN_BODY}
 _LEG_TOP = 0.45  # the base quadruped's hip height: below it is leg, above it is body
 _HIP_TOP = 0.95  # the base humanoid's hip-joint height
@@ -242,7 +267,7 @@ def make_rig(family: str, level: str | None = None, *, seed: int | None = None, 
     level = level or DEFAULT_LEVEL[family]
     defs = template(family, level)
     # A kaiju's tail joints share out one tail, whatever their count at this level.
-    extra = {"tail": sum(1 for d in defs if d.name.startswith("tail_"))} if family == "kaiju" else {}
+    extra = {"tail": sum(1 for d in defs if d.name.startswith("tail_"))} if family in ("kaiju", "floating") else {}
     rng = np.random.default_rng(seed) if seed is not None else None
     scale = float(rng.uniform(0.85, 1.15)) if rng is not None else 1.0
     body = _BODIES.get(family, {}).get(subject_key(subject)) if subject else None

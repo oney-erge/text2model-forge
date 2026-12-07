@@ -39,7 +39,7 @@ from text2model_forge.learn.sources import weights_licence
 
 from .data import (WindowDataset, add_token_states, build_cache, collate, compute_stats, denormalize, embed_cache,
                    embed_text_tokens, load_stats, manifest_split, normalize, skeleton_root)
-from .families import family_index
+from .families import family_index, prop_tokens
 from .features import CHANNELS
 from .model import Critic, FlowT2, count_parameters
 
@@ -532,7 +532,8 @@ def load_generator(run: Path, checkpoint: str | None = None, device: str = "cuda
 
 def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *, frames: int = 60, cfg: float = 3.0,
              steps: int = 40, seed: int = 0, device: str = "cuda", prop_joints: list[str] | None = None,
-             text_cache: dict | None = None, loop: bool = False, prefix: np.ndarray | None = None) -> list[np.ndarray]:
+             text_cache: dict | None = None, loop: bool = False, prefix: np.ndarray | None = None,
+             props: list[dict] | None = None) -> list[np.ndarray]:
     """Features (frames, J, 12) for each prompt on ``spec``, one seed.
 
     For a v2 model (``meta["v2"]``) the prompt's token states, the spec's family and ``loop`` condition the sample, and
@@ -566,6 +567,8 @@ def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *
             batch.update(text_tokens=states.astype(np.float32)[None],
                          text_token_mask=(np.arange(len(states)) < length).astype(np.float32)[None],
                          family=np.array([family_index(spec.family)], np.int64), loop=np.array([float(loop)], np.float32))
+            categories, hands = prop_tokens(props)               # what the asset holds (the Character Card's items)
+            batch.update(prop_category=np.array([categories], np.int64), prop_hand=np.array([hands], np.int64))
             if prefix is not None:
                 known = np.zeros((1, frames), np.float32)
                 known[0, :len(prefix)] = 1.0

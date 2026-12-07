@@ -45,7 +45,8 @@ def run(model: FlowT2, batch: dict, **change) -> torch.Tensor:
     kw = {**batch, **change}
     t = torch.full((B,), 0.5)
     net_inputs = {k: kw[k] for k in ("skeleton", "names", "graph", "joint_mask", "frame_mask", "text", "has_text")}
-    extras = {k: kw[k] for k in ("text_tokens", "text_token_mask", "family", "loop", "known", "known_x") if k in kw}
+    extras = {k: kw[k] for k in ("text_tokens", "text_token_mask", "family", "loop", "known", "known_x",
+                                 "prop_category", "prop_hand") if k in kw}
     with torch.no_grad():
         return model.net(kw["x"], t, **net_inputs, **extras)
 
@@ -202,3 +203,31 @@ def test_a_tiny_v2_run_trains_validates_checkpoints_resumes_and_samples(tmp_path
     out = model.sample(batch, steps=3, cfg=2.0)
     assert out.shape == batch["x"].shape and torch.isfinite(out).all()
     assert torch.equal(out[:, :4], batch["x"][:, :4]) and TOKENS == batch["text_tokens"].shape[1]
+
+
+def test_held_items_condition_the_output_and_no_item_adds_nothing() -> None:
+    v2 = awake(small(True))
+    batch = make_batch()
+    none = {"prop_category": torch.zeros(B, 3, dtype=torch.long), "prop_hand": torch.zeros(B, 3, dtype=torch.long)}
+    sword = {"prop_category": torch.tensor([[2, 0, 0], [2, 3, 0]]), "prop_hand": torch.tensor([[1, 0, 0], [1, 2, 0]])}
+    assert torch.allclose(run(v2, batch), run(v2, batch, **none), atol=1e-6)            # padding is exactly nothing
+    assert not torch.allclose(run(v2, batch, **none), run(v2, batch, **sword), atol=1e-5)
+    left = {**sword, "prop_hand": torch.tensor([[2, 0, 0], [2, 2, 0]])}
+    assert not torch.allclose(run(v2, batch, **sword), run(v2, batch, **left), atol=1e-5)
+
+
+def test_dataset_items_carry_held_items_and_hide_them_at_the_dropout_rate(tmp_path) -> None:
+    parents = [-1, 0, 1, 2, 3]
+    clips = [{"split": "train", "family": "humanoid", "caption": "a person walks",
+              "props": [{"category": "sword", "hand": "r", "grip": "one_hand"}, {"category": "kite", "hand": "l"}]}]
+    write_cache(tmp_path, parents=parents, clips=clips)
+    index = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
+    index["clips"][0]["props"] = clips[0]["props"]
+    (tmp_path / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    compute_stats(tmp_path)
+    shown = WindowDataset(tmp_path, split="train", v2=True, prop_dropout=0.0)[0]
+    assert shown["prop_category"].tolist() == [2, 1, 0] and shown["prop_hand"].tolist() == [1, 2, 0]   # kite: other
+    hidden = WindowDataset(tmp_path, split="train", v2=True, prop_dropout=1.0)[0]
+    assert not hidden["prop_category"].any()
+    batch = collate([shown, hidden])
+    assert batch["prop_category"].shape == (2, 3)

@@ -62,6 +62,14 @@ class Recipe:
     fade_s: float = 0.3                          # blend into and out of the action (longer into a held pose: sit)
     envelope: bool = True                        # compare with the reference's motion (not for a blend we build: sit)
     name: str = ""                               # recipe id when one action has several recipes
+    # Characters (D7, 7 December; data plan 11B):
+    idle: str = ""                               # the lead-in and lead-out idle ("human:Idle_Sword" before a sword attack)
+    props: tuple[tuple[str, str, str], ...] = ()  # held items: (category, hand "l" | "r" | "both", grip)
+    verb: str = ""                               # replaces the action's verb ("cheers", "salutes")
+    subject: str = ""                            # replaces the family's subject ("A woman" for walk-female)
+    personas: tuple[str, ...] = ()               # archetypes whose bodies may say who moves so ("An ogre lumbers ...")
+    bodies: tuple[str, ...] = ()                 # body-bank bodies this recipe may go on; empty: any
+    source_style: str = "keyframed"              # mocap or keyframed, as the reference clip was made
 
     @property
     def key(self) -> str:
@@ -73,6 +81,159 @@ class Recipe:
 
 GROUND = ("no_glitch", "smooth", "no_penetration")
 STANDING = GROUND + ("feet_planted",)
+FALLING = ("no_glitch", "smooth")
+
+# D7.1 (7 December): Mesh2Motion's human library (CC0; 87 clips by Quaternius), with what each clip holds and who
+# moves so. Hands were read from the clips themselves: the forward or raised hand holds the shield, torch, bow and
+# spell; the sword, dagger, lantern, phone and thrown things are right-handed. Activities with no taxonomy action
+# (farming, fishing, golf, music) and ones needing scenery (ladders, ledges, ropes, chairs) are left out for now.
+SWORD, SHIELD, DAGGER = ("sword", "r", "one_hand"), ("shield", "l", "strap"), ("dagger", "r", "one_hand")
+GREATAXE, SPEAR, STAFF = ("greataxe", "both", "two_hands"), ("spear", "both", "two_hands"), ("staff", "both", "two_hands")
+BOW, PISTOL, RIFLE = ("bow", "l", "one_hand"), ("pistol", "both", "two_hands"), ("rifle", "both", "two_hands")
+FIGHTERS = ("warrior", "knight", "orc", "dwarf")
+H = "human:"
+
+
+def _h(*clips: str) -> tuple[str, ...]:
+    return tuple(H + c for c in clips)
+
+
+HUMAN_RECIPES = (
+    # Walking and running (in-place loops; travel from the stance feet, as every family's walk).
+    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING, speed_words=True),
+    Recipe("walk_forward", _h("Walk_Happy"), loop=True, walk=True, lead="none", checks=STANDING, style="happy", name="walk_happy"),
+    Recipe("walk_forward", _h("Walk_Cautious"), loop=True, walk=True, lead="none", checks=STANDING, style="careful",
+           name="walk_cautious"),
+    Recipe("walk_forward", _h("Walk Injured"), loop=True, walk=True, lead="none", checks=GROUND, style="injured",
+           name="walk_injured"),
+    Recipe("walk_forward", _h("Drunk Walk"), loop=True, walk=True, lead="none", checks=GROUND, style="drunk", name="walk_drunk"),
+    Recipe("walk_forward", _h("Walk_Formal"), loop=True, walk=True, lead="none", checks=STANDING, style="proud",
+           personas=("noble",), name="walk_formal"),
+    Recipe("walk_forward", _h("Walk_Stealth", "Crouch_Walk"), loop=True, walk=True, lead="none", checks=GROUND,
+           style="sneaky", personas=("rogue",), name="walk_stealth"),
+    Recipe("walk_forward", _h("Walk_Large"), loop=True, walk=True, lead="none", checks=STANDING,
+           personas=("ogre", "orc"), bodies=("ogre", "troll", "orc", "warrior"), name="walk_large"),
+    Recipe("walk_forward", _h("Walk_Female"), loop=True, walk=True, lead="none", checks=STANDING, subject="A woman",
+           bodies=("woman",), name="walk_female"),
+    Recipe("walk_forward", _h("Walk_Carry"), loop=True, walk=True, lead="none", checks=STANDING,
+           props=(("box", "both", "two_hands"),), name="walk_carry"),
+    Recipe("walk_forward", _h("Walk_Texting"), loop=True, walk=True, lead="none", checks=STANDING,
+           props=(("phone", "r", "one_hand"),), name="walk_texting"),
+    Recipe("walk_forward", _h("Zombie_Walk", "Zombie_Walk_2", "Zombie_Walk_3"), loop=True, walk=True, lead="none",
+           checks=GROUND, style="zombie", personas=("zombie",), name="walk_zombie"),
+    Recipe("walk_forward", _h("Pistol Walk"), loop=True, walk=True, lead="none", checks=STANDING, props=(PISTOL,),
+           name="walk_pistol"),
+    Recipe("walk_forward", _h("Rifle_Walk"), loop=True, walk=True, lead="none", checks=STANDING, props=(RIFLE,),
+           name="walk_rifle"),
+    Recipe("jog", _h("Jog"), loop=True, walk=True, lead="none", checks=GROUND, speed_words=True),
+    Recipe("run", _h("Sprint"), loop=True, walk=True, lead="none", checks=FALLING, speed_words=True),
+    Recipe("run", _h("Run_Anime"), loop=True, walk=True, lead="none", checks=FALLING, personas=("rogue",), name="run_ninja"),
+    Recipe("run", _h("Run_Female"), loop=True, walk=True, lead="none", checks=FALLING, subject="A woman", bodies=("woman",),
+           name="run_female"),
+    Recipe("run", _h("Run_Stealth"), loop=True, walk=True, lead="none", checks=FALLING, style="sneaky", personas=("rogue",),
+           name="run_stealth"),
+    Recipe("run", _h("Zombie Run"), loop=True, walk=True, lead="none", checks=FALLING, style="zombie", personas=("zombie",),
+           name="run_zombie"),
+    Recipe("run", _h("Rifle_Run"), loop=True, walk=True, lead="none", checks=FALLING, props=(RIFLE,), name="run_rifle"),
+    Recipe("run", _h("Polearm_Run"), loop=True, walk=True, lead="none", checks=FALLING, props=(SPEAR,),
+           personas=("knight", "warrior"), name="run_spear"),
+    Recipe("swim", _h("Swim_Fwd"), airborne=True, loop=True, travel=(0.2, 0.6), altitude=(0.1, 0.3), lead="none",
+           speed_words=True),
+    Recipe("jump", _h("Jump_2"), checks=FALLING),
+    Recipe("dodge", _h("Dodge_back", "Dodge_left", "Dodge_right", "Roll"), checks=FALLING, personas=("rogue",)),
+    Recipe("turn", _h("Turn_Left_90", "Turn_Left_180", "Turn_Right_90", "Turn_Right_180"), lead="none", checks=GROUND,
+           source_style="mocap"),
+    # Standing, with what is held.
+    Recipe("idle", _h("Idle_A", "Idle_Subtle", "Idle Listening"), loop=True, lead="none", checks=STANDING),
+    Recipe("idle", _h("Idle_FoldArms"), loop=True, lead="none", checks=STANDING, verb="stands with arms folded",
+           name="idle_folded"),
+    Recipe("idle", _h("Idle Hurt"), lead="none", checks=STANDING, style="injured", name="idle_hurt"),
+    Recipe("idle", _h("Tired Hunched"), loop=True, lead="none", checks=STANDING, style="tired", name="idle_tired"),
+    Recipe("idle", _h("Idle_Sword"), loop=True, lead="none", checks=STANDING, props=(SWORD,), personas=FIGHTERS,
+           name="idle_sword"),
+    Recipe("idle", _h("Idle_Shield"), loop=True, lead="none", checks=STANDING, props=(SWORD, SHIELD),
+           personas=("knight", "warrior"), name="idle_shield"),
+    Recipe("idle", _h("Polearm Idle"), loop=True, lead="none", checks=STANDING, props=(SPEAR,), personas=("knight", "warrior"),
+           name="idle_spear"),
+    Recipe("idle", _h("Idle_Torch"), loop=True, lead="none", checks=STANDING, props=(("torch", "l", "one_hand"),),
+           name="idle_torch"),
+    Recipe("idle", _h("Idle_Lantern"), loop=True, lead="none", checks=STANDING, props=(("lantern", "r", "one_hand"),),
+           name="idle_lantern"),
+    Recipe("idle", _h("Pistol_Idle", "Pistol_Idle_Aim"), loop=True, lead="none", checks=STANDING, props=(PISTOL,),
+           name="idle_pistol"),
+    Recipe("idle", _h("Rifle_Idle"), loop=True, lead="none", checks=STANDING, props=(RIFLE,), name="idle_rifle"),
+    Recipe("idle", _h("Spell_Simple_Idle"), loop=True, lead="none", checks=STANDING, verb="holds a spell ready",
+           personas=("wizard",), name="idle_spell"),
+    Recipe("idle", _h("Fighting Idle"), lead="none", checks=STANDING, verb="stands with fists raised", personas=("brawler",),
+           name="idle_fists"),
+    Recipe("idle", _h("Zombie_Idle"), loop=True, lead="none", checks=STANDING, style="zombie", personas=("zombie",),
+           name="idle_zombie"),
+    Recipe("crouch", _h("Crouch_Idle"), loop=True, lead="none", checks=GROUND),
+    Recipe("sit", _h("Sit_Ground_Idle"), loop=True, lead="none", checks=GROUND, verb="sits on the ground"),
+    Recipe("lie", _h("Sleeping"), loop=True, lead="none", checks=GROUND, verb="lies asleep"),
+    # Fighting: a weapon's attack starts from and returns to that weapon's idle.
+    Recipe("attack_strike", _h("Sword_Attack", "Sword_Regular_A", "Sword_Regular_B", "Sword_Regular_C", "Sword_Regular_Combo",
+                               "One_Hand_Slash_Combo"), idle=H + "Idle_Sword", checks=GROUND, props=(SWORD,), personas=FIGHTERS,
+           verb="swings a sword", name="strike_sword"),
+    Recipe("attack_strike", _h("Dual_Wield_Combo", "Dual_Wield_Cross_Slash"), checks=GROUND,
+           props=(("sword", "r", "one_hand"), ("sword", "l", "one_hand")), personas=("warrior", "rogue"),
+           verb="slashes with two swords", name="strike_dual"),
+    Recipe("attack_strike", _h("Two_Handed_Horizontal_Swing", "Two_Handed_Overhead_Slam"), checks=GROUND, props=(GREATAXE,),
+           personas=("orc", "ogre", "dwarf", "warrior"), verb="swings a heavy axe", name="strike_greataxe"),
+    Recipe("attack_strike", _h("Staff_Combo"), checks=GROUND, props=(STAFF,), personas=("wizard", "brawler"),
+           verb="strikes with a staff", name="strike_staff"),
+    Recipe("attack_thrust", _h("Dagger Stab"), checks=GROUND, props=(DAGGER,), personas=("rogue",), verb="stabs with a dagger",
+           name="thrust_dagger"),
+    Recipe("attack_thrust", _h("Spear_Thrust"), idle=H + "Polearm Idle", checks=GROUND, props=(SPEAR,),
+           personas=("knight", "warrior"), verb="thrusts a spear forward", name="thrust_spear"),
+    Recipe("block", _h("Sword_Block"), idle=H + "Idle_Sword", checks=GROUND, props=(SWORD,), personas=FIGHTERS,
+           verb="blocks with a sword", name="block_sword"),
+    Recipe("block", _h("Defend", "Shield_OneShot"), idle=H + "Idle_Shield", checks=GROUND, props=(SWORD, SHIELD),
+           personas=("knight", "warrior"), verb="blocks with a shield", name="block_shield"),
+    Recipe("hit_react", _h("Idle_Shield_Break"), idle=H + "Idle_Shield", checks=GROUND, props=(SWORD, SHIELD),
+           personas=("knight",), verb="takes a blow on the shield", name="hit_shield"),
+    Recipe("punch", _h("Punch_Cross", "Punch_Jab", "Fighting Left Jab", "Fighting Right Jab", "Melee_Hook"), checks=GROUND,
+           personas=("brawler",)),
+    Recipe("kick", _h("Kick Front", "Kick Roundhouse", "Kick Side", "Kick_Spin"), checks=FALLING, personas=("brawler",)),
+    Recipe("kick", _h("Kick_Breach"), checks=FALLING, personas=("brawler",), source_style="mocap", name="kick_mocap"),
+    Recipe("shoot_bow", _h("Bow Pull Back", "Bow Release", "Bow Pull Hold", "Bow"), checks=GROUND, props=(BOW,),
+           personas=("archer", "elf")),
+    Recipe("shoot", _h("Pistol Fire", "Pistol_Shoot"), idle=H + "Pistol_Idle", checks=GROUND, props=(PISTOL,),
+           verb="aims and fires a pistol", name="shoot_pistol"),
+    Recipe("shoot", _h("Rifle_Fire"), idle=H + "Rifle_Idle", checks=GROUND, props=(RIFLE,), verb="aims and fires a rifle",
+           name="shoot_rifle"),
+    Recipe("throw", _h("Grenade_Throw"), checks=GROUND, props=(("grenade", "r", "one_hand"),), verb="throws a grenade",
+           name="throw_grenade"),
+    Recipe("throw", _h("Knife_Throw"), checks=GROUND, props=(("knife", "r", "one_hand"),), personas=("rogue",),
+           verb="throws a knife", name="throw_knife"),
+    Recipe("throw", _h("OverhandThrow"), checks=GROUND, verb="throws overhand"),
+    Recipe("throw", _h("Spear_Throw"), checks=GROUND, props=(("spear", "r", "one_hand"),), personas=("warrior",),
+           verb="throws a spear", name="throw_spear"),
+    Recipe("cast", _h("Spell_Simple_Shoot", "Two-hand Blast", "Power_Burst"), idle=H + "Spell_Simple_Idle", checks=GROUND,
+           personas=("wizard",)),
+    # Reactions.
+    Recipe("hit_react", _h("Hit_Chest", "Hit_Head", "Hit_Knockback"), checks=GROUND),
+    Recipe("die", _h("Death_A", "Death_B", "Death_C", "Death_D"), lead="in", retime=(0.9, 1.15), checks=FALLING),
+    Recipe("get_up", _h("LayToIdle"), lead="out", anchor="end", checks=FALLING),
+    Recipe("get_up", _h("Zombie_Rise"), lead="out", anchor="end", checks=FALLING, style="zombie", personas=("zombie",),
+           verb="rises from the ground", name="get_up_zombie"),
+    Recipe("roar", _h("Zombie Yell"), checks=GROUND, personas=("zombie",)),
+    Recipe("claw", _h("Zombie_Scratch"), checks=GROUND, personas=("zombie",)),
+    # Gestures and dances.
+    Recipe("wave", _h("Greeting")),
+    Recipe("gesture", _h("Clapping"), loop=True, lead="none", verb="claps", name="gesture_clap"),
+    Recipe("gesture", _h("Head Nod", "Yes"), verb="nods", name="gesture_nod"),
+    Recipe("gesture", _h("Reject"), verb="shakes the head and waves the idea away", name="gesture_reject"),
+    Recipe("gesture", _h("Confused"), loop=True, lead="none", verb="looks around, confused", name="gesture_confused"),
+    Recipe("gesture", _h("Idle_Talking"), loop=True, lead="none", name="gesture_talk"),
+    Recipe("gesture", _h("Victory", "Victory Fist Pump"), verb="celebrates, pumping a fist", name="gesture_victory"),
+    Recipe("gesture", _h("Cheer_One_arm", "Cheering_Two_Hands"), verb="cheers", source_style="mocap", name="gesture_cheer"),
+    Recipe("gesture", _h("Salute"), verb="salutes", source_style="mocap", personas=("knight",), name="gesture_salute"),
+    Recipe("gesture", _h("Help_One_Arm", "Help_Two_Arms"), verb="waves for help", source_style="mocap", name="gesture_help"),
+    Recipe("gesture", _h("Insult"), verb="taunts", source_style="mocap", name="gesture_taunt"),
+    Recipe("dance", _h("Dance_Arm_Pump", "Dance Body Roll", "Dance Charleston", "Dance Reach Hip", "Dance_Simple"),
+           lead="none", checks=GROUND),
+)
 RECIPES: dict[str, dict[str, Recipe]] = {
     "dragon": {r.key: r for r in (
         Recipe("walk_forward", "Walk", loop=True, walk=True, retime=(0.85, 1.3), lead="none", checks=STANDING,
@@ -163,13 +324,31 @@ RECIPES: dict[str, dict[str, Recipe]] = {
         Recipe("swim", ("kaiju:Swim",), airborne=True, loop=True, travel=(0.3, 0.9), altitude=(0.3, 1.0), lead="none",
                speed_words=True),
     )},
+    "humanoid": {r.key: r for r in HUMAN_RECIPES},
+    # A floating humanoid (djinn, ghost, wraith) moved by the human library's upper body: the legs have no joint to go
+    # to, the tail of smoke sways, and every clip hovers 0.15-0.45 body heights over the floor.
+    "floating": {r.key: r for r in (
+        Recipe("idle", _h("Levitate Idle"), airborne=True, loop=True, altitude=(0.15, 0.45), lead="none",
+               personas=("spirit",)),
+        Recipe("walk_forward", _h("Levitate Idle"), airborne=True, loop=True, travel=(0.2, 0.7), altitude=(0.15, 0.45),
+               lead="none", speed_words=True, personas=("spirit",), name="drift"),
+        Recipe("cast", _h("Spell_Simple_Shoot", "Two-hand Blast", "Power_Burst"), airborne=True, altitude=(0.15, 0.45),
+               idle=H + "Levitate Idle", personas=("spirit",)),
+        # Not yet: punches and hit reactions. Their sources are 10-26 frames, and on a body with no legs the envelope check
+        # read 0.1-0.2x (and 4x) the reference's motion in every trial (7 December); the short-clip envelope comes first.
+        Recipe("gesture", _h("Idle_Talking", "Confused", "Reject"), airborne=True, loop=True, altitude=(0.15, 0.45),
+               lead="none", personas=("spirit",)),
+        Recipe("roar", _h("Zombie Yell"), airborne=True, altitude=(0.15, 0.45), idle=H + "Levitate Idle",
+               personas=("spirit",)),
+    )},
 }
 # family -> [(rig key, Mesh2Motion rig folder)]; a recipe source "fox:Walk" names the folder.
 REFERENCES = {"dragon": [("mesh2motion/dragon", "dragon")],
               "quadruped": [("mesh2motion/fox", "fox"), ("mesh2motion/horse", "horse")],
               "bird": [("mesh2motion/bird", "bird")], "serpent": [("mesh2motion/snake", "snake")],
               "arthropod": [("mesh2motion/spider", "spider")], "marine": [("mesh2motion/shark", "shark")],
-              "kaiju": [("mesh2motion/kaiju", "kaiju")]}
+              "kaiju": [("mesh2motion/kaiju", "kaiju")], "humanoid": [("mesh2motion/human", "human")],
+              "floating": [("mesh2motion/human", "human")]}
 MESH2MOTION = Path("C:/Users/oneye/t2mf-native/data/mesh2motion/assets/rigs")
 LICENCE = "CC0 1.0 (Mesh2Motion, github.com/Mesh2Motion/mesh2motion-assets)"
 ENVELOPE = (0.6, 1.7)                 # a variant's body motion against its unvaried reference, over the action's frames
@@ -190,6 +369,13 @@ def load_family_references(family: str, workdir: Path) -> dict[str, dict]:
     """Every reference rig of the family, by Mesh2Motion folder name ("fox", "horse")."""
     out = {}
     for rig, folder in REFERENCES[family]:
+        exports = sorted(Path(workdir).glob(f"{folder}-*.deform.npz"))
+        if folder == "human":
+            # 250 clips over several folders, exported in batches beforehand (d7-characters/scripts/export_human.py).
+            if not exports:
+                raise FileNotFoundError(f"no {folder}-*.deform.npz exports in {workdir}")
+            out[folder] = R.load_reference_exports(exports, rig=rig, family=family, licence=LICENCE)
+            continue
         animations = [b for b in sorted((MESH2MOTION / folder).glob(f"animation-{folder}-*.blend")) if "rest-pose" not in b.name]
         out[folder] = R.load_reference(MESH2MOTION / f"rig-{folder}.blend", rig=rig, family=family, licence=LICENCE,
                                        workdir=workdir, animations=animations)
@@ -435,7 +621,8 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
             follow = add_travel(follow, params["travel_h_s"] * h)
         follow = tile(follow, WINDOW)
         core = chain(core, follow, carry_height=True)
-    idle = next((name for name in ("Idle", "Idle Alert", "Coiled") if name in reference["clips"]), None)
+    idle = recipe.idle.split(":")[-1] if recipe.idle else next(
+        (name for name in ("Idle", "Idle Alert", "Coiled", "Idle_A") if name in reference["clips"]), None)
     hover = recipe.airborne and recipe.lead != "none"
 
     def lead_clip() -> MotionClip:
@@ -555,7 +742,78 @@ def caption(family: str, recipe: Recipe, params: dict) -> str:
         speed = "slowly" if params["travel_h_s"] < low + third else "quickly" if params["travel_h_s"] > high - third else ""
     # A clip that travels says so, as D2.1's captions do: there "A person walks." is a walk in place.
     travels = bool(recipe.walk or recipe.travel) and T.ACTIONS[recipe.action].locomotion
-    return T.caption(family, recipe.action, style=recipe.style, speed=speed, direction="forward" if travels else "")
+    return T.caption(family, recipe.action, style=recipe.style, speed=speed, direction="forward" if travels else "",
+                     subject=recipe.subject or None, phrase=props_phrase(recipe.props, recipe.verb), verb=recipe.verb)
+
+
+HANDS = {"r": "in the right hand", "l": "in the left hand", "both": "in both hands"}
+ARM_WORN = {"shield": "on the left arm"}       # a shield is strapped to the arm, not held in the hand
+
+
+def props_phrase(props: tuple[tuple[str, str, str], ...], verb: str = "") -> str:
+    """'holding a sword in the right hand and a shield on the left arm' (empty without props). An item the verb already
+    names ("blocks with a shield", "slashes with two swords") is left out."""
+    parts = []
+    for category, hand, _ in props:
+        if category in verb:
+            continue
+        where = ARM_WORN[category] if category in ARM_WORN and hand == "l" else HANDS[hand]
+        parts.append(f"{T_article(category)} {where}")
+    if not parts:
+        return ""
+    return "holding " + (parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1])
+
+
+def T_article(noun: str) -> str:
+    return ("an " if noun[:1] in "aeiou" else "a ") + noun
+
+
+CHARACTER_FAMILIES = ("humanoid", "floating")
+
+
+def character_fields(family: str, recipe: Recipe, params: dict, body: str, spec: ArticulationSpec, clip: MotionClip,
+                     key: str) -> dict:
+    """A D7 row's character fields (data plan 11B D7.8): held items, source style, body, persona captions and
+    movement qualities. A family outside the human body bank is its own body ("floating")."""
+    from ..motion_qualities import measure as measure_qualities
+    from .rigs import BODY_BUILD, BODY_SEX
+
+    q = measure_qualities(spec, clip)
+    return {"props": [{"category": c, "hand": h, "grip": g} for c, h, g in recipe.props],
+            "source_style": recipe.source_style,
+            "body": {"bank_id": body or family, "build": BODY_BUILD.get(body, "average"), "sex": BODY_SEX.get(body, ""),
+                     "height_m": round(float(body_scale(spec)), 3)},
+            "persona_captions": persona_captions(family, recipe, params, body, key),
+            "qualities": {k: (round(v, 4) if v == v else None) for k, v in q.items()}}
+
+
+def persona_captions(family: str, recipe: Recipe, params: dict, body: str, key: str) -> list[str]:
+    """Who moves so (data plan 11B D7.4): the archetypes this rig's body can be, among the recipe's personas, at most
+    two. "An ogre lumbers forward." Gendered words only on a woman's body."""
+    from ..curation import archetypes as A
+    from .rigs import BODY_SEX
+
+    if not recipe.personas:
+        return []
+    if family == "humanoid":                       # the body says which of the recipe's personas it can be
+        if not body:
+            return []
+        names = [n for n in A.archetype_of_body(body) if n in recipe.personas][:2]
+    else:                                          # the whole family is the persona (a floating humanoid is a spirit)
+        names = [n for n in recipe.personas if A.lexicon()[n]["family"] == family][:2]
+        names = names * 2 if len(names) == 1 else names          # one archetype: two of its words
+    speed = ""
+    if recipe.speed_words and "travel_h_s" in params and recipe.travel:
+        low, high = recipe.travel
+        third = (high - low) / 3
+        speed = "slowly" if params["travel_h_s"] < low + third else "quickly" if params["travel_h_s"] > high - third else ""
+    travels = bool(recipe.walk or recipe.travel) and T.ACTIONS[recipe.action].locomotion
+    out = []
+    for k, name in enumerate(names):
+        out.append(A.persona_caption(name, family, recipe.action, key=key, k=k, style=recipe.style, speed=speed,
+                                     direction="forward" if travels else "", phrase=props_phrase(recipe.props, recipe.verb),
+                                     sex=BODY_SEX.get(body, ""), verb=recipe.verb))
+    return out
 
 
 # --------------------------------------------------------------------------- the run
@@ -568,8 +826,21 @@ def rigs_for(family: str, count: int, first_seed: int = 100) -> list[tuple[str, 
     for n in range(count):
         seed = first_seed + n
         split = "test" if n >= count - max(1, count // 10) else "val" if n >= count - 2 * max(1, count // 10) else "train"
+        if family == "humanoid":                        # D7: the body bank, so personas land on bodies that fit them
+            from .rigs import BODY_BANK
+
+            body = BODY_BANK[n % len(BODY_BANK)]
+            out.append((f"{family}-s{seed}-{levels[n % 3]}-{body}", split,
+                        make_rig(family, levels[n % 3], seed=seed, subject=body)))
+            continue
         out.append((f"{family}-s{seed}-{levels[n % 3]}", split, make_rig(family, levels[n % 3], seed=seed)))
     return out
+
+
+def body_of(rig_id: str) -> str:
+    """The body-bank body in a humanoid rig id ("humanoid-s104-L2-ogre" -> "ogre"); "" for other families."""
+    parts = rig_id.split("-")
+    return parts[3] if len(parts) > 3 and parts[0] == "humanoid" else ""
 
 
 def cap_rows(out: Path, manifest: list[dict], rejected: list[dict]) -> list[dict]:
@@ -607,8 +878,11 @@ def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int =
     for rig_id, split, spec in rigs_for(family, rigs):
         splits[split].append(f"d6-v3:{rig_id}")
         on_rig: dict[str, MotionClip] = {}
+        body = body_of(rig_id)
         for key, recipe in recipes.items():
             action = recipe.action
+            if recipe.bodies and body not in recipe.bodies:
+                continue
             for k in range(per_rig):
                 clip_id = f"{rig_id}-{key}-{k}"
                 try:
@@ -629,7 +903,13 @@ def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int =
                         "params": params, "measurements": numbers, "recipe": asdict(recipe), "licence": LICENCE,
                         "reference_source_sha256": {k: r["source_sha256"] for k, r in references.items()}}
                 path.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
-                manifest.append(_row(out, path, sha, family, action, clip_id, rig_id, split, text, params, numbers))
+                row = _row(out, path, sha, family, action, clip_id, rig_id, split, text, params, numbers)
+                if family in CHARACTER_FAMILIES:            # D7's character fields (data plan 11B D7.8)
+                    fields = character_fields(family, recipe, params, body, spec, clip, clip_id)
+                    row["text"]["persona_captions"] = fields.pop("persona_captions")
+                    row["measurements"]["qualities"] = fields.pop("qualities")
+                    row.update(fields)
+                manifest.append(row)
         log(f"{rig_id} ({split}): {sum(c['accepted'] for c in counts.values())} accepted so far")
     manifest = cap_rows(out, manifest, rejected)
     (out / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in manifest), encoding="utf-8")

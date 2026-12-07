@@ -124,3 +124,19 @@ def test_collate_stacks_the_v2_inputs(tmp_path) -> None:
     assert batch["family"].dtype == np.int64 and list(batch["family"]) == [family_index("bird")] * 2
     assert list(batch["loop"]) == [1.0, 1.0] and batch["known"].shape == (2, WINDOW)
     assert batch["x"].shape == (2, WINDOW, 64, CHANNELS) and batch["joint_mask"].shape == (2, 64)
+
+
+def test_persona_captions_stand_in_for_the_caption_in_training_and_never_in_validation(tmp_path) -> None:
+    parents = spider(legs=2, segments=2, toes=0)
+    clips = [{"split": "train", "family": "humanoid", "caption": "a person walks", "persona_captions": ["an ogre lumbers"]},
+             {"split": "val", "family": "humanoid", "caption": "a person walks", "persona_captions": ["an ogre lumbers"]}]
+    write_cache(tmp_path, parents=parents, clips=clips)
+    compute_stats(tmp_path)
+    captions = np.load(tmp_path / "captions.npz")
+    embedding = {str(t): e for t, e in zip(captions["texts"], captions["embeddings"])}
+    always = WindowDataset(tmp_path, split="train", text_dropout=0.0, persona_probability=1.0)[0]
+    never = WindowDataset(tmp_path, split="train", text_dropout=0.0, persona_probability=0.0)[0]
+    held = WindowDataset(tmp_path, split="val", persona_probability=1.0)[0]
+    assert np.allclose(always["text"], embedding["an ogre lumbers"])
+    assert np.allclose(never["text"], embedding["a person walks"])
+    assert np.allclose(held["text"], embedding["a person walks"])

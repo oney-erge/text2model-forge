@@ -135,3 +135,19 @@ def test_deliver_clip_makes_the_walk_its_in_place_twin_and_their_glbs(tmp_path: 
         assert (tmp_path / "out" / f"{item['name']}.gif").exists() and item["glb"]["glb"] == f"{item['name']}.glb"
         assert MotionClip.load(tmp_path / "out" / f"{item['name']}.npz").frames == item["loop"]["frames"]
     assert len(blender.commands) == 2
+
+
+def test_a_giants_clip_plays_slower_by_the_square_root_of_its_height_and_keeps_its_path() -> None:
+    from forge_motion.deliver import retime_for_size
+    from text2model_forge.articulation.motion import quat_normalize
+
+    frames, joints = 30, 3
+    rng = np.random.default_rng(0)
+    clip = MotionClip(fps=30.0, joint_ids=["a", "b", "c"], rotations=quat_normalize(rng.normal(size=(frames, joints, 4))),
+                      root_translation=np.stack([np.zeros(frames), -np.linspace(0, 1, frames), np.zeros(frames)], axis=1))
+    assert retime_for_size(clip, None) is clip and retime_for_size(clip, 1.75).frames == frames
+    giant = retime_for_size(clip, 7.0)                       # sqrt(7 / 1.75) = 2: twice as long
+    assert giant.frames == 2 * frames
+    assert np.allclose(giant.root_translation[[0, -1]], clip.root_translation[[0, -1]])
+    assert np.allclose(np.abs(np.sum(giant.rotations[-1] * clip.rotations[-1], axis=-1)), 1.0, atol=1e-6)
+    assert retime_for_size(clip, 0.44).frames == 15         # a 44 cm imp: half as long

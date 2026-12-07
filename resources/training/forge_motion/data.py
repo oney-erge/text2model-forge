@@ -15,7 +15,7 @@ import numpy as np
 from text2model_forge.learn.records import iter_uniml3d, uniml3d_clip, uniml3d_spec
 
 from .features import CHANNELS, clip_features, graph_distances, skeleton_features
-from .families import FAMILIES as FAMILY_NAMES, family_index
+from .families import FAMILIES as FAMILY_NAMES, family_index, prop_tokens
 
 MAX_JOINTS = 128
 JOINT_BUDGET = 64                  # v2 trains on at most this many joints of a larger skeleton
@@ -234,7 +234,8 @@ def embed_text_tokens(texts: list[str], device: str = "cuda", batch: int = 128) 
 def embed_cache(cache: Path, device: str = "cuda", *, tokens: bool = False) -> None:
     index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
     captions = sorted({c["caption"] for c in index["clips"]} |
-                      {p for c in index["clips"] for p in c.get("paraphrases", [])})
+                      {p for c in index["clips"] for p in c.get("paraphrases", [])} |
+                      {p for c in index["clips"] for p in c.get("persona_captions", [])})
     np.savez(cache / "captions.npz", texts=np.array(captions), embeddings=embed_texts(captions, device))
     if tokens:
         add_token_states(cache, device)
@@ -291,6 +292,10 @@ def select_joints(graph: np.ndarray, root: int, budget: int, rng: np.random.Gene
     return np.array(sorted(chosen))
 
 
+PERSONA_PROBABILITY = 0.5
+PROP_DROPOUT = 0.3
+
+
 class WindowDataset:
     """Fixed-length windows, joints padded to the batch maximum (PyTorch-style indexing).
 
@@ -302,8 +307,14 @@ class WindowDataset:
 
     def __init__(self, cache: Path, *, window: int = 60, split: str = "train", holdout: float = 0.05, seed: int = 0,
                  text_dropout: float = 0.1, v2: bool = False, joint_budget: int = JOINT_BUDGET,
-                 known_probability: float = 0.3):
+                 known_probability: float = 0.3, persona_probability: float = PERSONA_PROBABILITY,
+                 prop_dropout: float = PROP_DROPOUT):
         self.cache = Path(cache)
+        # A row's persona captions ("An ogre lumbers forward."; data plan 11B D7.4) replace its caption this often in
+        # training; 0 trains without them (M4's with-and-without ablation). Validation always reads the caption.
+        self.persona_probability = persona_probability if split == "train" else 0.0
+        # A row's held items are hidden this often in training, so the caption alone ("holding a sword") still works.
+        self.prop_dropout = prop_dropout if split == "train" else 0.0
         self.v2, self.joint_budget, self.known_probability = v2, joint_budget, known_probability
         index = json.loads((self.cache / "index.json").read_text(encoding="utf-8"))
         self.manifest = manifest_split(index)
@@ -362,7 +373,9 @@ class WindowDataset:
                 raise ValueError(f"{clip['clip']}: {frames} frames, the dataset's windows are {self.window}")
             window, valid_frames = features, frames
             caption = clip["caption"]
-            if self.split == "train" and clip.get("paraphrases") and rng.random() < 0.5:
+            if clip.get("persona_captions") and rng.random() < self.persona_probability:
+                caption = clip["persona_captions"][int(rng.integers(len(clip["persona_captions"])))]
+            elif self.split == "train" and clip.get("paraphrases") and rng.random() < 0.5:
                 caption = clip["paraphrases"][int(rng.integers(len(clip["paraphrases"])))]
         else:
             start = int(rng.integers(0, max(frames - self.window, 0) + 1))
@@ -395,9 +408,13 @@ class WindowDataset:
         known = np.zeros(self.window, np.float32)
         if self.split == "train" and valid_frames == self.window and rng.random() < self.known_probability:
             known[:int(rng.integers(1, self.window // 2 + 1))] = 1.0                    # continue a given beginning
+        categories, hands = prop_tokens(clip.get("props"))
+        if self.prop_dropout and rng.random() < self.prop_dropout:
+            categories, hands = [0] * len(categories), [0] * len(hands)
         return {"text_tokens": states * keep_text,
                 "text_token_mask": (np.arange(len(states)) < length).astype(np.float32) * keep_text,
-                "family": family_index(clip.get("family")), "loop": float(bool(clip.get("loop"))), "known": known}
+                "family": family_index(clip.get("family")), "loop": float(bool(clip.get("loop"))), "known": known,
+                "prop_category": np.array(categories, np.int64), "prop_hand": np.array(hands, np.int64)}
 
 
 def collate(items: list[dict]) -> dict:
@@ -417,6 +434,9 @@ def collate(items: list[dict]) -> dict:
                    text_token_mask=np.stack([i["text_token_mask"] for i in items]),
                    family=np.array([i["family"] for i in items], np.int64),
                    loop=np.array([i["loop"] for i in items], np.float32), known=np.stack([i["known"] for i in items]))
+        if "prop_category" in items[0]:
+            out.update(prop_category=np.stack([i["prop_category"] for i in items]),
+                       prop_hand=np.stack([i["prop_hand"] for i in items]))
     for b, item in enumerate(items):
         j = item["x"].shape[1]
         out["x"][b, :, :j] = item["x"]

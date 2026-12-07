@@ -21,7 +21,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .families import FAMILIES, family_index  # noqa: F401  (family_index is re-exported)
+from .families import FAMILIES, PROP_CATEGORIES, PROP_HANDS, family_index  # noqa: F401  (family_index is re-exported)
 from .features import CHANNELS, SKELETON_CHANNELS
 
 TEXT_DIM = 512
@@ -188,6 +188,14 @@ class MotionTransformer(nn.Module):
             self.loop_flag = nn.Parameter(torch.zeros(dim))              # added to the conditioning on loop windows
             self.token_proj = nn.Sequential(nn.LayerNorm(TEXT_DIM), nn.Linear(TEXT_DIM, dim))
             self.null_token = nn.Parameter(torch.zeros(dim))             # first prompt token; always attendable
+            # Held items (plan "Characters from words"): each item's kind and hand, summed into the conditioning;
+            # index 0 is no item and adds nothing.
+            self.prop_category = nn.Embedding(len(PROP_CATEGORIES), dim, padding_idx=0)
+            self.prop_hand = nn.Embedding(len(PROP_HANDS), dim, padding_idx=0)
+            for table in (self.prop_category, self.prop_hand):
+                nn.init.normal_(table.weight, std=0.02)
+                with torch.no_grad():
+                    table.weight[0].zero_()
         self.blocks = nn.ModuleList([(BlockV2 if v2 else Block)(dim, heads, cond_dim) for _ in range(depth)])
         self.final_norm = RMSNorm(dim, affine=False) if v2 else nn.LayerNorm(dim, elementwise_affine=False, eps=1e-6)
         self.final_mod = nn.Sequential(nn.SiLU(), nn.Linear(cond_dim, dim * 2))
@@ -206,9 +214,11 @@ class MotionTransformer(nn.Module):
         return spatial, temporal
 
     def forward(self, x, t, *, skeleton, names, graph, joint_mask, frame_mask, text=None, has_text=None,
-                text_tokens=None, text_token_mask=None, family=None, loop=None, known=None, known_x=None):
+                text_tokens=None, text_token_mask=None, family=None, loop=None, known=None, known_x=None,
+                prop_category=None, prop_hand=None):
         """v1 uses ``text``; v2 also uses ``text_tokens`` (B, L, 512) with ``text_token_mask`` (B, L), ``family`` (B,)
-        indices, ``loop`` (B,) flags and ``known`` (B, T) with ``known_x`` (B, T, J, 12), the clamped frames."""
+        indices, ``loop`` (B,) flags, ``known`` (B, T) with ``known_x`` (B, T, J, 12), the clamped frames, and the held
+        items as ``prop_category`` and ``prop_hand`` (B, MAX_PROPS) indices (0: none)."""
         b, frames, joints, _ = x.shape
         joint_feat = self.skeleton(torch.cat([skeleton, names], dim=-1))  # (B, J, D)
         if self.v2:
@@ -230,6 +240,8 @@ class MotionTransformer(nn.Module):
                 cond = cond + self.family(family)
             if loop is not None:
                 cond = cond + loop[:, None].to(cond.dtype) * self.loop_flag[None]
+            if prop_category is not None:
+                cond = cond + (self.prop_category(prop_category) + self.prop_hand(prop_hand)).sum(dim=1).to(cond.dtype)
             tokens, keep = self._prompt_tokens(b, h.device, text_tokens, text_token_mask, has_text)
             for block in self.blocks:
                 h = block(h, cond, spatial, temporal, tokens, keep)
@@ -257,7 +269,7 @@ class FlowT2(nn.Module):
     left out of the flow loss, so the model learns to fill the rest; ``loop_loss_weight`` adds the loop seam loss.
     """
 
-    V2_INPUTS = ("text_tokens", "text_token_mask", "family", "loop")
+    V2_INPUTS = ("text_tokens", "text_token_mask", "family", "loop", "prop_category", "prop_hand")
 
     def __init__(self, **kwargs):
         super().__init__()

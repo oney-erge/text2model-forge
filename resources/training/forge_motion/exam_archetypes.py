@@ -1,0 +1,116 @@
+"""The archetype exam (docs/plan.md "Characters from words"): does T2 move a character the way its words say?
+
+Four sections, measured where they can be (``learn.motion_qualities`` and the lexicon's measured signs):
+
+1. **Held-out words.** Characters no training caption names ("A cyclops lumbers forward."), each with the archetype it
+   should move like. Pass: the clip shows that archetype's measured signs (``archetypes.fits``) on 2 of 3 seeds, for
+   at least 70% of the words that have signs.
+2. **Contrast pairs.** Two characters doing the same thing (an ogre and an elf walking): for each signed quality of
+   the first, the first's value lies on its sign's side of the second's. Pass: 90% of pairs.
+3. **Invariance pairs.** Words that change looks only (an ice ogre and a fire ogre): every quality differs by less than
+   the seed-to-seed spread of either. Pass: 90% of pairs.
+4. **Two-handed items.** A staff or a spear held in both hands is rigid, so the hands stay the same distance apart.
+   Pass: every clip keeps the distance within 10% of its median in 95% of frames.
+
+Words with no measured signs are reported, not scored (as exam actions with no rule are). The owner's board of 40
+open character prompts is the last section and is judged by eye.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+# Held-out word -> the archetype it should move like (the lexicon's held_out lists, which no caption may use).
+HELD_OUT = {"cyclops": "ogre", "yeti": "ogre", "minotaur": "orc", "paladin": "knight", "gladiator": "warrior",
+            "nymph": "elf", "huntress": "archer", "burglar": "rogue", "warlock": "wizard", "crone": "elder",
+            "emperor": "noble", "ghoul": "zombie", "mummy": "zombie", "automaton": "golem", "kobold": "goblin",
+            "gnome": "dwarf", "pugilist": "brawler", "raptor": "kaiju", "banshee": "spirit", "lich": "spirit"}
+ACTION = "walk_forward"
+CONTRASTS = [("ogre", "elf"), ("zombie", "knight"), ("ogre", "goblin"), ("elder", "noble"), ("golem", "elf"),
+             ("rogue", "knight"), ("goblin", "noble"), ("kaiju", "ogre")]
+INVARIANT = [("An ice ogre", "A fire ogre"), ("A red dragon", "A blue dragon"), ("A stone golem", "A crystal golem"),
+             ("A shadow rogue", "A golden rogue"), ("A frost zombie", "A burning zombie")]
+TWO_HANDED = ["A knight walks forward, holding a spear in both hands.", "A wizard stands idle, holding a staff in both hands.",
+              "An orc swings a heavy axe, holding a greataxe in both hands."]
+HELD_OUT_PASS, CONTRAST_PASS, INVARIANT_PASS, GRIP_FRAMES, GRIP_TOLERANCE = 0.70, 0.90, 0.90, 0.95, 0.10
+
+
+def prompts() -> list[dict[str, Any]]:
+    """Every generated prompt of the exam, with what it is scored against."""
+    from text2model_forge.learn.curation import archetypes as A
+
+    out = []
+    for word, archetype in HELD_OUT.items():
+        family = A.lexicon()[archetype]["family"]
+        verb = {"floating": "drifts", "kaiju": "stomps"}.get(family, "walks")
+        out.append({"section": "held_out", "prompt": f"{A.article(word)} {verb} forward.", "word": word,
+                    "archetype": archetype, "family": family, "action": ACTION})
+    for first, second in CONTRASTS:
+        for name in (first, second):
+            word = A.lexicon()[name]["words"][0]
+            out.append({"section": "contrast", "prompt": f"{A.article(word)} walks forward.", "archetype": name,
+                        "family": A.lexicon()[name]["family"], "action": ACTION, "pair": f"{first}|{second}"})
+    for a, b in INVARIANT:
+        for subject in (a, b):
+            family = "dragon" if "dragon" in subject else "humanoid"
+            out.append({"section": "invariant", "prompt": f"{subject} walks forward.", "family": family, "action": ACTION,
+                        "pair": f"{a}|{b}"})
+    for prompt in TWO_HANDED:
+        out.append({"section": "two_handed", "prompt": prompt, "family": "humanoid",
+                    "action": "attack_strike" if "swings" in prompt else ("idle" if "idle" in prompt else ACTION)})
+    return out
+
+
+def held_out_score(results: dict[str, list[dict[str, float]]]) -> dict[str, Any]:
+    """``results``: word -> the measured qualities of each seed's clip. A word passes when 2 of 3 seeds fit."""
+    from text2model_forge.learn.curation import archetypes as A
+
+    per_word, scored = {}, []
+    for word, runs in results.items():
+        fits = [A.fits(HELD_OUT[word], ACTION, q) for q in runs]
+        if all(f is None for f in fits):
+            per_word[word] = None                                     # no measured signs: reported, not scored
+            continue
+        per_word[word] = sum(f is True for f in fits) >= 2
+        scored.append(per_word[word])
+    share = float(np.mean(scored)) if scored else None
+    return {"words": per_word, "share": share, "pass": None if share is None else share >= HELD_OUT_PASS}
+
+
+def contrast_passes(first: str, a: dict[str, float], b: dict[str, float]) -> bool | None:
+    """Whether ``a`` (the first archetype's clip) differs from ``b`` the way the first archetype's signs say."""
+    from text2model_forge.learn.curation import archetypes as A
+
+    style = A.main_style(first)
+    marks = A.signs().get("styles", {}).get(style or "", {}).get(A.group_of(ACTION)) if style else None
+    if not marks:
+        return None
+    agree = total = 0
+    for q, way in marks.items():
+        if q in a and q in b and np.isfinite(a[q]) and np.isfinite(b[q]):
+            total += 1
+            agree += (a[q] > b[q]) if way == "high" else (a[q] < b[q])
+    return None if total == 0 else agree >= int(np.ceil(2 / 3 * total))
+
+
+def invariant_passes(a: list[dict[str, float]], b: list[dict[str, float]]) -> bool:
+    """Seeds of two look-only variants: every quality's medians differ by less than the larger seed-to-seed range."""
+    for q in a[0]:
+        xa = np.array([r[q] for r in a if np.isfinite(r.get(q, np.nan))])
+        xb = np.array([r[q] for r in b if np.isfinite(r.get(q, np.nan))])
+        if len(xa) < 2 or len(xb) < 2:
+            continue
+        spread = max(np.ptp(xa), np.ptp(xb), 1e-6)
+        if abs(np.median(xa) - np.median(xb)) > spread:
+            return False
+    return True
+
+
+def grip_holds(left_hand: np.ndarray, right_hand: np.ndarray) -> bool:
+    """A rigid two-handed item: the hands' distance stays within 10% of its median in 95% of frames."""
+    distance = np.linalg.norm(np.asarray(left_hand) - np.asarray(right_hand), axis=-1)
+    median = float(np.median(distance))
+    if median <= 1e-6:
+        return False
+    return float(np.mean(np.abs(distance - median) <= GRIP_TOLERANCE * median)) >= GRIP_FRAMES

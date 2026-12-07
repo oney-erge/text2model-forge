@@ -77,8 +77,8 @@ def write_cache(path: Path, *, parents: list[int], clips: list[dict], seed: int 
         np.save(path / f"clip_{n}.npy", features)
         entries.append({"clip": f"c{n}", "file": f"clip_{n}.npy", "skeleton": "a", "frames": WINDOW, "split": spec["split"],
                         "caption": spec["caption"], "paraphrases": [], "family": spec.get("family"),
-                        "loop": spec.get("loop", False)})
-    captions = sorted({c["caption"] for c in clips})
+                        "loop": spec.get("loop", False), "persona_captions": list(spec.get("persona_captions", []))})
+    captions = sorted({c["caption"] for c in clips} | {p for c in clips for p in c.get("persona_captions", [])})
     index = {"split_source": "manifest", "window": WINDOW, "clips": entries,
              "skeletons": {"a": {"file": "skel_a.npz", "joints": joints}},
              "licence": {"use": "research", "sources": {"test": "synthetic"}}}
