@@ -80,6 +80,8 @@ ACTIONS: dict[str, Action] = {a.name: a for a in (
     Action("dive", "dives through the air", _all("B", *WINGED), (r"\bdiv(?:e|es|ing)\b", r"\bswoop\w*", r"\bstoop(?:s|ing)? on\b"), False),
     Action("dance", "dances", _all("B", "humanoid"), (r"\bdanc\w*", r"\bballet\b", r"\bsalsa\b", r"\bwaltz\w*", r"\bhip ?hop\b", r"\bbreak ?danc\w*"), False),
     Action("roar", "roars", _all("B", *CREATURES), (r"\broar\w*", r"\bgrowl\w*", r"\bhowl\w*", r"\bhiss\w*"), False),
+    # Reviewer, 7 December (data-curation-plan 11A item 13): the dragon's signature attack, from Mesh2Motion's dragon.
+    Action("breathe_fire", "breathes fire", _all("B", "dragon"), (r"\bbreath\w* fire\b", r"\bfire ?breath\w*", r"\bflame\w*"), False),
     Action("eat", "eats", _all("B", *CREATURES), (r"\beat\w*", r"\bgraz\w*", r"\bdrink\w*", r"\bpeck\w*"), False),
     Action("sleep", "sleeps", _all("B", *CREATURES), (r"\bsleep\w*", r"\bnap\w*", r"\brest\w* on the ground\b"), False),
     Action("tail_swing", "swings its tail", _all("B", "dragon", "quadruped"), (r"\btail (?:swing|whip|lash)\w*",), False),
@@ -102,6 +104,75 @@ STYLES: dict[str, tuple[str, str]] = {   # style -> (regex, caption adverb)
     "robot": (r"\brobot\w*", "like a robot"),
 }
 ANIMAL_IMITATION = r"\b(?:like an? )?(chicken|cat|dog|monkey|dinosaur|bird|bear|duck|penguin|elephant|gorilla|horse|frog|crab|snake)\b"
+
+# 100STYLE's 100 styles as caption phrases (reviewer, 7 December; data-curation-plan 8.0a item 9, "100STYLE's styles").
+# The closed style list above names only a few of them, so 674 of 810 takes were captioned as plain walks. Written
+# from each style's own description in Dataset_List.csv (where a name and its description disagree, as LeanLeft, the
+# description wins: it is what the performer was asked to do). Keyed by the style name in lower case without spaces.
+STYLE_PHRASES_100STYLE: dict[str, str] = {
+    "aeroplane": "with both arms out like wings, tilting side to side", "akimbo": "with hands on hips",
+    "angry": "angrily, swinging clenched fists", "armsabovehead": "with both arms raised straight above the head",
+    "armsbehindback": "with hands clasped behind the back", "armsbyside": "with the arms held still at the sides",
+    "armsfolded": "with arms folded", "balance": "with arms out to the sides for balance, tilting side to side",
+    "beatchest": "beating the chest", "bentforward": "bent forward at the waist", "bentknees": "with deeply bent knees",
+    "bigsteps": "with very long strides", "bouncyleft": "springing off the left foot",
+    "bouncyright": "springing off the right foot", "cat": "pawing with the hands like a cat",
+    "chicken": "like a chicken, bobbing the head with the arms as wings",
+    "crossover": "crossing each foot in front of the other", "crouched": "in a slight crouch, leaning back",
+    "crowdavoidance": "turning the shoulders now and then as if avoiding people",
+    "depressed": "dejectedly, with the head bowed", "dinosaur": "like a dinosaur, with the arms held close to the body",
+    "dragleftleg": "dragging the left foot", "dragrightleg": "dragging the right foot",
+    "drunk": "drunkenly, stumbling", "duckfoot": "with the toes turned in",
+    "elated": "elatedly, swinging the arms with a spring in the step",
+    "fairysteps": "placing one foot right in front of the other", "flapping": "on tiptoe, flapping the arms like wings",
+    "flicklegs": "with the knees together, flicking the lower legs out",
+    "followed": "glancing back over the shoulder now and then",
+    "gracefularms": "gracefully, with one arm across the chest and the other held out",
+    "handsbetweenlegs": "bent over with the legs wide, swinging the hands between them",
+    "handsinpockets": "with hands in the pockets", "heavyset": "like a bodybuilder, with the biceps tensed",
+    "highknees": "lifting the knees high", "inthedark": "feeling around as if in the dark",
+    "karatechop": "making a karate chop with each step", "kick": "kicking with each step",
+    "lawnmower": "rolling the hands over each other and rocking the torso", "leanback": "leaning back",
+    "leanleft": "with the upper body tilted to the right", "leanright": "with the upper body tilted to the left",
+    "lefthop": "hopping on the left foot", "legsapart": "with straight legs wide apart",
+    "limpleft": "with a limp, keeping the left leg straight", "limpright": "with a limp, keeping the right leg straight",
+    "lookup": "looking straight up", "lunge": "lunging with each step",
+    "march": "marching, with high knees and swinging arms",
+    "monk": "with the hands clasped in front and the head slightly bowed",
+    "morris": "with bouncy, skipping steps, swinging the hands side to side", "neutral": "",
+    "old": "like an old person, hunched over", "onheels": "on the heels with the toes raised",
+    "onphoneleft": "holding a phone in the left hand", "onphoneright": "holding a phone in the right hand",
+    "ontoesbentforward": "on tiptoe, bent forward", "ontoescrouched": "on tiptoe in a slight crouch",
+    "pendulumhands": "in a slight squat, swinging the hands loosely from bent elbows",
+    "penguin": "waddling like a penguin with the feet close together", "pigeontoed": "pigeon-toed",
+    "proud": "proudly, with a straight back", "punch": "punching with each step",
+    "quail": "with tiny quick steps and the arms straight at the sides",
+    "raisedleftarm": "with the left arm held out to the side", "raisedrightarm": "with the right arm held out to the side",
+    "righthop": "hopping on the right foot", "roadrunner": "like a roadrunner, with the arms back as wings and the knees high",
+    "robot": "like a robot, with stiff movements", "rocket": "bent flat with the hands behind like thrusters",
+    "rushed": "in a rush, swinging the arms", "shieldedleft": "crouched behind a raised left arm as if holding a shield",
+    "shieldedright": "crouched behind a raised right arm as if holding a shield", "skip": "skipping like a child",
+    "slidefeet": "shuffling, barely lifting the feet", "spinanticlock": "spinning anticlockwise",
+    "spinclock": "spinning clockwise", "star": "with the arms and legs spread wide", "startstop": "pausing after each step",
+    "stiff": "stiffly, with straight arms", "strutting": "strutting, leaning back with a swagger",
+    "superman": "with the right arm raised like a flying superhero", "swat": "as if holding a rifle and raiding a building",
+    "sweep": "sweeping with a broom", "swimming": "making breaststroke movements with the arms",
+    "swingarmsround": "swinging the arms around the body", "swingshoulders": "twisting the torso and shoulders side to side",
+    "teapot": "with one hand on the hip and the other arm raised", "tiptoe": "on tiptoe",
+    "togetherstep": "bringing the feet together after each step", "twofootjump": "jumping with both feet together",
+    "walkingstickleft": "with a walking stick in the left hand", "walkingstickright": "with a walking stick in the right hand",
+    "waving": "waving at someone now and then", "whirlarms": "windmilling the arms", "widelegs": "with the legs wide apart",
+    "wigglehips": "wiggling the hips with the hands raised in front", "wildarms": "swinging the arms wildly",
+    "wildlegs": "kicking the legs high with each step", "zombie": "like a zombie, with the arms held out in front",
+}
+
+
+def style_phrase_100style(caption_original: str) -> str | None:
+    """The caption phrase of a 100STYLE take, from its original caption ("left hop style: ..."), or None."""
+    match = re.match(r"\s*([a-z ]+?) style\b", (caption_original or "").lower())
+    if not match:
+        return None
+    return STYLE_PHRASES_100STYLE.get(re.sub(r"[^a-z]", "", match.group(1)))
 
 
 def propose_actions(text: str, family: str) -> list[str]:
@@ -135,14 +206,18 @@ CHILD_SUBJECT = "A child"      # a child performer's takes (reviewer, 6 December
 
 
 def caption(family: str, action: str, *, style: str = "neutral", speed: str = "", direction: str = "",
-            turn_deg: float = 0.0, subject: str | None = None) -> str:
+            turn_deg: float = 0.0, subject: str | None = None, phrase: str = "") -> str:
     """The canonical caption, in words only (8.0a step 7): 'A person walks sneakily forward, turning left.'
 
-    ``subject`` replaces the family's ("A child" for a child performer's take)."""
+    ``subject`` replaces the family's ("A child" for a child performer's take). ``phrase`` describes how the body moves
+    (a 100STYLE style, ``STYLE_PHRASES_100STYLE``) and replaces the style adverb: 'A person walks forward with hands on
+    hips.'"""
     subject = subject or FAMILY_SUBJECT.get(family, "A creature")
     act = ACTIONS.get(action)
     words = [subject, act.verb if act else action.replace("_", " ")]
-    if style.startswith("animal:"):
+    if phrase:
+        pass                                                    # the phrase says more than an adverb would
+    elif style.startswith("animal:"):
         words.append(f"like a {style.split(':', 1)[1]}")
     elif style in STYLES:
         words.append(STYLES[style][1])
@@ -151,6 +226,11 @@ def caption(family: str, action: str, *, style: str = "neutral", speed: str = ""
     if direction and act and act.locomotion and direction not in act.verb:
         words.append(direction)
     text = " ".join(words)
+    if phrase:
+        # "with ...", "like ...", "on tiptoe": straight on; a participle or an adverb ("hopping ...", "angrily, ..."):
+        # after a comma.
+        joins_directly = phrase.startswith(("with ", "like ", "on ", "in ", "as ", "bent ", "crouched ", "pigeon"))
+        text += (" " if joins_directly else ", ") + phrase
     if abs(turn_deg) > 45:
         text += f", turning {'left' if turn_deg > 0 else 'right'}"
     return text + "."

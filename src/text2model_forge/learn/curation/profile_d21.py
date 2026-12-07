@@ -656,9 +656,12 @@ def speed_words(rows: list[Row]) -> None:
             if T.ACTIONS[action].locomotion and not row.measurement["in_place"]:
                 words = "slowly" if row.measurement["speed_h_s"] < low else "quickly" if row.measurement["speed_h_s"] > high else ""
             row.measurement["speed_word"] = words
+            # 100STYLE's own style, as a phrase (8.0a item 9): the closed style list misses most of its 100 styles.
+            phrase = T.style_phrase_100style(row.take.caption) if row.take.source_id == "100style" else None
             row.caption = T.caption(family, action, style=row.style, speed=words,
                                     direction="" if row.measurement["in_place"] else row.measurement["direction"],
-                                    turn_deg=row.measurement["turn_deg"], subject=subject_for(row.take, family))
+                                    turn_deg=row.measurement["turn_deg"], subject=subject_for(row.take, family),
+                                    phrase=phrase or "")
 
 
 # --------------------------------------------------------------------------- writing

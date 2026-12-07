@@ -534,3 +534,25 @@ def test_human_mocap_is_humanoid_by_source_and_a_disagreeing_skeleton_waits_for_
     P.run(folders, overwrite=True)
     queue = [json.loads(line) for line in (tmp_path / "review_queue.jsonl").read_text(encoding="utf-8").splitlines()]
     assert any(q["take_id"] == "cmu-02-fox" and "held for review, not relabelled" in q["reason"] for q in queue)
+
+
+# --------------------------------------------------------------------------- 100STYLE's styles in captions (8.0a item 9)
+
+
+def test_a_100style_take_is_captioned_with_its_own_style(tmp_path: Path) -> None:
+    from text2model_forge.learn.curation import taxonomy as T
+
+    configure(tmp_path)
+    _save(tmp_path, "100style", "100style-Akimbo_FW", "100style", "humanoid", parse(WALK)[0],
+          "akimbo style: Hands on hips. walking forwards.", seed=3)
+    _save(tmp_path, "100style", "100style-LeftHop_FW", "100style", "humanoid", parse(WALK)[0],
+          "left hop style: Hop on left foot. walking forwards.", seed=4)
+    readings = [{"take_id": t, "action": "walk_forward", "style": "neutral"} for t in ("100style-Akimbo_FW", "100style-LeftHop_FW")]
+    (tmp_path / "caption_ai.jsonl").write_text("".join(json.dumps(r) + "\n" for r in readings), encoding="utf-8")
+    P.run(sorted((tmp_path / "converted").glob("*")), overwrite=True)
+    rows = [json.loads(line) for line in (tmp_path / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+    captions = {r["take_id"]: r["text"]["caption_canonical"] for r in rows}
+    assert "with hands on hips." in captions["100style-Akimbo_FW"] and captions["100style-Akimbo_FW"].startswith("A person walks")
+    assert ", hopping on the left foot." in captions["100style-LeftHop_FW"]
+    assert len(T.STYLE_PHRASES_100STYLE) == 100 and T.STYLE_PHRASES_100STYLE["neutral"] == ""
+    assert T.style_phrase_100style("neutral style: Normal walking. walking forwards.") == ""
