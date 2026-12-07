@@ -228,3 +228,44 @@ def test_every_recipe_names_a_taxonomy_action_its_family_has() -> None:
             for source in recipe.sources():
                 folder = source.split(":")[0] if ":" in source else v3.REFERENCES[family][0][1]
                 assert folder in {f for _, f in v3.REFERENCES[family]}, (family, key, source)
+
+
+def test_a_written_window_starts_with_its_root_over_the_origin_like_d21(dragon_reference, tmp_path) -> None:
+    spec = dragon_reference["spec"]
+    walk = dragon_reference["clips"]["Walk"]
+    away = v3._clip(walk, walk.rotations, walk.root_translation + np.array([0.7, -1.3, 0.0]))
+    path = tmp_path / "w.npz"
+    v3._write(path, spec, away, "dragon", "walk_forward", "c", "r", "train", "A dragon walks forward.")
+    with np.load(path, allow_pickle=False) as data:
+        saved = MotionClip(fps=30.0, joint_ids=[str(j) for j in data["joint_ids"]], rotations=data["rotations"].astype(np.float64),
+                           root_translation=data["root_translation"].astype(np.float64))
+        transform = data["transform"]
+    root = next(n for n, j in enumerate(spec.joints) if j.parent_id is None)
+    before, after = joint_positions(clip_world(spec, away)), joint_positions(clip_world(spec, saved))
+    assert np.abs(after[0, root, :2]).max() < 1e-4                      # the verifier's rule (profile_d21.verify)
+    assert np.allclose(after - before, after[:1, root:root + 1] - before[:1, root:root + 1], atol=1e-4)  # a move only
+    assert np.allclose(transform[:2, 3], -before[0, root, :2], atol=1e-4)
+
+
+def test_the_action_cap_cuts_train_rows_and_their_files_like_d21(tmp_path) -> None:
+    from text2model_forge.learn.curation import profile_d21 as P
+
+    sizes = {"idle": 48, "bite": 48, "eat": 48, "roar": 48, "die": 48, "hit_react": 32, "walk_forward": 31}
+    manifest = []
+    for action, n in sizes.items():
+        for k in range(n + 2):                                   # two val rows each, never cut
+            row_id = f"{action}-{k}"
+            path = tmp_path / "accepted" / f"{row_id}.npz"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x"), path.with_suffix(".json").write_text("{}")
+            manifest.append({"row_id": row_id, "take_id": row_id, "action": action, "rig_id": "r",
+                             "split": "train" if k < n else "val", "file": f"accepted/{row_id}.npz", "lineage": {"params": {}}})
+    rejected: list[dict] = []
+    kept = v3.cap_rows(tmp_path, manifest, rejected)
+    train = [r for r in kept if r["split"] == "train"]
+    shares = {a: sum(r["action"] == a for r in train) for a in sizes}
+    assert all(n <= P.ACTION_CAP * len(train) + 1 for n in shares.values())    # the verifier's rule (8.7)
+    assert shares["walk_forward"] == 31 and sum(r["split"] == "val" for r in kept) == 14
+    assert len(rejected) == len(manifest) - len(kept) > 0
+    assert all(not (tmp_path / "accepted" / f"{r['id']}.npz").exists() for r in rejected)
+    assert all((tmp_path / r["file"]).exists() for r in kept)

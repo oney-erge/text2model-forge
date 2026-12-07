@@ -533,6 +533,25 @@ def rigs_for(family: str, count: int, first_seed: int = 100) -> list[tuple[str, 
     return out
 
 
+def cap_rows(out: Path, manifest: list[dict], rejected: list[dict]) -> list[dict]:
+    """D2.1's action cap (8.7, ``profile_d21.cap_actions``, the same rule and order) on the train rows: a cut row's
+    files are deleted and it is recorded as a rejection, so the set passes the shared verifier."""
+    from types import SimpleNamespace
+
+    proxies = [SimpleNamespace(split=r["split"], action=r["action"], row_id=r["row_id"], take=SimpleNamespace(take_id=r["take_id"]),
+                               row=r) for r in manifest]
+    kept, cut = P.cap_actions(proxies)
+    by_id = {r["row_id"]: r for r in manifest}
+    for item in cut:
+        path = out / by_id[item["row_id"]]["file"]
+        path.unlink(missing_ok=True)
+        path.with_suffix(".json").unlink(missing_ok=True)
+        rejected.append({"id": item["row_id"], "action": item["action"], "rig": by_id[item["row_id"]]["rig_id"],
+                         "reasons": [item["reason"]], "params": by_id[item["row_id"]]["lineage"]["params"]})
+    order = {r["row_id"]: n for n, r in enumerate(manifest)}
+    return sorted((p.row for p in kept), key=lambda r: order[r["row_id"]])
+
+
 def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int = 7, actions: list[str] | None = None,
         reference_dir: Path | None = None, log=print) -> dict:
     import shutil
@@ -573,6 +592,7 @@ def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int =
                 path.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
                 manifest.append(_row(out, path, sha, family, action, clip_id, rig_id, split, text, params, numbers))
         log(f"{rig_id} ({split}): {sum(c['accepted'] for c in counts.values())} accepted so far")
+    manifest = cap_rows(out, manifest, rejected)
     (out / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in manifest), encoding="utf-8")
     (out / "rejected.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rejected), encoding="utf-8")
     (out / "splits.json").write_text(json.dumps({**splits, "version": "d6-v3-rig-holdout"}, indent=1), encoding="utf-8")
@@ -592,16 +612,33 @@ def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int =
     return summary
 
 
+def at_origin(spec: ArticulationSpec, clip: MotionClip) -> tuple[MotionClip, np.ndarray]:
+    """The window moved so its root is over the origin at frame 0, as every D2.1 window is; and that move as a 4x4.
+
+    The heading is kept: Forge rigs face -Y at rest and every recipe starts from that heading. D2.1's creature facing
+    (head minus root) would turn a window whose head is turned or whose body is coiled at frame 0."""
+    root = next(n for n, j in enumerate(spec.joints) if j.parent_id is None)
+    first = MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=clip.rotations[:1],
+                       root_translation=clip.root_translation[:1])
+    shift = joint_positions(clip_world(spec, first))[0, root, :2].copy()
+    root_t = clip.root_translation.copy()
+    root_t[:, :2] -= shift
+    transform = np.eye(4)
+    transform[:2, 3] = -shift
+    return _clip(clip, clip.rotations, root_t), transform
+
+
 def _write(path: Path, spec: ArticulationSpec, clip: MotionClip, family: str, action: str, clip_id: str, rig_id: str,
            split: str, text: str) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
+    clip, transform = at_origin(spec, clip)
     np.savez_compressed(path, spec_json=np.array(spec.model_dump_json()), joint_ids=np.array(clip.joint_ids),
                         rotations=clip.rotations.astype(np.float32), root_translation=clip.root_translation.astype(np.float32),
                         fps=np.array(FPS, np.float32), start_frame=np.array(0, np.int32), end_frame=np.array(clip.frames, np.int32),
                         rest_height=np.array(body_scale(spec), np.float32), action=np.array(action), family=np.array(family),
                         row_id=np.array(clip_id), group_id=np.array(f"d6-v3:{rig_id}"), split=np.array(split),
                         source_id=np.array("d6-v3"), take_id=np.array(clip_id), caption=np.array(text),
-                        transform=np.eye(4, dtype=np.float32))
+                        transform=transform.astype(np.float32))
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
