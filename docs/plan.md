@@ -2028,8 +2028,8 @@ stop; put a `PAUSE` file in the run folder to pause; `go list` shows the recipes
     idle prompts for the proof. The full M1 run and canonical UniMate baseline are queued in
     `t2mf-native/train/m1-t2-loco/queue_status.json`, behind the existing GPU jobs.
   - **M1 was stopped at step 3,600 by a power-off (7 December, 02:42).** Its step-3,500 checkpoint loads (validation
-    loss 0.2265, the best so far). The queue was restarted at 10:01. It waits for an idle card, then resumes from
-    that checkpoint and runs the D5 baseline after it.
+    loss 0.2265, the best so far). Resumed, it finished 5,000 steps at 11:13 (validation loss 0.2168; exam in
+    `m1-t2-loco/REPORT.md`). The D5 baseline waits for the Afterimage campaign to end (`m1-t2-loco/run_d5_only.py`).
   - **M1 exam input fix (6 December).** A known forward translation scored −0.9386 h on the previous warrior
     input and +0.9386 h on the frozen D5 warrior, which has the corrected anatomical side labels. M1 now reads
     the hash-verified D5 warrior and Forge fixtures when the D5 manifest exists. Both gate rigs are required
