@@ -102,7 +102,7 @@ def test_each_creature_rule_separates_its_positive_clip_from_its_negatives(famil
     spec = make_rig(family, seed=11)
     clip, _ = synthesize(parse(program)[0], spec)
     verdict = score(spec, family, action, clip)
-    assert verdict["rule"] == "creature-v1" and verdict["pass"] is ok, (verdict["pass"], verdict["numbers"])
+    assert verdict["rule"] == "creature-v2" and verdict["pass"] is ok, (verdict["pass"], verdict["numbers"])
 
 
 # --- the four humanoid rules (reviewer, night of 6 December): each must tell its positive clip from its negatives
@@ -188,7 +188,7 @@ def test_a_dive_is_not_a_landing_and_the_rules_follow_the_families() -> None:
     human = make_rig("humanoid", seed=11)
     walk = synthesize(parse(E["humanoid"][0])[0], human)[0]
     assert score(human, "humanoid", "sit", walk)["rule"] is None             # no creature rule for a human sit
-    assert score(spec, "bird", "trot", dive)["rule"] != "creature-v1"        # trot is for four-legged families
+    assert score(spec, "bird", "trot", dive)["rule"] != "creature-v2"        # trot is for four-legged families
 
 
 def test_creature_rules_report_missing_joints_as_a_failure_not_a_crash() -> None:
@@ -226,7 +226,7 @@ def test_the_exam_set_runner_counts_ruled_cells_and_lists_unruled_ones(tmp_path:
             clip.save(clips / rig_id / f"{rig_id}_{action}_{seed}.npz")
     result = run_exam_set(tmp_path, clips)
     assert result["counts"]["template-bird"]["fly_flap"] == {"rule": "d2.1", "pass": 2, "scored": 3, "unruled": 0}
-    assert result["counts"]["template-quadruped"]["trot"] == {"rule": "creature-v1", "pass": 2, "scored": 3, "unruled": 0}
+    assert result["counts"]["template-quadruped"]["trot"] == {"rule": "creature-v2", "pass": 2, "scored": 3, "unruled": 0}
     assert result["ruled_cells_passing"] == {"template-bird/fly_flap": True, "template-quadruped/trot": True}
     assert result["unruled_actions"] == ["dance"] and result["counts"]["forge-l1-00"]["dance"]["unruled"] == 3
     assert (clips / "exam_rules.html").exists() and MotionClip.load(clips / "template-bird" / "template-bird_fly_flap_1.npz")

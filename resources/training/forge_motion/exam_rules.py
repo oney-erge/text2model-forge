@@ -8,7 +8,7 @@ threshold:
 * humanoid ``walk_forward``, ``walk_in_place`` and ``idle``: ``exam.measure`` and ``exam.passes``, M1's rules
   (data-curation-plan 7.5);
 * the six creature actions the reviewer ruled on 6 December (``CREATURE_RULES``: trot, sit, slither, glide, dive,
-  land; rule name ``creature-v1``, thresholds in docs/plan.md "Exam rules for creature actions"): measured here;
+  land; rule name ``creature-v2``, thresholds in docs/plan.md "Exam rules for creature actions"): measured here;
 * the humanoid jump, fall, turn and wave (``HUMANOID_RULES``, rule name ``humanoid-v1``, ruled 6 December;
   docs/plan.md "Exam rules for the remaining humanoid actions"): measured here;
 * any action with a D2.1 measurement rule (walk forward or backward, run, flap, take-off and the strikes,
@@ -49,11 +49,14 @@ CREATURE_RULES: dict[str, tuple[str, ...]] = {
     "trot": ("quadruped", "dragon"), "sit": ("quadruped", "dragon"), "slither": ("serpent",),
     "glide": ("bird", "dragon"), "dive": ("bird", "dragon"), "land": ("bird", "dragon"),
 }
-CREATURE_RULE = "creature-v1"
+# creature-v2 (reviewer, 7 December): glide reads the wing's sideways reach, not its span against the rest pose. The
+# 2x-rest-span test assumed folded rest wings; the dragon template rests with open wings, so a real glide reached only
+# 1.1-1.4x (t2-motion-data-v2.1/../d6-v3/extension.py).
+CREATURE_RULE = "creature-v2"
 TROT_DIAGONAL_MIN, TROT_SAME_SIDE_MAX = 0.4, 0.3            # foot-height correlation of diagonal / same-side pairs
 SIT_DROP_MIN, SIT_CHEST_ABOVE_MIN, SIT_RANGE_MAX = 0.25, 0.2, 0.10
 SLITHER_WAVE_MIN = 0.03                                     # median lateral spine wave
-GLIDE_AIRBORNE_MIN, GLIDE_SPAN_RATIO_MIN, GLIDE_FORWARD_MIN = 0.5, 2.0, 0.5
+GLIDE_AIRBORNE_MIN, GLIDE_REACH_MIN, GLIDE_FORWARD_MIN = 0.5, 0.8, 0.5   # reach: tip's sideways distance / wing length
 DIVE_FALL_MIN, DIVE_FORWARD_MIN, DIVE_FEET_MIN = 1.0, 0.5, 0.1
 LAND_FALL_MIN, LAND_FEET_MAX = 0.5, 0.05
 WING_TIPS = (("wing_tip_l", "wing_tip_r"), ("wing_digit_1_02_l", "wing_digit_1_02_r"), ("wing_hand_l", "wing_hand_r"))
@@ -117,7 +120,9 @@ def _lateral_wave(spec: ArticulationSpec, p: np.ndarray) -> float | None:
 
 def _feet_end(spec: ArticulationSpec, p: np.ndarray, ground: float) -> float | None:
     """Height of the lowest foot or toe at the last frame, above the rest's lowest joint."""
-    feet = [n for n, joint in enumerate(spec.joints) if (joint.semantic or "").startswith("toe_")]
+    # Toes by any name with "toe" in it: the templates call them front_toe_l / back_toe_l (reviewer, 7 December: a
+    # startswith("toe_") test missed them, so the foot read 0.05 above a toe-level floor and failed every landing).
+    feet = [n for n, joint in enumerate(spec.joints) if "toe" in (joint.semantic or "")]
     feet += [next(i for i, j in enumerate(spec.joints) if j.joint_id == leg.effector) for leg in legs(spec)]
     return float(p[-1, feet, 2].min() - ground) if feet else None
 
@@ -144,8 +149,41 @@ def creature_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]
         out["span_ratio"] = float(span / rest_span) if rest_span > 1e-9 else None
     else:
         out["span_ratio"] = None
+    out["wing_reach"] = _wing_reach(spec, p)
     out["feet_end_h"] = _feet_end(spec, p, float(rest[:, 2].min()))
     return out
+
+
+def _wing_chain(spec: ArticulationSpec, side: str) -> list[int] | None:
+    """Indices from the wing's upper arm to its farthest tip (the longest branch), or None without a wing."""
+    index = {j.joint_id: n for n, j in enumerate(spec.joints)}
+    group = [j for j in spec.joints if (j.group or "") == f"wing_{side}"]
+    if not group:
+        return None
+    start = next((j.joint_id for j in group if j.semantic == f"wing_upper_{side}"), group[0].joint_id)
+    children = spec.children()
+
+    def depth(joint: str) -> int:
+        return 1 + max((depth(c) for c in children.get(joint, [])), default=0)
+
+    chain = [start]
+    while children.get(chain[-1]):
+        chain.append(max(children[chain[-1]], key=depth))
+    return [index[j] for j in chain] if len(chain) > 1 else None
+
+
+def _wing_reach(spec: ArticulationSpec, p: np.ndarray) -> float | None:
+    """The smaller wing's mean sideways reach: |x of tip - x of upper arm| / the chain's length (rigs face -Y).
+
+    Spread wings reach 0.86-0.91; folded wings 0.0 (a bird's lie along its body) to 0.66 (a walking dragon's)."""
+    values = []
+    for side in ("l", "r"):
+        chain = _wing_chain(spec, side)
+        if chain is None:
+            return None
+        length = sum(float(np.linalg.norm(p[0, chain[k + 1]] - p[0, chain[k]])) for k in range(len(chain) - 1))
+        values.append(float(np.abs(p[:, chain[-1], 0] - p[:, chain[0], 0]).mean() / max(length, 1e-9)))
+    return min(values)
 
 
 def creature_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any] | None:
@@ -167,7 +205,7 @@ def creature_rule(spec: ArticulationSpec, family: str, action: str, clip: Motion
     elif action == "slither":
         ok = have("lateral_wave_h") and forward >= profile_d21.FORWARD_DF_H and n["lateral_wave_h"] >= SLITHER_WAVE_MIN
     elif action == "glide":
-        ok = (have("span_ratio") and n["root_lift_min_h"] >= GLIDE_AIRBORNE_MIN and n["span_ratio"] >= GLIDE_SPAN_RATIO_MIN
+        ok = (have("wing_reach") and n["root_lift_min_h"] >= GLIDE_AIRBORNE_MIN and n["wing_reach"] >= GLIDE_REACH_MIN
               and n["wing_stroke_h"] < profile_d21.FLAP_H and forward >= GLIDE_FORWARD_MIN)
     elif action == "dive":
         ok = have("feet_end_h") and n["fall_h"] >= DIVE_FALL_MIN and forward >= DIVE_FORWARD_MIN and n["feet_end_h"] >= DIVE_FEET_MIN
