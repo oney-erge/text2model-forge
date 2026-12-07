@@ -2466,17 +2466,40 @@ gives each archetype's ranges in these units, measured from the data rather than
 C1 and C2 run on the CPU now, beside the Afterimage campaign. C3 is M4 with these additions; M4 waits for the
 owner's boards in any case.
 
-**C1 progress (7 December, evening).**
-- **Kaiju:** done. There are 480 D6 v3 rows over eight actions. The verifier passes, and the reviewer's look is in
-  `d6-v3/REVIEWER.md`. `t2-any` includes the set, and the family token knows it.
-- **The anatomy rule:** two legs and a tail at least 0.7 of the height make a kaiju. It relabels 16 D2.1 rows from 5
-  raptor-like rigs at D2.1's next window run.
-- **Mesh2Motion's human library:**
-  - all 250 clips are exported;
-  - its skeleton maps to every humanoid role but the face;
-  - its rest pose is a T-pose, so the arms' rest alignments are 50–60 degrees, which the retargeter takes out.
+**C1 and C2 progress (7 December, evening).** Everything below is built, tested and run on the CPU. Nothing used the
+GPU.
 
-  The D7.1 conversion, with a look at retargeted walks, comes next.
+| Piece | State | Where |
+| --- | --- | --- |
+| Kaiju family | 480 D6 v3 rows, eight actions; verify passes; board built; `ready_for_owner_review` | `d6-v3/kaiju`, `d6-v3/REVIEWER.md` |
+| Anatomy rule for kaiju | two legs and a tail at least 0.7 of the height; relabels 16 D2.1 rows (5 raptor-like rigs) at D2.1's next window run | `learn/curation/anatomy.py` |
+| Floating humanoid family | template (humanoid above the hips, a 6-joint smoke tail below), rig, taxonomy, anatomy rule (no legs, two arms, a head), 289 rows; idle, drift, cast, gesture, shriek | `d7-characters/floating` |
+| D7.1 human library | 250 clips exported; 82 recipes with held items, lead-in idles, verbs, personas and allowed bodies; 2,697 rows on 39 rigs (13 bodies); verify passes | `learn/synth/v3.py` (`HUMAN_RECIPES`), `d7-characters/human` |
+| D7.2 movement qualities | 14 qualities per clip; signs measured per 100STYLE style against its neutral style (96 styles); a style's own windows fit its signs 60–100% of the time, neutral windows 10–45% | `learn/motion_qualities.py`, `learn/curation/archetypes.py`, `resources/registry/archetype_signs.json` |
+| Archetype lexicon | 17 archetypes with words, gendered words kept apart, held-out exam words, verbs, bodies and seeds | `resources/registry/archetypes.json` |
+| D7.3 body bank | ogre, troll, orc, dwarf, goblin and elf presets beside the earlier ones; 13 bodies, each with a build and, for a woman's body, its sex | `learn/synth/rigs.py` |
+| D7.4 persona captions | D2.1: 933 100STYLE rows ("An old man shuffles forward." only where the window measures as its style); human set: 501 rows, given by the rig's body; floating: every row | the D2.1 window profile, `v3.persona_captions` |
+| D7.8 contract | held items, source style, body, persona captions; the verifier refuses held-out words in any caption and malformed fields | `profile_d21.character_errors` |
+| Training data path | persona captions replace the caption half the time in training (0 for the ablation); held items become prop tokens, hidden 30% of the time; the source style travels with each clip | `forge_motion/data.py`, `manifest.py` |
+| T2 v2 prop tokens | each held item's kind and hand are summed into the conditioning (index 0 adds nothing); `generate(..., props=)` | `forge_motion/model.py`, `families.py`, `train.py` |
+| Size retime | `deliver_clip(..., height_m=)` plays a giant slower by the square root of its height | `forge_motion/deliver.py` |
+| Character Card | typed card, the 9B's prompt (lexicon included, so an unknown creature takes the nearest archetype), a strict parser, a keyword fallback, the motion request and the measured checks for the judge | `character_card.py` |
+| Archetype exam | 20 held-out words, 8 contrast pairs, 5 look-only pairs, 3 two-handed grips, with their scoring | `forge_motion/exam_archetypes.py` |
+
+**Not yet built.**
+- D7.5 held-item locomotion by layering.
+- The kaiju's second source (100STYLE Dinosaur and Heavyset walks on kaiju rigs).
+- Punches and hit reactions for the floating family: short clips break the envelope check.
+- The Character Card in the Studio run, and composites.
+
+**Fixes found on the way.** Each has a test that fails without it.
+- A floating row had no body id, so the verifier refused all 289 rows.
+- A held item the verb already names is not said twice: "slashes with two swords", not "..., holding a sword in the
+  right hand and a sword in the left hand".
+- A "like ..." phrase follows the direction: "walks forward like a zombie".
+- A persona never repeats its own style: "A zombie rises from the ground", not "... like a zombie".
+- Gendered words ("queen", "old woman") go only on a body that records the sex. The 100STYLE performer's sex is not
+  recorded.
 
 **Women and men.** A female character's motion comes from her body's proportions (the asset) and from sources that
 record the performer: Mesh2Motion's `walk-female` and `run-female`, ACCAD's Female1, and 100STYLE's performer. A
