@@ -121,7 +121,7 @@ SOURCES: dict[str, Source] = {source.name: source for source in (
            attribution="RoboMoCap (BitRobot), CC BY 4.0; cite arXiv:2611.10994"),
     Source(name="mesh2motion", kind="url", location="https://github.com/Mesh2Motion/mesh2motion-assets",
            licence="CC0 1.0 (assets repository LICENSE; checked 7 December 2026)", use="commercial",
-           provides=["motion", "rig"], families=["dragon", "bird", "quadruped", "serpent", "arthropod", "marine", "humanoid"],
+           provides=["motion", "rig"], families=["dragon", "bird", "quadruped", "serpent", "arthropod", "marine", "kaiju", "humanoid"],
            notes="Hand-keyed animation on one rig per type (rigs/<type>/animation-<type>-<clip>.blend). The animation files "
                  "link their rig from the author's disk, so the rig file is opened and the clips' actions appended "
                  "(synth.reference). Some mesh variations are not CC0: use rigs and animations only",
@@ -129,7 +129,7 @@ SOURCES: dict[str, Source] = {source.name: source for source in (
            attribution="Mesh2Motion (Scott Petrovic and contributors), CC0"),
     Source(name="d6-v3", kind="manual", location="synth.v3 (reference clips moved onto Forge rigs and varied in code)",
            licence="Derived from CC0 references (Mesh2Motion); Forge code is Apache-2.0", use="commercial",
-           provides=["motion"], families=["dragon", "bird", "quadruped", "serpent", "arthropod", "marine"],
+           provides=["motion"], families=["dragon", "bird", "quadruped", "serpent", "arthropod", "marine", "kaiju"],
            notes="D6 v3 (data-curation-plan 11A item 13): each row records its reference clip and licence in lineage",
            terms_url="https://github.com/Mesh2Motion/mesh2motion-assets/blob/main/LICENSE",
            attribution="Motion derived from Mesh2Motion (CC0)"),

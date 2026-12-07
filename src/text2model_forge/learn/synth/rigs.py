@@ -16,11 +16,11 @@ from ...articulation.contracts import ArticulationSpec
 from ...articulation.skeletons import fit_template, template
 from ...articulation.synthetic import LANDMARKS as HUMANOID
 
-SYNTH_FAMILIES = ("humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod", "marine")
+SYNTH_FAMILIES = ("humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod", "marine", "kaiju")
 # Detail level per family: enough joints for the motion that matters (ears and tails for quadrupeds; an ankle on
 # the ground for arthropods, which L1 lacks).
 DEFAULT_LEVEL = {"humanoid": "L1", "quadruped": "L2", "bird": "L2", "dragon": "L1", "serpent": "L1", "arthropod": "L2",
-                 "marine": "L2"}
+                 "marine": "L2", "kaiju": "L2"}
 
 
 def _quadruped(scale: float = 1.0) -> dict[str, tuple[float, float, float]]:
@@ -127,9 +127,33 @@ def _marine(scale: float = 1.0, segments: int = 8) -> dict[str, tuple[float, flo
     return {k: (v[0] * scale, v[1] * scale, v[2] * scale) for k, v in points.items()}
 
 
+def _kaiju(scale: float = 1.0, tail: int = 8) -> dict[str, tuple[float, float, float]]:
+    """A 2 m two-legged monster with a 3 m tail, facing -Y, laid out as Mesh2Motion's kaiju.
+
+    Every joint sits where the kaiju's bone of the same role starts, because the retargeter aims a joint by its
+    children's positions (``retarget._bone_direction``): with the same layout the rest alignments are close to zero.
+    The tail joints share out the kaiju's tail polyline evenly, as ``reference.CHAINS`` shares out its bones."""
+    points = {"pelvis": (0, 0.386, 0.802), "spine_01": (0, 0.135, 0.927), "spine_02": (0, -0.157, 1.129),
+              "chest": (0, -0.309, 1.365), "neck_01": (0, -0.388, 1.597), "neck_02": (0, -0.433, 1.796),
+              "head": (0, -0.461, 2.002), "jaw": (0, -0.595, 1.879)}
+    for side, x in (("l", 1.0), ("r", -1.0)):
+        points |= {f"clavicle_{side}": (x * 0.051, -0.494, 1.287), f"upper_arm_{side}": (x * 0.195, -0.293, 1.399),
+                   f"lower_arm_{side}": (x * 0.438, -0.298, 1.413), f"hand_{side}": (x * 0.635, -0.339, 1.423),
+                   f"thigh_{side}": (x * 0.249, 0.36, 0.988), f"calf_{side}": (x * 0.33, 0.08, 0.636),
+                   f"ankle_{side}": (x * 0.361, 0.335, 0.444), f"foot_{side}": (x * 0.38, 0.22, 0.202),
+                   f"toe_{side}": (x * 0.394, 0.177, 0.086)}
+    polyline = np.array([(0, 0.544, 0.674), (0, 0.957, 0.611), (0, 1.503, 0.512), (0, 2.044, 0.428),
+                         (0, 2.66, 0.36), (0, 3.218, 0.312)])
+    arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(polyline, axis=0), axis=1))])
+    for i in range(1, tail + 1):
+        at = arc[-1] * (i - 1) / max(tail - 1, 1)
+        points[f"tail_{i:02d}"] = tuple(np.interp(at, arc, polyline[:, k]) for k in range(3))
+    return {k: (v[0] * scale, v[1] * scale, v[2] * scale) for k, v in points.items()}
+
+
 _LANDMARKS = {"humanoid": lambda s: {k: (v[0] * s, v[1] * s, v[2] * s) for k, v in HUMANOID.items()},
               "quadruped": _quadruped, "bird": _bird, "dragon": _dragon, "serpent": _serpent, "arthropod": _arthropod,
-              "marine": _marine}
+              "marine": _marine, "kaiju": _kaiju}
 
 # Body shape per brief subject (the pilot of 5 December gave a lion, a fox, a cat and a bear one set of proportions).
 # size scales the whole body; legs, length, neck, tail and width scale those parts of the dog-sized base.
@@ -216,6 +240,9 @@ def make_rig(family: str, level: str | None = None, *, seed: int | None = None, 
     if family not in _LANDMARKS:
         raise ValueError(f"no synthetic rig for {family!r}; use one of {SYNTH_FAMILIES}")
     level = level or DEFAULT_LEVEL[family]
+    defs = template(family, level)
+    # A kaiju's tail joints share out one tail, whatever their count at this level.
+    extra = {"tail": sum(1 for d in defs if d.name.startswith("tail_"))} if family == "kaiju" else {}
     rng = np.random.default_rng(seed) if seed is not None else None
     scale = float(rng.uniform(0.85, 1.15)) if rng is not None else 1.0
     body = _BODIES.get(family, {}).get(subject_key(subject)) if subject else None
@@ -223,17 +250,16 @@ def make_rig(family: str, level: str | None = None, *, seed: int | None = None, 
         size = scale * body.get("size", 1.0)
         base = (_shape_quadruped(_quadruped(), body) if family == "quadruped"
                 else _shape_humanoid(HUMANOID, body) if family == "humanoid"
-                else {k: np.asarray(v, dtype=np.float64) for k, v in _LANDMARKS[family](1.0).items()})
+                else {k: np.asarray(v, dtype=np.float64) for k, v in _LANDMARKS[family](1.0, **extra).items()})
         points = {k: np.asarray(v, dtype=np.float64) * size for k, v in base.items()}
     else:
-        points = {k: np.asarray(v, dtype=np.float64) for k, v in _LANDMARKS[family](scale).items()}
+        points = {k: np.asarray(v, dtype=np.float64) for k, v in _LANDMARKS[family](scale, **extra).items()}
     if rng is not None:
         # Stretch about the point on the ground under the root, so the ground stays at z = 0.
         anchor = np.array([points["pelvis"][0], points["pelvis"][1], 0.0])
         stretch = rng.uniform(0.88, 1.12, size=3)
         for name, value in points.items():
             points[name] = anchor + (value - anchor) * stretch
-    defs = template(family, level)
     names = {d.name for d in defs}
     landmarks = {k: v for k, v in points.items() if k in names}
     digest = hashlib.sha256(np.stack([landmarks[k] for k in sorted(landmarks)]).tobytes()).hexdigest()

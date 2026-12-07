@@ -5,7 +5,7 @@ embedding is indexed by position, so only ever append a family; the last entry i
 """
 from __future__ import annotations
 
-FAMILIES = ("humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod", "marine", "other")
+FAMILIES = ("humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod", "marine", "kaiju", "other")
 
 
 def family_index(family: str | None) -> int:

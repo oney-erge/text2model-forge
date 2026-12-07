@@ -88,6 +88,25 @@ ROLE_MAPS.update({
                           # Fin roots to fin roots: a joint with two mapped children is aligned by their positions.
                           **_sided((("fin_front", "front_fin_0"), ("fin_front_tip", "front_fin_1"),
                                     ("fin_back", "back_fin_0"), ("fin_back_tip", "back_fin_1")))},
+    # Mesh2Motion's human (D7.1, 7 December): 250 clips with weapons, props and character styles. Its skeleton is
+    # the game-standard one, so every role has a bone; the jaw and eyes, which it lacks, follow the head.
+    "mesh2motion/human": {
+        "pelvis": "pelvis", "spine_01": "spine_01", "spine_02": "spine_02", "chest": "spine_03", "neck": "neck_01",
+        "head": "head",
+        **_sided((("clavicle", "clavicle"), ("upper_arm", "upperarm"), ("lower_arm", "lowerarm"), ("hand", "hand"),
+                  ("thigh", "thigh"), ("calf", "calf"), ("foot", "foot"), ("toe", "ball"))
+                 + tuple((f"{finger}_{k:02d}", f"{finger}_{k:02d}") for finger in ("thumb", "index", "middle", "ring", "pinky")
+                         for k in (1, 2, 3))),
+    },
+    # Mesh2Motion's kaiju: its arms are named front legs, and a socket bone (back_leg_pelvis) sits between the hips and
+    # each thigh; the template's thigh starts at the kaiju's upper leg, so the socket is left out.
+    "mesh2motion/kaiju": {
+        "pelvis": "hips", "spine_01": "spine_1", "spine_02": "spine_2", "chest": "spine_3", "neck_01": "spine_4",
+        "neck_02": "spine_5", "head": "head", "jaw": "mouth",
+        **_sided((("clavicle", "front_leg_shoulder"), ("upper_arm", "front_leg_upper"), ("lower_arm", "front_leg_lower"),
+                  ("hand", "hand"), ("thigh", "back_leg_upper"), ("calf", "back_leg_lower"), ("ankle", "back_leg_ankle"),
+                  ("foot", "back_leg_foot"), ("toe", "back_leg_toe_1"))),
+    },
     "mesh2motion/spider": {
         "pelvis": "spine_1", "head": "head", "abdomen": "tail_1",
         **_sided((("mandible", "teeth"),) + tuple(
@@ -108,6 +127,7 @@ CHAINS: dict[str, list[tuple[list[tuple[str, str]], list[str]]]] = {
                            ["head", "neck"] + [f"tail{n:02d}" for n in range(1, 21)] + ["tail_tip"])],
     "mesh2motion/spider": [([(r"abdomen", "")], ["tail_1"])],
     "mesh2motion/shark": [([(r"tail_\d+", "asc")], [f"tail_{n}" for n in range(1, 9)] + ["tail_tip"])],
+    "mesh2motion/kaiju": [([(r"tail_\d+", "asc")], ["tail_1", "tail_2", "tail_3", "tail_4", "tail_5", "tail_tip"])],
 }
 # Families whose length, not height, sets their scale (``rigs.body_scale``): their root path scales by body length.
 LENGTH_FAMILIES = ("serpent", "arthropod", "marine")

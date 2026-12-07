@@ -150,12 +150,26 @@ RECIPES: dict[str, dict[str, Recipe]] = {
         # Not used: "Bite" snaps the jaw with no lunge (it fails the bite rule, rightly), and "Dead Floating" is belly
         # up from its first frame, a dead fish rather than a dying one.
     )},
+    # Mesh2Motion's kaiju (7 December): a slow, heavy walk (3.9 s a cycle at its own size), a roar, a lunging bite,
+    # a full-turn tail attack and a swim with the legs trailing, at depth as the fish's.
+    "kaiju": {r.key: r for r in (
+        Recipe("walk_forward", ("kaiju:Walk",), loop=True, walk=True, lead="none", checks=STANDING, speed_words=True),
+        Recipe("idle", ("kaiju:Idle",), loop=True, lead="none", checks=STANDING),
+        Recipe("roar", ("kaiju:Roar",), retime=(0.85, 1.15), checks=GROUND),
+        Recipe("bite", ("kaiju:Attack",), retime=(0.85, 1.15), checks=GROUND),
+        Recipe("tail_swing", ("kaiju:Tail Attack",), retime=(0.85, 1.15), checks=GROUND),
+        Recipe("hit_react", ("kaiju:Hit",), retime=(0.85, 1.2), checks=GROUND),
+        Recipe("die", ("kaiju:Death",), lead="in", retime=(0.9, 1.15), checks=("no_glitch", "smooth")),
+        Recipe("swim", ("kaiju:Swim",), airborne=True, loop=True, travel=(0.3, 0.9), altitude=(0.3, 1.0), lead="none",
+               speed_words=True),
+    )},
 }
 # family -> [(rig key, Mesh2Motion rig folder)]; a recipe source "fox:Walk" names the folder.
 REFERENCES = {"dragon": [("mesh2motion/dragon", "dragon")],
               "quadruped": [("mesh2motion/fox", "fox"), ("mesh2motion/horse", "horse")],
               "bird": [("mesh2motion/bird", "bird")], "serpent": [("mesh2motion/snake", "snake")],
-              "arthropod": [("mesh2motion/spider", "spider")], "marine": [("mesh2motion/shark", "shark")]}
+              "arthropod": [("mesh2motion/spider", "spider")], "marine": [("mesh2motion/shark", "shark")],
+              "kaiju": [("mesh2motion/kaiju", "kaiju")]}
 MESH2MOTION = Path("C:/Users/oneye/t2mf-native/data/mesh2motion/assets/rigs")
 LICENCE = "CC0 1.0 (Mesh2Motion, github.com/Mesh2Motion/mesh2motion-assets)"
 ENVELOPE = (0.6, 1.7)                 # a variant's body motion against its unvaried reference, over the action's frames

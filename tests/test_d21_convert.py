@@ -228,6 +228,28 @@ def test_family_comes_from_the_skeleton(family: str) -> None:
     assert anatomy.family == family, anatomy.evidence
 
 
+def test_a_long_tail_on_two_legs_is_a_kaiju_and_a_short_one_stays_a_humanoid() -> None:
+    # 7 December: D2.1's raptor-like rigs (tails 0.85-1.21 of their height) lunge with their jaws; its people with
+    # tails (0.47-0.52) walk and gesture. Both read humanoid before the rule.
+    base = make_rig("humanoid")
+    pelvis = next(j for j in base.joints if j.semantic == "pelvis")
+
+    def with_tail(length_h: float):
+        from text2model_forge.articulation.motion import standing_height
+        step = length_h * standing_height(base) / 4      # four bones; the length is what counts, not the direction
+        tail, parent = [], pelvis.joint_id
+        for n in range(1, 5):
+            tail.append(pelvis.model_copy(update={"joint_id": f"tail_{n:02d}", "semantic": f"tail_{n:02d}",
+                                                  "parent_id": parent, "translation": (0.0, step, 0.0),
+                                                  "rotation_xyzw": (0.0, 0.0, 0.0, 1.0)}))
+            parent = f"tail_{n:02d}"
+        return base.model_copy(update={"joints": [*base.joints, *tail]})
+
+    short, long = family_from_anatomy(with_tail(0.5)), family_from_anatomy(with_tail(1.0))
+    assert short.family == "humanoid", short.evidence
+    assert long.family == "kaiju", long.evidence
+
+
 def test_family_without_names_is_counted_by_shape_and_not_confident() -> None:
     for family in ("humanoid", "quadruped", "arthropod", "serpent"):
         spec = make_rig(family)

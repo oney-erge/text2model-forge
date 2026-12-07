@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 TIER_TARGETS = {"A": {"windows": 1000, "groups": 20}, "B": {"windows": 300, "groups": 10}}
 FAMILY_SUBJECT = {"humanoid": "A person", "quadruped": "A four-legged animal", "bird": "A bird", "dragon": "A dragon",
-                  "serpent": "A snake", "arthropod": "A creature with many legs", "marine": "A fish", "other": "A creature"}
+                  "serpent": "A snake", "arthropod": "A creature with many legs", "marine": "A fish", "kaiju": "A kaiju",
+                  "other": "A creature"}
 
 
 @dataclass(frozen=True)
@@ -31,30 +32,31 @@ CREATURES = ("quadruped", "bird", "dragon", "serpent", "arthropod")
 LEGGED = ("quadruped", "bird", "dragon", "arthropod")
 WINGED = ("bird", "dragon")
 MARINE = ("marine",)          # fish and sharks (D6 v3, 7 December): no roar, sleep or legged actions
+KAIJU = ("kaiju",)            # two legs and a heavy tail (7 December): Mesh2Motion's kaiju and raptor-like rigs
 
 ACTIONS: dict[str, Action] = {a.name: a for a in (
-    Action("idle", "stands idle", _all("A", "humanoid", *CREATURES, *MARINE), (r"\bidle\b", r"\bstand(?:s|ing)? still\b", r"\bwait\w*", r"\bbreath\w*"), False),
-    Action("walk_forward", "walks", {**_all("A", "humanoid", *LEGGED)}, (r"\bwalk\w*", r"\bstroll\w*", r"\bmarch\w*", r"\bstep\w* forward"), True),
+    Action("idle", "stands idle", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU), (r"\bidle\b", r"\bstand(?:s|ing)? still\b", r"\bwait\w*", r"\bbreath\w*"), False),
+    Action("walk_forward", "walks", {**_all("A", "humanoid", *LEGGED, *KAIJU)}, (r"\bwalk\w*", r"\bstroll\w*", r"\bmarch\w*", r"\bstep\w* forward"), True),
     Action("walk_backward", "walks backward", _all("A", "humanoid"), (r"\bwalk\w* back\w*", r"\bbackward\w*", r"\bback(?:s|ing)? up\b"), True),
-    Action("run", "runs", {**_all("A", "humanoid"), **_all("B", "bird")}, (r"\brun\w*", r"\bsprint\w*", r"\bdash\w*"), True),
+    Action("run", "runs", {**_all("A", "humanoid"), **_all("B", "bird", *KAIJU)}, (r"\brun\w*", r"\bsprint\w*", r"\bdash\w*"), True),
     Action("jog", "jogs", _all("A", "humanoid"), (r"\bjog\w*",), True),
     Action("trot", "trots", _all("A", "quadruped", "dragon"), (r"\btrot\w*",), True),
     Action("gallop", "gallops", _all("A", "quadruped", "dragon"), (r"\bgallop\w*", r"\bcanter\w*", r"\bbound\w*"), True),
     Action("strafe", "steps sideways", _all("A", "humanoid"), (r"\bstrafe\w*", r"\bside ?step\w*", r"\bsideways\b"), True),
-    Action("turn", "turns around", _all("A", "humanoid", *CREATURES, *MARINE), (r"\bturn\w*", r"\bspin\w* around\b", r"\bpivot\w*"), False),
+    Action("turn", "turns around", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU), (r"\bturn\w*", r"\bspin\w* around\b", r"\bpivot\w*"), False),
     Action("jump", "jumps", {**_all("A", "humanoid"), **_all("B", "quadruped")}, (r"\bjump\w*", r"\bhop\w*", r"\bleap\w*"), False),
     Action("attack_strike", "swings a weapon down", _all("A", "humanoid"), (r"\bswing\w*", r"\bslash\w*", r"\bsword\w*", r"\baxe\b", r"\bstrike\w*", r"\bchop\w*"), False),
     Action("attack_thrust", "thrusts a weapon forward", _all("A", "humanoid"), (r"\bthrust\w*", r"\bstab\w*", r"\bspear\b", r"\blunge\w*"), False),
     Action("punch", "throws a punch", _all("A", "humanoid"), (r"\bpunch\w*", r"\bjab\w*", r"\bbox\w*", r"\buppercut\w*"), False),
     Action("kick", "kicks", _all("A", "humanoid"), (r"\bkick\w*",), False),
     Action("block", "blocks", _all("A", "humanoid"), (r"\bblock\w*", r"\bparr\w*", r"\bguard\w*"), False),
-    Action("hit_react", "is hit and flinches", _all("A", "humanoid", *CREATURES, *MARINE), (r"\bhit\b", r"\bflinch\w*", r"\bstagger\w*", r"\breact\w*", r"\bknocked\b"), False),
-    Action("die", "collapses and dies", _all("A", "humanoid", *CREATURES, *MARINE), (r"\bdie\w*", r"\bdeath\b", r"\bdead\b", r"\bdying\b"), False),
+    Action("hit_react", "is hit and flinches", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU), (r"\bhit\b", r"\bflinch\w*", r"\bstagger\w*", r"\breact\w*", r"\bknocked\b"), False),
+    Action("die", "collapses and dies", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU), (r"\bdie\w*", r"\bdeath\b", r"\bdead\b", r"\bdying\b"), False),
     Action("fall", "falls down", _all("A", "humanoid"), (r"\bfall\w*", r"\btrip\w*", r"\bstumbl\w*", r"\bfell\b"), False),
     Action("get_up", "gets up from the ground", _all("A", "humanoid"), (r"\bget\w* up\b", r"\bgot up\b", r"\brise\w*", r"\bstand\w* up from\b"), False),
-    Action("crouch", "crouches", _all("A", "humanoid"), (r"\bcrouch\w*", r"\bsquat\w*", r"\bduck\w*"), False),
-    Action("bite", "lunges and bites", _all("A", *CREATURES, *MARINE), (r"\bbite\w*", r"\bbiting\b", r"\bsnap\w* at\b"), False),
-    Action("claw", "claws", _all("B", "quadruped", "dragon", "bird"), (r"\bclaw\w*", r"\bswipe\w*", r"\bscratch\w*"), False),
+    Action("crouch", "crouches", {**_all("A", "humanoid"), **_all("B", *KAIJU)}, (r"\bcrouch\w*", r"\bsquat\w*", r"\bduck\w*"), False),
+    Action("bite", "lunges and bites", _all("A", *CREATURES, *MARINE, *KAIJU), (r"\bbite\w*", r"\bbiting\b", r"\bsnap\w* at\b"), False),
+    Action("claw", "claws", _all("B", "quadruped", "dragon", "bird", *KAIJU), (r"\bclaw\w*", r"\bswipe\w*", r"\bscratch\w*"), False),
     Action("fly_flap", "flies, flapping its wings", _all("A", *WINGED), (r"\bfl(?:y|ies|ying)\b", r"\bflap\w*", r"\bhover\w*"), True),
     Action("glide", "glides", _all("A", *WINGED), (r"\bglid\w*", r"\bsoar\w*"), True),
     Action("take_off", "takes off", _all("A", *WINGED), (r"\btake\w* off\b", r"\btakeoff\b", r"\blift\w* off\b"), False),
@@ -66,7 +68,7 @@ ACTIONS: dict[str, Action] = {a.name: a for a in (
     Action("lie", "lies down", _all("B", "humanoid", "quadruped", "dragon"), (r"\blie\b", r"\blies\b", r"\blying\b", r"\blay\b"), False),
     Action("crawl", "crawls", _all("B", "humanoid"), (r"\bcrawl\w*",), True),
     Action("climb", "climbs", _all("B", "humanoid"), (r"\bclimb\w*", r"\bladder\b"), False),
-    Action("swim", "swims", {**_all("B", "humanoid"), **_all("A", *MARINE)}, (r"\bswim\w*", r"\bbreaststroke\b", r"\bfreestyle\b"), True),
+    Action("swim", "swims", {**_all("B", "humanoid", *KAIJU), **_all("A", *MARINE)}, (r"\bswim\w*", r"\bbreaststroke\b", r"\bfreestyle\b"), True),
     Action("wave", "waves", _all("B", "humanoid"), (r"\bwav(?:e|es|ing)\b",), False),
     Action("gesture", "gestures while talking", _all("B", "humanoid"), (r"\bgestur\w*", r"\btalk\w*", r"\bpoint\w*", r"\bclap\w*", r"\bshrug\w*",
                                                                           r"\bflap\w* (?:its |his |her |their )?arms\b"), False),
@@ -80,12 +82,12 @@ ACTIONS: dict[str, Action] = {a.name: a for a in (
     # Reviewer, 5 December (D5 exam REPORT: bird and dragon dive cells had no action).
     Action("dive", "dives through the air", _all("B", *WINGED), (r"\bdiv(?:e|es|ing)\b", r"\bswoop\w*", r"\bstoop(?:s|ing)? on\b"), False),
     Action("dance", "dances", _all("B", "humanoid"), (r"\bdanc\w*", r"\bballet\b", r"\bsalsa\b", r"\bwaltz\w*", r"\bhip ?hop\b", r"\bbreak ?danc\w*"), False),
-    Action("roar", "roars", _all("B", *CREATURES), (r"\broar\w*", r"\bgrowl\w*", r"\bhowl\w*", r"\bhiss\w*"), False),
+    Action("roar", "roars", _all("B", *CREATURES, *KAIJU), (r"\broar\w*", r"\bgrowl\w*", r"\bhowl\w*", r"\bhiss\w*"), False),
     # Reviewer, 7 December (data-curation-plan 11A item 13): the dragon's signature attack, from Mesh2Motion's dragon.
     Action("breathe_fire", "breathes fire", _all("B", "dragon"), (r"\bbreath\w* fire\b", r"\bfire ?breath\w*", r"\bflame\w*"), False),
     Action("eat", "eats", _all("B", *CREATURES, *MARINE), (r"\beat\w*", r"\bgraz\w*", r"\bdrink\w*", r"\bpeck\w*"), False),
     Action("sleep", "sleeps", _all("B", *CREATURES), (r"\bsleep\w*", r"\bnap\w*", r"\brest\w* on the ground\b"), False),
-    Action("tail_swing", "swings its tail", _all("B", "dragon", "quadruped"), (r"\btail (?:swing|whip|lash)\w*",), False),
+    Action("tail_swing", "swings its tail", _all("B", "dragon", "quadruped", *KAIJU), (r"\btail (?:swing|whip|lash)\w*",), False),
 )}
 
 STYLES: dict[str, tuple[str, str]] = {   # style -> (regex, caption adverb)

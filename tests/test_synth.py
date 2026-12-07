@@ -31,7 +31,7 @@ def test_every_family_has_a_grounded_rig(family: str) -> None:
     assert rest[..., 2].min() >= -1e-6
     assert body_scale(spec) > 0
     assert len(legs(spec)) == {"humanoid": 2, "bird": 2, "quadruped": 4, "dragon": 4, "serpent": 0, "arthropod": 8,
-                               "marine": 0}[family]
+                               "marine": 0, "kaiju": 2}[family]
 
 
 @pytest.mark.parametrize("pose", ("pounce_ready", "lie"))

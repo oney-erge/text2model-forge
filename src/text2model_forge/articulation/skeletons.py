@@ -20,7 +20,7 @@ import numpy as np
 from .contracts import ArticulationSpec, Joint
 
 LEVELS = ("L1", "L2", "L3")
-FAMILIES = ("humanoid", "quadruped", "dragon", "bird", "serpent", "arthropod", "marine", "mechanical")
+FAMILIES = ("humanoid", "quadruped", "dragon", "bird", "serpent", "arthropod", "marine", "kaiju", "mechanical")
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
 
 
@@ -253,6 +253,37 @@ def template(family: str, level: str = "L2", *, tail_segments: int | None = None
                 JointDef("fin_back_tip", "fin_back_X", "{side} pelvic fin tip", "fin", level="L3", swing_deg=30)]
         for side in ("l", "r"):
             defs += _sided(fins, side)
+    elif family == "kaiju":
+        # Two legs and a heavy tail (kaiju, lizardfolk, raptor-like monsters; 7 December): the spine leans forward
+        # over the hips and the tail balances it. The legs fold as a bird's do, knee forward and hock back, with a long
+        # foot bone between the hock and the foot that stands on the ground.
+        neck = neck_segments or 2
+        defs = [JointDef("pelvis", None, "hips, root of the body", "spine", mass=0.16),
+                JointDef("spine_01", "pelvis", "lower back", "spine", swing_deg=25, mass=0.1),
+                JointDef("spine_02", "spine_01", "middle back", "spine", swing_deg=25, mass=0.1),
+                JointDef("chest", "spine_02", "upper back and chest", "spine", swing_deg=25, mass=0.12)]
+        defs += _chain("neck", "chest", neck, "neck", "neck", swing=35, mass=0.04)
+        defs += [JointDef("head", f"neck_{neck:02d}", "head", "head", swing_deg=45, effector="head", mass=0.06),
+                 JointDef("jaw", "head", "lower jaw", "head", level="L2", kind="revolute", hinge="lateral",
+                          hinge_deg=(0.0, 50.0))]
+        defs += _chain("tail", "pelvis", tail_segments or (6 if level == "L1" else 8), "tail", "tail", swing=30,
+                       effector="tail_tip", mass=0.2)
+        arm = [JointDef("clavicle", "chest", "{side} shoulder", "arm", swing_deg=20, mass=0.01),
+               JointDef("upper_arm", "clavicle_X", "{side} upper arm", "arm", swing_deg=100, twist_deg=(-70, 70), mass=0.02),
+               JointDef("lower_arm", "upper_arm_X", "{side} elbow and forearm", "arm", kind="revolute", hinge="limb",
+                        hinge_deg=(0.0, 150.0), mass=0.01),
+               JointDef("hand", "lower_arm_X", "{side} wrist and claws", "arm", swing_deg=60, effector="hand", mass=0.004)]
+        # Hinge signs as _quadruped's hind leg: knee flexion positive, hock flexion negative.
+        leg = [JointDef("thigh", "pelvis", "{side} hip and thigh", "leg", swing_deg=80, twist_deg=(-35, 35), mass=0.08),
+               JointDef("calf", "thigh_X", "{side} knee and shin", "leg", kind="revolute", hinge="knee",
+                        hinge_deg=(-30.0, 130.0), mass=0.035),
+               JointDef("ankle", "calf_X", "{side} hock and long foot bone", "leg", kind="revolute", hinge="knee",
+                        hinge_deg=(-130.0, 40.0), mass=0.015),
+               JointDef("foot", "ankle_X", "{side} foot", "leg", swing_deg=45, effector="foot", mass=0.008),
+               JointDef("toe", "foot_X", "{side} toes and claws", "leg", level="L2", kind="revolute", hinge="lateral",
+                        hinge_deg=(-40.0, 60.0))]
+        for side in ("l", "r"):
+            defs += _sided(arm, side) + _sided(leg, side)
     else:  # mechanical: a base only; parts are discovered
         defs = [JointDef("base", None, "fixed base of the object", "base", kind="fixed", mass=1.0)]
     rank = _level_rank(level)

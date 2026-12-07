@@ -139,6 +139,12 @@ MARINE = {
     "bend": {"joints": [("tail_*", "yaw", 8)]},
     "jaw_open": {"joints": [("jaw", "pitch", -40)]},          # this jaw hinge opens on negative pitch
 }
+KAIJU = {
+    "neutral": {"joints": []},
+    "crouch": {"joints": [("thigh_?", "pitch", 25), ("calf_?", "pitch", -40), ("ankle_?", "pitch", 20)], "root_drop_h": 0.06},
+    "roar": {"joints": [("neck_*", "pitch", -15), ("head", "pitch", -15), ("jaw", "pitch", 35)]},
+    "tail_up": {"joints": [("tail_*", "pitch", -8)]},
+}
 ARTHROPOD = {
     "neutral": {"joints": []},
     "crouch": {"joints": [("leg_*_femur_?", "roll", 0), ("leg_*_tibia_?", "pitch", 20)], "root_drop_h": 0.15},
@@ -147,4 +153,4 @@ ARTHROPOD = {
 }
 POSES: dict[str, dict[str, Pose]] = {"humanoid": HUMANOID, "quadruped": QUADRUPED, "bird": BIRD, "dragon": DRAGON,
                                      "serpent": SERPENT, "arthropod": ARTHROPOD,
-                                     "marine": MARINE}
+                                     "marine": MARINE, "kaiju": KAIJU}

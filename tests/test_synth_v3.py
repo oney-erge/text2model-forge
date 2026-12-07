@@ -312,3 +312,26 @@ def test_a_clip_that_travels_says_forward_as_d21_captions_do() -> None:
         "A dragon flies quickly forward, flapping its wings."
     assert v3.caption("dragon", v3.RECIPES["dragon"]["idle"], {}) == "A dragon stands idle."
     assert v3.caption("marine", v3.RECIPES["marine"]["idle"], {}) == "A fish hovers in place."
+
+
+# --------------------------------------------------------------------------- kaiju, 7 December
+
+
+@pytest.mark.parametrize("level", ("L1", "L2", "L3"))
+def test_every_kaiju_joint_has_a_role_on_mesh2motions_kaiju(level: str) -> None:
+    target = make_rig("kaiju", level, seed=5)
+    mapping = R.role_mapping("mesh2motion/kaiju", target)
+    assert {j.joint_id for j in target.joints} <= set(mapping), sorted({j.joint_id for j in target.joints} - set(mapping))
+
+
+def test_a_kaiju_says_what_it_is_and_walks_forward() -> None:
+    assert v3.caption("kaiju", v3.RECIPES["kaiju"]["walk_forward"], {"travel_h_s": 0.2}) == "A kaiju walks forward."
+    assert v3.caption("kaiju", v3.RECIPES["kaiju"]["tail_swing"], {}) == "A kaiju swings its tail."
+
+
+def test_mesh2motions_human_has_a_bone_for_every_humanoid_role_but_the_face() -> None:
+    target = make_rig("humanoid", "L2", seed=5)
+    mapping = R.role_mapping("mesh2motion/human", target)
+    unmapped = {j.semantic for j in target.joints if j.joint_id not in mapping}
+    assert unmapped <= {"jaw", "eye_l", "eye_r"}, sorted(unmapped)
+

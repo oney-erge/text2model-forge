@@ -8,6 +8,7 @@ Code assigns a rig's family from its skeleton, never from the action or the capt
 - no limbs: ``serpent``;
 - fins and no legs: ``marine``;
 - six or more legs: ``arthropod``;
+- two legs and a tail at least ``KAIJU_TAIL_SHARE`` of the rig's height long: ``kaiju`` (7 December);
 - otherwise ``other``.
 
 Joint names decide first: Forge semantics and common names (``thigh``, ``front_*_leg``, ``leg_3_*``, ``wing``,
@@ -33,9 +34,14 @@ GROUND_SHARE = 0.15     # a leg's tip is within this share of the rig's height f
 CENTRE_SHARE = 0.12     # a chain whose tip is this close to the middle (share of the rig's width) is head or tail
 ARM_AS_LEG_SHARE = 0.25  # a named arm whose lowest joint is this low is a front leg (quadrupeds on biped skeletons)
 FLAT_SHARE = 0.2        # a rig lower than this share of its length lies flat (a snake): its middle chains are body
+# A tail this long against the rig's height balances the body (a kaiju or a raptor); a shorter one is decoration on
+# a humanoid (a monkey or a fox person). D2.1's tailed rigs read 0.85-1.21 for raptor-like bodies that lunge with
+# their jaws, and 0.47-0.52 for people with tails who walk and gesture (7 December).
+KAIJU_TAIL_SHARE = 0.7
 HINTS = {"bipedal": "humanoid", "quadrupedal": "quadruped", "avian": "bird", "insectoid": "arthropod",
          "serpentine": "serpent", "marine": "marine"}
 
+_TAIL = re.compile(r"(?<![a-z])tail")
 _FIN = re.compile(r"(?<![a-z])(?:fin(?!ger)|flipper)")
 _WING = re.compile(r"wing")
 # A leg or arm is counted where its chain starts: a joint with a leg (arm) word whose parent has none. UniML3D repeats
@@ -69,7 +75,7 @@ def _side(name: str) -> str:
     return "c"
 
 
-def _rule(legs: int, arms: int, wings: bool, fins: bool, head: bool) -> str:
+def _rule(legs: int, arms: int, wings: bool, fins: bool, head: bool, long_tail: bool = False) -> str:
     # Six or more legs comes first: a winged insect is an arthropod, not a bird (the rule's list leaves the order open).
     if legs >= 6:
         return "arthropod"
@@ -79,6 +85,8 @@ def _rule(legs: int, arms: int, wings: bool, fins: bool, head: bool) -> str:
         return "marine"
     if legs == 4:
         return "quadruped"
+    if legs == 2 and long_tail and head:
+        return "kaiju"
     if legs == 2 and arms == 2 and head:
         return "humanoid"
     if legs == 0 and arms == 0:
@@ -132,8 +140,19 @@ def _from_names(spec: ArticulationSpec, rest: np.ndarray) -> Anatomy | None:
     evidence += [f"{len(arms)} arms by name"] if arms else []
     evidence += ["wings by name"] if wings else []
     evidence += ["fins by name"] if fins else []
-    family = _rule(legs, len(arms), wings, fins, head)
+    tail = _tail_share(spec, names, rest)
+    evidence += [f"tail {tail:.2f} of the height by name"] if tail else []
+    family = _rule(legs, len(arms), wings, fins, head, long_tail=tail >= KAIJU_TAIL_SHARE)
     return Anatomy(family, legs, len(arms), wings, fins, head, True, evidence)
+
+
+def _tail_share(spec: ArticulationSpec, names: list[str], rest: np.ndarray) -> float:
+    """The length of the joints named tail (each one's bone from its parent), as a share of the rig's height."""
+    index = {joint.joint_id: n for n, joint in enumerate(spec.joints)}
+    length = sum(float(np.linalg.norm(rest[n] - rest[index[joint.parent_id]]))
+                 for n, joint in enumerate(spec.joints) if _TAIL.search(names[n]) and joint.parent_id is not None)
+    height = float(np.ptp(rest[:, 2])) or 1.0
+    return length / height
 
 
 def _from_shape(spec: ArticulationSpec, rest: np.ndarray) -> Anatomy:
