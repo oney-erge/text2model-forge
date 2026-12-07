@@ -2018,6 +2018,91 @@ blind question that picks the style from three.
 The data worker then runs `calibrate` and the pilot (prompt in section 13), and the reviewer calibrates the judge
 against the owner. `calibrate` is a floor, not the calibration: the owner's pilot board is.
 
+13. **D6 v3: start from real animation, not from nothing (reviewer, 7 December; the owner asked for a method that
+    works for dragons).** It replaces the from-scratch loop of items 1–12 as D6's main method. The engine, the program
+    schema and its edit operations stay; the local vision judge leaves the accept path.
+    - **Why v1/v2 cannot reach dragons.** Evidence: `d6-pilot-v2/review/dragon_diagnosis/engine_*.png`, the engine's
+      own dragon examples.
+      - The engine builds motion from sine layers and a few poses. The walking dragon holds its wings half-open and
+        stiff, and its neck never moves. Its wings flap as one rigid arc, with no fold on the upstroke, no forward sweep
+        and no body pitch, while the legs hang straight down. Its take-off rises like a lift, with no crouch, leap or
+        power stroke.
+      - The code judge passes all four: it checks physics and a crude action number, not whether it looks like a
+        dragon.
+      - The local vision judge was meant to catch that, and could not. On the owner's board it agreed on 20 of 28,
+        accepted 4 of 24 clips the owner rejected, and failed the style calibration.
+      - A language model writing per-clip programs cannot repair the engine's vocabulary. Its variety is random, not
+        controlled, and every clip costs model time.
+    - **The method.** Real artist animation of something that resembles the target is the seed. Code moves it onto our
+      rigs and varies it; models write recipes and review samples, not frames.
+      1. **Reference library** (✅ sources only; registry entries of 7 December):
+         - **Mesh2Motion** (CC0, hand-keyed): a dragon with walk, take-off, flap, glide, land, roar, fire breath,
+           attack, hurt, death and idle; bird, fox (cat, dog, horse and panda meshes), horse, snake, spider, shark and
+           whale, kaiju and T-rex; about 200 human clips, including sword attacks, hit reactions and deaths.
+         - **Quaternius** (CC0): Ultimate Monsters (including two dragons), the animated animal packs, the animated
+           monster pack (flying).
+         - **Sketchfab** (CC0 and CC BY only; no NoAI tag; no Mixamo rig; author and URL kept): 600+ animated
+           downloadable dragons, 600+ dinosaurs, 501 wolves, 253 horses, 48 griffins, 29 wyverns in the 7 December
+           search, about 88% CC BY. Needs the owner's Sketchfab API token.
+         - **UniML3D Objaverse** creature clips per object (already in D2.1's rights step), Blender open movies (CC BY,
+           later), and, if the owner buys, CGTrader listings without "No AI".
+         - **Never:** the Unity Asset Store (its EULA bars AI training), Fab or Sketchfab NoAI items, Mixamo,
+           MoCap Online, KitBash3D, game rips (OmniZoo's Planet Zoo extraction is one).
+      2. **Import and read.** glTF, FBX and .blend into the converted-take format (`learn.asset_import`, which already
+         requires `licence.json`). The family and body-part roles come from anatomy (spine, neck, head, tail, front and
+         hind leg chains, wing chains). Clip names ("Fly Glide", "Take_Off") go through the reading step like D2.1's
+         captions. These clips are real data: they enter as their own source, D2.2 creatures, with the 4.5 gate and
+         the window rules.
+      3. **Move them by roles, not by joint names** (the approach of Spore's creature system, Hecker et al., SIGGRAPH
+         2008). Limb ends follow their source paths scaled by limb length; spine, neck and tail follow their curves
+         by position along the chain; wing chains keep their fold and sweep angles. This carries a clip onto our
+         template rigs and onto other rigs of the family, and between families where the anatomy matches:
+         - quadruped gaits to a dragon's ground motion, with the dragon's own folded-wing pose layered on;
+         - bird and dragon flight to every winged rig;
+         - kaiju and T-rex walks to wyverns, which walk on their hind legs.
+      4. **Rig augmentation** (as "How to Move Your Dragon", ICML 2025, which grew about 1,000 artist clips into
+         26,000 motions): bone lengths 0.8–1.2×, symmetric; joints added or removed along chains; the rest pose
+         reset. Every augmented skeleton is retargeted, so the motion keeps its dynamics.
+      5. **Controlled variation, in code:** retime within the action's measured band, scale amplitudes per role,
+         mirror, splice and blend phase-matched clips (walk → take-off → flap → glide → land), and layer secondary
+         motion. These are the program schema's existing edit operations, applied to a reference clip instead of an
+         empty one. Every variant records its parameters, and the caption comes from them, so the text matches the
+         motion by construction. A style word needs a measured definition before it is used.
+      6. **Accept by measurement.**
+         - Physics: planted feet do not slide, nothing goes through the ground, joint limits hold, no jerk spikes.
+         - The action's exam rule: `creature-v1`, D2.1's flap, take-off and strike rules, plus the dragon rules below.
+         - The variant stays inside its reference envelope: cycle time, stroke amplitude, duty factor and similar
+           features within the range the real clips of that action show, with a margin the reviewer sets from the
+           first pilot.
+         - No vision model decides acceptance.
+      7. **Review once per recipe, not per clip.** For each family and action, the reviewer (Opus) looks at 24 rendered
+         samples, as contact sheets and frame strips with the timing numbers beside them. Pass: 20 useful of 24. Then
+         the owner's board, as section 6. The builder (Sonnet) changes the recipe until it passes. The local data
+         worker runs the runbook at volume: downloads, conversion, recipes, boards. It judges nothing.
+    - **New exam rules needed for dragons** (reviewer, from Mesh2Motion's dragon and the Sketchfab pilot): the
+      folded-wing walk (wing tips within a set distance of the body while the feet step), a roar (head and jaw
+      extension), a breath attack (neck extended forward and held), and a hover (airborne with little forward speed).
+      Take-off, flap, glide, dive and land already have rules.
+    - **Pilot, dragons first. Each step has a gate.**
+      | Step | Work | Who | Gate |
+      | --- | --- | --- | --- |
+      | P0 | Download Mesh2Motion's assets (CC0, about 600 MB) and Quaternius Ultimate Monsters; import; render each dragon, bird and quadruped clip | builder | every clip stands upright and moves as in its source (reviewer looks) |
+      | P1 | Role retargeting and rig augmentation of the 12 Mesh2Motion dragon clips onto the dragon template and 20 augmented dragon rigs | builder | 20 useful of 24 rendered samples (reviewer) |
+      | P2 | Sketchfab: 50 dragons through the licence, NoAI and Mixamo filters, import, read the clip names | data worker, with the owner's token | the share usable per model, and the clips per action, decide the scale |
+      | P3 | Variation and measured acceptance for walk, take-off, flap, glide, land, roar and attack | builder, reviewer | 20 of 24 per action, then the owner's board |
+      | P4 | The same for quadruped, bird, serpent, spider and marine, from their own references | builder, data worker | as P3 |
+    - **Not first, kept for later:**
+      - **Physics with learning** (Won et al., "How to Train Your Dragon", SIGGRAPH Asia 2017: reinforcement learning
+        turns keyframe examples into a simulated flapping controller). Creature Lab's MuJoCo setup could host it.
+        It costs GPU days, and only pays off once kinematic data exists to imitate.
+      - **Video model priors** (articulated kinematics distilled from video diffusion, CVPR 2025; 4D reconstruction of
+        generated video). Research-grade, noisy for dragons, and heavy on the GPU.
+      - **T2 as its own generator** (M5): once T2 v2 trains on real and transferred data, it writes new variants
+        that T3 and the rules screen.
+    - **What changes in the old loop.** The local language model no longer writes clips from nothing. It may fill a
+      gap with no reference only as an edit of a reference clip (a splice or a layer), and that clip is accepted by the
+      same measurements. Opus or Sonnet writes that program when the local model cannot.
+
 ## 12. Handoff to training
 
 When a dataset reaches `ready_for_training`, the training step in `docs/plan.md` takes over ("Training roadmap"):

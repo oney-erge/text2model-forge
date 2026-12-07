@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-05",
+  "updated": "2026-12-07",
   "about": "Training-data survey for the Forge's learned models (T1 anatomy/rigging, T2 text-to-motion, T3 motion critic). One entry per dataset; `verdict` answers 'may weights trained on it ship in the Apache-2.0 Forge?'. Not legal advice: see docs/dataset-survey.md. Refresh with `python -m text2model_forge.learn.dataset_survey refresh`.",
   "verdicts": {
     "yes": "Permissive licence (CC0, CC BY, MIT/Apache, ODC-BY or explicit commercial permission) and no ML restriction found. Train and ship, with attribution where required.",
@@ -319,20 +319,20 @@
       "name": "RoboMoCap",
       "group": "Human motion",
       "data": "Optical marker mocap + egocentric cameras, whole body",
-      "size": "200+ h, 14 subjects",
+      "size": "200+ h, 14 subjects, 291 task protocols; ~5 TB with video",
       "year": 2026,
       "for": [
         "T2",
         "T3"
       ],
       "fit": "convert",
-      "licence": "CC BY 4.0 per community list; not found at the source",
-      "licence_url": "https://arxiv.org/abs/2611.10994",
-      "verdict": "ask",
-      "why": "Would be the largest permissive mocap set by far; confirm the licence at the release page first (high priority).",
+      "licence": "CC BY 4.0 (Hugging Face card licence field and License section; not gated)",
+      "licence_url": "https://huggingface.co/datasets/BitRobot/robomocap",
+      "verdict": "yes",
+      "why": "Confirmed at the source 7 December 2026: the card says CC BY 4.0 and the dataset is not gated. Take each session's raw/mocap/Body0.bvh (and the description text) only; never the SMPL-X or MANO fits, whose body models bar training. 286 of 5,896 BVH files reportedly have an all-zero skeleton: the gate drops them.",
       "status": "candidate",
       "paper": "RoboMoCap: A Large-Scale Whole-Body Motion Capture Dataset with Egocentric Vision for Robot Learning",
-      "checked": "2026-12-05 (paper only)",
+      "checked": "2026-12-07 (source)",
       "auto": {
         "checked": "2026-12-05",
         "notes": [
@@ -2487,6 +2487,122 @@
         "suggested": "ask",
         "needs_review": false
       }
+    },
+    {
+      "id": "mesh2motion",
+      "name": "Mesh2Motion animation library",
+      "group": "Animal and creature motion",
+      "data": "Hand-keyed animations on one rig per type: dragon, bird, fox (cat, dog, horse, panda meshes), horse, snake, spider, shark/whale, kaiju/T-rex, human (~200 clips, some from Quaternius)",
+      "size": "~280 clips (dragon 12, fox 21, horse 14, spider 11, kaiju 10, bird 9, snake 8, shark 7, human ~200)",
+      "year": 2025,
+      "for": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "CC0 1.0 (assets repository LICENSE; code MIT)",
+      "licence_url": "https://github.com/Mesh2Motion/mesh2motion-assets",
+      "verdict": "yes",
+      "why": "CC0, hand-keyed by the author, and covers exactly our creature gap: the dragon walks, takes off, flaps, glides, lands, roars, breathes fire, attacks, is hurt and dies. One rig per type, so every clip is a seed for retargeting, not volume. Some mesh variations are not CC0: use the rigs and animations only.",
+      "status": "candidate",
+      "checked": "2026-12-07 (source)"
+    },
+    {
+      "id": "sketchfab-animated",
+      "name": "Sketchfab downloadable animated models (CC0 / CC BY only)",
+      "group": "Animal and creature motion",
+      "data": "Artist-made rigged and animated models of every kind, downloaded through the Sketchfab API",
+      "size": "searched 7 Dec: dragon 600+, dinosaur 600+, wolf 501, horse 253, griffin 48, wyvern 29 animated and downloadable",
+      "year": 2026,
+      "for": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "Per model; about 88% of the creature results are CC BY. NoAI tag: the uploader opts out of AI datasets",
+      "licence_url": "https://sketchfab.com/licenses",
+      "verdict": "per-item",
+      "why": "Use only CC0 and CC BY models that carry no NoAI tag and no Mixamo rig (joint names); drop NC, ND, SA and 'Free Standard'. Keep each model's author and URL for ATTRIBUTION.md. Download needs the owner's Sketchfab API token; re-read the Sketchfab terms before the first bulk download.",
+      "status": "candidate",
+      "checked": "2026-12-07 (source)"
+    },
+    {
+      "id": "blender-open-movies",
+      "name": "Blender Studio open movie production files",
+      "group": "Animal and creature motion",
+      "data": "Production .blend files with rigs and shot animation (Sintel's dragon, Spring's creatures, Big Buck Bunny's animals)",
+      "size": "several films; creature shots per film",
+      "year": 2010,
+      "for": [
+        "T1",
+        "T2"
+      ],
+      "fit": "derive",
+      "licence": "CC BY (Sintel 3.0, Spring 4.0); some projects CC BY-SA or CC BY-ND (Agent 327)",
+      "licence_url": "https://studio.blender.org/",
+      "verdict": "yes",
+      "why": "Artist-quality creature animation under CC BY. Check each film's licence; never ND or SA projects. Access may need a Blender Studio subscription and old Blender versions: lower priority than Mesh2Motion and Sketchfab.",
+      "status": "idea",
+      "checked": "2026-12-07 (source)"
+    },
+    {
+      "id": "cgtrader-ai-licence",
+      "name": "CGTrader animated models (licences without 'No AI')",
+      "group": "Commercial libraries",
+      "data": "Paid rigged and animated models, including many animated dragons",
+      "size": "thousands of animated creature listings",
+      "year": 2026,
+      "for": [
+        "T1",
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "CGTrader terms permit machine-learning use unless the seller chose a 'No AI' licence (per CGTrader's announcement)",
+      "licence_url": "https://www.cgtrader.com/pages/terms-and-conditions",
+      "verdict": "paid",
+      "why": "A paid way to buy artist creature animation cleared for training. Read the current terms and each listing's licence before buying; never 'Royalty Free No AI' or 'Editorial No AI'.",
+      "status": "candidate",
+      "checked": "2026-12-07 (secondary sources)"
+    },
+    {
+      "id": "unity-asset-store",
+      "name": "Unity Asset Store packs",
+      "group": "Commercial libraries",
+      "data": "Paid and free animal, monster and dragon packs with animations",
+      "size": "thousands of packs",
+      "year": 2026,
+      "for": [
+        "T1",
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Asset Store Terms of Service and EULA, section 3.8: no AI or ML training without express consent",
+      "licence_url": "https://unity.com/legal/as-terms",
+      "verdict": "no",
+      "why": "The EULA bars training on store assets, free ones included, unless the provider and/or Unity consent in writing.",
+      "status": "excluded",
+      "checked": "2026-12-07 (source)"
+    },
+    {
+      "id": "fab-epic",
+      "name": "Fab (Epic Games marketplace)",
+      "group": "Commercial libraries",
+      "data": "Marketplace content, including the former Unreal Marketplace and Sketchfab store",
+      "size": "very large",
+      "year": 2026,
+      "for": [
+        "T1",
+        "T2"
+      ],
+      "fit": "convert",
+      "licence": "Standard licence (NoAI tag: no use in AI datasets or as AI inputs) or CC BY",
+      "licence_url": "https://dev.epicgames.com/documentation/fab/licenses-and-pricing-in-fab",
+      "verdict": "per-item",
+      "why": "CC BY listings are usable like Sketchfab's. Standard-licence listings: only those without the NoAI tag, and only after reading the current Standard licence text; until then, CC BY listings only.",
+      "status": "candidate",
+      "checked": "2026-12-07 (secondary sources)"
     }
   ],
   "groups": [
