@@ -2466,6 +2466,18 @@ gives each archetype's ranges in these units, measured from the data rather than
 C1 and C2 run on the CPU now, beside the Afterimage campaign. C3 is M4 with these additions; M4 waits for the
 owner's boards in any case.
 
+**C1 progress (7 December, evening).**
+- **Kaiju:** done. There are 480 D6 v3 rows over eight actions. The verifier passes, and the reviewer's look is in
+  `d6-v3/REVIEWER.md`. `t2-any` includes the set, and the family token knows it.
+- **The anatomy rule:** two legs and a tail at least 0.7 of the height make a kaiju. It relabels 16 D2.1 rows from 5
+  raptor-like rigs at D2.1's next window run.
+- **Mesh2Motion's human library:**
+  - all 250 clips are exported;
+  - its skeleton maps to every humanoid role but the face;
+  - its rest pose is a T-pose, so the arms' rest alignments are 50–60 degrees, which the retargeter takes out.
+
+  The D7.1 conversion, with a look at retargeted walks, comes next.
+
 **Women and men.** A female character's motion comes from her body's proportions (the asset) and from sources that
 record the performer: Mesh2Motion's `walk-female` and `run-female`, ACCAD's Female1, and 100STYLE's performer. A
 caption says "a woman" only where the source records it. No gait rule is invented from gender.

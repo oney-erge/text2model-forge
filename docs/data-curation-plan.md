@@ -55,7 +55,8 @@ if it fails. Never guess around a failed step: report it.
 | D4 | CPU pilot has six geometry-checked candidate records from three rights-resolved humanoids. Headless voxel fusion made tiny disconnected fragments in three variants. The cleanup alternates preserve one connected mesh, joint containment, skin weights, and the part labels. | Build the larger set with the planned five-prop holdout and visual review. The six pilot records remain review evidence. See `t1-anatomy-data-v1/cpu-pilot-20261206/REPORT.md`. |
 | D5 | The owner approved all 100 open prompts on 6 December. The current nine rigs and prompts are frozen. An exact holdout audit of 10,599 saved windows, 329 M1 cache skeletons and 31,555 text records found no frozen-rig or open-prompt matches. One of 156 canonical UniMate pairs was run as a CPU smoke test and its clip hash is excluded. | Complete the 156-pair baseline on the queued GPU run after M1. Recheck overlap on the full D2.1 manifest and later add held-out UniML3D rigs. The audit and CPU sample are in `exam-set-v1/review/audit-20261206/`. |
 | D6 synthetic | v1 trot 51/65, strike 64/65. The owner-board audit (6 December) verified 20/28 agreement and 4/24 false accepts among accepted clips with owner decisions. All four received full visual scores for the action and missed a requested style. Saved cases and frames are in `d6-pilot-v1/review/audit-20261206/`. v2 style calibration was unfit, and v2 stopped for GPU memory before producing a clip. | Retest the already authorized unstyled v2 pilot on an idle GPU and score its blind board before scaling D6 (11A). |
-| D6 v3 | `ready_for_owner_review` (7 December): reference-anchored synthetic motion, 2,709 rows over six families (dragon 660, quadruped 829, bird 420, serpent 300, arthropod 320, marine 180), each passing `verify --profile d2.1`; `d6-v3/REVIEWER.md`. | The owner's boards, one per family (`d6-v3/<family>/review/board/index.html`). |
+| D6 v3 | `ready_for_owner_review` (7 December): reference-anchored synthetic motion, 3,189 rows over seven families (dragon 660, quadruped 829, bird 420, serpent 300, arthropod 320, marine 180, kaiju 480), each passing `verify --profile d2.1`; `d6-v3/REVIEWER.md`. | The owner's boards, one per family (`d6-v3/<family>/review/board/index.html`). |
+| D7 characters | Planned 7 December (11B). Kaiju (D7.6) built and folded into D6 v3. Mesh2Motion's 250 human clips are exported (`t2mf-native/train/d7-characters/rig-exports`, 0 failures), and its skeleton maps to every humanoid role but the face. | D7.1 conversion with the action and props table; then `motion_qualities`, the lexicon and the body bank (C1). |
 
 **D2.1 measured trial audit (6 December).** The trial is separate from the full run. Its 7,010 rows come from
 2,317 takes and 14 groups (SAM 6,630 rows from 12 groups; motion matching 380 rows from 2 groups). The verifier
@@ -2359,7 +2360,9 @@ lower body comes from a walk, the upper body from a hold pose.
 - **Cap:** layered rows are at most three times the native rows for the same prop and action. M4's with-and-without
   test covers them, as for all of D6.
 
-**D7.6 Kaiju (D6 v3's seventh family).**
+**D7.6 Kaiju (D6 v3's seventh family).** Built on 7 December (`d6-v3/kaiju`). It has 480 rows, 60 for each of the
+eight recipes below; the swim recipe uses `kaiju:Swim`. All 480 variants were accepted, the verifier passes, and every
+rest alignment is under 3 degrees. The 100STYLE second source is not built yet. The design follows.
 
 - **Template:** pelvis, spine and neck leaning forward, head with jaw, two arms (short or long), digitigrade or
   plantigrade legs, and a tail of 6–10 joints. The L1 to L3 levels are as for the other families.
