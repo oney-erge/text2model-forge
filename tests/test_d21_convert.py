@@ -458,3 +458,26 @@ def test_shards_are_disjoint_complete_and_their_reports_merge(tmp_path, monkeypa
     for bad in ("0/4", "5/4", "two"):
         with pytest.raises(ValueError):
             C.parse_shard(bad)
+
+
+def test_robomocap_lists_one_take_per_valid_episode_with_its_instruction(tmp_path) -> None:
+    """RoboMoCap (CC BY 4.0): the BVH, the instruction as the caption, the participant as the performer."""
+    import json as _json
+
+    from text2model_forge.learn.curation import convert_d21 as C
+
+    session = tmp_path / "actions" / "locomotion" / "L001" / "session_001"
+    (session / "raw" / "mocap").mkdir(parents=True)
+    (session / "raw" / "mocap" / "Body0.bvh").write_text("HIERARCHY\n", encoding="utf-8")
+    (session / "meta.json").write_text(_json.dumps({"participant": "Alex B", "session_id": "s001"}), encoding="utf-8")
+    (session / "annotations.json").write_text(_json.dumps({"primitive": "L001", "instruction": "Walk to the cone.", "episodes": [
+        {"id": "a", "quality": "valid", "t_start": 1.0, "t_end": 3.5, "instruction": "Walk to the cone and back."},
+        {"id": "b", "quality": "invalid", "t_start": 4.0, "t_end": 6.0}]}), encoding="utf-8")
+    (tmp_path / "actions" / "empty").mkdir()
+    (tmp_path / "actions" / "empty" / "annotations.json").write_text("{}", encoding="utf-8")       # no BVH: skipped
+    refs = C.list_robomocap(tmp_path)
+    assert len(refs) == 1
+    ref = refs[0]
+    assert ref.source_id == "robomocap" and ref.performer_id == "robomocap-Alex_B"           # pc._safe_id(participant)
+    assert ref.trim == (120, 420) and ref.fps == 120.0 and ref.caption_original == "Walk to the cone and back."
+    assert ref.member.endswith("raw/mocap/Body0.bvh") and "robomocap" in C.SOURCE_UNITS

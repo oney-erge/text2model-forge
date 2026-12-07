@@ -57,7 +57,7 @@ NAME_TABLES: dict[str, dict[str, str | None]] = {
 }
 # Metres per file unit. "auto" picks the unit that makes the rest pose human-sized (see _auto_units).
 SOURCE_UNITS: dict[str, float | str] = {"100style": 0.01, "edinburgh-locomotion": "auto", "adult2child": "auto",
-                                        "motion-matching-env": "auto", "sam": "auto"}
+                                        "motion-matching-env": "auto", "sam": "auto", "robomocap": "auto"}
 UNIT_CANDIDATES = (0.01, 1.0, 0.001, 0.0254)
 HUMAN_SIZE_M = (1.0, 2.4)          # a rest pose's largest extent (height or arm span), for _auto_units
 HEIGHT_RATIO = (0.8, 1.25)         # 8.0a step 1: the motion's p95 top height over h, reported outside this range
@@ -287,7 +287,44 @@ def list_sam(root: Path) -> list[TakeRef]:
     return refs
 
 
+ROBOMOCAP_FPS = 120.0
+
+
+def list_robomocap(root: Path) -> list[TakeRef]:
+    """RoboMoCap (CC BY 4.0, registry 7 December): one take per valid episode of a session.
+
+    Each session folder holds ``raw/mocap/Body0.bvh`` (Nokov, 120 fps), ``annotations.json`` (the task instruction and
+    its episodes, in seconds on the session's mocap clock) and ``meta.json`` (the participant). Only the BVH is read:
+    never the SMPL-X or MANO fits, whose body models bar training. The instruction is the caption the reading step
+    labels; the participant is the performer (the split group)."""
+    refs, skipped = [], {"no_bvh": 0, "invalid_episode": 0}
+    for annotations in sorted(Path(root).rglob("annotations.json")):
+        session = annotations.parent
+        bvh = session / "raw" / "mocap" / "Body0.bvh"
+        if not bvh.exists():
+            skipped["no_bvh"] += 1
+            continue
+        note = json.loads(annotations.read_text(encoding="utf-8"))
+        meta = json.loads((session / "meta.json").read_text(encoding="utf-8")) if (session / "meta.json").exists() else {}
+        performer = pc._safe_id(str(meta.get("participant") or "unknown"))
+        session_id = pc._safe_id(str(meta.get("session_id") or session.name))
+        primitive = str(note.get("primitive") or meta.get("primitive") or "")
+        for k, episode in enumerate(note.get("episodes", [])):
+            if episode.get("quality", "valid") != "valid" or episode.get("t_end", 0) <= episode.get("t_start", 0):
+                skipped["invalid_episode"] += 1
+                continue
+            instruction = re.sub(r"\s+", " ", str(episode.get("instruction") or note.get("instruction") or "")).strip()
+            trim = (int(round(float(episode["t_start"]) * ROBOMOCAP_FPS)), int(round(float(episode["t_end"]) * ROBOMOCAP_FPS)))
+            refs.append(TakeRef("robomocap", f"robomocap-{session_id}-{k}", f"robomocap-{performer}",
+                                f"robomocap-{performer}", instruction[:400], "bvh",
+                                bvh.read_bytes, bvh.relative_to(root).as_posix(), fps=ROBOMOCAP_FPS, trim=trim,
+                                extra={"primitive": primitive, "session": session_id, "episode": episode.get("id")}))
+    print(f"robomocap: {len(refs)} episodes listed; skipped {skipped}")
+    return refs
+
+
 LISTINGS: dict[str, Callable[[Path], list[TakeRef]]] = {
+    "robomocap": list_robomocap,
     "100style": list_100style,
     "hdm05": list_hdm05,
     "aistpp": list_aistpp,

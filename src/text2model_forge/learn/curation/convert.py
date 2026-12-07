@@ -793,7 +793,8 @@ def convert_accad(source_dir: Path, *, limit: int | None, overwrite: bool, all_t
     return results
 
 
-D21_SOURCES = ("100style", "hdm05", "aistpp", "sam", "edinburgh-locomotion", "adult2child", "motion-matching-env")
+D21_SOURCES = ("100style", "hdm05", "aistpp", "sam", "edinburgh-locomotion", "adult2child", "motion-matching-env",
+               "robomocap")
 
 
 def main(argv: list[str] | None = None) -> None:

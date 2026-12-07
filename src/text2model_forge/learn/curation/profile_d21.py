@@ -107,7 +107,8 @@ SPIKE_SPEED_H_S = 20.0          # any joint faster than this: a fit or capture g
 INVERSION_ACTIONS = {name for name, action in T.ACTIONS.items() if action.locomotion} | {"idle", "turn"}
 # Human mocap sources: their readers map named human skeletons, so the family is humanoid by source (8.0a item 9). An
 # anatomy result that disagrees holds the take in the review queue instead of relabelling it.
-HUMAN_SOURCES = {"cmu-mocap", "accad-open-motion", "100style", "aistpp", "adult2child", "motion-matching-env", "sam"}
+HUMAN_SOURCES = {"cmu-mocap", "accad-open-motion", "100style", "aistpp", "adult2child", "motion-matching-env", "sam",
+                 "robomocap"}
 
 RUN_ROOT: Path = None  # type: ignore[assignment]
 
