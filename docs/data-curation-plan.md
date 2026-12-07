@@ -2437,6 +2437,94 @@ rest alignment is under 3 degrees. The 100STYLE second source is not built yet. 
 - One held-item board: 12 per prop and action, with the layered-against-native panel.
 - The status follows section 6: reviewer pass, then the owner's boards, then `ready_for_training`.
 
+## 11C. Coverage after D7, and the next creatures (7 December, night)
+
+**Measured across every dataset** (D2.1, the seven D6 v3 families, D7 human and floating), against 8A's targets (tier A:
+1,000 windows from 20 groups; tier B: 300 from 10).
+
+| Family | Tier A cells met | Tier B cells met | Windows | Thinnest tier A cells (windows / groups) |
+| --- | --- | --- | --- | --- |
+| humanoid | 4 of 18 | 3 of 17 | 21,383 | block 87/41, attack_thrust 84/42, attack_strike 198/45, kick 265/69, punch 282/62, run 300/63, jog 324/56; walk_backward and strafe have the windows but 13–15 groups |
+| quadruped | 0 of 8 | 0 of 9 | 868 | hit_react 0, trot, gallop, turn, die 60/30 |
+| bird | 0 of 10 | 0 of 6 | 438 | turn 0, hit_react 0, bite 0 |
+| dragon | 0 of 12 | 0 of 9 | 660 | trot 0, gallop 0, turn 0 |
+| serpent | 0 of 7 | 0 of 3 | 300 | turn 0, bite 0 |
+| arthropod | 0 of 6 | 0 of 3 | 320 | turn 0, walk_forward 38/22 |
+| marine | 0 of 6 | 0 of 1 | 180 | turn 0, die 0, bite 0 |
+| kaiju | 0 of 6 | 0 of 6 | 480 | turn 0 |
+| floating | 0 of 5 | 0 of 3 | 289 | turn 0, hit_react 0 |
+
+**What the numbers hide.**
+- **Creature groups are rigs, not animators.** Each creature cell's motion comes from one Mesh2Motion clip, moved onto
+  30 rigs and varied. Its "30 groups" are 30 bodies and one performance. Variety needs more sources per family, not more
+  rigs.
+- **Humanoid fighting is thin.** Weapon attacks, blocks, punches and kicks are a fifth or less of the tier A target.
+  Mesh2Motion gives one to six clips per weapon.
+- **Held items:** sword 365 windows; spear 153; shield 132; rifle 114; pistol 75; torch 54; lantern 51; greataxe,
+  staff, dagger, knife and grenade 39 each; bow 25; phone 23; box 22; club 8. There are no wands, hammers, maces,
+  scepters or two-handed swords.
+- **Personas:** 48 words over 17 archetypes. Six archetypes have no measured signs (no 100STYLE seed): warrior, archer,
+  wizard, dwarf, brawler and spirit. The exam reports them unscored.
+
+**Is every game dataset in one format, without the GPU?** Every motion source we have is in the same format, made on
+the CPU:
+- Forge-semantic skeleton;
+- 30 fps;
+- 4 s windows;
+- root over the origin, facing -Y;
+- one manifest contract;
+- one verifier (`verify --profile d2.1`).
+
+The GPU is needed only for:
+- reading RoboMoCap's captions with the local model (its conversion is CPU and running);
+- the visual check of D2.1's 578 queued takes;
+- the D5 baseline;
+- training.
+
+These game assets on disk are not converted yet:
+
+| Asset (local) | What it is | Use | Licence |
+| --- | --- | --- | --- |
+| Mesh2Motion iguana rig, 2 clips (idle, walk) | a sprawling reptile, 108 bones | quadruped recipes: lizards, crocodiles, salamanders | CC0 |
+| KayKit Adventurers and Skeletons | segmented characters with per-part object animation, no armature | exam cast, T1 part labels, short motions after an object-to-bone converter | CC0 |
+| Mesh2Motion creature meshes (cow, crocodile, deer, dog, eagle, giraffe, husky, panda, wolf, whale, T-rex, iguana) | meshes, no animation | T1 and D4 (rig and skin targets), the asset-side exam cast | CC0 |
+| Quaternius Imp, Puglin, modular women, fantasy outfits | meshes, no rig | the same | CC0 |
+| psx-lowpoly characters (Elbolilloduro) | meshes behind Mesh2Motion's human variants | the same | CC0 (itch page) |
+| `3d-models/CC-SA` (bunny, carrot, jay, sintel, sophia) | share-alike meshes; also four of Mesh2Motion's human variants | **excluded**: share-alike is never bundled (owner's licence rule) | CC BY-SA |
+
+**The next creatures, by priority.**
+- **P1** cells many games need.
+- **P2** new body plans that fantasy games use.
+- **P3** after the families above pass.
+
+| Priority | Creatures | Body plan | Source (licence) | Work |
+| --- | --- | --- | --- | --- |
+| P1 | turn, hit reaction and death for every creature family | existing | procedural edits of each family's own clips (D6 edit mode): yaw with stepping, an additive flinch, a fall | builder, CPU |
+| P1 | wolves, big cats, bears, deer, horses, cattle, rabbits, frogs (hop gait) | quadruped | Quaternius animal packs (CC0; owner's download click), Mesh2Motion creature meshes as bodies | owner download, then builder |
+| P1 | lizards, crocodiles | quadruped, sprawling | Mesh2Motion iguana (local) | builder, CPU |
+| P1 | dinosaurs: raptors and T-rex (kaiju); triceratops-like (quadruped) | kaiju, quadruped | Quaternius dinosaur pack (CC0; download); Mesh2Motion T-rex mesh | owner download, then builder |
+| P1 | demons, cyclops, yeti, mushroom men, blob monsters | humanoid, blob | Quaternius monster packs (CC0; download; check the contents) | owner download, reviewer, builder |
+| P1 | more weapon fighting for people | humanoid | other CC0 game animation packs; T2's own samples ranked by the judge (M5) | reviewer picks sources |
+| P2 | angels, demons, fairies, gargoyles with wings | **winged humanoid** (new): two legs, two arms, wings. Today the anatomy rule reads them as birds. | humanoid motion plus the dragon and bird wing clips, grafted | reviewer rule, then builder |
+| P2 | werewolves, minotaurs, satyrs | humanoid with digitigrade legs (new template level) | human motion retargeted through a hock joint (as on the kaiju) | reviewer mapping, then builder |
+| P2 | wyverns, bats | two legs and wings, no arms (today read as bird) | dragon wing clips with bird legs | reviewer rule, then builder |
+| P2 | slimes, blobs, elementals | **blob** (new): a core and a few radial joints | procedural squash, stretch and hop | reviewer family, then builder |
+| P2 | octopus, kraken, squid, jellyfish | **tentacled** (new): radial chains | procedural waves with spring chains | reviewer family, then builder |
+| P2 | scorpions, crabs, flying insects | arthropod with pincers, tail or wings | spider clips plus procedural pincers, tails and wing beats | builder, after a reviewer rule for winged arthropods (today six legs wins) |
+| P3 | centaurs, nagas, mermaids, harpies, arachne | composites | grafts of two families with the gait phase coupled | reviewer design, then builder |
+| P3 | treants, golems of stone | humanoid, heavy and stiff | golem persona plus the body bank | builder |
+| P3 | riders and mounts | two characters | later: needs contacts between rigs | reviewer design |
+
+**Who does what next** (AGENTS.md roles).
+
+| Reviewer (Opus) | Builder (Sonnet) | Data worker (local Qwen; GPU) | Owner |
+| --- | --- | --- | --- |
+| Anatomy rules: winged humanoid, wyvern and bat, winged arthropod; templates: digitigrade humanoid, blob, tentacled | Procedural turn, hit and death fills for every creature family | RoboMoCap captions; then its window, verify and reviewer look | Boards: D2.1, the seven D6 v3 families, D7 human, D7 floating |
+| Exam rules for the new actions (creature turn and hit, cast, dodge, shoot) and the short-clip envelope (floating punches and hits) | Iguana recipes; KayKit object-to-bone converter; creature and character meshes into D4 for T1 | The visual check of D2.1's 578 queued takes | Downloads: Quaternius animal, monster and dinosaur packs; KayKit animations; the Sketchfab token |
+| The kaiju's 100STYLE mapping (human legs onto a hock) | The archetype exam on the exam page; `t2-any` options for the persona and prop ablations | D6 generate-and-judge for gap cells (11A) | The GPU go (with a 400 W cap) for M4 with D7 |
+| M4's recipe and gates with D7: persona ablation, prop tokens, the archetype exam; licence registry entries for Mesh2Motion human and kaiju | The Character Card in Studio's D0, its checks in the requirement judge; a combined coverage page over every dataset | | The default animation style |
+| Reviewer passes on each new set, with pictures | New families once ruled; composites last | | |
+
 ## 12. Handoff to training
 
 When a dataset reaches `ready_for_training`, the training step in `docs/plan.md` takes over ("Training roadmap"):
