@@ -59,6 +59,20 @@ RECIPES = {
                   "uniform_timestep_fraction": 0.0, "root_loss_weight": 0.0},
         "exam_every": None,
     },
+    "t2-any": {
+        "milestone": "M4",
+        "what": "T2 v2 (29.9M: 384 wide, 6 layers) on D2.1 and D6 v3, every family, 4 s windows",
+        # D1.1 (2 s windows of CMU and ACCAD) is left out: D2.1 holds the same sources at 4 s. Every dataset must be
+        # ready_for_training, so the recipe waits for the owner's boards (plan, M4).
+        "datasets": ["train/t2-motion-data-v2.1", "train/d6-v3/dragon", "train/d6-v3/quadruped", "train/d6-v3/bird",
+                     "train/d6-v3/serpent", "train/d6-v3/arthropod"],
+        "run": "train/m4-t2-any",
+        "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,
+                  "family_root_stats": True, "text_tokens": True},
+        "train": {**T2_BASE, "depth": 6, "v2": True, "steps": 50000, "warmup": 1000, "schedule": "wsd",
+                  "save_every": 2500, "log_every": 100},
+        "exam_every": 10000,
+    },
 }
 
 
@@ -86,9 +100,26 @@ def preflight(log) -> None:
         f"python.exe ({sys.executable}); the trainer's memory cap covers PyTorch's own allocations")
 
 
-def build_cache(dataset: Path, cache: Path, options: dict, log) -> dict:
+def build_cache(dataset: Path | list[Path], cache: Path, options: dict, log) -> dict:
     from .data import compute_stats, embed_cache
-    from .manifest import build_cache_from_manifest, check_dataset
+    from .manifest import build_cache_from_manifest, build_cache_from_manifests, check_dataset
+
+    if isinstance(dataset, list):                              # several datasets (M4): one merged cache
+        index_path = cache / "index.json"
+        if index_path.exists():
+            for item in dataset:
+                check_dataset(item)
+            index = json.loads(index_path.read_text(encoding="utf-8"))
+            log(f"cache ready: {len(index['clips'])} clips ({cache})")
+            return index
+        log(f"building the cache from {len(dataset)} datasets (CPU)")
+        index = build_cache_from_manifests(dataset, cache, retarget_per_window=options.get("retarget_per_window", 1),
+                                           native=options.get("native", True), screen=options.get("screen", False),
+                                           window=options.get("window", 60), log=log)
+        compute_stats(cache, window=options.get("window", 60), separate_root=options.get("separate_root_stats", False),
+                      family_root=options.get("family_root_stats", False))
+        embed_cache(cache, tokens=options.get("text_tokens", False))
+        return index
 
     index_path = cache / "index.json"
     if index_path.exists():
@@ -170,14 +201,15 @@ def main() -> None:
         return
     spec = RECIPES[args.recipe]
     root = data_root()
-    dataset = args.dataset or root / spec["dataset"]
+    dataset = args.dataset or ([root / d for d in spec["datasets"]] if "datasets" in spec else root / spec["dataset"])
     run = args.run or root / (spec["run"] + ("-smoke" if args.smoke else ""))
     cache_options = dict(spec["cache"])
     if args.separate_root_stats:
         cache_options["separate_root_stats"] = True
     if args.retarget_per_window is not None:
         cache_options["retarget_per_window"] = args.retarget_per_window
-    cache = args.cache or root / "train" / "caches" / (f"{dataset.name}-rt{cache_options['retarget_per_window']}"
+    cache_name = args.recipe if isinstance(dataset, list) else dataset.name
+    cache = args.cache or root / "train" / "caches" / (f"{cache_name}-rt{cache_options['retarget_per_window']}"
                                                        + ("-screened" if cache_options.get("screen") else "")
                                                        + ("-rootstats" if cache_options.get("separate_root_stats") else ""))
     variant = "".join([f"-rt{args.retarget_per_window}" if args.retarget_per_window is not None else "",

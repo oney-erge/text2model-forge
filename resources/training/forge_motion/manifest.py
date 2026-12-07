@@ -457,7 +457,10 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
         if not base["caption"]:
             raise ValueError(f"row {row['row_id']}: no canonical caption")
         variants = [("native", spec, clip, None)] if native else []
-        for target_index in rng.choice(len(targets), size=min(retarget_per_window, len(targets)), replace=False):
+        # The Forge-rig copies are humanoid fixtures: a creature row keeps its own rig (and its other skeletons come
+        # from D6 v3's rig augmentation), instead of failing a humanoid retarget every time.
+        copies = min(retarget_per_window, len(targets)) if spec.family in ("humanoid", "biped", "") else 0
+        for target_index in rng.choice(len(targets), size=copies, replace=False):
             key, target = targets[int(target_index)]
             moved, quality = retarget_window(spec, clip, target)
             if moved is None:
@@ -498,3 +501,45 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
     log(f"cache: {len(clips)} clips from {len(rows)} rows on {len(skeletons)} skeletons; rejected {rejected}; "
         f"screened {screened}; ASF placement fixed on {asf_fixed}; licence {licence['use']}")
     return index
+
+
+def build_cache_from_manifests(datasets: list[Path], out: Path, *, log=print, **options) -> dict:
+    """One cache from several accepted datasets (M4: D2.1 and D6 v3's families). Each dataset is cached in its own
+    folder under ``out`` by ``build_cache_from_manifest`` (every rights, split and window check applies to each), and
+    the indexes are merged; clip and skeleton files keep their folder in their path."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    merged: dict | None = None
+    for dataset in datasets:
+        dataset = Path(dataset)
+        folder = dataset.name if dataset.parent.name not in ("train",) else dataset.name
+        if (out / folder).exists() and any(dataset.name == other.name for other in datasets if other != dataset):
+            folder = f"{dataset.parent.name}-{dataset.name}"
+        index = build_cache_from_manifest(dataset, out / folder, log=log, **options)
+        for clip in index["clips"]:
+            clip["file"] = f"{folder}/{clip['file']}"
+            clip["dataset"] = folder
+        skeletons = {key: {**value, "file": f"{folder}/{value['file']}"} for key, value in index["skeletons"].items()}
+        if merged is None:
+            merged = {**index, "dataset": [str(dataset.resolve())], "manifest_sha256": {folder: index["manifest_sha256"]},
+                      "splits_sha256": {folder: index["splits_sha256"]}, "skeletons": skeletons, "sources": index["sources"]}
+            continue
+        if index["window"] != merged["window"]:
+            raise ValueError(f"{dataset}: window {index['window']} against {merged['window']}")
+        merged["dataset"].append(str(dataset.resolve()))
+        merged["manifest_sha256"][folder] = index["manifest_sha256"]
+        merged["splits_sha256"][folder] = index["splits_sha256"]
+        merged["clips"] += index["clips"]
+        for key, value in skeletons.items():
+            merged["skeletons"].setdefault(key, value)
+        merged["sources"] = sorted(set(merged["sources"]) | set(index["sources"]))
+        for split, actions in index.get("census", {}).items():
+            for action, count in actions.items():
+                merged["census"].setdefault(split, {}).setdefault(action, 0)
+                merged["census"][split][action] += count
+    if merged is None:
+        raise ValueError("no datasets")
+    merged["licence"] = weights_licence(merged["sources"])
+    (out / "index.json").write_text(json.dumps(merged, indent=1), encoding="utf-8")
+    log(f"cache: {len(merged['clips'])} clips from {len(datasets)} datasets; licence {merged['licence']['use']}")
+    return merged
