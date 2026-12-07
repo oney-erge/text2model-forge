@@ -2246,6 +2246,174 @@ against the owner. `calibrate` is a floor, not the calibration: the owner's pilo
         (`d6-v3/scripts/regen_all.py`): every earlier row came back with the same motion, only the 694 captions of
         travelling recipes changed, and the board GIFs with a changed caption were re-rendered.
 
+## 11B. D7: characters, held items and new body plans (7 December)
+
+This is the data half of `docs/plan.md`, "Characters from words". The goal is that T2 learns what an ogre, an elf,
+a knight with sword and shield, a djinn or a kaiju moves like. Everything here is CPU work, except the data AI's
+visual reading, which needs the owner's GPU go.
+
+**Sources** (all ✅; record each in the dataset survey with `all` before use):
+
+| Source | What | Licence | Where |
+| --- | --- | --- | --- |
+| Mesh2Motion human library | 250 clips at 24 fps (combat 85, ranged 24, idles 24, locomotion 55, reactions 11, zombie 9; 87 from Quaternius), 29 body variants | CC0 (assets), MIT (code) | `t2mf-native/data/mesh2motion/app/static/assets/human` |
+| Mesh2Motion kaiju | 10 clips: Walk, Walk RM, Idle, Roar, Attack, Tail Attack, Hit, Death, Swim, Rest Pose | CC0 | `.../assets/kaiju`; T-rex model in `assets/3d-models` |
+| Mesh2Motion props | 13 categories (sword, shield, axe, bow, arrow, dagger, fist weapon, halberd, hammer, spear, staff, wand, guns), each prop with its size | CC0 | `.../assets/props`, `props_manifest.json` |
+| KayKit and Quaternius packs | adventurers (knight, barbarian, mage, rogue), skeletons, imp, puglin, modular characters | CC0 | `assets/CC0-packs` (exam cast and T1's D4) |
+| D2.1 100STYLE | 4,921 rows over 100 styles | CC BY 4.0 | D2.1 manifest |
+
+**D7.1 Convert the human library.**
+
+- Export each clip with the rig through headless Blender, as `d6-v3/export_rigs.py` does for the creature rigs.
+- Map the bones to F2's names with `reference.ROLE_MAPS`.
+- Write one row per clip, then the usual D2.1 windows (4 s; a shorter clip is one window).
+- **Action and props table.** The builder writes it once, and the reviewer checks it. Each clip gets:
+  - its taxonomy action;
+  - its held items: category, hand, grip;
+  - its source style (`keyframed`, or `mocap` for the 16 clips tagged motion-capture).
+
+  For example:
+  - `idle-sword`: idle, sword in the right hand;
+  - `sword-block`: block, sword in the right hand;
+  - `idle-shield`: idle, shield in the left hand;
+  - `bow-pull`: shoot_bow, bow in the left hand;
+  - `polearm-run`: run, polearm with two hands;
+  - `rifle-walk`: walk_forward, rifle with two hands;
+  - `idle-torch`: idle, torch in the right hand;
+  - `walk-carry`: walk_forward, a box with two hands.
+- A clip with no clear action (dab, golf, fishing, driving) is kept with its own caption only, as open vocabulary.
+- **Root.** `-rm` clips keep their root motion. In-place clips are captioned in place, as D2.1's convention.
+- **Bodies.** Every row is retargeted onto at least three bodies from the body bank (D7.3), through M1's copy gate.
+
+**D7.2 Movement qualities and the lexicon.**
+
+- `learn/motion_qualities.py` measures every row of D2.1, D7 and D6 v3: cadence, stride, speed, bob, impact, stance
+  width, lean, posture height, arm swing and jerk (`docs/plan.md` lists the definitions).
+- The lexicon is `resources/registry/archetypes.json`. Per archetype it gives:
+  - the family;
+  - the builds;
+  - the allowed quality ranges (measured as the 10th to 90th percentile of its seed styles' rows, widened by 10%);
+  - its seed styles or clips;
+  - whether it is held out for the exam.
+- **Starting rows:**
+
+| Archetype (exam held-outs in brackets) | Family | Build | Qualities | Seeds |
+| --- | --- | --- | --- | --- |
+| ogre, troll, giant, brute (cyclops, yeti) | humanoid | heavy, hulking | slow, heavy impact, wide stance, hunched | 100STYLE Heavyset, BigSteps, LegsApart, BeatChest; `walk-large`, `two-handed-overhead-slam`, `attack-ground-pound` |
+| orc, barbarian, warrior (minotaur) | humanoid | heavy, average | swagger, wide stance | Angry, Proud; two-handed swings, sword combos, `fighting-idle` |
+| knight, soldier, guard (paladin) | humanoid | average | upright, measured | March, Proud; sword-and-shield idles, `sword-block`, `shield-dash-rm`, `walk-formal` |
+| elf, fairy, sprite (nymph) | humanoid | slight | light, quick, graceful | FairySteps, Tiptoe, GracefulArms, Elated; bow clips for archers |
+| rogue, thief, assassin, ninja | humanoid | slight, average | crouched, quiet, quick | Crouched, OnToesCrouched; `walk-stealth`, `run-stealth`, `crouch-walk`, `dagger-stab` |
+| wizard, mage, sorcerer | humanoid | slight, average | upright, casting | spell clips, `staff-combo`, `staff-spin`, `two-hand-blast` |
+| old wizard, elder, hermit | humanoid | slight | slow, bent, walking stick | Old, WalkingStickLeft, WalkingStickRight, BentForward |
+| king, queen, noble | humanoid | average | slow, upright, proud | Proud, ArmsBehindBack; `walk-formal` |
+| zombie (ghoul, mummy) | humanoid | any | shambling, arms out, dragging | Zombie, DragLeftLeg, DragRightLeg, LimpLeft, LimpRight; `zombie-*` |
+| golem, robot, construct | humanoid | heavy | stiff, mechanical | Robot, Stiff |
+| goblin, imp, gremlin | humanoid | small | quick, hunched, jittery | Crouched, OnToesBentForward, Chicken |
+| djinn, genie, ghost, wraith (banshee) | floating humanoid | any | hovering, drifting | `levitate-idle`, `levitate-entrance`, spell clips |
+| kaiju, lizardfolk, dragonborn | kaiju | heavy | stomping, tail swing | Mesh2Motion kaiju; Dinosaur, Heavyset |
+
+- The data AI may propose new archetypes from the survey's character lists. The reviewer accepts each with its
+  seeds, and the code measures its ranges.
+
+**D7.3 Body bank.**
+
+- Parametric humanoid proportions from the Forge fixture generator: leg, arm, torso and neck length, shoulder and
+  hip width, and height.
+- Named presets: ogre, dwarf, goblin, elf, giant, child.
+- Mesh2Motion's 29 variants.
+- Each body records its height in metres and its build.
+- Rows are retargeted onto bodies whose build the row's persona allows. A Heavyset walk goes onto ogre and brute
+  bodies, never onto a sprite.
+
+**D7.4 Persona captions.**
+
+- A row gets at most two persona captions. Each is drawn from archetypes whose ranges hold every one of the row's
+  measured qualities, and whose builds include the row's body.
+- Wording: "An ogre lumbers forward." The verb comes from the archetype's quality words, and the action stays the
+  taxonomy's. Held items join the caption: "A knight walks forward, sword in the right hand and shield raised."
+- The data AI may write the persona caption. Code then checks that the archetype and action in the text match the
+  row's labels, which is the agreement rule (8.0a).
+- The plain caption stays. Persona captions are kept apart (`text.persona_captions`), so M4 can train with them and
+  without them.
+- Held-out archetypes never appear in any caption.
+
+**D7.5 Held-item locomotion synthesis (D6 edit mode).** This is how games build sword-and-shield locomotion: the
+lower body comes from a walk, the upper body from a hold pose.
+
+- **Hold poses:** `idle-sword`, `one-hand-weapon-idle`, `idle-shield`, `polearm-idle`, `rifle-idle`, `pistol-idle`,
+  `idle-torch`, `idle-lantern`, `walk-carry`, and the bow and staff idles.
+- **Locomotion:** D2.1 and D7 walks, runs, strafes and backward walks, persona styles included.
+- **Layering:**
+  - from the shoulder down, the holding arm takes the hold pose;
+  - the source's clavicle and spine swing are kept, scaled by 0.3, so the item moves with the body;
+  - with two hands, the second hand is solved by IK to the prop's second grip point.
+- **Code judge (each check must pass):**
+  - the prop is rigid in the hand in every frame (true by construction, but checked);
+  - prop capsules pass through body capsules in ≤ 2% of frames;
+  - the feet keep the source's contacts;
+  - a two-handed grip keeps both hands within 0.02 h of their grip points.
+- **Validation before scale.** Five native Mesh2Motion clips are re-made by layering from their own idle and a plain
+  walk: `polearm-run`, `rifle-walk`, `rifle-run`, `pistol-walk` and `sword-dash-rm`. The board shows each beside the
+  native clip. The owner or the reviewer must prefer the layered clip, or call it equal, in at least 4 of 5.
+- **Cap:** layered rows are at most three times the native rows for the same prop and action. M4's with-and-without
+  test covers them, as for all of D6.
+
+**D7.6 Kaiju (D6 v3's seventh family).**
+
+- **Template:** pelvis, spine and neck leaning forward, head with jaw, two arms (short or long), digitigrade or
+  plantigrade legs, and a tail of 6–10 joints. The L1 to L3 levels are as for the other families.
+- **Rig generator:** proportions from upright kaiju to horizontal-spined theropod. Mesh2Motion's kaiju and T-rex give
+  the layouts.
+- **Recipes:**
+
+| Recipe | Source | Notes |
+| --- | --- | --- |
+| walk_forward | `kaiju:Walk RM` | with root motion |
+| walk in place | `kaiju:Walk` | captioned in place |
+| idle | `kaiju:Idle` | |
+| roar | `kaiju:Roar` | |
+| bite or claw | `kaiju:Attack` | whichever the clip shows; the reviewer reads it |
+| tail_swing | `kaiju:Tail Attack` | |
+| hit_react | `kaiju:Hit` | |
+| die | `kaiju:Death` | |
+| swim | `kaiju:Swim` | at depth, as marine |
+
+- **Second source:** 100STYLE Dinosaur and Heavyset walks, retargeted from the human legs, spine and arms. The tail
+  is a spring chain (method J) and the stride is retimed for size.
+- **Anatomy rule:** two legs and a tail of three or more joints make a kaiju. Rows already labelled humanoid that
+  have such a tail are relabelled, and the count is reported.
+- **Taxonomy:** subject "A kaiju". Kaiju is added to idle, walk, turn, roar, bite, claw, tail_swing, hit_react, die and
+  swim.
+- **Family token:** kaiju goes before "other" in `forge_motion/families.py`. No v2 checkpoint exists yet, so the
+  order can still change.
+
+**D7.7 Floating humanoid.**
+
+- **Template:** the humanoid upper body. The lower body is either nothing or a smoke tail of four to six joints.
+- **Motion:**
+  - Mesh2Motion's levitate and spell clips;
+  - humanoid upper-body motion (gestures, attacks, casting, idles) with the legs dropped;
+  - a root that hovers 0.2–0.6 h above the ground with a slow bob;
+  - a spring-chain tail.
+- **Actions:** idle (hover), drift forward, turn, cast, attack, hit_react and die (dissolve or sink).
+- Its exam rules go in `forge_motion.exam_rules`, with a positive clip and a negative clip each.
+
+**D7.8 Contract additions** (section 5; the shared verifier learns them):
+
+- `props`: a list of held items, each with socket, category, length in metres, mass in kilograms, grip and hand;
+- `source_style`: `mocap`, `keyframed` or `synthetic`;
+- `body`: bank id, height in metres, build;
+- `text.persona_captions`: a list of strings;
+- `qualities`: the measured movement qualities.
+
+**D7.9 Boards and status.**
+
+- Per family, as D6 v3: kaiju and floating humanoid.
+- One persona board: 12 rows per archetype, each shown with its persona caption.
+- One held-item board: 12 per prop and action, with the layered-against-native panel.
+- The status follows section 6: reviewer pass, then the owner's boards, then `ready_for_training`.
+
 ## 12. Handoff to training
 
 When a dataset reaches `ready_for_training`, the training step in `docs/plan.md` takes over ("Training roadmap"):

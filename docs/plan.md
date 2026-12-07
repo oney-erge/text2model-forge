@@ -2275,7 +2275,7 @@ budgets belong to M4.
 | **M2** T3 critic | D1.1 cache plus corruptions | `go t3-loco`, about 30 min | Held-out clip AUC ≥ 0.9 for every corruption kind, frame AUC ≥ 0.95 | T3 scores every M1 sample, screens D2.1, and joins D6's code judge | Raise severities (D3 9.4) and retrain |
 | **M3** T1 finds props in fused statues | D4 (Source B fused props) | recipe to add once D4 exists, about 4–8 h | On the warrior statue, sword recall ≥ 50% with ≤ 10% of body points called rigid; held-out fused-prop recall ≥ 70% | T1 v2 with the pretrained backbone toward the plan's targets (90% / 2%) | Generator-style artefacts (re-rendered through TRELLIS) before any longer run |
 | **MS** synthetic pilot | D6 pilot: quadruped trot and humanoid sword attack (`docs/data-curation-plan.md` 11A) | the D6 loop on local models (tooling built 5 December; `calibrate` passes first); about a day of LLM time, CPU synthesis | The visual judge agrees with the owner on ≥ 85% of 200 pilot cards, accepts ≤ 10% of what the owner rejects, and ≥ 50 accepted clips per cell | D6 at scale over 8A's gap list, family by family, re-checking agreement on 24 cards per family | Fix the rubric, the views or the judge model. Still failing: fill the gaps by own capture and procedural gaits only |
-| **M4** T2 broad | D2.1 + D1.1 + D6 (capped, 11A) + D5 | build the T2 v2 items first; 31M for about 1 day, then 120M (D2.1: at most about 51K windows; RoboMoCap adds more) | Humanoid exam action checks pass at least as often as the UniMate baseline. The owner prefers T2 in ≥ 50% of blind pairs. Open-prompt exam ≥ 60% judged right. Every creature family passes on ≥ 1 of 3 seeds. Trained with and without D6: D6 must win on its target cells (≥ 60% blind preference) and lose nowhere | M5 | More data for each failing cell, in 8A's filling order (another ✅ source, own capture, D6), not more steps |
+| **M4** T2 broad | D2.1 + D1.1 + D6 (capped, 11A) + D7 (11B) + D5, with the archetype exam ("Characters from words" below) | build the T2 v2 items first; 31M for about 1 day, then 120M (D2.1: at most about 51K windows; RoboMoCap adds more) | Humanoid exam action checks pass at least as often as the UniMate baseline. The owner prefers T2 in ≥ 50% of blind pairs. Open-prompt exam ≥ 60% judged right. Every creature family passes on ≥ 1 of 3 seeds. Trained with and without D6: D6 must win on its target cells (≥ 60% blind preference) and lose nowhere | M5 | More data for each failing cell, in 8A's filling order (another ✅ source, own capture, D6), not more steps |
 | **M5** post-training | M4 plus T3 v2; T2 as the generator in the D6 loop | T2 writes clips for gap and open prompts; the code judge, T3 and the visual judge rank them into pairs; DPO then Flow-GRPO, half to one day | Blind win rate up ≥ 10 points with no exam regression | M6 | Stop when the reward rises but the win rate does not |
 | **M6** release | every training row is ✅ by construction (`docs/dataset-survey.md`) | retrain the winning recipes from scratch on the final data | Matches the best M4 or M5 checkpoint on the exam | Wire into Studio D4–D7 (Phase 4) | Fix the failing cells; never add a non-✅ source to close a gap |
 
@@ -2301,6 +2301,180 @@ budgets belong to M4.
 - Loops are made at export from a generated clip (best cycle plus crossfade) until M4's loop conditioning exists.
 - Every trained model is examined only through `forge_motion.exam` and its page, so all checkpoints, runs and
   recipes compare on the same rigs, prompts and seeds.
+
+#### Characters from words: archetypes, held items and new body plans (7 December)
+
+**The goal.** The owner describes a character in words, for example "an ice ogre with a club", "a female elf
+archer", "a djinn" or "a kaiju". Forge builds the asset and then animates it, and the motion fits the character:
+
+- an ogre lumbers;
+- an elf moves lightly;
+- a knight walks with the sword held and the shield up;
+- a djinn floats;
+- a kaiju stomps and swings its tail.
+
+A word the motion data never used, such as "yeti" or "minotaur", should still give a sensible motion, because the
+language model knows what a yeti is. This section adds that to the work above. It changes no milestone's order. The
+data side is `docs/data-curation-plan.md` section 11B (D7).
+
+**What exists and what is missing.** T2 v2 already conditions on text, the named skeleton and a family token. The
+data teaches it families and actions, but not characters:
+
+- every humanoid caption says "A person";
+- nothing records what a hand holds;
+- every body is a human mocap body or one of 22 Forge fixtures.
+
+So today "an ogre walks" and "an elf walks" give the same motion on the same skeleton.
+
+**Three layers.**
+
+1. **The Character Card says what the character is.** Before any stage runs, the 9B turns the brief (or a reference
+   image) into a typed card:
+   - the body plan: a family (humanoid, kaiju, floating humanoid, quadruped and so on), with legs, arms, tail and
+     wings counted;
+   - size: standing height in metres, and build (slight, average, heavy, hulking);
+   - how it gets around: walks, hovers, flies, swims or slithers;
+   - movement qualities from a fixed list: heavy or light, slow or quick, smooth or jerky, upright or hunched, wide
+     or narrow stance, swagger, stiff (a construct), shambling (undead), graceful;
+   - held and worn items, each with its hand or socket, its grip (one hand, two hands, on the shoulder, at the hip),
+     and a rough length and mass;
+   - looks that do not change motion (ice, fire, colours), listed so that nothing downstream acts on them;
+   - a canonical motion caption in the training vocabulary (below, "Text the model has never seen").
+
+   The card extends F1's Behaviour Sheet; it is not a new contract. It feeds:
+   - the concept and mesh prompts (D0–D2);
+   - the skeleton the rig stage must find (T1 and F2);
+   - the motion request.
+
+   At the end the 9B judges every card field as a requirement, from measured numbers and chosen frames: the sword
+   stays in the right hand and rigid in every frame, and the ogre's measured gait is heavy. A failure changes an
+   input (seed, guidance, the canonical caption, the grip, the retime), as for every other requirement.
+
+2. **The motion model learns characters** (T2 training data, the main work here).
+   - **Persona captions.** Each training row keeps its plain caption ("A person walks heavily forward.") and gains
+     persona captions ("An ogre lumbers forward."). A persona comes from an archetype lexicon and is given only to
+     rows whose measured movement qualities fit it. The lexicon covers about 80 archetypes, each with its allowed
+     qualities and builds.
+     - D2.1 already holds 4,921 100STYLE rows over 100 styles, 40–60 each.
+     - The styles map to archetypes:
+       - Heavyset, BigSteps and BeatChest: ogre, troll, giant, brute;
+       - Dinosaur: lizardfolk, kaiju-like;
+       - Zombie, DragLeftLeg and LimpLeft: zombie, ghoul;
+       - Old and WalkingStick: old wizard, elder;
+       - Proud and March: king, soldier;
+       - Robot and Stiff: golem, robot;
+       - FairySteps, Tiptoe and GracefulArms: fairy, elf, sprite;
+       - Crouched and OnToesCrouched: goblin, thief.
+   - **Bodies.** Each row is retargeted onto bodies that fit its persona, from a body bank:
+     - parametric proportions: an ogre is wide, long-armed and short-necked, an elf tall and slender, a dwarf or a
+       goblin short-legged;
+     - Mesh2Motion's 29 human variants, including female, monster and zombie bodies.
+
+     The retargeter and the per-copy gate (travel, ankle height, slide) already exist from M1's Forge copies.
+   - **Held items.** Each held item becomes a prop token in T2 v2's Behaviour Sheet tokens: socket joint, category,
+     length, mass, and one hand or two.
+     - Rows that hold something carry their tokens.
+     - Prop dropout (tokens removed, caption kept) also teaches the text route.
+     - At run time T1 or the sheet supplies the tokens, so the motion follows what the asset really holds, even
+       when the brief did not mention it.
+   - **Size and weight.** Giants take longer in seconds. At equal Froude number, stride rate scales with
+     1/√height:
+     - a 3 m ogre steps 0.76 times as often as a 1.75 m person;
+     - a 50 m kaiju steps 0.19 times as often.
+
+     First, `forge_motion.deliver` retimes the clip from the card's height. The model learns size itself only if
+     the exam shows that retiming is not enough.
+   - **Animation style.** Game animation is keyframed, snappy and exaggerated; mocap is realistic. A source-style
+     token (mocap, keyframed, synthetic) keeps the model from averaging the two, and the card can ask for either.
+
+3. **New body plans.** Each is a family with a template, a rig generator, a taxonomy row and reference motion, as
+   marine was built in D6 v3.
+   - **Kaiju** (approved 7 December): a two-legged body with a heavy tail, covering kaiju, lizardfolk, dragonborn and
+     raptor-like monsters.
+     - Mesh2Motion's CC0 kaiju has 10 clips: walk (in place and with root motion), idle, roar, attack, tail attack,
+       hit, death, swim and a rest pose.
+     - 100STYLE's Dinosaur and Heavyset walks are retargeted onto kaiju rigs, with the tail driven by method J's
+       spring chain.
+     - The anatomy rule: two legs and a tail of three or more joints make a kaiju, not a humanoid.
+   - **Floating humanoid** (djinn, genie, ghost, wraith, lich): a humanoid upper body with no legs, or with a smoke
+     tail.
+     - Sources: Mesh2Motion's levitate and spell clips, and humanoid upper-body motion with the legs removed.
+     - The root hovers, and the tail is a spring chain.
+   - **Later, composites:** centaur (quadruped body, humanoid torso), naga (serpent body, humanoid torso), harpy
+     (humanoid with wings), four arms. These graft two families' motion with the gait phase coupled. They come after
+     the single families pass.
+
+**Data found today: Mesh2Motion's human library.** The local copy is `t2mf-native/data/mesh2motion` (assets CC0;
+the app's README and `LICENSE-CC0.MD`). It holds:
+
+- 250 humanoid clips: 85 combat, 24 ranged, 24 idles, 55 locomotion, 11 reactions, 9 zombie; 87 come from
+  Quaternius;
+- the held items they use: sword, shield, bow, staff, spear, polearm, dagger, dual wield, two-handed swings, pistol,
+  rifle, torch and lantern;
+- character clips: `walk-large`, `walk-female`, `run-female`, `walk-stealth`, `drunk-walk`, levitate and spell
+  clips;
+- 29 body variants;
+- a props library: 13 categories, each prop with its size;
+- KayKit and Quaternius CC0 character packs (knight, barbarian, mage, rogue, skeletons, imp).
+
+This fills 8A's emptiest humanoid cells (weapon attacks, block, hit reactions, deaths), which the plan had left to
+our own capture. It is keyframed game animation at 24 fps, so it enters with the source-style token and is never
+mixed in unmarked. It also feeds T1's D4: separate props on rigged bodies are exactly the input of the fused-prop
+augmentation.
+
+**Text the model has never seen.** Two routes, and both are built.
+
+- **The 9B rewrites the brief,** which works from the first day. The card carries a canonical motion caption in the
+  training vocabulary. For example, "a djinn drifts toward the door" becomes "A floating humanoid drifts forward,
+  arms crossed." T2 gets both the user's words and the canonical caption, and the 9B's world knowledge answers
+  "what is a djinn".
+- **The model generalises** from persona captions. M4 adds an ablation: CLIP ViT-B/32 token states (current)
+  against a stronger, permissively licensed text encoder. The archetype exam picks the winner.
+
+**Movement qualities, measured.** One code module (`learn/motion_qualities.py`) measures every clip:
+
+- cadence, also in Froude-normalised time;
+- stride length and speed in h;
+- vertical bob, and foot-strike impact (vertical deceleration at contact);
+- stance width, trunk lean and posture height;
+- arm-swing amplitude;
+- smoothness (jerk).
+
+The same numbers gate persona captions, fill the card's checks, score the exam and go to the 9B judge. The lexicon
+gives each archetype's ranges in these units, measured from the data rather than guessed.
+
+**The archetype exam** (added to D5 and frozen). It measures wherever it can, rather than judging by eye.
+
+| Check | What | Pass |
+| --- | --- | --- |
+| Held-out words | 30 archetypes in no training caption (cyclops, yeti, minotaur, nymph, ghoul, mummy, paladin and others), each with a quality range from the lexicon | ≥ 70% inside the range on 2 of 3 seeds |
+| Contrast pairs | ogre against elf, zombie against knight, giant against goblin | the measured quality moves the right way in ≥ 90% of pairs |
+| Invariance pairs | ice ogre against fire ogre, red dragon against blue dragon | qualities within the seed-to-seed spread |
+| Held items | the prop in its hand and rigid in every frame; blade through the body; two-handed grips | 100%; ≤ 2% of frames; both hands on |
+| New families | each family's ruled actions on the template rigs | as M4's exam |
+| Owner board | 40 open character prompts, end to end (asset, rig, motion) | ≥ 80% named right from the GIFs |
+
+**Phases.**
+
+| Phase | Work | Runs on | Time (estimate) | Gate |
+| --- | --- | --- | --- | --- |
+| C1 | Kaiju family in D6 v3. Mesh2Motion human library converted (D7) with its props labelled. `motion_qualities`. Lexicon v1, measured on 100STYLE and Mesh2Motion. Body bank. | CPU, now | 2–3 days | verify passes; kaiju board; lexicon page; reviewer pass |
+| C2 | Persona captions on D2.1 and D7. Held-item locomotion synthesis (11B). Floating humanoid family. Character Card schema, and the 9B card writer with its canonical caption. | CPU; the 9B needs the owner's GPU go | about 3 days | card writer gets 50 briefs' fields right ≥ 90% (owner checks 20) |
+| C3 | T2 v2 with prop tokens, persona captions and the new families. Archetype exam. Text-encoder ablation. Froude retime at delivery. | GPU, after the owner's go | 1–2 GPU days | the archetype exam, with M4's gate |
+| C4 | End to end on an exam cast: KayKit knight, barbarian, mage and rogue; Mesh2Motion kaiju and T-rex; Quaternius imp; plus 40 open prompts. The 9B judges every card field. Then composites. | GPU | about 2 days | the owner's board: ≥ 80% named right |
+
+C1 and C2 run on the CPU now, beside the Afterimage campaign. C3 is M4 with these additions; M4 waits for the
+owner's boards in any case.
+
+**Women and men.** A female character's motion comes from her body's proportions (the asset) and from sources that
+record the performer: Mesh2Motion's `walk-female` and `run-female`, ACCAD's Female1, and 100STYLE's performer. A
+caption says "a woman" only where the source records it. No gait rule is invented from gender.
+
+**Owner decisions.**
+
+1. The default animation style for game characters: keyframed game style or mocap realism. Recommendation:
+   keyframed for game characters, mocap when the brief says "realistic".
+2. The GPU go for C2's 9B work and for C3, when the Afterimage campaign allows.
 
 ### General-purpose joints, deformation and motion: 1 December priority addendum
 
