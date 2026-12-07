@@ -2286,7 +2286,8 @@ budgets belong to M4.
     about 51,000 windows before any are dropped. The "95K" counted every window start; the profile keeps at most 6
     per take.
     - RoboMoCap (200+ h, CC BY 4.0, joining 7 December) roughly quadruples the hours.
-    - D6 v3 adds 2,529 creature windows (11A item 13; 2,584 accepted, 55 arthropod rows cut by the 15% cap).
+    - D6 v3 adds 2,709 creature windows over six families (11A item 13; marine added 7 December, 55 arthropod rows cut
+      by the 15% cap).
   - **Gaps:** creatures, weapon attacks, hit reactions, deaths and open prompts. They are filled in 8A's order:
     another ✅ source, then our own capture, then D6 synthetic motion (generate and judge, with local models).
   - **Synthetic data has to prove itself:** M4 runs with D6 and without it.

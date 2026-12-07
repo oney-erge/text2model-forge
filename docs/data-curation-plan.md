@@ -55,7 +55,7 @@ if it fails. Never guess around a failed step: report it.
 | D4 | CPU pilot has six geometry-checked candidate records from three rights-resolved humanoids. Headless voxel fusion made tiny disconnected fragments in three variants. The cleanup alternates preserve one connected mesh, joint containment, skin weights, and the part labels. | Build the larger set with the planned five-prop holdout and visual review. The six pilot records remain review evidence. See `t1-anatomy-data-v1/cpu-pilot-20261206/REPORT.md`. |
 | D5 | The owner approved all 100 open prompts on 6 December. The current nine rigs and prompts are frozen. An exact holdout audit of 10,599 saved windows, 329 M1 cache skeletons and 31,555 text records found no frozen-rig or open-prompt matches. One of 156 canonical UniMate pairs was run as a CPU smoke test and its clip hash is excluded. | Complete the 156-pair baseline on the queued GPU run after M1. Recheck overlap on the full D2.1 manifest and later add held-out UniML3D rigs. The audit and CPU sample are in `exam-set-v1/review/audit-20261206/`. |
 | D6 synthetic | v1 trot 51/65, strike 64/65. The owner-board audit (6 December) verified 20/28 agreement and 4/24 false accepts among accepted clips with owner decisions. All four received full visual scores for the action and missed a requested style. Saved cases and frames are in `d6-pilot-v1/review/audit-20261206/`. v2 style calibration was unfit, and v2 stopped for GPU memory before producing a clip. | Retest the already authorized unstyled v2 pilot on an idle GPU and score its blind board before scaling D6 (11A). |
-| D6 v3 | `ready_for_owner_review` (7 December): reference-anchored synthetic motion, 2,529 rows over five families (dragon 660, quadruped 829, bird 420, serpent 300, arthropod 320), each passing `verify --profile d2.1`; `d6-v3/REVIEWER.md`. | The owner's boards, one per family (`d6-v3/<family>/review/board/index.html`). |
+| D6 v3 | `ready_for_owner_review` (7 December): reference-anchored synthetic motion, 2,709 rows over six families (dragon 660, quadruped 829, bird 420, serpent 300, arthropod 320, marine 180), each passing `verify --profile d2.1`; `d6-v3/REVIEWER.md`. | The owner's boards, one per family (`d6-v3/<family>/review/board/index.html`). |
 
 **D2.1 measured trial audit (6 December).** The trial is separate from the full run. Its 7,010 rows come from
 2,317 takes and 14 groups (SAM 6,630 rows from 12 groups; motion matching 380 rows from 2 groups). The verifier
@@ -2182,8 +2182,9 @@ against the owner. `calibrate` is a floor, not the calibration: the owner's pilo
         - **The owner's boards**, 24 GIFs per recipe: `t2mf-native/train/d6-v3/<family>/review/board/index.html`
           (`python -m text2model_forge.learn.synth.v3_board --run RUN`). Each section passes at 20 useful of 24. The
           datasets stay `needs_curation` until then, and training refuses them.
-      - **Not yet:** Sketchfab (needs the owner's API token), Quaternius packs (Mesh2Motion covered every family
-        first), marine (Mesh2Motion's shark has no template family yet) and kaiju (no bipedal-creature template).
+      - **Not yet:** Sketchfab (needs the owner's API token); Quaternius packs (their pages hand out the files through
+        a scripted download button, so the owner downloads them); kaiju (it needs a two-legged creature family with a
+        tail, which changes the shared anatomy rule: an owner decision). Marine was added on 7 December (below).
 
     - **100STYLE's styles in captions (ruled and built, 7 December).** `taxonomy.STYLE_PHRASES_100STYLE` holds a phrase
       for each of the 100 styles, written from `Dataset_List.csv`'s descriptions (where a name and its description
@@ -2226,6 +2227,24 @@ against the owner. `calibrate` is a floor, not the calibration: the owner's pilo
       kept), and the written windows were moved in place. Arthropod, with seven actions, held 15.8% per action in train
       against the 15% cap; `v3.cap_rows` applies `cap_actions` and cut 55 rows. All five families now pass the
       verifier (2,529 rows) and are `ready_for_owner_review`.
+    - **Marine, and captions that say "forward" (7 December).**
+      - A `marine` family: a template (`skeletons.template("marine")`: a root behind the head, one eight-segment body
+        and tail chain at every level, head and jaw, pectoral fins and, from L2, pelvic fins), a synthetic rig laid
+        out as Mesh2Motion's shark is (a joint's direction is the mean of its children, so each fin starts at the next
+        body joint), taxonomy cells (swim, idle, turn, bite, hit reaction and death at tier A, eating at B; never roar,
+        sleep or legged actions) and verbs that suit a fish ("hovers in place"). The anatomy reader already called a
+        rig with fins and no legs `marine`, and the training family list already had it.
+      - Recipes from the shark: swim, hover and hit reaction, in open water at 0.3–1.0 body lengths above the floor.
+        Not used: its "Bite" snaps the jaw without a lunge (it fails the bite rule, rightly) and its "Dead Floating"
+        is belly up from the first frame, a dead fish rather than a dying one. 180 rows, the verifier passes; D6 v3
+        now holds 2,709 rows over six families.
+      - Two generator fixes it needed, each with a test that fails without it: a body with no feet takes its altitude
+        from its lowest joint, and an airborne recipe's idle lead-in hovers at the action's depth.
+      - **Captions say "forward" when the clip travels**, as D2.1's do: there "A person walks." is a walk in place, so
+        "A dragon walks." taught the wrong thing. A verb's clause now follows the how and where: "A dragon flies
+        quickly forward, flapping its wings." Every family was regenerated with the same seeds
+        (`d6-v3/scripts/regen_all.py`): every earlier row came back with the same motion, only the 694 captions of
+        travelling recipes changed, and the board GIFs with a changed caption were re-rendered.
 
 ## 12. Handoff to training
 
