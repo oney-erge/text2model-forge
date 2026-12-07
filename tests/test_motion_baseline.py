@@ -26,7 +26,8 @@ def _exam_set(root: Path) -> Path:
                         "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
     entries[1]["sha256"] = "0" * 64  # tampered: must be refused, never used
     exam = {"version": "exam-set-test", "seeds": [1, 2], "rigs": entries,
-            "prompts": {"humanoid": {"walk_forward": "A person walks forward.", "wave": "A person waves."}}}
+            "prompts": {"humanoid": {"walk_forward": "A person walks forward.", "wave": "A person waves.",
+                                     "wiggle": "A person wiggles."}}}
     (root / "exam_set.json").write_text(json.dumps(exam), encoding="utf-8")
     return root
 
@@ -35,7 +36,8 @@ def test_rigs_with_a_wrong_hash_are_refused(tmp_path: Path) -> None:
     exam, rigs, refused = load_exam_set(_exam_set(tmp_path))
     assert list(rigs) == ["forge-l1-00"] and refused == ["forge-l1-01"]
     pairs = plan_pairs(exam, rigs)
-    assert [(p.action, p.seed) for p in pairs] == [("walk_forward", 1), ("walk_forward", 2), ("wave", 1), ("wave", 2)]
+    assert [(p.action, p.seed) for p in pairs] == [("walk_forward", 1), ("walk_forward", 2), ("wave", 1), ("wave", 2),
+                                                  ("wiggle", 1), ("wiggle", 2)]
 
 
 def test_m1_uses_verified_d5_rigs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -71,11 +73,12 @@ def test_baseline_measures_with_the_exam_rules_and_resumes(tmp_path: Path) -> No
         return out
 
     result = run_baseline(folder, fake_unimate, log=lambda _: None)
-    assert result["pairs"] == 4 and len(calls) == 4
+    assert result["pairs"] == 6 and len(calls) == 6
     measured = [row for row in result["samples"] if row["measured"]]
-    assert {row["action"] for row in measured} == {"walk_forward"}  # "wave" has no exam rule yet
+    assert {row["action"] for row in measured} == {"walk_forward", "wave"}  # "wiggle" has no exam rule
+    assert result["pass_counts"]["forge-l1-00"]["wave"] == [0, 2]          # a walk is not a wave (humanoid-v1)
     assert result["pass_counts"]["forge-l1-00"]["walk_forward"][1] == 2
-    assert "research only" in result["licence"] and len(result["clip_hashes"]) == 4
-    assert json.loads((folder / "baseline-unimate" / "baseline.json").read_text("utf-8"))["pairs"] == 4
+    assert "research only" in result["licence"] and len(result["clip_hashes"]) == 6
+    assert json.loads((folder / "baseline-unimate" / "baseline.json").read_text("utf-8"))["pairs"] == 6
     run_baseline(folder, fake_unimate, log=lambda _: None)
-    assert len(calls) == 4, "clips already on disk are not generated again"
+    assert len(calls) == 6, "clips already on disk are not generated again"

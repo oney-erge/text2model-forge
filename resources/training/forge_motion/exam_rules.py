@@ -9,9 +9,11 @@ threshold:
   (data-curation-plan 7.5);
 * the six creature actions the reviewer ruled on 6 December (``CREATURE_RULES``: trot, sit, slither, glide, dive,
   land; rule name ``creature-v1``, thresholds in docs/plan.md "Exam rules for creature actions"): measured here;
+* the humanoid jump, fall, turn and wave (``HUMANOID_RULES``, rule name ``humanoid-v1``, ruled 6 December;
+  docs/plan.md "Exam rules for the remaining humanoid actions"): measured here;
 * any action with a D2.1 measurement rule (walk forward or backward, run, flap, take-off and the strikes,
   ``profile_d21.rule_passes``, ruled 5 December): the D2.1 rule on the clip;
-* any other action (turn, jump, wave, fall, ...): **no exam rule yet**. ``pass`` is None and the owner's look
+* any other action (sit, dance, crouch, ...): **no exam rule yet**. ``pass`` is None and the owner's look
   decides. As information only, ``d6_action_check`` carries the D6 code judge's ``action`` check
   (reviewer-confirmed for synthetic data) for the reviewer to adopt or replace.
 
@@ -55,6 +57,16 @@ GLIDE_AIRBORNE_MIN, GLIDE_SPAN_RATIO_MIN, GLIDE_FORWARD_MIN = 0.5, 2.0, 0.5
 DIVE_FALL_MIN, DIVE_FORWARD_MIN, DIVE_FEET_MIN = 1.0, 0.5, 0.1
 LAND_FALL_MIN, LAND_FEET_MAX = 0.5, 0.05
 WING_TIPS = (("wing_tip_l", "wing_tip_r"), ("wing_digit_1_02_l", "wing_digit_1_02_r"), ("wing_hand_l", "wing_hand_r"))
+
+# --------------------------------------------------------------------------- humanoid rules (reviewer, night of 6 December)
+# docs/plan.md "Exam rules for the remaining humanoid actions": measured on captioned D2.1 takes and on other motion
+# (t2-motion-data-v2.1/review/exam_rules/). Lengths in body_scale units; the ground is the feet's 5th-percentile height.
+HUMANOID_RULES = ("jump", "fall", "turn", "wave")
+HUMANOID_RULE = "humanoid-v1"
+JUMP_FEET_UP, JUMP_AIR_S, JUMP_RISE_MIN, JUMP_END_MAX = 0.05, 0.2, 0.05, 0.1    # both feet up; root rises; lands
+FALL_DROP_MIN, FALL_HEAD_MAX = 0.3, 0.5                                          # root drops; head ends low
+TURN_MIN_DEG, TURN_RANGE_MAX = 135.0, 0.5                                        # "turns around", in place, stepping
+WAVE_RAISED_S, WAVE_SWINGS_MIN, WAVE_SWING, WAVE_RANGE_MAX = 0.5, 2, 0.04, 0.5
 
 
 def _find(spec: ArticulationSpec, *names: str) -> int | None:
@@ -164,6 +176,93 @@ def creature_rule(spec: ArticulationSpec, family: str, action: str, clip: Motion
     return {"rule": CREATURE_RULE, "pass": bool(ok), "numbers": _plain(n)}
 
 
+def _longest(mask: np.ndarray) -> int:
+    best = run = 0
+    for value in mask:
+        run = run + 1 if value else 0
+        best = max(best, run)
+    return best
+
+
+def _side_swings(x: np.ndarray, raised: np.ndarray) -> int:
+    """Direction reversals of ``x`` by at least ``WAVE_SWING``, counted only while the hand is raised."""
+    smooth = np.convolve(np.pad(x, 1, mode="edge"), np.ones(3) / 3, mode="valid")
+    swings, anchor, direction = 0, smooth[0], 0
+    for value, up in zip(smooth[1:], raised[1:]):
+        if not up:
+            anchor, direction = value, 0
+        elif direction >= 0 and value - anchor <= -WAVE_SWING:
+            swings, direction, anchor = swings + (direction == 1), -1, value
+        elif direction <= 0 and value - anchor >= WAVE_SWING:
+            swings, direction, anchor = swings + (direction == -1), 1, value
+        elif (direction == 1 and value > anchor) or (direction == -1 and value < anchor):
+            anchor = value
+    return int(swings)
+
+
+def humanoid_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]:
+    """What the humanoid rules measure on a clip: None where the rig lacks the joints."""
+    p = joint_positions(clip_world(spec, clip)) / body_scale(spec)
+    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+    fps = clip.fps
+    feet = [i for i in (_find(spec, "foot_l"), _find(spec, "foot_r")) if i is not None]
+    ground = float(np.percentile(p[:, feet, 2], 5)) if feet else 0.0
+    k = max(1, int(0.5 * fps))
+    root_z = p[:, root, 2]
+    facing = profile_d21._facing(spec, p)
+    heading = np.degrees(np.unwrap(np.arctan2(facing[:, 1], facing[:, 0])))
+    out: dict[str, Any] = {
+        "root_rise_h": float(root_z.max() - np.median(root_z)),
+        "root_drop_h": float(np.median(root_z[:k]) - np.median(root_z[-k:])),
+        "turn_deg": float(abs(heading[-1] - heading[0])),
+        "root_range_h": float(np.ptp(p[:, root, :2], axis=0).max()),
+        "air_s": None, "foot_lifts": None, "head_end_h": None, "hand_raised_s": None, "wave_swings": None,
+    }
+    if len(feet) == 2:
+        out["air_s"] = _longest((p[:, feet, 2] - ground > JUMP_FEET_UP).all(axis=1)) / fps
+        rise = p[:, feet, 2] - np.percentile(p[:, feet, 2], 5, axis=0)
+        out["foot_lifts"] = int(sum(profile_d21._lift_events(rise[:, n]) for n in range(2)))
+    head = _find(spec, "head")
+    if head is not None and feet:
+        out["head_end_h"] = float(np.median(p[-k:, head, 2]) - ground)
+    left = np.stack([-facing[:, 1], facing[:, 0]], axis=1)
+    for side in ("l", "r"):
+        hand, shoulder = _find(spec, f"hand_{side}"), _find(spec, f"upper_arm_{side}")
+        if hand is None or shoulder is None:
+            continue
+        raised = p[:, hand, 2] > p[:, shoulder, 2]
+        raised_s = _longest(raised) / fps
+        swings = _side_swings(((p[:, hand, :2] - p[:, root, :2]) * left).sum(axis=1), raised)
+        # The hand that waves best: raised long enough first, then the most swings.
+        if out["hand_raised_s"] is None or (raised_s >= WAVE_RAISED_S, swings, raised_s) > (
+                out["hand_raised_s"] >= WAVE_RAISED_S, out["wave_swings"], out["hand_raised_s"]):
+            out["hand_raised_s"], out["wave_swings"] = raised_s, swings
+    return out
+
+
+def humanoid_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any] | None:
+    """The reviewer's humanoid rule for ``action`` on ``clip``, or None when this (family, action) has none."""
+    if family != "humanoid" or action not in HUMANOID_RULES:
+        return None
+    n = humanoid_numbers(spec, clip)
+
+    def have(*keys: str) -> bool:
+        return all(n.get(key) is not None for key in keys)
+
+    if action == "jump":
+        ok = (have("air_s") and n["air_s"] >= JUMP_AIR_S and n["root_rise_h"] >= JUMP_RISE_MIN
+              and abs(n["root_drop_h"]) <= JUMP_END_MAX)
+    elif action == "fall":
+        ok = have("head_end_h") and n["root_drop_h"] >= FALL_DROP_MIN and n["head_end_h"] <= FALL_HEAD_MAX
+    elif action == "turn":
+        ok = (have("foot_lifts") and n["turn_deg"] >= TURN_MIN_DEG and n["root_range_h"] <= TURN_RANGE_MAX
+              and n["foot_lifts"] >= 1)
+    else:  # wave
+        ok = (have("hand_raised_s") and n["hand_raised_s"] >= WAVE_RAISED_S and n["wave_swings"] >= WAVE_SWINGS_MIN
+              and n["root_range_h"] <= WAVE_RANGE_MAX)
+    return {"rule": HUMANOID_RULE, "pass": bool(ok), "numbers": _plain(n)}
+
+
 def score(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any]:
     """One verdict: ``rule`` names the rule used (``m1``, ``d2.1`` or None), ``pass`` is its result or None."""
     if family == "humanoid" and action in M1_ACTIONS:
@@ -174,6 +273,9 @@ def score(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) ->
     creature = creature_rule(spec, family, action, clip)
     if creature is not None:
         return creature
+    humanoid = humanoid_rule(spec, family, action, clip)
+    if humanoid is not None:
+        return humanoid
     positions = joint_positions(clip_world(spec, clip))
     m = profile_d21.measure(spec, positions, body_scale(spec), clip.fps)
     ruled = profile_d21.rule_passes(action, m)

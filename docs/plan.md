@@ -2242,6 +2242,12 @@ idles and sidesteps, and CMU takes whose captions name none of the four. Evidenc
 - Turn needs 135° because the prompt says "around". The measured `turn` label of 8.0a item 8 stays at 90°.
 - **Builder:** add these to `forge_motion.exam_rules` as `humanoid-v1`, with a passing and a failing clip per action
   (engine-made, like the creature rules' tests), and report the four actions as ruled on the exam page.
+- **Built (builder, 6 December, night).** `exam_rules.humanoid_rule` (`humanoid-v1`); the exam page reports the four
+  actions as ruled. Engine-made clips test each action (`tests/test_exam_rules.py`), and each of the 11 thresholds was
+  checked to fail a test when switched off. Replayed on the ruling's own windows (`review/exam_rules/replay_code.py`):
+  jump 55 of 60, fall 8 of 8, CMU wave 8 of 10 and the false passes as in the table, except wave on other CMU motion,
+  8 of 218 (one hand at a time, and the swing smoothing no longer pads with zeros). With the foot-lift condition, turn
+  passes 6 of 11 motion-matching turns and 39% of SAM's (the table's 7 of 11 and 40% counted the angle only).
 
 **Measured speed.** T2 at 31M with batch 8 on 60-frame humanoid windows takes about 0.1 s per step with a
 5.3 GB peak, so about 36 K steps an hour. An exam with GIFs takes about 50 seconds. D1's cache has about 1,000

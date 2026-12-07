@@ -40,8 +40,8 @@ def test_decided_rules_score_the_clip(family, example, action, rule, ok) -> None
 
 
 @pytest.mark.parametrize(("family", "example", "action", "d6"), [
-    ("humanoid", E["humanoid"][0], "turn", True),                # no turn rule yet: the D6 check only sees movement
-    ("humanoid", E["humanoid"][2], "wave", True),                # ... and so for a wave
+    ("humanoid", E["humanoid"][0], "dance", True),               # no dance rule yet: the D6 check only sees movement
+    ("humanoid", E["humanoid"][2], "gesture", True),             # ... and so for a gesture
 ])
 def test_unruled_actions_are_flagged_with_the_d6_check_as_information(family, example, action, d6) -> None:
     spec, clip = _clip(family, example)
@@ -105,6 +105,81 @@ def test_each_creature_rule_separates_its_positive_clip_from_its_negatives(famil
     assert verdict["rule"] == "creature-v1" and verdict["pass"] is ok, (verdict["pass"], verdict["numbers"])
 
 
+# --- the four humanoid rules (reviewer, night of 6 December): each must tell its positive clip from its negatives
+def _human(**extra) -> dict:
+    return {"brief": "x", "rig": "template:humanoid", "duration_s": 2.0, **extra}
+
+
+def _hand(points: list[tuple[float, float]], hold_s: float = 0.2) -> list[dict]:
+    return [{"effector": "hand_r", "t": t, "position_h": [x, -0.1, 0.55], "hold_s": hold_s, "ease_s": 0.1} for t, x in points]
+
+
+def _keys(joint: str, pairs: list) -> dict:
+    return {"joints": joint, "axis": "pitch", "curve": "keys", "keys": pairs}
+
+
+TUCK_THIGH = [[0, 0], [0.5, 0], [0.7, -60], [1.4, -60], [1.6, 0], [2.0, 0]]
+TUCK_KNEE = [[0, 0], [0.5, 0], [0.7, 100], [1.4, 100], [1.6, 0], [2.0, 0]]
+STEPPING = {"pattern": "walk", "cycle_s": 1.0, "duty": 0.6, "lift_h": 0.06}
+WAVING = _hand([(0.2, -0.15), (0.5, -0.4), (0.8, -0.15), (1.1, -0.4), (1.4, -0.15), (1.7, -0.4)])
+HUMANOID_CASES = [
+    # (action, program, passes)
+    ("jump", _human(plant_feet="none", root={"height_keys": [[0, 0], [0.5, 0], [0.9, 0.3], [1.3, 0], [2.0, 0]]}), True),
+    ("jump", _human(plant_feet="none", root={"height_keys": [[0, 0], [0.9, 0.03], [2.0, 0]]}), False),   # barely leaves
+    ("jump", _human(plant_feet="none", root={"height_keys": [[0, 0], [1.2, 0], [1.6, 0.3], [2.0, 0.3]]}), False),  # never lands
+    ("jump", _human(plant_feet="none", root={"height_keys": [[0, 0], [0.9, 0], [1.0, 0.09], [1.1, 0], [2.0, 0]]}), False),  # too short
+    ("jump", _human(plant_feet="none", layers=[_keys("thigh_?", TUCK_THIGH), _keys("calf_?", TUCK_KNEE)]), False),  # feet up, root still
+    ("jump", E["humanoid"][0], False),                                                                   # a walk
+    ("fall", E["humanoid"][2], True),
+    ("fall", _human(poses=[{"t": 0, "pose": "neutral"}, {"t": 1.2, "pose": "crouch"}]), False),          # head stays up
+    ("fall", _human(root={"height_keys": [[0, 0], [1.0, -0.4], [2.0, -0.4]]}), False),                   # a squat: head high
+    ("fall", _human(poses=[{"t": 0, "pose": "lie_front"}, {"t": 2.0, "pose": "lie_front"}]), False),     # lying already
+    ("fall", E["humanoid"][0], False),
+    ("turn", _human(duration_s=3.0, root={"path": "circle", "speed_h_s": 0.0, "turn_deg": 180.0}, gait=STEPPING), True),
+    ("turn", _human(duration_s=3.0, root={"path": "circle", "speed_h_s": 0.0, "turn_deg": 90.0}, gait=STEPPING), False),
+    ("turn", _human(duration_s=3.0, plant_feet="none", root={"path": "circle", "speed_h_s": 0.0, "turn_deg": 180.0}),
+     False),                                                                                            # no foot lifts
+    ("turn", _human(duration_s=3.0, root={"path": "arc", "speed_h_s": 0.8, "turn_deg": 180.0}, gait=STEPPING), False),  # walks off
+    ("turn", E["humanoid"][0], False),
+    ("wave", _human(targets=WAVING), True),
+    ("wave", _human(root={"path": "line", "speed_h_s": 0.8}, gait=STEPPING, targets=WAVING), False),     # waving while walking
+    ("wave", _human(targets=_hand([(0.2, -0.25)], hold_s=1.6)), False),                                  # held, not swung
+    ("wave", _human(), False),
+    ("wave", E["humanoid"][0], False),
+]
+
+
+@pytest.mark.parametrize(("action", "program", "ok"), HUMANOID_CASES,
+                         ids=[f"{c[0]}-{n}-{'pass' if c[2] else 'fail'}" for n, c in enumerate(HUMANOID_CASES)])
+def test_each_humanoid_rule_separates_its_positive_clip_from_its_negatives(action, program, ok) -> None:
+    spec = make_rig("humanoid", seed=11)
+    clip, _ = synthesize(parse(program)[0], spec)
+    verdict = score(spec, "humanoid", action, clip)
+    assert verdict["rule"] == "humanoid-v1" and verdict["pass"] is ok, (verdict["pass"], verdict["numbers"])
+
+
+def test_a_wave_has_to_keep_the_hand_up_for_half_a_second() -> None:
+    spec = make_rig("humanoid", seed=11)
+    clip, _ = synthesize(parse(_human(targets=WAVING))[0], spec)
+    # The same wave at twice the speed, cut to 0.43 s: it swings twice, but the hand is up for less than half a second.
+    brief = MotionClip(fps=clip.fps, joint_ids=clip.joint_ids, rotations=clip.rotations[::2][5:18],
+                       root_translation=clip.root_translation[::2][5:18], name="brief wave")
+    verdict = score(spec, "humanoid", "wave", brief)
+    assert verdict["numbers"]["wave_swings"] >= 2 and verdict["numbers"]["hand_raised_s"] < 0.5, verdict["numbers"]
+    assert verdict["pass"] is False
+
+
+def test_the_humanoid_rules_are_only_for_humanoids_and_missing_hands_fail_cleanly() -> None:
+    from forge_motion.exam_rules import humanoid_numbers, humanoid_rule
+
+    spec = make_rig("quadruped", seed=11)
+    clip, _ = synthesize(parse({"brief": "x", "rig": "template:quadruped", "duration_s": 1.0})[0], spec)
+    assert humanoid_rule(spec, "quadruped", "turn", clip) is None
+    # A rig with no hands measures None for them instead of crashing, and so fails the wave.
+    numbers = humanoid_numbers(spec, clip)
+    assert numbers["hand_raised_s"] is None and humanoid_rule(spec, "humanoid", "wave", clip)["pass"] is False
+
+
 def test_a_dive_is_not_a_landing_and_the_rules_follow_the_families() -> None:
     spec = make_rig("bird", seed=11)
     dive_program = next(program for family, action, program, ok in CREATURE_CASES if action == "dive" and ok)
@@ -138,20 +213,20 @@ def test_the_exam_set_runner_counts_ruled_cells_and_lists_unruled_ones(tmp_path:
                         "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
     exam = {"version": "exam-test", "seeds": [1, 2, 3], "rigs": entries,
             "prompts": {"bird": {"fly_flap": "A bird flies."}, "quadruped": {"trot": "A dog trots."},
-                        "humanoid": {"turn": "A person turns around."}}}
+                        "humanoid": {"dance": "A person dances."}}}
     (tmp_path / "exam_set.json").write_text(json.dumps(exam), encoding="utf-8")
     clips = tmp_path / "clips"
     for rig_id, family, action, example in (("template-bird", "bird", "fly_flap", E["bird"][0]),
                                             ("template-quadruped", "quadruped", "trot", _gait("quadruped", "trot", 0.5, 0.45)),
-                                            ("forge-l1-00", "humanoid", "turn", E["humanoid"][0])):
+                                            ("forge-l1-00", "humanoid", "dance", E["humanoid"][0])):
         (clips / rig_id).mkdir(parents=True)
         for seed in (1, 2, 3):
-            wrong = {"fly_flap": E["bird"][1], "trot": _gait("quadruped", "walk", 0.8, 0.7), "turn": E["humanoid"][0]}[action]
+            wrong = {"fly_flap": E["bird"][1], "trot": _gait("quadruped", "walk", 0.8, 0.7), "dance": E["humanoid"][0]}[action]
             _, clip = _clip(family, example if seed != 3 else wrong)           # seed 3 is the wrong motion
             clip.save(clips / rig_id / f"{rig_id}_{action}_{seed}.npz")
     result = run_exam_set(tmp_path, clips)
     assert result["counts"]["template-bird"]["fly_flap"] == {"rule": "d2.1", "pass": 2, "scored": 3, "unruled": 0}
     assert result["counts"]["template-quadruped"]["trot"] == {"rule": "creature-v1", "pass": 2, "scored": 3, "unruled": 0}
     assert result["ruled_cells_passing"] == {"template-bird/fly_flap": True, "template-quadruped/trot": True}
-    assert result["unruled_actions"] == ["turn"] and result["counts"]["forge-l1-00"]["turn"]["unruled"] == 3
+    assert result["unruled_actions"] == ["dance"] and result["counts"]["forge-l1-00"]["dance"]["unruled"] == 3
     assert (clips / "exam_rules.html").exists() and MotionClip.load(clips / "template-bird" / "template-bird_fly_flap_1.npz")
