@@ -214,6 +214,13 @@ def validate_stage_overrides(overrides: dict[str, Any] | None) -> None:
     facing = overrides.get("reference_facing", 0.35)
     if not isinstance(facing, (int, float)) or isinstance(facing, bool) or not 0.35 <= facing <= 0.85:
         raise ValueError("reference_facing must be between 0.35 and 0.85")
+    if not isinstance(overrides.get("surface_reuse_paint", False), bool):
+        raise ValueError("surface_reuse_paint must be true or false")
+    from .surface_edits import requested as _surface_edits
+    try:
+        _surface_edits(overrides)   # surface_recolor / surface_exclude / surface_fill_hidden (D8 repairs, N.4)
+    except ValueError as error:
+        raise ValueError(f"surface repair overrides are malformed: {error}") from error
     component_policy = overrides.get("component_policy")
     if component_policy is not None and component_policy not in ("auto", "none", "drop_fragments", "keep_largest"):
         raise ValueError("the 'component_policy' override must be auto, none, drop_fragments, or keep_largest")

@@ -514,3 +514,48 @@ def test_reprojection_is_offered_only_after_verified_registration(tmp_path: Path
     store.evidence(run, "D8", report, evidence_id="d8-i01-validation", label="report",
                    media_type="application/json", metrics={"role": "surface_validation"})
     assert "surface.reproject" in coordinator._surface_allowed_operations(run, stage)
+
+
+def test_projection_repairs_are_offered_only_where_they_can_act(tmp_path: Path, monkeypatch) -> None:
+    """recolor_part and exclude_region need a registration with its crop box and a failed colour requirement with a
+    located anchor; fill_hidden needs surface no camera saw (plan N.4 item 5)."""
+    import text2model_forge.requirements as requirements_module
+    from text2model_forge.anchors import ConceptAnchors, PartAnchor
+    from text2model_forge.requirements import Requirement
+    from text2model_forge.studio_pipeline import StudioCoordinator
+    from text2model_forge.studio_store import StudioStore
+
+    store = StudioStore(tmp_path)
+    run = store.create("repairs", "A blue shield")
+    stage = run.stage("D8")
+    stage.iteration = 1
+    coordinator = object.__new__(StudioCoordinator)
+    coordinator.store = store
+    coordinator._stage_settings = lambda *_: {"backend": "views"}
+    anchors = {"value": None}
+    coordinator._selected_concept_anchors = lambda *_: anchors["value"]
+    report = store.run_root(run.run_id) / "surface_validation.json"
+
+    def publish(validation: dict) -> set[str]:
+        report.write_text(json.dumps(validation), encoding="utf-8")
+        store.evidence(run, "D8", report, evidence_id="d8-i01-validation", label="report",
+                       media_type="application/json", metrics={"role": "surface_validation"})
+        return coordinator._surface_allowed_operations(run, stage)
+
+    registered = {"reference_registration": {"status": "registered", "crop_box": [0, 0, 10, 10]},
+                  "projection_metrics": {"mesh": {"uncovered_vertices": 0}}}
+    repairs = {"surface.recolor_part", "surface.exclude_region", "surface.fill_hidden"}
+    assert not repairs & publish(registered)                         # nothing failed, nothing anchored
+    run.requirements = [Requirement(id="req_color_shield_blue", kind="color", text="blue shield", subject="shield",
+                                    value="blue")]
+    failing = [type("Result", (), {"requirement_id": "req_color_shield_blue", "result": "fail"})()]
+    monkeypatch.setattr(requirements_module, "current_results", lambda _stage: failing)
+    assert not repairs & publish(registered)                         # failed, but no anchor
+    anchors["value"] = ConceptAnchors(image_sha256="a" * 64, cutout_sha256="b" * 64, parts=[
+        PartAnchor(subject="shield", requirement_ids=["req_color_shield_blue"], status="located",
+                   box=(100, 100, 400, 500), dominant_rgb=(30, 60, 200))])
+    offered = publish(registered)
+    assert {"surface.recolor_part", "surface.exclude_region"} <= offered and "surface.fill_hidden" not in offered
+    no_crop = {**registered, "reference_registration": {"status": "registered"}}
+    assert not {"surface.recolor_part", "surface.exclude_region"} & publish(no_crop)   # older registration record
+    assert "surface.fill_hidden" in publish({**registered, "projection_metrics": {"mesh": {"uncovered_vertices": 120}}})

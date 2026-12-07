@@ -65,6 +65,8 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--steps", type=int, help="sampler steps (default: what suits the checkpoint)")
     parser.add_argument("--timeout-seconds", type=float, default=1200.0)
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--surface-edits", type=Path,
+                        help="JSON of bounded repairs applied at projection (surface_edit_ops.py); the paint is reused")
     return parser.parse_args(argv)
 
 
@@ -431,12 +433,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             str(baked),
             "--report",
             str(projection_report_path),
+            *(["--surface-edits", str(args.surface_edits.resolve())] if args.surface_edits else []),
         ],
         work=output,
     )
     trace.record("surface", "vertex_projection", time.perf_counter() - projection_started)
     projection_report = json.loads(projection_report_path.read_text(encoding="utf-8"))
     provenance["final_surface_method"] = projection_report["method"]
+    if args.surface_edits:
+        provenance["surface_edits_sha256"] = _sha256(args.surface_edits)
     provenance["projection_report"] = str(projection_report_path)
     provenance["baked_sha256"] = _sha256(baked)
     _write_json(output / "surface_provenance.json", provenance)

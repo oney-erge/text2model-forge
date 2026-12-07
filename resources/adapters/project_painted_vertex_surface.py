@@ -14,6 +14,9 @@ import bpy
 from mathutils import Vector
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import surface_edit_ops as edit_ops  # noqa: E402
+
 
 ATTRIBUTE = "Text2ModelPaint"
 
@@ -27,6 +30,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--pose-action", default="idle")
     parser.add_argument("--pose-frame", type=int, default=1)
+    parser.add_argument("--surface-edits", type=Path, help="bounded repairs from D8 (surface_edit_ops.py)")
     return parser.parse_args(raw)
 
 
@@ -155,7 +159,58 @@ def _sample(view, positions: np.ndarray, normals: np.ndarray) -> tuple[np.ndarra
     return np.where(seen, facing**4, 0.0), rgba
 
 
-def _project_object(obj, views) -> dict[str, float | int]:
+def _load_edits(path: Path | None, metadata: dict) -> dict | None:
+    """The D8 repair edits with their boxes in registered-reference pixels; malformed edits fail the stage."""
+    if path is None:
+        return None
+    edits = json.loads(path.read_text(encoding="utf-8"))
+    mode = edits.get("fill_hidden", "mean")
+    if mode not in edit_ops.FILL_MODES:
+        raise RuntimeError(f"surface edits: unknown fill_hidden {mode!r}")
+    boxed = [*edits.get("recolor", []), *edits.get("exclude", [])]
+    registration = metadata.get("reference_projection", {})
+    if boxed and (registration.get("status") != "registered" or "crop_box" not in registration):
+        raise RuntimeError("surface edits need a registered reference with its crop box")
+
+    def box(item):
+        values = item.get("box")
+        if not (isinstance(values, list) and len(values) == 4 and all(0 <= v <= 1000 for v in values)
+                and values[0] < values[2] and values[1] < values[3]):
+            raise RuntimeError(f"surface edits: bad box {values!r}")
+        return edit_ops.map_box(values, registration["source_size"], registration["crop_box"],
+                                registration["scale"], registration["offset"])
+
+    recolor = []
+    for item in edits.get("recolor", []):
+        rgb = item.get("rgb")
+        if not (isinstance(rgb, list) and len(rgb) == 3 and all(0 <= v <= 255 for v in rgb)):
+            raise RuntimeError(f"surface edits: bad colour {rgb!r}")
+        recolor.append({"requirement_id": str(item.get("requirement_id", "")), "box": box(item), "rgb": rgb,
+                        "strength": float(item.get("strength", 0.8)), "tolerance": float(item.get("tolerance", 18.0))})
+    return {"fill_hidden": mode, "recolor": recolor, "exclude": [box(item) for item in edits.get("exclude", [])]}
+
+
+def _reference_lookup(view, positions: np.ndarray, normals: np.ndarray):
+    """For every vertex the reference camera sees (any facing, depth-tested): its registered pixel (x, top-down y)
+    and the concept colour there. Unseen vertices get NaN pixels."""
+    loose = dict(view)
+    loose["reference_facing"] = 1e-6
+    loose_pixels = loose["pixels"].copy()
+    loose_pixels[:, :, 3] = 1.0          # the edge guard is for colour transfer; part membership checks colour
+    loose["pixels"] = loose_pixels
+    weight, rgba = _sample(loose, positions, normals)
+    visible = weight > 0
+    relative = positions - np.asarray(view["camera"], dtype=np.float64)
+    u = relative @ np.asarray(view["right"], dtype=np.float64) / view["scale"] + 0.5
+    v = relative @ np.asarray(view["up"], dtype=np.float64) / view["scale"] + 0.5
+    xy = np.stack([u * (view["width"] - 1), (view["height"] - 1) - v * (view["height"] - 1)], axis=1)
+    xy[~visible] = np.nan
+    return xy, visible, view["pixels"][
+        np.clip(np.rint(v * (view["height"] - 1)), 0, view["height"] - 1).astype(np.int64),
+        np.clip(np.rint(u * (view["width"] - 1)), 0, view["width"] - 1).astype(np.int64), :3]
+
+
+def _project_object(obj, views, edits: dict | None = None) -> dict[str, float | int]:
     _ensure_uv(obj)
     depsgraph = bpy.context.evaluated_depsgraph_get()
     evaluated = obj.evaluated_get(depsgraph)
@@ -182,8 +237,21 @@ def _project_object(obj, views) -> dict[str, float | int]:
     confidence = np.zeros(count)
     colors = np.zeros((count, 4), dtype=np.float32)
     reference_vertices = 0
+    edges = None
+    reference_xy = reference_visible = reference_rgb = None
+    excluded = np.zeros(count, dtype=bool)
+    if edits:
+        flat = np.empty(len(obj.data.edges) * 2, dtype=np.int64)
+        obj.data.edges.foreach_get("vertices", flat)
+        edges = flat.reshape(-1, 2)
+        reference = next((view for view in views if view.get("reference")), None)
+        if reference is not None and (edits["recolor"] or edits["exclude"]):
+            reference_xy, reference_visible, reference_rgb = _reference_lookup(reference, positions, normals)
+            excluded = edit_ops.exclusion_mask(reference_xy, edits["exclude"])
     for view in views:
         weight, rgba = _sample(view, positions, normals)
+        if view.get("reference") and excluded.any():
+            weight = np.where(excluded, 0.0, weight)       # surface.exclude_region: the concept may not colour these
         # A safe, visible concept pixel always wins over a generated view.
         better = weight > 0 if view.get("reference") else weight > confidence
         confidence[better] = weight[better]
@@ -196,6 +264,25 @@ def _project_object(obj, views) -> dict[str, float | int]:
     covered = confidence > 0
     fill = [*colors[covered, :3].mean(axis=0), 1.0] if covered.any() else [0.5, 0.5, 0.5, 1.0]
     colors[~covered] = np.asarray(fill, dtype=np.float32)
+    applied: dict[str, object] = {}
+    if edits:
+        # The coverage gate counts the vertices no camera saw before any fill: a fill never relaxes it.
+        if edits["fill_hidden"] != "mean":
+            centre = 0.5 * (positions[:, 0].min() + positions[:, 0].max())
+            colors = edit_ops.fill_hidden(colors, covered, edits["fill_hidden"],
+                                          positions=positions - np.array([centre, 0.0, 0.0]), edges=edges).astype(np.float32)
+        recolored = {}
+        for item in edits["recolor"]:
+            if reference_xy is None:
+                recolored[item["requirement_id"]] = 0
+                continue
+            colors, size = edit_ops.recolor_region(colors, reference_xy, reference_visible, reference_rgb, item["box"],
+                                                   item["rgb"], strength=item["strength"], tolerance=item["tolerance"],
+                                                   edges=edges)
+            colors = colors.astype(np.float32)
+            recolored[item["requirement_id"]] = size
+        applied = {"fill_hidden": edits["fill_hidden"], "excluded_vertices": int(excluded.sum()),
+                   "recolored_vertices": recolored}
 
     existing = obj.data.color_attributes.get(ATTRIBUTE)
     if existing is not None:
@@ -220,6 +307,7 @@ def _project_object(obj, views) -> dict[str, float | int]:
         "minimum_luminance": float(luminance.min()) if len(luminance) else 0.0,
         "mean_luminance": float(luminance.mean()) if len(luminance) else 0.0,
         "maximum_luminance": float(luminance.max()) if len(luminance) else 0.0,
+        **({"surface_edits": applied} if applied else {}),
     }
 
 
@@ -244,7 +332,8 @@ def main() -> int:
     meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH" and not obj.hide_render]
     if not meshes:
         raise RuntimeError("paint projection found no visible meshes")
-    records = {obj.name: _project_object(obj, views) for obj in meshes}
+    edits = _load_edits(args.surface_edits.resolve() if args.surface_edits else None, metadata)
+    records = {obj.name: _project_object(obj, views, edits) for obj in meshes}
     if armature is not None:
         armature.animation_data.action = None
     bpy.context.scene.frame_set(1)

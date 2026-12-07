@@ -347,6 +347,10 @@ class StudioStore:
                 except OSError:
                     pass
                 raise
+        # Hooks run after the event is committed and outside the lock (plan N.4 item 3); they only append events.
+        from .hooks import dispatch
+        dispatch(self, run, event_type, payload)
+
     def read_events(self, run_id: str) -> list[dict[str, Any]]:
         path = self.run_root(run_id) / "events.jsonl"
         if not path.is_file():

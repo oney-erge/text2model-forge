@@ -472,7 +472,7 @@ def test_color_shares_ignore_the_background(tmp_path: Path) -> None:
 
 def test_requirement_failures_map_to_repairs_by_kind() -> None:
     assert [lever.operations[0] for lever in repair.levers_for("D1", "req_part_shield")] == ["concept.emphasize"]
-    assert repair.levers_for("D8", "req_color_cape_blue")[0].operations[0] == "surface.repaint"
+    assert repair.levers_for("D8", "req_color_cape_blue")[0].operations[0] == "surface.recolor_part"  # reviewer, 6 Dec
     assert repair.levers_for("D1", "count_leg")[0].operations[0] == "concept.reseed"
     assert repair.levers_for("D2", "supports")[0].operations[0] == "route.concept"
 

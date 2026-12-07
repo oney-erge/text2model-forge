@@ -4846,6 +4846,64 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
                                      "uncertain_parts": sum(item.result == "unknown" for item in observations.parts)})
         return result
 
+    def _selected_concept_anchors(self, run: StudioRun):
+        """The selected concept's part anchors, hash-checked against their evidence and the concept; or None."""
+        from .anchors import ConceptAnchors
+
+        concept = self._selected_evidence(run, "D1")
+        if concept is None:
+            return None
+        anchor = next((item for item in run.stage("D1").evidence if item.metrics.get("role") == "concept_anchors"
+                       and item.metrics.get("source_evidence_id") == concept.evidence_id), None)
+        if anchor is None:
+            return None
+        path = self.store.artifact_path(run.run_id, anchor.relative_path)
+        if sha256_file(path) != anchor.sha256:
+            raise ValueError("Concept anchor evidence no longer matches its recorded hash")
+        anchors = ConceptAnchors.model_validate_json(path.read_text(encoding="utf-8"))
+        if anchors.image_sha256 != concept.sha256:
+            raise ValueError("Concept anchors refer to a different selected image")
+        return anchors
+
+    def _surface_edits_file(self, run: StudioRun, overrides: dict, attempt_root: Path, *, texture_backend: str,
+                            has_reference: bool) -> Path | None:
+        """D8's bounded repairs (surface.recolor_part, surface.fill_hidden, surface.exclude_region; plan N.4):
+        the overrides resolved against the selected concept's anchors, written for the projection adapter."""
+        from .surface_edits import build_surface_edits, requested
+
+        edits = requested(overrides)
+        if edits is None:
+            return None
+        if texture_backend != "views" or not has_reference:
+            raise RuntimeError("surface repairs need the projection painter and the selected concept's cutout")
+        resolved = build_surface_edits(edits, self._selected_concept_anchors(run))
+        path = attempt_root / "surface_edits.json"
+        _write_json(path, resolved)
+        return path
+
+    @staticmethod
+    def _seed_previous_paint(attempt_root: Path, surface: Path) -> Path | None:
+        """For a repair-only attempt, copy the latest earlier attempt's paint into this attempt's surface folder.
+
+        Each attempt bakes into its own folder, so without this a projection-time repair would repaint. The bake's
+        own cache check (same master, checkpoint, concept and projection settings) still decides whether the copy
+        is reused; a mismatch repaints as before. Returns the folder copied from, or None."""
+        import shutil
+
+        if surface.exists() or not attempt_root.name.startswith("iteration-"):
+            return None
+        relative = surface.relative_to(attempt_root)
+        earlier = sorted((item for item in attempt_root.parent.glob("iteration-*") if item.name < attempt_root.name),
+                         reverse=True)
+        for folder in earlier:
+            source = folder / relative
+            if (source / "surface_provenance.json").is_file() and (source / "work" / "views.json").is_file():
+                surface.mkdir(parents=True)
+                shutil.copy2(source / "surface_provenance.json", surface / "surface_provenance.json")
+                shutil.copytree(source / "work", surface / "work")
+                return source
+        return None
+
     def _capture_surface_observations(self, run: StudioRun, surface: Path, report_path: Path) -> None:
         if not report_path.is_file():
             return
@@ -5030,6 +5088,14 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
             command += ["--reference-image", str(surface_reference)]
             for key, default in (("reference_flatten", "palette"), ("reference_edge_px", 3), ("reference_facing", 0.35)):
                 command += ["--" + key.replace("_", "-"), str(overrides.get(key, surface_settings.get(key, default)))]
+        edits_path = self._surface_edits_file(run, overrides, attempt_root, texture_backend=texture_backend,
+                                              has_reference=surface_reference is not None)
+        if edits_path is not None:
+            command += ["--surface-edits", str(edits_path)]
+            if overrides.get("surface_reuse_paint") is True and latest_rejection is None:
+                seeded = self._seed_previous_paint(attempt_root, surface)
+                if seeded is not None:
+                    self.store.event(run, "surface_paint_reused", {"stage_id": "D8", "from": seeded.parent.name})
         if texture_backend == "trellis2":
             if surface_reference is None:
                 raise RuntimeError("TRELLIS.2 texturing requires a selected concept with a transparent cutout")
@@ -5045,7 +5111,10 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         paint_steps = int(self._stage_settings(run, "D8").get("steps", 0) or 0)
         if 0 < paint_steps < sampler_settings(checkpoint)[0]:
             command += ["--steps", str(paint_steps)]
-        if latest_rejection is not None or overrides:
+        # A projection-time repair (surface_reuse_paint, set by recolor/fill/exclude and cleared by every operation
+        # that changes the paint) keeps the paint; the bake's cache check still compares every paint input.
+        reuse_paint = overrides.get("surface_reuse_paint") is True and latest_rejection is None
+        if not reuse_paint and (latest_rejection is not None or overrides):
             command.append("--force")
         completed = self._run_script(command, timeout=3600)
         if completed.returncode != 0:

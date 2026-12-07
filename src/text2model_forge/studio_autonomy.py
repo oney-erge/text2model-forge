@@ -412,12 +412,39 @@ class AutonomyMixin:
         try:
             raw = self._evidence_path(run, report).read_bytes()
             if hashlib.sha256(raw).hexdigest() == report.sha256:
-                registration = json.loads(raw).get("reference_registration", {})
+                validation = json.loads(raw)
+                registration = validation.get("reference_registration", {})
                 if registration.get("status") == "registered":
                     allowed.add("surface.reproject")
+                    # The projection-time repairs (plan N.4): they need the registration's crop box to place a
+                    # concept anchor, and a located anchor for a failed requirement to act on.
+                    if "crop_box" in registration:
+                        allowed |= self._anchored_surface_repairs(run, stage)
+                objects = (validation.get("projection_metrics") or {}).values()
+                if any(isinstance(item, dict) and item.get("uncovered_vertices", 0) > 0 for item in objects):
+                    allowed.add("surface.fill_hidden")
         except (OSError, ValueError, AttributeError):
             pass  # Missing, changed or malformed evidence cannot justify a retry.
         return allowed
+
+    def _anchored_surface_repairs(self, run: StudioRun, stage: StudioStageState) -> set[str]:
+        """recolor_part and exclude_region, when a failed colour or material requirement has a located anchor."""
+        from .requirements import current_results
+        from .surface_edits import anchored_requirements
+
+        try:
+            anchors = self._selected_concept_anchors(run)
+        except (ValueError, RuntimeError, OSError):
+            return set()
+        failed = {item.requirement_id for item in current_results(stage) if item.result == "fail"}
+        kinds = {item.id: item.kind for item in run.requirements}
+        surface_failures = {item for item in failed if kinds.get(item) in {"color", "material"}}
+        offered = set()
+        if surface_failures & anchored_requirements(anchors, with_colour=True):
+            offered.add("surface.recolor_part")
+        if surface_failures & anchored_requirements(anchors):
+            offered.add("surface.exclude_region")
+        return offered
 
     def _propose(
         self,
