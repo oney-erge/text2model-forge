@@ -42,7 +42,7 @@ then stops.
 checked on that date. Where a fact could not be settled in advance, the step says how to settle it and what to do
 if it fails. Never guess around a failed step: report it.
 
-## 0. Status and review (6 December)
+## 0. Status and review (7 December)
 
 **Where it stands.**
 
@@ -50,11 +50,12 @@ if it fails. Never guess around a failed step: report it.
 | --- | --- | --- |
 | D1 | superseded: wrong CMU rotations and mislabels | none; kept as the record |
 | D1.1 | `ready_for_training` for the M1 proof (6 December). The owner approved all 507 windows and 15 paraphrases. The verifier passed with one warning: only 27 idle windows and one in test. The owner receipt binds the manifest, splits and paraphrases in `t2-loco-data-v1.1/review/owner_decision_20261206.json`. | M1 uses the rebuilt cache of 1,385 clips from the approved dataset. The full proof is queued behind existing GPU work (`m1-t2-loco/queue_status.json`). |
-| D2.1 | v2 (2,491 rows) is superseded. In the full D2.1 run, seven sources passed through the rest and skeleton gate (8,938 of 8,950 takes passed), UniML3D was re-grounded, and 6,494 takes were queued for caption reading. SAM and motion matching take the measured-label path. The separate measured trial passed the file verifier but its label audit found mixed actions and gestures labelled as idle. | The full run's caption reader last logged a GPU memory stop, then the overnight runner logged waiting for the GPU. Review the measured-label findings below before using either source for core actions. After reading, run full windowing, verification, coverage and visual review. HDM05 and Edinburgh are out, and the Quaternius packs still need manual import (8.0a). |
+| D2.1 | `ready_for_owner_review` (7 December): 18,693 windows from 423 groups and eight sources, verifier passing; the reviewer pass is in `t2-motion-data-v2.1/review/REVIEWER.md` (rulings under 11A, "Reviewer pass on D2.1"). RoboMoCap is converting and is read next. | The owner's board (`review/board/index.html`, 12 windows per action). RoboMoCap's reading, window and reviewer look run unattended (`scripts/robomocap_followup.py`); then the board is rebuilt with its rows. The data AI's visual check of the 578 queued takes needs the local vision model. |
 | D3 | CPU reference checks cover foot skate, frozen legs and low-severity jitter on two D1.1 walks. Foot skate and frozen legs are evident. Low jitter is measurable but hard to see in sampled stills. | Calibrate near-minimum jitter visibility and finish the remaining kinds before the full D3 run. D3 waits for accepted D2.1 and is separate from M2. Evidence: `t3-critic-data-v1/cpu-reference-checks-20261206/REPORT.md`. |
 | D4 | CPU pilot has six geometry-checked candidate records from three rights-resolved humanoids. Headless voxel fusion made tiny disconnected fragments in three variants. The cleanup alternates preserve one connected mesh, joint containment, skin weights, and the part labels. | Build the larger set with the planned five-prop holdout and visual review. The six pilot records remain review evidence. See `t1-anatomy-data-v1/cpu-pilot-20261206/REPORT.md`. |
 | D5 | The owner approved all 100 open prompts on 6 December. The current nine rigs and prompts are frozen. An exact holdout audit of 10,599 saved windows, 329 M1 cache skeletons and 31,555 text records found no frozen-rig or open-prompt matches. One of 156 canonical UniMate pairs was run as a CPU smoke test and its clip hash is excluded. | Complete the 156-pair baseline on the queued GPU run after M1. Recheck overlap on the full D2.1 manifest and later add held-out UniML3D rigs. The audit and CPU sample are in `exam-set-v1/review/audit-20261206/`. |
 | D6 synthetic | v1 trot 51/65, strike 64/65. The owner-board audit (6 December) verified 20/28 agreement and 4/24 false accepts among accepted clips with owner decisions. All four received full visual scores for the action and missed a requested style. Saved cases and frames are in `d6-pilot-v1/review/audit-20261206/`. v2 style calibration was unfit, and v2 stopped for GPU memory before producing a clip. | Retest the already authorized unstyled v2 pilot on an idle GPU and score its blind board before scaling D6 (11A). |
+| D6 v3 | `ready_for_owner_review` (7 December): reference-anchored synthetic motion, 2,529 rows over five families (dragon 660, quadruped 829, bird 420, serpent 300, arthropod 320), each passing `verify --profile d2.1`; `d6-v3/REVIEWER.md`. | The owner's boards, one per family (`d6-v3/<family>/review/board/index.html`). |
 
 **D2.1 measured trial audit (6 December).** The trial is separate from the full run. Its 7,010 rows come from
 2,317 takes and 14 groups (SAM 6,630 rows from 12 groups; motion matching 380 rows from 2 groups). The verifier
@@ -2102,6 +2103,129 @@ against the owner. `calibrate` is a floor, not the calibration: the owner's pilo
     - **What changes in the old loop.** The local language model no longer writes clips from nothing. It may fill a
       gap with no reference only as an edit of a reference clip (a splice or a layer), and that clip is accepted by the
       same measurements. Opus or Sonnet writes that program when the local model cannot.
+    - **Built and run (7 December, night; the owner: "make the synthetic stuff work").**
+      - **Code:**
+        - `learn/synth/reference.py` reads a reference rig, moves clips by roles, grounds them, lifts tails and
+          repairs pops.
+        - `learn/synth/v3.py` holds the recipes, variation, measured acceptance, and output in the D2.1 row format.
+        - `resources/adapters/blend_append_actions.py` and a slot fix in `articulation_blend_export.py` (below).
+        - `articulation.retarget(..., reversed_chains=True)`.
+        - Tests in `tests/test_synth_v3.py`.
+        - Run: `python -m text2model_forge.learn.synth.v3 --out RUN --family dragon --rigs 30 --per-rig 2
+          --reference-dir <exports>`.
+      - **Mesh2Motion import.** Its animation files link their rig from the author's disk (`C:\git\...`), so the rig
+        file is opened and every clip's action appended to it. Blender 4.4+ plays an appended action only once one of
+        its slots is bound; unbound, 8 of the 11 dragon clips exported as a still rest pose. The exporter now binds the
+        slot.
+      - **Retargeting fixes found on the pictures** (reviewer). Each was a defect on the renders, and each now has a
+        rule:
+        - The template's wing hand follows Mesh2Motion's finger base, not its short metacarpal: the folded walking
+          wing had come out twice as wide.
+        - Tails are shared out by position along them.
+        - A tail that the reference's angles drive through the ground is lifted (up to 0.28 h before).
+        - Soles, toes included, rest on the ground.
+        - A chain matches only the horizontal root position (a lead-in had put attacks 0.05–0.09 h under the floor).
+        - One-frame flips in the source are eased (Mesh2Motion's take-off turns a foot 134° in one frame).
+        - An in-place walk's speed is read from its stance feet by height, before planting.
+      - **Rulings made on the evidence** (reviewer):
+        - **Joint limits are recorded, not enforced.** Retargeting copies the reference's posture, so angles against
+          the template's rest pose are large even in an idle. Clamping a hinge to its axis also reshaped whole wings: a
+          glide's spread fell from 0.91 to 0.75.
+        - **Smoothness and one-frame turns are judged against the reference itself.** A clip may be 1.5× as jerky
+          as its reference and turn 1.3× its fastest step. The keyframe-era absolute limits rejected every hand-made
+          landing and every real trot.
+        - **The glide exam rule is now `creature-v2`.** The wings must be spread: the tip's sideways reach is at least
+          0.8 of the wing's length. Spread glides reach 0.86–0.91; folded wings 0.0–0.66. The old test (span ≥ 2× the
+          rest span) assumed folded rest wings, but the dragon template rests with open wings, so a real glide reached
+          only 1.1–1.4×.
+        - **The landing rule now finds toes by any name containing "toe".** It had missed `front_toe_l`, so on rigs
+          with toes the foot read 0.05 above a toe-level floor.
+        - **Dragons gain `breathe_fire`** in the taxonomy, from Mesh2Motion's dragon.
+      - **Dragons (P0–P3), `t2mf-native/train/d6-v3/dragon/`.** All 11 Mesh2Motion dragon clips were moved onto 30
+        dragon rigs (seeds 100–129, L1–L3 in turn; the last 3 rigs are val, the 3 before them test), 2 variants each.
+        - 649 of 660 were accepted. The 11 rejected are take-offs with a remaining one-frame flip.
+        - Accepted per action: walk 60, idle 60, flap 60, glide 60, take-off 49, land 60, roar 60, bite 60, hit
+          reaction 60, die 60, breathe fire 60.
+        - The reviewer looked at 8 rendered samples of each action (`review/review_<action>.png`), 88 in all, and found
+          every one useful.
+        - The walk travels 0.22–0.31 h/s on planted feet with folded wings.
+        - The take-off crouches, raises its wings, launches and climbs.
+        - Flap and glide fly forward at altitude; the landing flares and touches down; die collapses onto its side.
+        - Bite lunges, hit reaction recoils, roar and fire breath hold the neck and spread the wings.
+      - **All five families (P4), the same night.**
+        - Role maps from Mesh2Motion's fox and horse (both onto the quadruped template), bird, snake (serpent) and
+          spider (arthropod). Legs and feet are read from each rig (`rigs.legs`).
+        - A footless body rests on its lowest joint. Serpents and arthropods scale their path by body length.
+        - The snake's head-rooted chain maps onto the serpent template head to tail (`retarget(..., reversed_chains=True)`).
+        - Three more generic fixes, each found on the renders, each with a test that fails without it:
+          - the clip is re-grounded by its lowest joint after blending;
+          - one-frame flips left by planting are eased;
+          - the blend into an action is left out of the envelope measure, on both sides.
+        - Fox "Sit" is a held sitting pose, so the sit recipe blends into it over 0.9 s and skips the envelope check.
+        - 30 rigs per family, 2 variants per rig and recipe:
+
+          | Family | Accepted | Recipes (reference clips) | Rejected for |
+          | --- | --- | --- | --- |
+          | dragon | 660 of 660 | 11 actions (Mesh2Motion dragon) | — |
+          | quadruped | 829 of 840 | walk, sneaky walk, trot, gallop, idle, bite, die, jump, sit, sleep, stand up, roar (howl, bark), eat, turn (fox, horse) | the bite rule 7, planted feet 3, jerk 1 |
+          | bird | 420 of 420 | walk, idle, flap, glide, take-off, land, die | — |
+          | serpent | 300 of 300 | slither (sidewinding), idle (idle, coiled), strike, hit reaction, die | — |
+          | arthropod | 375 of 420 | walk, idle, bite (bite, attack), hit reaction, eat, roar (threat), die (two) | envelope 23, jerk 17, planted feet 7 |
+
+        - **2,584 clips accepted** (2,529 after the action cap cut 55 arthropod rows), every one a 4 s window in the
+          D2.1 row format, with its reference, licence and
+          variation in `lineage`. The splits hold out rigs: the last 3 rigs of each family are test, the 3 before
+          them val.
+        - Reviewer's look (`<family>/review/review_<recipe>.png`, 4–8 samples per recipe): every sample reads as its
+          caption. Trots move diagonal pairs, gallops bound, the sneak is low, the sit lowers its hind end, the bird
+          launches and climbs, the snake travels in S-waves, the spider steps all eight legs.
+        - **The owner's boards**, 24 GIFs per recipe: `t2mf-native/train/d6-v3/<family>/review/board/index.html`
+          (`python -m text2model_forge.learn.synth.v3_board --run RUN`). Each section passes at 20 useful of 24. The
+          datasets stay `needs_curation` until then, and training refuses them.
+      - **Not yet:** Sketchfab (needs the owner's API token), Quaternius packs (Mesh2Motion covered every family
+        first), marine (Mesh2Motion's shark has no template family yet) and kaiju (no bipedal-creature template).
+
+    - **100STYLE's styles in captions (ruled and built, 7 December).** `taxonomy.STYLE_PHRASES_100STYLE` holds a phrase
+      for each of the 100 styles, written from `Dataset_List.csv`'s descriptions (where a name and its description
+      disagree, as LeanLeft, the description wins). The phrase replaces the closed list's adverb on 100STYLE takes:
+      "A person walks forward with hands on hips.", "A person runs, hopping on the left foot." The test fails without
+      the change. The window step re-runs to apply it.
+    - **RoboMoCap joins D2.1 (7 December).**
+      - CC BY 4.0, confirmed at the source; only each session's BVH, `annotations.json` and `meta.json` are taken
+        (about 50 GB).
+      - `convert_d21.list_robomocap` makes one take per valid episode, trimmed to its time span, with the task
+        instruction as its caption and the participant as its performer.
+      - The finished download (49.8 GB) lists 11,810 episodes; 17 have no BVH.
+      - It then goes through convert, the 4.5 gate (which drops the reported all-zero skeletons), rights, reading,
+        window and verify, like every other source.
+    - **Rights-excluded takes never become rows (7 December).** The overnight verify stopped a manifest that held rows
+      from UniML3D objects the rights step had excluded (rule 1.1); the window step had checked only the take's id,
+      caption and joint names. It now drops every take whose rights bucket is `excluded`, and a rebuild deletes the
+      window files its new manifest no longer lists. Both tests fail without their fix. Nothing reached training, and
+      the converted takes of those objects were deleted (the owner's instruction of 6 December).
+    - **Reviewer pass on D2.1 (7 December; `<run>/review/REVIEWER.md`).** 18,693 windows from 423 groups, verifier
+      passing. Rulings:
+      - **Calibration T-poses are never windows.** Kinder-Gator takes open, and some end, in the capture's T-pose:
+        464 of 978 windows cut from a take's start held it. The window step lays windows out between a take's
+        opening and closing T-pose (`profile_d21.calibration_span`: both hands within 0.06 h of shoulder height and
+        92% of the arms' span apart; the run ends after 15 frames without it, plus 15 more). A T-pose inside a take
+        is motion and stays.
+      - **Terrain, apparatus and other gaits are not plain walks.** A take read as a walk or run whose source text
+        names uneven terrain, stairs, a ladder, a beam, stepping over, skipping or marching is dropped
+        (`NOT_PLAIN_LOCOMOTION`); 100STYLE is exempt, since its phrase carries the gait into the caption.
+      - **The walking-share rule stays with measured sources.** On captioned walks it would drop a third of CMU and
+        100STYLE, nearly all slow or styled gaits that its pace threshold reads as standing.
+      - **Plausibility (6A.2).** The 110 takes past the 150° thigh-swing limit are breakdance, ballet, floor work, kicks
+        and lying down; their rows look right, and D2.1's gate reports such motion without refusing it.
+      - **Thin actions (6A.6).** An action with fewer than 3 groups cannot be in every split; the creature ones come
+        from D6 v3.
+      Both new rules' tests fail without their change. Open: RoboMoCap's rows (after reading), the 578 takes in the
+      review queue (the data AI's visual check) and the owner's board (`review/board/`, 12 windows per action).
+    - **D6 v3 verified as D2.1 rows (7 December; `d6-v3/REVIEWER.md`).** Every D6 v3 row failed `verify --profile d2.1`
+      because its root did not start over the origin; `v3.at_origin` now moves each window when it is written (heading
+      kept), and the written windows were moved in place. Arthropod, with seven actions, held 15.8% per action in train
+      against the 15% cap; `v3.cap_rows` applies `cap_actions` and cut 55 rows. All five families now pass the
+      verifier (2,529 rows) and are `ready_for_owner_review`.
 
 ## 12. Handoff to training
 

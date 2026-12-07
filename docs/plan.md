@@ -2027,6 +2027,9 @@ stop; put a `PAUSE` file in the run folder to pause; `go list` shows the recipes
     1,385 clips (1,131 train, 132 val, 122 test). Idle is short (27 native rows and one in test). Use the D5
     idle prompts for the proof. The full M1 run and canonical UniMate baseline are queued in
     `t2mf-native/train/m1-t2-loco/queue_status.json`, behind the existing GPU jobs.
+  - **M1 was stopped at step 3,600 by a power-off (7 December, 02:42).** Its step-3,500 checkpoint loads (validation
+    loss 0.2265, the best so far). The queue was restarted at 10:01. It waits for an idle card, then resumes from
+    that checkpoint and runs the D5 baseline after it.
   - **M1 exam input fix (6 December).** A known forward translation scored −0.9386 h on the previous warrior
     input and +0.9386 h on the frozen D5 warrior, which has the corrected anatomical side labels. M1 now reads
     the hash-verified D5 warrior and Forge fixtures when the D5 manifest exists. Both gate rigs are required
@@ -2196,8 +2199,14 @@ first" fits 6 layers; the size ladder is the reviewer's call.
   channel is depth over 16, so the lookup never matched and would have crashed on the first skeleton over 64 joints.
   The test cache had stored raw depth, so the test passed for the wrong reason. Parents now come from the hop
   distances, and the test cache stores depth the way the real one does; the test fails on the old code.
-- **The `t2-any` recipe** waits for D2.1 at `ready_for_training`: a cache built with `--family-root-stats
-  --text-tokens`, and a recipe entry with `"v2": True, "depth": 6`.
+- **The `t2-any` recipe** is built (7 December): `python -m forge_motion.go t2-any`.
+  - The setup: v2 at 384 wide with 6 layers, 4 s windows, root statistics per family, CLIP token states, 50K WSD
+    steps.
+  - It merges D2.1 and D6 v3's five families into one cache (`manifest.build_cache_from_manifests`). Each dataset
+    keeps its own rights, split and window checks.
+  - Creature rows keep their own rigs: the Forge-rig copies are humanoid fixtures.
+  - D1.1 is left out, because D2.1 holds its sources at 4 s.
+  - It refuses to start until every dataset is `ready_for_training`, which means after the owner's boards.
 - Not exercised: a GPU run, and `generate` on a real v2 checkpoint (none exists).
 
 **Exam rules for creature actions (reviewer, 6 December).** These are first values, measured on engine-made
@@ -2266,15 +2275,18 @@ budgets belong to M4.
 | **M2** T3 critic | D1.1 cache plus corruptions | `go t3-loco`, about 30 min | Held-out clip AUC ≥ 0.9 for every corruption kind, frame AUC ≥ 0.95 | T3 scores every M1 sample, screens D2.1, and joins D6's code judge | Raise severities (D3 9.4) and retrain |
 | **M3** T1 finds props in fused statues | D4 (Source B fused props) | recipe to add once D4 exists, about 4–8 h | On the warrior statue, sword recall ≥ 50% with ≤ 10% of body points called rigid; held-out fused-prop recall ≥ 70% | T1 v2 with the pretrained backbone toward the plan's targets (90% / 2%) | Generator-style artefacts (re-rendered through TRELLIS) before any longer run |
 | **MS** synthetic pilot | D6 pilot: quadruped trot and humanoid sword attack (`docs/data-curation-plan.md` 11A) | the D6 loop on local models (tooling built 5 December; `calibrate` passes first); about a day of LLM time, CPU synthesis | The visual judge agrees with the owner on ≥ 85% of 200 pilot cards, accepts ≤ 10% of what the owner rejects, and ≥ 50 accepted clips per cell | D6 at scale over 8A's gap list, family by family, re-checking agreement on 24 cards per family | Fix the rubric, the views or the judge model. Still failing: fill the gaps by own capture and procedural gaits only |
-| **M4** T2 broad | D2.1 + D1.1 + D6 (capped, 11A) + D5 | build the T2 v2 items first; 31M for about 1 day, then 120M (D2.1 alone is about 95K windows) | Humanoid exam action checks pass at least as often as the UniMate baseline. The owner prefers T2 in ≥ 50% of blind pairs. Open-prompt exam ≥ 60% judged right. Every creature family passes on ≥ 1 of 3 seeds. Trained with and without D6: D6 must win on its target cells (≥ 60% blind preference) and lose nowhere | M5 | More data for each failing cell, in 8A's filling order (another ✅ source, own capture, D6), not more steps |
+| **M4** T2 broad | D2.1 + D1.1 + D6 (capped, 11A) + D5 | build the T2 v2 items first; 31M for about 1 day, then 120M (D2.1: at most about 51K windows; RoboMoCap adds more) | Humanoid exam action checks pass at least as often as the UniMate baseline. The owner prefers T2 in ≥ 50% of blind pairs. Open-prompt exam ≥ 60% judged right. Every creature family passes on ≥ 1 of 3 seeds. Trained with and without D6: D6 must win on its target cells (≥ 60% blind preference) and lose nowhere | M5 | More data for each failing cell, in 8A's filling order (another ✅ source, own capture, D6), not more steps |
 | **M5** post-training | M4 plus T3 v2; T2 as the generator in the D6 loop | T2 writes clips for gap and open prompts; the code judge, T3 and the visual judge rank them into pairs; DPO then Flow-GRPO, half to one day | Blind win rate up ≥ 10 points with no exam regression | M6 | Stop when the reward rises but the win rate does not |
 | **M6** release | every training row is ✅ by construction (`docs/dataset-survey.md`) | retrain the winning recipes from scratch on the final data | Matches the best M4 or M5 checkpoint on the exam | Wire into Studio D4–D7 (Phase 4) | Fix the failing cells; never add a non-✅ source to close a gap |
 
 **Changes to the training programme above.**
 
 - **Data, 5 December.** Every training row comes from a ✅ source in `docs/dataset-survey.md`.
-  - **Real data:** about 53 h of human motion, roughly 95K windows (D2.1). That is enough for a good humanoid
-    game-motion model at 120M.
+  - **Real data:** 48.6 h of human motion in D2.1's converted takes (9,700 takes, measured 7 December), at most
+    about 51,000 windows before any are dropped. The "95K" counted every window start; the profile keeps at most 6
+    per take.
+    - RoboMoCap (200+ h, CC BY 4.0, joining 7 December) roughly quadruples the hours.
+    - D6 v3 adds 2,529 creature windows (11A item 13; 2,584 accepted, 55 arthropod rows cut by the 15% cap).
   - **Gaps:** creatures, weapon attacks, hit reactions, deaths and open prompts. They are filled in 8A's order:
     another ✅ source, then our own capture, then D6 synthetic motion (generate and judge, with local models).
   - **Synthetic data has to prove itself:** M4 runs with D6 and without it.
