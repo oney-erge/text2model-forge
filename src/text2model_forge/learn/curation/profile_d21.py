@@ -49,6 +49,7 @@ from text2model_forge.articulation.motion import MotionClip, clip_world, joint_p
 from . import convert as pc
 from . import rights as rights_step
 from . import archetypes as A
+from .benchmarks import is_benchmark_reference
 from . import taxonomy as T
 from .anatomy import agrees_with_hint, family_from_anatomy
 from .gate import GATE_VERSION_D21, THRESHOLDS_D21, _inversion
@@ -982,6 +983,15 @@ SOURCE_STYLES = ("mocap", "keyframed", "synthetic")
 PROP_HANDS = ("l", "r", "both")
 
 
+def benchmark_errors(row: dict[str, Any]) -> list[str]:
+    """Rule 1.3: a row made from a benchmark clip (its reference, lead-in idle or held-arms layer) is refused."""
+    lineage = row.get("lineage") or {}
+    params = lineage.get("params") or {}
+    made_from = [lineage.get("reference"), params.get("lead_idle"), params.get("hold")]
+    return [f"row {row.get('row_id')}: made from a benchmark clip ({clip}), evaluation only (rule 1.3)"
+            for clip in made_from if is_benchmark_reference(clip)]
+
+
 def character_errors(row: dict[str, Any]) -> list[str]:
     """The character fields' contract (data plan 11B D7.8), on rows that have them:
 
@@ -1045,6 +1055,7 @@ def verify(exam_hashes: set[str] | None = None) -> dict[str, Any]:
             if word in text:
                 errors.append(f"row {rid}: banned token {word!r}")
         errors += character_errors(row)
+        errors += benchmark_errors(row)
         path = RUN_ROOT / str(row.get("file", ""))
         if not path.exists():
             errors.append(f"row {rid}: missing window file")

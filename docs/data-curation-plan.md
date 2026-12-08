@@ -55,8 +55,9 @@ if it fails. Never guess around a failed step: report it.
 | D4 | CPU pilot has six geometry-checked candidate records from three rights-resolved humanoids. Headless voxel fusion made tiny disconnected fragments in three variants. The cleanup alternates preserve one connected mesh, joint containment, skin weights, and the part labels. | Build the larger set with the planned five-prop holdout and visual review. The six pilot records remain review evidence. See `t1-anatomy-data-v1/cpu-pilot-20261206/REPORT.md`. |
 | D5 | The owner approved all 100 open prompts on 6 December. The current nine rigs and prompts are frozen. An exact holdout audit of 10,599 saved windows, 329 M1 cache skeletons and 31,555 text records found no frozen-rig or open-prompt matches. One of 156 canonical UniMate pairs was run as a CPU smoke test and its clip hash is excluded. | Complete the 156-pair baseline on the queued GPU run after M1. Recheck overlap on the full D2.1 manifest and later add held-out UniML3D rigs. The audit and CPU sample are in `exam-set-v1/review/audit-20261206/`. |
 | D6 synthetic | v1 trot 51/65, strike 64/65. The owner-board audit (6 December) verified 20/28 agreement and 4/24 false accepts among accepted clips with owner decisions. All four received full visual scores for the action and missed a requested style. Saved cases and frames are in `d6-pilot-v1/review/audit-20261206/`. v2 style calibration was unfit, and v2 stopped for GPU memory before producing a clip. | Retest the already authorized unstyled v2 pilot on an idle GPU and score its blind board before scaling D6 (11A). |
-| D6 v3 | `ready_for_owner_review` (7 December): reference-anchored synthetic motion, 3,189 rows over seven families (dragon 660, quadruped 829, bird 420, serpent 300, arthropod 320, marine 180, kaiju 480), each passing `verify --profile d2.1`; `d6-v3/REVIEWER.md`. | The owner's boards, one per family (`d6-v3/<family>/review/board/index.html`). |
-| D7 characters | 7 December, evening (11B): human set 2,747 rows (`d7-characters/human`) and floating set 289 rows (`d7-characters/floating`), each passing `verify --profile d2.1`; kaiju 480 rows in D6 v3; 933 D2.1 rows with persona captions; lexicon and measured signs in `resources/registry/`. | Reviewer note `d7-characters/REVIEWER.md`; the owner's boards (`d7-characters/<set>/review/board/index.html`). Not built: the kaiju's 100STYLE source. |
+| D6 v3 | `ready_for_owner_review` (7 December): reference-anchored synthetic motion, 3,189 rows over seven families (dragon 660, quadruped 829, bird 420, serpent 300, arthropod 320, marine 180, kaiju 480), each passing `verify --profile d2.1`; `d6-v3/REVIEWER.md`. 8 December: the 60 quadruped turn rows were rebuilt (the horse turn did not rotate; 11D). | The owner's boards, one per family (`d6-v3/<family>/review/board/index.html`). |
+| D6 v3 fills | `ready_for_owner_review` (8 December): 815 rows of procedural turns, hits and deaths, and the lizard set, over eight sets, each passing verify; `d6-v3-fills/REVIEWER.md`; rulings and the new turn and hit rules in 11D. | The owner's boards (`d6-v3-fills/<set>/review/board/index.html`); until then `go t2-any --skip-datasets d6-v3-fills`. |
+| D7 characters | `ready_for_owner_review` (8 December): human set 2,442 rows, 25 actions (`d7-characters/human`), and floating set 356 rows (`d7-characters/floating`), each passing `verify --profile d2.1`. Regenerated without benchmark rig 2's clips (rule 1.3, 11D). Kaiju 480 rows in D6 v3; 933 D2.1 rows with persona captions; lexicon and measured signs in `resources/registry/`. | Reviewer note `d7-characters/REVIEWER.md`; the owner's boards (`d7-characters/<set>/review/board/index.html`). Not built: the kaiju's 100STYLE source (mapped in 11D). |
 
 **D2.1 measured trial audit (6 December).** The trial is separate from the full run. Its 7,010 rows come from
 2,317 takes and 14 groups (SAM 6,630 rows from 12 groups; motion matching 380 rows from 2 groups). The verifier
@@ -2531,7 +2532,7 @@ These game assets on disk are not converted yet:
 - **Studio D0:** a character or creature gets a Character Card as evidence, checked against the compiled spec
   (`studio_character.py`). It adds no requirement.
 
-**Who does what next** (AGENTS.md roles).
+**Who does what next** (AGENTS.md roles; the reviewer's column was done on 8 December, and 11D's table replaces this one).
 
 | Reviewer (Opus) | Builder (Sonnet) | Data worker (local Qwen; GPU) | Owner |
 | --- | --- | --- | --- |
@@ -2540,6 +2541,141 @@ These game assets on disk are not converted yet:
 | The kaiju's 100STYLE mapping (human legs onto a hock) | The measured motion checks of the Character Card once a motion model runs in D7 | D6 generate-and-judge for gap cells (11A) | The GPU go (with a 400 W cap) for M4 with D7 |
 | M4's recipe and gates with D7: persona ablation, prop tokens, the archetype exam; licence registry entries for Mesh2Motion human and kaiju; the choices in `d6-v3-fills/BUILDER.md` and `SOURCE_C.md` | Composites last | | The default animation style |
 | Reviewer passes on each new set, with pictures | | | |
+
+## 11D. Reviewer rulings: fills, turn and hit rules, the benchmark, new body plans (8 December)
+
+**Fills and the lizard set pass the reviewer** (`train/d6-v3-fills/REVIEWER.md`; each set `ready_for_owner_review`).
+After the final regeneration there are 815 rows. The table counts rows; the rejections are listed in the reviewer
+note.
+
+| Set | Rows |
+| --- | --- |
+| quadruped hit | 94 |
+| bird turn and hit | 92 |
+| dragon turn | 60 |
+| serpent turn | 57 |
+| marine turn and die | 120 |
+| kaiju turn | 60 |
+| floating turn, hit and die | 180 |
+| lizard walk, idle and hit | 152 |
+
+There is no arthropod fill.
+
+**Turn rulings.**
+1. **A legged creature walks its turn.** It travels along the arc at its own walking speed (`Recipe.turn_walks`). Its
+   feet are planted only where planting adds at most 20% jerk. A turn in place with sliding feet is refused.
+2. **The spider and lizard turns are dropped.** By eye, the spider's feet jerk when planted and skate when not; the
+   iguana's walk does not carry a turn. They return when a hand-made turning clip exists.
+3. **The horse turn is fixed.** Mesh2Motion's horse turn clips leave the turning to the game engine, so their root never
+   rotated. `Recipe.source_turn` gives them their 90 degrees. D6 v3 quadruped was regenerated: its 60 turn rows
+   changed and 769 rows came back identical (`train/d6-v3/REVIEWER.md`, "Corrected on 8 December").
+4. **Captions by size.** A turn of 135 degrees or more says "turns around, turning left". A smaller one says "turns
+   left" or "turns right".
+
+**Two new exam rules** (`resources/training/forge_motion/exam_rules.py`). They gate every edited turn and hit in
+`synth.v3`, and they score T2 samples in the exam. Thresholds were set on hand-made clips only
+(`d6-v3-fills/review/rule_features.json`). Lengths are in body heights (h).
+
+- `creature-turn-v1`, for the eight creature families. The root's heading changes by at least 60 degrees (medians of
+  the first and last 0.3 s). The root stays within 2 h.
+- `hit-v1`, for any body. The head, relative to the root, jolts at 20 times its median speed or more and at least
+  0.25 h/s. It ends within 0.05 h of where it started.
+
+| Clips measured | n | Pass turn | Pass hit |
+| --- | --- | --- | --- |
+| D2.1 mocap turns | 75 | 73 | 2 |
+| D2.1 mocap walks | 186 | 68 (curved walks) | 0 |
+| D2.1 mocap idles | 139 | 0 | 0 |
+| hand-made turns: horse (engine-driven) / people | 22 / 7 | 0 / 7 | 0 |
+| hand-made hits (creatures and people) | 214 | 7 | 213 |
+| hand-made idles | 403 | 8 | 0 |
+| hand-made walks | 289 | 0 | 0 |
+| hand-made roars | 131 | 0 | 0 |
+| hand-made bites | 126 | 0 | 124 |
+| hand-made punches | 8 | 0 | 8 |
+| fill turns / fill hits (measured, set nothing) | 98 / 62 | 95 | 54 |
+
+What the rules cannot do:
+- The turn rule passes curved walks, so it checks that a turn clip turns. It does not tell a turn from a walk.
+- The hit rule passes bites and punches, because each is one sharp jolt. The recipe's label says which one it is.
+
+**Judged by eye, with no numeric rule:** cast, shoot and dodge, and claw and roar for people. No measurement told them
+apart from their idles on the samples we have. The reviewer's contact sheets and the owner's board judge them.
+
+**Short clips.**
+- A clip with under 0.5 s of action is judged by its action's own rule, not the reference envelope (`Recipe.short_clip`).
+  On a 10 to 26 frame punch the envelope's energy ratio read 0.1x and 4x.
+- A short clip whose action has no rule is refused.
+- Floating punches are out: they pass the numbers but thrash by eye, because the tail whips with the hip twist. Builder
+  work is to damp the hip twist on floating bodies, then judge them again.
+
+**Rule 1.3 is now enforced.** Benchmark rig 2 is Quaternius's Universal Animation Library, volume 1, and is used for
+evaluation only. 42 of its performances are in Mesh2Motion's human library, and D7's human recipes used them.
+- `learn/curation/benchmarks.py` names the 42 clips.
+- `verify --profile d2.1` refuses a row made from one: its reference clip, its lead-in idle (now recorded in lineage
+  as `params.lead_idle`) or its held-arms layer.
+- The recipes that had no other source are dropped: walk_formal, jog, run (Sprint), swim, idle_torch, idle_spell,
+  crouch, gesture_talk, walk_torch and run_sword.
+- The sword, block and strike idles now use "One Hand Weapon Idle". The pistol idle is "Pistol_Idle_Aim". Cast has
+  no idle.
+- D7 human and floating were regenerated, then verified, given new contact sheets and new boards.
+- Every D6 v3 and fill row was scanned: none uses a benchmark clip.
+- Releasing UAL1 for training is the owner's call. The reviewer advises against it: the benchmark would then measure
+  training data.
+
+**Boards.**
+- Each board folder has its own browser-storage key. D6 v3 keeps `d6-v3:{family}`, so decisions already made stay.
+- "Export" downloads `<key>.decisions.json` to Downloads.
+- Cards are grouped by action. Each section header shows its useful count against its pass rule.
+- A button marks every undecided card useful.
+- All boards are listed, with their paths and pass rules, on `train/REVIEW.html`.
+
+**New body plans** (rulings; the templates and generators are builder work, judged with pictures first).
+
+| Body | Ruling | Motion source |
+| --- | --- | --- |
+| winged humanoid: angel, demon, fairy, gargoyle | new family `winged_humanoid`. It has two arm chains, two leg chains and two wing chains, so the anatomy rule stops reading it as a bird. Its actions are the humanoid ones plus take_off, fly_flap, glide and land. | humanoid motion with a wing layer grafted at the shoulder blades (dragon and bird wing clips: fold, flap, glide) |
+| wyvern, bat | stay `bird`: two legs and wings, no arms. The words are persona captions, and size comes from the body bank. | bird clips now; dragon wing clips on bird legs later |
+| winged arthropod: wasp, dragonfly | stays `arthropod`: six legs wins. The wings are an extra chain. | spider clips plus a procedural wing beat |
+| werewolf, minotaur, satyr | a humanoid template option, `digitigrade`. A hock joint goes between shin and foot, and the family stays humanoid. | human motion through the hock, mapped as on the kaiju (below) |
+| slime, blob, elemental | new family `blob`: a core and 4 to 8 radial joints, no limbs. Actions: idle, move (hop or slide), hit_react, die (melt). | procedural squash, stretch and spring chains |
+| octopus, kraken, jellyfish | new family `tentacled`: a core and four or more radial chains of three or more joints. Actions: idle, swim, grab, hit_react, die. | procedural travelling waves on spring chains |
+
+**The kaiju's 100STYLE mapping** (reviewer design; builder implements; trial of 8 styles on 4 rigs, with sheets).
+
+| Kaiju part | Driven by |
+| --- | --- |
+| pelvis and spine | the human pelvis and spine rotations relative to the human's rest, added to the kaiju's own forward-leaning rest |
+| thigh, calf | the human thigh and calf |
+| ankle (the hock segment) | the human foot |
+| foot | the human toe, so the kaiju stands on its toes as the human stands on the ball of the foot |
+| arms | the human arms at half amplitude (small arms) |
+| neck and head | the human neck and head |
+| tail | no human source: a spring chain driven by the pelvis, as on D6 v3 kaiju |
+
+- Rest offsets per joint come from the two rest poses, as `ROLE_MAPS` and `CHAINS` do now.
+- Feet are planted at the contacts measured on the human, with the jerk gate.
+- Time scales by the Froude rule on leg length (`deliver.retime_for_size`), so a kaiju's stride is slower.
+- A clip is accepted by the creature-v2 walk rule, the envelope against its human source, and the style's measured
+  signs (`fits_style`). The caption carries the style ("A kaiju stomps forward angrily").
+
+**Licences.**
+- In use:
+  - Mesh2Motion rigs, animations and rigged meshes: CC0. Not its share-alike mesh variants, and not the 42 benchmark
+    clips.
+  - 100STYLE: CC BY 4.0. The credit travels in each row's `rights` record.
+  - Quaternius: CC0. Its clips reach us through Mesh2Motion's human library.
+  - psx-lowpoly: CC0, per its itch page.
+- Not used for training yet: KayKit (CC0), for the exam cast and part labels only.
+- Never bundled: share-alike or non-commercial content, and assets of the kind the owner's rule excludes.
+
+**Who does what now** (replaces the table at the end of 11C).
+
+| Reviewer (Opus) | Builder (Sonnet) | Data worker (local Qwen; GPU) | Owner |
+| --- | --- | --- | --- |
+| Pictures of each new family's first trial; exam rules for blob, tentacled and winged humanoid after them | Templates and generators: `winged_humanoid`, `digitigrade`, `blob`, `tentacled`; the kaiju's 100STYLE trial | RoboMoCap captions, then its window, verify and reviewer look | Boards: every board on `train/REVIEW.html` |
+| M4 gates once the boards are in (plan.md, M4) | Damped hip twist for floating punches | The visual check of D2.1's 578 queued takes | Downloads: Quaternius animal, monster and dinosaur packs; KayKit animation packs |
+| Reviewer passes on each new set | Recipes for the downloads once they arrive | D6 generate-and-judge for gap cells (11A) | The GPU go (400 W cap); the default animation style; whether UAL1 stays benchmark-only |
 
 ## 12. Handoff to training
 

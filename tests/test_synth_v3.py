@@ -335,3 +335,41 @@ def test_mesh2motions_human_has_a_bone_for_every_humanoid_role_but_the_face() ->
     unmapped = {j.semantic for j in target.joints if j.joint_id not in mapping}
     assert unmapped <= {"jaw", "eye_l", "eye_r"}, sorted(unmapped)
 
+
+
+def _treadmill(spec) -> MotionClip:
+    """An in-place walk as game walks are made: a travelling walk with its root's ground travel taken out, so the stance
+    feet slide back at walking speed."""
+    walk, _ = synthesize(parse({**WALK, "root": {"path": "line", "speed_h_s": 0.4}})[0], spec)
+    root = walk.root_translation.copy()
+    root[:, :2] = root[:1, :2]
+    return MotionClip(fps=walk.fps, joint_ids=walk.joint_ids, rotations=walk.rotations, root_translation=root)
+
+
+def test_a_legged_turn_walks_at_its_walks_own_speed_so_its_feet_stay_planted() -> None:
+    # Reviewer, 8 December: the turn fills started from a walk that had already been planted on the rig, so the walk's
+    # speed read 0, the body pivoted on the spot and its legs stretched to reach planted feet (or, unplanted, skated).
+    source = make_rig("dragon", seed=3)
+    dragon_reference = _self_reference(source, {"Walk": _treadmill(source)}, rig="test/treadmill")
+    recipe = v3.FILL_RECIPES["dragon"]["turn"]
+    assert recipe.turn_walks
+    target = make_rig("dragon", seed=101)
+    still = v3.stance_speed(target, R.to_rig(dragon_reference, dragon_reference["clips"]["Walk"], target, "dragon",
+                                             plant=False)[0], "dragon")
+    assert still > 0                                               # the in-place walk is a treadmill
+    clip, params = v3.make_variant(recipe, dragon_reference, target, "dragon", np.random.default_rng(3), {})
+    assert params["travel_h_s"] == pytest.approx(still / body_scale(target) / params["retime"], rel=0.05)  # retimed walk
+    ok, reasons, numbers = v3.accept(recipe, target, clip, "dragon", params)
+    assert ok, reasons
+    assert numbers["root_range_h"] > 0.1 and numbers["planted_slide_h_s"] < 0.1
+    R.ROLE_MAPS.pop("test/treadmill", None)
+
+
+def test_reference_span_keeps_three_frames_for_a_short_pose() -> None:
+    # Reviewer, 8 December: "Bow Pull Hold" is a short still pose; the span after the blend-in had under 3 frames, its
+    # body energy was NaN and 6 variants were refused as "0.00x nan the reference".
+    pose = _clip(np.tile([0.0, 0.0, 0.0, 1.0], (4, 2, 1)))
+    assert v3._reference_span(pose, head=9, tail=0).frames == 4
+    long = _clip(np.tile([0.0, 0.0, 0.0, 1.0], (40, 2, 1)))
+    assert v3._reference_span(long, head=9, tail=9).frames == 22
+    assert "Bow Pull Hold" not in " ".join(v3.RECIPES["humanoid"]["shoot_bow"].sources())

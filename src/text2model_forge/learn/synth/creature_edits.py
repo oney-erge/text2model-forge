@@ -69,10 +69,15 @@ def heading_deg(spec: ArticulationSpec, clip: MotionClip) -> np.ndarray:
 
 
 def turn(spec: ArticulationSpec, clip: MotionClip, family: str, rng: np.random.Generator,
-         *, speed: tuple[float, float] | None = None) -> tuple[MotionClip, dict]:
+         *, speed: tuple[float, float] | None = None, turn_deg: float | None = None) -> tuple[MotionClip, dict]:
+    """``turn_deg`` fixes the angle for a clip whose footwork is made for it (a horse's turn-in-place); the yaw then
+    spans the whole clip and nothing random is drawn."""
     frames, h = clip.frames, body_scale(spec)
-    angle = float(rng.choice(TURN_ANGLES)) * (1.0 if rng.random() < 0.5 else -1.0)
-    start, end = rng.uniform(0.08, 0.18), rng.uniform(0.80, 0.92)
+    if turn_deg is not None:
+        angle, start, end = float(turn_deg), 0.04, 0.96
+    else:
+        angle = float(rng.choice(TURN_ANGLES)) * (1.0 if rng.random() < 0.5 else -1.0)
+        start, end = rng.uniform(0.08, 0.18), rng.uniform(0.80, 0.92)
     progress = _ease((np.linspace(0, 1, frames) - start) / (end - start))
     yaw = angle * progress
     feet = R.feet_of(spec, family)
@@ -82,13 +87,15 @@ def turn(spec: ArticulationSpec, clip: MotionClip, family: str, rng: np.random.G
     params = {"turn_deg": angle}
     rate = np.gradient(yaw) * clip.fps                                      # degrees a second
     if speed:
-        # A snake or a fish turns as it moves: forward along its heading, the body curved into the turn.
+        # A snake or a fish turns as it moves: forward along its heading, the body curved into the turn. A legged body
+        # walks its turn the same way, at its walk's speed, so its stance feet can stay still in the world.
         v = float(rng.uniform(*speed))
         params["travel_h_s"] = round(v, 3)
         heading = np.radians(yaw)
         step = np.stack([np.sin(heading), -np.cos(heading)], axis=1) * v * h / clip.fps
         step[0] = 0.0
         root[:, :2] = root[0, :2] + np.cumsum(step, axis=0)
+        params["read_from"] = "heading" if feet else "path"         # a snake's or fish's own wave yaws its root
         bend = np.clip(rate / 90.0, -1.0, 1.0) * 6.0                       # up to 6 degrees a joint
         for joint in _ids(spec, ("neck_", "head")):
             _turned(rotations, joint, Z, bend)
@@ -212,9 +219,9 @@ EDITS = {"turn": turn, "flinch": flinch, "belly_up": belly_up, "fade": fade}
 
 
 def apply(name: str, spec: ArticulationSpec, clip: MotionClip, family: str, rng: np.random.Generator,
-          *, speed: tuple[float, float] | None = None) -> tuple[MotionClip, dict]:
+          *, speed: tuple[float, float] | None = None, turn_deg: float | None = None) -> tuple[MotionClip, dict]:
     if name == "turn":
-        return turn(spec, clip, family, rng, speed=speed)
+        return turn(spec, clip, family, rng, speed=speed, turn_deg=turn_deg)
     return EDITS[name](spec, clip, family, rng)
 
 
@@ -236,7 +243,7 @@ def measure_edit(name: str, spec: ArticulationSpec, clip: MotionClip, params: di
     positions = joint_positions(clip_world(spec, clip))
     root = positions[:, _root(spec)]
     if name == "turn":
-        if "travel_h_s" in params:
+        if "travel_h_s" in params and params.get("read_from", "path") == "path":
             # A snake or a fish: its own body wave yaws the root, so the turn is read from the path it follows.
             first, last = root[6, :2] - root[0, :2], root[-1, :2] - root[-7, :2]
             turned = float(np.degrees(np.arctan2(first[0] * last[1] - first[1] * last[0], first @ last)))

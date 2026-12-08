@@ -67,10 +67,11 @@ RECIPES = {
         "datasets": ["train/t2-motion-data-v2.1", "train/d6-v3/dragon", "train/d6-v3/quadruped", "train/d6-v3/bird",
                      "train/d6-v3/serpent", "train/d6-v3/arthropod", "train/d6-v3/marine", "train/d6-v3/kaiju",
                      "train/d7-characters/human", "train/d7-characters/floating",
-                     # The procedural fills and the iguana (data plan 11C). Skip them with --skip-datasets d6-v3-fills
-                     # while they await the reviewer; they must be ready_for_training like every dataset.
+                     # The procedural fills and the iguana (data plan 11C, 11D). Skip them with --skip-datasets
+                     # d6-v3-fills until the owner's boards; they must be ready_for_training like every dataset. No
+                     # arthropod fill: the spider turn was dropped (11D).
                      "train/d6-v3-fills/quadruped", "train/d6-v3-fills/bird", "train/d6-v3-fills/dragon",
-                     "train/d6-v3-fills/serpent", "train/d6-v3-fills/arthropod", "train/d6-v3-fills/marine",
+                     "train/d6-v3-fills/serpent", "train/d6-v3-fills/marine",
                      "train/d6-v3-fills/kaiju", "train/d6-v3-fills/floating", "train/d6-v3-fills/lizard"],
         "run": "train/m4-t2-any",
         "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,

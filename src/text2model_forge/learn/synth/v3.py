@@ -75,6 +75,9 @@ class Recipe:
     hold_arms: str = "r"                         # which arms the hold gives: "l", "r" or "both"
     edit: str = ""                               # a procedural edit (creature_edits): turn, flinch, belly_up, fade
     curve_speed: tuple[float, float] | None = None  # body lengths a second travelled along a turning path (snake, fish)
+    turn_walks: bool = False                     # a legged turn walks a tight arc at the walk's own speed (reviewer, 8 Dec)
+    source_turn: tuple[tuple[str, float], ...] = ()  # the yaw a source's footwork is made for: (("Turn_Left", 90.0), ...)
+    short_clip: bool = False                     # under 0.5 s of action: judged by its action rule, not the envelope (11D)
 
     @property
     def key(self) -> str:
@@ -103,18 +106,18 @@ def _h(*clips: str) -> tuple[str, ...]:
     return tuple(H + c for c in clips)
 
 
+# Rule 1.3 (reviewer, 8 December): the 42 clips Mesh2Motion shares with benchmark rig 2 (Quaternius's Universal
+# Animation Library, volume 1) are evaluation-only and appear in no recipe, lead-in or hold (curation.benchmarks).
 HUMAN_RECIPES = (
     # Walking and running (in-place loops; travel from the stance feet, as every family's walk).
-    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING, speed_words=True),
+    Recipe("walk_forward", _h("Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING, speed_words=True),
     Recipe("walk_forward", _h("Walk_Happy"), loop=True, walk=True, lead="none", checks=STANDING, style="happy", name="walk_happy"),
     Recipe("walk_forward", _h("Walk_Cautious"), loop=True, walk=True, lead="none", checks=STANDING, style="careful",
            name="walk_cautious"),
     Recipe("walk_forward", _h("Walk Injured"), loop=True, walk=True, lead="none", checks=GROUND, style="injured",
            name="walk_injured"),
     Recipe("walk_forward", _h("Drunk Walk"), loop=True, walk=True, lead="none", checks=GROUND, style="drunk", name="walk_drunk"),
-    Recipe("walk_forward", _h("Walk_Formal"), loop=True, walk=True, lead="none", checks=STANDING, style="proud",
-           personas=("noble",), name="walk_formal"),
-    Recipe("walk_forward", _h("Walk_Stealth", "Crouch_Walk"), loop=True, walk=True, lead="none", checks=GROUND,
+    Recipe("walk_forward", _h("Walk_Stealth"), loop=True, walk=True, lead="none", checks=GROUND,
            style="sneaky", personas=("rogue",), name="walk_stealth"),
     Recipe("walk_forward", _h("Walk_Large"), loop=True, walk=True, lead="none", checks=STANDING,
            personas=("ogre", "orc"), bodies=("ogre", "troll", "orc", "warrior"), name="walk_large"),
@@ -133,24 +136,18 @@ HUMAN_RECIPES = (
     # D7.5: held-item locomotion by layering (arms from the item's idle, the rest from the walk or run, the torso
     # steadied). Validated against native clips (d7-characters/layering/validation.json): a two-handed grip's spacing
     # varies by 0.01 h at most, and on a polearm run the hands' spacing is 0.598 h against the native 0.583 h.
-    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
-           hold=H + "Idle_Sword", hold_arms="r", props=(SWORD,), personas=FIGHTERS, name="walk_sword"),
-    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
+    Recipe("walk_forward", _h("Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
+           hold=H + "One Hand Weapon Idle", hold_arms="r", props=(SWORD,), personas=FIGHTERS, name="walk_sword"),
+    Recipe("walk_forward", _h("Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
            hold=H + "Idle_Shield", hold_arms="both", props=(SWORD, SHIELD), personas=("knight", "warrior"),
            name="walk_sword_shield"),
-    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
-           hold=H + "Idle_Torch", hold_arms="l", props=(("torch", "l", "one_hand"),), name="walk_torch"),
-    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
+    Recipe("walk_forward", _h("Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
            hold=H + "Idle_Lantern", hold_arms="r", props=(("lantern", "r", "one_hand"),), name="walk_lantern"),
-    Recipe("walk_forward", _h("Walk", "Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
+    Recipe("walk_forward", _h("Walk_Relaxed"), loop=True, walk=True, lead="none", checks=STANDING,
            hold=H + "Polearm Idle", hold_arms="both", props=(SPEAR,), personas=("knight", "warrior"), name="walk_spear"),
     Recipe("walk_forward", _h("Walk_Large"), loop=True, walk=True, lead="none", checks=STANDING,
            hold=H + "One Hand Weapon Idle", hold_arms="r", props=(("club", "r", "one_hand"),), personas=("ogre", "orc"),
            bodies=("ogre", "troll", "orc", "warrior"), name="walk_large_club"),
-    Recipe("run", _h("Sprint"), loop=True, walk=True, lead="none", checks=FALLING, hold=H + "Idle_Sword", hold_arms="r",
-           props=(SWORD,), personas=FIGHTERS, name="run_sword"),
-    Recipe("jog", _h("Jog"), loop=True, walk=True, lead="none", checks=GROUND, speed_words=True),
-    Recipe("run", _h("Sprint"), loop=True, walk=True, lead="none", checks=FALLING, speed_words=True),
     Recipe("run", _h("Run_Anime"), loop=True, walk=True, lead="none", checks=FALLING, personas=("rogue",), name="run_ninja"),
     Recipe("run", _h("Run_Female"), loop=True, walk=True, lead="none", checks=FALLING, subject="A woman", bodies=("woman",),
            name="run_female"),
@@ -161,43 +158,36 @@ HUMAN_RECIPES = (
     Recipe("run", _h("Rifle_Run"), loop=True, walk=True, lead="none", checks=FALLING, props=(RIFLE,), name="run_rifle"),
     Recipe("run", _h("Polearm_Run"), loop=True, walk=True, lead="none", checks=FALLING, props=(SPEAR,),
            personas=("knight", "warrior"), name="run_spear"),
-    Recipe("swim", _h("Swim_Fwd"), airborne=True, loop=True, travel=(0.2, 0.6), altitude=(0.1, 0.3), lead="none",
-           speed_words=True),
     Recipe("jump", _h("Jump_2"), checks=FALLING),
-    Recipe("dodge", _h("Dodge_back", "Dodge_left", "Dodge_right", "Roll"), checks=FALLING, personas=("rogue",)),
+    Recipe("dodge", _h("Dodge_back", "Dodge_left", "Dodge_right"), checks=FALLING, personas=("rogue",)),
     Recipe("turn", _h("Turn_Left_90", "Turn_Left_180", "Turn_Right_90", "Turn_Right_180"), lead="none", checks=GROUND,
            source_style="mocap"),
     # Standing, with what is held.
-    Recipe("idle", _h("Idle_A", "Idle_Subtle", "Idle Listening"), loop=True, lead="none", checks=STANDING),
+    Recipe("idle", _h("Idle_Subtle", "Idle Listening"), loop=True, lead="none", checks=STANDING),
     Recipe("idle", _h("Idle_FoldArms"), loop=True, lead="none", checks=STANDING, verb="stands with arms folded",
            name="idle_folded"),
     Recipe("idle", _h("Idle Hurt"), lead="none", checks=STANDING, style="injured", name="idle_hurt"),
     Recipe("idle", _h("Tired Hunched"), loop=True, lead="none", checks=STANDING, style="tired", name="idle_tired"),
-    Recipe("idle", _h("Idle_Sword"), loop=True, lead="none", checks=STANDING, props=(SWORD,), personas=FIGHTERS,
+    Recipe("idle", _h("One Hand Weapon Idle"), loop=True, lead="none", checks=STANDING, props=(SWORD,), personas=FIGHTERS,
            name="idle_sword"),
     Recipe("idle", _h("Idle_Shield"), loop=True, lead="none", checks=STANDING, props=(SWORD, SHIELD),
            personas=("knight", "warrior"), name="idle_shield"),
     Recipe("idle", _h("Polearm Idle"), loop=True, lead="none", checks=STANDING, props=(SPEAR,), personas=("knight", "warrior"),
            name="idle_spear"),
-    Recipe("idle", _h("Idle_Torch"), loop=True, lead="none", checks=STANDING, props=(("torch", "l", "one_hand"),),
-           name="idle_torch"),
     Recipe("idle", _h("Idle_Lantern"), loop=True, lead="none", checks=STANDING, props=(("lantern", "r", "one_hand"),),
            name="idle_lantern"),
-    Recipe("idle", _h("Pistol_Idle", "Pistol_Idle_Aim"), loop=True, lead="none", checks=STANDING, props=(PISTOL,),
+    Recipe("idle", _h("Pistol_Idle_Aim"), loop=True, lead="none", checks=STANDING, props=(PISTOL,),
            name="idle_pistol"),
     Recipe("idle", _h("Rifle_Idle"), loop=True, lead="none", checks=STANDING, props=(RIFLE,), name="idle_rifle"),
-    Recipe("idle", _h("Spell_Simple_Idle"), loop=True, lead="none", checks=STANDING, verb="holds a spell ready",
-           personas=("wizard",), name="idle_spell"),
     Recipe("idle", _h("Fighting Idle"), lead="none", checks=STANDING, verb="stands with fists raised", personas=("brawler",),
            name="idle_fists"),
     Recipe("idle", _h("Zombie_Idle"), loop=True, lead="none", checks=STANDING, style="zombie", personas=("zombie",),
            name="idle_zombie"),
-    Recipe("crouch", _h("Crouch_Idle"), loop=True, lead="none", checks=GROUND),
     Recipe("sit", _h("Sit_Ground_Idle"), loop=True, lead="none", checks=GROUND, verb="sits on the ground"),
     Recipe("lie", _h("Sleeping"), loop=True, lead="none", checks=GROUND, verb="lies asleep"),
     # Fighting: a weapon's attack starts from and returns to that weapon's idle.
-    Recipe("attack_strike", _h("Sword_Attack", "Sword_Regular_A", "Sword_Regular_B", "Sword_Regular_C", "Sword_Regular_Combo",
-                               "One_Hand_Slash_Combo"), idle=H + "Idle_Sword", checks=GROUND, props=(SWORD,), personas=FIGHTERS,
+    Recipe("attack_strike", _h("Sword_Regular_A", "Sword_Regular_B", "Sword_Regular_C", "Sword_Regular_Combo",
+                               "One_Hand_Slash_Combo"), idle=H + "One Hand Weapon Idle", checks=GROUND, props=(SWORD,), personas=FIGHTERS,
            verb="swings a sword", name="strike_sword"),
     Recipe("attack_strike", _h("Dual_Wield_Combo", "Dual_Wield_Cross_Slash"), checks=GROUND,
            props=(("sword", "r", "one_hand"), ("sword", "l", "one_hand")), personas=("warrior", "rogue"),
@@ -210,19 +200,20 @@ HUMAN_RECIPES = (
            name="thrust_dagger"),
     Recipe("attack_thrust", _h("Spear_Thrust"), idle=H + "Polearm Idle", checks=GROUND, props=(SPEAR,),
            personas=("knight", "warrior"), verb="thrusts a spear forward", name="thrust_spear"),
-    Recipe("block", _h("Sword_Block"), idle=H + "Idle_Sword", checks=GROUND, props=(SWORD,), personas=FIGHTERS,
+    Recipe("block", _h("Sword_Block"), idle=H + "One Hand Weapon Idle", checks=GROUND, props=(SWORD,), personas=FIGHTERS,
            verb="blocks with a sword", name="block_sword"),
     Recipe("block", _h("Defend", "Shield_OneShot"), idle=H + "Idle_Shield", checks=GROUND, props=(SWORD, SHIELD),
            personas=("knight", "warrior"), verb="blocks with a shield", name="block_shield"),
     Recipe("hit_react", _h("Idle_Shield_Break"), idle=H + "Idle_Shield", checks=GROUND, props=(SWORD, SHIELD),
            personas=("knight",), verb="takes a blow on the shield", name="hit_shield"),
-    Recipe("punch", _h("Punch_Cross", "Punch_Jab", "Fighting Left Jab", "Fighting Right Jab", "Melee_Hook"), checks=GROUND,
+    Recipe("punch", _h("Fighting Left Jab", "Fighting Right Jab", "Melee_Hook"), checks=GROUND,
            personas=("brawler",)),
     Recipe("kick", _h("Kick Front", "Kick Roundhouse", "Kick Side", "Kick_Spin"), checks=FALLING, personas=("brawler",)),
     Recipe("kick", _h("Kick_Breach"), checks=FALLING, personas=("brawler",), source_style="mocap", name="kick_mocap"),
-    Recipe("shoot_bow", _h("Bow Pull Back", "Bow Release", "Bow Pull Hold", "Bow"), checks=GROUND, props=(BOW,),
+    # "Bow Pull Hold" is left out: a still drawn bow, not a shot (reviewer, 8 December).
+    Recipe("shoot_bow", _h("Bow Pull Back", "Bow Release", "Bow"), checks=GROUND, props=(BOW,),
            personas=("archer", "elf")),
-    Recipe("shoot", _h("Pistol Fire", "Pistol_Shoot"), idle=H + "Pistol_Idle", checks=GROUND, props=(PISTOL,),
+    Recipe("shoot", _h("Pistol Fire"), idle=H + "Pistol_Idle_Aim", checks=GROUND, props=(PISTOL,),
            verb="aims and fires a pistol", name="shoot_pistol"),
     Recipe("shoot", _h("Rifle_Fire"), idle=H + "Rifle_Idle", checks=GROUND, props=(RIFLE,), verb="aims and fires a rifle",
            name="shoot_rifle"),
@@ -233,11 +224,10 @@ HUMAN_RECIPES = (
     Recipe("throw", _h("OverhandThrow"), checks=GROUND, verb="throws overhand"),
     Recipe("throw", _h("Spear_Throw"), checks=GROUND, props=(("spear", "r", "one_hand"),), personas=("warrior",),
            verb="throws a spear", name="throw_spear"),
-    Recipe("cast", _h("Spell_Simple_Shoot", "Two-hand Blast", "Power_Burst"), idle=H + "Spell_Simple_Idle", checks=GROUND,
-           personas=("wizard",)),
+    Recipe("cast", _h("Two-hand Blast", "Power_Burst"), checks=GROUND, personas=("wizard",)),
     # Reactions.
-    Recipe("hit_react", _h("Hit_Chest", "Hit_Head", "Hit_Knockback"), checks=GROUND),
-    Recipe("die", _h("Death_A", "Death_B", "Death_C", "Death_D"), lead="in", retime=(0.9, 1.15), checks=FALLING),
+    Recipe("hit_react", _h("Hit_Knockback"), checks=GROUND),
+    Recipe("die", _h("Death_A", "Death_B", "Death_C"), lead="in", retime=(0.9, 1.15), checks=FALLING),
     Recipe("get_up", _h("LayToIdle"), lead="out", anchor="end", checks=FALLING),
     Recipe("get_up", _h("Zombie_Rise"), lead="out", anchor="end", checks=FALLING, style="zombie", personas=("zombie",),
            verb="rises from the ground", name="get_up_zombie"),
@@ -249,13 +239,12 @@ HUMAN_RECIPES = (
     Recipe("gesture", _h("Head Nod", "Yes"), verb="nods", name="gesture_nod"),
     Recipe("gesture", _h("Reject"), verb="shakes the head and waves the idea away", name="gesture_reject"),
     Recipe("gesture", _h("Confused"), loop=True, lead="none", verb="looks around, confused", name="gesture_confused"),
-    Recipe("gesture", _h("Idle_Talking"), loop=True, lead="none", name="gesture_talk"),
     Recipe("gesture", _h("Victory", "Victory Fist Pump"), verb="celebrates, pumping a fist", name="gesture_victory"),
     Recipe("gesture", _h("Cheer_One_arm", "Cheering_Two_Hands"), verb="cheers", source_style="mocap", name="gesture_cheer"),
     Recipe("gesture", _h("Salute"), verb="salutes", source_style="mocap", personas=("knight",), name="gesture_salute"),
     Recipe("gesture", _h("Help_One_Arm", "Help_Two_Arms"), verb="waves for help", source_style="mocap", name="gesture_help"),
     Recipe("gesture", _h("Insult"), verb="taunts", source_style="mocap", name="gesture_taunt"),
-    Recipe("dance", _h("Dance_Arm_Pump", "Dance Body Roll", "Dance Charleston", "Dance Reach Hip", "Dance_Simple"),
+    Recipe("dance", _h("Dance_Arm_Pump", "Dance Body Roll", "Dance Charleston", "Dance Reach Hip"),
            lead="none", checks=GROUND),
 )
 RECIPES: dict[str, dict[str, Recipe]] = {
@@ -294,7 +283,11 @@ RECIPES: dict[str, dict[str, Recipe]] = {
         Recipe("stand_up", ("horse:lay_to_idle",), lead="out", retime=(0.9, 1.1), anchor="end", checks=GROUND),
         Recipe("roar", ("fox:Howl", "fox:Bark"), retime=(0.9, 1.15), checks=GROUND),
         Recipe("eat", ("horse:Eating",), retime=(0.9, 1.15), checks=GROUND),
-        Recipe("turn", ("horse:Turn_Left", "horse:Turn_Right"), lead="none", retime=(0.85, 1.0), checks=GROUND),
+        # Reviewer, 8 December: Mesh2Motion's horse turn clips step round but never rotate the body (the game engine
+        # is meant to turn the character), so these rows did not turn. The body now yaws 90 degrees the way the
+        # footwork goes, over the clip; nothing random is drawn, so every other row comes back the same.
+        Recipe("turn", ("horse:Turn_Left", "horse:Turn_Right"), lead="none", retime=(0.85, 1.0), checks=GROUND,
+               edit="turn", source_turn=(("Turn_Left", 90.0), ("Turn_Right", -90.0))),
     )},
     "bird": {r.key: r for r in (
         Recipe("walk_forward", ("bird:Walk",), loop=True, walk=True, lead="none", checks=STANDING, speed_words=True),
@@ -356,12 +349,17 @@ RECIPES: dict[str, dict[str, Recipe]] = {
                personas=("spirit",)),
         Recipe("walk_forward", _h("Levitate Idle"), airborne=True, loop=True, travel=(0.2, 0.7), altitude=(0.15, 0.45),
                lead="none", speed_words=True, personas=("spirit",), name="drift"),
-        Recipe("cast", _h("Spell_Simple_Shoot", "Two-hand Blast", "Power_Burst"), airborne=True, altitude=(0.15, 0.45),
+        Recipe("cast", _h("Two-hand Blast", "Power_Burst"), airborne=True, altitude=(0.15, 0.45),
                idle=H + "Levitate Idle", personas=("spirit",)),
-        # Not yet: punches and hit reactions. Their sources are 10-26 frames, and on a body with no legs the envelope check
-        # read 0.1-0.2x (and 4x) the reference's motion in every trial (7 December); the short-clip envelope comes first.
-        Recipe("gesture", _h("Idle_Talking", "Confused", "Reject"), airborne=True, loop=True, altitude=(0.15, 0.45),
-               lead="none", personas=("spirit",)),
+        # Not punches (reviewer, 8 December): judged by the strike rule they pass, but the punch's hip twist swings the
+        # legless body's smoke tail through a wide arc, and the "strike" (14-16 h/s) is the tail whipping, not the fist
+        # (d7-characters/try-floating-punch/review/review_punch.png). They wait for the hip twist to be damped on a
+        # floating body. Hit reactions come from the fills' flinch (d6-v3-fills/floating).
+        # The talking clip was a benchmark clip (rule 1.3); what is left is a shrug and a wave-away, each with its own words.
+        Recipe("gesture", _h("Confused"), airborne=True, loop=True, altitude=(0.15, 0.45), lead="none",
+               personas=("spirit",), verb="looks around, confused", name="gesture_confused"),
+        Recipe("gesture", _h("Reject"), airborne=True, loop=True, altitude=(0.15, 0.45), lead="none",
+               personas=("spirit",), verb="shakes the head and waves the idea away", name="gesture_reject"),
         Recipe("roar", _h("Zombie Yell"), airborne=True, altitude=(0.15, 0.45), idle=H + "Levitate Idle",
                personas=("spirit",)),
     )},
@@ -379,18 +377,20 @@ FILL_RECIPES: dict[str, dict[str, Recipe]] = {
         _fill("hit_react", "horse:Idle", "flinch", name="hit_react_horse"),
     )},
     "bird": {r.key: r for r in (
-        _fill("turn", "bird:Walk", "turn"),
+        _fill("turn", "bird:Walk", "turn", turn_walks=True),
         _fill("hit_react", "bird:Idle", "flinch"),
     )},
-    "dragon": {r.key: r for r in (_fill("turn", "Walk", "turn"),)},
+    "dragon": {r.key: r for r in (_fill("turn", "Walk", "turn", turn_walks=True),)},
     "serpent": {r.key: r for r in (_fill("turn", "snake:Side winding", "turn", curve_speed=(0.2, 0.5)),)},
-    "arthropod": {r.key: r for r in (_fill("turn", "spider:Walk", "turn"),)},
+    # Not arthropods (reviewer, 8 December): a spider's eight wide legs skate when its body turns (1.15 h/s at the
+    # median, walking or not), and two-bone IK flips their knees (jerk x5). The turn waits for a leg solver that can
+    # step them. The lizard turn is left out for the same reason (LIZARD_RECIPES).
     "marine": {r.key: r for r in (
         _fill("turn", "shark:Swim Horizontal", "turn", airborne=True, altitude=(0.3, 1.0), curve_speed=(0.3, 0.8),
               checks=("no_glitch", "smooth")),
         _fill("die", "shark:Swim Horizontal", "belly_up", airborne=True, altitude=(0.6, 1.4), checks=("no_glitch", "smooth")),
     )},
-    "kaiju": {r.key: r for r in (_fill("turn", "kaiju:Walk", "turn"),)},
+    "kaiju": {r.key: r for r in (_fill("turn", "kaiju:Walk", "turn", turn_walks=True),)},
     "floating": {r.key: r for r in (
         _fill("turn", H + "Levitate Idle", "turn", airborne=True, altitude=(0.15, 0.45), personas=("spirit",),
               checks=("no_glitch", "smooth")),
@@ -405,7 +405,6 @@ LIZARD_RECIPES: dict[str, Recipe] = {r.key: r for r in (
     Recipe("walk_forward", "iguana:Walk", loop=True, walk=True, lead="none", checks=("no_glitch", "smooth", "no_penetration"),
            speed_words=True),
     Recipe("idle", "iguana:Idle", loop=True, lead="none", checks=("no_glitch", "smooth", "no_penetration")),
-    _fill("turn", "iguana:Walk", "turn"),
     _fill("hit_react", "iguana:Idle", "flinch"),
 )}
 
@@ -455,6 +454,15 @@ def load_family_references(family: str, workdir: Path) -> dict[str, dict]:
 def _clip(like: MotionClip, rotations: np.ndarray, root: np.ndarray) -> MotionClip:
     return MotionClip(fps=like.fps, joint_ids=list(like.joint_ids), rotations=rotations, root_translation=root,
                       name=like.name, source=like.source, licence=like.licence)
+
+
+def _reference_span(reference: MotionClip, head: int, tail: int) -> MotionClip:
+    """The reference over the action's own frames (no blend in, no blend out). A body energy needs 3 frames: when a short
+    reference leaves fewer (8 December: "Bow Pull Hold" gave NaN and refused 6 variants), the whole reference is used."""
+    stop = max(head + 3, reference.frames - tail)
+    if reference.frames - head < 3:
+        return reference
+    return _clip(reference, reference.rotations[head:stop], reference.root_translation[head:stop])
 
 
 def _is_loop(clip: MotionClip) -> bool:
@@ -647,7 +655,7 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
     factor = float(rng.uniform(*recipe.retime))
     params["retime"] = round(factor, 3)
     # An in-place walk is measured unplanted: planting first locks the stance feet, and no slide means no speed.
-    core = moved(source, airborne=recipe.airborne, plant=False if recipe.walk else None)
+    core = moved(source, airborne=recipe.airborne, plant=False if (recipe.walk or recipe.turn_walks) else None)
     core = resample(core, max(2, round(core.frames * factor)))
     if recipe.hold:                                           # layered first, so the envelope compares like with like
         params["hold"] = recipe.hold
@@ -692,7 +700,7 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
         follow = tile(follow, WINDOW)
         core = chain(core, follow, carry_height=True)
     idle = recipe.idle.split(":")[-1] if recipe.idle else next(
-        (name for name in ("Idle", "Idle Alert", "Coiled", "Idle_A") if name in reference["clips"]), None)
+        (name for name in ("Idle", "Idle Alert", "Coiled", "Idle_Subtle") if name in reference["clips"]), None)
     hover = recipe.airborne and recipe.lead != "none"
 
     def lead_clip() -> MotionClip:
@@ -705,6 +713,8 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
 
     before = lead_clip() if idle and recipe.lead in ("both", "in") else None
     after = lead_clip() if idle and recipe.lead in ("both", "out") else None
+    if before is not None or after is not None:
+        params["lead_idle"] = f"{reference['rig']}:{idle}"   # recorded so verify can audit every clip a row is made from
     core_frames = core.frames
     clip, start = to_window(core, before, after, rng, recipe.anchor, recipe.fade_s)
     params["action_start_frame"] = start
@@ -718,13 +728,20 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
     energy = body_energy(spec, action) if action.frames > 2 else body_energy(spec, clip)
     # The reference over the same frames of the action: without the blend into it and the blend out of it.
     tail = fade if after is not None else 0
-    same = _clip(reference_core, reference_core.rotations[head:max(head + 3, reference_core.frames - tail)],
-                 reference_core.root_translation[head:max(head + 3, reference_core.frames - tail)])
-    base_energy = body_energy(spec, same)
+    base_energy = body_energy(spec, _reference_span(reference_core, head, tail))
+    base_energy = base_energy if math.isfinite(base_energy) else 0.0     # a one- or two-frame pose is still
     params["energy_h_s"], params["reference_energy_h_s"] = round(energy, 4), round(base_energy, 4)
     params["energy_ratio"] = round(energy / max(base_energy, 1e-9), 3)
     if recipe.edit:
-        clip, asked = E.apply(recipe.edit, spec, clip, family, rng, speed=recipe.curve_speed)
+        speed = recipe.curve_speed
+        if recipe.turn_walks:
+            # Reviewer, 8 December: an in-place walk is a treadmill; turned on the spot its stance feet slide (a spider
+            # 1.0 h/s) or, planted, stretch the legs. Walking the turn at the walk's own speed keeps each stance foot
+            # still in the world, as in the reviewed walks.
+            walk = stance_speed(spec, reference_core, family) / max(h, 1e-9)
+            speed = (walk, walk)
+        turn_deg = next((deg for name, deg in recipe.source_turn if name in source), None)
+        clip, asked = E.apply(recipe.edit, spec, clip, family, rng, speed=speed, turn_deg=turn_deg)
         params.update(asked)
         params["edit"] = recipe.edit
     if rng.random() < 0.5:
@@ -785,11 +802,22 @@ def accept(recipe: Recipe, spec: ArticulationSpec, clip: MotionClip, family: str
         creature = _creature_rule(spec, family, recipe.action, clip)
         if creature is False:
             reasons.append(f"fails the creature-v2 {recipe.action} rule")
+    if recipe.edit and recipe.action in ("turn", "hit_react"):
+        # Reviewer, 8 December: a made-up turn or flinch must also pass the rule measured on hand-made ones (11D).
+        ruled = _turn_hit_rule(spec, family, recipe.action, clip)
+        if ruled is False:
+            reasons.append(f"fails the {recipe.action} rule (11D)")
     if recipe.edit:
         passed, why, measured = E.measure_edit(recipe.edit, spec, clip, params)
         numbers.update(measured)
         if not passed:
             reasons.append(f"{recipe.edit}: {why}")
+    if recipe.short_clip:
+        # Reviewer, 8 December (11D): a 10-26 frame punch or hit leaves a few frames of action between the blends, and
+        # the envelope's energy ratio read 0.1x and 4x there. Such a clip must pass its action's own rule instead.
+        if rule is None:
+            reasons.append(f"short clip with no {recipe.action} rule to judge it")
+        return not reasons, reasons, numbers
     low, high = ENVELOPE
     if not recipe.envelope:
         return not reasons, reasons, numbers
@@ -815,6 +843,19 @@ def _creature_rule(spec: ArticulationSpec, family: str, action: str, clip: Motio
     return None if verdict is None else bool(verdict["pass"])
 
 
+def _turn_hit_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> bool | None:
+    """forge_motion.exam_rules' turn or hit rule, imported lazily (it lives with the training code)."""
+    import sys
+
+    training = R.REPO / "resources" / "training"
+    if str(training) not in sys.path:
+        sys.path.insert(0, str(training))
+    from forge_motion.exam_rules import hit_rule, turn_rule
+
+    verdict = turn_rule(spec, family, action, clip) or hit_rule(spec, family, action, clip)
+    return None if verdict is None else bool(verdict["pass"])
+
+
 def caption(family: str, recipe: Recipe, params: dict) -> str:
     speed = ""
     if recipe.speed_words and "travel_h_s" in params and recipe.travel:
@@ -823,9 +864,24 @@ def caption(family: str, recipe: Recipe, params: dict) -> str:
         speed = "slowly" if params["travel_h_s"] < low + third else "quickly" if params["travel_h_s"] > high - third else ""
     # A clip that travels says so, as D2.1's captions do: there "A person walks." is a walk in place.
     travels = bool(recipe.walk or recipe.travel) and T.ACTIONS[recipe.action].locomotion
+    verb, turned = turn_words(recipe, params)
     return T.caption(family, recipe.action, style=recipe.style, speed=speed, direction="forward" if travels else "",
-                     subject=recipe.subject or None, phrase=props_phrase(recipe.props, recipe.verb), verb=recipe.verb,
-                     turn_deg=params.get("turn_deg", 0.0) if recipe.edit == "turn" else 0.0)
+                     subject=recipe.subject or None, phrase=props_phrase(recipe.props, recipe.verb), verb=verb,
+                     turn_deg=turned)
+
+
+TURN_AROUND_DEG = 135.0       # "turns around" is a half turn: the humanoid exam's turn rule asks 135 degrees for it
+
+
+def turn_words(recipe: Recipe, params: dict) -> tuple[str, float]:
+    """(verb, angle for the caption's "turning left") of an edited turn: "turns around, turning left" from 135 degrees,
+    "turns left" below. Other recipes keep their own verb."""
+    if recipe.edit != "turn" or "turn_deg" not in params:
+        return recipe.verb, 0.0
+    angle = float(params["turn_deg"])
+    if abs(angle) >= TURN_AROUND_DEG:
+        return recipe.verb, angle
+    return f"turns {'left' if angle > 0 else 'right'}", 0.0
 
 
 HANDS = {"r": "in the right hand", "l": "in the left hand", "both": "in both hands"}
@@ -944,10 +1000,10 @@ def persona_captions(family: str, recipe: Recipe, params: dict, body: str, key: 
     travels = bool(recipe.walk or recipe.travel) and T.ACTIONS[recipe.action].locomotion
     out = []
     for k, name in enumerate(names):
+        verb, turned = turn_words(recipe, params)
         out.append(A.persona_caption(name, family, recipe.action, key=key, k=k, style=recipe.style, speed=speed,
                                      direction="forward" if travels else "", phrase=props_phrase(recipe.props, recipe.verb),
-                                     sex=BODY_SEX.get(body, ""), verb=recipe.verb,
-                                     turn_deg=params.get("turn_deg", 0.0) if recipe.edit == "turn" else 0.0))
+                                     sex=BODY_SEX.get(body, ""), verb=verb, turn_deg=turned))
     return out
 
 

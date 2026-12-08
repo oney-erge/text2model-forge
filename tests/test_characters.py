@@ -290,3 +290,34 @@ def test_a_two_handed_hold_keeps_the_hands_spacing_while_the_torso_twists_less()
     chest = sem["chest"]
     twist = lambda clip: np.ptp(2 * np.arccos(np.clip(np.abs(clip.rotations[:, chest, 3]), 0, 1)))
     assert twist(out) < 0.5 * twist(body)                                # the torso keeps 30% of its swing
+
+
+# --------------------------------------------------------------------------- rule 1.3: the benchmark stays out
+
+
+def test_no_character_recipe_lead_in_or_hold_uses_a_benchmark_clip() -> None:
+    # Reviewer, 8 December: 42 of Mesh2Motion's human clips are benchmark rig 2's performances (Quaternius's Universal
+    # Animation Library, volume 1), evaluation only; the D7 recipes used them (the plain walk, sword idle, spells, ...).
+    from text2model_forge.learn.curation.benchmarks import UAL1_IN_MESH2MOTION, is_benchmark_reference
+
+    recipes = list(v3.RECIPES["humanoid"].values()) + list(v3.RECIPES["floating"].values()) + list(v3.FILL_RECIPES["floating"].values())
+    used = {c.split(":")[-1] for r in recipes for c in [*r.sources(), r.idle, r.hold] if c}
+    assert not used & UAL1_IN_MESH2MOTION, sorted(used & UAL1_IN_MESH2MOTION)
+    assert is_benchmark_reference("mesh2motion/human:Walk") and not is_benchmark_reference("mesh2motion/human:Walk_Relaxed")
+    assert not is_benchmark_reference("mesh2motion/dragon:Walk") and not is_benchmark_reference(None)
+
+
+def test_verify_refuses_a_benchmark_lead_in_or_hold_not_only_the_reference() -> None:
+    # Reviewer, 8 December: the lead-in idle was not recorded, so verify could not see a row that only idled on Idle_A.
+    from text2model_forge.learn.curation.profile_d21 import benchmark_errors
+
+    def row(**params):
+        return {"row_id": "r", "lineage": {"reference": "mesh2motion/human:Walk_Relaxed", "params": params}}
+
+    assert benchmark_errors(row()) == []
+    assert benchmark_errors(row(lead_idle="mesh2motion/human:Idle_A"))
+    assert benchmark_errors(row(hold="human:Idle_Sword"))
+    assert benchmark_errors(row(hold="human:One Hand Weapon Idle", lead_idle="mesh2motion/human:Idle_Subtle")) == []
+    spec_family = v3.RECIPES["humanoid"]
+    lead = next(r for r in spec_family.values() if r.lead in ("both", "in") and not r.idle)
+    assert lead  # a recipe that takes the default lead-in idle exists, so the record matters

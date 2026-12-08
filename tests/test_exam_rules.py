@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
@@ -14,7 +15,7 @@ from text2model_forge.articulation.motion import MotionClip  # noqa: E402
 from text2model_forge.learn.synth import briefs as B  # noqa: E402
 from text2model_forge.learn.synth.engine import synthesize  # noqa: E402
 from text2model_forge.learn.synth.program import parse  # noqa: E402
-from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
+from text2model_forge.learn.synth.rigs import body_scale, make_rig  # noqa: E402
 
 E = B.EXAMPLES
 
@@ -230,3 +231,57 @@ def test_the_exam_set_runner_counts_ruled_cells_and_lists_unruled_ones(tmp_path:
     assert result["ruled_cells_passing"] == {"template-bird/fly_flap": True, "template-quadruped/trot": True}
     assert result["unruled_actions"] == ["dance"] and result["counts"]["forge-l1-00"]["dance"]["unruled"] == 3
     assert (clips / "exam_rules.html").exists() and MotionClip.load(clips / "template-bird" / "template-bird_fly_flap_1.npz")
+
+
+# --------------------------------------------------------------------------- creature turn and hit (reviewer, 8 December)
+
+
+def _quiet(spec, frames: int = 120) -> MotionClip:
+    from text2model_forge.articulation.motion import quat_normalize
+
+    rotations = np.tile(np.array([0.0, 0.0, 0.0, 1.0]), (frames, len(spec.joints), 1))
+    return MotionClip(fps=30.0, joint_ids=[j.joint_id for j in spec.joints], rotations=quat_normalize(rotations),
+                      root_translation=np.zeros((frames, 3)))
+
+
+def test_a_creature_turn_needs_sixty_degrees_and_may_walk_a_tight_arc_but_not_wander_off() -> None:
+    from forge_motion.exam_rules import turn_rule
+    from text2model_forge.learn.synth import creature_edits as E
+
+    spec = make_rig("dragon", seed=1)
+    turned, _ = E.turn(spec, _quiet(spec), "dragon", np.random.default_rng(0), turn_deg=90.0)
+    assert turn_rule(spec, "dragon", "turn", turned)["pass"]
+    assert not turn_rule(spec, "dragon", "turn", _quiet(spec))["pass"]                       # no turn
+    small, _ = E.turn(spec, _quiet(spec), "dragon", np.random.default_rng(0), turn_deg=40.0)
+    assert not turn_rule(spec, "dragon", "turn", small)["pass"]                              # under 60 degrees
+    far = _quiet(spec)
+    far.root_translation[:, 1] = -np.linspace(0, 3.0 * body_scale(spec), far.frames)
+    far, _ = E.turn(spec, far, "dragon", np.random.default_rng(0), turn_deg=90.0)
+    assert not turn_rule(spec, "dragon", "turn", far)["pass"]                                # walked 3 h: a curve, not a turn
+    assert turn_rule(spec, "humanoid", "turn", turned) is None                               # people keep humanoid-v1
+
+
+def test_a_hit_is_one_sharp_jolt_that_settles() -> None:
+    from forge_motion.exam_rules import hit_rule
+    from text2model_forge.learn.synth import creature_edits as E
+
+    spec = make_rig("bird", seed=2)
+    hit, _ = E.flinch(spec, _quiet(spec), "bird", np.random.default_rng(0))
+    assert hit_rule(spec, "bird", "hit_react", hit)["pass"]
+    assert not hit_rule(spec, "bird", "hit_react", _quiet(spec))["pass"]                     # nothing happens
+    head = next(n for n, j in enumerate(spec.joints) if j.semantic == "head")
+    from text2model_forge.articulation.motion import axis_angle_to_quat
+
+    def head_turned(degrees: np.ndarray) -> MotionClip:
+        clip = _quiet(spec)
+        clip.rotations[:, head] = axis_angle_to_quat(np.tile([0.0, 0.0, 1.0], (clip.frames, 1)), np.radians(degrees))
+        return clip
+
+    t = np.arange(120) / 30.0
+    assert not hit_rule(spec, "bird", "hit_react", head_turned(30 * np.sin(2 * np.pi * t)))["pass"]   # a sway: no spike
+    tiny = np.zeros(120)
+    tiny[60] = 0.5
+    assert not hit_rule(spec, "bird", "hit_react", head_turned(tiny))["pass"]                # a spike too small to see
+    stays = np.where(t > 2.0, 40.0, 0.0)
+    assert not hit_rule(spec, "bird", "hit_react", head_turned(stays))["pass"]               # snaps away and stays: no settle
+    assert hit_rule(spec, "bird", "bite", hit) is None

@@ -9,6 +9,8 @@ threshold:
   (data-curation-plan 7.5);
 * the six creature actions the reviewer ruled on 6 December (``CREATURE_RULES``: trot, sit, slither, glide, dive,
   land; rule name ``creature-v2``, thresholds in docs/plan.md "Exam rules for creature actions"): measured here;
+* a creature's turn and any body's hit reaction (``turn_rule``, ``hit_rule``; rule names ``creature-turn-v1`` and
+  ``hit-v1``, ruled 8 December in docs/data-curation-plan.md 11D, measured on hand-made clips): measured here;
 * the humanoid jump, fall, turn and wave (``HUMANOID_RULES``, rule name ``humanoid-v1``, ruled 6 December;
   docs/plan.md "Exam rules for the remaining humanoid actions"): measured here;
 * any action with a D2.1 measurement rule (walk forward or backward, run, flap, take-off and the strikes,
@@ -70,6 +72,61 @@ JUMP_FEET_UP, JUMP_AIR_S, JUMP_RISE_MIN, JUMP_END_MAX = 0.05, 0.2, 0.05, 0.1    
 FALL_DROP_MIN, FALL_HEAD_MAX = 0.3, 0.5                                          # root drops; head ends low
 TURN_MIN_DEG, TURN_RANGE_MAX = 135.0, 0.5                                        # "turns around", in place, stepping
 WAVE_RAISED_S, WAVE_SWINGS_MIN, WAVE_SWING, WAVE_RANGE_MAX = 0.5, 2, 0.04, 0.5
+
+
+# --------------------------------------------------------------------------- turn and hit (reviewer, 8 December)
+# docs/data-curation-plan.md 11D, measured on hand-made clips (d6-v3-fills/review/rule_features.json). A creature's turn
+# is read from its root's yaw (a creature walks its turn, so it may travel); a hit is a single sharp jolt of the head
+# against the root that settles back. Lengths in body_scale units.
+TURN_RULE, HIT_RULE = "creature-turn-v1", "hit-v1"
+CREATURE_TURN_MIN_DEG, CREATURE_TURN_RANGE_MAX = 60.0, 2.0
+HIT_JOLT_RATIO_MIN, HIT_JOLT_SPEED_MIN, HIT_SETTLE_MAX = 20.0, 0.25, 0.05
+TURN_FAMILIES = ("quadruped", "bird", "dragon", "serpent", "arthropod", "marine", "kaiju", "floating")
+
+
+def turn_hit_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]:
+    """Root yaw change (median of the first and last 0.3 s), root range, and the head's jolt against the root."""
+    from text2model_forge.articulation.motion import quat_to_matrix
+
+    p = joint_positions(clip_world(spec, clip)) / body_scale(spec)
+    fps = clip.fps
+    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+    forward = quat_to_matrix(clip.rotations[:, root]) @ np.array([0.0, -1.0, 0.0])
+    yaw = np.unwrap(np.arctan2(forward[:, 0], -forward[:, 1]))
+    k = max(2, int(0.3 * fps))
+    out: dict[str, Any] = {"turn_deg": float(abs(math.degrees(np.median(yaw[-k:]) - np.median(yaw[:k])))),
+                           "root_range_h": float(np.ptp(p[:, root, :2], axis=0).max()),
+                           "jolt_ratio": None, "jolt_speed_h_s": None, "settle_h": None}
+    head = _find(spec, "head")
+    if head is not None and len(p) > 2:
+        rel = p[:, head] - p[:, root]
+        speed = np.linalg.norm(np.diff(rel, axis=0), axis=1) * fps
+        out["jolt_speed_h_s"] = float(speed.max())
+        out["jolt_ratio"] = float(min(speed.max() / max(float(np.median(speed)), 1e-6), 1e6))
+        out["settle_h"] = float(np.linalg.norm(rel[-1] - rel[0]))
+    return out
+
+
+def turn_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any] | None:
+    """A creature's turn: its heading changes by 60 degrees or more within 2 body heights of ground. Hand-made walks,
+    roars and bites: 0 pass; idles 8 of 324, hits 7 of 203 (they spin a little)."""
+    if action != "turn" or family not in TURN_FAMILIES:
+        return None
+    n = turn_hit_numbers(spec, clip)
+    ok = n["turn_deg"] >= CREATURE_TURN_MIN_DEG and n["root_range_h"] <= CREATURE_TURN_RANGE_MAX
+    return {"rule": TURN_RULE, "pass": bool(ok), "numbers": _plain(n)}
+
+
+def hit_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any] | None:
+    """A hit reaction, any body: the head jolts at 20 times its median speed or more, at least 0.25 h/s, and settles
+    back within 0.05 h. Hand-made hits pass 202 of 203 (creatures) and 11 of 11 (people); idles, walks and roars 0.
+    A bite or a punch is also one sharp jolt and passes too: this rule cannot tell them from a hit."""
+    if action != "hit_react":
+        return None
+    n = turn_hit_numbers(spec, clip)
+    ok = (n["jolt_ratio"] is not None and n["jolt_ratio"] >= HIT_JOLT_RATIO_MIN
+          and n["jolt_speed_h_s"] >= HIT_JOLT_SPEED_MIN and n["settle_h"] <= HIT_SETTLE_MAX)
+    return {"rule": HIT_RULE, "pass": bool(ok), "numbers": _plain(n)}
 
 
 def _find(spec: ArticulationSpec, *names: str) -> int | None:
@@ -314,6 +371,10 @@ def score(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) ->
     humanoid = humanoid_rule(spec, family, action, clip)
     if humanoid is not None:
         return humanoid
+    for rule in (turn_rule, hit_rule):
+        verdict = rule(spec, family, action, clip)
+        if verdict is not None:
+            return verdict
     positions = joint_positions(clip_world(spec, clip))
     m = profile_d21.measure(spec, positions, body_scale(spec), clip.fps)
     ruled = profile_d21.rule_passes(action, m)

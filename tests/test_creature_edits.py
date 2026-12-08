@@ -117,7 +117,8 @@ def test_fill_recipes_are_apart_from_the_reviewed_recipes_and_fill_only_empty_ce
             assert family in T.ACTIONS[recipe.action].tier, (family, recipe.action)
         existing = {r.action for r in v3.RECIPES[family].values() if not r.edit}
         assert not existing & {r.action for r in recipes.values()}, family         # never doubles a reference clip's cell
-        assert not any(r.edit for r in v3.RECIPES[family].values())
+        # A reviewed set carries an edit only where its source's footwork asks for it (the horse's turn-in-place).
+        assert all(r.source_turn for r in v3.RECIPES[family].values() if r.edit)
 
 
 def test_a_fill_variant_on_a_self_reference_is_accepted_and_captioned_with_its_direction() -> None:
@@ -135,7 +136,8 @@ def test_a_fill_variant_on_a_self_reference_is_accepted_and_captioned_with_its_d
             assert ok, reasons
             text = v3.caption("dragon", recipe, params)
             side = "left" if params["turn_deg"] > 0 else "right"
-            assert text == f"A dragon turns around, turning {side}."
+            expected = f"A dragon turns around, turning {side}." if abs(params["turn_deg"]) >= 135 else f"A dragon turns {side}."
+            assert text == expected
             assert np.sign(numbers["turned_deg"]) == np.sign(params["turn_deg"])    # mirrored variants too
     finally:
         R.ROLE_MAPS.pop("test/fill", None)
@@ -165,8 +167,8 @@ def test_a_lizard_rig_is_low_and_long_tailed_and_its_caption_says_what_it_is() -
     walk = v3.LIZARD_RECIPES["walk_forward"]
     assert v3.subject_caption("lizard", "quadruped", walk, {"travel_h_s": 0.3}) == "A lizard walks forward."
     assert v3.subject_caption("iguana", "quadruped", walk, {}) == "An iguana walks forward."
-    turn = v3.LIZARD_RECIPES["turn"]
-    assert v3.subject_caption("crocodile", "quadruped", turn, {"turn_deg": -90.0}) == "A crocodile turns around, turning right."
+    turn = None
+    assert "turn" not in v3.LIZARD_RECIPES              # reviewer, 8 December: lizard turns skate
 
 
 @pytest.mark.parametrize("subject", ("lizard", "crocodile"))
@@ -178,3 +180,25 @@ def test_reptile_bodies_stand_on_four_legs_with_their_tails_above_the_floor(subj
         spec = make_rig("quadruped", "L2", seed=seed, subject=subject)
         assert joint_positions(rest_world(spec))[:, 2].min() >= -1e-6 and len(legs(spec)) == 4
     assert subject not in SUBJECT_BODY                  # the dog-posed animals are a different table
+
+
+def test_a_turn_clip_that_only_steps_is_turned_the_way_its_footwork_goes() -> None:
+    # Reviewer, 8 December: Mesh2Motion's horse Turn_Left and Turn_Right step round but never rotate the body (a game
+    # engine turns the character), so D6 v3's 60 quadruped "turns around" rows did not turn at all.
+    spec = make_rig("quadruped", seed=3)
+    R.ROLE_MAPS["test/horse"] = {j.semantic: j.joint_id for j in spec.joints if j.semantic}
+    stepping = {"Turn_Left": _still(spec, 140), "Turn_Right": _still(spec, 140)}
+    reference = {"horse": {"spec": spec, "clips": stepping, "rig": "test/horse", "source_sha256": "t", "fps_source": 30.0}}
+    recipe = v3.RECIPES["quadruped"]["turn"]
+    try:
+        for seed in range(8):
+            target = make_rig("quadruped", seed=101)
+            clip, params = v3.make_variant(recipe, reference, target, "quadruped", np.random.default_rng(seed), {})
+            want = 90.0 if "Turn_Left" in params["reference"] else -90.0
+            want = -want if params.get("mirrored") else want
+            assert params["turn_deg"] == want
+            assert E.heading_deg(target, clip)[-1] == pytest.approx(want, abs=2.0)
+            assert v3.caption("quadruped", recipe, params) == f"A four-legged animal turns {'left' if want > 0 else 'right'}."
+    finally:
+        R.ROLE_MAPS.pop("test/horse", None)
+

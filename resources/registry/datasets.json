@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-07",
+  "updated": "2026-12-08",
   "about": "Training-data survey for the Forge's learned models (T1 anatomy/rigging, T2 text-to-motion, T3 motion critic). One entry per dataset; `verdict` answers 'may weights trained on it ship in the Apache-2.0 Forge?'. Not legal advice: see docs/dataset-survey.md. Refresh with `python -m text2model_forge.learn.dataset_survey refresh`.",
   "verdicts": {
     "yes": "Permissive licence (CC0, CC BY, MIT/Apache, ODC-BY or explicit commercial permission) and no ML restriction found. Train and ship, with attribution where required.",
@@ -2504,9 +2504,9 @@
       "licence": "CC0 1.0 (assets repository LICENSE; code MIT)",
       "licence_url": "https://github.com/Mesh2Motion/mesh2motion-assets",
       "verdict": "yes",
-      "why": "CC0, hand-keyed by the author, and covers exactly our creature gap: the dragon walks, takes off, flaps, glides, lands, roars, breathes fire, attacks, is hurt and dies. One rig per type, so every clip is a seed for retargeting, not volume. Some mesh variations are not CC0: use the rigs and animations only.",
-      "status": "candidate",
-      "checked": "2026-12-07 (source)"
+      "why": "CC0, hand-keyed by the author, and covers exactly our creature gap: the dragon walks, takes off, flaps, glides, lands, roars, breathes fire, attacks, is hurt and dies. One rig per type, so every clip is a seed for retargeting, not volume. In use (8 December): every creature rig in D6 v3 and its fills, the kaiju, the iguana (lizard set), the human library (D7 characters) and 32 rigged meshes (D4 Source C). Excluded: the share-alike mesh variants (bunny, jay, sintel, sophia), and the 42 human clips that are benchmark rig 2's performances (Quaternius UAL volume 1; evaluation only, data plan rule 1.3, enforced by verify).",
+      "status": "in use",
+      "checked": "2026-12-08 (source)"
     },
     {
       "id": "sketchfab-animated",

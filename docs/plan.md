@@ -2492,9 +2492,41 @@ clips) and a lizard and crocodile set from the iguana (240); 32 T1 anatomy recor
 ablation options and the character exam in the exam page; the Character Card at Studio's D0. All awaiting the
 reviewer.
 
+**Reviewer pass, 8 December** (data plan 11D). Every set below is `ready_for_owner_review`; the boards are listed on
+`t2mf-native/train/REVIEW.html`.
+- **Fills and lizard set: 815 rows.** Legged turns walk their turn. The spider and lizard turns are dropped. Weak
+  flinches and long arcs are refused by two new exam rules, `creature-turn-v1` and `hit-v1`, measured on hand-made
+  clips.
+- **D6 v3 quadruped turn: rebuilt.** The horse turn clips leave the turning to the game engine, so they never rotated.
+- **D7 human and floating: regenerated without benchmark rig 2's clips.** 42 of Mesh2Motion's human clips are those
+  performances, and rule 1.3 keeps them for evaluation. Verify now refuses a row made from one. See the D7 note for
+  the new counts.
+- **T1 Source C: 32 records accepted,** and the 9 refusals stand.
+- **Designed for the builder:** winged humanoid, digitigrade humanoid, blob, tentacled; the kaiju's 100STYLE mapping.
+
+**M4 run plan** (reviewer, 8 December; runs only after the owner's GPU go). Each run is 31M (v2, 384 wide, 6 layers)
+for 50K steps: about 3 h at batch 8, with the exam every 10K steps.
+
+| Run | Command | What it answers |
+| --- | --- | --- |
+| 1. base | `go t2-any` (add `--skip-datasets d6-v3-fills` if the fills' boards are not in) | M4's gate |
+| 2. without D6 | `go t2-any --skip-datasets d6-v3` (the fills too) | M4's rule that D6 must win on its target cells (≥ 60% blind) and lose nowhere |
+| 3. no personas | `go t2-any --no-personas` | do persona captions help the archetype exam? |
+| 4. no props | `go t2-any --no-props` | do prop tokens keep held items in hand? |
+
+- **Gates:** M4's row in the roadmap. Add the archetype exam: held-out words ≥ 70% inside their range on 2 of 3
+  sampling seeds, contrast pairs ≥ 90%, held items 100%. Add `creature-turn-v1` and `hit-v1` for the creature
+  families' turns and hits.
+- **Order:** 1, then 2 (the gate needs both), then 3 and 4. The 120M run follows only if 31M passes.
+- **GPU:** about 12 hours for the four runs.
+  - Before each run, check the GPU: WSL (Afterimage) idle, and Strata's 29 GB released.
+  - Every run is capped at 400 W through `for fun/gpu-safety`.
+- **Data first:** every listed dataset must be `ready_for_training`, which only the owner's boards set. D2.1 is
+  included.
+
 **Not yet built.**
-- The kaiju's second source (100STYLE Dinosaur and Heavyset walks on kaiju rigs).
-- Punches for the floating family: short clips break the envelope check.
+- The kaiju's second source (100STYLE walks on kaiju rigs): mapping designed in data plan 11D; builder.
+- Punches for the floating family: they thrash by eye (the tail whips); builder damps the hip twist, then re-judge.
 - The card's measured motion checks, until a motion model runs in D7; composites.
 
 **Fixes found on the way.** Each has a test that fails without it.
