@@ -2486,7 +2486,7 @@ These game assets on disk are not converted yet:
 | Asset (local) | What it is | Use | Licence |
 | --- | --- | --- | --- |
 | Mesh2Motion iguana rig, 2 clips (idle, walk) | a sprawling reptile, 108 bones | quadruped recipes: lizards, crocodiles, salamanders | CC0 |
-| KayKit Adventurers and Skeletons | segmented characters with per-part object animation, no armature | exam cast, T1 part labels, short motions after an object-to-bone converter | CC0 |
+| KayKit Adventurers and Skeletons | segmented characters, no armature. Checked 8 December: all 75 "actions" are one still frame, so there is no motion | exam cast and T1 part labels only; no converter | CC0 |
 | Mesh2Motion creature meshes (cow, crocodile, deer, dog, eagle, giraffe, husky, panda, wolf, whale, T-rex, iguana) | meshes, no animation | T1 and D4 (rig and skin targets), the asset-side exam cast | CC0 |
 | Quaternius Imp, Puglin, modular women, fantasy outfits | meshes, no rig | the same | CC0 |
 | psx-lowpoly characters (Elbolilloduro) | meshes behind Mesh2Motion's human variants | the same | CC0 (itch page) |
@@ -2515,15 +2515,31 @@ These game assets on disk are not converted yet:
 | P3 | treants, golems of stone | humanoid, heavy and stiff | golem persona plus the body bank | builder |
 | P3 | riders and mounts | two characters | later: needs contacts between rigs | reviewer design |
 
+**Built by the builder, 8 December** (all CPU; each set `ready_for_review`):
+
+- **Fills:** turn, flinch and die for every creature family that lacked them, 780 clips in `train/d6-v3-fills/<family>`
+  (own recipes and folders, so the reviewed sets are unchanged). 0 rejected, verify passes.
+  `learn/synth/creature_edits.py`; the reviewer's list of choices is in `d6-v3-fills/BUILDER.md`.
+- **Lizard set:** Mesh2Motion's iguana on lizard and crocodile bodies, 240 clips (`train/d6-v3-fills/lizard`).
+- **T1 Source C:** 32 rigged Mesh2Motion meshes as anatomy records, 9 refused by the unchanged joints-inside check;
+  share-alike variants never used (`train/t1-anatomy-data-v1/SOURCE_C.md`, `learn/rigged_records.py`).
+- **Combined coverage page** over every dataset: `train/coverage/index.html`
+  (`python -m text2model_forge.learn.curation.coverage --out <dir> <datasets...>`). With the fills, the empty core
+  cells left are dragon trot and gallop, and the bite of birds, serpents and fish.
+- **M4 options:** `go t2-any --no-personas`, `--no-props` (ablations) and `--skip-datasets d6-v3-fills` while the fills
+  await review; the character exam runs inside the exam for T2 v2 checkpoints.
+- **Studio D0:** a character or creature gets a Character Card as evidence, checked against the compiled spec
+  (`studio_character.py`). It adds no requirement.
+
 **Who does what next** (AGENTS.md roles).
 
 | Reviewer (Opus) | Builder (Sonnet) | Data worker (local Qwen; GPU) | Owner |
 | --- | --- | --- | --- |
-| Anatomy rules: winged humanoid, wyvern and bat, winged arthropod; templates: digitigrade humanoid, blob, tentacled | Procedural turn, hit and death fills for every creature family | RoboMoCap captions; then its window, verify and reviewer look | Boards: D2.1, the seven D6 v3 families, D7 human, D7 floating |
-| Exam rules for the new actions (creature turn and hit, cast, dodge, shoot) and the short-clip envelope (floating punches and hits) | Iguana recipes; KayKit object-to-bone converter; creature and character meshes into D4 for T1 | The visual check of D2.1's 578 queued takes | Downloads: Quaternius animal, monster and dinosaur packs; KayKit animations; the Sketchfab token |
-| The kaiju's 100STYLE mapping (human legs onto a hock) | The archetype exam on the exam page; `t2-any` options for the persona and prop ablations | D6 generate-and-judge for gap cells (11A) | The GPU go (with a 400 W cap) for M4 with D7 |
-| M4's recipe and gates with D7: persona ablation, prop tokens, the archetype exam; licence registry entries for Mesh2Motion human and kaiju | The Character Card in Studio's D0, its checks in the requirement judge; a combined coverage page over every dataset | | The default animation style |
-| Reviewer passes on each new set, with pictures | New families once ruled; composites last | | |
+| Anatomy rules: winged humanoid, wyvern and bat, winged arthropod; templates: digitigrade humanoid, blob, tentacled | New families once ruled | RoboMoCap captions; then its window, verify and reviewer look | Boards: D2.1, the seven D6 v3 families, D7 human, D7 floating, the fills and lizard |
+| Exam rules for the new actions (creature turn and hit, cast, dodge, shoot) and the short-clip envelope (floating punches and hits) | Recipes for the downloads below once they arrive | The visual check of D2.1's 578 queued takes | Downloads: Quaternius animal, monster and dinosaur packs; KayKit animation packs; the Sketchfab token |
+| The kaiju's 100STYLE mapping (human legs onto a hock) | The measured motion checks of the Character Card once a motion model runs in D7 | D6 generate-and-judge for gap cells (11A) | The GPU go (with a 400 W cap) for M4 with D7 |
+| M4's recipe and gates with D7: persona ablation, prop tokens, the archetype exam; licence registry entries for Mesh2Motion human and kaiju; the choices in `d6-v3-fills/BUILDER.md` and `SOURCE_C.md` | Composites last | | The default animation style |
+| Reviewer passes on each new set, with pictures | | | |
 
 ## 12. Handoff to training
 

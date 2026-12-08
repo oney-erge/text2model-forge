@@ -2487,10 +2487,15 @@ GPU.
 | Character Card | typed card, the 9B's prompt (lexicon included, so an unknown creature takes the nearest archetype), a strict parser, a keyword fallback, the motion request and the measured checks for the judge | `character_card.py` |
 | Archetype exam | 20 held-out words, 8 contrast pairs, 5 look-only pairs, 3 two-handed grips, with their scoring | `forge_motion/exam_archetypes.py` |
 
+**Builder pass, 8 December** (data plan 11C): procedural turn, flinch and death fills for the creature families (780
+clips) and a lizard and crocodile set from the iguana (240); 32 T1 anatomy records; a combined coverage page; M4's
+ablation options and the character exam in the exam page; the Character Card at Studio's D0. All awaiting the
+reviewer.
+
 **Not yet built.**
 - The kaiju's second source (100STYLE Dinosaur and Heavyset walks on kaiju rigs).
-- Punches and hit reactions for the floating family: short clips break the envelope check.
-- The Character Card in the Studio run, and composites.
+- Punches for the floating family: short clips break the envelope check.
+- The card's measured motion checks, until a motion model runs in D7; composites.
 
 **Fixes found on the way.** Each has a test that fails without it.
 - A floating row had no body id, so the verifier refused all 289 rows.
