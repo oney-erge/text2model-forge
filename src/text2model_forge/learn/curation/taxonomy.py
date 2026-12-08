@@ -53,7 +53,7 @@ ACTIONS: dict[str, Action] = {a.name: a for a in (
     Action("kick", "kicks", _all("A", "humanoid"), (r"\bkick\w*",), False),
     Action("block", "blocks", _all("A", "humanoid"), (r"\bblock\w*", r"\bparr\w*", r"\bguard\w*"), False),
     Action("hit_react", "is hit and flinches", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU, *FLOATING), (r"\bhit\b", r"\bflinch\w*", r"\bstagger\w*", r"\breact\w*", r"\bknocked\b"), False),
-    Action("die", "collapses and dies", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU), (r"\bdie\w*", r"\bdeath\b", r"\bdead\b", r"\bdying\b"), False),
+    Action("die", "collapses and dies", _all("A", "humanoid", *CREATURES, *MARINE, *KAIJU, *FLOATING), (r"\bdie\w*", r"\bdeath\b", r"\bdead\b", r"\bdying\b"), False),
     Action("fall", "falls down", _all("A", "humanoid"), (r"\bfall\w*", r"\btrip\w*", r"\bstumbl\w*", r"\bfell\b"), False),
     Action("get_up", "gets up from the ground", _all("A", "humanoid"), (r"\bget\w* up\b", r"\bgot up\b", r"\brise\w*", r"\bstand\w* up from\b"), False),
     Action("crouch", "crouches", {**_all("A", "humanoid"), **_all("B", *KAIJU)}, (r"\bcrouch\w*", r"\bsquat\w*", r"\bduck\w*"), False),
@@ -218,7 +218,7 @@ CHILD_SUBJECT = "A child"      # a child performer's takes (reviewer, 6 December
 # A verb that reads wrong for a body plan: a fish does not stand, and it does not collapse.
 FAMILY_VERBS = {("marine", "idle"): "hovers in place", ("marine", "die"): "dies and rolls belly up",
                 ("floating", "idle"): "hovers in place", ("floating", "walk_forward"): "drifts",
-                ("floating", "roar"): "shrieks"}
+                ("floating", "roar"): "shrieks", ("floating", "die"): "sinks to the ground and dies"}
 
 
 def caption(family: str, action: str, *, style: str = "neutral", speed: str = "", direction: str = "",

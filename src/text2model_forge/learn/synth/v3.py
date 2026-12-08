@@ -32,6 +32,7 @@ from ...articulation.ik import detect_contacts, plant_contacts
 from ...articulation.motion import MotionClip, clip_world, joint_positions
 from ..curation import profile_d21 as P
 from ..curation import taxonomy as T
+from . import creature_edits as E
 from . import reference as R
 from .engine import Builder, apply_layer, clamp_limits, mirror, resample
 from .judge import judge
@@ -72,6 +73,8 @@ class Recipe:
     source_style: str = "keyframed"              # mocap or keyframed, as the reference clip was made
     hold: str = ""                               # D7.5: arms from this idle ("human:Idle_Sword"), legs and body from the source
     hold_arms: str = "r"                         # which arms the hold gives: "l", "r" or "both"
+    edit: str = ""                               # a procedural edit (creature_edits): turn, flinch, belly_up, fade
+    curve_speed: tuple[float, float] | None = None  # body lengths a second travelled along a turning path (snake, fish)
 
     @property
     def key(self) -> str:
@@ -363,13 +366,56 @@ RECIPES: dict[str, dict[str, Recipe]] = {
                personas=("spirit",)),
     )},
 }
+# Procedural fills (data plan 11C, P1; creature_edits): the cells no reference clip covers. Kept apart from RECIPES and
+# written to their own dataset folders (d6-v3-fills/<family>), so the reviewed sets stay byte-for-byte as reviewed.
+def _fill(action: str, source: str, edit: str, **kw) -> Recipe:
+    kw.setdefault("checks", ("no_glitch", "smooth", "no_penetration"))
+    return Recipe(action, source, loop=True, lead="none", edit=edit, envelope=False, **kw)
+
+
+FILL_RECIPES: dict[str, dict[str, Recipe]] = {
+    "quadruped": {r.key: r for r in (
+        _fill("hit_react", "fox:Idle", "flinch", name="hit_react"),
+        _fill("hit_react", "horse:Idle", "flinch", name="hit_react_horse"),
+    )},
+    "bird": {r.key: r for r in (
+        _fill("turn", "bird:Walk", "turn"),
+        _fill("hit_react", "bird:Idle", "flinch"),
+    )},
+    "dragon": {r.key: r for r in (_fill("turn", "Walk", "turn"),)},
+    "serpent": {r.key: r for r in (_fill("turn", "snake:Side winding", "turn", curve_speed=(0.2, 0.5)),)},
+    "arthropod": {r.key: r for r in (_fill("turn", "spider:Walk", "turn"),)},
+    "marine": {r.key: r for r in (
+        _fill("turn", "shark:Swim Horizontal", "turn", airborne=True, altitude=(0.3, 1.0), curve_speed=(0.3, 0.8),
+              checks=("no_glitch", "smooth")),
+        _fill("die", "shark:Swim Horizontal", "belly_up", airborne=True, altitude=(0.6, 1.4), checks=("no_glitch", "smooth")),
+    )},
+    "kaiju": {r.key: r for r in (_fill("turn", "kaiju:Walk", "turn"),)},
+    "floating": {r.key: r for r in (
+        _fill("turn", H + "Levitate Idle", "turn", airborne=True, altitude=(0.15, 0.45), personas=("spirit",),
+              checks=("no_glitch", "smooth")),
+        _fill("hit_react", H + "Levitate Idle", "flinch", airborne=True, altitude=(0.15, 0.45), personas=("spirit",),
+              checks=("no_glitch", "smooth")),
+        _fill("die", H + "Levitate Idle", "fade", airborne=True, altitude=(0.5, 1.0), personas=("spirit",),
+              checks=("no_glitch", "smooth")),
+    )},
+}
+# The iguana (data plan 11C, P1): lizards and crocodiles, a set of the four-legged type with its own reference.
+LIZARD_RECIPES: dict[str, Recipe] = {r.key: r for r in (
+    Recipe("walk_forward", "iguana:Walk", loop=True, walk=True, lead="none", checks=("no_glitch", "smooth", "no_penetration"),
+           speed_words=True),
+    Recipe("idle", "iguana:Idle", loop=True, lead="none", checks=("no_glitch", "smooth", "no_penetration")),
+    _fill("turn", "iguana:Walk", "turn"),
+    _fill("hit_react", "iguana:Idle", "flinch"),
+)}
+
 # family -> [(rig key, Mesh2Motion rig folder)]; a recipe source "fox:Walk" names the folder.
 REFERENCES = {"dragon": [("mesh2motion/dragon", "dragon")],
               "quadruped": [("mesh2motion/fox", "fox"), ("mesh2motion/horse", "horse")],
               "bird": [("mesh2motion/bird", "bird")], "serpent": [("mesh2motion/snake", "snake")],
               "arthropod": [("mesh2motion/spider", "spider")], "marine": [("mesh2motion/shark", "shark")],
               "kaiju": [("mesh2motion/kaiju", "kaiju")], "humanoid": [("mesh2motion/human", "human")],
-              "floating": [("mesh2motion/human", "human")]}
+              "floating": [("mesh2motion/human", "human")], "lizard": [("mesh2motion/iguana", "iguana")]}
 MESH2MOTION = Path("C:/Users/oneye/t2mf-native/data/mesh2motion/assets/rigs")
 LICENCE = "CC0 1.0 (Mesh2Motion, github.com/Mesh2Motion/mesh2motion-assets)"
 ENVELOPE = (0.6, 1.7)                 # a variant's body motion against its unvaried reference, over the action's frames
@@ -677,11 +723,17 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
     base_energy = body_energy(spec, same)
     params["energy_h_s"], params["reference_energy_h_s"] = round(energy, 4), round(base_energy, 4)
     params["energy_ratio"] = round(energy / max(base_energy, 1e-9), 3)
+    if recipe.edit:
+        clip, asked = E.apply(recipe.edit, spec, clip, family, rng, speed=recipe.curve_speed)
+        params.update(asked)
+        params["edit"] = recipe.edit
     if rng.random() < 0.5:
         clip = mirror(clip, spec)
         params["mirrored"] = True
+        if recipe.edit:
+            params.update(E.mirrored(params))
     amp = float(rng.uniform(0.0, 6.0))
-    if amp > 1.0:
+    if amp > 1.0 and recipe.edit not in ("belly_up", "fade"):             # a dying body does not wag its tail
         params["tail_sway_deg"] = round(amp, 2)
         clip = sway(spec, clip, amp, float(rng.uniform(1.2, 2.4)))
     # Ease one-frame flips that planting (two-bone IK) or a loop seam can leave, then stand the clip on the ground:
@@ -733,6 +785,11 @@ def accept(recipe: Recipe, spec: ArticulationSpec, clip: MotionClip, family: str
         creature = _creature_rule(spec, family, recipe.action, clip)
         if creature is False:
             reasons.append(f"fails the creature-v2 {recipe.action} rule")
+    if recipe.edit:
+        passed, why, measured = E.measure_edit(recipe.edit, spec, clip, params)
+        numbers.update(measured)
+        if not passed:
+            reasons.append(f"{recipe.edit}: {why}")
     low, high = ENVELOPE
     if not recipe.envelope:
         return not reasons, reasons, numbers
@@ -767,7 +824,8 @@ def caption(family: str, recipe: Recipe, params: dict) -> str:
     # A clip that travels says so, as D2.1's captions do: there "A person walks." is a walk in place.
     travels = bool(recipe.walk or recipe.travel) and T.ACTIONS[recipe.action].locomotion
     return T.caption(family, recipe.action, style=recipe.style, speed=speed, direction="forward" if travels else "",
-                     subject=recipe.subject or None, phrase=props_phrase(recipe.props, recipe.verb), verb=recipe.verb)
+                     subject=recipe.subject or None, phrase=props_phrase(recipe.props, recipe.verb), verb=recipe.verb,
+                     turn_deg=params.get("turn_deg", 0.0) if recipe.edit == "turn" else 0.0)
 
 
 HANDS = {"r": "in the right hand", "l": "in the left hand", "both": "in both hands"}
@@ -855,6 +913,14 @@ HOLD_SPINE = ("spine_01", "spine_02", "chest", "neck", "head")
 HOLD_SPINE_SWING = 0.3
 
 
+def subject_caption(word: str, family: str, recipe: Recipe, params: dict) -> str:
+    """The canonical caption with the body's own word as subject ("A crocodile turns around, turning left.")."""
+    text = caption(family, recipe, params)
+    subject = recipe.subject or T.FAMILY_SUBJECT.get(family, "A creature")
+    article = "An " if word[:1] in "aeiou" else "A "
+    return text.replace(subject, article + word, 1)
+
+
 def persona_captions(family: str, recipe: Recipe, params: dict, body: str, key: str) -> list[str]:
     """Who moves so (data plan 11B D7.4): the archetypes this rig's body can be, among the recipe's personas, at most
     two. "An ogre lumbers forward." Gendered words only on a woman's body."""
@@ -880,20 +946,27 @@ def persona_captions(family: str, recipe: Recipe, params: dict, body: str, key: 
     for k, name in enumerate(names):
         out.append(A.persona_caption(name, family, recipe.action, key=key, k=k, style=recipe.style, speed=speed,
                                      direction="forward" if travels else "", phrase=props_phrase(recipe.props, recipe.verb),
-                                     sex=BODY_SEX.get(body, ""), verb=recipe.verb))
+                                     sex=BODY_SEX.get(body, ""), verb=recipe.verb,
+                                     turn_deg=params.get("turn_deg", 0.0) if recipe.edit == "turn" else 0.0))
     return out
 
 
 # --------------------------------------------------------------------------- the run
 
 
-def rigs_for(family: str, count: int, first_seed: int = 100) -> list[tuple[str, str, ArticulationSpec]]:
+def rigs_for(family: str, count: int, first_seed: int = 100,
+             subjects: tuple[str, ...] = ()) -> list[tuple[str, str, ArticulationSpec]]:
     """(rig id, split, spec): seeds from ``first_seed``, levels L1-L3 in turn; the last tenth each go to val and test."""
     levels = ("L1", "L2", "L3")
     out = []
     for n in range(count):
         seed = first_seed + n
         split = "test" if n >= count - max(1, count // 10) else "val" if n >= count - 2 * max(1, count // 10) else "train"
+        if subjects:                                    # a named body per rig (a lizard, a crocodile)
+            subject = subjects[n % len(subjects)]
+            out.append((f"{family}-s{seed}-{levels[n % 3]}-{subject}", split,
+                        make_rig(family, levels[n % 3], seed=seed, subject=subject)))
+            continue
         if family == "humanoid":                        # D7: the body bank, so personas land on bodies that fit them
             from .rigs import BODY_BANK
 
@@ -931,19 +1004,21 @@ def cap_rows(out: Path, manifest: list[dict], rejected: list[dict]) -> list[dict
 
 
 def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int = 7, actions: list[str] | None = None,
-        reference_dir: Path | None = None, log=print) -> dict:
+        reference_dir: Path | None = None, log=print, recipes: dict[str, Recipe] | None = None,
+        reference_key: str | None = None, subjects: tuple[str, ...] = (), first_seed: int = 100) -> dict:
     import shutil
 
     out = Path(out)
     stale = out / "accepted" / family
     if stale.exists():                                          # a run replaces the family's earlier accepted clips
         shutil.rmtree(stale)
-    references = load_family_references(family, Path(reference_dir) if reference_dir else out / "reference")
-    recipes = {k: r for k, r in RECIPES[family].items() if not actions or k in actions or r.action in actions}
+    references = load_family_references(reference_key or family, Path(reference_dir) if reference_dir else out / "reference")
+    chosen = recipes if recipes is not None else RECIPES[family]
+    recipes = {k: r for k, r in chosen.items() if not actions or k in actions or r.action in actions}
     rng = np.random.default_rng(seed)
     manifest, rejected, counts = [], [], {}
     splits: dict[str, list[str]] = {"train": [], "val": [], "test": []}
-    for rig_id, split, spec in rigs_for(family, rigs):
+    for rig_id, split, spec in rigs_for(family, rigs, first_seed, subjects):
         splits[split].append(f"d6-v3:{rig_id}")
         on_rig: dict[str, MotionClip] = {}
         body = body_of(rig_id)
@@ -972,6 +1047,9 @@ def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int =
                         "reference_source_sha256": {k: r["source_sha256"] for k, r in references.items()}}
                 path.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
                 row = _row(out, path, sha, family, action, clip_id, rig_id, split, text, params, numbers)
+                if subjects:                                # the named body is also said: "A lizard walks forward."
+                    word = rig_id.rsplit("-", 1)[-1]
+                    row["text"]["persona_captions"] = [subject_caption(word, family, recipe, params)]
                 if family in CHARACTER_FAMILIES:            # D7's character fields (data plan 11B D7.8)
                     fields = character_fields(family, recipe, params, body, spec, clip, clip_id)
                     row["text"]["persona_captions"] = fields.pop("persona_captions")

@@ -197,10 +197,25 @@ def run_exam(run: Path, checkpoint: str | None = None, *, seeds: tuple[int, ...]
                 image = out / f"{rig}_{action}_{seeds[0]}.gif"
                 motion_gif((rigs[rig], clip), image, size_px=280, title=f"{label} · {rig} · {prompts[action]}")
                 images.append(image.relative_to(run / "exam").as_posix())
+    characters = None
+    if getattr(model.net, "v2", False):          # the character exam needs the v2 inputs (plan "Characters from words")
+        from . import exam_archetypes
+
+        def one(spec, prompt, seed, props):
+            feature = generate(model, meta, stats, spec, [prompt], seed=seed, device=device, cfg=cfg, frames=int(meta.get("window", 120)),
+                               text_cache=text_cache, props=props)[0]
+            return features_to_clip(spec, feature, name=f"archetype {seed}", source=f"forge-t2:{path.name}",
+                                    licence=meta["licence"]["use"])
+
+        try:
+            characters = exam_archetypes.run(one, seeds=seeds)
+        except Exception as error:               # never stop a training run; the page says what failed
+            log(f"character exam failed: {type(error).__name__}: {error}")
+            characters = {"error": f"{type(error).__name__}: {str(error)[:200]}"}
     result = {"label": label, "step": step, "checkpoint": path.name, "cfg": cfg, "seeds": list(seeds), "prompts": prompts,
               "rigs": sorted(rigs), "passes": counts, "gate_rigs": gate_rigs, "gate_needs": f"{need}/{len(seeds)}",
               "gate_by_action": gate, "gate_numeric_pass": bool(gate) and all(gate.values()), "gifs": images,
-              "seconds": round(time.monotonic() - started, 1), "samples": rows}
+              "seconds": round(time.monotonic() - started, 1), "samples": rows, "characters": characters}
     (out / "metrics.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     summary_path = run / "exam" / "summary.json"
     summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else []
@@ -235,6 +250,10 @@ def write_page(run: Path, summary: list[dict]) -> Path:
             parts.append(f"<tr><td>{html.escape(rig)}</td>{row}</tr>")
         parts.append("</table><div>" + "".join(f"<img src='{html.escape(g)}' loading='lazy'>" for g in entry["gifs"])
                      + "</div>")
+        if entry.get("characters"):
+            from .exam_archetypes import section_html
+
+            parts.append(section_html(entry["characters"]))
     page = run / "exam" / "index.html"
     page.write_text("\n".join(parts), encoding="utf-8")
     return page

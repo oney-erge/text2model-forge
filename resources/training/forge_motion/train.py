@@ -209,7 +209,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           require_manifest_split: bool = False, memory_cap_gib: float = 0.0, max_temp: float = 0.0,
           min_disk_gib: float = 0.0, on_checkpoint=None, seed: int = 0, init_from: Path | None = None,
           v2: bool = False, loop_loss_weight: float = 0.0, joint_budget: int = 64,
-          known_probability: float = 0.3) -> dict:
+          known_probability: float = 0.3, persona_probability: float | None = None,
+          prop_dropout: float | None = None) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -217,6 +218,9 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     that run's licence when it is more restrictive. ``v2`` trains T2 v2 (``model.py``): prompt tokens, family token,
     loop flag, known-frame prefixes (``known_probability`` of training windows), joint dropout above ``joint_budget``
     joints and, with ``loop_loss_weight`` > 0, the loop seam loss. T2 only.
+
+    ``persona_probability`` (a persona caption replaces a row's own: "An ogre lumbers forward.") and ``prop_dropout``
+    (held items hidden from a training item; 1.0 trains without them) are M4's ablations; None keeps the defaults.
     """
     if v2 and kind != "t2":
         raise ValueError("v2 is the generator's design; T3 has no v2")
@@ -256,6 +260,10 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     keep_awake(True)
     if kind == "t2":
         v2_options = dict(v2=v2, joint_budget=joint_budget, known_probability=known_probability)
+        if persona_probability is not None:
+            v2_options["persona_probability"] = persona_probability
+        if prop_dropout is not None:
+            v2_options["prop_dropout"] = prop_dropout
         dataset = WindowDataset(cache, split="train", **v2_options)
         model = FlowT2(dim=dim, depth=depth, heads=heads, v2=v2).to(device)
         validation = WindowDataset(cache, split="val", **v2_options) if manifest_split(index) else None
@@ -635,6 +643,10 @@ def _training_arguments(command: argparse.ArgumentParser, name: str) -> None:
                                   "(needs `embed-tokens` on the cache)")
         command.add_argument("--loop-loss-weight", type=float, default=0.0, help="v2: weight of the loop seam loss")
         command.add_argument("--joint-budget", type=int, default=64, help="v2: joints a training item keeps")
+        command.add_argument("--persona-probability", type=float,
+                             help="how often a persona caption replaces a row's own (default 0.5; 0 trains without)")
+        command.add_argument("--prop-dropout", type=float,
+                             help="v2: how often a training item's held items are hidden (default 0.3; 1 trains without)")
         command.add_argument("--known-probability", type=float, default=0.3,
                              help="v2: share of training windows given a known first part to continue from")
 
@@ -717,7 +729,8 @@ def main() -> None:
               eval_every=args.eval_every, require_manifest_split=args.require_manifest_split,
               memory_cap_gib=args.memory_cap_gib, max_temp=args.max_temp, min_disk_gib=args.min_disk_gib,
               v2=getattr(args, "v2", False), loop_loss_weight=getattr(args, "loop_loss_weight", 0.0),
-              joint_budget=getattr(args, "joint_budget", 64), known_probability=getattr(args, "known_probability", 0.3))
+              joint_budget=getattr(args, "joint_budget", 64), known_probability=getattr(args, "known_probability", 0.3),
+              persona_probability=getattr(args, "persona_probability", None), prop_dropout=getattr(args, "prop_dropout", None))
     elif args.command == "t1-data":
         from text2model_forge.learn.anatomy_data import convert_articulation_xl
 

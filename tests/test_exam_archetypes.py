@@ -61,3 +61,39 @@ def test_held_out_words_pass_on_two_of_three_seeds_and_unsigned_words_are_not_sc
                             "gladiator": [ogreish, ogreish, ogreish]})
     assert out["words"] == {"cyclops": True, "yeti": False, "gladiator": None}
     assert out["share"] == 0.5 and out["pass"] is False
+
+
+# --------------------------------------------------------------------------- the whole exam with a stand-in generator
+
+
+def _stand_in(styled: bool):
+    """A generator that moves a body exactly as its prompt's archetype signs say (``styled``) or the same for every
+    prompt (not styled). The qualities are what the exam measures, so it only has to produce those."""
+    from text2model_forge.articulation.motion import MotionClip
+
+    def one(spec, prompt, seed, props):
+        frames = 60
+        rotations = np.tile(np.array([0.0, 0.0, 0.0, 1.0]), (frames, len(spec.joints), 1))
+        root = np.zeros((frames, 3))
+        speed = 0.2 if styled and ("troll" in prompt or "ogre" in prompt or "zombie" in prompt) else 0.6
+        root[:, 1] = -np.linspace(0, speed * 2, frames)
+        return MotionClip(fps=30.0, joint_ids=[j.joint_id for j in spec.joints], rotations=rotations, root_translation=root)
+
+    return one
+
+
+def test_the_exam_runs_every_section_with_one_rig_per_compared_pair() -> None:
+    out = E.run(_stand_in(styled=False), seeds=(1, 2, 3))
+    assert set(out) >= {"held_out", "contrast", "invariant", "two_handed", "pass"}
+    assert out["invariant"]["pass"] is True                     # the same motion for every look-only word
+    assert out["two_handed"]["clips"] == 9 and out["two_handed"]["pass"] is True     # still arms keep their spacing
+    assert len(out["held_out"]["words"]) == len(E.HELD_OUT)
+    pair = [p for p in E.prompts() if p["section"] == "contrast"][:2]
+    assert E.exam_rig(pair[0]).joints[0].translation == E.exam_rig(pair[1]).joints[0].translation
+
+
+def test_the_exam_page_block_shows_verdicts_and_a_failure_to_run() -> None:
+    out = E.run(_stand_in(styled=True), seeds=(1,))
+    html = E.section_html(out)
+    assert "Character exam" in html and "cyclops" in html and "An ice ogre vs A fire ogre" in html
+    assert "did not run" in E.section_html({"error": "boom"})

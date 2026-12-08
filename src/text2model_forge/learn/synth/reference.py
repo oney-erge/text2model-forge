@@ -76,6 +76,16 @@ ROLE_MAPS.update({
                   ("back_thigh", "back_leg_upper"), ("back_calf", "back_leg_lower"), ("back_foot", "back_leg_ankle"),
                   ("back_toe", "back_leg_foot"))),
     },
+    # Mesh2Motion's iguana (8 December): a sprawling reptile, its limbs named as the fox's; its dewlap and nose follow
+    # the head. Its splayed legs carry over to a lizard-shaped Forge quadruped, since a retarget takes the source posture.
+    "mesh2motion/iguana": {
+        "pelvis": "hips", "spine_01": "spine_1", "spine_02": "spine_2", "chest": "spine_3", "neck_01": "spine_4",
+        "neck_02": "spine_5", "head": "head", "jaw": "mouth",
+        **_sided((("front_shoulder", "front_leg_shoulder"), ("front_upper_leg", "front_leg_upper"),
+                  ("front_lower_leg", "front_leg_lower"), ("front_foot", "front_leg_ankle"), ("front_toe", "front_leg_foot"),
+                  ("back_thigh", "back_leg_upper"), ("back_calf", "back_leg_lower"), ("back_foot", "back_leg_foot"),
+                  ("back_toe", "back_leg_toe"))),
+    },
     "mesh2motion/bird": {
         "pelvis": "hips", "chest": "spine_1", "neck_01": "spine_2", "neck_02": "spine_2", "neck_03": "spine_3",
         "neck_04": "spine_3", "head": "head", "jaw": "mouth_lower",
@@ -123,6 +133,7 @@ CHAINS: dict[str, list[tuple[list[tuple[str, str]], list[str]]]] = {
     "mesh2motion/fox": [([(r"tail_\d+", "asc")], ["tail_1", "tail_2", "tail_3", "tail_4", "tail_tip"])],
     "mesh2motion/horse": [([(r"tail_\d+", "asc")], ["tail_1", "tail_2", "tail_3", "tail_4", "tail_leaf"])],
     "mesh2motion/bird": [([(r"tail_\d+", "asc")], ["tail_1", "tail_2", "tail_3", "tail_tip"])],
+    "mesh2motion/iguana": [([(r"tail_\d+", "asc")], [f"tail_{n}" for n in range(1, 9)] + ["tail_tip"])],
     # Head to tail: the template's neck runs from its root towards the head, so it is listed in reverse.
     "mesh2motion/snake": [([("head", ""), (r"neck_\d+", "desc"), ("pelvis", ""), (r"spine_\d+", "asc")],
                            ["head", "neck"] + [f"tail{n:02d}" for n in range(1, 21)] + ["tail_tip"])],

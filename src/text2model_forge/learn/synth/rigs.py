@@ -202,7 +202,13 @@ BODY_SEX = {"woman": "female"}
 # The bodies D7's humanoid rigs cycle through, so every body has rigs in train, val and test.
 BODY_BANK = ("base", "woman", "warrior", "elf", "ogre", "dwarf", "goblin", "orc", "knight", "troll", "old", "robot",
              "soldier")
-_BODIES = {"quadruped": SUBJECT_BODY, "humanoid": HUMAN_BODY}
+# Sprawling reptiles (8 December): low, long and long-tailed; their splayed gait comes from the iguana reference. Kept
+# apart from SUBJECT_BODY, whose animals must be able to take the dog-built quadruped poses (a lizard cannot sit).
+REPTILE_BODY: dict[str, dict[str, float]] = {
+    "lizard": {"size": 0.8, "legs": 0.55, "length": 1.15, "neck": 0.7, "tail": 2.4, "width": 1.2},
+    "crocodile": {"size": 2.0, "legs": 0.45, "length": 1.35, "neck": 0.55, "tail": 2.2, "width": 1.5},
+}
+_BODIES = {"quadruped": {**SUBJECT_BODY, **REPTILE_BODY}, "humanoid": HUMAN_BODY}
 _LEG_TOP = 0.45  # the base quadruped's hip height: below it is leg, above it is body
 _HIP_TOP = 0.95  # the base humanoid's hip-joint height
 
@@ -245,13 +251,14 @@ def _shape_quadruped(points: dict[str, tuple], body: dict[str, float]) -> dict[s
             out[name] = chest + (out[name] - chest) * neck
         elif name.startswith("tail_"):
             out[name] = pelvis + (out[name] - pelvis) * tail
+            out[name][2] = max(out[name][2], 0.015)     # a long, low tail rests on the floor, never under it
     return out
 
 
 def subject_key(subject: str) -> str | None:
     """The body entry a brief's subject names ("a young fox" -> "fox", "an old man" -> "old"), or None."""
     words = subject.lower().split()
-    return next((word for word in reversed(words) if word in SUBJECT_BODY or word in HUMAN_BODY), None)
+    return next((word for word in reversed(words) if word in _BODIES["quadruped"] or word in HUMAN_BODY), None)
 
 
 def make_rig(family: str, level: str | None = None, *, seed: int | None = None, subject: str | None = None) -> ArticulationSpec:

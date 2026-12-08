@@ -1,7 +1,7 @@
 """Export a rigged .blend to plain arrays for the articulation kernel (plan §4).
 
 Run: blender --background SOURCE.blend --python articulation_blend_export.py -- --out NEW.npz
-     [--mesh OBJECT] [--armature OBJECT] [--actions NAME,NAME] [--max-frames 400]
+     [--mesh OBJECT] [--armature OBJECT] [--actions NAME,NAME] [--max-frames 400] [--all-skinned]
  or: blender --background --factory-startup --python articulation_blend_export.py -- --import RIGGED.glb --out NEW.npz
      (GLB, glTF or FBX from a rigging provider such as AniGen, UniRig or a game asset)
 
@@ -28,6 +28,8 @@ def _args():
     parser.add_argument("--actions", default="")
     parser.add_argument("--max-frames", type=int, default=400)
     parser.add_argument("--import", dest="import_path", type=Path, help="import a rigged GLB/glTF/FBX first")
+    parser.add_argument("--all-skinned", action="store_true",
+                        help="every mesh skinned to the armature, merged (a character's body, teeth, eyes and hair)")
     return parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
 
 
@@ -63,17 +65,25 @@ def main():
             raise ValueError(f"cannot import {suffix}")
     mesh_obj = _pick("MESH", args.mesh)
     arm = _pick("ARMATURE", args.armature)
-    mesh = mesh_obj.data
-    matrix = np.array(mesh_obj.matrix_world)
-    count = len(mesh.vertices)
-    co = np.empty(count * 3)
-    mesh.vertices.foreach_get("co", co)
-    co = co.reshape(-1, 3)
-    vertices = co @ matrix[:3, :3].T + matrix[:3, 3]
-    mesh.calc_loop_triangles()
-    tris = np.empty(len(mesh.loop_triangles) * 3, dtype=np.int64)
-    mesh.loop_triangles.foreach_get("vertices", tris)
-    faces = tris.reshape(-1, 3)
+    meshes = [mesh_obj]
+    if args.all_skinned:
+        meshes = [o for o in bpy.data.objects if o.type == "MESH" and any(m.type == "ARMATURE" for m in o.modifiers)] or meshes
+    parts_v, parts_f, offsets = [], [], [0]
+    for obj in meshes:
+        mesh = obj.data
+        matrix = np.array(obj.matrix_world)
+        co = np.empty(len(mesh.vertices) * 3)
+        mesh.vertices.foreach_get("co", co)
+        co = co.reshape(-1, 3)
+        parts_v.append(co @ matrix[:3, :3].T + matrix[:3, 3])
+        mesh.calc_loop_triangles()
+        tris = np.empty(len(mesh.loop_triangles) * 3, dtype=np.int64)
+        mesh.loop_triangles.foreach_get("vertices", tris)
+        parts_f.append(tris.reshape(-1, 3) + offsets[-1])
+        offsets.append(offsets[-1] + len(mesh.vertices))
+    vertices = np.concatenate(parts_v)
+    faces = np.concatenate(parts_f)
+    count = len(vertices)
 
     bones = list(arm.data.bones)
     names = [b.name for b in bones]
@@ -84,14 +94,14 @@ def main():
     rest = np.array([arm_world @ np.array(b.matrix_local) for b in bones])
     deform = np.array([b.use_deform for b in bones])
 
-    group_names = [g.name for g in mesh_obj.vertex_groups]
     weights = np.zeros((count, len(names)), dtype=np.float32)
-    lookup = {gi: names.index(n) for gi, n in enumerate(group_names) if n in names}
-    for v in mesh.vertices:
-        for g in v.groups:
-            column = lookup.get(g.group)
-            if column is not None and g.weight > 0:
-                weights[v.index, column] = g.weight
+    for obj, offset in zip(meshes, offsets):
+        lookup = {gi: names.index(g.name) for gi, g in enumerate(obj.vertex_groups) if g.name in names}
+        for v in obj.data.vertices:
+            for g in v.groups:
+                column = lookup.get(g.group)
+                if column is not None and g.weight > 0:
+                    weights[offset + v.index, column] = g.weight
 
     selected = [a.strip() for a in args.actions.split(",") if a.strip()]
     actions = [a for a in bpy.data.actions if not selected or a.name in selected]
@@ -124,7 +134,8 @@ def main():
     np.savez_compressed(args.out, **arrays)
     source = args.import_path if args.import_path is not None else Path(bpy.data.filepath)
     sidecar = {"source": str(source), "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
-               "mesh": mesh_obj.name, "armature": arm.name, "vertices": count, "triangles": int(len(faces)),
+               "mesh": mesh_obj.name, "meshes": [o.name for o in meshes], "armature": arm.name, "vertices": count,
+               "triangles": int(len(faces)),
                "bones": len(names), "fps": fps, "actions": exported,
                "output_sha256": hashlib.sha256(args.out.read_bytes()).hexdigest()}
     args.out.with_suffix(".json").write_text(json.dumps(sidecar, indent=2), encoding="utf-8")

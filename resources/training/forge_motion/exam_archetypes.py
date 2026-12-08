@@ -107,6 +107,101 @@ def invariant_passes(a: list[dict[str, float]], b: list[dict[str, float]]) -> bo
     return True
 
 
+TWO_HANDED_PROPS = ("spear", "staff", "greataxe")
+
+
+def exam_rig(prompt: dict[str, Any]):
+    """The rig a prompt is generated on: held-out words on their archetype's body, every compared pair on one body (so a
+    difference comes from the words), and rig seeds no training set uses."""
+    from text2model_forge.learn.curation import archetypes as A
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    family = prompt["family"]
+    if family == "humanoid":
+        body = "base"
+        if prompt["section"] == "held_out":
+            body = (A.lexicon()[prompt["archetype"]].get("bodies") or ["base"])[0]
+        return make_rig("humanoid", "L1", seed=9001, subject=body)
+    return make_rig(family, seed=9001)
+
+
+def run(generate_one, *, seeds: tuple[int, ...] = (1, 2, 3)) -> dict[str, Any]:
+    """The whole exam. ``generate_one(spec, prompt, seed, props)`` returns a ``MotionClip``."""
+    from text2model_forge.articulation.motion import clip_world, joint_positions
+    from text2model_forge.learn.motion_qualities import measure
+
+    held: dict[str, list] = {}
+    pairs: dict[str, dict[str, list]] = {}
+    grips = []
+    for prompt in prompts():
+        spec = exam_rig(prompt)
+        props = [{"category": TWO_HANDED_PROPS[TWO_HANDED.index(prompt["prompt"])], "hand": "both", "grip": "two_hands"}] \
+            if prompt["section"] == "two_handed" else None
+        for seed in seeds:
+            clip = generate_one(spec, prompt["prompt"], seed, props)
+            if prompt["section"] == "two_handed":
+                sem = {j.semantic: n for n, j in enumerate(spec.joints) if j.semantic}
+                p = joint_positions(clip_world(spec, clip))
+                grips.append(grip_holds(p[:, sem["hand_l"]], p[:, sem["hand_r"]]))
+                continue
+            q = measure(spec, clip)
+            if prompt["section"] == "held_out":
+                held.setdefault(prompt["word"], []).append(q)
+            else:
+                key = prompt["pair"]
+                member = prompt.get("archetype") or prompt["prompt"]
+                pairs.setdefault(f"{prompt['section']}|{key}", {}).setdefault(member, []).append(q)
+    held_out = held_out_score(held)
+    contrast = {}
+    for first, second in CONTRASTS:
+        members = pairs.get(f"contrast|{first}|{second}", {})
+        votes = [contrast_passes(first, a, b) for a, b in zip(members.get(first, []), members.get(second, []))]
+        votes = [v for v in votes if v is not None]
+        contrast[f"{first} vs {second}"] = None if not votes else sum(votes) * 2 >= len(votes)
+    invariant = {}
+    for a, b in INVARIANT:
+        members = pairs.get(f"invariant|{a}|{b}", {})
+        values = list(members.values())
+        invariant[f"{a} vs {b}"] = invariant_passes(values[0], values[1]) if len(values) == 2 else None
+    result = {"held_out": held_out, "contrast": _shares(contrast, CONTRAST_PASS),
+              "invariant": _shares(invariant, INVARIANT_PASS),
+              "two_handed": {"clips": len(grips), "held": int(sum(grips)), "pass": bool(grips) and all(grips)}}
+    scored = [result[k]["pass"] for k in ("held_out", "contrast", "invariant", "two_handed")]
+    result["pass"] = None if any(v is None for v in scored) else all(scored)
+    return result
+
+
+def _shares(cells: dict[str, bool | None], need: float) -> dict[str, Any]:
+    scored = [v for v in cells.values() if v is not None]
+    share = float(np.mean(scored)) if scored else None
+    return {"pairs": cells, "share": share, "pass": None if share is None else share >= need}
+
+
+def section_html(result: dict[str, Any]) -> str:
+    """The character exam as a block of the exam page."""
+    from html import escape
+
+    def verdict(value) -> str:
+        return "unscored" if value is None else "PASS" if value else "no"
+
+    def cells(items: dict[str, Any]) -> str:
+        return "".join(f"<tr><td>{escape(k)}</td><td class='{'ok' if v else 'no' if v is False else ''}'>{verdict(v)}</td></tr>"
+                       for k, v in items.items())
+
+    if "error" in result:
+        return f"<h3>Character exam</h3><p class='no'>did not run: {escape(result['error'])}</p>"
+    held, contrast, invariant, grip = (result[k] for k in ("held_out", "contrast", "invariant", "two_handed"))
+    share = lambda x: "" if x.get("share") is None else f" ({x['share']:.0%} of scored)"
+    return (f"<h3>Character exam: {verdict(result['pass'])}</h3>"
+            f"<p>Words never trained, moving like their type: {verdict(held['pass'])}{share(held)}</p>"
+            f"<table><tr><th>word</th><th>result</th></tr>{cells(held['words'])}</table>"
+            f"<p>Different characters move differently: {verdict(contrast['pass'])}{share(contrast)}</p>"
+            f"<table><tr><th>pair</th><th>result</th></tr>{cells(contrast['pairs'])}</table>"
+            f"<p>Looks-only words do not change motion: {verdict(invariant['pass'])}{share(invariant)}</p>"
+            f"<table><tr><th>pair</th><th>result</th></tr>{cells(invariant['pairs'])}</table>"
+            f"<p>Two-handed items stay rigid: {verdict(grip['pass'])} ({grip['held']} of {grip['clips']} clips)</p>")
+
+
 def grip_holds(left_hand: np.ndarray, right_hand: np.ndarray) -> bool:
     """A rigid two-handed item: the hands' distance stays within 10% of its median in 95% of frames."""
     distance = np.linalg.norm(np.asarray(left_hand) - np.asarray(right_hand), axis=-1)

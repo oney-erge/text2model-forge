@@ -523,6 +523,19 @@ class StudioQwen:
         )
         return result.requirements
 
+    def describe_character(self, brief: str):
+        """Who the brief describes (``character_card.CharacterCard``): body, size, how it moves, what it holds."""
+        from .character_card import CharacterCard, card_prompt
+        from .learn.curation import archetypes
+
+        card = self.client.request(
+            model=self.model, messages=[{"role": "user", "content": card_prompt(brief)}],
+            response_model=CharacterCard, max_attempts=2, temperature=0.0, max_tokens=700,
+        )
+        if card.archetype and card.archetype not in archetypes.lexicon():
+            card = card.model_copy(update={"archetype": None})     # an invented type is no type
+        return card
+
     def judge_requirements(self, requirements: list, views: dict[str, Path], context) -> list:
         """One narrow question per requirement, with the brief, the measured numbers and chosen pictures."""
         from .requirement_judge import RequirementJudge

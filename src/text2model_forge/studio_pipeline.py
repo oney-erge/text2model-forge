@@ -97,6 +97,7 @@ from .source_image import alpha_statistics, extract_subject_cutout
 from .rig_evidence import summarize_rig_evidence
 from .run_policy import bounded_voxel_faces, budget_report, effective_output_budget
 from .studio_autonomy import AutonomyMixin, evidence_iteration
+from .studio_character import CharacterCardMixin
 from .studio_requirements import RequirementsMixin, composed_concept_plan, concept_retry_emphasis
 from .requirement_judge import mesh_facts
 from .requirements import RequirementResult, base_color_for, current_results, without_negations
@@ -1014,7 +1015,7 @@ _SOURCE_LABELS = {
 
 
 
-class StudioCoordinator(AutonomyMixin, RequirementsMixin):
+class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
     """Runs one GPU-heavy Studio stage at a time and stops at every human gate."""
 
     def __init__(
@@ -2528,6 +2529,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin):
         run.spec = spec
         run.title = spec.title
         self._extract_requirements(run, qwen)
+        self._character_card(run, qwen, brief)
         root = self.store.run_root(run.run_id)
         spec_path = root / "D0_brief" / "asset_spec.json"
         _write_json(spec_path, spec.model_dump(mode="json"))

@@ -3570,3 +3570,50 @@ def test_an_unarmed_character_stops_at_motion_with_a_plain_reason(
     assert d7.state == "failed"
     assert "exactly one weapon" in (d7.error or "") and "has 0" in d7.error
     assert not any("run_motion_candidate_pipeline" in " ".join(map(str, cmd)) for cmd in scripts.commands)
+
+
+# --------------------------------------------------------------------------- the Character Card at D0
+
+
+def _card_of(run: StudioRun, store: StudioStore) -> dict | None:
+    path = store.run_root(run.run_id) / "D0_brief" / "character_card.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def test_a_character_gets_a_card_at_d0_and_a_prop_does_not(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run = store.create("card-character", "an ice ogre with a club")
+    StudioCoordinator(store, qwen_factory=lambda run: _SpecQwen(footman_spec()))._run_d0(run)
+    record = _card_of(run, store)
+    assert record["written_by"] == "keywords"                       # the fake has no describe_character
+    assert record["card"]["archetype"] == "ogre" and record["card"]["looks_only"] == ["ice"]
+    assert record["card"]["held_items"][0]["category"] == "club"
+    assert any("club" in m for m in record["mismatches"])            # the footman spec lists no club
+    evidence = [e for e in run.stage("D0").evidence if e.evidence_id == "d0-character-card"]
+    assert len(evidence) == 1 and evidence[0].metrics["selectable"] is False
+    assert run.requirements == []                                    # the card never adds a requirement
+
+    chair = footman_spec().model_copy(update={"asset_kind": "prop", "behavior": "static", "anatomy_family": None,
+                                              "animations": []})
+    other = store.create("card-prop", "a wooden chair")
+    StudioCoordinator(store, qwen_factory=lambda run: _SpecQwen(chair))._run_d0(other)
+    assert _card_of(other, store) is None
+
+
+def test_the_models_card_is_used_when_it_answers_and_the_keywords_when_it_fails(tmp_path: Path) -> None:
+    from text2model_forge.character_card import fallback_card
+    from text2model_forge.studio_character import build_card, spec_mismatches
+
+    class Good:
+        def describe_character(self, brief):
+            return fallback_card("a knight with a sword and shield")
+
+    class Broken:
+        def describe_character(self, brief):
+            raise TimeoutError("model busy")
+
+    card, who, error = build_card(Good(), "a knight")
+    assert (who, error) == ("model", "") and card.archetype == "knight"
+    card, who, error = build_card(Broken(), "a goblin with a dagger")
+    assert who == "keywords" and "TimeoutError" in error and card.archetype == "goblin"
+    assert not spec_mismatches(fallback_card("a knight with a sword and shield"), footman_spec())

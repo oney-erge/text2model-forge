@@ -61,12 +61,17 @@ RECIPES = {
     },
     "t2-any": {
         "milestone": "M4",
-        "what": "T2 v2 (29.9M: 384 wide, 6 layers) on D2.1 and D6 v3's six families, 4 s windows",
+        "what": "T2 v2 (29.9M: 384 wide, 6 layers) on D2.1, D6 v3 and its fills, and D7's characters, 4 s windows",
         # D1.1 (2 s windows of CMU and ACCAD) is left out: D2.1 holds the same sources at 4 s. Every dataset must be
         # ready_for_training, so the recipe waits for the owner's boards (plan, M4).
         "datasets": ["train/t2-motion-data-v2.1", "train/d6-v3/dragon", "train/d6-v3/quadruped", "train/d6-v3/bird",
                      "train/d6-v3/serpent", "train/d6-v3/arthropod", "train/d6-v3/marine", "train/d6-v3/kaiju",
-                     "train/d7-characters/human", "train/d7-characters/floating"],
+                     "train/d7-characters/human", "train/d7-characters/floating",
+                     # The procedural fills and the iguana (data plan 11C). Skip them with --skip-datasets d6-v3-fills
+                     # while they await the reviewer; they must be ready_for_training like every dataset.
+                     "train/d6-v3-fills/quadruped", "train/d6-v3-fills/bird", "train/d6-v3-fills/dragon",
+                     "train/d6-v3-fills/serpent", "train/d6-v3-fills/arthropod", "train/d6-v3-fills/marine",
+                     "train/d6-v3-fills/kaiju", "train/d6-v3-fills/floating", "train/d6-v3-fills/lizard"],
         "run": "train/m4-t2-any",
         "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,
                   "family_root_stats": True, "text_tokens": True},
@@ -84,6 +89,15 @@ def _log(path: Path):
         with path.open("a", encoding="utf-8") as handle:
             handle.write(line + "\n")
     return log
+
+
+def chosen_datasets(datasets: list[str], skip: str) -> list[str]:
+    """The recipe's datasets without those whose path contains one of ``skip``'s comma-separated parts."""
+    parts = [p.strip() for p in skip.split(",") if p.strip()]
+    kept = [d for d in datasets if not any(p in d for p in parts)]
+    if not kept:
+        raise SystemExit("every dataset of the recipe was skipped")
+    return kept
 
 
 def preflight(log) -> None:
@@ -195,6 +209,9 @@ def main() -> None:
     parser.add_argument("--cfg", type=float, default=3.0, help="sampling guidance for the exam (no retraining)")
     parser.add_argument("--init-from", type=Path, help="start from another run's EMA checkpoint (fine-tune)")
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--no-personas", action="store_true", help="M4 ablation: train without persona captions")
+    parser.add_argument("--no-props", action="store_true", help="M4 ablation: train without held-item tokens")
+    parser.add_argument("--skip-datasets", default="", help="comma-separated parts of dataset paths to leave out")
     args = parser.parse_args()
     if args.recipe == "list":
         for name, spec in RECIPES.items():
@@ -202,7 +219,8 @@ def main() -> None:
         return
     spec = RECIPES[args.recipe]
     root = data_root()
-    dataset = args.dataset or ([root / d for d in spec["datasets"]] if "datasets" in spec else root / spec["dataset"])
+    dataset = args.dataset or ([root / d for d in chosen_datasets(spec["datasets"], args.skip_datasets)]
+                               if "datasets" in spec else root / spec["dataset"])
     run = args.run or root / (spec["run"] + ("-smoke" if args.smoke else ""))
     cache_options = dict(spec["cache"])
     if args.separate_root_stats:
@@ -210,11 +228,15 @@ def main() -> None:
     if args.retarget_per_window is not None:
         cache_options["retarget_per_window"] = args.retarget_per_window
     cache_name = args.recipe if isinstance(dataset, list) else dataset.name
+    if args.skip_datasets and "datasets" in spec:                # a different set of datasets is a different cache
+        cache_name += "-skip-" + args.skip_datasets.replace(",", "-").replace("/", "-")
     cache = args.cache or root / "train" / "caches" / (f"{cache_name}-rt{cache_options['retarget_per_window']}"
                                                        + ("-screened" if cache_options.get("screen") else "")
                                                        + ("-rootstats" if cache_options.get("separate_root_stats") else ""))
     variant = "".join([f"-rt{args.retarget_per_window}" if args.retarget_per_window is not None else "",
-                       "-rootstats" if args.separate_root_stats else "", "-init" if args.init_from else ""])
+                       "-rootstats" if args.separate_root_stats else "", "-init" if args.init_from else "",
+                       "-no-personas" if args.no_personas else "", "-no-props" if args.no_props else "",
+                       "-skip" if args.skip_datasets else ""])
     if variant and not args.run:
         run = run.with_name(run.name + variant)
     run.mkdir(parents=True, exist_ok=True)
@@ -252,7 +274,8 @@ def main() -> None:
                    init_from=args.init_from.expanduser() if args.init_from else None,
                    # T2 v2 (a recipe sets "v2": True; there is none until D2.1 is ready for training)
                    v2=t.get("v2", False), loop_loss_weight=t.get("loop_loss_weight", 0.0),
-                   joint_budget=t.get("joint_budget", 64), known_probability=t.get("known_probability", 0.3))
+                   joint_budget=t.get("joint_budget", 64), known_probability=t.get("known_probability", 0.3),
+                   persona_probability=0.0 if args.no_personas else None, prop_dropout=1.0 if args.no_props else None)
     if t["kind"] == "t3":
         from .eval_t3 import evaluate
 
