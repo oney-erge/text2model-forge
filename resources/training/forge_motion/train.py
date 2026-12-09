@@ -49,7 +49,7 @@ def _to_device(batch: dict, device: str) -> dict:
 
 
 def _bucketed_batches(dataset: WindowDataset, batch_size: int, rng: np.random.Generator, *,
-                      max_tokens: int | None = None):
+                      max_tokens: int | None = None, sampling: np.ndarray | None = None):
     """Batches of clips with similar joint counts, so padding stays small.
 
     With ``max_tokens``, a batch also stops growing once ``clips x window x joints`` would exceed
@@ -58,7 +58,8 @@ def _bucketed_batches(dataset: WindowDataset, batch_size: int, rng: np.random.Ge
     """
     used = getattr(dataset, "joints_used", None)       # v2 joint dropout caps a big skeleton's tokens while training
     joints = np.array([used(c) if used else dataset.skeletons[c["skeleton"]]["joints"] for c in dataset.clips])
-    order = np.argsort(joints + rng.random(len(joints)) * 4)
+    indices = np.arange(len(joints)) if sampling is None else rng.choice(len(joints), len(joints), p=sampling)
+    order = indices[np.argsort(joints[indices] + rng.random(len(indices)) * 4)]
     window = getattr(dataset, "window", 60)
     batches, current = [], []
     for index in order:
@@ -210,7 +211,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           min_disk_gib: float = 0.0, on_checkpoint=None, seed: int = 0, init_from: Path | None = None,
           v2: bool = False, loop_loss_weight: float = 0.0, joint_budget: int = 64,
           known_probability: float = 0.3, persona_probability: float | None = None,
-          prop_dropout: float | None = None) -> dict:
+          prop_dropout: float | None = None, balanced_sampling: bool = False, paired_props: bool = False) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -224,6 +225,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     """
     if v2 and kind != "t2":
         raise ValueError("v2 is the generator's design; T3 has no v2")
+    if paired_props and not v2:
+        raise ValueError("Paired prop conditioning requires T2 v2")
     if loop_loss_weight and not v2:
         raise ValueError("the loop loss needs v2")
     if not math.isfinite(loop_loss_weight) or loop_loss_weight < 0:
@@ -258,6 +261,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     torch.backends.cudnn.allow_tf32 = True
     cap_memory(memory_cap_gib, device)
     keep_awake(True)
+    torch.manual_seed(seed)
     if kind == "t2":
         v2_options = dict(v2=v2, joint_budget=joint_budget, known_probability=known_probability)
         if persona_probability is not None:
@@ -265,7 +269,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         if prop_dropout is not None:
             v2_options["prop_dropout"] = prop_dropout
         dataset = WindowDataset(cache, split="train", **v2_options)
-        model = FlowT2(dim=dim, depth=depth, heads=heads, v2=v2).to(device)
+        model = FlowT2(dim=dim, depth=depth, heads=heads, v2=v2, paired_props=paired_props).to(device)
         validation = WindowDataset(cache, split="val", **v2_options) if manifest_split(index) else None
     else:
         dataset = CorruptionDataset(cache)
@@ -276,10 +280,25 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     step = 0
     best = {"loss": None, "step": None}
     latest = run / "latest.pt"
+    sampling = None
+    if balanced_sampling:
+        if kind != "t2" or not index.get("release_cache"):
+            raise ValueError("Balanced sampling requires a T2 release cache")
+        weights = np.array([c.get("sampling_weight") for c in dataset.clips], dtype=np.float64)
+        if not len(weights) or not np.isfinite(weights).all() or not (weights > 0).all():
+            raise ValueError("The release cache has missing or invalid training weights")
+        sampling = weights / weights.sum()
     rng = np.random.default_rng(seed)
     if resume and latest.exists():
         state = torch.load(latest, map_location=device, weights_only=False)
-        previous_training = state.get("meta", {}).get("training", {})
+        previous_meta = state.get("meta", {})
+        previous_training = previous_meta.get("training", {})
+        if previous_training.get("balanced_sampling", False) != balanced_sampling:
+            raise ValueError("Resume must use the checkpoint's sampling policy")
+        if previous_meta.get("release_cache") != index.get("release_cache"):
+            raise ValueError("Resume must use the checkpoint's release cache")
+        if previous_meta.get("paired_props", False) != paired_props:
+            raise ValueError("Resume must use the checkpoint's prop conditioning")
         if (previous_training.get("root_loss_weight", 0.0) != root_loss_weight or
                 previous_training.get("uniform_timestep_fraction", 0.0) != uniform_timestep_fraction or
                 previous_training.get("loop_loss_weight", 0.0) != loop_loss_weight or
@@ -294,22 +313,30 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             rng.bit_generator.state = state["numpy_rng"]
         if "torch_rng" in state:
             torch.set_rng_state(state["torch_rng"].cpu())
+        if "cuda_rng" in state and device.startswith("cuda"):
+            torch.cuda.set_rng_state(state["cuda_rng"].cpu(), device=device)
         log(f"resumed at step {step}")
     elif init_from is not None:
         state = torch.load(init_from, map_location=device, weights_only=True)
-        model.load_state_dict(state["ema"])
-        ema.load_state_dict(state["ema"])
+        weights = state["ema"]
+        if paired_props and state.get("meta", {}).get("v2") and "net.prop_pair.weight" not in weights:
+            weights = {**weights, "net.prop_pair.weight": torch.zeros_like(model.net.prop_pair.weight)}
+        model.load_state_dict(weights)
+        ema.load_state_dict(weights)
         parent = state.get("meta", {}).get("licence", {"use": "research", "sources": {"unknown": str(init_from)}})
         if parent.get("use") != licence.get("use") and "research" in (parent.get("use"), licence.get("use")):
             licence = {"use": "research", "sources": {**licence.get("sources", {}), **parent.get("sources", {})}}
         log(f"initialised from {init_from} (licence now {licence['use']})")
     meta = {"kind": kind, "dim": dim, "depth": depth, "heads": heads, "v2": v2, "parameters": count_parameters(model),
+            "paired_props": paired_props,
             "cache": str(Path(cache).resolve()), "licence": licence, "window": getattr(dataset, "window", 60),
             "split_source": index.get("split_source", "random-skeleton"),
             "manifest_sha256": index.get("manifest_sha256"), "splits_sha256": index.get("splits_sha256"),
+            "release_cache": index.get("release_cache"),
             "joint_text": index.get("joint_text", "description"), "init_from": str(init_from) if init_from else None,
-            "training": {"steps": steps, "batch_size": batch_size, "lr": lr, "warmup_steps": warmup_steps,
+            "training": {"steps": steps, "batch_size": batch_size, "lr": lr, "warmup_steps": warmup_steps, "seed": seed,
                          "schedule": schedule, "save_every": save_every, "log_every": log_every,
+                         "balanced_sampling": balanced_sampling, "prop_dropout": prop_dropout,
                          "root_loss_weight": root_loss_weight, "procedural_pilot": procedural_pilot,
                          "uniform_timestep_fraction": uniform_timestep_fraction, "max_tokens": max_tokens,
                          "loop_loss_weight": loop_loss_weight, "joint_budget": joint_budget if v2 else None,
@@ -327,6 +354,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         state = {"model": model.state_dict(), "ema": ema.state_dict(), "optimizer": optimizer.state_dict(),
                  "step": step, "meta": meta, "best": best, "numpy_rng": rng.bit_generator.state,
                  "torch_rng": torch.get_rng_state()}
+        if device.startswith("cuda"):
+            state["cuda_rng"] = torch.cuda.get_rng_state(device=device)
         torch.save(state, run / "latest.tmp")
         os.replace(run / "latest.tmp", latest)
         path = run / f"ema_{step:07d}.pt"
@@ -346,7 +375,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         log(f"GPU free {gpu_free_gib(device):.1f} GiB (needs {min_free_gib:.0f})")
     guard = dict(min_free_gib=min_free_gib, device=device, max_temp=max_temp, min_disk_gib=min_disk_gib)
     while step < steps:
-        for batch_index in _bucketed_batches(dataset, batch_size, rng, max_tokens=max_tokens):
+        for batch_index in _bucketed_batches(dataset, batch_size, rng, max_tokens=max_tokens, sampling=sampling):
             if step % 50 == 0 or (run / "PAUSE").exists():
                 _wait_if_paused(run, log, before_wait=save_before_wait, **guard)
             items = [dataset.__getitem__(int(i), rng) for i in batch_index]
@@ -532,7 +561,8 @@ def load_generator(run: Path, checkpoint: str | None = None, device: str = "cuda
     meta = json.loads((run / "meta.json").read_text(encoding="utf-8"))
     path = resolve_checkpoint(run, checkpoint)
     state = torch.load(path, map_location="cpu", weights_only=True)
-    model = FlowT2(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"], v2=bool(meta.get("v2", False))).to(device)
+    model = FlowT2(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"], v2=bool(meta.get("v2", False)),
+                   paired_props=bool(meta.get("paired_props", False))).to(device)
     model.load_state_dict(state["ema"])
     model.eval()
     return model, meta, load_stats(Path(meta["cache"])), path
@@ -561,6 +591,8 @@ def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *
             states, lengths = embed_text_tokens(new, device)
             text_cache.update({("tokens", p): (states[i], int(lengths[i])) for i, p in enumerate(new)})
     flags = np.array([1.0 if prop_joints and j.joint_id in prop_joints else 0.0 for j in spec.joints])
+    if meta.get("training", {}).get("prop_dropout") == 1.0:
+        props = None
     skeleton = skeleton_features(spec, prop_flags=flags)
     root = skeleton_root(skeleton)
     results = []
@@ -647,6 +679,7 @@ def _training_arguments(command: argparse.ArgumentParser, name: str) -> None:
                              help="how often a persona caption replaces a row's own (default 0.5; 0 trains without)")
         command.add_argument("--prop-dropout", type=float,
                              help="v2: how often a training item's held items are hidden (default 0.3; 1 trains without)")
+        command.add_argument("--paired-props", action="store_true", help="v2: learn a separate token for each category and hand pair")
         command.add_argument("--known-probability", type=float, default=0.3,
                              help="v2: share of training windows given a known first part to continue from")
 
@@ -730,7 +763,8 @@ def main() -> None:
               memory_cap_gib=args.memory_cap_gib, max_temp=args.max_temp, min_disk_gib=args.min_disk_gib,
               v2=getattr(args, "v2", False), loop_loss_weight=getattr(args, "loop_loss_weight", 0.0),
               joint_budget=getattr(args, "joint_budget", 64), known_probability=getattr(args, "known_probability", 0.3),
-              persona_probability=getattr(args, "persona_probability", None), prop_dropout=getattr(args, "prop_dropout", None))
+              persona_probability=getattr(args, "persona_probability", None), prop_dropout=getattr(args, "prop_dropout", None),
+              paired_props=getattr(args, "paired_props", False))
     elif args.command == "t1-data":
         from text2model_forge.learn.anatomy_data import convert_articulation_xl
 

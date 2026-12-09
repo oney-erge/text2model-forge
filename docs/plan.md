@@ -1,12 +1,16 @@
 # Text2Model Forge plan
 
-Updated 3 December 2026 · **the only plan for this repository.** It absorbs the earlier plans, the roadmap and the
+Updated 9 December 2026 · **the only plan for this repository.** It absorbs the earlier plans, the roadmap and the
 public-readiness execution order (their full text is in Git history). Change this file instead of starting another
 plan, and date every number you add.
 
 The first-run and adoption work is in §6 and M6. The judge and speed addendum is covered by §§2–3, §5 and §7.
 The roadmap’s priorities are in §8, and the public-readiness gates are in §9. The
 [release checklist](../.github/RELEASE_CHECKLIST.md) tracks the checks for a particular release commit.
+
+The next corpus review for multi-family motion training is in
+[data plan 11E](data-curation-plan.md#11e-release-corpus-and-contact-data-9-december), with changes to the
+motion inputs and D7 in the [timed contact proposal](#props-and-timed-contacts-9-december-parked-until-after-m4).
 
 **The priority is to preserve the user's intent and the evidence for each selected candidate from brief to export.** The per-requirement 9B judge and repair actions are wired into the static pipeline. The 29 November audit found that a quoted requirement can be interpreted incorrectly, a selected candidate can inherit another attempt's verdict, and parallel calls can overwrite their own logs. Fix those hand-offs first, then qualify accuracy and the optimizer on labelled assets, then remove measured work from the critical path. Run rig-only qualification alongside this work on frozen inputs.
 
@@ -2222,7 +2226,7 @@ own window rules are unchanged.
 | slither | forward ≥ 0.25; median lateral spine wave ≥ 0.03 | 0.57 / 0.084 | straight glide 0.59 / 0; wave in place 0 / 0.084 |
 | glide | airborne (root ≥ 0.5 above rest); wing-tip span ≥ 2× its rest span; wing stroke < 0.15; forward ≥ 0.5 | span 1.28 (rest 0.29), stroke 0.07 | flapping (stroke 0.70); wings folded; standing |
 | dive | root falls ≥ 1.0 over the clip; forward ≥ 0.5; feet still above 0.1 at the end | falls 2.5, feet 0.51 | landing; standing |
-| land | root falls ≥ 0.5; feet within 0.05 of the ground at the end | falls 1.5, feet 0.01 | dive; standing |
+| land | root falls ≥ 0.5; final foot height −0.03 to 0.05 above the world floor; below-floor frames ≤ 5% | falls 1.5, feet 0.01 | dive, standing or buried feet |
 
 - The 10 pilot trots that fail are slow, cautious, sneaky or tired ones. The generator's leg layers broke the
   diagonal rhythm there, and the exam should catch exactly that.
@@ -2275,7 +2279,7 @@ budgets belong to M4.
 | **M2** T3 critic | D1.1 cache plus corruptions | `go t3-loco`, about 30 min | Held-out clip AUC ≥ 0.9 for every corruption kind, frame AUC ≥ 0.95 | T3 scores every M1 sample, screens D2.1, and joins D6's code judge | Raise severities (D3 9.4) and retrain |
 | **M3** T1 finds props in fused statues | D4 (Source B fused props) | recipe to add once D4 exists, about 4–8 h | On the warrior statue, sword recall ≥ 50% with ≤ 10% of body points called rigid; held-out fused-prop recall ≥ 70% | T1 v2 with the pretrained backbone toward the plan's targets (90% / 2%) | Generator-style artefacts (re-rendered through TRELLIS) before any longer run |
 | **MS** synthetic pilot | D6 pilot: quadruped trot and humanoid sword attack (`docs/data-curation-plan.md` 11A) | the D6 loop on local models (tooling built 5 December; `calibrate` passes first); about a day of LLM time, CPU synthesis | The visual judge agrees with the owner on ≥ 85% of 200 pilot cards, accepts ≤ 10% of what the owner rejects, and ≥ 50 accepted clips per cell | D6 at scale over 8A's gap list, family by family, re-checking agreement on 24 cards per family | Fix the rubric, the views or the judge model. Still failing: fill the gaps by own capture and procedural gaits only |
-| **M4** T2 broad | D2.1 + D1.1 + D6 (capped, 11A) + D7 (11B) + D5, with the archetype exam ("Characters from words" below) | build the T2 v2 items first; 31M for about 1 day, then 120M (D2.1: at most about 51K windows; RoboMoCap adds more) | Humanoid exam action checks pass at least as often as the UniMate baseline. The owner prefers T2 in ≥ 50% of blind pairs. Open-prompt exam ≥ 60% judged right. Every creature family passes on ≥ 1 of 3 seeds. Trained with and without D6: D6 must win on its target cells (≥ 60% blind preference) and lose nowhere | M5 | More data for each failing cell, in 8A's filling order (another ✅ source, own capture, D6), not more steps |
+| **M4** T2 broad | Approved windows from D2.1, D6 and D7. D5 and the archetype exam are for evaluation. Release curation is in data plan 11E. | `go t2-any` at 29.9M, with the run order and estimates in "Characters from words" below. The 120M run follows the size ladder. | Humanoid exam action checks pass at least as often as the UniMate baseline. The owner prefers T2 in ≥ 50% of blind pairs. Open-prompt exam ≥ 60% judged right. Every creature family passes on ≥ 1 of 3 seeds. Trained with and without D6: D6 must win on its target cells (≥ 60% blind preference) and lose nowhere | M5 | For each failing cell, use 8A's filling order (another ✅ source, own capture, D6). |
 | **M5** post-training | M4 plus T3 v2; T2 as the generator in the D6 loop | T2 writes clips for gap and open prompts; the code judge, T3 and the visual judge rank them into pairs; DPO then Flow-GRPO, half to one day | Blind win rate up ≥ 10 points with no exam regression | M6 | Stop when the reward rises but the win rate does not |
 | **M6** release | every training row is ✅ by construction (`docs/dataset-survey.md`) | retrain the winning recipes from scratch on the final data | Matches the best M4 or M5 checkpoint on the exam | Wire into Studio D4–D7 (Phase 4) | Fix the failing cells; never add a non-✅ source to close a gap |
 
@@ -2299,8 +2303,8 @@ budgets belong to M4.
 - `walk_in_place` is an export option: the forward walk with root XY removed. It is not a separate skill for the
   model to learn, and the M1 deliverable makes it that way.
 - Loops are made at export from a generated clip (best cycle plus crossfade) until M4's loop conditioning exists.
-- Every trained model is examined only through `forge_motion.exam` and its page, so all checkpoints, runs and
-  recipes compare on the same rigs, prompts and seeds.
+- Compare checkpoints on the same frozen rigs, prompts and seeds. M1 uses the locomotion exam. M4 needs the
+  family rules in `forge_motion.exam_rules` and the archetype exam on the same report page.
 
 #### Characters from words: archetypes, held items and new body plans (7 December)
 
@@ -2509,25 +2513,36 @@ for 50K steps: about 3 h at batch 8, with the exam every 10K steps.
 
 | Run | Command | What it answers |
 | --- | --- | --- |
-| 1. base | `go t2-any` (add `--skip-datasets d6-v3-fills` if the fills' boards are not in) | M4's gate |
-| 2. without D6 | `go t2-any --skip-datasets d6-v3` (the fills too) | M4's rule that D6 must win on its target cells (≥ 60% blind) and lose nowhere |
-| 3. no personas | `go t2-any --no-personas` | do persona captions help the archetype exam? |
-| 4. no props | `go t2-any --no-props` | do prop tokens keep held items in hand? |
+| 1. base | `go t2-any --release` | M4's gate |
+| 2. sampling | `go t2-any --release --balanced-sampling` | Do performance weights (1/sqrt(n), data plan 11E) help the thin cells? The better of 1 and 2 is the recipe for the rest. |
+| 3. without D6 | add `--skip-datasets d6-v3` (the fills too) | M4's rule that D6 must win on its target cells (≥ 60% blind) and lose nowhere |
+| 4. no personas | add `--no-personas` | Do persona captions help the archetype exam? |
+| 5. no props | add `--no-props` (masks training, validation and sampling) | Do prop inputs improve held items? |
+| 6. paired props | add `--paired-props` | Does an item-and-hand token fix swapped hands (sword left, shield right)? |
 
 - **Gates:** M4's row in the roadmap. Add the archetype exam: held-out words ≥ 70% inside their range on 2 of 3
   sampling seeds, contrast pairs ≥ 90%, held items 100%. Add `creature-turn-v1` and `hit-v1` for the creature
   families' turns and hits.
-- **Order:** 1, then 2 (the gate needs both), then 3 and 4. The 120M run follows only if 31M passes.
-- **GPU:** about 12 hours for the four runs.
+- **Order:** 1 and 2, then 3 (the gate needs it), then 4 to 6. The 120M run follows only if 31M passes.
+- **GPU:** about 18 hours for the six runs.
   - Before each run, check the GPU: WSL (Afterimage) idle, and Strata's 29 GB released.
   - Every run is capped at 400 W through `for fun/gpu-safety`.
-- **Data first:** every listed dataset must be `ready_for_training`, which only the owner's boards set. D2.1 is
-  included.
-
+- **Data first.** `go t2-any --release` is one command (`--skip-datasets` works with it). It builds the release selection of the
+  chosen datasets itself, into `train/releases/`, from [data plan 11E](data-curation-plan.md#11e-release-corpus-and-contact-data-9-december),
+  and rebuilds it when a source changes. There is no second approval: it refuses while any source board is not
+  `ready_for_training`, so the owner's board decisions are the only gate. It keeps the native rigs for the first release comparison
+  (to keep fixture copies out of the rig holdout) and records the selection, audit and build settings in the cache.
+- Release checkpoints use the D5 family rules on the frozen rigs and on one native window per family, action and
+  holdout type. The report records checks by seed and sends unruled cases to visual review. The training checkpoints
+  use the first seed to limit the cost of the comparison, and the best checkpoint uses all requested seeds. A CPU
+  replay scored 169 native references and ten saved outputs on the frozen rigs. Of the 169 native captions, 155
+  match training captions exactly, so the approved open prompts remain necessary for testing new instructions.
 **Not yet built.**
-- The kaiju's second source (100STYLE walks on kaiju rigs): mapping designed in data plan 11D; builder.
-- Punches for the floating family: they thrash by eye (the tail whips); builder damps the hip twist, then re-judge.
+- The kaiju's 100STYLE styles: trialled on 9 December (data plan 11E). The retarget runs; the walks need straight 4 s crops,
+  the tail needs handling, and the rows need 100STYLE's CC BY rights.
+- Winged humanoid, digitigrade legs, blob, tentacled (designed in data plan 11D).
 - The card's measured motion checks, until a motion model runs in D7; composites.
+- Floating punches came back on 9 December with the pelvis twist damped (`Recipe.damp`).
 
 **Fixes found on the way.** Each has a test that fails without it.
 - A floating row had no body id, so the verifier refused all 289 rows.
@@ -2547,6 +2562,29 @@ caption says "a woman" only where the source records it. No gait rule is invente
 1. The default animation style for game characters: keyframed game style or mocap realism. Recommendation:
    keyframed for game characters, mocap when the brief says "realistic".
 2. The GPU go for C2's 9B work and for C3, when the Afterimage campaign allows.
+
+#### Props and timed contacts (9 December; parked until after M4)
+
+**Built:**
+- `--paired-props` adds a token for each item-and-hand pair. Summed category and hand embeddings gave the same input when
+  a sword and shield swapped hands. It is M4 run 6.
+- The landing exam measures feet against the world floor (`land-v2`). The rest pose's floor was wrong once the cache moved
+  the bind pose, and all 120 saved bird and dragon landings pass on replay.
+
+**Evidence from the paired trial** (`build/forge-motion-pairs-20261209-v1/`):
+- Shields on both arms and two staff clips exported to GLB and kept rigid attachments through Blender reimport.
+- A staff plant held its tip within 1 mm from frame 45 to 59, then lifted.
+
+**Parked design**, for after M4 shows whether prop tokens help at all. The path from brief to timed motion goes through the
+Character Card (intent), the Behaviour Sheet (parts bound to the rig: owner joint, grip, attachment) and the MotionProgram
+(phases and timed contacts with their target frame). T2 would get a token per bound item and optional phase inputs, and the
+existing IK would solve plants and grips before export. The first trial must pass a reference clip and fail four faults:
+- a wrong hand;
+- a sliding tip;
+- a late release;
+- a broken transition.
+
+Only then compare current tokens, per-item tokens and timed contacts on the same rigs and seeds.
 
 ### General-purpose joints, deformation and motion: 1 December priority addendum
 
@@ -3016,6 +3054,9 @@ stage integration, equipment, Studio and delivery details.
 
 #### Equipment and motion as constraints, not special cases
 
+The [props and timed contacts trial](#props-and-timed-contacts-9-december-parked-until-after-m4) extends these constraints through
+the motion data, T2 conditioning, D7 solver and engine-import checks.
+
 - Represent zero, one or many props, sockets, grip sides, handedness, stowed state and optional two-hand contacts
   explicitly. The saved sorceress requires independent staff and sword ownership and transforms; avoid automatically
   reshaping her hands or substituting a different weapon. Support compatible unarmed, single-, dual- and two-handed
@@ -3392,6 +3433,10 @@ and issue templates as part of the linked release checklist.
   retry. Judge calls themselves are about 2.5 s at D0, 4 s at D1 and 1 s at D8; the rest varies with the mesh. Tests 831 passed, 6
   skipped. Data: `forge-bench/requirements-20261129/`, `forge-bench/requirements-live-20261129/`.
 - **29 Nov, evening.** Vectorized surface net (Hunyuan job 15.1 → 7.2 s, identical meshes). Second audit: 13 runs profiled, 29 finished assets and 28 detector meshes labelled blind by Claude, ten new briefs built (`forge-bench/calibration-20261129/`, `forge-bench/rca-20261129/`). Results in §1.4 rows 5–9, §3.4 and §5.2.
+- **9 December.** The motion intake passed the D2.1 verifier, and the duplicate audit and draft release
+  weights are recorded in [data plan 11E](data-curation-plan.md#11e-release-corpus-and-contact-data-9-december).
+  The replacement splits, sampling comparison, timed contact labels, D7 solver trial and M4 exam wiring
+  remain planned work.
 - Records: `forge-bench/campaigns/`, `repair-bench-20261127/`, `repair-bench-loo-20261128/`,
   `optimizer-audit-20261128-68eefabc/`, `detector-set-20261128/`, `d8-replay-20261127/`, `profile-20261129/`.
 

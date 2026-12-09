@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
 
 from forge_motion.exam_rules import run_exam_set, score  # noqa: E402
+from forge_motion.exam_release import evaluate, release_cases, write_page  # noqa: E402
 from text2model_forge.articulation.motion import MotionClip  # noqa: E402
 from text2model_forge.learn.synth import briefs as B  # noqa: E402
 from text2model_forge.learn.synth.engine import synthesize  # noqa: E402
@@ -103,7 +104,8 @@ def test_each_creature_rule_separates_its_positive_clip_from_its_negatives(famil
     spec = make_rig(family, seed=11)
     clip, _ = synthesize(parse(program)[0], spec)
     verdict = score(spec, family, action, clip)
-    assert verdict["rule"] == "creature-v2" and verdict["pass"] is ok, (verdict["pass"], verdict["numbers"])
+    rule = "land-v2" if action == "land" else "creature-v2"
+    assert verdict["rule"] == rule and verdict["pass"] is ok, (verdict["pass"], verdict["numbers"])
 
 
 # --- the four humanoid rules (reviewer, night of 6 December): each must tell its positive clip from its negatives
@@ -192,6 +194,26 @@ def test_a_dive_is_not_a_landing_and_the_rules_follow_the_families() -> None:
     assert score(spec, "bird", "trot", dive)["rule"] != "creature-v2"        # trot is for four-legged families
 
 
+def test_landing_rejects_buried_feet_even_if_the_descent_is_correct():
+    from text2model_forge.learn.synth.rigs import body_scale
+
+    spec = make_rig("bird", seed=11)
+    program = next(program for family, action, program, ok in CREATURE_CASES if action == "land" and ok)
+    land = synthesize(parse(program)[0], spec)[0]
+    assert score(spec, "bird", "land", land)["pass"] is True
+    offset = np.array([0., 0., .2 * body_scale(spec)])
+    shifted_spec = spec.model_copy(update={"joints": [
+        joint if joint.parent_id else joint.model_copy(update={"translation": tuple(np.array(joint.translation) + offset)})
+        for joint in spec.joints]})
+    same_world_motion = MotionClip(land.fps, land.joint_ids, land.rotations, land.root_translation - offset)
+    assert score(shifted_spec, "bird", "land", same_world_motion)["pass"] is True
+    for sinking in (slice(-1, None), slice(-10, -2)):
+        root = land.root_translation.copy()
+        root[sinking, 2] -= 0.2 * body_scale(spec)
+        buried = MotionClip(land.fps, land.joint_ids, land.rotations, root)
+        assert score(spec, "bird", "land", buried)["pass"] is False
+
+
 def test_creature_rules_report_missing_joints_as_a_failure_not_a_crash() -> None:
     spec = make_rig("quadruped", seed=11, level="L1")        # no hind toes; feet still exist
     clip, _ = synthesize(parse(_gait("quadruped", "trot", 0.5, 0.45))[0], spec)
@@ -231,6 +253,34 @@ def test_the_exam_set_runner_counts_ruled_cells_and_lists_unruled_ones(tmp_path:
     assert result["ruled_cells_passing"] == {"template-bird/fly_flap": True, "template-quadruped/trot": True}
     assert result["unruled_actions"] == ["dance"] and result["counts"]["forge-l1-00"]["dance"]["unruled"] == 3
     assert (clips / "exam_rules.html").exists() and MotionClip.load(clips / "template-bird" / "template-bird_fly_flap_1.npz")
+
+
+def test_release_exam_keeps_frozen_rigs_and_scores_holdout_cohorts_separately(tmp_path):
+    spec, flap = _clip("bird", E["bird"][0])
+    _, walk = _clip("bird", E["bird"][1])
+    rig = tmp_path / "bird.json"
+    rig.write_text(spec.model_dump_json(), encoding="utf-8")
+    exam = {"rigs": [{"id": "bird", "family": "bird", "file": rig.name,
+                      "sha256": hashlib.sha256(rig.read_bytes()).hexdigest()}],
+            "prompts": {"bird": {"fly_flap": "A bird flies."}}}
+    (tmp_path / "exam_set.json").write_text(json.dumps(exam), encoding="utf-8")
+    np.savez(tmp_path / "native.npz", spec_json=spec.model_dump_json())
+
+    base = {"rig": "native", "skeleton": "native", "action": "fly_flap", "family": "bird",
+            "caption": "A bird flies.", "row_id": "row", "performance_id": "donor"}
+    rows = [{**base, "split": "train"},
+            {**base, "split": "test", "holdout": "rig"},
+            {**base, "split": "test", "holdout": "performance", "action": "gesture", "caption": "A bird gestures."}]
+    index = {"release_cache": {}, "clips": rows, "skeletons": {"native": {"file": "native.npz"}}}
+    cases = release_cases(tmp_path, index, tmp_path)
+    result = evaluate(cases, lambda case, seed: flap if case["cohort"] == "frozen D5" and seed != 3 else walk,
+                      tmp_path / "report", seeds=(1, 2, 3), gifs=False)
+    assert result["counts"] == {"frozen D5": {"pass": 1}, "rig": {"fail": 1}, "performance": {"visual review": 1}}
+    assert [case["caption_seen_in_train"] for case in result["cases"]] == [True, False, True]
+    report = tmp_path / "report" / "release-exam.html"
+    write_page(report, result)
+    assert "visual review" in report.read_text(encoding="utf-8")
+    assert (report.parent / result["cases"][0]["rig_file"]).is_file()
 
 
 # --------------------------------------------------------------------------- creature turn and hit (reviewer, 8 December)

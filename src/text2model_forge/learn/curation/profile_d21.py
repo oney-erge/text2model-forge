@@ -983,6 +983,22 @@ SOURCE_STYLES = ("mocap", "keyframed", "synthetic")
 PROP_HANDS = ("l", "r", "both")
 
 
+def duplicate_motion_errors(rows: list[dict[str, Any]]) -> list[str]:
+    """A row with the same motion as another on the same rig is a copy, not a variant (rows that record `motion_sha256`)."""
+    first: dict[tuple[str, str], str] = {}
+    errors = []
+    for row in rows:
+        motion = row.get("motion_sha256")
+        if not motion:
+            continue
+        key = (str(row.get("rig_id")), motion)
+        if key in first:
+            errors.append(f"row {row.get('row_id')}: the same motion as {first[key]} on rig {key[0]}")
+        else:
+            first[key] = str(row.get("row_id"))
+    return errors
+
+
 def benchmark_errors(row: dict[str, Any]) -> list[str]:
     """Rule 1.3: a row made from a benchmark clip (its reference, lead-in idle or held-arms layer) is refused."""
     lineage = row.get("lineage") or {}
@@ -1030,6 +1046,7 @@ def verify(exam_hashes: set[str] | None = None) -> dict[str, Any]:
     group_splits: dict[str, set[str]] = defaultdict(set)
     groups_by_action: dict[str, set[str]] = defaultdict(set)
     test_actions = set()
+    errors += duplicate_motion_errors(rows)
     for row in rows:
         rid = row.get("row_id")
         for key in ("row_id", "action", "family", "split", "group_id", "file", "file_sha256", "text", "rights"):

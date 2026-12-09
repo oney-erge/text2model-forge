@@ -119,6 +119,18 @@ def test_held_items_are_said_once_and_a_shield_is_on_the_arm() -> None:
     assert v3.props_phrase(()) == ""
 
 
+def test_mirroring_a_character_swaps_prop_hands_in_metadata_and_captions():
+    recipe = v3.RECIPES["humanoid"]["walk_sword_shield"]
+    body = next(b for b in BODY_BANK if v3.persona_captions("humanoid", recipe, {}, b, "k"))
+    spec = make_rig("humanoid", "L1", seed=1, subject=body)
+    params = {"mirrored": True}
+    fields = v3.character_fields("humanoid", recipe, params, body, spec, _still(spec), "k")
+    assert [(prop["category"], prop["hand"]) for prop in fields["props"]] == [("sword", "l"), ("shield", "r")]
+    assert fields["persona_captions"]
+    for text in [v3.caption("humanoid", recipe, params), *fields["persona_captions"]]:
+        assert "a sword in the left hand and a shield on the right arm" in text
+
+
 def test_human_recipes_name_human_clips_and_actions_people_have() -> None:
     keys = [r.key for r in v3.HUMAN_RECIPES]
     assert len(keys) == len(set(keys))

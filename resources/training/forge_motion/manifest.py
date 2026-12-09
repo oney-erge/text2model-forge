@@ -398,14 +398,24 @@ def screen_failure(action: str, spec: ArticulationSpec, clip: MotionClip) -> str
 
 def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | None = None,
                               retarget_per_window: int = 2, native: bool = True, window: int = 60,
-                              screen: bool = False, seed: int = 0, log=print) -> dict:
+                              screen: bool = False, seed: int = 0, log=print, release: Path | None = None) -> dict:
     """Write ``out/`` (features, skeletons, ``index.json``) from an accepted dataset. CPU only.
 
     ``screen`` drops rows whose own (native) motion fails the exam's check for their label, and
     records each drop by reason in ``index["screened"]``.
     """
     dataset, out = Path(dataset), Path(out)
-    rows, splits, paraphrases = check_dataset(dataset, actions=actions)
+    if release is None:
+        rows, splits, paraphrases = check_dataset(dataset, actions=actions)
+        manifest_sha, splits_sha = _sha256(dataset / "manifest.jsonl"), _sha256(dataset / "splits.json")
+    else:
+        from .release import check_release
+
+        if not native or retarget_per_window or actions or screen:
+            raise ValueError("The release cache uses the reviewed native rows and holdouts")
+        receipt = check_release(release, dataset, approved=True, window=window)
+        rows, splits, paraphrases = _rows(release), {"version": "release"}, {}
+        manifest_sha, splits_sha = receipt["manifest_sha256"], receipt["audit_sha256"]
     out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
     targets = [(key, spec) for key, spec in fixture_rigs() if key not in EXAM_FIXTURES]
@@ -459,6 +469,9 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
                 # is applied here; a row with no flag trains as a non-loop.
                 "loop": bool(row.get("loop") or (row.get("flags") or {}).get("loop")),
                 "loop_error_h": (row.get("measurements") or {}).get("loop_error_h")}
+        if release is not None:
+            base.update({"holdout": row.get("holdout"), "performance_id": row["performance_id"],
+                         "sampling_weight": row.get("sampling_weight")})
         if not base["caption"]:
             raise ValueError(f"row {row['row_id']}: no canonical caption")
         variants = [("native", spec, clip, None)] if native else []
@@ -478,7 +491,8 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
             features = clip_features(variant_spec, variant_clip)
             if not np.isfinite(features).all():
                 raise ValueError(f"row {row['row_id']}: non-finite features on {rig}")
-            name = "clip_" + hashlib.sha1(f"{row['row_id']}|{rig}".encode()).hexdigest()[:16] + ".npy"
+            row_key = f"{row['dataset']}:{row['row_id']}" if release is not None else row["row_id"]
+            name = "clip_" + hashlib.sha1(f"{row_key}|{rig}".encode()).hexdigest()[:16] + ".npy"
             np.save(out / name, features.astype(np.float32))
             clips.append({**base, "clip": f"{row['row_id']}|{rig}", "file": name, "rig": rig,
                           "skeleton": skeleton_key(variant_spec), "family": variant_spec.family,
@@ -488,7 +502,6 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
             log(f"cache: {n + 1}/{len(rows)} rows, {len(clips)} clips")
     sources = sorted({c["source_id"] for c in clips})
     licence = weights_licence(sources)
-    manifest_sha, splits_sha = _sha256(dataset / "manifest.jsonl"), _sha256(dataset / "splits.json")
     census: dict[str, dict] = {}
     for clip in clips:
         census.setdefault(clip["split"], {}).setdefault(clip["action"], 0)

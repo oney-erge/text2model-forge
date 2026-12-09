@@ -38,11 +38,33 @@ decides on the review boards.
 Every dataset ends at `ready_for_training`, after the reviewer's pass and the owner's decisions (section 6). The AI
 then stops.
 
-**Facts checked on 3 December 2026.** Every URL, byte count, licence quote and local path in this document was
-checked on that date. Where a fact could not be settled in advance, the step says how to settle it and what to do
-if it fails. Never guess around a failed step: report it.
+The original plan's links, counts, licence terms and paths were checked on 3 December 2026. Dated entries record
+subsequent checks. Where a fact could not be settled in advance, the step says how to check it. Never guess around a
+failed step: report it.
 
-## 0. Status and review (7 December)
+## 0. Status and review
+
+### 9 December changelog
+
+- The new intake contains five source archives with license and hash records, and 559 normalized takes. KayKit
+  contributed 173 takes, Quaternius UAL2 Standard contributed 43 (39 of them performances D7 already has, on benchmark
+  rig 2's skeleton: excluded, 11E), Ultimate Monsters contributed 311 and the Labrador
+  archive contributed 32. The Animated Animal Pack's 12 rigs are now converted (152 takes, 11E). Originals
+  are in `t2mf-native/data/forge-curation-20261208-v1/`.
+- The review manifest has 92 windows, including 12 from the existing RoboMoCap conversion. The D2.1 verifier
+  reported zero errors and the M4 reader loaded the manifest, with nine train windows at the recipe's exact
+  120-frame length. The intake awaits review in `t2mf-native/train/forge-curation-20261208-v1/review-corpus/`.
+- The M4 audit checked 25,495 saved windows at 30 fps with zero file or array errors. The duplicate pairs,
+  split findings, sampling proposal and open data work are in [11E](#11e-release-corpus-and-contact-data-9-december).
+- A second CPU pass built a release selection and reviewed the 92 intake windows. The review board, split receipts,
+  sampler replay and reference scores are in the local `build/forge-curation-20261209-v2/` folder for owner review.
+- The paired trial downloaded three new sources and normalized ten takes in `build/forge-motion-pairs-20261209-v1/`.
+  Robin Lamb’s hero supplied nine takes. The original attack is reserved for evaluation, and its review GLB fixes the
+  sword and shield weights that named missing bones. The SceneView dragon file supplied a flying loop, while Drummyfish’s
+  CC0 dragon has attack, death, idle and walk actions.
+- The release build now corrects unilateral prop labels and captions on legacy D7 mirrors. The saved motion, donor and
+  split identify the same take after this metadata correction. There were 302 corrected windows across the draft, including
+  221 train windows; the D7 human set was regenerated at the source on 9 December, so a new build corrects none of them. The revised landing exam uses the world floor and passed all 120 saved landings after cache replay.
 
 **Where it stands.**
 
@@ -50,14 +72,14 @@ if it fails. Never guess around a failed step: report it.
 | --- | --- | --- |
 | D1 | superseded: wrong CMU rotations and mislabels | none; kept as the record |
 | D1.1 | `ready_for_training` for the M1 proof (6 December). The owner approved all 507 windows and 15 paraphrases. The verifier passed with one warning: only 27 idle windows and one in test. The owner receipt binds the manifest, splits and paraphrases in `t2-loco-data-v1.1/review/owner_decision_20261206.json`. | M1 uses the rebuilt cache of 1,385 clips from the approved dataset. The full proof is queued behind existing GPU work (`m1-t2-loco/queue_status.json`). |
-| D2.1 | `ready_for_owner_review` (7 December): 18,693 windows from 423 groups and eight sources, verifier passing; the reviewer pass is in `t2-motion-data-v2.1/review/REVIEWER.md` (rulings under 11A, "Reviewer pass on D2.1"). RoboMoCap is converting and is read next. | The owner's board (`review/board/index.html`, 12 windows per action). RoboMoCap's reading, window and reviewer look run unattended (`scripts/robomocap_followup.py`); then the board is rebuilt with its rows. The data AI's visual check of the 578 queued takes needs the local vision model. |
+| D2.1 | `ready_for_owner_review` (7 December), with 18,693 windows from 423 groups and eight sources. The reviewer pass is in `t2-motion-data-v2.1/review/REVIEWER.md`. The saved RoboMoCap conversion has 11,383 takes. Its first candidate windows are in the separate intake above. | Finish the visual queue of 578 takes and the owner board. Use the converted RoboMoCap takes for the targeted review in 11E. |
 | D3 | CPU reference checks cover foot skate, frozen legs and low-severity jitter on two D1.1 walks. Foot skate and frozen legs are evident. Low jitter is measurable but hard to see in sampled stills. | Calibrate near-minimum jitter visibility and finish the remaining kinds before the full D3 run. D3 waits for accepted D2.1 and is separate from M2. Evidence: `t3-critic-data-v1/cpu-reference-checks-20261206/REPORT.md`. |
 | D4 | CPU pilot has six geometry-checked candidate records from three rights-resolved humanoids. Headless voxel fusion made tiny disconnected fragments in three variants. The cleanup alternates preserve one connected mesh, joint containment, skin weights, and the part labels. | Build the larger set with the planned five-prop holdout and visual review. The six pilot records remain review evidence. See `t1-anatomy-data-v1/cpu-pilot-20261206/REPORT.md`. |
 | D5 | The owner approved all 100 open prompts on 6 December. The current nine rigs and prompts are frozen. An exact holdout audit of 10,599 saved windows, 329 M1 cache skeletons and 31,555 text records found no frozen-rig or open-prompt matches. One of 156 canonical UniMate pairs was run as a CPU smoke test and its clip hash is excluded. | Complete the 156-pair baseline on the queued GPU run after M1. Recheck overlap on the full D2.1 manifest and later add held-out UniML3D rigs. The audit and CPU sample are in `exam-set-v1/review/audit-20261206/`. |
 | D6 synthetic | v1 trot 51/65, strike 64/65. The owner-board audit (6 December) verified 20/28 agreement and 4/24 false accepts among accepted clips with owner decisions. All four received full visual scores for the action and missed a requested style. Saved cases and frames are in `d6-pilot-v1/review/audit-20261206/`. v2 style calibration was unfit, and v2 stopped for GPU memory before producing a clip. | Retest the already authorized unstyled v2 pilot on an idle GPU and score its blind board before scaling D6 (11A). |
-| D6 v3 | `ready_for_owner_review` (7 December): reference-anchored synthetic motion, 3,189 rows over seven families (dragon 660, quadruped 829, bird 420, serpent 300, arthropod 320, marine 180, kaiju 480), each passing `verify --profile d2.1`; `d6-v3/REVIEWER.md`. 8 December: the 60 quadruped turn rows were rebuilt (the horse turn did not rotate; 11D). | The owner's boards, one per family (`d6-v3/<family>/review/board/index.html`). |
+| D6 v3 | `ready_for_owner_review` (7 December): reference-anchored synthetic motion, 3,180 rows over seven families (dragon 660, quadruped 828, bird 420, serpent 299, arthropod 313, marine 180, kaiju 480), each passing `verify --profile d2.1`; `d6-v3/REVIEWER.md`. 8 December: the 60 quadruped turn rows were rebuilt (the horse turn did not rotate; 11D). | The owner's boards, one per family (`d6-v3/<family>/review/board/index.html`). |
 | D6 v3 fills | `ready_for_owner_review` (8 December): 815 rows of procedural turns, hits and deaths, and the lizard set, over eight sets, each passing verify; `d6-v3-fills/REVIEWER.md`; rulings and the new turn and hit rules in 11D. | The owner's boards (`d6-v3-fills/<set>/review/board/index.html`); until then `go t2-any --skip-datasets d6-v3-fills`. |
-| D7 characters | `ready_for_owner_review` (8 December): human set 2,442 rows, 25 actions (`d7-characters/human`), and floating set 356 rows (`d7-characters/floating`), each passing `verify --profile d2.1`. Regenerated without benchmark rig 2's clips (rule 1.3, 11D). Kaiju 480 rows in D6 v3; 933 D2.1 rows with persona captions; lexicon and measured signs in `resources/registry/`. | Reviewer note `d7-characters/REVIEWER.md`; the owner's boards (`d7-characters/<set>/review/board/index.html`). Not built: the kaiju's 100STYLE source (mapped in 11D). |
+| D7 characters | `ready_for_owner_review` (8 December): human set 2,442 rows, 25 actions (`d7-characters/human`), and floating set 417 rows (`d7-characters/floating`, with damped-pelvis punches), each passing `verify --profile d2.1`. Regenerated without benchmark rig 2's clips (rule 1.3, 11D). Kaiju 480 rows in D6 v3; 933 D2.1 rows with persona captions; lexicon and measured signs in `resources/registry/`. | Reviewer note `d7-characters/REVIEWER.md`; the owner's boards (`d7-characters/<set>/review/board/index.html`). Not built: the kaiju's 100STYLE source (mapped in 11D). |
 
 **D2.1 measured trial audit (6 December).** The trial is separate from the full run. Its 7,010 rows come from
 2,317 takes and 14 groups (SAM 6,630 rows from 12 groups; motion matching 380 rows from 2 groups). The verifier
@@ -2669,13 +2691,85 @@ evaluation only. 42 of its performances are in Mesh2Motion's human library, and 
 - Not used for training yet: KayKit (CC0), for the exam cast and part labels only.
 - Never bundled: share-alike or non-commercial content, and assets of the kind the owner's rule excludes.
 
-**Who does what now** (replaces the table at the end of 11C).
+**Work assignments on 8 December.** The current intake and release tasks are in 11E.
 
 | Reviewer (Opus) | Builder (Sonnet) | Data worker (local Qwen; GPU) | Owner |
 | --- | --- | --- | --- |
 | Pictures of each new family's first trial; exam rules for blob, tentacled and winged humanoid after them | Templates and generators: `winged_humanoid`, `digitigrade`, `blob`, `tentacled`; the kaiju's 100STYLE trial | RoboMoCap captions, then its window, verify and reviewer look | Boards: every board on `train/REVIEW.html` |
 | M4 gates once the boards are in (plan.md, M4) | Damped hip twist for floating punches | The visual check of D2.1's 578 queued takes | Downloads: Quaternius animal, monster and dinosaur packs; KayKit animation packs |
 | Reviewer passes on each new set | Recipes for the downloads once they arrive | D6 generate-and-judge for gap cells (11A) | The GPU go (400 W cap); the default animation style; whether UAL1 stays benchmark-only |
+
+## 11E. Release corpus and contact data (9 December)
+
+The training data should record which rows share a performance. Two consequences follow:
+- A clip moved onto 30 bodies is one performance, not 30, so its training weight should reflect that.
+- A held-out test can then measure an unseen rig, an unseen performance, or both.
+
+`go t2-any --release` builds that selection from the chosen datasets (`forge_motion.release`, into `train/releases/`). It:
+- gives each row a performance ID that survives crops, mirrors, retimes, retargets and edits;
+- records lead-ins and layers as contributors;
+- moves held-out performances to test, without leaking them through a lead-in or layer;
+- drops exact copies, rows on a frozen exam rig and benchmark contributors (rule 1.3);
+- drops rows whose text matches one of the 100 open prompts;
+- weights each row `1/sqrt(n)`, where `n` is the rows its performance has in its family and action cell.
+
+`--balanced-sampling` uses those weights; M4 compares it with uniform windows. The selection needs no approval of its own:
+it is refused while any source board is short of `ready_for_training`.
+
+**Findings and what was done** (the CPU data audit, then the reviewer and builder passes of 9 December):
+
+| Finding | Done |
+| --- | --- |
+| Five exact-copy pairs in D6 v3. Retimes rounded to the same frame count, and a tail sway did nothing on a tail-less rig. | The generator refuses a repeat on the same rig and `verify` checks it. Quadruped, serpent and arthropod were regenerated. |
+| 490 mirrored D7 rows named the wrong hand for their held item. | `props_for_clip`. The human set was regenerated, so a build corrects nothing now. |
+| UAL2 Standard: 39 of its 43 clips are performances that Mesh2Motion's human library also carries, and D7 already uses them. The match was checked by name, frame count and hand path. | `benchmarks.UAL2_IN_MESH2MOTION` gives each pair one performance ID. Only 3 are new: Idle_No, Sword_Heavy_Combo and TreeChopping. |
+| UAL2's takes are on benchmark rig 2, with the same 65 joints and rest pose as the UAL mannequin. Its 9 intake windows were in validation. | `release.skeleton_key` matches frozen exam rigs by structure, not file hash. Those rows are excluded (rule 1.3). |
+| The SceneView dragon's licence came from a demo app's page. | The author's Sketchfab page ("Animated Dragon Three Motion Loops", LasquetiSpice) shows CC BY 4.0, with no other restriction. Attribution is recorded with the asset. |
+| Animal Pack rigs carry IK controllers as extra roots. | `load_export(main_root_only=True)` gives 152 takes in `train/forge-animals-20261209/`. |
+| UniML3D Objaverse rows have mixed item rights (458 rows). | Excluded until each item is cleared. |
+
+**Today's selection at 120 frames:** 13,660 train, 2,340 validation and 2,364 test windows, covering all 104 existing
+family and action cells. The frozen-exam search found:
+- zero matches to D5's hashes, recorded UAL1 sources or the open prompts;
+- on a sample of saved test windows, 66 passed the rules, 10 failed and 93 need visual review.
+
+The failures include walk, idle and trot. Check them before using those motions as references.
+
+**The 92-window intake** (`train/forge-curation-20261208-v1/review-corpus/`) awaits the owner's board:
+- Six RoboMoCap walks are straight; six others drift or turn.
+- The KayKit chop needs a work caption, not a weapon one.
+- Similar rotation tracks across the monster rigs may be one performance; check that before giving them separate IDs.
+- Its UAL2 rows now fall out by the rig rule.
+
+**Data work in order.**
+
+| Order | Task | Done when |
+| --- | --- | --- |
+| 1 | The owner's boards (`train/REVIEW.html`), then `go t2-any --release` builds the selection. | Every source is `ready_for_training`. The selection's audit has counts per family, action, source and performance, and no held-out performance has a training relative. |
+| 2 | The 92 intake windows. For a short attack, guard, cast or reaction, use D6/D7's lead-in and recovery from the same rig, keep the event timing and mark the active interval. | Review renders and measured checks. The manifest keeps parent performance IDs and counts the windows that M4's 4 s cache can use. |
+| 3 | Data already on disk: Animal Pack windows and labels; Labrador windows by measured gait with a whole-take holdout; RoboMoCap's 1,836 carry and lean takes, checked against their object tracks. | Labels, holdouts and a board for each. |
+| 4 | Independent takes for the thin cells, kept out of training until the test takes are set aside. These cells are: sword attacks with a mounted shield, guard and recovery, one-handed staff carry, staff-assisted limping, and dragon take-off, banking and landing (48 windows each, from one performance). | Source receipts, and held-out takes set aside before any variants are made. |
+
+Contact annotations (grip, plant and release frames) wait until the props and contacts trial is scheduled (plan.md,
+"Props and timed contacts", parked until after M4).
+
+### Builder pass on the review (9 December, afternoon)
+
+| Work | Result |
+| --- | --- |
+| Mirrored prop hands, fixed at the source | The D7 human set was regenerated with `props_for_clip`: 490 mirrored rows that said "right hand" for an item in the left now say left, and 168 captions changed. All 2,442 rows kept their motion. A new release build corrects none of them. |
+| Exact copies | The generator refuses a variant whose motion matches another on the same rig (`same motion as ...`), and `verify` refuses a repeat (`motion_sha256`). D6 v3 quadruped, serpent and arthropod were regenerated: the five copies the audit found are gone (the arthropod action cap then cut four more rows), and every other row kept its motion. |
+| One approval | `go t2-any --release` builds the selection of the chosen datasets itself and refuses while a source board is not `ready_for_training`. The separate release approval is gone. |
+| Animal Pack | The 12 rigs have IK controller chains as extra roots. `load_export(main_root_only=True)` keeps the main chain, whose legs are baked, and folds the controllers' skin weights into the nearest kept bone. 152 takes (the GLB holds every action twice) are converted in `train/forge-animals-20261209/`, with a contact sheet. Windows, labels and a board are still to do. |
+| Floating punches | Back, with the pelvis twist damped to 0.3 (`Recipe.damp`) and judged as a short clip. The smoke tail now hangs steady. |
+
+**Kaiju 100STYLE trial** (`d7-characters/try-kaiju-style/review/trial.png`): the role map of 11D (human thigh, calf, foot, toe
+to the kaiju's thigh, calf, ankle, foot) retargets six styles mechanically through `reference.to_rig`. It is not a dataset yet:
+the 100STYLE windows are 8 s and curve and turn, so each needs cropping to a straight 4 s walk (the walk rule), the tail
+(no human source) comes out in a wide loop, and its rows must carry 100STYLE's CC BY 4.0 rights, not the generator's CC0 line.
+
+Not started: winged humanoid, digitigrade legs, blob and tentacled. Each is a new family or a retarget mapping that touches a
+dozen files (a kaiju took 25), and blob and tentacled have no reference motion.
 
 ## 12. Handoff to training
 

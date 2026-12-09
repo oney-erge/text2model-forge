@@ -78,6 +78,7 @@ class Recipe:
     turn_walks: bool = False                     # a legged turn walks a tight arc at the walk's own speed (reviewer, 8 Dec)
     source_turn: tuple[tuple[str, float], ...] = ()  # the yaw a source's footwork is made for: (("Turn_Left", 90.0), ...)
     short_clip: bool = False                     # under 0.5 s of action: judged by its action rule, not the envelope (11D)
+    damp: float = 1.0                            # the pelvis's rotation, scaled toward rest (a legless body's tail hangs from it)
 
     @property
     def key(self) -> str:
@@ -351,10 +352,12 @@ RECIPES: dict[str, dict[str, Recipe]] = {
                lead="none", speed_words=True, personas=("spirit",), name="drift"),
         Recipe("cast", _h("Two-hand Blast", "Power_Burst"), airborne=True, altitude=(0.15, 0.45),
                idle=H + "Levitate Idle", personas=("spirit",)),
-        # Not punches (reviewer, 8 December): judged by the strike rule they pass, but the punch's hip twist swings the
-        # legless body's smoke tail through a wide arc, and the "strike" (14-16 h/s) is the tail whipping, not the fist
-        # (d7-characters/try-floating-punch/review/review_punch.png). They wait for the hip twist to be damped on a
-        # floating body. Hit reactions come from the fills' flinch (d6-v3-fills/floating).
+        # Punches (reviewer, 8 December: held back; builder, 9 December: back with the pelvis twist damped to 0.3). The old
+        # source (Punch_Jab) was a benchmark clip anyway. Undamped, the punch's hip twist swung the legless body's smoke tail
+        # through a wide arc and the "strike" the rule measured was the tail, not the fist. Hit reactions come from the
+        # fills' flinch (d6-v3-fills/floating).
+        Recipe("punch", _h("Fighting Left Jab", "Fighting Right Jab", "Melee_Hook"), airborne=True, altitude=(0.15, 0.45),
+               idle=H + "Levitate Idle", personas=("spirit",), damp=0.3, short_clip=True),
         # The talking clip was a benchmark clip (rule 1.3); what is left is a shrug and a wave-away, each with its own words.
         Recipe("gesture", _h("Confused"), airborne=True, loop=True, altitude=(0.15, 0.45), lead="none",
                personas=("spirit",), verb="looks around, confused", name="gesture_confused"),
@@ -619,6 +622,23 @@ def lift_to_ground(spec: ArticulationSpec, clip: MotionClip, family: str) -> Mot
     return _clip(clip, clip.rotations, root)
 
 
+def damp_rotations(spec: ArticulationSpec, clip: MotionClip, factor: float, semantics: tuple[str, ...] = ("pelvis",)) -> MotionClip:
+    """The named joints' rotations scaled toward rest by ``factor`` (1 keeps them, 0 removes them): the axis stays, the
+    angle shrinks. A floating body has no legs to plant, so the pelvis twist of a punch only whips its smoke tail."""
+    rotations = clip.rotations.copy()
+    for index, joint in enumerate(spec.joints):
+        if joint.semantic not in semantics and joint.parent_id is not None:
+            continue
+        q = rotations[:, index]
+        q = np.where(q[:, 3:4] < 0, -q, q)                                  # the short way round
+        angle = 2.0 * np.arccos(np.clip(q[:, 3], -1.0, 1.0))
+        sine = np.sin(angle / 2.0)
+        axis = np.divide(q[:, :3], sine[:, None], out=np.zeros_like(q[:, :3]), where=sine[:, None] > 1e-9)
+        rotations[:, index] = np.concatenate([axis * np.sin(angle * factor / 2.0)[:, None],
+                                              np.cos(angle * factor / 2.0)[:, None]], axis=1)
+    return _clip(clip, rotations, clip.root_translation)
+
+
 def body_energy(spec: ArticulationSpec, clip: MotionClip) -> float:
     """Mean speed of the joints relative to the root, body heights a second: motion without travel."""
     p = joint_positions(clip_world(spec, clip)) / body_scale(spec)
@@ -657,6 +677,9 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
     # An in-place walk is measured unplanted: planting first locks the stance feet, and no slide means no speed.
     core = moved(source, airborne=recipe.airborne, plant=False if (recipe.walk or recipe.turn_walks) else None)
     core = resample(core, max(2, round(core.frames * factor)))
+    if recipe.damp != 1.0:
+        params["damp"] = recipe.damp
+        core = damp_rotations(spec, core, recipe.damp)
     if recipe.hold:                                           # layered first, so the envelope compares like with like
         params["hold"] = recipe.hold
         core = layer_hold(spec, core, moved(recipe.hold.split(":")[-1]), recipe.hold_arms)
@@ -747,6 +770,8 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
     if rng.random() < 0.5:
         clip = mirror(clip, spec)
         params["mirrored"] = True
+        if recipe.props:
+            params["prop_hands_mirrored"] = True
         if recipe.edit:
             params.update(E.mirrored(params))
     amp = float(rng.uniform(0.0, 6.0))
@@ -866,7 +891,7 @@ def caption(family: str, recipe: Recipe, params: dict) -> str:
     travels = bool(recipe.walk or recipe.travel) and T.ACTIONS[recipe.action].locomotion
     verb, turned = turn_words(recipe, params)
     return T.caption(family, recipe.action, style=recipe.style, speed=speed, direction="forward" if travels else "",
-                     subject=recipe.subject or None, phrase=props_phrase(recipe.props, recipe.verb), verb=verb,
+                     subject=recipe.subject or None, phrase=props_phrase(props_for_clip(recipe, params), recipe.verb), verb=verb,
                      turn_deg=turned)
 
 
@@ -885,7 +910,15 @@ def turn_words(recipe: Recipe, params: dict) -> tuple[str, float]:
 
 
 HANDS = {"r": "in the right hand", "l": "in the left hand", "both": "in both hands"}
-ARM_WORN = {"shield": "on the left arm"}       # a shield is strapped to the arm, not held in the hand
+ARMS = {"r": "on the right arm", "l": "on the left arm"}
+
+
+def props_for_clip(recipe: Recipe, params: dict) -> tuple[tuple[str, str, str], ...]:
+    """Held items after the same left-right reflection as the rig's motion."""
+    if not params.get("mirrored"):
+        return recipe.props
+    other_hand = {"l": "r", "r": "l", "both": "both"}
+    return tuple((category, other_hand[hand], grip) for category, hand, grip in recipe.props)
 
 
 def props_phrase(props: tuple[tuple[str, str, str], ...], verb: str = "") -> str:
@@ -895,7 +928,7 @@ def props_phrase(props: tuple[tuple[str, str, str], ...], verb: str = "") -> str
     for category, hand, _ in props:
         if category in verb:
             continue
-        where = ARM_WORN[category] if category in ARM_WORN and hand == "l" else HANDS[hand]
+        where = ARMS.get(hand, HANDS[hand]) if category == "shield" else HANDS[hand]
         parts.append(f"{T_article(category)} {where}")
     if not parts:
         return ""
@@ -917,7 +950,7 @@ def character_fields(family: str, recipe: Recipe, params: dict, body: str, spec:
     from .rigs import BODY_BUILD, BODY_SEX
 
     q = measure_qualities(spec, clip)
-    return {"props": [{"category": c, "hand": h, "grip": g} for c, h, g in recipe.props],
+    return {"props": [{"category": c, "hand": h, "grip": g} for c, h, g in props_for_clip(recipe, params)],
             "source_style": recipe.source_style,
             "body": {"bank_id": body or family, "build": BODY_BUILD.get(body, "average"), "sex": BODY_SEX.get(body, ""),
                      "height_m": round(float(body_scale(spec)), 3)},
@@ -1002,7 +1035,7 @@ def persona_captions(family: str, recipe: Recipe, params: dict, body: str, key: 
     for k, name in enumerate(names):
         verb, turned = turn_words(recipe, params)
         out.append(A.persona_caption(name, family, recipe.action, key=key, k=k, style=recipe.style, speed=speed,
-                                     direction="forward" if travels else "", phrase=props_phrase(recipe.props, recipe.verb),
+                                     direction="forward" if travels else "", phrase=props_phrase(props_for_clip(recipe, params), recipe.verb),
                                      sex=BODY_SEX.get(body, ""), verb=verb, turn_deg=turned))
     return out
 
@@ -1059,6 +1092,14 @@ def cap_rows(out: Path, manifest: list[dict], rejected: list[dict]) -> list[dict
     return sorted((p.row for p in kept), key=lambda r: order[r["row_id"]])
 
 
+def motion_fingerprint(clip: MotionClip) -> str:
+    """A hash of a window's motion (rotations and root path, to 4 decimals): two variants with the same one are one clip."""
+    digest = hashlib.sha256()
+    digest.update(np.round(clip.rotations.astype(np.float64), 4).astype(np.float32).tobytes())
+    digest.update(np.round(clip.root_translation.astype(np.float64), 4).astype(np.float32).tobytes())
+    return digest.hexdigest()
+
+
 def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int = 7, actions: list[str] | None = None,
         reference_dir: Path | None = None, log=print, recipes: dict[str, Recipe] | None = None,
         reference_key: str | None = None, subjects: tuple[str, ...] = (), first_seed: int = 100) -> dict:
@@ -1073,6 +1114,7 @@ def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int =
     recipes = {k: r for k, r in chosen.items() if not actions or k in actions or r.action in actions}
     rng = np.random.default_rng(seed)
     manifest, rejected, counts = [], [], {}
+    seen_motion: dict[tuple[str, str], str] = {}                # (rig, motion hash) -> the row that has it (9 December)
     splits: dict[str, list[str]] = {"train": [], "val": [], "test": []}
     for rig_id, split, spec in rigs_for(family, rigs, first_seed, subjects):
         splits[split].append(f"d6-v3:{rig_id}")
@@ -1090,11 +1132,17 @@ def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int =
                 except Exception as error:                      # a failed variant is a rejection with its reason
                     ok, reasons, numbers, params = False, [f"error: {type(error).__name__}: {str(error)[:160]}"], {}, {}
                 cell = counts.setdefault(key, {"accepted": 0, "rejected": 0})
+                fingerprint = motion_fingerprint(clip) if ok else ""
+                if ok and (rig_id, fingerprint) in seen_motion:
+                    # The data audit, 9 December: two retimes that round to the same frame count, with a tail sway that a
+                    # tail-less rig ignores, were the same clip twice (5 pairs). A repeat is not a variant.
+                    ok, reasons = False, [f"same motion as {seen_motion[rig_id, fingerprint]}"]
                 if not ok:
                     cell["rejected"] += 1
                     rejected.append({"id": clip_id, "action": action, "rig": rig_id, "reasons": reasons, "params": params})
                     continue
                 cell["accepted"] += 1
+                seen_motion[rig_id, fingerprint] = clip_id
                 text = caption(family, recipe, params)
                 path = out / "accepted" / family / action / f"{clip_id}.npz"
                 sha = _write(path, spec, clip, family, action, clip_id, rig_id, split, text)
@@ -1103,7 +1151,8 @@ def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int =
                         "reference_source_sha256": {k: r["source_sha256"] for k, r in references.items()}}
                 path.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
                 row = _row(out, path, sha, family, action, clip_id, rig_id, split, text, params, numbers)
-                if subjects:                                # the named body is also said: "A lizard walks forward."
+                row["motion_sha256"] = fingerprint
+                if subjects:                               # the named body is also said: "A lizard walks forward."
                     word = rig_id.rsplit("-", 1)[-1]
                     row["text"]["persona_captions"] = [subject_caption(word, family, recipe, params)]
                 if family in CHARACTER_FAMILIES:            # D7's character fields (data plan 11B D7.8)

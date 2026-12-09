@@ -54,8 +54,36 @@ def _unit(v: np.ndarray) -> np.ndarray:
     return v / n if n > 1e-12 else np.array([0.0, 0.0, 1.0])
 
 
+def main_root_subset(parents: list[int], heads: np.ndarray) -> tuple[list[int], dict[int, int]]:
+    """The bones under the rig's main root (the one with the largest subtree) and, for every other bone, the kept bone
+    whose head is nearest. Some animal rigs carry IK controllers as extra roots (Quaternius's Animated Animal Pack:
+    ``IKFrontLeg.L``, ``FF.L``, pole targets), which a single-rooted skeleton cannot hold."""
+    children: list[list[int]] = [[] for _ in parents]
+    for bone, parent in enumerate(parents):
+        if parent >= 0:
+            children[parent].append(bone)
+
+    def subtree(root: int) -> list[int]:
+        out, stack = [], [root]
+        while stack:
+            bone = stack.pop()
+            out.append(bone)
+            stack.extend(children[bone])
+        return out
+
+    roots = [b for b, p in enumerate(parents) if p < 0]
+    main = max(roots, key=lambda r: (len(subtree(r)), -r))
+    keep = sorted(subtree(main))
+    kept = set(keep)
+    nearest = {b: min(keep, key=lambda k: float(np.linalg.norm(heads[b] - heads[k])))
+               for b in range(len(parents)) if b not in kept}
+    return keep, nearest
+
+
 def load_export(path: Path | str, *, family: str = "humanoid", forward: tuple[float, float, float] = (0.0, -1.0, 0.0),
-                semantic_overrides: dict[str, str] | None = None) -> dict:
+                semantic_overrides: dict[str, str] | None = None, main_root_only: bool = False) -> dict:
+    """``main_root_only`` keeps only the bones under the main root (``main_root_subset``): the clips come from the baked
+    chain, and each dropped controller's skin weights go to the nearest kept bone, so the mesh stays skinnable."""
     path = Path(path)
     data = np.load(path, allow_pickle=False)
     sidecar = json.loads(path.with_suffix(".json").read_text(encoding="utf-8")) if path.with_suffix(".json").exists() else {}
@@ -64,6 +92,18 @@ def load_export(path: Path | str, *, family: str = "humanoid", forward: tuple[fl
     heads = np.asarray(data["bone_heads"], dtype=np.float64)
     tails = np.asarray(data["bone_tails"], dtype=np.float64)
     rest = np.asarray(data["bone_rest"], dtype=np.float64)
+    weights = np.asarray(data["weights"], dtype=np.float64)
+    keep = list(range(len(names)))
+    if main_root_only and sum(p < 0 for p in parents) > 1:
+        keep, nearest = main_root_subset(parents, heads)
+        folded = weights[:, keep].copy()
+        for dropped, target in nearest.items():
+            folded[:, keep.index(target)] += weights[:, dropped]
+        weights = folded
+        new_index = {old: new for new, old in enumerate(keep)}
+        names = [names[b] for b in keep]
+        parents = [new_index[parents[b]] if parents[b] >= 0 else -1 for b in keep]
+        heads, tails, rest = heads[keep], tails[keep], rest[keep]
     defs = _template_defs()
     overrides = {**joint_named_overrides(names), **(semantic_overrides or {})}
     fwd = _unit(np.asarray(forward, dtype=np.float64))
@@ -102,13 +142,12 @@ def load_export(path: Path | str, *, family: str = "humanoid", forward: tuple[fl
     source = sidecar.get("source_sha256") or hashlib.sha256(path.read_bytes()).hexdigest()
     spec = ArticulationSpec(source_sha256=source, family=family, coordinate_system="right-handed z-up, blender world",
                             joints=joints)
-    weights = np.asarray(data["weights"], dtype=np.float64)
     totals = weights.sum(axis=1, keepdims=True)
     weights = np.where(totals > 0, weights / np.where(totals > 0, totals, 1), 0.0)
     clips: dict[str, MotionClip] = {}
     fps = float(data["fps"]) if "fps" in data.files else 24.0
     for action in sidecar.get("actions", []):
-        poses = np.asarray(data[action["key"]], dtype=np.float64)
+        poses = np.asarray(data[action["key"]], dtype=np.float64)[:, keep]
         clips[action["name"]] = clip_from_poses(names, parents, rest, poses, fps=fps, name=action["name"],
                                                 source=f"blend:{Path(sidecar.get('source', path)).name}")
     return {"spec": spec, "vertices": np.asarray(data["vertices"], dtype=np.float64),

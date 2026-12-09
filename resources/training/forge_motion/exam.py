@@ -162,6 +162,10 @@ def run_exam(run: Path, checkpoint: str | None = None, *, seeds: tuple[int, ...]
     run = Path(run)
     model, meta, stats, path = load_generator(run, checkpoint, device)
     step = int(__import__("torch").load(path, map_location="cpu", weights_only=True)["step"])
+    if meta.get("release_cache"):
+        from .exam_release import run_release_exam
+
+        return run_release_exam(run, path, step, model, meta, stats, seeds=seeds, gifs=gifs, device=device, cfg=cfg, log=log)
     rigs, prompts = exam_rigs(meta), exam_prompts(meta)
     label = ("best" if path.name == "best.pt" else f"step_{step:07d}") + ("" if cfg == 3.0 else f"_cfg{cfg:g}")
     out = run / "exam" / label
@@ -270,7 +274,7 @@ def main() -> None:
     args = parser.parse_args()
     result = run_exam(args.run, args.checkpoint, seeds=tuple(int(s) for s in args.seeds.split(",")),
                       gifs=not args.no_gifs, device=args.device, cfg=args.cfg)
-    print(json.dumps({k: v for k, v in result.items() if k != "samples"}, indent=1))
+    print(json.dumps({k: v for k, v in result.items() if k not in ("samples", "cases")}, indent=1))
 
 
 if __name__ == "__main__":

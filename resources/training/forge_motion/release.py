@@ -1,0 +1,395 @@
+"""Build the CPU-only M4 release selection from the frozen source boards."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import re
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import numpy as np
+
+from text2model_forge.learn.curation.benchmarks import is_benchmark_reference, shared_performance
+from text2model_forge.learn.sources import SOURCES
+
+from .manifest import _rows, _sha256, data_root
+
+
+def _name(value: str) -> str:
+    return re.sub(r"[^\w]+", " ", value.casefold()).strip()
+
+
+def _reference(value: str) -> str:
+    rig, clip = shared_performance(value).rsplit(":", 1)
+    if rig.casefold() == "human":  # D7's hold layers use "human:Clip" for the same Mesh2Motion library.
+        rig = f"mesh2motion/{rig}"
+    return f"{rig.casefold()}:{clip.casefold()}"
+
+
+def _performance(row: dict, rows: dict[str, dict]) -> tuple[str, set[str]]:
+    lineage = row["lineage"]
+    params = lineage.get("params") or {}
+    primary = lineage.get("reference") or params.get("reference")
+    extras = {params[key] for key in ("hold", "lead_idle") if params.get(key)}
+    parent = lineage.get("parent_row_id")
+    if parent:
+        original, inherited = _performance(rows[parent], rows)
+        return original, inherited | extras | ({primary} if primary else set())
+    if primary:
+        return _reference(primary), extras | {primary}
+    take = row["take_id"]
+    if row["source_id"] == "aistpp":
+        # Camera fields and dancers can differ for the same AIST++ choreography.
+        match = re.fullmatch(r"aistpp-(g\w+_s\w+)_c\w+_d\w+_(m\w+_ch\w+)", take)
+        if not match:
+            raise ValueError(f"Unrecognized AIST++ take ID {take}")
+        take = "_".join(match.groups())
+    return f"{row['source_id']}:{take}", extras
+
+
+# Bumped whenever the selection rules change, so a saved selection built under older rules is rebuilt, not reused.
+RULES_VERSION = "2026-12-09b: frozen exam rigs by structure; UAL2 performances shared with Mesh2Motion"
+
+
+def skeleton_key(spec_json: str) -> str:
+    """The skeleton's structure, whatever file it came from: joint ids, parents and rest positions in body heights (to 3
+    decimals). Two exports of one rig differ in their recorded source fields but share this key."""
+    from text2model_forge.articulation.contracts import ArticulationSpec
+    from text2model_forge.articulation.motion import rest_world
+
+    spec = ArticulationSpec.model_validate_json(spec_json)
+    rest = rest_world(spec)[:, :3, 3]
+    height = float(np.ptp(rest[:, 2])) or 1.0
+    digest = hashlib.sha256(json.dumps([(j.joint_id, j.parent_id) for j in spec.joints]).encode())
+    digest.update(np.round((rest - rest[0]) / height, 3).astype(np.float32).tobytes())
+    return digest.hexdigest()
+
+
+def frozen_rig_keys(exam_dir: Path) -> dict[str, str]:
+    """``skeleton_key`` of every frozen exam rig (D5), by rig file. A training row on one of these skeletons would show the
+    model a rig the exam holds out (Opus, 9 December: UAL2's takes are on benchmark rig 2, the UAL mannequin)."""
+    return {skeleton_key(path.read_text(encoding="utf-8")): path.stem for path in sorted((exam_dir / "rigs").glob("*.json"))}
+
+
+def _window_fingerprint(path: Path, row: dict) -> tuple[str, str]:
+    if _sha256(path) != row["file_sha256"]:
+        raise ValueError(f"Motion file hash mismatch for {row['row_id']}")
+    with np.load(path, allow_pickle=False) as motion:
+        spec = str(motion["spec_json"]).encode()
+        skeleton = hashlib.sha256(spec).hexdigest()
+        digest = hashlib.sha256(spec)
+        if (float(motion["fps"]) != 30 or len(motion["rotations"]) != row["window"]["frames"]
+                or str(motion["family"]) != row["family"] or str(motion["action"]) != row["action"]):
+            raise ValueError(f"Window metadata mismatch for {row['row_id']}")
+        for key in ("joint_ids", "rotations", "root_translation", "translations", "scales"):
+            if key in motion:
+                array = motion[key]
+                if array.dtype.kind == "f" and not np.isfinite(array).all():
+                    raise ValueError(f"Non-finite motion in {row['row_id']}: {key}")
+                digest.update(f"{key}:{array.shape}:{array.dtype}".encode())
+                digest.update(array.tobytes())
+    return skeleton, digest.hexdigest()
+
+
+def _cell(row: dict) -> str:
+    return f"{row['family']}/{row['action']}"
+
+
+def _correct_mirrored_props(row: dict) -> dict:
+    """Repair the captions and hands of legacy mirrored D7 rows in the review selection."""
+    lineage = row["lineage"]
+    params = lineage.get("params") or {}
+    props = row.get("props") or []
+    if (lineage.get("generator") != "synth.v3" or not params.get("mirrored")
+            or params.get("prop_hands_mirrored") or not any(p["hand"] in ("l", "r") for p in props)):
+        return row
+
+    from text2model_forge.learn.synth import v3
+
+    family = row["family"]
+    recipe = v3.RECIPES[family][params["recipe"]]
+    original = {**params, "mirrored": False}
+    body = row["body"]["bank_id"]
+    caption = v3.caption(family, recipe, original)
+    persona = v3.persona_captions(family, recipe, original, body, row["row_id"])
+    text = row["text"]
+    if (tuple((p["category"], p["hand"], p["grip"]) for p in props) != recipe.props
+            or text["caption_canonical"] != caption or text["caption_original"] != caption
+            or text["persona_captions"] != persona):
+        raise ValueError(f"Review the legacy prop labels on {row['row_id']}: they differ from its original recipe")
+    updated_caption = v3.caption(family, recipe, params)
+    updated_persona = v3.persona_captions(family, recipe, params, body, row["row_id"])
+    mirrored = v3.props_for_clip(recipe, params)
+    return {**row, "props": [{**p, "hand": updated[1]} for p, updated in zip(props, mirrored, strict=True)],
+            "text": {**text, "caption_canonical": updated_caption, "caption_original": updated_caption,
+                     "persona_captions": updated_persona},
+            "lineage": {**lineage, "params": {**params, "prop_hands_mirrored": True}},
+            "review_correction": "mirrored prop handedness"}
+
+
+def propose_splits(rows: list[dict], window: int = 120) -> tuple[list[dict], set[str], set[str]]:
+    """Reserve test performances across cells while preserving training coverage."""
+    fixed = [r for r in rows if r["window"]["frames"] == window]
+    train = [r for r in fixed if r["original_split"] == "train"]
+    by_cell = defaultdict(set)
+    for row in fixed:
+        by_cell[_cell(row)].add(row["performance_id"])
+    roles = defaultdict(set)
+    dependent = defaultdict(set)
+    for row in fixed:
+        for contributor in row["contributors"]:
+            roles[contributor].add(row["original_split"])
+    for i, row in enumerate(train):
+        for contributor in row["contributors"]:
+            dependent[contributor].add(i)
+    available = Counter((_cell(r), r["performance_id"]) for r in train)
+    remaining = Counter(cell for cell, _ in available)
+    held = set()
+    independent_cells = set()
+    reserved_indices = set()
+    for cell, options in sorted(by_cell.items(), key=lambda item: (len(item[1]), item[0])):
+        if cell in independent_cells:
+            continue
+        for performance in sorted(options, key=lambda key: (len(dependent[key]), key)):
+            if performance in held or roles[performance] == {"val"}:
+                continue
+            removed = dependent[performance] - reserved_indices
+            cost = Counter((_cell(train[i]), train[i]["performance_id"]) for i in removed)
+            lost = Counter(c for (c, donor), n in cost.items() if n == available[c, donor])
+            if any(remaining[c] <= n for c, n in lost.items()):
+                continue
+            held.add(performance)
+            reserved_indices.update(removed)
+            available.subtract(cost)
+            remaining.subtract(lost)
+            independent_cells.update(_cell(r) for r in fixed if r["performance_id"] == performance)
+            break
+    result = []
+    for row in rows:
+        performance = row["performance_id"]
+        if (held.intersection(row["contributors"]) - {performance}):
+            # A held-out performance used as a lead-in or layer would leak through this row.
+            continue
+        result.append({**row, "split": "test" if performance in held else row["original_split"]})
+    train_fixed = [r for r in result if r["split"] == "train" and r["window"]["frames"] == window]
+    observed = {c for r in train_fixed for c in r["contributors"]}
+    if held & observed or {_cell(r) for r in train_fixed} != {_cell(r) for r in train}:
+        raise ValueError("Holdout overlaps training or removes an existing training cell")
+    seen_rig = {r["rig_id"] for r in train_fixed}
+    seen_skeleton = {r["skeleton_sha256"] for r in train_fixed}
+    for row in result:
+        if row["split"] == "test":
+            performance = row["performance_id"] in held
+            rig = row["rig_id"] not in seen_rig and row["skeleton_sha256"] not in seen_skeleton
+            row["holdout"] = "both" if rig and performance else "rig" if rig else "performance" if performance else None
+    return result, held, observed
+
+
+def build(root: Path, out: Path, datasets: list[str] | None = None) -> dict:
+    """Write the selection for these datasets (default: every M4 dataset). The original manifests and approvals stay on disk."""
+    from .go import RECIPES
+
+    datasets = list(RECIPES["t2-any"]["datasets"] if datasets is None else datasets)
+
+    exam_dir = root / "train/exam-set-v1"
+    exam = exam_dir / "exam_set.json"
+    open_exam = exam_dir / "open_prompts_v1.json"
+    excluded_hashes = set(json.loads(exam.read_text(encoding="utf-8"))["excluded_hashes"])
+    frozen_rigs = frozen_rig_keys(exam_dir)
+    rig_keys: dict[str, str] = {}
+    prompt_data = json.loads(open_exam.read_text(encoding="utf-8"))
+    excluded_text = {_name(p["text"]): p["id"] for p in prompt_data["prompts"]}
+    receipts = {}
+    rows = []
+    exclusions = []
+    fingerprints: dict[str, list[dict]] = defaultdict(list)
+    registry_excluded = {"uniml3d-objaverse"}  # Item-level motion and caption clearance is still open.
+    for dataset in datasets:
+        directory = root / dataset
+        originals = _rows(directory)
+        by_id = {r["row_id"]: r for r in originals}
+        if len(by_id) != len(originals):
+            raise ValueError(f"Duplicate row ID in {dataset}")
+        receipts[dataset] = {name: _sha256(directory / name) for name in ("manifest.jsonl", "splits.json", "status.json")}
+        receipts[dataset]["status"] = json.loads((directory / "status.json").read_text(encoding="utf-8"))["status"]
+        for row in originals:
+            evidence = {"dataset": dataset, "row_id": row["row_id"]}
+            rights = row["rights"]
+            source = SOURCES.get(rights["source_id"])
+            review = row.get("review")
+            if isinstance(review, dict):
+                review = review.get("status") or review.get("decision")
+            if (row["source_id"] in registry_excluded or source is None or source.use != "commercial"
+                    or rights["bucket"] != "commercial" or not all(rights.get(k) for k in ("terms_url", "licence"))
+                    or ("CC BY" in rights["licence"] and not rights.get("attribution"))):
+                exclusions.append({**evidence, "reason": "release rights"})
+                continue
+            if review not in (None, "accepted"):
+                exclusions.append({**evidence, "reason": "source board review", "details": review})
+                continue
+            row = _correct_mirrored_props(row)
+            performance, aliases = _performance(row, by_id)
+            benchmark = sorted(a for a in aliases if is_benchmark_reference(a))
+            text = row.get("text") or {}
+            captions = [text.get(key) for key in ("caption_canonical", "caption_original", "caption_detailed")]
+            captions.extend(text.get("persona_captions") or [])
+            collisions = sorted({excluded_text[_name(c)] for c in captions if isinstance(c, str) and _name(c) in excluded_text})
+            skeleton, fingerprint = _window_fingerprint(directory / row["file"], row)
+            if skeleton not in rig_keys:
+                with np.load(directory / row["file"], allow_pickle=False) as motion:
+                    rig_keys[skeleton] = skeleton_key(str(motion["spec_json"]))
+            if rig_keys[skeleton] in frozen_rigs:
+                exclusions.append({**evidence, "reason": "frozen exam rig", "rig": frozen_rigs[rig_keys[skeleton]]})
+                continue
+            if benchmark or collisions or {skeleton, row["file_sha256"]} & excluded_hashes:
+                exclusions.append({**evidence, "reason": "frozen exam", "references": benchmark, "prompts": collisions})
+                continue
+            fingerprints[fingerprint].append({**row, **evidence, "original_split": row["split"],
+                 "file": f"{dataset}/{row['file']}", "skeleton_sha256": skeleton, "performance_id": performance,
+                 "contributors": sorted({performance} | {_reference(alias) for alias in aliases})})
+    for duplicates in fingerprints.values():
+        # An exact copy already marked for evaluation must never be moved back to training.
+        ordered = sorted(duplicates, key=lambda r: ({"test": 0, "val": 1, "train": 2}[r["split"]], r["row_id"]))
+        first = ordered[0]
+        if any(r["performance_id"] != first["performance_id"] for r in ordered):
+            # Different provenance for identical bytes needs a source review before any copy trains.
+            for row in ordered:
+                exclusions.append({"dataset": row["dataset"], "row_id": row["row_id"], "reason": "duplicate provenance conflict"})
+            continue
+        first["contributors"] = sorted({c for r in ordered for c in r["contributors"]})
+        rows.append(first)
+        for row in ordered[1:]:
+            exclusions.append({"dataset": row["dataset"], "row_id": row["row_id"], "reason": "exact copy", "retained": first["row_id"]})
+
+    window = RECIPES["t2-any"]["cache"]["window"]
+    selection, held, observed = propose_splits(rows, window)
+    selected_ids = {(r["dataset"], r["row_id"]) for r in selection}
+    for row in rows:
+        if (row["dataset"], row["row_id"]) not in selected_ids:
+            exclusions.append({"dataset": row["dataset"], "row_id": row["row_id"], "reason": "held-out contributing performance"})
+    fixed_train = [r for r in selection if r["split"] == "train" and r["window"]["frames"] == window]
+    donor_count = Counter((_cell(r), r["performance_id"]) for r in fixed_train)
+    totals = Counter()
+    for (cell, _), count in donor_count.items():
+        totals[cell] += math.sqrt(count)
+    for row in fixed_train:
+        cell = _cell(row)
+        row["sampling_weight"] = 1 / (math.sqrt(donor_count[cell, row["performance_id"]]) * totals[cell])
+    coverage = defaultdict(Counter)
+    for row in selection:
+        if row["window"]["frames"] == window:
+            cohort = (row["holdout"] or "test_other") if row["split"] == "test" else row["split"]
+            coverage[_cell(row)][cohort] += 1
+    report = {"rules": RULES_VERSION, "datasets": datasets, "sources": receipts, "exam_sha256": _sha256(exam), "open_exam_sha256": _sha256(open_exam),
+              "open_exam_approved": prompt_data["approved"], "window": window, "held_out_performances": sorted(held),
+              "training_contributors": len(observed), "coverage_120": coverage,
+              "training_performances_by_cell": dict(Counter(cell for cell, _ in donor_count)),
+              "selection_counts": dict(Counter(f"{r['split']}/{r['window']['frames']}" for r in selection)),
+              "mirrored_prop_label_corrections": dict(Counter(
+                  r["split"] for r in selection if r.get("review_correction") == "mirrored prop handedness")),
+              "exclusion_counts": dict(Counter(r["reason"] for r in exclusions))}
+    out.mkdir(parents=True, exist_ok=True)
+    for filename, records in (("manifest.jsonl", selection), ("exclusions.jsonl", exclusions)):
+        with (out / filename).open("w", encoding="utf-8", newline="\n") as handle:
+            for record in records:
+                print(json.dumps(record), file=handle)
+    audit = out / "audit.json"
+    audit.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    waiting = sorted(d for d, r in receipts.items() if r["status"] != "ready_for_training")
+    # No second approval: the selection is a function of the datasets, so it is ready when every source board is.
+    status = {"status": "waiting_for_sources" if waiting else "ready_for_training", "sources_waiting": waiting,
+              "manifest_sha256": _sha256(out / "manifest.jsonl"), "audit_sha256": _sha256(audit), "window": window}
+    path = out / "status.json.tmp"
+    path.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
+    path.replace(out / "status.json")
+    return report
+
+
+def check_release(directory: Path, root: Path, *, approved: bool, window: int) -> dict:
+    """Check the selection and its source receipts before a cache can be used."""
+    status = json.loads((directory / "status.json").read_text(encoding="utf-8"))
+    for name in ("manifest", "audit"):
+        path = directory / ("manifest.jsonl" if name == "manifest" else "audit.json")
+        if status[f"{name}_sha256"] != _sha256(path):
+            raise ValueError(f"Release {name} changed: {directory}")
+    audit = json.loads((directory / "audit.json").read_text(encoding="utf-8"))
+    if status["window"] != window or audit["window"] != window:
+        raise ValueError(f"Release selection requires {audit['window']} frames")
+    for source, receipts in audit["sources"].items():
+        for file in ("manifest.jsonl", "splits.json", "status.json"):
+            if receipts[file] != _sha256(root / source / file):
+                raise ValueError(f"Source {file} changed for {source}. Rebuild the release selection.")
+        if approved and receipts["status"] != "ready_for_training":
+            raise ValueError(f"Source board awaits approval: {source}")
+    exam_dir = root / "train/exam-set-v1"
+    for filename, key in (("exam_set.json", "exam_sha256"), ("open_prompts_v1.json", "open_exam_sha256")):
+        if audit[key] != _sha256(exam_dir / filename):
+            raise ValueError(f"Frozen exam changed: {filename}. Rebuild the release selection.")
+    return {"manifest_sha256": status["manifest_sha256"], "audit_sha256": status["audit_sha256"],
+            "exam_sha256": audit["exam_sha256"]}
+
+
+def ensure_release(root: Path, directory: Path, datasets: list[str], window: int) -> dict:
+    """The selection of ``datasets``, built when missing or stale and checked against every source's receipts. It is refused
+    while a source awaits the owner's board (``check_release(approved=True)``): that approval is the only one."""
+    try:
+        audit = json.loads((directory / "audit.json").read_text(encoding="utf-8"))
+        if audit["datasets"] != list(datasets) or audit.get("rules") != RULES_VERSION:
+            raise ValueError("built for other datasets or under older rules")
+        check_release(directory, root, approved=False, window=window)
+    except (OSError, ValueError, KeyError):
+        build(root, directory, datasets)
+    return check_release(directory, root, approved=True, window=window)
+
+
+def score_reference_windows(directory: Path, root: Path) -> dict:
+    """Use D5's rule on one saved window per holdout type, family and action."""
+    from .exam_rules import score
+    from .manifest import _load_window
+
+    window = 120
+    receipt = check_release(directory, root, approved=False, window=window)
+    selected = {}
+    for row in _rows(directory):
+        if row.get("holdout") and row["window"]["frames"] == window:
+            selected.setdefault((row["holdout"], row["family"], row["action"]), row)
+    metrics = []
+    for (holdout, family, action), row in sorted(selected.items()):
+        path = root / row["file"]
+        if _sha256(path) != row["file_sha256"]:
+            raise ValueError(f"Reference file changed: {path}")
+        spec, clip = _load_window(path)
+        metric = score(spec, family, action, clip)
+        metrics.append({"holdout": holdout, "family": family, "action": action, "row_id": row["row_id"], **metric})
+    counts = Counter("visual review" if m["pass"] is None else "pass" if m["pass"] else "fail" for m in metrics)
+    return {**receipt, "counts": counts, "reference_windows": metrics}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=data_root())
+    parser.add_argument("--out", type=Path, required=True)
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--check", action="store_true", help="check a review candidate and its receipts on CPU")
+    operation.add_argument("--score-references", action="store_true", help="score saved test clips with the D5 rules on CPU")
+    args = parser.parse_args()
+    if args.check:
+        print(json.dumps(check_release(args.out, args.root, approved=False, window=120), indent=2))
+        return
+    if args.score_references:
+        evidence = score_reference_windows(args.out, args.root)
+        path = args.out / "reference-scores.json"
+        path.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(evidence["counts"], indent=2))
+        return
+    report = build(args.root, args.out)
+    print(json.dumps({"120_frame_splits": {k: n for k, n in report["selection_counts"].items() if k.endswith("/120")},
+                      "held_out_performances": len(report["held_out_performances"]),
+                      "exclusions": report["exclusion_counts"]}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

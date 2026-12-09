@@ -171,8 +171,10 @@ class Block(nn.Module):
 
 class MotionTransformer(nn.Module):
     def __init__(self, dim: int = 384, heads: int = 6, depth: int = 8, *, out_channels: int = CHANNELS, use_text: bool = True,
-                 v2: bool = False):
+                 v2: bool = False, paired_props: bool = False):
         super().__init__()
+        if paired_props and not v2:
+            raise ValueError("Paired prop conditioning requires T2 v2")
         self.dim, self.heads, self.use_text, self.v2 = dim, heads, use_text, v2
         # v2 also sees the known frames: their clamped values and a 0/1 flag per frame.
         self.input = nn.Linear(CHANNELS * 2 + 1 if v2 else CHANNELS, dim)
@@ -204,6 +206,14 @@ class MotionTransformer(nn.Module):
         nn.init.zeros_(self.final_mod[-1].bias)
         nn.init.zeros_(self.output.weight)
         nn.init.zeros_(self.output.bias)
+        self.prop_pair = None
+        if paired_props:
+            # Keep the shared layers and random stream identical for matched-seed runs.
+            with torch.random.fork_rng(devices=[]):
+                self.prop_pair = nn.Embedding(len(PROP_CATEGORIES) * len(PROP_HANDS), dim, padding_idx=0)
+                nn.init.normal_(self.prop_pair.weight, std=0.02)
+                with torch.no_grad():
+                    self.prop_pair.weight[0].zero_()
 
     def masks(self, graph: torch.Tensor, joint_mask: torch.Tensor, frame_mask: torch.Tensor, frames: int, dtype):
         hops = graph.clamp(max=MAX_HOPS + 1)
@@ -241,7 +251,11 @@ class MotionTransformer(nn.Module):
             if loop is not None:
                 cond = cond + loop[:, None].to(cond.dtype) * self.loop_flag[None]
             if prop_category is not None:
-                cond = cond + (self.prop_category(prop_category) + self.prop_hand(prop_hand)).sum(dim=1).to(cond.dtype)
+                items = self.prop_category(prop_category) + self.prop_hand(prop_hand)
+                if self.prop_pair is not None:
+                    pair = (prop_category * len(PROP_HANDS) + prop_hand).masked_fill(prop_category == 0, 0)
+                    items = items + self.prop_pair(pair)
+                cond = cond + items.sum(dim=1).to(cond.dtype)
             tokens, keep = self._prompt_tokens(b, h.device, text_tokens, text_token_mask, has_text)
             for block in self.blocks:
                 h = block(h, cond, spatial, temporal, tokens, keep)

@@ -116,9 +116,33 @@ def preflight(log) -> None:
         f"python.exe ({sys.executable}); the trainer's memory cap covers PyTorch's own allocations")
 
 
-def build_cache(dataset: Path | list[Path], cache: Path, options: dict, log) -> dict:
+def build_cache(dataset: Path | list[Path], cache: Path, options: dict, log, *, release: Path | None = None) -> dict:
     from .data import compute_stats, embed_cache
     from .manifest import build_cache_from_manifest, build_cache_from_manifests, check_dataset
+
+    if release is not None:
+        from .release import check_release
+
+        receipt = check_release(release, dataset, approved=True, window=options["window"])
+        signature = {**receipt, "options": options}
+        index_path = cache / "index.json"
+        if index_path.exists():
+            index = json.loads(index_path.read_text(encoding="utf-8"))
+            if index.get("release_cache") == signature:
+                return index
+            if (index.get("release_cache") is not None or index.get("manifest_sha256") != receipt["manifest_sha256"]
+                    or index.get("splits_sha256") != receipt["audit_sha256"]):
+                raise ValueError(f"{cache} has a different cache recipe. Use a separate --cache path.")
+        index = build_cache_from_manifest(dataset, cache, release=release, retarget_per_window=0,
+                                          window=options["window"], log=log)
+        compute_stats(cache, window=options["window"], separate_root=options.get("separate_root_stats", False),
+                      family_root=options.get("family_root_stats", False))
+        embed_cache(cache, tokens=options.get("text_tokens", False))
+        index["release_cache"] = signature
+        temp = index_path.with_suffix(".tmp")
+        temp.write_text(json.dumps(index, indent=1), encoding="utf-8")
+        temp.replace(index_path)
+        return index
 
     if isinstance(dataset, list):                              # several datasets (M4): one merged cache
         index_path = cache / "index.json"
@@ -166,7 +190,7 @@ def write_report(run: Path, recipe: str, spec: dict, result: dict, index: dict) 
              f"{result['best'].get('step')}.",
              f"- Cache: {len(index['clips'])} clips, census {json.dumps(index.get('census'))}; "
              f"licence `{index['licence']['use']}`.", ""]
-    if summary:
+    if summary and not index.get("release_cache"):
         lines += ["| checkpoint | gate | " + " | ".join(f"{rig}" for rig in summary[-1]["passes"]) + " |",
                   "| --- | --- | " + " | ".join("---" for _ in summary[-1]["passes"]) + " |"]
         for entry in summary:
@@ -176,6 +200,14 @@ def write_report(run: Path, recipe: str, spec: dict, result: dict, index: dict) 
                          + " | ".join(cells) + " |")
         lines += ["", "Open `exam/index.html` for the GIFs. The numeric gate is a screen: the milestone passes only "
                   "when you can name each action from the GIF without the prompt (plan, M1 exit)."]
+    release_summary = run / "exam" / "release-summary.json"
+    if index.get("release_cache") and release_summary.exists():
+        lines += ["", "| Checkpoint | Seeds | Cohort | Passed | Failed | Visual review |", "| --- | --- | --- | ---: | ---: | ---: |"]
+        for entry in json.loads(release_summary.read_text(encoding="utf-8")):
+            label = entry["label"]
+            for cohort, counts in entry["counts"].items():
+                lines.append(f"| [{label}](exam/{label}/release-exam.html) | {len(entry['seeds'])} | {cohort} | "
+                             f"{counts.get('pass', 0)} | {counts.get('fail', 0)} | {counts.get('visual review', 0)} |")
     for record_path in sorted((run / "deliver").glob("*/deliver.json")):
         record = json.loads(record_path.read_text(encoding="utf-8"))
         folder = record_path.parent.relative_to(run).as_posix()
@@ -198,6 +230,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="forge_motion.go")
     parser.add_argument("recipe", choices=["list", *RECIPES])
     parser.add_argument("--dataset", type=Path)
+    parser.add_argument("--release", action="store_true",
+                        help="M4: train on the release selection of the chosen datasets (built here from the approved boards: "
+                             "native rigs, performance holdouts, no exam or benchmark clips, no exact copies)")
+    parser.add_argument("--balanced-sampling", action="store_true", help="use the release sampling weights (needs --release)")
     parser.add_argument("--run", type=Path)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--steps", type=int, help="override the recipe's step count")
@@ -212,6 +248,7 @@ def main() -> None:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--no-personas", action="store_true", help="M4 ablation: train without persona captions")
     parser.add_argument("--no-props", action="store_true", help="M4 ablation: train without held-item tokens")
+    parser.add_argument("--paired-props", action="store_true", help="M4 ablation: learn a token that binds each item to its hand")
     parser.add_argument("--skip-datasets", default="", help="comma-separated parts of dataset paths to leave out")
     args = parser.parse_args()
     if args.recipe == "list":
@@ -220,32 +257,56 @@ def main() -> None:
         return
     spec = RECIPES[args.recipe]
     root = data_root()
-    dataset = args.dataset or ([root / d for d in chosen_datasets(spec["datasets"], args.skip_datasets)]
-                               if "datasets" in spec else root / spec["dataset"])
+    if args.balanced_sampling and not args.release:
+        parser.error("--balanced-sampling requires --release")
+    if args.paired_props and not spec["train"].get("v2"):
+        parser.error("--paired-props requires a T2 v2 recipe")
+    if args.release and (args.recipe != "t2-any" or args.dataset or args.retarget_per_window):
+        parser.error("--release uses the selection's native rigs: no --dataset or --retarget-per-window (--skip-datasets is fine)")
+    chosen = chosen_datasets(spec["datasets"], args.skip_datasets) if "datasets" in spec else []
+    dataset = args.dataset or ([root / d for d in chosen] if "datasets" in spec else root / spec["dataset"])
     run = args.run or root / (spec["run"] + ("-smoke" if args.smoke else ""))
     cache_options = dict(spec["cache"])
+    release_dir = None
+    if args.release:
+        from .release import ensure_release
+
+        # The selection is a function of the datasets, so it lives beside the caches and is rebuilt when a source changes.
+        release_dir = root / "train" / "releases" / (args.recipe + ("-skip-" + args.skip_datasets.replace(",", "-").replace("/", "-")
+                                                                    if args.skip_datasets else ""))
+        try:
+            receipt = ensure_release(root, release_dir, chosen, cache_options["window"])
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        dataset = root
+        cache_options["retarget_per_window"] = 0
     if args.separate_root_stats:
         cache_options["separate_root_stats"] = True
     if args.retarget_per_window is not None:
         cache_options["retarget_per_window"] = args.retarget_per_window
-    cache_name = args.recipe if isinstance(dataset, list) else dataset.name
+    cache_name = args.recipe if isinstance(dataset, list) or args.release else dataset.name
     if args.skip_datasets and "datasets" in spec:                # a different set of datasets is a different cache
         cache_name += "-skip-" + args.skip_datasets.replace(",", "-").replace("/", "-")
     cache = args.cache or root / "train" / "caches" / (f"{cache_name}-rt{cache_options['retarget_per_window']}"
                                                        + ("-screened" if cache_options.get("screen") else "")
                                                        + ("-rootstats" if cache_options.get("separate_root_stats") else ""))
-    variant = "".join([f"-rt{args.retarget_per_window}" if args.retarget_per_window is not None else "",
+    variant = "".join([f"-release-{receipt['manifest_sha256'][:12]}" if args.release else "",
+                       "-balanced" if args.balanced_sampling else "",
+                       "-paired-props" if args.paired_props else "",
+                       f"-rt{args.retarget_per_window}" if args.retarget_per_window is not None else "",
                        "-rootstats" if args.separate_root_stats else "", "-init" if args.init_from else "",
                        "-no-personas" if args.no_personas else "", "-no-props" if args.no_props else "",
                        "-skip" if args.skip_datasets else ""])
     if variant and not args.run:
         run = run.with_name(run.name + variant)
+    if args.release and not args.cache:
+        cache = cache.with_name(f"{cache.name}-{receipt['manifest_sha256'][:12]}")
     run.mkdir(parents=True, exist_ok=True)
     log = _log(run / "go.log")
     log(f"{spec['milestone']} {args.recipe}: {spec['what']}")
     log(f"dataset {dataset}; cache {cache}; run {run}")
     preflight(log)
-    index = build_cache(dataset, cache, cache_options, log)
+    index = build_cache(dataset, cache, cache_options, log, release=release_dir)
     t = dict(spec["train"])
     if args.smoke:
         t.update(steps=60, warmup=10, save_every=30, log_every=10)
@@ -258,7 +319,8 @@ def main() -> None:
         if exam_every and (step % exam_every == 0 or step >= t["steps"]):
             from .exam import run_exam
 
-            run_exam(run, path.name, seeds=seeds, device=args.device, cfg=args.cfg, log=log)
+            run_exam(run, path.name, seeds=seeds[:1] if args.release else seeds, gifs=not args.release,
+                     device=args.device, cfg=args.cfg, log=log)
 
     from .train import build_t3_data, train
 
@@ -276,7 +338,8 @@ def main() -> None:
                    # T2 v2 (a recipe sets "v2": True; there is none until D2.1 is ready for training)
                    v2=t.get("v2", False), loop_loss_weight=t.get("loop_loss_weight", 0.0),
                    joint_budget=t.get("joint_budget", 64), known_probability=t.get("known_probability", 0.3),
-                   persona_probability=0.0 if args.no_personas else None, prop_dropout=1.0 if args.no_props else None)
+                   persona_probability=0.0 if args.no_personas else None, prop_dropout=1.0 if args.no_props else None,
+                   balanced_sampling=args.balanced_sampling, paired_props=args.paired_props)
     if t["kind"] == "t3":
         from .eval_t3 import evaluate
 
@@ -288,7 +351,7 @@ def main() -> None:
         from .exam import run_exam
 
         best = run_exam(run, "best", seeds=seeds, device=args.device, cfg=args.cfg, log=log)
-        if best["gate_numeric_pass"] and not args.no_deliver and not args.smoke:
+        if best.get("gate_numeric_pass") and not args.no_deliver and not args.smoke:
             # M1's deliverables (plan, "Training roadmap"): loops, in-place walk and textured GLBs on the warrior,
             # made as soon as the numeric gate passes, so the owner judges them with the GIFs.
             from .deliver import deliver

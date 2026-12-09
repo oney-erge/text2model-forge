@@ -8,7 +8,7 @@ threshold:
 * humanoid ``walk_forward``, ``walk_in_place`` and ``idle``: ``exam.measure`` and ``exam.passes``, M1's rules
   (data-curation-plan 7.5);
 * the six creature actions the reviewer ruled on 6 December (``CREATURE_RULES``: trot, sit, slither, glide, dive,
-  land; rule name ``creature-v2``, thresholds in docs/plan.md "Exam rules for creature actions"): measured here;
+  land; rules ``creature-v2`` and ``land-v2``, thresholds in docs/plan.md "Exam rules for creature actions"): measured here;
 * a creature's turn and any body's hit reaction (``turn_rule``, ``hit_rule``; rule names ``creature-turn-v1`` and
   ``hit-v1``, ruled 8 December in docs/data-curation-plan.md 11D, measured on hand-made clips): measured here;
 * the humanoid jump, fall, turn and wave (``HUMANOID_RULES``, rule name ``humanoid-v1``, ruled 6 December;
@@ -36,7 +36,7 @@ import numpy as np
 from text2model_forge.articulation.contracts import ArticulationSpec
 from text2model_forge.articulation.motion import MotionClip, clip_world, joint_positions, rest_world
 from text2model_forge.learn.curation import profile_d21
-from text2model_forge.learn.synth.judge import judge
+from text2model_forge.learn.synth.judge import JudgeLimits, judge
 from text2model_forge.learn.synth.rigs import body_scale, legs
 
 M1_ACTIONS = ("walk_forward", "walk_in_place", "idle")     # exam.passes has humanoid rules for these
@@ -55,12 +55,15 @@ CREATURE_RULES: dict[str, tuple[str, ...]] = {
 # 2x-rest-span test assumed folded rest wings; the dragon template rests with open wings, so a real glide reached only
 # 1.1-1.4x (t2-motion-data-v2.1/../d6-v3/extension.py).
 CREATURE_RULE = "creature-v2"
+LAND_RULE = "land-v2"
 TROT_DIAGONAL_MIN, TROT_SAME_SIDE_MAX = 0.4, 0.3            # foot-height correlation of diagonal / same-side pairs
 SIT_DROP_MIN, SIT_CHEST_ABOVE_MIN, SIT_RANGE_MAX = 0.25, 0.2, 0.10
 SLITHER_WAVE_MIN = 0.03                                     # median lateral spine wave
 GLIDE_AIRBORNE_MIN, GLIDE_REACH_MIN, GLIDE_FORWARD_MIN = 0.5, 0.8, 0.5   # reach: tip's sideways distance / wing length
 DIVE_FALL_MIN, DIVE_FORWARD_MIN, DIVE_FEET_MIN = 1.0, 0.5, 0.1
 LAND_FALL_MIN, LAND_FEET_MAX = 0.5, 0.05
+LAND_PENETRATION_H = JudgeLimits().penetration_h
+LAND_PENETRATION_FRAMES = JudgeLimits().penetration_frames
 WING_TIPS = (("wing_tip_l", "wing_tip_r"), ("wing_digit_1_02_l", "wing_digit_1_02_r"), ("wing_hand_l", "wing_hand_r"))
 
 # --------------------------------------------------------------------------- humanoid rules (reviewer, night of 6 December)
@@ -175,16 +178,17 @@ def _lateral_wave(spec: ArticulationSpec, p: np.ndarray) -> float | None:
     return float(np.median(waves)) if waves else None
 
 
-def _feet_end(spec: ArticulationSpec, p: np.ndarray, ground: float) -> float | None:
-    """Height of the lowest foot or toe at the last frame, above the rest's lowest joint."""
+def _foot_clearance(spec: ArticulationSpec, p: np.ndarray, ground: float) -> np.ndarray | None:
+    """Height of the lowest foot or toe at every frame above the supplied floor."""
     # Toes by any name with "toe" in it: the templates call them front_toe_l / back_toe_l (reviewer, 7 December: a
     # startswith("toe_") test missed them, so the foot read 0.05 above a toe-level floor and failed every landing).
     feet = [n for n, joint in enumerate(spec.joints) if "toe" in (joint.semantic or "")]
-    feet += [next(i for i, j in enumerate(spec.joints) if j.joint_id == leg.effector) for leg in legs(spec)]
-    return float(p[-1, feet, 2].min() - ground) if feet else None
+    indices = {joint.joint_id: i for i, joint in enumerate(spec.joints)}
+    feet.extend(indices[leg.effector] for leg in legs(spec))
+    return p[:, feet, 2].min(axis=1) - ground if feet else None
 
 
-def creature_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]:
+def creature_numbers(spec: ArticulationSpec, clip: MotionClip, *, world_floor: bool = False) -> dict[str, Any]:
     """Every measurement the six creature rules read, in body_scale units (None where the rig lacks the joints)."""
     h = body_scale(spec)
     p = joint_positions(clip_world(spec, clip)) / h
@@ -207,7 +211,13 @@ def creature_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]
     else:
         out["span_ratio"] = None
     out["wing_reach"] = _wing_reach(spec, p)
-    out["feet_end_h"] = _feet_end(spec, p, float(rest[:, 2].min()))
+    # Landing tracks use the same z=0 world floor before and after the training cache moves the bind pose.
+    ground = 0.0 if world_floor else float(rest[:, 2].min())
+    clearance = _foot_clearance(spec, p, ground)
+    out["feet_end_h"] = float(clearance[-1]) if clearance is not None else None
+    out["feet_min_h"] = float(clearance.min()) if clearance is not None else None
+    out["feet_penetration_fraction"] = (float((clearance < -LAND_PENETRATION_H).mean())
+                                        if clearance is not None else None)
     return out
 
 
@@ -247,7 +257,7 @@ def creature_rule(spec: ArticulationSpec, family: str, action: str, clip: Motion
     """The reviewer's creature rule for ``action`` on ``clip``, or None when this (family, action) has none."""
     if family not in CREATURE_RULES.get(action, ()):
         return None
-    n = creature_numbers(spec, clip)
+    n = creature_numbers(spec, clip, world_floor=action == "land")
     forward = n["d_f_h"]
 
     def have(*keys: str) -> bool:
@@ -267,8 +277,10 @@ def creature_rule(spec: ArticulationSpec, family: str, action: str, clip: Motion
     elif action == "dive":
         ok = have("feet_end_h") and n["fall_h"] >= DIVE_FALL_MIN and forward >= DIVE_FORWARD_MIN and n["feet_end_h"] >= DIVE_FEET_MIN
     else:  # land
-        ok = have("feet_end_h") and n["fall_h"] >= LAND_FALL_MIN and n["feet_end_h"] <= LAND_FEET_MAX
-    return {"rule": CREATURE_RULE, "pass": bool(ok), "numbers": _plain(n)}
+        ok = (have("feet_end_h", "feet_penetration_fraction") and n["fall_h"] >= LAND_FALL_MIN
+              and -LAND_PENETRATION_H <= n["feet_end_h"] <= LAND_FEET_MAX
+              and n["feet_penetration_fraction"] <= LAND_PENETRATION_FRAMES)
+    return {"rule": LAND_RULE if action == "land" else CREATURE_RULE, "pass": bool(ok), "numbers": _plain(n)}
 
 
 def _longest(mask: np.ndarray) -> int:

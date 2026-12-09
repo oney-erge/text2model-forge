@@ -373,3 +373,60 @@ def test_reference_span_keeps_three_frames_for_a_short_pose() -> None:
     long = _clip(np.tile([0.0, 0.0, 0.0, 1.0], (40, 2, 1)))
     assert v3._reference_span(long, head=9, tail=9).frames == 22
     assert "Bow Pull Hold" not in " ".join(v3.RECIPES["humanoid"]["shoot_bow"].sources())
+
+
+def test_a_run_rejects_a_variant_that_repeats_another_clip_on_the_same_rig(tmp_path, monkeypatch) -> None:
+    # 9 December: the data audit found 5 D6 v3 pairs of identical motion (retimes that round to the same frame count, with
+    # a tail sway on a rig that has no tail). The second of a pair is not a variant: it is refused with its twin named.
+    import json
+
+    spec = make_rig("quadruped", "L1", seed=3)
+    rotations = np.tile([0.0, 0.0, 0.0, 1.0], (v3.WINDOW, len(spec.joints), 1))
+    clip = MotionClip(fps=30.0, joint_ids=[j.joint_id for j in spec.joints], rotations=rotations,
+                      root_translation=np.zeros((v3.WINDOW, 3)))
+    monkeypatch.setattr(v3, "load_family_references", lambda *a, **k: {})
+    monkeypatch.setattr(v3, "rigs_for", lambda *a, **k: [("quadruped-s3-L1", "train", spec)])
+    monkeypatch.setattr(v3, "make_variant", lambda *a, **k: (clip, {"recipe": "idle", "reference": "x:y", "style": "neutral"}))
+    monkeypatch.setattr(v3, "accept", lambda *a, **k: (True, [], {}))
+    summary = v3.run(tmp_path, "quadruped", rigs=1, per_rig=2, recipes={"idle": v3.RECIPES["quadruped"]["idle"]})
+    rows = [json.loads(line) for line in (tmp_path / "manifest.jsonl").open(encoding="utf-8")]
+    rejected = [json.loads(line) for line in (tmp_path / "rejected.jsonl").open(encoding="utf-8")]
+    assert [r["row_id"] for r in rows] == ["quadruped-s3-L1-idle-0"] and summary["accepted"] == 1
+    assert rejected[0]["reasons"] == ["same motion as quadruped-s3-L1-idle-0"]
+    assert rows[0]["motion_sha256"] == v3.motion_fingerprint(clip)
+
+
+def test_the_motion_fingerprint_ignores_noise_below_four_decimals_and_sees_real_change() -> None:
+    base = _clip(np.tile([0.0, 0.0, 0.0, 1.0], (10, 2, 1)))
+    noisy = _clip(base.rotations + 1e-6)
+    moved = _clip(np.tile([0.0, 0.1, 0.0, 0.995], (10, 2, 1)))
+    assert v3.motion_fingerprint(base) == v3.motion_fingerprint(noisy) != v3.motion_fingerprint(moved)
+
+
+def test_verify_refuses_two_rows_with_the_same_motion_on_one_rig() -> None:
+    from text2model_forge.learn.curation.profile_d21 import duplicate_motion_errors
+
+    rows = [{"row_id": "a", "rig_id": "r1", "motion_sha256": "h"}, {"row_id": "b", "rig_id": "r1", "motion_sha256": "h"},
+            {"row_id": "c", "rig_id": "r2", "motion_sha256": "h"}, {"row_id": "d", "rig_id": "r1"}]
+    assert duplicate_motion_errors(rows) == ["row b: the same motion as a on rig r1"]
+
+
+def test_damp_rotations_scales_only_the_pelvis_angle_and_keeps_its_axis() -> None:
+    # 9 December: a floating body has no legs, so a punch's pelvis twist only whips its smoke tail. Scaling the pelvis angle
+    # (here 60 degrees about z, to 0.3 of that) leaves the arms alone; 1 changes nothing.
+    spec = make_rig("floating", "L1", seed=3)
+    pelvis = next(i for i, j in enumerate(spec.joints) if j.semantic == "pelvis")
+    arm = next(i for i, j in enumerate(spec.joints) if j.semantic == "upper_arm_l")
+    rotations = np.tile([0.0, 0.0, 0.0, 1.0], (8, len(spec.joints), 1))
+    half = np.radians(60.0) / 2
+    rotations[:, pelvis] = [0.0, 0.0, np.sin(half), np.cos(half)]
+    rotations[:, arm] = [np.sin(0.3), 0.0, 0.0, np.cos(0.3)]
+    clip = MotionClip(fps=30.0, joint_ids=[j.joint_id for j in spec.joints], rotations=rotations,
+                      root_translation=np.zeros((8, 3)))
+    damped = v3.damp_rotations(spec, clip, 0.3)
+    angle = lambda q: np.degrees(2 * np.arccos(np.clip(abs(q[3]), 0, 1)))
+    assert abs(angle(damped.rotations[0, pelvis]) - 18.0) < 1e-6
+    assert np.allclose(damped.rotations[0, pelvis, :2], 0.0) and damped.rotations[0, pelvis, 2] > 0     # still about +z
+    assert np.allclose(damped.rotations[:, arm], rotations[:, arm])
+    assert np.allclose(v3.damp_rotations(spec, clip, 1.0).rotations, rotations)
+    assert v3.RECIPES["floating"]["punch"].damp == 0.3 and v3.RECIPES["floating"]["punch"].short_clip

@@ -313,8 +313,8 @@ class WindowDataset:
         # A row's persona captions ("An ogre lumbers forward."; data plan 11B D7.4) replace its caption this often in
         # training; 0 trains without them (M4's with-and-without ablation). Validation always reads the caption.
         self.persona_probability = persona_probability if split == "train" else 0.0
-        # A row's held items are hidden this often in training, so the caption alone ("holding a sword") still works.
-        self.prop_dropout = prop_dropout if split == "train" else 0.0
+        # Random dropout applies in training. The no-props run masks every split.
+        self.prop_dropout = prop_dropout if split == "train" or prop_dropout == 1.0 else 0.0
         self.v2, self.joint_budget, self.known_probability = v2, joint_budget, known_probability
         index = json.loads((self.cache / "index.json").read_text(encoding="utf-8"))
         self.manifest = manifest_split(index)

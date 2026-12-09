@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,7 +13,8 @@ torch = pytest.importorskip("torch")
 from forge_motion.data import WindowDataset, collate, compute_stats  # noqa: E402
 from forge_motion.features import CHANNELS, SKELETON_CHANNELS  # noqa: E402
 from forge_motion.model import FlowT2, SwiGLU, count_parameters  # noqa: E402
-from forge_motion.train import _to_device, load_generator, train  # noqa: E402
+from forge_motion.train import _to_device, generate, joint_texts, load_generator, train  # noqa: E402
+from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
 
 B, T, J, L = 2, 8, 5, 4
 
@@ -170,7 +172,8 @@ def test_v2_options_are_refused_where_they_make_no_sense(tmp_path) -> None:
                   dim=16, depth=1, heads=1, **options)
 
 
-def test_a_tiny_v2_run_trains_validates_checkpoints_resumes_and_samples(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("paired_props", (False, True))
+def test_a_tiny_v2_run_trains_validates_checkpoints_resumes_and_samples(tmp_path, monkeypatch, paired_props) -> None:
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)    # keep the test off the GPU, whatever else is running
     clips = ([{"split": "train", "family": "quadruped", "caption": "a quadruped trots", "loop": n % 2 == 0} for n in range(6)]
              + [{"split": "train", "family": "bird", "caption": "a bird flaps", "root_offset": 2.0} for _ in range(6)]
@@ -181,7 +184,7 @@ def test_a_tiny_v2_run_trains_validates_checkpoints_resumes_and_samples(tmp_path
     run_dir = tmp_path / "run"
     options = dict(steps=6, batch_size=2, lr=1e-3, save_every=3, resume=False, dim=32, depth=2, heads=2, device="cpu",
                    log_every=2, eval_every=3, max_tokens=None, warmup_steps=1, v2=True, loop_loss_weight=0.1,
-                   known_probability=0.5, min_disk_gib=0.0)
+                   known_probability=0.5, min_disk_gib=0.0, paired_props=paired_props)
     summary = train("t2", cache, run_dir, **options)
     assert summary["steps"] == 6 and (run_dir / "latest.pt").exists() and (run_dir / "best.pt").exists()
     meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
@@ -190,12 +193,16 @@ def test_a_tiny_v2_run_trains_validates_checkpoints_resumes_and_samples(tmp_path
     losses = [float(line.split(" loss ")[1].split()[0]) for line in log.splitlines() if " loss " in line and " validation" not in line]
     assert len(losses) == 3 and all(np.isfinite(losses))
 
-    with pytest.raises(ValueError, match="v2 setting"):
-        train("t2", cache, run_dir, **{**options, "resume": True, "v2": False, "loop_loss_weight": 0.0})
+    with pytest.raises(ValueError, match="prop conditioning"):
+        train("t2", cache, run_dir, **{**options, "resume": True, "paired_props": not paired_props})
+    if not paired_props:
+        with pytest.raises(ValueError, match="v2 setting"):
+            train("t2", cache, run_dir, **{**options, "resume": True, "v2": False, "loop_loss_weight": 0.0})
     assert train("t2", cache, run_dir, **{**options, "resume": True, "steps": 8})["steps"] == 8   # same settings continue
 
     model, meta, stats, _ = load_generator(run_dir, device="cpu")
     assert model.net.v2 and "family_root" in stats
+    assert meta["paired_props"] is paired_props and (model.net.prop_pair is not None) is paired_props
     item = WindowDataset(cache, split="val", v2=True)[0]
     batch = _to_device(collate([item]), "cpu")
     batch["known"][:, :4] = 1
@@ -203,6 +210,13 @@ def test_a_tiny_v2_run_trains_validates_checkpoints_resumes_and_samples(tmp_path
     out = model.sample(batch, steps=3, cfg=2.0)
     assert out.shape == batch["x"].shape and torch.isfinite(out).all()
     assert torch.equal(out[:, :4], batch["x"][:, :4]) and TOKENS == batch["text_tokens"].shape[1]
+    if not paired_props:
+        paired_dir = tmp_path / "warm-paired"
+        train("t2", cache, paired_dir, **{**options, "paired_props": True, "steps": 2, "save_every": 2,
+                                          "init_from": run_dir / "best.pt"})
+        paired, _, _, _ = load_generator(paired_dir, device="cpu")
+        # The synthetic cache has no props to update the warm-started pair weights.
+        assert not torch.count_nonzero(paired.net.prop_pair.weight)
 
 
 def test_held_items_condition_the_output_and_no_item_adds_nothing() -> None:
@@ -214,6 +228,24 @@ def test_held_items_condition_the_output_and_no_item_adds_nothing() -> None:
     assert not torch.allclose(run(v2, batch, **none), run(v2, batch, **sword), atol=1e-5)
     left = {**sword, "prop_hand": torch.tensor([[2, 0, 0], [2, 2, 0]])}
     assert not torch.allclose(run(v2, batch, **sword), run(v2, batch, **left), atol=1e-5)
+
+
+def test_paired_prop_tokens_distinguish_hand_swaps_and_ignore_item_order():
+    legacy = awake(small(True))
+    torch.manual_seed(0)
+    paired = awake(FlowT2(dim=32, depth=2, heads=2, v2=True, paired_props=True))
+    for name, value in legacy.state_dict().items():
+        assert torch.equal(paired.state_dict()[name], value)
+    batch = make_batch()
+    items = torch.tensor([[2, 3, 0]]).repeat(B, 1)
+    right = torch.tensor([[1, 2, 0]]).repeat(B, 1)
+    swapped_hands = right[:, [1, 0, 2]]
+    assert torch.allclose(run(legacy, batch, prop_category=items, prop_hand=right),
+                          run(legacy, batch, prop_category=items, prop_hand=swapped_hands), atol=1e-6)
+    original = run(paired, batch, prop_category=items, prop_hand=right)
+    assert not torch.allclose(original, run(paired, batch, prop_category=items, prop_hand=swapped_hands), atol=1e-5)
+    assert torch.allclose(original, run(paired, batch, prop_category=items[:, [1, 0, 2]], prop_hand=swapped_hands), atol=1e-6)
+    assert torch.equal(run(paired, batch), run(paired, batch, prop_category=items*0, prop_hand=right*0))
 
 
 def test_dataset_items_carry_held_items_and_hide_them_at_the_dropout_rate(tmp_path) -> None:
@@ -231,3 +263,28 @@ def test_dataset_items_carry_held_items_and_hide_them_at_the_dropout_rate(tmp_pa
     assert not hidden["prop_category"].any()
     batch = collate([shown, hidden])
     assert batch["prop_category"].shape == (2, 3)
+    index["clips"].append({**index["clips"][0], "split": "val"})
+    (tmp_path / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    assert WindowDataset(tmp_path, split="val", v2=True)[0]["prop_category"].any()
+    assert not WindowDataset(tmp_path, split="val", v2=True, prop_dropout=1.0)[0]["prop_category"].any()
+
+
+def test_no_props_run_masks_items_during_sampling() -> None:
+    spec = make_rig("humanoid", seed=8)
+    prompt = "A person carries a shield."
+    cached = {name: np.zeros(512, np.float32) for name in [prompt, *joint_texts(spec, {})]}
+    cached[("tokens", prompt)] = (np.zeros((4, 512), np.float32), 4)
+    stats = {"mean": np.zeros(CHANNELS), "std": np.ones(CHANNELS)}
+    held = []
+
+    def sample(batch, **options):
+        held.append(batch["prop_category"].tolist()[0])
+        return torch.zeros((1, 8, len(spec.joints), CHANNELS))
+
+    model = SimpleNamespace(net=SimpleNamespace(v2=True), sample=sample)
+    props = [{"category": "shield", "hand": "l"}]
+    generate(model, {}, stats, spec, [prompt], frames=8, device="cpu", props=props, text_cache=cached)
+    generate(model, {"training": {"prop_dropout": 1.0}}, stats, spec, [prompt], frames=8, device="cpu", props=props,
+             text_cache=cached)
+    assert held[0][0] > 0
+    assert held[1] == [0, 0, 0]
