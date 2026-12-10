@@ -270,6 +270,25 @@ def test_batched_sampling_gives_each_request_the_motion_it_gets_alone(monkeypatc
         assert np.allclose(alone, joint, atol=1e-4)
 
 
+def test_a_pause_file_saves_frees_and_a_resume_finishes_the_run(tmp_path, monkeypatch) -> None:
+    # 10 December: the owner's GPU runs must pause and free the GPU; the queue resumes them.
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    clips = ([{"split": "train", "family": "quadruped", "caption": "a quadruped trots"} for _ in range(6)]
+             + [{"split": "val", "family": "quadruped", "caption": "a quadruped trots"}])
+    cache = write_cache(tmp_path / "cache", parents=spider(legs=6, segments=3, toes=8), clips=clips)
+    monkeypatch.setattr("forge_motion.data.MIN_FAMILY_WINDOWS", 5)
+    compute_stats(cache, family_root=True)
+    pause, run_dir = tmp_path / "PAUSE", tmp_path / "run"
+    options = dict(steps=6, batch_size=2, lr=1e-3, save_every=3, resume=True, dim=32, depth=2, heads=2, device="cpu",
+                   log_every=1, max_tokens=None, warmup_steps=1, v2=True, min_disk_gib=0.0, pause_file=pause)
+    first = train("t2", cache, run_dir, **options, on_checkpoint=lambda step, path: pause.touch())
+    assert first["paused"] and first["steps"] == 3 and (run_dir / "latest.pt").exists()
+    assert train("t2", cache, run_dir, **options)["paused"]                          # still paused: no step taken
+    pause.unlink()
+    finished = train("t2", cache, run_dir, **options)
+    assert not finished.get("paused") and finished["steps"] == 6
+
+
 def test_the_temperature_guard_reads_the_gpu_once_and_then_in_the_background(monkeypatch) -> None:
     # Performance pass, 10 December: nvidia-smi ran in the training loop every 50 steps (0.1-0.2 s each on Windows).
     import forge_motion.train as T

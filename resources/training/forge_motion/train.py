@@ -293,7 +293,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           min_disk_gib: float = 0.0, on_checkpoint=None, seed: int = 0, init_from: Path | None = None,
           v2: bool = False, loop_loss_weight: float = 0.0, joint_budget: int = 64,
           known_probability: float = 0.3, persona_probability: float | None = None,
-          prop_dropout: float | None = None, balanced_sampling: bool = False, paired_props: bool = False) -> dict:
+          prop_dropout: float | None = None, balanced_sampling: bool = False, paired_props: bool = False,
+          pause_file: Path | None = None, compile_model: bool = False) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -304,6 +305,10 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
 
     ``persona_probability`` (a persona caption replaces a row's own: "An ogre lumbers forward.") and ``prop_dropout``
     (held items hidden from a training item; 1.0 trains without them) are M4's ablations; None keeps the defaults.
+
+    ``pause_file``: when it exists, the run saves its state and returns ``{"paused": True}``, freeing the GPU (the
+    run's own PAUSE file waits in place, holding it); ``resume=True`` continues it. ``compile_model`` trains through
+    ``torch.compile`` (Triton), with the same parameters and checkpoints.
     """
     if v2 and kind != "t2":
         raise ValueError("v2 is the generator's design; T3 has no v2")
@@ -358,6 +363,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         model = Critic(dim=dim, depth=depth, heads=heads).to(device)
         validation = None
     ema = copy.deepcopy(model).eval()
+    if compile_model:
+        model.net.compile(dynamic=True)                     # in place: parameter names and checkpoints are unchanged
     # One fused kernel per step on CUDA instead of a launch per tensor (performance pass, 9 December).
     fused = {"fused": True} if device.startswith("cuda") and torch.cuda.is_available() else {}
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01, betas=(0.9, 0.99), **fused)
@@ -468,6 +475,13 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             prefetcher = _Prefetcher(dataset, batch_size, rng, kind=kind, max_tokens=max_tokens, sampling=sampling,
                                      pin=pin)
         while step < steps:
+            if pause_file is not None and Path(pause_file).exists():
+                if step > last_saved:
+                    save("paused")
+                prefetcher.close()
+                keep_awake(False)
+                log(f"paused at step {step} ({pause_file}); resume continues from here")
+                return {"steps": step, "best": best, "latest": str(latest), "paused": True}
             if step % 50 == 0 or (run / "PAUSE").exists():
                 _wait_if_paused(run, log, before_wait=save_before_wait, **guard)
             host_batch, batch_rng_state = prefetcher.next()

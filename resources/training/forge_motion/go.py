@@ -256,6 +256,8 @@ def main() -> None:
     parser.add_argument("--no-props", action="store_true", help="M4 ablation: train without held-item tokens")
     parser.add_argument("--paired-props", action="store_true", help="M4 ablation: learn a token that binds each item to its hand")
     parser.add_argument("--skip-datasets", default="", help="comma-separated parts of dataset paths to leave out")
+    parser.add_argument("--pause-file", type=Path, help="while this file exists the run saves, frees the GPU and exits 75")
+    parser.add_argument("--compile", action="store_true", help="train through torch.compile (needs Triton)")
     args = parser.parse_args()
     if args.recipe == "list":
         for name, spec in RECIPES.items():
@@ -345,7 +347,11 @@ def main() -> None:
                    v2=t.get("v2", False), loop_loss_weight=t.get("loop_loss_weight", 0.0),
                    joint_budget=t.get("joint_budget", 64), known_probability=t.get("known_probability", 0.3),
                    persona_probability=0.0 if args.no_personas else None, prop_dropout=1.0 if args.no_props else None,
-                   balanced_sampling=args.balanced_sampling, paired_props=args.paired_props)
+                   balanced_sampling=args.balanced_sampling, paired_props=args.paired_props,
+                   pause_file=args.pause_file, compile_model=args.compile)
+    if result.get("paused"):
+        log(f"paused at step {result['steps']}: remove {args.pause_file} and run again with --resume")
+        raise SystemExit(75)
     if t["kind"] == "t3":
         from .eval_t3 import evaluate
 
