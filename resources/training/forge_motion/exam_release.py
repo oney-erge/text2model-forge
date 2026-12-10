@@ -136,7 +136,7 @@ def write_page(path: Path, result: dict) -> None:
 def run_release_exam(run: Path, path: Path, step: int, model, meta: dict, stats: dict, *,
                      seeds: tuple[int, ...], gifs: bool, device: str, cfg: float, log) -> dict:
     from . import exam_archetypes
-    from .train import generate
+    from .train import generate, generate_batch
 
     cache = Path(meta["cache"])
     index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
@@ -153,13 +153,30 @@ def run_release_exam(run: Path, path: Path, step: int, model, meta: dict, stats:
                             text_cache=text_cache, props=props, loop=loop)
         return features_to_clip(spec, feature, name=prompt, source=f"forge-t2:{path.name}", licence=meta["licence"]["use"])
 
+    # Every case and seed sampled together first (performance pass, 9 December): one at a time, each clip ran 80
+    # batch-one forward passes. Each request keeps its own seed's noise, so the clips are the ones sampled alone.
+    requests = [dict(spec=case["spec"], prompt=case["prompt"], seed=seed, props=case.get("props"),
+                     loop=case.get("loop", False)) for case in cases for seed in seeds]
+    features = generate_batch(model, meta, stats, requests, frames=frames, cfg=cfg, device=device, text_cache=text_cache)
+    sampled = {(id(r["spec"]), r["prompt"], r["seed"], bool(r["loop"]), json.dumps(r["props"], sort_keys=True)): f
+               for r, f in zip(requests, features)}
+
     def make_clip(case, seed):
-        return generate_one(case["spec"], case["prompt"], seed, case.get("props"), case.get("loop", False))
+        key = (id(case["spec"]), case["prompt"], seed, bool(case.get("loop", False)),
+               json.dumps(case.get("props"), sort_keys=True))
+        return features_to_clip(case["spec"], sampled[key], name=case["prompt"], source=f"forge-t2:{path.name}",
+                                licence=meta["licence"]["use"])
 
     result = evaluate(cases, make_clip, out, seeds=seeds, gifs=gifs)
     result.update(label=label, step=step, checkpoint=path.name, cfg=cfg, release_cache=meta["release_cache"])
     try:
-        result["characters"] = exam_archetypes.run(generate_one, seeds=seeds)
+        def generate_many(requests):
+            features = generate_batch(model, meta, stats, requests, frames=frames, cfg=cfg, device=device,
+                                      text_cache=text_cache)
+            return [features_to_clip(r["spec"], f, name=r["prompt"], source=f"forge-t2:{path.name}",
+                                     licence=meta["licence"]["use"]) for r, f in zip(requests, features)]
+
+        result["characters"] = exam_archetypes.run(generate_one, seeds=seeds, generate_many=generate_many)
     except Exception as error:
         log(f"character exam failed: {type(error).__name__}: {error}")
         result["characters"] = {"error": f"{type(error).__name__}: {error}"}

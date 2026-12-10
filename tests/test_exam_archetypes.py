@@ -92,6 +92,19 @@ def test_the_exam_runs_every_section_with_one_rig_per_compared_pair() -> None:
     assert E.exam_rig(pair[0]).joints[0].translation == E.exam_rig(pair[1]).joints[0].translation
 
 
+def test_sampling_the_requests_together_gives_the_same_exam() -> None:
+    # Performance pass, 10 December: the release exam hands every request over at once. Same requests, same order.
+    one = _stand_in(styled=True)
+    asked = []
+
+    def many(requests):
+        asked.extend(requests)
+        return [one(r["spec"], r["prompt"], r["seed"], r["props"]) for r in requests]
+
+    alone, together = E.run(one, seeds=(1, 2)), E.run(one, seeds=(1, 2), generate_many=many)
+    assert together == alone and len(asked) == 2 * len(list(E.prompts()))
+
+
 def test_the_exam_page_block_shows_verdicts_and_a_failure_to_run() -> None:
     out = E.run(_stand_in(styled=True), seeds=(1,))
     html = E.section_html(out)

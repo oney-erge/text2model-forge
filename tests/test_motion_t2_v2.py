@@ -219,6 +219,68 @@ def test_a_tiny_v2_run_trains_validates_checkpoints_resumes_and_samples(tmp_path
         assert not torch.count_nonzero(paired.net.prop_pair.weight)
 
 
+def test_the_prefetched_batches_are_the_ones_the_loop_drew_inline(tmp_path, monkeypatch) -> None:
+    # Performance pass, 9 December: batches are built on a background thread. Training must not change: the same
+    # batches, in order, across an epoch boundary, with the generator state after each (what a checkpoint saves).
+    from forge_motion.train import _bucketed_batches, _Prefetcher
+
+    clips = [{"split": "train", "family": "quadruped", "caption": "a quadruped trots", "loop": n % 2 == 0} for n in range(7)]
+    cache = write_cache(tmp_path / "cache", parents=spider(legs=6, segments=3, toes=8), clips=clips)
+    monkeypatch.setattr("forge_motion.data.MIN_FAMILY_WINDOWS", 5)
+    compute_stats(cache, family_root=True)
+    dataset = WindowDataset(cache, split="train", v2=True, known_probability=0.5)
+    inline_rng, expected = np.random.default_rng(3), []
+    while len(expected) < 9:                                           # 4 batches an epoch: past two epoch boundaries
+        for index in _bucketed_batches(dataset, 2, inline_rng, max_tokens=None):
+            expected.append((collate([dataset.__getitem__(int(i), inline_rng) for i in index]),
+                             inline_rng.bit_generator.state))
+    prefetcher = _Prefetcher(dataset, 2, np.random.default_rng(3), kind="t2", max_tokens=None, sampling=None, pin=False)
+    try:
+        for batch, state in expected[:9]:
+            got, got_state = prefetcher.next()
+            assert got_state == state
+            assert set(got) == set(batch) and all(np.array_equal(got[k].numpy(), batch[k]) for k in batch)
+    finally:
+        prefetcher.close()
+
+
+def test_batched_sampling_gives_each_request_the_motion_it_gets_alone(monkeypatch) -> None:
+    # Performance pass, 9 December: the exam samples its cases together. Each request keeps its own seed's noise, so a
+    # clip is the same (to float rounding) whether it is sampled alone or in a batch with other rigs and prompts.
+    import forge_motion.train as T
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    monkeypatch.setattr(T, "embed_texts", lambda texts, device="cpu": np.random.default_rng(len(texts)).random(
+        (len(texts), 512)).astype(np.float32), raising=False)
+    monkeypatch.setattr("forge_motion.data.embed_texts", lambda texts, device="cpu": np.stack(
+        [np.random.default_rng(sum(map(ord, t))).random(512).astype(np.float32) for t in texts]))
+    monkeypatch.setattr(T, "embed_text_tokens", lambda texts, device="cpu": (np.stack(
+        [np.random.default_rng(len(t)).random((TOKENS, 512)).astype(np.float32) for t in texts]),
+        np.array([5 + len(t) % 7 for t in texts])))
+    torch.manual_seed(0)
+    model = awake(small(True)).eval()
+    meta = {"v2": True, "joint_text": "description", "training": {}}
+    stats = {"mean": np.zeros(CHANNELS, np.float32), "std": np.ones(CHANNELS, np.float32)}
+    rigs = [make_rig("quadruped", seed=1), make_rig("quadruped", seed=2), make_rig("bird", seed=1)]
+    requests = [dict(spec=rig, prompt=prompt, seed=seed) for rig in rigs for prompt in ("a trot", "a bite") for seed in (1, 2)]
+    together = T.generate_batch(model, meta, stats, requests, frames=8, steps=3, cfg=2.0, device="cpu")
+    for request, joint in zip(requests, together):
+        alone, = T.generate(model, meta, stats, request["spec"], [request["prompt"]], frames=8, steps=3, cfg=2.0,
+                            seed=request["seed"], device="cpu")
+        assert np.allclose(alone, joint, atol=1e-4)
+
+
+def test_the_temperature_guard_reads_the_gpu_once_and_then_in_the_background(monkeypatch) -> None:
+    # Performance pass, 10 December: nvidia-smi ran in the training loop every 50 steps (0.1-0.2 s each on Windows).
+    import forge_motion.train as T
+
+    reads = []
+    monkeypatch.setattr(T, "_read_temperature", lambda: reads.append(1) or 61.0)
+    monkeypatch.setattr(T, "_TEMPERATURE", {})
+    assert [T.gpu_temperature(refresh_s=3600) for _ in range(50)] == [61.0] * 50
+    assert len(reads) == 1                                              # the loop never waits on nvidia-smi again
+
+
 def test_held_items_condition_the_output_and_no_item_adds_nothing() -> None:
     v2 = awake(small(True))
     batch = make_batch()

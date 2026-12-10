@@ -29,13 +29,24 @@ TEXT_TOKENS = 77                  # CLIP ViT-B/32 context length; the token stat
 MAX_HOPS = 16
 
 
+_ROTARY: dict[tuple, tuple[torch.Tensor, torch.Tensor]] = {}
+
+
+def _rotary_tables(length: int, half: int, device, dtype) -> tuple[torch.Tensor, torch.Tensor]:
+    """cos and sin for each position and frequency, made once per shape (they were rebuilt on every call)."""
+    key = (length, half, str(device), dtype)
+    if key not in _ROTARY:
+        freqs = torch.exp(-math.log(10000.0) * torch.arange(half, device=device, dtype=torch.float32) / half)
+        angles = torch.arange(length, device=device, dtype=torch.float32)[:, None] * freqs[None]
+        _ROTARY[key] = angles.cos().to(dtype), angles.sin().to(dtype)
+    return _ROTARY[key]
+
+
 def rotary(x: torch.Tensor) -> torch.Tensor:
     """Rotary position embedding along dim -2 (sequence) of (..., L, D)."""
     length, dim = x.shape[-2], x.shape[-1]
     half = dim // 2
-    freqs = torch.exp(-math.log(10000.0) * torch.arange(half, device=x.device, dtype=torch.float32) / half)
-    angles = torch.arange(length, device=x.device, dtype=torch.float32)[:, None] * freqs[None]
-    cos, sin = angles.cos().to(x.dtype), angles.sin().to(x.dtype)
+    cos, sin = _rotary_tables(length, half, x.device, x.dtype)
     a, b = x[..., :half], x[..., half:2 * half]
     rotated = torch.cat([a * cos - b * sin, a * sin + b * cos], dim=-1)
     return torch.cat([rotated, x[..., 2 * half:]], dim=-1) if dim % 2 else rotated
@@ -57,7 +68,9 @@ class RMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.ones(dim)) if affine else None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        y = (x.float() * torch.rsqrt(x.float().square().mean(dim=-1, keepdim=True) + self.eps)).to(x.dtype)
+        # PyTorch's fused norm (one kernel, float accumulation) in place of seven passes over the tensor; the same
+        # parameters, so checkpoints load unchanged (performance pass, 10 December).
+        y = F.rms_norm(x, (x.shape[-1],), eps=self.eps).to(x.dtype)
         return y if self.weight is None else y * self.weight.to(x.dtype)
 
 
@@ -135,15 +148,16 @@ class BlockV2(nn.Module):
         nn.init.zeros_(self.modulation[-1].bias)
 
     def forward(self, x, cond, spatial_mask, temporal_mask, text, text_keep):
+        # Scale-and-shift and the gated residuals each as one fused kernel (torch.addcmul), not two or three passes.
         shift = self.modulation(cond)[:, None, None, :].chunk(12, dim=-1)
-        h = self.norms[0](x) * (1 + shift[1]) + shift[0]
-        x = x + shift[2] * self.spatial(h, spatial_mask)
-        h = self.norms[1](x) * (1 + shift[4]) + shift[3]
-        x = x + shift[5] * self.temporal(h.transpose(1, 2), temporal_mask, rope=True).transpose(1, 2)
-        h = self.norms[2](x) * (1 + shift[7]) + shift[6]
-        x = x + shift[8] * self.cross(h, text, text_keep)
-        h = self.norms[3](x) * (1 + shift[10]) + shift[9]
-        return x + shift[11] * self.mlp(h)
+        h = torch.addcmul(shift[0], self.norms[0](x), 1 + shift[1])
+        x = torch.addcmul(x, shift[2], self.spatial(h, spatial_mask))
+        h = torch.addcmul(shift[3], self.norms[1](x), 1 + shift[4])
+        x = torch.addcmul(x, shift[5], self.temporal(h.transpose(1, 2), temporal_mask, rope=True).transpose(1, 2))
+        h = torch.addcmul(shift[6], self.norms[2](x), 1 + shift[7])
+        x = torch.addcmul(x, shift[8], self.cross(h, text, text_keep))
+        h = torch.addcmul(shift[9], self.norms[3](x), 1 + shift[10])
+        return torch.addcmul(x, shift[11], self.mlp(h))
 
 
 class Block(nn.Module):
@@ -345,14 +359,16 @@ class FlowT2(nn.Module):
 
     @torch.no_grad()
     def sample(self, batch: dict, *, steps: int = 40, cfg: float = 3.0, generator: torch.Generator | None = None,
-               keep: torch.Tensor | None = None, keep_values: torch.Tensor | None = None) -> torch.Tensor:
+               keep: torch.Tensor | None = None, keep_values: torch.Tensor | None = None,
+               noise: torch.Tensor | None = None) -> torch.Tensor:
         """Euler integration with classifier-free guidance; ``keep`` pins entries (in-betweening, editing).
 
         v2 batches may carry ``known`` (B, T) and ``known_x`` (B, T, J, 12): those frames are held at ``known_x`` through
         the whole flow (continuation; a loop's ends), and the model fills the rest."""
         shape = batch["x"].shape if "x" in batch else (batch["skeleton"].shape[0], batch["frame_mask"].shape[1],
                                                         batch["skeleton"].shape[1], CHANNELS)
-        x = torch.randn(shape, device=batch["skeleton"].device, generator=generator)
+        # ``noise``: the starting noise, given (a batch of requests, each with its own seed's noise), else drawn.
+        x = noise if noise is not None else torch.randn(shape, device=batch["skeleton"].device, generator=generator)
         ones = torch.ones(shape[0], device=x.device)
         extra = self._v2_inputs(batch)
         pinned = batch["known"][:, :, None, None] > 0 if self.net.v2 and "known" in batch else None

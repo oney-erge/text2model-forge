@@ -75,6 +75,66 @@ def _bucketed_batches(dataset: WindowDataset, batch_size: int, rng: np.random.Ge
     return batches
 
 
+class _Prefetcher:
+    """Batches built on a background thread while the GPU trains on the one before (performance pass, 9 December).
+
+    The thread draws the same batches, in the same order and with the same random draws, as the loop did inline, so a
+    run trains exactly as before: only the waiting is gone. Each batch carries the generator's state after it was drawn;
+    a checkpoint saves the state of the last batch trained on, so a resume continues as it did."""
+
+    def __init__(self, dataset, batch_size: int, rng: np.random.Generator, *, kind: str, max_tokens: int | None,
+                 sampling: np.ndarray | None, pin: bool, depth: int = 4):
+        import queue
+        import threading
+
+        self._queue: queue.Queue = queue.Queue(maxsize=depth)
+        self._stop = threading.Event()
+        self._args = (dataset, batch_size, rng, kind, max_tokens, sampling, pin)
+        self._thread = threading.Thread(target=self._run, name="batch-prefetch", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        import queue
+
+        dataset, batch_size, rng, kind, max_tokens, sampling, pin = self._args
+        try:
+            while not self._stop.is_set():
+                for batch_index in _bucketed_batches(dataset, batch_size, rng, max_tokens=max_tokens, sampling=sampling):
+                    items = [dataset.__getitem__(int(i), rng) for i in batch_index]
+                    batch = {k: torch.as_tensor(v) for k, v in
+                             (collate(items) if kind == "t2" else collate_corruptions(items)).items()}
+                    if pin:
+                        batch = {k: v.pin_memory() for k, v in batch.items()}
+                    entry = (batch, copy.deepcopy(rng.bit_generator.state), None)
+                    while not self._stop.is_set():
+                        try:
+                            self._queue.put(entry, timeout=0.5)
+                            break
+                        except queue.Full:
+                            continue
+                    if self._stop.is_set():
+                        return
+        except BaseException as error:                                    # surfaced in the training loop
+            self._queue.put((None, None, error))
+
+    def next(self) -> tuple[dict, dict]:
+        batch, state, error = self._queue.get()
+        if error is not None:
+            raise error
+        return batch, state
+
+    def close(self) -> None:
+        import queue
+
+        self._stop.set()
+        while self._thread.is_alive():
+            try:
+                self._queue.get(timeout=0.1)
+            except queue.Empty:
+                pass
+        self._thread.join()
+
+
 # ---------------------------------------------------------------------------------------------
 # Guardrails
 
@@ -86,13 +146,35 @@ def gpu_free_gib(device: str = "cuda") -> float:
     return (free + torch.cuda.memory_reserved(torch.device(device))) / 2**30
 
 
-def gpu_temperature() -> float | None:
+def _read_temperature() -> float | None:
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=10)
         return float(out.stdout.strip().splitlines()[0])
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
+
+
+_TEMPERATURE: dict = {}
+
+
+def gpu_temperature(refresh_s: float = 15.0) -> float | None:
+    """The GPU's temperature: read once now, then kept fresh every ``refresh_s`` by a background thread. Starting
+    nvidia-smi from the loop every 50 steps held the training loop 0.1-0.2 s each time on Windows, about 2 minutes of
+    idle GPU a run (performance pass, 10 December)."""
+    import threading
+
+    if "thread" not in _TEMPERATURE:
+        _TEMPERATURE["value"] = _read_temperature()
+
+        def poll() -> None:
+            while True:
+                time.sleep(refresh_s)
+                _TEMPERATURE["value"] = _read_temperature()
+
+        _TEMPERATURE["thread"] = threading.Thread(target=poll, name="gpu-temperature", daemon=True)
+        _TEMPERATURE["thread"].start()
+    return _TEMPERATURE["value"]
 
 
 def keep_awake(enable: bool = True) -> None:
@@ -197,9 +279,9 @@ def validation_loss(model: FlowT2, dataset: WindowDataset, device: str, *, batch
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.startswith("cuda")):
                 loss = model.loss(batch, root_loss_weight=root_loss_weight,
                                   uniform_timestep_fraction=uniform_timestep_fraction, loop_loss_weight=loop_loss_weight)
-            total += float(loss) * len(items)
+            total = total + loss.detach().float() * len(items)            # one sync at the end, not one per batch
             count += len(items)
-    return total / count
+    return float(total) / count
 
 
 def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr: float, save_every: int,
@@ -276,7 +358,9 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         model = Critic(dim=dim, depth=depth, heads=heads).to(device)
         validation = None
     ema = copy.deepcopy(model).eval()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01, betas=(0.9, 0.99))
+    # One fused kernel per step on CUDA instead of a launch per tensor (performance pass, 9 December).
+    fused = {"fused": True} if device.startswith("cuda") and torch.cuda.is_available() else {}
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01, betas=(0.9, 0.99), **fused)
     step = 0
     best = {"loss": None, "step": None}
     latest = run / "latest.pt"
@@ -352,7 +436,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     def save(reason: str = "") -> Path:
         nonlocal last_saved
         state = {"model": model.state_dict(), "ema": ema.state_dict(), "optimizer": optimizer.state_dict(),
-                 "step": step, "meta": meta, "best": best, "numpy_rng": rng.bit_generator.state,
+                 "step": step, "meta": meta, "best": best, "numpy_rng": batch_rng_state,
                  "torch_rng": torch.get_rng_state()}
         if device.startswith("cuda"):
             state["cuda_rng"] = torch.cuda.get_rng_state(device=device)
@@ -374,12 +458,20 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     if torch.cuda.is_available() and min_free_gib:
         log(f"GPU free {gpu_free_gib(device):.1f} GiB (needs {min_free_gib:.0f})")
     guard = dict(min_free_gib=min_free_gib, device=device, max_temp=max_temp, min_disk_gib=min_disk_gib)
+    pin = device.startswith("cuda") and torch.cuda.is_available()
+    ema_parameters, model_parameters = list(ema.parameters()), list(model.parameters())
+    batch_rng_state = copy.deepcopy(rng.bit_generator.state)
+    prefetcher = None
     while step < steps:
-        for batch_index in _bucketed_batches(dataset, batch_size, rng, max_tokens=max_tokens, sampling=sampling):
+        if prefetcher is None:
+            rng.bit_generator.state = copy.deepcopy(batch_rng_state)         # draw on from the last batch trained on
+            prefetcher = _Prefetcher(dataset, batch_size, rng, kind=kind, max_tokens=max_tokens, sampling=sampling,
+                                     pin=pin)
+        while step < steps:
             if step % 50 == 0 or (run / "PAUSE").exists():
                 _wait_if_paused(run, log, before_wait=save_before_wait, **guard)
-            items = [dataset.__getitem__(int(i), rng) for i in batch_index]
-            batch = _to_device(collate(items) if kind == "t2" else collate_corruptions(items), device)
+            host_batch, batch_rng_state = prefetcher.next()
+            batch = {k: v.to(device, non_blocking=True) for k, v in host_batch.items()}
             current_lr = _learning_rate(step, steps, lr, warmup_steps, schedule)
             for group in optimizer.param_groups:
                 group["lr"] = current_lr
@@ -406,13 +498,14 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                 max_tokens //= 2
                 meta["training"]["max_tokens"] = max_tokens
                 log(f"out of memory: halved the token budget to {max_tokens} and continuing")
+                prefetcher.close()
+                prefetcher = None
                 break                                                     # re-batch with the smaller budget
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
             with torch.no_grad():
                 decay = min(0.999, (1 + step) / (10 + step))
-                for e, p in zip(ema.parameters(), model.parameters()):
-                    e.lerp_(p, 1 - decay)
+                torch._foreach_lerp_(ema_parameters, model_parameters, 1 - decay)   # one call, not one per tensor
             step += 1
             if step % log_every == 0 or step >= steps:
                 batch_loss = loss.item()
@@ -435,6 +528,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                     on_checkpoint(step, path)
             if step >= steps:
                 break
+    if prefetcher is not None:
+        prefetcher.close()
     keep_awake(False)
     log("training complete")
     return {"steps": step, "best": best, "latest": str(latest)}
@@ -568,6 +663,55 @@ def load_generator(run: Path, checkpoint: str | None = None, device: str = "cuda
     return model, meta, load_stats(Path(meta["cache"])), path
 
 
+def _prompt_inputs(model: FlowT2, meta: dict, specs_prompts: list[tuple], device: str, text_cache: dict) -> None:
+    """Embed every joint name and prompt the requests need (once, shared through ``text_cache``)."""
+    from .data import embed_texts
+
+    names = {n for spec, _ in specs_prompts for n in joint_texts(spec, meta)}
+    prompts = {p for _, p in specs_prompts}
+    missing = sorted((names | prompts) - set(text_cache))
+    if missing:
+        text_cache.update(zip(missing, embed_texts(missing, device)))
+    if bool(getattr(model.net, "v2", False)):
+        new = sorted({p for p in prompts if ("tokens", p) not in text_cache})
+        if new:
+            states, lengths = embed_text_tokens(new, device)
+            text_cache.update({("tokens", p): (states[i], int(lengths[i])) for i, p in enumerate(new)})
+
+
+def _request_batch(model: FlowT2, meta: dict, stats: dict, spec, prompt: str, *, frames: int, text_cache: dict,
+                   prop_joints: list[str] | None, loop: bool, prefix: np.ndarray | None, props: list[dict] | None) -> dict:
+    """One request's model inputs, a batch of one (numpy)."""
+    from .features import graph_distances, skeleton_features
+
+    names = joint_texts(spec, meta)
+    flags = np.array([1.0 if prop_joints and j.joint_id in prop_joints else 0.0 for j in spec.joints])
+    if meta.get("training", {}).get("prop_dropout") == 1.0:
+        props = None
+    skeleton = skeleton_features(spec, prop_flags=flags)
+    root = skeleton_root(skeleton)
+    batch = {"skeleton": skeleton[None], "graph": graph_distances(spec)[None],
+             "names": np.stack([text_cache[n] for n in names])[None],
+             "joint_mask": np.ones((1, len(spec.joints)), np.float32),
+             "frame_mask": np.ones((1, frames), np.float32), "text": text_cache[prompt][None],
+             "has_text": np.ones(1, np.float32)}
+    if bool(getattr(model.net, "v2", False)):
+        states, length = text_cache[("tokens", prompt)]
+        batch.update(text_tokens=states.astype(np.float32)[None],
+                     text_token_mask=(np.arange(len(states)) < length).astype(np.float32)[None],
+                     family=np.array([family_index(spec.family)], np.int64), loop=np.array([float(loop)], np.float32))
+        categories, hands = prop_tokens(props)                   # what the asset holds (the Character Card's items)
+        batch.update(prop_category=np.array([categories], np.int64), prop_hand=np.array([hands], np.int64))
+        if prefix is not None:
+            known = np.zeros((1, frames), np.float32)
+            known[0, :len(prefix)] = 1.0
+            known_x = np.zeros((1, frames, len(spec.joints), CHANNELS), np.float32)
+            known_x[0, :len(prefix)] = normalize(np.asarray(prefix, np.float32), stats, root, spec.family)
+            batch.update(known=known, known_x=known_x)
+    batch["_root"] = root
+    return batch
+
+
 def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *, frames: int = 60, cfg: float = 3.0,
              steps: int = 40, seed: int = 0, device: str = "cuda", prop_joints: list[str] | None = None,
              text_cache: dict | None = None, loop: bool = False, prefix: np.ndarray | None = None,
@@ -576,50 +720,43 @@ def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *
 
     For a v2 model (``meta["v2"]``) the prompt's token states, the spec's family and ``loop`` condition the sample, and
     ``prefix`` (k, J, 12) raw features, the first k frames, are held while the rest is generated (continuation)."""
-    from .data import embed_texts
-    from .features import graph_distances, skeleton_features
+    requests = [dict(spec=spec, prompt=p, seed=seed, loop=loop, prefix=prefix, props=props, prop_joints=prop_joints)
+                for p in prompts]
+    return generate_batch(model, meta, stats, requests, frames=frames, cfg=cfg, steps=steps, device=device,
+                          text_cache=text_cache)
 
+
+def generate_batch(model: FlowT2, meta: dict, stats: dict, requests: list[dict], *, frames: int = 60, cfg: float = 3.0,
+                   steps: int = 40, device: str = "cuda", text_cache: dict | None = None,
+                   max_batch: int = 64) -> list[np.ndarray]:
+    """Features (frames, J, 12) for each request (``spec``, ``prompt``, ``seed``, optional ``loop``, ``prefix``,
+    ``props``, ``prop_joints``), sampled together: requests on one rig with the same inputs' shape share a batch, and
+    each starts from the noise its own seed gives a sample of one. Sampling one prompt at a time ran 80 batch-one forward
+    passes per clip, so the launch overhead, not the GPU, set the exam's pace (performance pass, 9 December)."""
     text_cache = {} if text_cache is None else text_cache
-    names = joint_texts(spec, meta)
-    missing = sorted({*names, *prompts} - set(text_cache))
-    if missing:
-        text_cache.update(zip(missing, embed_texts(missing, device)))
-    v2 = bool(getattr(model.net, "v2", False))
-    if v2:
-        new = sorted({p for p in prompts if ("tokens", p) not in text_cache})
-        if new:
-            states, lengths = embed_text_tokens(new, device)
-            text_cache.update({("tokens", p): (states[i], int(lengths[i])) for i, p in enumerate(new)})
-    flags = np.array([1.0 if prop_joints and j.joint_id in prop_joints else 0.0 for j in spec.joints])
-    if meta.get("training", {}).get("prop_dropout") == 1.0:
-        props = None
-    skeleton = skeleton_features(spec, prop_flags=flags)
-    root = skeleton_root(skeleton)
-    results = []
-    for prompt in prompts:
-        batch = {"skeleton": skeleton[None], "graph": graph_distances(spec)[None],
-                 "names": np.stack([text_cache[n] for n in names])[None],
-                 "joint_mask": np.ones((1, len(spec.joints)), np.float32),
-                 "frame_mask": np.ones((1, frames), np.float32), "text": text_cache[prompt][None],
-                 "has_text": np.ones(1, np.float32)}
-        if v2:
-            states, length = text_cache[("tokens", prompt)]
-            batch.update(text_tokens=states.astype(np.float32)[None],
-                         text_token_mask=(np.arange(len(states)) < length).astype(np.float32)[None],
-                         family=np.array([family_index(spec.family)], np.int64), loop=np.array([float(loop)], np.float32))
-            categories, hands = prop_tokens(props)               # what the asset holds (the Character Card's items)
-            batch.update(prop_category=np.array([categories], np.int64), prop_hand=np.array([hands], np.int64))
-            if prefix is not None:
-                known = np.zeros((1, frames), np.float32)
-                known[0, :len(prefix)] = 1.0
-                known_x = np.zeros((1, frames, len(spec.joints), CHANNELS), np.float32)
-                known_x[0, :len(prefix)] = normalize(np.asarray(prefix, np.float32), stats, root, spec.family)
-                batch.update(known=known, known_x=known_x)
-        batch = _to_device(batch, device)
-        generator = torch.Generator(device=device).manual_seed(seed)
-        with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
-            x = model.sample(batch, steps=steps, cfg=cfg, generator=generator)
-        results.append(denormalize(x.float().cpu().numpy()[0], stats, root, spec.family))
+    _prompt_inputs(model, meta, [(r["spec"], r["prompt"]) for r in requests], device, text_cache)
+    built = [_request_batch(model, meta, stats, r["spec"], r["prompt"], frames=frames, text_cache=text_cache,
+                            prop_joints=r.get("prop_joints"), loop=bool(r.get("loop", False)), prefix=r.get("prefix"),
+                            props=r.get("props")) for r in requests]
+    groups: dict[tuple, list[int]] = {}
+    for n, (request, inputs) in enumerate(zip(requests, built)):
+        key = tuple(sorted((k, v.shape) for k, v in inputs.items() if k != "_root"))   # items are independent
+        groups.setdefault(key, []).append(n)
+    results: list[np.ndarray | None] = [None] * len(requests)
+    for members in groups.values():
+        for chunk in (members[i:i + max_batch] for i in range(0, len(members), max_batch)):
+            batch = _to_device({k: np.concatenate([built[n][k] for n in chunk]) for k in built[chunk[0]] if k != "_root"},
+                               device)
+            shape = (1, frames, batch["skeleton"].shape[1], CHANNELS)
+            noise = torch.cat([torch.randn(shape, device=device,
+                                           generator=torch.Generator(device=device).manual_seed(requests[n]["seed"]))
+                               for n in chunk])
+            with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
+                x = model.sample(batch, steps=steps, cfg=cfg, noise=noise)
+            x = x.float().cpu().numpy()
+            for row, n in enumerate(chunk):
+                spec = requests[n]["spec"]
+                results[n] = denormalize(x[row], stats, built[n]["_root"], spec.family)
     return results
 
 

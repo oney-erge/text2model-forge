@@ -125,20 +125,28 @@ def exam_rig(prompt: dict[str, Any]):
     return make_rig(family, seed=9001)
 
 
-def run(generate_one, *, seeds: tuple[int, ...] = (1, 2, 3)) -> dict[str, Any]:
-    """The whole exam. ``generate_one(spec, prompt, seed, props)`` returns a ``MotionClip``."""
+def run(generate_one, *, seeds: tuple[int, ...] = (1, 2, 3), generate_many=None) -> dict[str, Any]:
+    """The whole exam. ``generate_one(spec, prompt, seed, props)`` returns a ``MotionClip``; ``generate_many``, given a
+    list of such requests (dicts), returns their clips in order, sampled together (performance pass, 10 December)."""
     from text2model_forge.articulation.motion import clip_world, joint_positions
     from text2model_forge.learn.motion_qualities import measure
 
     held: dict[str, list] = {}
     pairs: dict[str, dict[str, list]] = {}
     grips = []
+    plan = []
     for prompt in prompts():
         spec = exam_rig(prompt)
         props = [{"category": TWO_HANDED_PROPS[TWO_HANDED.index(prompt["prompt"])], "hand": "both", "grip": "two_hands"}] \
             if prompt["section"] == "two_handed" else None
+        plan.append((prompt, spec, props))
+    requests = [dict(spec=spec, prompt=prompt["prompt"], seed=seed, props=props)
+                for prompt, spec, props in plan for seed in seeds]
+    clips = iter(generate_many(requests) if generate_many is not None else
+                 [generate_one(r["spec"], r["prompt"], r["seed"], r["props"]) for r in requests])
+    for prompt, spec, props in plan:
         for seed in seeds:
-            clip = generate_one(spec, prompt["prompt"], seed, props)
+            clip = next(clips)
             if prompt["section"] == "two_handed":
                 sem = {j.semantic: n for n, j in enumerate(spec.joints) if j.semantic}
                 p = joint_positions(clip_world(spec, clip))

@@ -343,6 +343,9 @@ class WindowDataset:
             self.token_states = np.load(self.cache / "caption_tokens.npy", mmap_mode="r")
             self.token_lengths = np.load(self.cache / "caption_token_lengths.npy")
         self._skeleton_cache: dict[str, dict] = {}
+        # Windows kept in memory after their first read (a manifest window, already normalized): each training step read
+        # eight files from disk before (performance pass, 9 December). The arrays are read, never written.
+        self._windows: dict[int, np.ndarray] = {}
         self.held_out = sorted(held)
 
     def __len__(self) -> int:
@@ -366,28 +369,34 @@ class WindowDataset:
     def __getitem__(self, i: int, rng: np.random.Generator | None = None) -> dict:
         rng = rng or np.random.default_rng()
         clip = self.clips[i]
-        features = np.load(self.cache / clip["file"]).astype(np.float32)
-        frames = features.shape[0]
+        skeleton = self.skeleton(clip["skeleton"])
         if self.manifest:
-            if frames != self.window:
-                raise ValueError(f"{clip['clip']}: {frames} frames, the dataset's windows are {self.window}")
-            window, valid_frames = features, frames
+            x = self._windows.get(i)
+            if x is None:
+                features = np.load(self.cache / clip["file"]).astype(np.float32)
+                if features.shape[0] != self.window:
+                    raise ValueError(f"{clip['clip']}: {features.shape[0]} frames, the dataset's windows are {self.window}")
+                x = self._windows[i] = normalize(features, self.stats, skeleton["root"], clip.get("family"))
+            valid_frames = self.window
             caption = clip["caption"]
             if clip.get("persona_captions") and rng.random() < self.persona_probability:
                 caption = clip["persona_captions"][int(rng.integers(len(clip["persona_captions"])))]
             elif self.split == "train" and clip.get("paraphrases") and rng.random() < 0.5:
                 caption = clip["paraphrases"][int(rng.integers(len(clip["paraphrases"])))]
         else:
+            features = self._windows.get(i)
+            if features is None:
+                features = self._windows[i] = np.load(self.cache / clip["file"]).astype(np.float32)
+            frames = features.shape[0]
             start = int(rng.integers(0, max(frames - self.window, 0) + 1))
             window = features[start:start + self.window]
             valid_frames = window.shape[0]
             if valid_frames < self.window:
                 window = np.concatenate([window, np.repeat(window[-1:], self.window - valid_frames, axis=0)])
             caption = clip["caption"]
-        skeleton = self.skeleton(clip["skeleton"])
+            x = normalize(window, self.stats, skeleton["root"], clip.get("family"))
         text = self.caption_embeddings[self.caption_index[caption]]
         keep_text = rng.random() >= self.text_dropout
-        x = normalize(window, self.stats, skeleton["root"], clip.get("family"))
         item = {"x": x, "skeleton": skeleton["skeleton"], "graph": skeleton["graph"],
                 "names": skeleton["names"], "text": text * keep_text, "has_text": float(keep_text),
                 "frame_mask": (np.arange(self.window) < valid_frames).astype(np.float32)}

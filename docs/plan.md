@@ -2509,11 +2509,33 @@ reviewer.
 - **Designed for the builder:** winged humanoid, digitigrade humanoid, blob, tentacled; the kaiju's 100STYLE mapping.
 
 **M4 run plan** (reviewer, 8 December; runs only after the owner's GPU go). Each run is 31M (v2, 384 wide, 6 layers)
-for 50K steps: about 3 h at batch 8, with the exam every 10K steps.
+for 50K steps, with the exam every 10K steps. The first estimate, about 3 h a run, came from M1's 0.2 s a step, which
+included M1's exams.
+
+**Speed (performance pass, 10 December; owner: the GPU, not Python, must set the pace).** Measured on the CPU on M4's
+cache (`train/caches/t2-any-rt0-9423fa83d85c`, 13,849 training windows); no GPU run yet.
+
+| Part of a step | Before | After |
+| --- | --- | --- |
+| Batch building | 27 ms median, 69 ms p95, before every step (8 window files read from disk) | windows kept in memory (2.7 GiB), 0.5 ms; built on a background thread one step ahead (1.1 ms a batch) |
+| Optimizer and EMA | AdamW and the EMA launched kernels per tensor | fused AdamW; one `_foreach_lerp_` |
+| Norms and modulation | RMSNorm in 7 passes through float32, scale-and-shift and gated residuals in 2-3 | `F.rms_norm` (one fused CUDA kernel from PyTorch 2.8) and `torch.addcmul`; same parameters, identical results on the CPU |
+| Temperature guard | nvidia-smi started in the loop every 50 steps (0.1-0.2 s each) | read on a background thread |
+| Validation | a GPU sync per batch | one sync |
+| Exam | 274 samples one at a time: 21,920 batch-one forward passes, about 13 min | 19 batches by input shape, 1,520 passes; each sample keeps its own seed's noise |
+
+A median step is 21,600 tokens: 2.17 TFLOP forward and backward, about 34 ms of matrix work on the 5090, and about
+4,300 operations, most of them element-wise passes over 16-33 MB tensors (about 55 ms of memory traffic before the
+fusions). Estimate, to be measured: 45-75 ms a step, so 40-65 min a run plus about 1-2 min an exam, against about 3 h
+plus 13 min an exam before; the six runs in about 5-7 h instead of about 18 h. Further: `torch.compile` would fuse the
+rest, but needs Triton (`triton-windows`), not installed. Checks: the trainer gives bit-identical losses and weights
+before and after (18 steps with a resume); the prefetched batches equal the inline ones; batched sampling equals
+sampling alone (tests in `test_motion_t2_v2.py`, `test_exam_archetypes.py`; the PyTorch tests run in
+`t2mf-native/envs/motion`, where they pass, 159 of them).
 
 **Ready (9 December, evening).** The boards are decided (data plan 11E, "Board review") and every source is
-`ready_for_training`. The selection `train/releases/t2-any` is built and checked from 19 datasets (the intake joined):
-18,647 train, 3,234 val and 2,986 test windows. M4 waits only for the owner's GPU go. The owner chose keyframed motion as the default style for game
+`ready_for_training`. The selection `train/releases/t2-any` is built and checked from 20 datasets (the intake and the
+kaiju's 100STYLE walking styles joined): 18,992 train, 3,277 val and 3,033 test windows. M4 waits only for the owner's GPU go. The owner chose keyframed motion as the default style for game
 characters, and UAL1 stays benchmark-only.
 
 | Run | Command | What it answers |
@@ -2529,7 +2551,7 @@ characters, and UAL1 stays benchmark-only.
   sampling seeds, contrast pairs ≥ 90%, held items 100%. Add `creature-turn-v1` and `hit-v1` for the creature
   families' turns and hits.
 - **Order:** 1 and 2, then 3 (the gate needs it), then 4 to 6. The 120M run follows only if 31M passes.
-- **GPU:** about 18 hours for the six runs.
+- **GPU:** about 5-7 hours for the six runs after the performance pass (to be measured; about 18 hours before).
   - Before each run, check the GPU: WSL (Afterimage) idle, and Strata's 29 GB released.
   - Every run is capped at 400 W through `for fun/gpu-safety`.
 - **Data first.** `go t2-any --release` is one command (`--skip-datasets` works with it). It builds the release selection of the
