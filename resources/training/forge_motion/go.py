@@ -86,6 +86,14 @@ RECIPES = {
                   "save_every": 2500, "log_every": 100},
         "exam_every": 10000,
     },
+    "t1-d4": {
+        "milestone": "M3",
+        "what": "T1 (anatomy: parts, behaviour, joints, weights) on D4 v1, gated on the welded warrior statue",
+        "dataset": "train/t1-anatomy-data-v1", "run": "train/m3-t1-d4",
+        "train": {"kind": "t1", "steps": 30000, "batch": 8, "lr": 2e-4, "warmup": 1000, "schedule": "wsd",
+                  "points": 4096, "val_every": 2000, "exam_every": 5000, "log_every": 100},
+        "exam_every": 5000,
+    },
 }
 
 
@@ -266,6 +274,10 @@ def main() -> None:
         return
     spec = RECIPES[args.recipe]
     root = data_root()
+    if spec["train"]["kind"] == "t1":                       # M3: T1 on D4 (t1_d4); exits 75 when paused
+        from .t1_d4 import run_recipe
+
+        raise SystemExit(run_recipe(spec, args, root))
     if args.balanced_sampling and not args.release:
         parser.error("--balanced-sampling requires --release")
     if args.paired_props and not spec["train"].get("v2"):

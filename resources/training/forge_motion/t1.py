@@ -60,8 +60,9 @@ class PatchEncoder(nn.Module):
         self.mlp = nn.Sequential(nn.Linear(6, 128), nn.GELU(), nn.Linear(128, 256), nn.GELU(), nn.Linear(256, dim))
         self.position = nn.Sequential(nn.Linear(3, 128), nn.GELU(), nn.Linear(128, dim))
 
-    def forward(self, points: torch.Tensor, normals: torch.Tensor):
-        centres_index = farthest_point_sample(points, self.patches)
+    def forward(self, points: torch.Tensor, normals: torch.Tensor, centres_index: torch.Tensor | None = None):
+        if centres_index is None:                       # training passes them precomputed (t1_d4: a 512-step loop)
+            centres_index = farthest_point_sample(points, self.patches)
         centres = gather(points, centres_index)                               # (B, M, 3)
         distance = torch.cdist(centres, points)                               # (B, M, N)
         knn = distance.topk(self.k, largest=False).indices                    # (B, M, k)
@@ -93,8 +94,8 @@ class AnatomyModel(nn.Module):
         self.weight_point = nn.Linear(dim, dim)
         self.weight_joint = nn.Linear(dim, dim)
 
-    def forward(self, points: torch.Tensor, normals: torch.Tensor) -> dict:
-        tokens, centres = self.encoder(points, normals)
+    def forward(self, points: torch.Tensor, normals: torch.Tensor, centres_index: torch.Tensor | None = None) -> dict:
+        tokens, centres = self.encoder(points, normals, centres_index)
         tokens = self.transformer(tokens)
         distance = torch.cdist(points, centres)                               # (B, N, M)
         near = distance.topk(3, largest=False)
