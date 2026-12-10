@@ -81,7 +81,8 @@ def main_root_subset(parents: list[int], heads: np.ndarray) -> tuple[list[int], 
 
 
 def load_export(path: Path | str, *, family: str = "humanoid", forward: tuple[float, float, float] = (0.0, -1.0, 0.0),
-                semantic_overrides: dict[str, str] | None = None, main_root_only: bool = False) -> dict:
+                semantic_overrides: dict[str, str] | None = None, main_root_only: bool = False,
+                drop_unweighted_leaves: bool = False) -> dict:
     """``main_root_only`` keeps only the bones under the main root (``main_root_subset``): the clips come from the baked
     chain, and each dropped controller's skin weights go to the nearest kept bone, so the mesh stays skinnable."""
     path = Path(path)
@@ -104,6 +105,36 @@ def load_export(path: Path | str, *, family: str = "humanoid", forward: tuple[fl
         names = [names[b] for b in keep]
         parents = [new_index[parents[b]] if parents[b] >= 0 else -1 for b in keep]
         heads, tails, rest = heads[keep], tails[keep], rest[keep]
+    if drop_unweighted_leaves:
+        # Bones no vertex follows, with none below them that one does: IK pole targets and other helpers, which swing
+        # through the floor and the body's own space (Quaternius's animals: PoleTarget.L/R under the root). A root no
+        # vertex follows, with one child left, is a control bone too (the animals' "Body" drops 0.4 h below its rest
+        # while the skinned "Back" walks): its child becomes the root, from its own world matrices.
+        weighted = weights.sum(axis=0) > 1e-6
+        children: dict[int, list[int]] = {b: [] for b in range(len(names))}
+        for b, parent in enumerate(parents):
+            if parent >= 0:
+                children[parent].append(b)
+        memo: dict[int, bool] = {}
+
+        def carries(b: int) -> bool:
+            if b not in memo:
+                memo[b] = bool(weighted[b]) or any(carries(c) for c in children[b])
+            return memo[b]
+        sub = [b for b in range(len(names)) if parents[b] < 0 or carries(b)]
+        while True:
+            roots = [b for b in sub if parents[b] < 0 or parents[b] not in sub]
+            below = [b for b in sub if parents[b] in roots]
+            if len(roots) != 1 or weighted[roots[0]] or len(below) != 1:
+                break
+            sub.remove(roots[0])
+        if len(sub) < len(names):
+            new_index = {old: new for new, old in enumerate(sub)}
+            keep = [keep[b] for b in sub]
+            weights = weights[:, sub]
+            names = [names[b] for b in sub]
+            parents = [new_index[parents[b]] if parents[b] in new_index else -1 for b in sub]
+            heads, tails, rest = heads[sub], tails[sub], rest[sub]
     defs = _template_defs()
     overrides = {**joint_named_overrides(names), **(semantic_overrides or {})}
     fwd = _unit(np.asarray(forward, dtype=np.float64))

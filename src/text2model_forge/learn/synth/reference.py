@@ -346,6 +346,65 @@ def repair_pops(clip: MotionClip, *, max_deg: float = 45.0, half_width: int = 3)
                       root_translation=clip.root_translation, name=clip.name, source=clip.source, licence=clip.licence)
 
 
+def leg_joints(spec: ArticulationSpec, family: str) -> list[str]:
+    """Every joint two-bone planting can turn: each leg's effector, the two bones above it and the joints below it."""
+    parents = {j.joint_id: j.parent_id for j in spec.joints}
+    children = spec.children()
+    out: list[str] = []
+    for foot in feet_of(spec, family):
+        chain, joint = [foot], parents.get(foot)
+        for _ in range(2):
+            if joint is None:
+                break
+            chain.append(joint)
+            joint = parents.get(joint)
+        stack = list(children.get(foot, []))
+        while stack:
+            child = stack.pop()
+            chain.append(child)
+            stack.extend(children.get(child, []))
+        out.extend(j for j in chain if j not in out)
+    return out
+
+
+def repair_snaps(clip: MotionClip, joint_ids: list[str], *, min_deg: float = 20.0, ratio: float = 3.0,
+                 half_width: int = 3) -> MotionClip:
+    """Ease the frames where a joint turns far faster than it usually does in this clip.
+
+    Planting a stance foot with two-bone IK can straighten a knee in one or two frames when the lock point sits at the
+    edge of the leg's reach (board review, 9 December: walk_cautious turned the knee 17 then 43 degrees, under
+    ``repair_pops``' 50). A frame is a snap when its step exceeds ``min_deg`` and ``ratio`` times the joint's 90th
+    percentile step, so a gallop or a kick, fast all through, keeps its motion."""
+    from ...articulation.motion import quat_slerp
+
+    if clip.frames < 3:
+        return clip
+    rotations = clip.rotations.copy()
+    for joint_id in joint_ids:
+        if joint_id not in clip.joint_ids:
+            continue
+        k = clip.joint_ids.index(joint_id)
+        steps = np.degrees(2 * np.arccos(np.abs(np.sum(rotations[1:, k] * rotations[:-1, k], axis=-1)).clip(0, 1)))
+        limit = max(min_deg, ratio * float(np.percentile(steps, 90)))
+        snaps = np.flatnonzero(steps > limit)
+        if not len(snaps):
+            continue
+        groups, start = [], snaps[0]
+        for previous, t in zip(snaps[:-1], snaps[1:]):
+            if t - previous > half_width:
+                groups.append((start, previous))
+                start = t
+        groups.append((start, snaps[-1]))
+        for first, last in groups:
+            a, b = max(0, first - half_width), min(clip.frames - 1, last + 1 + half_width)
+            w = np.linspace(0.0, 1.0, b - a + 1)
+            w = w * w * (3 - 2 * w)
+            rotations[a:b + 1, k] = quat_slerp(np.tile(rotations[a, k], (len(w), 1)),
+                                               np.tile(rotations[b, k], (len(w), 1)), w)
+    return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations,
+                      root_translation=clip.root_translation, name=clip.name, source=clip.source, licence=clip.licence)
+
+
 def lift_tail(spec: ArticulationSpec, clip: MotionClip, *, clearance_h: float = 0.01, max_deg: float = 60.0) -> MotionClip:
     """Raise a tail that would go through the ground, by the smallest equal pitch on every tail joint, per frame.
 

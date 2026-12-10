@@ -41,6 +41,7 @@ from .rigs import body_scale, make_rig
 
 WINDOW = 120
 FPS = 30.0
+BLEND_DEG_S = 300.0                               # fastest mean joint turn a blend between two clips may ask for
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,7 @@ class Recipe:
     source_turn: tuple[tuple[str, float], ...] = ()  # the yaw a source's footwork is made for: (("Turn_Left", 90.0), ...)
     short_clip: bool = False                     # under 0.5 s of action: judged by its action rule, not the envelope (11D)
     damp: float = 1.0                            # the pelvis's rotation, scaled toward rest (a legless body's tail hangs from it)
+    levels: tuple[str, ...] = ()                 # rig detail levels this recipe may go on ("L2", "L3"); empty: any
 
     @property
     def key(self) -> str:
@@ -311,7 +313,10 @@ RECIPES: dict[str, dict[str, Recipe]] = {
         Recipe("die", ("snake:Death",), lead="in", checks=("no_glitch", "smooth")),
     )},
     "arthropod": {r.key: r for r in (
-        Recipe("walk_forward", ("spider:Walk",), loop=True, walk=True, lead="none", checks=STANDING, speed_words=True),
+        # Not on L1: its legs end at the tibia, with no ankle on the ground (rigs.DEFAULT_LEVEL), and planting those
+        # tips splayed every L1 walk flat (board review, 9 December).
+        Recipe("walk_forward", ("spider:Walk",), loop=True, walk=True, lead="none", checks=STANDING, speed_words=True,
+               levels=("L2", "L3")),
         Recipe("idle", ("spider:Idle",), loop=True, lead="none", checks=GROUND),
         Recipe("bite", ("spider:Bite", "spider:Attack"), checks=GROUND),
         Recipe("hit_react", ("spider:Hit",), checks=GROUND),
@@ -498,7 +503,12 @@ def chain(a: MotionClip, b: MotionClip, fade_s: float = 0.3, *, carry_height: bo
     idle lead-in whose hips stood a little higher."""
     from ...articulation.motion import quat_slerp
 
-    fade = min(max(1, round(fade_s * a.fps)), a.frames - 1, b.frames - 1)
+    # A large pose change gets a longer blend: no joint turns faster than BLEND_DEG_S on average (board review,
+    # 9 December: Help_Two_Arms ends with both arms overhead, and the 0.3 s fade to idle dropped them 150 degrees in
+    # 9 frames). A blend never runs past 1 s, so the action keeps its frames.
+    gap = float(np.degrees(2 * np.arccos(np.abs(np.sum(a.rotations[-1] * b.rotations[0], axis=-1)).clip(0, 1))).max())
+    fade = max(round(fade_s * a.fps), min(int(np.ceil(gap / BLEND_DEG_S * a.fps)), round(a.fps)))
+    fade = min(max(1, fade), a.frames - 1, b.frames - 1)
     w = np.linspace(0, 1, fade)
     w = w * w * (3 - 2 * w)
     head, tail = a.rotations[-fade:], b.rotations[:fade]
@@ -720,6 +730,7 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
         core = add_travel(core, max(speed, 0.0))
         feet = R.feet_of(spec, family)
         core = plant_contacts(core, spec, feet, detect_contacts(spec, core, feet))
+        core = R.repair_snaps(core, R.leg_joints(spec, family))      # a knee the planting straightened in a frame
     elif recipe.travel:
         v = float(rng.uniform(*recipe.travel))
         params["travel_h_s"] = round(v, 3)
@@ -1100,6 +1111,11 @@ def body_of(rig_id: str) -> str:
     return parts[3] if len(parts) > 3 and parts[0] == "humanoid" else ""
 
 
+def level_of(rig_id: str) -> str:
+    """The rig's detail level ("arthropod-s112-L1" -> "L1")."""
+    return next((part for part in rig_id.split("-") if len(part) == 2 and part[0] == "L" and part[1].isdigit()), "")
+
+
 def cap_rows(out: Path, manifest: list[dict], rejected: list[dict]) -> list[dict]:
     """D2.1's action cap (8.7, ``profile_d21.cap_actions``, the same rule and order) on the train rows: a cut row's
     files are deleted and it is recorded as a rejection, so the set passes the shared verifier."""
@@ -1150,6 +1166,8 @@ def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int =
         for key, recipe in recipes.items():
             action = recipe.action
             if recipe.bodies and body not in recipe.bodies:
+                continue
+            if recipe.levels and level_of(rig_id) not in recipe.levels:
                 continue
             for k in range(per_rig):
                 clip_id = f"{rig_id}-{key}-{k}"

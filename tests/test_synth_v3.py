@@ -245,6 +245,41 @@ def test_a_tiled_cycle_carries_its_travel_but_not_its_height(dragon_reference) -
     assert tiled.root_translation[-1, 0] > 1.5                # the travel carries on
 
 
+def _steps(rotations: np.ndarray) -> np.ndarray:
+    return np.degrees(2 * np.arccos(np.abs(np.sum(rotations[1:] * rotations[:-1], axis=-1)).clip(0, 1)))
+
+
+def test_a_knee_snap_after_planting_is_eased_but_a_fast_swing_is_kept() -> None:
+    # Board review, 9 December: planting straightened a knee 17 then 43 degrees in two frames, under the 50 degree
+    # pop repair. Steady 4 degree steps with that snap in the middle; a second joint swings 30 degrees every frame.
+    angles = np.cumsum([4.0] * 40)
+    angles[20:] += 17.0
+    angles[21:] += 43.0
+    fast = np.cumsum([30.0] * 40)
+    rotations = np.stack([np.stack([_turn(a) for a in angles]), np.stack([_turn(a) for a in fast])], axis=1)
+    clip = _clip(rotations)
+    out = R.repair_snaps(clip, ["j0", "j1"])
+    assert _steps(out.rotations[:, 0]).max() < 20.0
+    assert np.allclose(out.rotations[:, 1], clip.rotations[:, 1])
+
+
+def test_a_blend_across_a_large_pose_change_turns_no_joint_too_fast() -> None:
+    # Board review, 9 December: arms overhead to idle in a 0.3 s fade turned the shoulders 25 degrees a frame.
+    a = _clip(np.stack([_turn(150.0)] * 40)[:, None])
+    b = _clip(np.stack([_turn(0.0)] * 40)[:, None])
+    joined = v3.chain(a, b)
+    assert _steps(joined.rotations[:, 0]).max() <= 1.7 * v3.BLEND_DEG_S / 30.0    # smoothstep peaks at 1.5x the mean
+    small = v3.chain(_clip(np.stack([_turn(10.0)] * 40)[:, None]), b)
+    assert small.frames == 80 - 9                                                  # a small change keeps the 0.3 s fade
+
+
+def test_the_spider_walk_is_kept_off_rigs_without_an_ankle() -> None:
+    # Board review, 9 December: planting an L1 spider's tibia tips splayed every L1 walk flat.
+    walk = v3.RECIPES["arthropod"]["walk_forward"]
+    assert v3.level_of("arthropod-s112-L1") == "L1" and v3.level_of("humanoid-s104-L2-ogre") == "L2"
+    assert "L1" not in walk.levels and set(walk.levels) == {"L2", "L3"}
+
+
 # --------------------------------------------------------------------------- variants and acceptance
 
 

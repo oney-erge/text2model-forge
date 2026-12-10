@@ -2512,8 +2512,8 @@ reviewer.
 for 50K steps: about 3 h at batch 8, with the exam every 10K steps.
 
 **Ready (9 December, evening).** The boards are decided (data plan 11E, "Board review") and every source is
-`ready_for_training`. The selection `train/releases/t2-any` is built and checked: 18,435 train, 3,203 val and 3,003 test
-windows. M4 waits only for the owner's GPU go. The owner chose keyframed motion as the default style for game
+`ready_for_training`. The selection `train/releases/t2-any` is built and checked: 18,436 train, 3,208 val and 2,982 test
+windows (rebuilt after the builder pass of 9 December, night). M4 waits only for the owner's GPU go. The owner chose keyframed motion as the default style for game
 characters, and UAL1 stays benchmark-only.
 
 | Run | Command | What it answers |

@@ -77,9 +77,9 @@ failed step: report it.
 | D4 | CPU pilot has six geometry-checked candidate records from three rights-resolved humanoids. Headless voxel fusion made tiny disconnected fragments in three variants. The cleanup alternates preserve one connected mesh, joint containment, skin weights, and the part labels. | Build the larger set with the planned five-prop holdout and visual review. The six pilot records remain review evidence. See `t1-anatomy-data-v1/cpu-pilot-20261206/REPORT.md`. |
 | D5 | The owner approved all 100 open prompts on 6 December. The current nine rigs and prompts are frozen. An exact holdout audit of 10,599 saved windows, 329 M1 cache skeletons and 31,555 text records found no frozen-rig or open-prompt matches. One of 156 canonical UniMate pairs was run as a CPU smoke test and its clip hash is excluded. | Complete the 156-pair baseline on the queued GPU run after M1. Recheck overlap on the full D2.1 manifest and later add held-out UniML3D rigs. The audit and CPU sample are in `exam-set-v1/review/audit-20261206/`. |
 | D6 synthetic | v1 trot 51/65, strike 64/65. The owner-board audit (6 December) verified 20/28 agreement and 4/24 false accepts among accepted clips with owner decisions. All four received full visual scores for the action and missed a requested style. Saved cases and frames are in `d6-pilot-v1/review/audit-20261206/`. v2 style calibration was unfit, and v2 stopped for GPU memory before producing a clip. | Retest the already authorized unstyled v2 pilot on an idle GPU and score its blind board before scaling D6 (11A). |
-| D6 v3 | `ready_for_training` (9 December): 3,197 rows over seven families (dragon 660, quadruped 830, bird 420, serpent 299, arthropod 328, marine 180, kaiju 480), regenerated after the grounding fixes (11E, "Board review") and verified. The board review rejected the arthropod walk (4 variants sprawl flat) and 11 single clips: 52 rows. | The arthropod walk's flat-legged variants (a rig check), then a new board for it. |
+| D6 v3 | `ready_for_training` (9 December): 3,204 rows over seven families (dragon 660, quadruped 830, bird 420, serpent 299, arthropod 335, marine 180, kaiju 480), regenerated after the grounding and snap fixes (11E, "Board review" and "Builder pass") and verified. The board review rejected the arthropod walk (6 variants drag a foot) and single clips: 53 rows. | Planting that misses a spider foot's contact (generator), then the walk again. |
 | D6 v3 fills | `ready_for_training` (9 December): 815 rows over eight sets, regenerated after the grounding fixes and verified; every action passed its board, 5 single clips rejected. | none |
-| D7 characters | `ready_for_training` (9 December): human set 2,436 rows, floating set 417 rows, regenerated after the grounding fixes and verified. The board review rejected walk_cautious (a knee snap) and gesture_help (finger and hand snaps) and 3 single clips: 56 rows. | The pop repair for one-frame knee and chain snaps (builder), then those two recipes again. |
+| D7 characters | `ready_for_training` (9 December): human set 2,431 rows, floating set 410 rows, regenerated after the grounding and snap fixes and verified. The board review rejected walk_cautious (the planting IK flips the knee) and gesture_help (two-arm clips drop the arms fast) and single clips: 65 rows. | A knee-flip guard in two-bone IK (shared code: reviewer), then those two recipes again. |
 
 **D2.1 measured trial audit (6 December).** The trial is separate from the full run. Its 7,010 rows come from
 2,317 takes and 14 groups (SAM 6,630 rows from 12 groups; motion matching 380 rows from 2 groups). The verifier
@@ -2810,6 +2810,23 @@ the monster rigs repeat one performance (one performance ID), and its 9 UAL2 row
 
 **Follow-ups.** Pop repair for one-frame knee and chain snaps (builder); D2.1 re-windowing of the rejected actions
 (reviewer rule, data worker); the intake fixes (data worker); the arthropod flat-legged rigs.
+
+### Builder pass (9 December, night)
+
+The owner asked for all builder and data work now, leaving only the GPU. Evidence: `train/board_review/`.
+
+| Work | Result |
+| --- | --- |
+| Leg snaps after planting | `reference.repair_snaps` eases a leg joint's step above 20 degrees and 3x its 90th percentile, after `plant_contacts` in walks. Walk knee steps fell from 49 to 20 degrees, but walk_cautious still swings the leg through in a few frames: the two-bone IK flips the knee. It stays rejected; the guard belongs in `articulation/ik.py` (reviewer). |
+| Blends across large pose changes | `chain` lengthens a blend so no joint turns faster than 300 degrees a second on average (cap 1 s). gesture_help's two-arm clips still drop the arms faster than its one-arm clips; it stays rejected. |
+| Spider walk | Kept off L1 rigs (`Recipe.levels`): L1 legs end at the tibia, and planting those tips splayed every L1 walk flat. Six L2/L3 walks still drag a foot at walking speed (contact missed on eight legs); the walk stays rejected. |
+| Regeneration | All 17 synthetic sets again, same seeds, each verified; the boards rebuilt and decided by the same rules (`apply_summary.json`). |
+| Intake | KayKit does not sink: its "root" control bone sits under the floor while the feet stand on it (the 19 earlier rejections were wrong and are withdrawn). The monster Duck, Wave, Idle and Flying_Idle clips are one performance each on 7-11 bodies (speed curves correlate 0.98-1.00): each is now one group in one split, with one extra Duck and one extra Wave body cut for the 15% cap. KayKit's Tools Chop and Chopping now say "chops wood with an axe". Verify passes; 81 rows kept, the 9 UAL2 rows rejected by rule 1.3. It is not in the M4 recipe; adding it is the reviewer's call. |
+| D2.1 rejected actions | A measured proposal (`rewindow_proposal.jsonl`, sheets `rewindow__<action>.png`): sit 43 of 234 windows show the pelvis dropping, crouch 22 of 76, get_up 20 of 36, fall 7 of 11, attack_strike 44 of 54, attack_thrust 4 of 6, fly_flap 12 of 12 (too loose: two wing-held clips pass), dive 0. The pictures support get_up and fall fully, sit and crouch mostly. The rule is a measurement definition, so the rows stay rejected until the reviewer confirms it. |
+| Animal Pack | `load_export(drop_unweighted_leaves=True)` drops IK pole targets and re-roots a skinless control root at its one child (tests in `test_any_motion.py`). 40 windows from 35 takes verify (`forge-animals-20261209/d21`, `ready_for_review`); 90 takes still fail `below_ground`: the legs end at the lower-leg bone with no hoof joint, and gallop tails swing 0.3 h under the floor. How to ground such rigs is a reader decision (reviewer). |
+| Not started | The kaiju's 100STYLE styles and the four new families (winged humanoid, digitigrade, blob, tentacled): multi-hour builder work each. |
+
+The release `train/releases/t2-any` was rebuilt: 18,436 train, 3,208 val and 2,982 test windows, `ready_for_training`.
 
 ## 12. Handoff to training
 

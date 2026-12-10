@@ -368,6 +368,33 @@ def _helper_root_export(tmp_path):
     return path
 
 
+def test_unweighted_helper_bones_under_the_root_are_dropped(tmp_path):
+    # Quaternius's animals keep IK pole targets under the main root; no vertex follows them and they swing below the
+    # floor (board review, 9 December: they made 115 of 152 animal takes fail "below_ground").
+    import json as _json
+
+    from text2model_forge.articulation.blend_import import load_export
+
+    names = ["Body", "Back", "Head", "PoleTarget"]
+    parents = [-1, 0, 1, 0]
+    heads = np.array([[0, 0, 1.0], [0, 0, 1.3], [0, 0, 1.6], [0.5, 0, -0.2]])
+    rest = np.tile(np.eye(4), (4, 1, 1))
+    rest[:, :3, 3] = heads
+    weights = np.zeros((3, 4))
+    weights[0, 1], weights[1, 2], weights[2, 1] = 1.0, 1.0, 1.0          # Body and PoleTarget carry no skin
+    path = tmp_path / "animal.npz"
+    np.savez(path, vertices=np.zeros((3, 3)), faces=np.zeros((0, 3), dtype=int), bone_names=np.array(names),
+             bone_parents=np.array(parents), bone_heads=heads, bone_tails=heads + [0, 0, 0.3], bone_rest=rest,
+             bone_deform=np.ones(4, bool), weights=weights, fps=np.array(24.0), action_0=np.tile(rest, (4, 1, 1, 1)))
+    path.with_suffix(".json").write_text(_json.dumps({"actions": [{"key": "action_0", "name": "Walk"}]}), encoding="utf-8")
+    assert [j.joint_id for j in load_export(path, family="quadruped")["spec"].joints] == names     # kept by default
+    out = load_export(path, family="quadruped", drop_unweighted_leaves=True)
+    # The pole target goes; then the skinless "Body" root has one child left, which becomes the root.
+    assert [j.joint_id for j in out["spec"].joints] == ["Back", "Head"]
+    assert out["spec"].joints[0].parent_id is None
+    assert out["clips"]["Walk"].rotations.shape[1] == 2 and out["weights"].shape == (3, 2)
+
+
 def test_main_root_only_keeps_the_baked_chain_and_folds_controller_weights(tmp_path):
     from text2model_forge.articulation.blend_import import load_export
 
