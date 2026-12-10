@@ -244,6 +244,34 @@ def test_the_prefetched_batches_are_the_ones_the_loop_drew_inline(tmp_path, monk
         prefetcher.close()
 
 
+def test_no_batch_of_one_reaches_a_compiled_model(tmp_path, monkeypatch) -> None:
+    # 10 December, M4 run 1: an epoch's leftover clip made a batch of one at step 3143; torch.compile specialises size-1
+    # dimensions, so it recompiled and the GPU sat idle for about 100 s. Training and validation never batch one clip.
+    from forge_motion.train import _bucketed_batches, validation_loss
+
+    clips = [{"split": "train", "family": "quadruped", "caption": "a quadruped trots", "loop": n % 2 == 0} for n in range(7)]
+    cache = write_cache(tmp_path / "cache", parents=spider(legs=6, segments=3, toes=8), clips=clips)
+    monkeypatch.setattr("forge_motion.data.MIN_FAMILY_WINDOWS", 5)
+    compute_stats(cache, family_root=True)
+    dataset = WindowDataset(cache, split="train", v2=True, known_probability=0.5)
+    rng = np.random.default_rng(3)
+    for _ in range(5):
+        batches = _bucketed_batches(dataset, 2, rng, max_tokens=None)
+        assert min(len(b) for b in batches) >= 2
+        assert sorted(int(i) for b in batches for i in b) == list(range(7))   # every clip once an epoch
+
+    class Recorder:
+        sizes: list[int] = []
+
+        def loss(self, batch, **_):
+            self.sizes.append(len(batch["x"]))
+            return torch.tensor(1.0)
+
+    recorder = Recorder()
+    assert validation_loss(recorder, dataset, "cpu", batch_size=3) == 1.0
+    assert sum(recorder.sizes) == 7 and min(recorder.sizes) >= 2
+
+
 def test_batched_sampling_gives_each_request_the_motion_it_gets_alone(monkeypatch) -> None:
     # Performance pass, 9 December: the exam samples its cases together. Each request keeps its own seed's noise, so a
     # clip is the same (to float rounding) whether it is sampled alone or in a batch with other rigs and prompts.

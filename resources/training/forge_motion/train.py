@@ -55,6 +55,10 @@ def _bucketed_batches(dataset: WindowDataset, batch_size: int, rng: np.random.Ge
     With ``max_tokens``, a batch also stops growing once ``clips x window x joints`` would exceed
     it, so a batch of 128-joint skeletons is smaller than one of 22-joint humanoids and peak
     memory stays bounded (spatial attention memory grows with joints squared).
+
+    A single clip left over at the end joins the batch before it. torch.compile treats a size-1
+    dimension as a special case, so a batch of one recompiled the model and left the GPU idle for
+    about 100 s (M4 run 1, step 3143, 10 December).
     """
     used = getattr(dataset, "joints_used", None)       # v2 joint dropout caps a big skeleton's tokens while training
     joints = np.array([used(c) if used else dataset.skeletons[c["skeleton"]]["joints"] for c in dataset.clips])
@@ -69,7 +73,9 @@ def _bucketed_batches(dataset: WindowDataset, batch_size: int, rng: np.random.Ge
             batches.append(np.asarray(current))
             current = []
         current.append(index)
-    if current:
+    if len(current) == 1 and batches:
+        batches[-1] = np.append(batches[-1], current)
+    elif current:
         batches.append(np.asarray(current))
     rng.shuffle(batches)
     return batches
@@ -314,8 +320,11 @@ def validation_loss(model: FlowT2, dataset: WindowDataset, device: str, *, batch
     devices = [torch.device(device).index or 0] if device.startswith("cuda") and torch.cuda.is_available() else []
     with torch.random.fork_rng(devices=devices):
         torch.manual_seed(seed)
-        for start in range(0, len(dataset), batch_size):
-            items = [dataset.__getitem__(i, rng) for i in range(start, min(start + batch_size, len(dataset)))]
+        starts = list(range(0, len(dataset), batch_size))
+        if len(starts) > 1 and len(dataset) - starts[-1] == 1:
+            starts.pop()                                                    # no batch of one: it recompiles a compiled model
+        for start, end in zip(starts, starts[1:] + [len(dataset)]):
+            items = [dataset.__getitem__(i, rng) for i in range(start, end)]
             batch = _to_device(collate(items), device)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.startswith("cuda")):
                 loss = model.loss(batch, root_loss_weight=root_loss_weight,
