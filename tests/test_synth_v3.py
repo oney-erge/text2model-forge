@@ -273,6 +273,27 @@ def test_a_blend_across_a_large_pose_change_turns_no_joint_too_fast() -> None:
     assert small.frames == 80 - 9                                                  # a small change keeps the 0.3 s fade
 
 
+def test_a_kaiju_driven_by_a_person_keeps_its_own_lean() -> None:
+    # Data plan 11D: 100STYLE walks on a kaiju. Aligned bone to bone, the kaiju copied the person's upright spine and
+    # its tail hung to the floor; rest-relative, a person standing still leaves the kaiju in its own rest pose.
+    person, kaiju = make_rig("humanoid", seed=3), make_rig("kaiju", seed=3)
+    R.ROLE_MAPS["test/person"] = {s: j.joint_id for j in person.joints for s in [j.semantic] if s}
+    still = MotionClip(fps=30.0, joint_ids=[j.joint_id for j in person.joints],
+                       rotations=np.tile([0.0, 0.0, 0.0, 1.0], (2, len(person.joints), 1)), root_translation=np.zeros((2, 3)))
+    mapping = R.role_mapping("test/person", kaiju)
+    try:
+        relative, _ = retarget(still, person, kaiju, mapping=mapping, relative=True)
+        aligned, _ = retarget(still, person, kaiju, mapping=mapping)
+    finally:
+        R.ROLE_MAPS.pop("test/person", None)
+    rest = joint_positions(rest_world(kaiju))
+    ids = [j.joint_id for j in kaiju.joints]
+    spine = [ids.index(j.joint_id) for j in kaiju.joints if j.semantic in ("pelvis", "head")]
+    lean = lambda p: float(np.linalg.norm((p[spine[1]] - p[spine[0]])[:2]))          # noqa: E731
+    assert abs(lean(joint_positions(clip_world(kaiju, relative))[0]) - lean(rest)) < 1e-6
+    assert abs(lean(joint_positions(clip_world(kaiju, aligned))[0]) - lean(rest)) > 0.02   # bent toward the person
+
+
 def test_the_spider_walk_is_kept_off_rigs_without_an_ankle() -> None:
     # Board review, 9 December: planting an L1 spider's tibia tips splayed every L1 walk flat.
     walk = v3.RECIPES["arthropod"]["walk_forward"]

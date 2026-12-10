@@ -76,7 +76,9 @@ RECIPES = {
                      # The intake (data plan 11E, 9 December): KayKit weapon attacks, blocks and casts (CC0), Quaternius
                      # monsters (CC0) and RoboMoCap walks (CC BY 4.0), board-reviewed. Skip with --skip-datasets
                      # review-corpus.
-                     "train/forge-curation-20261208-v1/review-corpus"],
+                     "train/forge-curation-20261208-v1/review-corpus",
+                     # Kaiju walking styles from 100STYLE (CC BY 4.0; data plan 11E), board-reviewed.
+                     "train/d6-v3/kaiju-style"],
         "run": "train/m4-t2-any",
         "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,
                   "family_root_stats": True, "text_tokens": True},

@@ -88,7 +88,7 @@ def _bone_direction(spec: ArticulationSpec, world: np.ndarray, joint_id: str, ma
 
 def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpec, *,
              mapping: dict[str, str] | None = None, scale_root: bool = True,
-             reversed_chains: bool = False) -> tuple[MotionClip, dict]:
+             reversed_chains: bool = False, relative: bool = False) -> tuple[MotionClip, dict]:
     """Return the clip on ``target`` plus a report of matched and unmatched joints.
 
     Both skeletons must use world-aligned binds (identity bind rotations), as every rig built by
@@ -98,6 +98,10 @@ def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpe
     head mapped onto one rooted behind the neck), align the target to the reversed source direction. A body segment
     turns the same whichever end is its parent, so its rotation carries over; aligning to the forward direction would
     flip the segment end for end.
+
+    ``relative``: each target bone keeps its own rest direction and turns by its source bone's rotation since rest,
+    instead of taking the source bone's direction. For bodies built differently from their source: a kaiju driven by a
+    person (data plan 11D) keeps its forward lean and zigzag legs; aligned, it stood upright with its tail on the floor.
     """
     for spec, label in ((source, "source"), (target, "target")):
         if any(not np.allclose(j.rotation_xyzw, (0.0, 0.0, 0.0, 1.0), atol=1e-6) for j in spec.joints):
@@ -132,6 +136,10 @@ def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpe
         i = s_index[source_id]
         # Source rest rotation is identity in world-aligned binds; the delta is the world rotation.
         delta = s_world[:, i, :3, :3] @ s_rest[i, :3, :3].T
+        if relative:
+            alignments[joint.joint_id] = 0.0
+            world_rotation[:, j] = delta
+            continue
         d_target = _bone_direction(target, t_rest, joint.joint_id, set(mapping))
         d_source = None
         alignment = None

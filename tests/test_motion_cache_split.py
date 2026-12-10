@@ -157,6 +157,18 @@ def test_a_ual2_clip_that_mesh2motion_also_carries_shares_its_performance_id():
     assert _performance(own, {})[0] == "quaternius-ual2/ual2_standard_rm:treechopping_loop"
 
 
+def test_a_100style_take_on_a_kaiju_shares_the_take_performance_id():
+    # Data plan 11E, 9 December: kaiju walking styles retarget 100STYLE takes that D2.1 also holds on people. Under one ID
+    # per rig, all 435 kaiju rows were one performance and went to test together; the same take must be one performance.
+    from forge_motion.release import _performance
+
+    person = {"row_id": "p", "source_id": "100style", "take_id": "100style-Proud_FW", "lineage": {"derived": False}}
+    kaiju = {"row_id": "k", "lineage": {"reference": "100style/human:100style-Proud_FW", "params": {}}}
+    other = {"row_id": "o", "lineage": {"reference": "100style/human:100style-Sad_FW", "params": {}}}
+    assert _performance(kaiju, {})[0] == _performance(person, {})[0] == "100style:100style-Proud_FW"
+    assert _performance(other, {})[0] != _performance(kaiju, {})[0]
+
+
 def test_a_frozen_exam_rig_is_recognised_whatever_file_it_came_from(tmp_path):
     # Reviewer, 9 December: UAL2's takes are on benchmark rig 2 (the UAL mannequin): the same joints and rest pose, but a
     # different spec file (its source fields differ), so the exact-hash check let them through into validation.

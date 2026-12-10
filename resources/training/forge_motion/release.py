@@ -39,6 +39,11 @@ def _performance(row: dict, rows: dict[str, dict]) -> tuple[str, set[str]]:
         original, inherited = _performance(rows[parent], rows)
         return original, inherited | extras | ({primary} if primary else set())
     if primary:
+        rig, _, clip = primary.rpartition(":")
+        if rig in TAKE_RIGS:
+            # A reference rig whose clips are a source's own takes: the performance is that take's, as on the source's
+            # own rows ("100style:<take>"), so a take used on people and on a kaiju sits in one split.
+            return f"{TAKE_RIGS[rig]}:{clip}", extras | {primary}
         return _reference(primary), extras | {primary}
     take = row["take_id"]
     if row["source_id"] == "aistpp":
@@ -51,7 +56,9 @@ def _performance(row: dict, rows: dict[str, dict]) -> tuple[str, set[str]]:
 
 
 # Bumped whenever the selection rules change, so a saved selection built under older rules is rebuilt, not reused.
-RULES_VERSION = "2026-12-09b: frozen exam rigs by structure; UAL2 performances shared with Mesh2Motion"
+RULES_VERSION = "2026-12-09c: frozen exam rigs by structure; UAL2 performances shared with Mesh2Motion; take rigs"
+# Reference rigs whose clips are takes of a source in the release (data plan 11E: 100STYLE walks on kaiju bodies).
+TAKE_RIGS = {"100style/human": "100style"}
 
 
 def skeleton_key(spec_json: str) -> str:

@@ -1145,14 +1145,19 @@ def motion_fingerprint(clip: MotionClip) -> str:
 
 def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int = 7, actions: list[str] | None = None,
         reference_dir: Path | None = None, log=print, recipes: dict[str, Recipe] | None = None,
-        reference_key: str | None = None, subjects: tuple[str, ...] = (), first_seed: int = 100) -> dict:
+        reference_key: str | None = None, subjects: tuple[str, ...] = (), first_seed: int = 100,
+        references: dict[str, dict] | None = None, rights: dict | None = None) -> dict:
+    """``references``: reference rigs built by the caller (100STYLE crops for the kaiju's styles) instead of the
+    family's Mesh2Motion exports. ``rights``: the rows' rights when the motion is not Mesh2Motion's (source id,
+    licence, terms and attribution of the reference data; the item id is the row's)."""
     import shutil
 
     out = Path(out)
     stale = out / "accepted" / family
     if stale.exists():                                          # a run replaces the family's earlier accepted clips
         shutil.rmtree(stale)
-    references = load_family_references(reference_key or family, Path(reference_dir) if reference_dir else out / "reference")
+    if references is None:
+        references = load_family_references(reference_key or family, Path(reference_dir) if reference_dir else out / "reference")
     chosen = recipes if recipes is not None else RECIPES[family]
     recipes = {k: r for k, r in chosen.items() if not actions or k in actions or r.action in actions}
     rng = np.random.default_rng(seed)
@@ -1192,10 +1197,13 @@ def run(out: Path, family: str, *, rigs: int = 30, per_rig: int = 2, seed: int =
                 path = out / "accepted" / family / action / f"{clip_id}.npz"
                 sha = _write(path, spec, clip, family, action, clip_id, rig_id, split, text)
                 meta = {"id": clip_id, "family": family, "action": action, "rig": rig_id, "split": split, "caption": text,
-                        "params": params, "measurements": numbers, "recipe": asdict(recipe), "licence": LICENCE,
+                        "params": params, "measurements": numbers, "recipe": asdict(recipe),
+                        "licence": (rights or {}).get("licence", LICENCE),
                         "reference_source_sha256": {k: r["source_sha256"] for k, r in references.items()}}
                 path.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
                 row = _row(out, path, sha, family, action, clip_id, rig_id, split, text, params, numbers)
+                if rights:
+                    row["rights"] = {**rights, "item_id": clip_id}
                 row["motion_sha256"] = fingerprint
                 if subjects:                               # the named body is also said: "A lizard walks forward."
                     word = rig_id.rsplit("-", 1)[-1]

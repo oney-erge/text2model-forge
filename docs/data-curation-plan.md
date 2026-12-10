@@ -2768,8 +2768,7 @@ to the kaiju's thigh, calf, ankle, foot) retargets six styles mechanically throu
 the 100STYLE windows are 8 s and curve and turn, so each needs cropping to a straight 4 s walk (the walk rule), the tail
 (no human source) comes out in a wide loop, and its rows must carry 100STYLE's CC BY 4.0 rights, not the generator's CC0 line.
 
-Not started: winged humanoid, digitigrade legs, blob and tentacled. Each is a new family or a retarget mapping that touches a
-dozen files (a kaiju took 25), and blob and tentacled have no reference motion.
+The trial was rebuilt as a dataset on 9 December ("Kaiju walking styles" below).
 
 ### Board review (9 December, evening)
 
@@ -2840,6 +2839,24 @@ The release `train/releases/t2-any` was rebuilt: 18,436 train, 3,208 val and 2,9
 
 **Release.** `train/releases/t2-any`, 19 datasets: 18,647 train, 3,234 val and 2,986 test windows, `ready_for_training`;
 458 rows excluded for release rights and 265 by the boards.
+
+### Kaiju walking styles (9 December, late night)
+
+The kaiju's 100STYLE mapping (11D) is built: `train/d6-v3/kaiju-style` (`scripts/build.py`), `ready_for_training`, in M4's
+recipe.
+
+| Step | Result |
+| --- | --- |
+| Crops | From every accepted 100STYLE walk_forward window, the straightest 4 s (heading change < 15 degrees, drift < 0.08 h, travel > 0.8 h): 47 takes. D2.1 labels most 100STYLE styles "neutral" (its style vocabulary is small), so 10 styles remain. |
+| Mapping | Role map `100style/human` (`reference.py`): human thigh and knee to the kaiju's thigh and calf, the foot to the hock, the toe to the foot; no tail source (rest plus the generator's sway). Retargeted rest-relative (`retarget(relative=True)`, `RELATIVE_RIGS`): aligned bone to bone, the kaiju stood upright like the person with its tail hanging to the floor. Test in `test_synth_v3.py`. |
+| Variants | 30 kaiju rigs, 2 per style, retimed x1.15-1.45 (a big body walks slower). 439 of 600 pass: the cat and zombie walks fail the walk rule on every variant (too slow once retimed) and stiff on half. 8 styles: neutral, chicken, dinosaur, quail, limp, proud, sad, stiff. |
+| Rights and splits | Rows carry 100STYLE's rights (CC BY 4.0 and its attribution; `v3.run(rights=...)`). Each row names its take (`100style/human:<take>`), and the release maps it to that take's own performance (`release.TAKE_RIGS`), so a take used on people and on a kaiju sits in one split. Under one ID per rig, all 435 rows had gone to test. Test in `test_motion_cache_split.py`. |
+| Board | Screened and judged by the board rules: every style passes; 4 proud walks rejected (feet slide). |
+
+**Release.** `train/releases/t2-any`, 20 datasets: 18,992 train, 3,277 val and 3,033 test windows, `ready_for_training`.
+
+Not started: the four new families (winged humanoid, digitigrade, blob, tentacled). Each is a new template rig, generator and
+recipes; blob and tentacled have no reference motion to move.
 
 ## 12. Handoff to training
 

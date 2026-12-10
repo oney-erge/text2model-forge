@@ -118,6 +118,15 @@ ROLE_MAPS.update({
                   ("hand", "hand"), ("thigh", "back_leg_upper"), ("calf", "back_leg_lower"), ("ankle", "back_leg_ankle"),
                   ("foot", "back_leg_foot"), ("toe", "back_leg_toe_1"))),
     },
+    # 100STYLE's performer (D2.1 windows) on a kaiju (data plan 11D, "The kaiju's 100STYLE mapping"): human thigh and
+    # knee drive the kaiju's thigh and calf, the human foot its ankle (the hock) and the toe its foot, so the kaiju walks
+    # on its toes as a person on the balls of the feet. The tail has no human source: it keeps its rest and sways.
+    "100style/human": {
+        "pelvis": "Hips", "spine_01": "Chest", "spine_02": "Chest2", "chest": "Chest3", "neck_01": "Neck", "head": "Head",
+        **{f"{role}_{side}": f"{prefix}{bone}" for side, prefix in (("l", "Left"), ("r", "Right"))
+           for role, bone in (("clavicle", "Collar"), ("upper_arm", "Shoulder"), ("lower_arm", "Elbow"), ("hand", "Wrist"),
+                              ("thigh", "Hip"), ("calf", "Knee"), ("ankle", "Ankle"), ("foot", "Toe"))},
+    },
     "mesh2motion/spider": {
         "pelvis": "spine_1", "head": "head", "abdomen": "tail_1",
         **_sided((("mandible", "teeth"),) + tuple(
@@ -141,6 +150,8 @@ CHAINS: dict[str, list[tuple[list[tuple[str, str]], list[str]]]] = {
     "mesh2motion/shark": [([(r"tail_\d+", "asc")], [f"tail_{n}" for n in range(1, 9)] + ["tail_tip"])],
     "mesh2motion/kaiju": [([(r"tail_\d+", "asc")], ["tail_1", "tail_2", "tail_3", "tail_4", "tail_5", "tail_tip"])],
 }
+# Reference rigs moved rest-relative (``retarget(relative=True)``): a person driving a kaiju keeps the kaiju's lean.
+RELATIVE_RIGS = {"100style/human"}
 # Families whose length, not height, sets their scale (``rigs.body_scale``): their root path scales by body length.
 LENGTH_FAMILIES = ("serpent", "arthropod", "marine")
 
@@ -474,7 +485,7 @@ def to_rig(reference: dict, clip: MotionClip, target: ArticulationSpec, family: 
     mapping = role_mapping(reference["rig"], target)
     length_scaled = family in LENGTH_FAMILIES
     moved, report = retarget(clip, reference["spec"], target, mapping=mapping, scale_root=not length_scaled,
-                             reversed_chains=True)
+                             reversed_chains=True, relative=reference["rig"] in RELATIVE_RIGS)
     if length_scaled:
         # A snake or a spider is sized by its length: its path scales by the ratio of body lengths, not hip heights.
         ratio = body_scale(target) / max(body_scale(reference["spec"]), 1e-9)
