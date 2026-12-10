@@ -258,6 +258,7 @@ def main() -> None:
     parser.add_argument("--skip-datasets", default="", help="comma-separated parts of dataset paths to leave out")
     parser.add_argument("--pause-file", type=Path, help="while this file exists the run saves, frees the GPU and exits 75")
     parser.add_argument("--compile", action="store_true", help="train through torch.compile (needs Triton)")
+    parser.add_argument("--power-target", type=float, help="hold the GPU's power draw near this many watts")
     args = parser.parse_args()
     if args.recipe == "list":
         for name, spec in RECIPES.items():
@@ -348,7 +349,7 @@ def main() -> None:
                    joint_budget=t.get("joint_budget", 64), known_probability=t.get("known_probability", 0.3),
                    persona_probability=0.0 if args.no_personas else None, prop_dropout=1.0 if args.no_props else None,
                    balanced_sampling=args.balanced_sampling, paired_props=args.paired_props,
-                   pause_file=args.pause_file, compile_model=args.compile)
+                   pause_file=args.pause_file, compile_model=args.compile, power_target_w=args.power_target)
     if result.get("paused"):
         log(f"paused at step {result['steps']}: remove {args.pause_file} and run again with --resume")
         raise SystemExit(75)

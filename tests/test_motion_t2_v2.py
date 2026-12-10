@@ -300,6 +300,17 @@ def test_the_temperature_guard_reads_the_gpu_once_and_then_in_the_background(mon
     assert len(reads) == 1                                              # the loop never waits on nvidia-smi again
 
 
+def test_the_power_hold_idles_the_gpu_briefly_while_over_target_and_lets_go_below_it() -> None:
+    # 10 December: the M4 step drew about 460 W; the GPU safety guard pauses a run a minute at a 450 W 5-minute mean.
+    from forge_motion.train import PowerHold
+
+    hold = PowerHold(430.0, step_ms=2.0, most_ms=60.0)
+    assert [hold.update(465.0) for _ in range(3)] == [2.0, 4.0, 6.0]
+    assert hold.update(425.0) == 6.0                                       # inside the band: unchanged
+    assert hold.update(400.0) == 4.0 and hold.update(None) == 4.0          # below it, it lets go; no reading, no change
+    assert max(hold.update(500.0) for _ in range(100)) == 60.0             # never more than its most
+
+
 def test_held_items_condition_the_output_and_no_item_adds_nothing() -> None:
     v2 = awake(small(True))
     batch = make_batch()

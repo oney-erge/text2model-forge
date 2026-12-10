@@ -146,35 +146,76 @@ def gpu_free_gib(device: str = "cuda") -> float:
     return (free + torch.cuda.memory_reserved(torch.device(device))) / 2**30
 
 
-def _read_temperature() -> float | None:
+def _read_gpu() -> tuple[float | None, float | None]:
+    """(temperature in C, power draw in W) from nvidia-smi."""
     try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+        out = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu,power.draw", "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=10)
-        return float(out.stdout.strip().splitlines()[0])
+        temperature, power = (float(v) for v in out.stdout.strip().splitlines()[0].split(","))
+        return temperature, power
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return None
+        return None, None
+
+
+def _read_temperature() -> float | None:
+    return _read_gpu()[0]
 
 
 _TEMPERATURE: dict = {}
+
+
+def _gpu_probe(refresh_s: float) -> dict:
+    """One background reader of the GPU's temperature and power (``refresh_s`` apart, the shortest any caller asked)."""
+    import collections
+    import threading
+
+    _TEMPERATURE["interval"] = min(refresh_s, _TEMPERATURE.get("interval", refresh_s))
+    if "thread" not in _TEMPERATURE:
+        _TEMPERATURE["value"] = _read_temperature()
+        _TEMPERATURE["power"] = collections.deque(maxlen=600)
+
+        def poll() -> None:
+            while True:
+                time.sleep(_TEMPERATURE["interval"])
+                temperature, power = _read_gpu()
+                _TEMPERATURE["value"] = temperature
+                if power is not None:
+                    _TEMPERATURE["power"].append((time.monotonic(), power))
+
+        _TEMPERATURE["thread"] = threading.Thread(target=poll, name="gpu-temperature", daemon=True)
+        _TEMPERATURE["thread"].start()
+    return _TEMPERATURE
 
 
 def gpu_temperature(refresh_s: float = 15.0) -> float | None:
     """The GPU's temperature: read once now, then kept fresh every ``refresh_s`` by a background thread. Starting
     nvidia-smi from the loop every 50 steps held the training loop 0.1-0.2 s each time on Windows, about 2 minutes of
     idle GPU a run (performance pass, 10 December)."""
-    import threading
+    return _gpu_probe(refresh_s)["value"]
 
-    if "thread" not in _TEMPERATURE:
-        _TEMPERATURE["value"] = _read_temperature()
 
-        def poll() -> None:
-            while True:
-                time.sleep(refresh_s)
-                _TEMPERATURE["value"] = _read_temperature()
+def gpu_power_mean(window_s: float = 20.0) -> float | None:
+    """The mean power draw over the last ``window_s`` (None until there are readings)."""
+    now = time.monotonic()
+    readings = [w for t, w in list(_gpu_probe(2.0).get("power", ())) if now - t <= window_s]
+    return sum(readings) / len(readings) if readings else None
 
-        _TEMPERATURE["thread"] = threading.Thread(target=poll, name="gpu-temperature", daemon=True)
-        _TEMPERATURE["thread"].start()
-    return _TEMPERATURE["value"]
+
+class PowerHold:
+    """Keeps the run's power near ``target_w`` with a short GPU idle after a step when it runs over: the GPU safety
+    guard pauses a run for a minute when its 5-minute mean passes 450 W, and the M4 step drew about 460 W (benchmark,
+    10 December). A few milliseconds a step cost less than a minute in six."""
+
+    def __init__(self, target_w: float, step_ms: float = 0.5, most_ms: float = 30.0):
+        self.target, self.step, self.most, self.pause_ms = target_w, step_ms, most_ms, 0.0
+
+    def update(self, mean_w: float | None) -> float:
+        if mean_w is not None:
+            if mean_w > self.target:
+                self.pause_ms = min(self.pause_ms + self.step, self.most)
+            elif mean_w < self.target - 20:
+                self.pause_ms = max(self.pause_ms - self.step, 0.0)
+        return self.pause_ms
 
 
 def keep_awake(enable: bool = True) -> None:
@@ -294,7 +335,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           v2: bool = False, loop_loss_weight: float = 0.0, joint_budget: int = 64,
           known_probability: float = 0.3, persona_probability: float | None = None,
           prop_dropout: float | None = None, balanced_sampling: bool = False, paired_props: bool = False,
-          pause_file: Path | None = None, compile_model: bool = False) -> dict:
+          pause_file: Path | None = None, compile_model: bool = False, power_target_w: float | None = None) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -308,7 +349,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
 
     ``pause_file``: when it exists, the run saves its state and returns ``{"paused": True}``, freeing the GPU (the
     run's own PAUSE file waits in place, holding it); ``resume=True`` continues it. ``compile_model`` trains through
-    ``torch.compile`` (Triton), with the same parameters and checkpoints.
+    ``torch.compile`` (Triton), with the same parameters and checkpoints. ``power_target_w`` holds the power draw near
+    that value (``PowerHold``).
     """
     if v2 and kind != "t2":
         raise ValueError("v2 is the generator's design; T3 has no v2")
@@ -469,6 +511,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     ema_parameters, model_parameters = list(ema.parameters()), list(model.parameters())
     batch_rng_state = copy.deepcopy(rng.bit_generator.state)
     prefetcher = None
+    hold = PowerHold(power_target_w) if power_target_w and pin else None
     while step < steps:
         if prefetcher is None:
             rng.bit_generator.state = copy.deepcopy(batch_rng_state)         # draw on from the last batch trained on
@@ -521,11 +564,19 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                 decay = min(0.999, (1 + step) / (10 + step))
                 torch._foreach_lerp_(ema_parameters, model_parameters, 1 - decay)   # one call, not one per tensor
             step += 1
+            if hold is not None and step % 10 == 0:
+                # Ten steps' idle at once: stopping the CPU every step lost the overlap of Python queueing the next step
+                # while the GPU runs this one (70 ms a step against 56).
+                pause_ms = hold.update(gpu_power_mean())
+                if pause_ms:
+                    torch.cuda.synchronize()
+                    time.sleep(10 * pause_ms / 1000)
             if step % log_every == 0 or step >= steps:
                 batch_loss = loss.item()
                 seconds_per_step = (time.monotonic() - started) / (step - initial_step)
+                power = f" power {gpu_power_mean():.0f} W, hold {hold.pause_ms:.0f} ms" if hold is not None else ""
                 log(f"step {step} loss {batch_loss:.4f} lr {current_lr:.2e} "
-                    f"{seconds_per_step:.3f} s/step mem {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB")
+                    f"{seconds_per_step:.3f} s/step mem {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB{power}")
             if validation is not None and (step % eval_every == 0 or step >= steps):
                 value = validation_loss(ema, validation, device, root_loss_weight=root_loss_weight,
                                         uniform_timestep_fraction=uniform_timestep_fraction,
