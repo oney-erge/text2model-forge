@@ -2277,7 +2277,7 @@ budgets belong to M4.
 | **M1** T2 locomotion proof of concept | D1.1 (D1 is unusable, 5 December) | `go t2-loco`, about 15 min | Every action passes on at least 2 of 3 seeds on both the warrior and `forge-l1-01`, and the owner names each action from the GIFs without the prompt. | Build the M1 deliverables (loops, GLBs, textured preview), then M2 | One change per rerun, about 15 min each, in this order: (1) `--separate-root-stats` (UniMate's normalisation); (2) sampling CFG 3 → 5, which needs no retraining; (3) four Forge copies per window. After three failed changes, stop and grow the data (D1.1 plus rights-resolved UniML3D bipedal). |
 | **M1b** train more | same | `go t2-loco-long`, about 1 h, WSD (extend with `--steps` and `--resume`) | M1's gate plus less foot slide and jitter than M1 at the same seeds | M2 | keep M1's checkpoint |
 | **M2** T3 critic | D1.1 cache plus corruptions | `go t3-loco`, about 30 min | Held-out clip AUC ≥ 0.9 for every corruption kind, frame AUC ≥ 0.95 | T3 scores every M1 sample, screens D2.1, and joins D6's code judge | Raise severities (D3 9.4) and retrain |
-| **M3** T1 finds props in fused statues | D4 (Source B fused props) | recipe to add once D4 exists, about 4–8 h | On the warrior statue, sword recall ≥ 50% with ≤ 10% of body points called rigid; held-out fused-prop recall ≥ 70% | T1 v2 with the pretrained backbone toward the plan's targets (90% / 2%) | Generator-style artefacts (re-rendered through TRELLIS) before any longer run |
+| **M3** T1 finds props in fused statues | D4 v1 (`ready_for_training` 10 December: 2,307 rigged meshes, 2,304 fused statues, 32 Mesh2Motion records; data plan 10.6) | recipe still to add, about 4–8 h | On the warrior statue, sword recall ≥ 50% with ≤ 10% of body points called rigid; held-out fused-prop recall ≥ 70% | T1 v2 with the pretrained backbone toward the plan's targets (90% / 2%) | Generator-style artefacts (re-rendered through TRELLIS) before any longer run |
 | **MS** synthetic pilot | D6 pilot: quadruped trot and humanoid sword attack (`docs/data-curation-plan.md` 11A) | the D6 loop on local models (tooling built 5 December; `calibrate` passes first); about a day of LLM time, CPU synthesis | The visual judge agrees with the owner on ≥ 85% of 200 pilot cards, accepts ≤ 10% of what the owner rejects, and ≥ 50 accepted clips per cell | D6 at scale over 8A's gap list, family by family, re-checking agreement on 24 cards per family | Fix the rubric, the views or the judge model. Still failing: fill the gaps by own capture and procedural gaits only |
 | **M4** T2 broad | Approved windows from D2.1, D6 and D7. D5 and the archetype exam are for evaluation. Release curation is in data plan 11E. | `go t2-any` at 29.9M, with the run order and estimates in "Characters from words" below. The 120M run follows the size ladder. | Humanoid exam action checks pass at least as often as the UniMate baseline. The owner prefers T2 in ≥ 50% of blind pairs. Open-prompt exam ≥ 60% judged right. Every creature family passes on ≥ 1 of 3 seeds. Trained with and without D6: D6 must win on its target cells (≥ 60% blind preference) and lose nowhere | M5 | For each failing cell, use 8A's filling order (another ✅ source, own capture, D6). |
 | **M5** post-training | M4 plus T3 v2; T2 as the generator in the D6 loop | T2 writes clips for gap and open prompts; the code judge, T3 and the visual judge rank them into pairs; DPO then Flow-GRPO, half to one day | Blind win rate up ≥ 10 points with no exam regression | M6 | Stop when the reward rises but the win rate does not |
@@ -2543,6 +2543,18 @@ runs and then the data jobs; a PAUSE file there pauses the running step and free
 before and after (18 steps with a resume); the prefetched batches equal the inline ones; batched sampling equals
 sampling alone (tests in `test_motion_t2_v2.py`, `test_exam_archetypes.py`; the PyTorch tests run in
 `t2mf-native/envs/motion`, where they pass, 159 of them).
+
+**Run 1 (10 December, 15:56-17:00, `train/m4-t2-any-release-9423fa83d85c/REPORT.md`).** 50,000 steps in 47 min at
+about 40 ms a step with the power hold; best validation loss 0.180 at the last step. Best checkpoint, three seeds:
+frozen D5 24 of 52 cases pass; held-out rigs 34 pass, 18 fail, 51 for visual review; held-out performances 7 pass,
+4 fail, 17 for review. Humanoid strikes, jumps and runs pass on the warrior and the Forge rigs; idle, turn, wave and
+walk in place fail; flap, glide and take-off pass for bird and dragon, dive and land fail; the quadruped walks, sits and
+bites but its trot fails. By eye (`exam/best_frames_sheet.png`): the walks, strikes and flight read right; the
+mannequin rig barely moves (the model does not carry over to it); idle leans; turn, land and trot need a look at
+whether the rule or the motion is wrong. Three fixes for runs 2-6, from what run 1 showed: a batch of one clip
+recompiled the model (100 s idle, step 3,143); the final exam's 225 GIFs were drawn one by one (12 min idle, now a
+process pool); and the power hold now settles (one update a 50 steps from a 60 s mean) instead of swinging
+380-480 W.
 
 **Ready (9 December, evening).** The boards are decided (data plan 11E, "Board review") and every source is
 `ready_for_training`. The selection `train/releases/t2-any` is built and checked from 20 datasets (the intake and the

@@ -74,7 +74,7 @@ failed step: report it.
 | D1.1 | `ready_for_training` for the M1 proof (6 December). The owner approved all 507 windows and 15 paraphrases. The verifier passed with one warning: only 27 idle windows and one in test. The owner receipt binds the manifest, splits and paraphrases in `t2-loco-data-v1.1/review/owner_decision_20261206.json`. | M1 uses the rebuilt cache of 1,385 clips from the approved dataset. The full proof is queued behind existing GPU work (`m1-t2-loco/queue_status.json`). |
 | D2.1 | `ready_for_training` (9 December). The board review failed 8 of 34 actions whose windows miss the action; the reviewer's measured rule then took back 136 windows that contain it (sit, crouch, get_up, fall, attack_strike; `board_review/d21_recovered.json`). 310 of 18,693 rows carry `review: rejected`. The reviewer pass is in `t2-motion-data-v2.1/review/REVIEWER.md`; decisions in `review/decisions.json`. | The visual queue of 578 takes and the RoboMoCap reading wait for the GPU go. |
 | D3 | CPU reference checks cover foot skate, frozen legs and low-severity jitter on two D1.1 walks. Foot skate and frozen legs are evident. Low jitter is measurable but hard to see in sampled stills. | Calibrate near-minimum jitter visibility and finish the remaining kinds before the full D3 run. D3 waits for accepted D2.1 and is separate from M2. Evidence: `t3-critic-data-v1/cpu-reference-checks-20261206/REPORT.md`. |
-| D4 | CPU pilot has six geometry-checked candidate records from three rights-resolved humanoids. Headless voxel fusion made tiny disconnected fragments in three variants. The cleanup alternates preserve one connected mesh, joint containment, skin weights, and the part labels. | Build the larger set with the planned five-prop holdout and visual review. The six pilot records remain review evidence. See `t1-anatomy-data-v1/cpu-pilot-20261206/REPORT.md`. |
+| D4 | v1 built 10 December: 4,643 records (Sources A, B, C), verify passes, `ready_for_training` (section 10.6). | T1 recipe for M3; denser joints-inside check; joint-name map for more Source B characters. |
 | D5 | The owner approved all 100 open prompts on 6 December. The current nine rigs and prompts are frozen. An exact holdout audit of 10,599 saved windows, 329 M1 cache skeletons and 31,555 text records found no frozen-rig or open-prompt matches. One of 156 canonical UniMate pairs was run as a CPU smoke test and its clip hash is excluded. | Complete the 156-pair baseline on the queued GPU run after M1. Recheck overlap on the full D2.1 manifest and later add held-out UniML3D rigs. The audit and CPU sample are in `exam-set-v1/review/audit-20261206/`. |
 | D6 synthetic | v1 trot 51/65, strike 64/65. The owner-board audit (6 December) verified 20/28 agreement and 4/24 false accepts among accepted clips with owner decisions. All four received full visual scores for the action and missed a requested style. Saved cases and frames are in `d6-pilot-v1/review/audit-20261206/`. v2 style calibration was unfit, and v2 stopped for GPU memory before producing a clip. | Retest the already authorized unstyled v2 pilot on an idle GPU and score its blind board before scaling D6 (11A). |
 | D6 v3 | `ready_for_training` (9 December): 3,180 rows over seven families (dragon 660, quadruped 827, bird 420, serpent 299, arthropod 314, marine 180, kaiju 480), regenerated after the grounding, snap and planting fixes (11E) and verified. Every action passes its board; 5 single clips rejected. | none |
@@ -146,7 +146,7 @@ that nobody compared with a picture or a known-good reference.
 - **D1** reached `ready_for_training` (owner: approve as is): 591 windows from 96 takes in 47 groups, all
   commercial (CMU 434, ACCAD 157).
 - **D2** has started: readers copied and 20 CMU, 40 ACCAD and 20 UniML3D takes converted. It has no windows yet.
-- **D3 and D4** have not started.
+- **D3** has not started. **D4** v1 is built (section 10.6).
 
 **What the review of D1 found.** Of these findings, 1 and 2 are serious.
 
@@ -1566,6 +1566,43 @@ called the whole warrior statue rigid.
   - skin weights summing to 1;
   - `rigid_held` points present in every Source B record.
 - Stop at `ready_for_owner_review`, then `ready_for_training`.
+
+**10.6 Built (10 December): D4 v1, `ready_for_training`.** 4,643 records in `train/t1-anatomy-data-v1/`
+(`manifest.jsonl`, `splits.json`, `verify.json` passes, `ATTRIBUTION.md`, `status.json`). The owner delegated the board
+to the reviewer (9 December); the evidence sheets are listed in `status.json`.
+
+| Source | Records (train / val / test) | Made from |
+| --- | --- | --- |
+| A, rigged meshes | 2,307 (1,720 / 226 / 361) | Articulation-XL 2.0 Sketchfab items, CC BY 4.0 (one CC0) per object |
+| B, fused statues | 2,304 (1,726 / 288 / 291) | 277 Source A characters × 10, with 22 CC0 weapons or procedural props; 1,147 with a cape |
+| C, Mesh2Motion | 32 (29 / 1 / 2) | reviewed 8 December |
+
+- **Rights (reviewer ruling).** Only the 6,622 Sketchfab items are considered: 5,937 are CC BY or CC0 per object
+  (`objaverse_rights`), 304 are non-commercial or share-alike and 381 mention Mixamo. The 42,015 GitHub-sourced items
+  are excluded: a repository's licence does not cover the game assets committed in it, which are often Mixamo or Asset
+  Store characters. Of the cleared items, 2,452 have Mixamo rigs and are refused (rule 1.1).
+- **Two reader faults fixed, with regression tests.**
+  - Articulation-XL's `pc_w_norm` is twice the vertex coordinates. Read as given, every skeleton sat at half size
+    inside its points and each point took its labels from the wrong vertex. 79% of records failed the joints-inside
+    check; after the fix, 31%. The converter now samples the mesh itself. Every earlier T1 record built from
+    Articulation-XL had this fault, including those of the retired T1 runs.
+  - The 31 GB train file is read in bounded memory (`iter_articulation_xl(stream=True)`, about 2 GB).
+- **Props.** 22 weapons: Quaternius Low Poly Medieval Weapons (8, CC0, OpenGameArt) and the KayKit Adventurers pack's
+  weapons and shields (14, CC0; colour variants dropped). The OpenGameArt pack has 8 weapons, not 22. Grips are set
+  by weapon type and checked by eye (`props/grips.json`, `props/zoom2.png`). Held out for val and test (seed 1729):
+  KayKit two-handed axe and wand, Quaternius club, double axe and simple axe.
+- **Builder choices confirmed, two changed (reviewer).**
+  - Prop length by kind (`fused_props.SIZE_H`): one 0.3–1.2 h range made daggers longer than the character and a
+    shield three-quarters of the statue.
+  - 70% of statues hold the prop 60–90° from the forearm, 30% within 30°. Every prop used to continue the forearm's
+    line, which a held sword does not.
+- **Splits.** By uuid, 80/10/10 by `crc32`. Test also holds out every label with "vehicle" or "electronic device"
+  and every non-anthropomorphic mythical animal. A statue shares its character's split.
+- **Rejections.** Source A: 1,035 `joints_outside`. By eye most are real (bones outside the mesh, tails and wings
+  past their surface), but some thin-limbed humanoids fail on sparse points (`qa_a_rejected.png`). Source B: 466
+  `joints_outside` (thin fingers lost in the weld) and one statue whose dagger vanished in the weld.
+- **Open.** The T1 recipe for M3; a denser joints-inside check; a name map for the 700 Source B characters whose
+  joints have no recognised names; D4 v2 only with an asset-level licence check for GitHub items.
 
 ## 11. D5: the exam set (evaluation only; runs with D1.1)
 

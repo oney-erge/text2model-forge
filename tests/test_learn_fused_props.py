@@ -1,6 +1,7 @@
 """D4 Source B: synthetic fused props (``learn.fused_props``, plan 10.2–10.4)."""
 from __future__ import annotations
 
+import math
 import random
 from pathlib import Path
 
@@ -169,3 +170,61 @@ def test_build_records_writes_ten_variants_half_with_capes(tmp_path: Path) -> No
     assert len(entries) == 10 and sum(entry["cape"] for entry in entries) == 5
     assert all(entry["prop_source"] == fp.PROCEDURAL_SOURCE for entry in entries)  # no weapons given
     assert all((tmp_path / entry["file"]).is_file() for entry in entries)
+
+
+def test_each_pack_folder_gives_its_props_their_source(tmp_path: Path) -> None:
+    # D4 (10 December): two packs each have a dagger; on Windows Dagger.obj and dagger.obj are one file, so each pack has
+    # its own folder, which also names the prop's source for the licence record.
+    cube = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 5\nf 1 2 3\nf 1 2 4\nf 2 3 4\nf 1 3 4\n"
+    for pack in ("quaternius", "kaykit-adventurers"):
+        (tmp_path / pack).mkdir()
+        (tmp_path / pack / "dagger.obj").write_text(cube, encoding="utf-8")
+    props = {p.name: p for p in fp.load_props(tmp_path)}
+    assert props["quaternius/dagger"].source == fp.QUATERNIUS_SOURCE
+    assert props["kaykit-adventurers/dagger"].source == fp.KAYKIT_SOURCE
+    (tmp_path / "unknown-pack").mkdir()
+    (tmp_path / "unknown-pack" / "club.obj").write_text(cube, encoding="utf-8")
+    with pytest.raises(ValueError, match="not a registered pack"):
+        fp.load_props(tmp_path)
+
+
+def test_props_take_the_size_of_their_kind() -> None:
+    # D4 smoke run (10 December): one 0.3-1.2 h range for every prop made a dagger longer than its character and a
+    # shield three-quarters of the statue. Each kind now keeps its own range of body heights.
+    character = _character()
+    height = fp.body_height(character)
+    rod = np.array([[0.0, 0.0, 0.0], [0.02, 0.0, 0.0], [0.0, 0.02, 0.0], [0.0, 0.0, 1.0]])
+    tris = np.array([[0, 1, 2], [0, 1, 3], [1, 2, 3], [0, 2, 3]])
+    props = [fp.prop_from_mesh(f"pack/{kind}", rod, tris, kind=kind) for kind in ("dagger", "shield", "spear")]
+    rng = random.Random(4)
+    for _ in range(20):
+        for plan in fp.plan_variants(character, props, rng, procedural_fraction=0.0):
+            length = float(np.ptp(plan.prop.vertices @ plan.prop.grip_axis)) / height
+            low, high = fp.SIZE_H[plan.prop.kind]
+            assert low - 1e-9 <= length <= high + 1e-9, (plan.prop.kind, length)
+    for seed in range(40):
+        prop = fp.procedural_prop(random.Random(seed), height)
+        if prop.kind == "blade":
+            assert float(np.ptp(prop.vertices[:, 2])) / height <= 1.15 * fp.SIZE_H["blade"][1] + 0.05
+
+
+def test_most_props_are_held_across_the_forearm() -> None:
+    # D4 review (10 December): every prop continued the forearm's line. A fist grips across a shaft, so 70% of statues
+    # tip the prop 60-90° from the hand's bone; the grip stays in the palm whatever the tilt.
+    character = _character()
+    rod = np.array([[0.0, 0.0, 0.0], [0.02, 0.0, 0.0], [0.0, 0.02, 0.0], [0.0, 0.0, 1.0]])
+    tris = np.array([[0, 1, 2], [0, 1, 3], [1, 2, 3], [0, 2, 3]])
+    prop = fp.prop_from_mesh("pack/sword", rod, tris, kind="sword", grip={"grip_point": [0, 0, 0], "grip_axis": [0, 0, 1]})
+    hand = character.semantic["hand_r"]
+    child = [i for i, p in enumerate(character.parents) if p == hand]
+    bone = character.joints[child[0]] - character.joints[hand] if child else character.joints[hand] - character.joint("lower_arm_r")
+    bone /= np.linalg.norm(bone)
+    for tilt, expected in ((0.0, 0.0), (math.pi / 2, 90.0), (math.radians(60), 60.0)):
+        moved = fp.place_in_hand(character, prop, "r", tilt=tilt, swing=1.0)
+        axis = moved[3] - moved[0]
+        angle = math.degrees(math.acos(np.clip(axis @ bone / np.linalg.norm(axis), -1, 1)))
+        assert abs(angle - expected) < 1e-6
+        assert np.linalg.norm(moved[0] - fp.place_in_hand(character, prop, "r")[0]) < 1e-9   # same palm point
+    plans = [p for seed in range(30) for p in fp.plan_variants(character, [prop], random.Random(seed), procedural_fraction=0.0)]
+    across = np.mean([math.degrees(p.tilt) >= 60 for p in plans])
+    assert 0.6 <= across <= 0.8 and all(0 <= math.degrees(p.tilt) <= 90 for p in plans)

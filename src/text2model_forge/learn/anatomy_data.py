@@ -17,7 +17,9 @@ from __future__ import annotations
 import io
 import json
 import math
+import pickle
 import zipfile
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -60,12 +62,21 @@ def static_behaviour(faces: np.ndarray, weights_dense: np.ndarray, vocab: np.nda
     return part, behaviour
 
 
-def _nearest_vertices(points: np.ndarray, vertices: np.ndarray, chunk: int = 1024) -> np.ndarray:
-    result = np.empty(len(points), dtype=np.int64)
-    for start in range(0, len(points), chunk):
-        block = points[start:start + chunk]
-        result[start:start + chunk] = np.argmin(((block[:, None, :] - vertices[None, :, :]) ** 2).sum(axis=2), axis=1)
-    return result
+def sample_surface(vertices: np.ndarray, faces: np.ndarray, count: int, rng: np.random.Generator
+                   ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Area-weighted surface samples: points, unit normals and the nearest corner vertex of each sample."""
+    triangles = vertices[faces]
+    normal = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    area = np.linalg.norm(normal, axis=1)
+    chosen = rng.choice(len(faces), size=count, p=area / area.sum())
+    u, v = rng.random(count), rng.random(count)
+    flip = u + v > 1
+    u[flip], v[flip] = 1 - u[flip], 1 - v[flip]
+    bary = np.stack([1 - u - v, u, v], axis=1)
+    points = np.einsum("nk,nkd->nd", bary, triangles[chosen])
+    normals = normal[chosen] / np.maximum(area[chosen], 1e-12)[:, None]
+    corner = faces[chosen, np.argmax(bary, axis=1)]
+    return points, normals, corner
 
 
 def joints_inside(points: np.ndarray, joints: np.ndarray, *, radius: float = 0.15, min_directions: int = 5) -> np.ndarray:
@@ -112,9 +123,13 @@ def convert_record(item: dict, *, max_vertices: int = 60000) -> dict | None:
     names = [str(n) for n in item.get("joint_names", [f"joint_{i}" for i in range(len(joints))])]
     vocab = np.array([joint_vocab_index(n) for n in names], dtype=np.int64)
     part, behaviour = static_behaviour(faces, dense, vocab)
-    cloud = np.asarray(item["pc_w_norm"], dtype=np.float32)
-    points, normals = cloud[:, :3].astype(np.float64), cloud[:, 3:6].astype(np.float32)
-    nearest = _nearest_vertices(points, vertices)
+    # Surface samples from the mesh itself, in the vertex frame, each with the vertex its labels come from. The
+    # dataset's ``pc_w_norm`` is twice the vertex coordinates (measured on Articulation-XL 2.0, 10 December): read as
+    # given it halved every skeleton against its points and took labels from the wrong vertices. Only its size is kept.
+    count = len(item["pc_w_norm"]) if "pc_w_norm" in item else 8192
+    rng = np.random.default_rng(zlib.crc32(str(item.get("uuid", "")).encode()))
+    points, normals, nearest = sample_surface(vertices, faces, count, rng)
+    normals = normals.astype(np.float32)
     low, high = vertices.min(axis=0), vertices.max(axis=0)
     centre, scale = (low + high) / 2, float((high - low).max()) or 1.0
     order = np.argsort(-dense[nearest], axis=1)[:, :4]
@@ -137,34 +152,106 @@ def is_mixamo_rig(item: dict) -> bool:
     return any("mixamo" in str(name).lower() for name in item.get("joint_names", []))
 
 
-def convert_articulation_xl(npz_path: Path, out: Path, *, limit: int | None = None, log=print) -> dict:
-    """Split an Articulation-XL2.0 NPZ into per-asset T1 records (pickles read data-only)."""
+class _StreamingUnpickler(pickle._Unpickler):
+    """Reads an Articulation-XL object array and hands each record to ``on_item`` as its batch of 1,000 completes.
+
+    The 31 GB train file would need its whole size in RAM to unpickle at once (data plan 10.1). Here a finished batch
+    is passed on and replaced by ``None``s. Its records, arrays, large byte buffers and the state tuples holding them
+    are dropped from the memo, which would otherwise keep every one alive. Small shared objects (dtypes, key names,
+    the empty bytes) stay, because later records refer back to them. Classes are refused as in ``DataOnlyUnpickler``.
+    """
+
+    dispatch = dict(pickle._Unpickler.dispatch)
+
+    def __init__(self, handle, on_item) -> None:
+        super().__init__(handle)
+        self._on_item = on_item
+
+    def find_class(self, module: str, name: str):
+        from .records import _ALLOWED
+
+        if (module, name) in _ALLOWED or module in {"numpy.dtypes"}:
+            return super().find_class(module, name)
+        raise pickle.UnpicklingError(f"refused to load {module}.{name} from a data file")
+
+    @staticmethod
+    def _heavy(value) -> bool:
+        if isinstance(value, np.ndarray) or (isinstance(value, dict) and "uuid" in value):
+            return True
+        if isinstance(value, (bytes, bytearray)):
+            return len(value) > 256
+        return isinstance(value, tuple) and any(_StreamingUnpickler._heavy(v) for v in value)
+
+    def load_appends(self) -> None:
+        items = self.pop_mark()
+        target = self.stack[-1]
+        if not any(isinstance(i, dict) and "uuid" in i for i in items):
+            target.extend(items)
+            return
+        for item in items:
+            self._on_item(item)
+        target.extend([None] * len(items))
+        self.memo = {k: v for k, v in self.memo.items() if not self._heavy(v)}
+
+    dispatch[pickle.APPENDS[0]] = load_appends
+
+
+def iter_articulation_xl(npz_path: Path, on_item, *, stream: bool = False) -> None:
+    """Call ``on_item(item)`` for every record of an Articulation-XL2.0 NPZ (pickles read data-only).
+
+    ``stream`` reads batch by batch in bounded memory (pure-Python unpickler, slower per object); without it the whole
+    array is loaded first."""
     from .records import DataOnlyUnpickler, _read_header
 
-    out.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(npz_path) as archive, archive.open("arr_0.npy") as handle:
         version = np.lib.format.read_magic(handle)
         _read_header(handle, version)
+        if stream:
+            _StreamingUnpickler(io.BufferedReader(handle, buffer_size=1 << 22), on_item).load()
+            return
         records = DataOnlyUnpickler(io.BufferedReader(handle)).load()
-    kept, skipped, mixamo = [], 0, 0
-    for index, item in enumerate(records):
+    for item in records:
+        on_item(item)
+
+
+def convert_articulation_xl(npz_path: Path, out: Path, *, limit: int | None = None, log=print,
+                            allow: set[str] | None = None, stream: bool = False, prefix: str = "axl") -> dict:
+    """Split an Articulation-XL2.0 NPZ into per-asset T1 records (pickles read data-only).
+
+    ``allow`` keeps only these ``uuid``s (D4 takes the rights-cleared ones); ``stream`` reads a file too large for RAM
+    batch by batch; ``prefix`` names the records so two source files can share one folder."""
+    out.mkdir(parents=True, exist_ok=True)
+    kept: list[dict] = []
+    counts = {"skipped": 0, "mixamo": 0, "not_allowed": 0, "seen": 0}
+
+    def take(item: dict) -> None:
+        index = counts["seen"]
+        counts["seen"] += 1
         if limit is not None and len(kept) >= limit:
-            break
+            return
+        if allow is not None and str(item.get("uuid", "")) not in allow:
+            counts["not_allowed"] += 1
+            return
         if is_mixamo_rig(item):
-            mixamo += 1
-            continue
+            counts["mixamo"] += 1
+            return
         converted = convert_record(item)
         if converted is None:
-            skipped += 1
-            continue
-        name = f"axl_{index:05d}.npz"
+            counts["skipped"] += 1
+            return
+        name = f"{prefix}_{index:05d}.npz"
         np.savez_compressed(out / name, **converted)
         kept.append({"file": name, "joints": int(len(converted["joints"])), "uuid": str(converted["uuid"]),
                      "named_joints": int((converted["joint_vocab"] > 0).sum()),
                      "rigid_points": int((converted["behaviour"] > 0).sum())})
         if len(kept) % 200 == 0:
             log(f"converted {len(kept)} assets")
-    index = {"records": kept, "skipped": skipped, "skipped_mixamo_rigs": mixamo, "vocabulary": VOCABULARY,
+
+    iter_articulation_xl(npz_path, take, stream=stream)
+    index = {"records": kept, "skipped": counts["skipped"], "skipped_mixamo_rigs": counts["mixamo"],
+             "not_allowed": counts["not_allowed"], "seen": counts["seen"], "vocabulary": VOCABULARY,
              "behaviours": list(BEHAVIOUR_CLASSES), "source": str(npz_path), "licence": "research"}
-    (out / "index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
-    return {"kept": len(kept), "skipped": skipped, "skipped_mixamo_rigs": mixamo}
+    (out / f"index_{prefix}.json" if prefix != "axl" else out / "index.json").write_text(json.dumps(index, indent=1),
+                                                                                           encoding="utf-8")
+    return {"kept": len(kept), "skipped": counts["skipped"], "skipped_mixamo_rigs": counts["mixamo"],
+            "not_allowed": counts["not_allowed"], "seen": counts["seen"]}

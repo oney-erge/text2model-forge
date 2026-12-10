@@ -40,12 +40,13 @@ import numpy as np
 
 from ..articulation.assembly import cloth_panel, merge_parts, place_prop
 from ..articulation.skeletons import normalize_bone_name
-from .anatomy_data import _parents, joint_vocab_index, joints_inside_fraction, static_behaviour
+from .anatomy_data import _parents, joint_vocab_index, joints_inside_fraction, sample_surface, static_behaviour
 from .autolabel import BEHAVIOUR_CLASSES, transfer_labels
 
 SOURCE_ID = "forge-fused-props"
 PROCEDURAL_SOURCE = "forge-procedural-props"
 QUATERNIUS_SOURCE = "quaternius-lowpoly-medieval-weapons"
+KAYKIT_SOURCE = "kaykit-adventurers"
 HELD = BEHAVIOUR_CLASSES.index("rigid_held")
 CLOTH = BEHAVIOUR_CLASSES.index("cloth")
 REQUIRED_JOINTS = ("head", "neck", "upper_arm_l", "upper_arm_r", "lower_arm_l", "lower_arm_r", "hand_l", "hand_r",
@@ -67,6 +68,19 @@ class Prop:
     source: str
     licence: str
     kind: str = "weapon"
+
+
+# Long-axis length by prop kind, in body heights (reviewer, 10 December). One 0.3-1.2 range for every prop made daggers
+# longer than the character and shields three-quarters of the statue; these follow real sizes with room for fantasy.
+SIZE_H = {"dagger": (0.15, 0.3), "wand": (0.15, 0.3), "sword": (0.4, 0.9), "katana": (0.45, 0.8), "blade": (0.4, 0.9),
+          "axe": (0.35, 0.9), "club": (0.35, 0.7), "hammer": (0.35, 0.8), "crossbow": (0.3, 0.55),
+          "shield": (0.3, 0.55), "staff": (0.8, 1.2), "spear": (0.9, 1.3)}
+
+
+# The prop's angle to the forearm (reviewer, 10 December): a fist grips across a shaft, so most statues hold the prop
+# near 90° to the forearm; the rest hold it nearly in line, as in a thrust. Always in line taught "a rigid thing that
+# continues the arm", which a warrior holding a sword forward or down does not show.
+GRIP_FRACTION, TILT_GRIP_DEG, TILT_THRUST_DEG = 0.7, (60.0, 90.0), (0.0, 30.0)
 
 
 def held_out_props(names: list[str], *, count: int = 5, seed: int = 1729) -> list[str]:
@@ -113,23 +127,34 @@ def grip_from_shape(vertices: np.ndarray, *, end_fraction: float = 0.2) -> tuple
 
 
 def prop_from_mesh(name: str, vertices: np.ndarray, faces: np.ndarray, *, source: str = QUATERNIUS_SOURCE,
-                   licence: str = "CC0-1.0", grip: dict | None = None) -> Prop:
+                   licence: str = "CC0-1.0", grip: dict | None = None, kind: str = "weapon") -> Prop:
     point, axis = grip_from_shape(vertices)
     if grip:
         point = np.asarray(grip.get("grip_point", point), dtype=np.float64)
         axis = np.asarray(grip.get("grip_axis", axis), dtype=np.float64)
     return Prop(name=name, vertices=np.asarray(vertices, np.float64), faces=np.asarray(faces, np.int64),
-                grip_point=point, grip_axis=axis / np.linalg.norm(axis), source=source, licence=licence)
+                grip_point=point, grip_axis=axis / np.linalg.norm(axis), source=source, licence=licence, kind=kind)
+
+
+PACK_SOURCES = {"quaternius": QUATERNIUS_SOURCE, "kaykit-adventurers": KAYKIT_SOURCE}
 
 
 def load_props(folder: Path | str, *, grips: Path | str | None = None) -> list[Prop]:
-    """Every ``*.obj`` under ``folder`` (Blender-converted pack), with optional ``grips.json`` overrides."""
+    """Every ``*.obj`` under ``folder`` (Blender-converted packs), with optional ``grips.json`` overrides.
+
+    A pack's props sit in a subfolder named for it (``PACK_SOURCES``), which gives each prop its source; a prop is named
+    ``<pack>/<file stem>``, so two packs' daggers stay apart. OBJs directly in ``folder`` count as Quaternius."""
     overrides = json.loads(Path(grips).read_text(encoding="utf-8")) if grips else {}
     props = []
     for path in sorted(Path(folder).rglob("*.obj")):
         vertices, faces = load_obj(path)
         if len(vertices) >= 4 and len(faces):
-            props.append(prop_from_mesh(path.stem, vertices, faces, grip=overrides.get(path.stem)))
+            pack = path.parent.name if path.parent != Path(folder) else None
+            if pack is not None and pack not in PACK_SOURCES:
+                raise ValueError(f"props folder {pack!r} is not a registered pack ({sorted(PACK_SOURCES)})")
+            name = f"{pack}/{path.stem}" if pack else path.stem
+            props.append(prop_from_mesh(name, vertices, faces, source=PACK_SOURCES.get(pack, QUATERNIUS_SOURCE),
+                                        grip=overrides.get(name), kind=(overrides.get(name) or {}).get("kind", "weapon")))
     return props
 
 
@@ -170,7 +195,7 @@ def _join(*meshes: tuple[np.ndarray, np.ndarray]) -> tuple[np.ndarray, np.ndarra
     return np.vstack(vertices), np.vstack(faces)
 
 
-def procedural_prop(rng: random.Random, height: float, *, length_range_h: tuple[float, float] = (0.3, 1.2),
+def procedural_prop(rng: random.Random, height: float, *, length_range_h: tuple[float, float] | None = None,
                     min_thickness_h: float = 0.016) -> Prop:
     """A first-party prop built from primitives (plan 10.2): a blade, a hafted weapon or a shield disc.
 
@@ -178,7 +203,7 @@ def procedural_prop(rng: random.Random, height: float, *, length_range_h: tuple[
     body heights; nothing is thinner than ``min_thickness_h`` (two voxels of the 0.008 h remesh).
     """
     kind = rng.choice(("blade", "axe", "hammer", "spear", "shield"))
-    length = rng.uniform(*length_range_h) * height
+    length = rng.uniform(*(length_range_h or SIZE_H[kind])) * height
     thick = max(rng.uniform(0.016, 0.03), min_thickness_h) * height
     grip_length = 0.1 * height
     grip = _prism(max(0.012 * height, thick / 2), -grip_length / 2, grip_length / 2, sides=10)
@@ -307,8 +332,11 @@ class Variant:
 
 
 def place_in_hand(character: Character, prop: Prop, side: str, *, roll: float = 0.0,
-                  palm_offset_h: float = 0.03) -> np.ndarray:
-    """Prop vertices moved so the grip sits in the palm and the grip axis follows the hand's bone."""
+                  palm_offset_h: float = 0.03, tilt: float = 0.0, swing: float = 0.0) -> np.ndarray:
+    """Prop vertices moved so the grip sits in the palm, its axis tipped ``tilt`` radians from the hand's bone.
+
+    ``swing`` turns the tip direction around the bone. A fist closes across a shaft, so a natural grip holds it near
+    90° to the forearm; with ``tilt`` 0 the prop continues the arm's line (D4 review, 10 December)."""
     hand = character.semantic[f"hand_{side}"]
     children = [i for i, parent in enumerate(character.parents) if parent == hand]
     direction = character.joints[children[0]] - character.joints[hand] if children else np.zeros(3)
@@ -316,7 +344,15 @@ def place_in_hand(character: Character, prop: Prop, side: str, *, roll: float = 
         direction = character.joints[hand] - character.joint(f"lower_arm_{side}")
     direction /= np.linalg.norm(direction)
     socket = character.joints[hand] + direction * palm_offset_h * body_height(character)
-    moved, _ = place_prop(prop.vertices, prop.grip_point, prop.grip_axis, socket, direction, roll=roll)
+    axis = direction
+    if tilt:
+        helper = np.eye(3)[int(np.argmin(np.abs(direction)))]
+        first = np.cross(direction, helper)
+        first /= np.linalg.norm(first)
+        second = np.cross(direction, first)
+        across = math.cos(swing) * first + math.sin(swing) * second
+        axis = math.cos(tilt) * direction + math.sin(tilt) * across
+    moved, _ = place_prop(prop.vertices, prop.grip_point, prop.grip_axis, socket, axis, roll=roll)
     return moved
 
 
@@ -354,9 +390,11 @@ def _nearest_index(source: np.ndarray, target: np.ndarray) -> np.ndarray:
 
 
 def assemble(character: Character, prop: Prop, *, side: str, roll: float, cape_length_h: float | None,
-             palm_offset_h: float = 0.03, cape_thickness_h: float = 0.02) -> Variant:
+             palm_offset_h: float = 0.03, cape_thickness_h: float = 0.02, tilt: float = 0.0,
+             swing: float = 0.0) -> Variant:
     """Merge body, prop and cape, with part, behaviour and weight truth per vertex."""
-    pieces = {"prop": (place_in_hand(character, prop, side, roll=roll, palm_offset_h=palm_offset_h), prop.faces)}
+    pieces = {"prop": (place_in_hand(character, prop, side, roll=roll, palm_offset_h=palm_offset_h, tilt=tilt,
+                                     swing=swing), prop.faces)}
     pins = {}
     cape_columns = 10
     if cape_length_h is not None:
@@ -383,7 +421,7 @@ def assemble(character: Character, prop: Prop, *, side: str, roll: float, cape_l
         nearest = _nearest_index(character.vertices, cape_vertices[: cape_columns + 1])
         weights[cape_mask] = character.weights[nearest[column]]
     info = {"prop": prop.name, "prop_source": prop.source, "prop_kind": prop.kind, "prop_licence": prop.licence,
-            "hand": side, "roll": float(roll), "cape": cape_length_h is not None,
+            "hand": side, "roll": float(roll), "tilt_deg": round(math.degrees(tilt), 1), "cape": cape_length_h is not None,
             "cape_length_h": cape_length_h, "palm_offset_h": palm_offset_h}
     return Variant(character=character, vertices=merged.vertices, faces=merged.faces, part=part,
                    behaviour=behaviour, weights=weights, info=info)
@@ -392,35 +430,20 @@ def assemble(character: Character, prop: Prop, *, side: str, roll: float, cape_l
 # ---------------------------------------------------------------- fusing and records
 
 def fuse_with_blender(vertices: np.ndarray, faces: np.ndarray, *, blender: Path | str, voxel: float = 0.008,
-                      timeout: float = 900.0) -> tuple[np.ndarray, np.ndarray]:
-    """One watertight statue from the merged mesh (``articulation_fuse.py``, voxel remesh, CPU)."""
+                      timeout: float = 900.0, threads: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """One watertight statue from the merged mesh (``articulation_fuse.py``, voxel remesh, CPU). ``threads`` caps
+    Blender's threads, so parallel workers share the CPU beside a GPU run."""
     with tempfile.TemporaryDirectory(prefix="t2mf-fuse-") as tmp:
         rig, out = Path(tmp) / "merged.npz", Path(tmp) / "statue.npz"
         np.savez_compressed(rig, vertices=np.asarray(vertices, np.float64), faces=np.asarray(faces, np.int64))
-        command = [str(blender), "--background", "--factory-startup", "--python", str(ADAPTER), "--",
+        command = [str(blender), "--background", "--factory-startup", *(["--threads", str(threads)] if threads else []),
+                   "--python", str(ADAPTER), "--",
                    "--rig", str(rig), "--out", str(out), "--voxel", str(voxel)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
         if result.returncode != 0 or not out.exists():
             raise RuntimeError(f"fuse failed ({result.returncode}): {result.stderr[-2000:]}")
         with np.load(out, allow_pickle=False) as statue:
             return statue["vertices"].astype(np.float64), statue["faces"].astype(np.int64)
-
-
-def sample_surface(vertices: np.ndarray, faces: np.ndarray, count: int, rng: np.random.Generator
-                   ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Area-weighted surface samples: points, unit normals and the nearest corner vertex of each sample."""
-    triangles = vertices[faces]
-    normal = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-    area = np.linalg.norm(normal, axis=1)
-    chosen = rng.choice(len(faces), size=count, p=area / area.sum())
-    u, v = rng.random(count), rng.random(count)
-    flip = u + v > 1
-    u[flip], v[flip] = 1 - u[flip], 1 - v[flip]
-    bary = np.stack([1 - u - v, u, v], axis=1)
-    points = np.einsum("nk,nkd->nd", bary, triangles[chosen])
-    normals = normal[chosen] / np.maximum(area[chosen], 1e-12)[:, None]
-    corner = faces[chosen, np.argmax(bary, axis=1)]
-    return points, normals, corner
 
 
 def dense_truth(variant: Variant, *, spacing_h: float = 0.004, max_samples: int = 400_000,
@@ -487,6 +510,8 @@ class VariantPlan:
     side: str
     roll: float
     cape_length_h: float | None
+    tilt: float = 0.0
+    swing: float = 0.0
 
 
 def plan_variants(character: Character, props: list[Prop], rng: random.Random, *, count: int = 10,
@@ -501,13 +526,16 @@ def plan_variants(character: Character, props: list[Prop], rng: random.Random, *
     plans = []
     for index in range(count):
         if not props or rng.random() < procedural_fraction:
-            prop = procedural_prop(rng, height, length_range_h=length_range_h)
+            prop = procedural_prop(rng, height)
         else:
             base = rng.choice(props)
             length = float(np.ptp(base.vertices @ base.grip_axis))
-            prop = scale_prop(base, rng.uniform(*length_range_h) * height / max(length, 1e-9))
+            prop = scale_prop(base, rng.uniform(*SIZE_H.get(base.kind, length_range_h)) * height / max(length, 1e-9))
         plans.append(VariantPlan(prop=prop, side=rng.choice(("l", "r")), roll=rng.uniform(0.0, 2 * math.pi),
-                                 cape_length_h=rng.uniform(0.35, 0.6) if index < count * cape_fraction else None))
+                                 cape_length_h=rng.uniform(0.35, 0.6) if index < count * cape_fraction else None,
+                                 tilt=math.radians(rng.uniform(*TILT_GRIP_DEG) if rng.random() < GRIP_FRACTION
+                                                   else rng.uniform(*TILT_THRUST_DEG)),
+                                 swing=rng.uniform(0.0, 2 * math.pi)))
     rng.shuffle(plans)
     return plans
 
@@ -519,7 +547,8 @@ def build_records(character: Character, props: list[Prop], out: Path, *, seed: i
     rng = random.Random(f"{seed}:{character.uuid}")
     entries = []
     for index, plan in enumerate(plan_variants(character, props, rng, count=count)):
-        variant = assemble(character, plan.prop, side=plan.side, roll=plan.roll, cape_length_h=plan.cape_length_h)
+        variant = assemble(character, plan.prop, side=plan.side, roll=plan.roll, cape_length_h=plan.cape_length_h,
+                           tilt=plan.tilt, swing=plan.swing)
         vertices, faces = fuse(variant.vertices, variant.faces) if fuse else (variant.vertices, variant.faces)
         record = statue_record(variant, vertices, faces, variant_index=index,
                                rng=np.random.default_rng(rng.randrange(2**32)), points=points)
@@ -551,13 +580,13 @@ def main(argv: list[str] | None = None) -> int:
     Mixamo name appears in their path or joints (rule 1.1), or when they lack named hands.
     """
     import argparse
-    import io
-    import zipfile
+    import zlib
 
-    from .records import DataOnlyUnpickler, _read_header
+    from .anatomy_data import iter_articulation_xl
 
     parser = argparse.ArgumentParser(description="D4 Source B: synthetic fused props (data-curation-plan 10.2).")
-    parser.add_argument("--axl", type=Path, required=True, help="an Articulation-XL2.0 .npz file")
+    parser.add_argument("--axl", type=Path, required=True, nargs="+", help="Articulation-XL2.0 .npz files (read streaming)")
+    parser.add_argument("--shard", default="0/1", help="i/n: this worker takes the characters whose uuid hashes to i of n")
     parser.add_argument("--meta", type=Path, required=True, help="meta_Articulation_XL_2.0.csv")
     parser.add_argument("--props", type=Path, required=True, help="folder of Blender-converted weapon .obj files")
     parser.add_argument("--grips", type=Path, help="optional grips.json: per weapon grip_point / grip_axis")
@@ -568,31 +597,38 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--points", type=int, default=32768)
     parser.add_argument("--seed", type=int, default=1729)
     parser.add_argument("--limit", type=int, help="stop after this many characters (smoke runs)")
+    parser.add_argument("--blender-threads", type=int, help="cap Blender's threads (parallel workers)")
     args = parser.parse_args(argv)
 
     splits = json.loads(args.splits.read_text(encoding="utf-8"))
     split_of = {uuid: split for split in ("train", "val", "test") for uuid in splits.get(split, [])}
+    # ``source_b``: the characters whose own record passed the joints-inside check (plan 10.3). A character whose
+    # skeleton already sits outside its mesh fails on every statue made from it (D4 smoke run, 10 December).
+    allowed_b = set(splits["source_b"]) if "source_b" in splits else None
     props = load_props(args.props, grips=args.grips)
     held = set(splits.get("held_out_props") or held_out_props([prop.name for prop in props], seed=args.seed))
     pools = {"train": [p for p in props if p.name not in held], "val": [p for p in props if p.name in held]}
     pools["test"] = pools["val"]
     meta = _character_rows(args.meta)
-    with zipfile.ZipFile(args.axl) as archive, archive.open("arr_0.npy") as handle:
-        version = np.lib.format.read_magic(handle)
-        _read_header(handle, version)
-        items = DataOnlyUnpickler(io.BufferedReader(handle)).load()
+    shard, shards = (int(part) for part in args.shard.split("/"))
 
     def fuse(vertices: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        return fuse_with_blender(vertices, faces, blender=args.blender)
+        return fuse_with_blender(vertices, faces, blender=args.blender, threads=args.blender_threads)
 
     refused: dict[str, int] = {}
-    entries, characters = [], 0
-    for item in items:
+    entries: list[dict] = []
+    done: set[str] = set()                       # a uuid in two files is built once (plan 10.1, cross-file duplicates)
+
+    def take(item: dict) -> None:
         uuid = str(item.get("uuid", ""))
+        if (args.limit and len(done) >= args.limit) or uuid in done or zlib.crc32(uuid.encode()) % shards != shard:
+            return
         row = meta.get(uuid, {})
         reason = None
         if uuid not in split_of:
             reason = "not_in_splits"
+        elif allowed_b is not None and uuid not in allowed_b:
+            reason = "not_in_source_b"
         elif not any(word in row.get("category_label", "") for word in ("character", "humanoid", "anthropomorphic")):
             reason = "not_character"
         elif "mixamo" in row.get("fileIdentifier", "").lower():
@@ -604,18 +640,20 @@ def main(argv: list[str] | None = None) -> int:
             reason = "missing_joints_or_weights"
         if reason:
             refused[reason] = refused.get(reason, 0) + 1
-            continue
+            return
         split = split_of[uuid]
-        entries += build_records(character, pools[split], args.out, seed=args.seed, fuse=fuse, count=args.variants,
-                                 points=args.points, split=split, held_out=split != "train")
-        characters += 1
-        if args.limit and characters >= args.limit:
-            break
-    index = {"source": SOURCE_ID, "axl": str(args.axl), "characters": characters, "records": entries,
-             "refused": refused, "held_out_props": sorted(held), "props": sorted(p.name for p in props),
+        done.add(uuid)
+        entries.extend(build_records(character, pools[split], args.out, seed=args.seed, fuse=fuse, count=args.variants,
+                                     points=args.points, split=split, held_out=split != "train"))
+
+    for path in args.axl:
+        iter_articulation_xl(path, take, stream=True)
+    index = {"source": SOURCE_ID, "axl": [str(p) for p in args.axl], "shard": args.shard, "characters": len(done),
+             "records": entries, "refused": refused, "held_out_props": sorted(held), "props": sorted(p.name for p in props),
              "joints_outside": sum(entry["joints_inside_fraction"] < 0.9 for entry in entries)}
     args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
+    name = "index.json" if shards == 1 else f"index_{shard:02d}of{shards:02d}.json"
+    (args.out / name).write_text(json.dumps(index, indent=1), encoding="utf-8")
     print(json.dumps({k: v for k, v in index.items() if k != "records"}, indent=1))
     return 0
 
