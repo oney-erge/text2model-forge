@@ -199,12 +199,17 @@ def _intervals(flags: np.ndarray, circular: bool) -> list[np.ndarray]:
 
 
 def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[str], contacts: np.ndarray | None = None,
-                   *, blend_frames: int = 3, loop: bool | None = None) -> MotionClip:
+                   *, blend_frames: int = 3, loop: bool | None = None, max_correction_speed: float = 2.0,
+                   max_blend_frames: int = 12) -> MotionClip:
     """Lock each effector's horizontal position during its contact intervals (removes foot skate).
 
     The lock point is the effector's position in the middle of the interval, which halves the
     largest correction. Looping clips join the last and first intervals. Entry and exit ease over
-    ``blend_frames`` with a smoothstep, so planting does not create pops.
+    ``blend_frames`` with a smoothstep, so planting does not create pops; a larger correction eases over more frames,
+    so the foot moves back to its animated place at no more than ``max_correction_speed`` leg lengths a second (at most
+    ``max_blend_frames``, and at most half the swing to the foot's next or previous contact). A slow walk with a long
+    stance ended its plant with the foot 0.2 body heights behind its animated place and snapped it back in 3 frames
+    (board review, 9 December: walk_cautious).
     """
     if contacts is None:
         contacts = detect_contacts(spec, clip, effector_ids)
@@ -214,25 +219,44 @@ def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[
         start, end = clip.rotations[0], clip.rotations[-1]
         loop = bool(np.max(2 * np.arccos(np.abs(np.sum(start * end, axis=1)).clip(0, 1))) < 0.35)
     result = clip
+    rest = clip_world(spec, MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=clip.rotations[:1],
+                                       root_translation=clip.root_translation[:1]))[0, :, :3, 3]
     for e, effector_id in enumerate(effector_ids):
         world = clip_world(spec, result)
         positions = world[:, index[effector_id], :3, 3]
+        chain = [effector_id]
+        while len(chain) < 3 and spec.joint(chain[-1]).parent_id:
+            chain.append(spec.joint(chain[-1]).parent_id)
+        leg = sum(float(np.linalg.norm(rest[index[a]] - rest[index[b]])) for a, b in zip(chain, chain[1:])) or 1.0
+        per_frame = max_correction_speed * leg / clip.fps
         targets = positions.copy()
         weights = np.zeros(result.frames)
-        for interval in _intervals(contacts[:, e], loop):
+        intervals = _intervals(contacts[:, e], loop)
+        starts = sorted(int(i[0]) for i in intervals)
+        ends = sorted(int(i[-1]) for i in intervals)
+        for interval in intervals:
+            # A blend never takes more than half the swing to this foot's next or previous contact (a trot's swing is
+            # short; a 12-frame release let the foot drift along the floor).
+            after = min((s0 - int(interval[-1]) for s0 in starts if s0 > interval[-1]), default=result.frames)
+            before = min((int(interval[0]) - e0 for e0 in ends if e0 < interval[0]), default=result.frames)
+            room = {0: max(blend_frames, before // 2), -1: max(blend_frames, after // 2)}
             middle = interval[len(interval) // 2]
             lock = positions[middle].copy()
             lock_track = np.tile(lock, (len(interval), 1))
             lock_track[:, 2] = positions[interval, 2].min()
             targets[interval] = lock_track
             weights[interval] = 1.0
-            for k in range(1, blend_frames + 1):
-                fade = 1 - k / (blend_frames + 1)
-                fade = fade * fade * (3 - 2 * fade)
-                for frame, edge in ((interval[0] - k, 0), (interval[-1] + k, -1)):
+            for edge, step in ((0, -1), (-1, 1)):
+                offset = lock_track[edge] - positions[interval[edge]]
+                frames = int(np.clip(np.ceil(1.5 * np.linalg.norm(offset) / per_frame), blend_frames,
+                                     min(max_blend_frames, room[edge])))
+                for k in range(1, frames + 1):
+                    fade = 1 - k / (frames + 1)
+                    fade = fade * fade * (3 - 2 * fade)
+                    frame = interval[edge] + step * k
                     if 0 <= frame < result.frames and weights[frame] < fade:
                         weights[frame] = fade
-                        targets[frame] = positions[frame] + (lock_track[edge] - positions[interval[edge]])
+                        targets[frame] = positions[frame] + offset
         result = two_bone_ik(result, spec, effector_id, targets, weights)
     return MotionClip(fps=result.fps, joint_ids=list(result.joint_ids), rotations=result.rotations,
                       root_translation=result.root_translation, translations=result.translations,

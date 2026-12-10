@@ -251,6 +251,55 @@ def _hinge(spec, clip, joint_id: str) -> float:
     return float(np.degrees(_hinge_angle(clip.rotations[0, clip.joint_ids.index(joint_id)], spec.joint(joint_id).axis)))
 
 
+def test_a_plant_far_from_the_animated_foot_releases_without_a_snap() -> None:
+    """Board review, 9 December: walk_cautious locked a stance foot that ended 0.2 body heights behind its animated
+    place and let it go over 3 frames, so the foot jumped. The release now eases at most 2 leg lengths a second."""
+    from text2model_forge.articulation.ik import plant_contacts
+    from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat
+
+    spec = make_rig("humanoid", seed=3)
+    ids = [j.joint_id for j in spec.joints]
+    h, frames = body_scale(spec), 60
+    rotations = np.tile([0.0, 0.0, 0.0, 1.0], (frames, len(ids), 1))
+    axis = np.tile(np.asarray(spec.joint("calf_r").axis, float), (frames, 1))
+    rotations[:, ids.index("calf_r")] = axis_angle_to_quat(axis, np.full(frames, np.radians(45)))    # slack in the leg
+    rotations[:, ids.index("thigh_r")] = axis_angle_to_quat(axis, np.full(frames, np.radians(-25)))
+    root = np.zeros((frames, 3))
+    root[:, 1] = -np.linspace(0.0, 0.8, frames) * h               # the body glides 0.8 h in 2 s over a 1 s stance
+    clip = MotionClip(fps=30.0, joint_ids=ids, rotations=rotations, root_translation=root)
+    contacts = np.zeros((frames, 1), dtype=bool)
+    contacts[5:35, 0] = True
+    foot = joint_positions(clip_world(spec, plant_contacts(clip, spec, ["foot_r"], contacts, loop=False)))
+    step = np.linalg.norm(np.diff(foot[:, ids.index("foot_r")], axis=0), axis=1) / h
+    assert step.max() < 0.06                                       # 0.083 h a frame when released over 3 frames
+
+
+def test_a_long_release_never_reaches_into_a_short_swing() -> None:
+    """Board review, 9 December: a 12-frame release in a trot reached across the whole swing, so the foot drifted
+    along the floor (3 h/s). A blend takes at most half the gap to the foot's next contact."""
+    from text2model_forge.articulation.ik import plant_contacts
+    from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat
+
+    spec = make_rig("humanoid", seed=3)
+    ids = [j.joint_id for j in spec.joints]
+    h, frames = body_scale(spec), 40
+    rotations = np.tile([0.0, 0.0, 0.0, 1.0], (frames, len(ids), 1))
+    axis = np.tile(np.asarray(spec.joint("calf_r").axis, float), (frames, 1))
+    rotations[:, ids.index("calf_r")] = axis_angle_to_quat(axis, np.full(frames, np.radians(45)))
+    rotations[:, ids.index("thigh_r")] = axis_angle_to_quat(axis, np.full(frames, np.radians(-25)))
+    root = np.zeros((frames, 3))
+    root[:, 1] = -np.linspace(0.0, 1.5, frames) * h               # fast: large corrections ask for long blends
+    clip = MotionClip(fps=30.0, joint_ids=ids, rotations=rotations, root_translation=root)
+    contacts = np.zeros((frames, 1), dtype=bool)
+    contacts[2:12, 0] = contacts[18:28, 0] = True                  # a 6-frame swing between two stances
+    planted = plant_contacts(clip, spec, ["foot_r"], contacts, loop=False)
+    k = ids.index("foot_r")
+    animated = joint_positions(clip_world(spec, clip))[15, k]
+    # The release and the next entry each take half the swing, so they meet in its middle with small weights there;
+    # a 12-frame release left the foot 0.19 h off its animated place mid-swing.
+    assert np.linalg.norm(joint_positions(clip_world(spec, planted))[15, k] - animated) < 0.08 * h
+
+
 @pytest.mark.parametrize("family", ["quadruped", "dragon", "bird"])
 def test_zigzag_legs_flex_the_natural_way(family: str) -> None:
     """Reviewer, 5 December (11A item 10): a raised foot target folds a stifle forward-flexed and a hock (or a bird's

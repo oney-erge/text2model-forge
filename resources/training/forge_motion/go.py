@@ -72,7 +72,11 @@ RECIPES = {
                      # arthropod fill: the spider turn was dropped (11D).
                      "train/d6-v3-fills/quadruped", "train/d6-v3-fills/bird", "train/d6-v3-fills/dragon",
                      "train/d6-v3-fills/serpent", "train/d6-v3-fills/marine",
-                     "train/d6-v3-fills/kaiju", "train/d6-v3-fills/floating", "train/d6-v3-fills/lizard"],
+                     "train/d6-v3-fills/kaiju", "train/d6-v3-fills/floating", "train/d6-v3-fills/lizard",
+                     # The intake (data plan 11E, 9 December): KayKit weapon attacks, blocks and casts (CC0), Quaternius
+                     # monsters (CC0) and RoboMoCap walks (CC BY 4.0), board-reviewed. Skip with --skip-datasets
+                     # review-corpus.
+                     "train/forge-curation-20261208-v1/review-corpus"],
         "run": "train/m4-t2-any",
         "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,
                   "family_root_stats": True, "text_tokens": True},

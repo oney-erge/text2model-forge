@@ -152,5 +152,7 @@ def test_m4_ablations_skip_datasets_and_run_without_personas_or_props() -> None:
     assert chosen_datasets(datasets, "d6-v3-fills") == [d for d in datasets if d not in fills]
     assert chosen_datasets(datasets, "") == datasets
     assert "train/d7-characters/floating" not in chosen_datasets(datasets, "d6-v3-fills, d7-characters/floating")
+    assert "train/forge-curation-20261208-v1/review-corpus" in datasets                 # the intake joined M4 (11E)
+    assert "train/forge-curation-20261208-v1/review-corpus" not in chosen_datasets(datasets, "review-corpus")
     with pytest.raises(SystemExit):
         chosen_datasets(datasets, "train")
