@@ -213,7 +213,7 @@ class PowerHold:
         if mean_w is not None:
             if mean_w > self.target:
                 self.pause_ms = min(self.pause_ms + self.step, self.most)
-            elif mean_w < self.target - 20:
+            elif mean_w < self.target - 10:
                 self.pause_ms = max(self.pause_ms - self.step, 0.0)
         return self.pause_ms
 
@@ -566,8 +566,10 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             step += 1
             if hold is not None and step % 10 == 0:
                 # Ten steps' idle at once: stopping the CPU every step lost the overlap of Python queueing the next step
-                # while the GPU runs this one (70 ms a step against 56).
-                pause_ms = hold.update(gpu_power_mean())
+                # while the GPU runs this one (70 ms a step against 56). The hold is adjusted every 50 steps from a
+                # 60-second mean: adjusted every 10 from a 20-second one, it swung between 0 and 14 ms and held the
+                # draw near 395 W, well under its 440 W target (run 1 of M4, 10 December).
+                pause_ms = hold.update(gpu_power_mean(60.0)) if step % 50 == 0 else hold.pause_ms
                 if pause_ms:
                     torch.cuda.synchronize()
                     time.sleep(10 * pause_ms / 1000)

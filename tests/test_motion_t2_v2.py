@@ -307,7 +307,7 @@ def test_the_power_hold_idles_the_gpu_briefly_while_over_target_and_lets_go_belo
     hold = PowerHold(430.0, step_ms=2.0, most_ms=60.0)
     assert [hold.update(465.0) for _ in range(3)] == [2.0, 4.0, 6.0]
     assert hold.update(425.0) == 6.0                                       # inside the band: unchanged
-    assert hold.update(400.0) == 4.0 and hold.update(None) == 4.0          # below it, it lets go; no reading, no change
+    assert hold.update(415.0) == 4.0 and hold.update(None) == 4.0          # below it, it lets go; no reading, no change
     assert max(hold.update(500.0) for _ in range(100)) == 60.0             # never more than its most
 
 

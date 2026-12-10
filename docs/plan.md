@@ -2525,10 +2525,21 @@ cache (`train/caches/t2-any-rt0-9423fa83d85c`, 13,849 training windows); no GPU 
 | Exam | 274 samples one at a time: 21,920 batch-one forward passes, about 13 min | 19 batches by input shape, 1,520 passes; each sample keeps its own seed's noise |
 
 A median step is 21,600 tokens: 2.17 TFLOP forward and backward, about 34 ms of matrix work on the 5090, and about
-4,300 operations, most of them element-wise passes over 16-33 MB tensors (about 55 ms of memory traffic before the
-fusions). Estimate, to be measured: 45-75 ms a step, so 40-65 min a run plus about 1-2 min an exam, against about 3 h
-plus 13 min an exam before; the six runs in about 5-7 h instead of about 18 h. Further: `torch.compile` would fuse the
-rest, but needs Triton (`triton-windows`), not installed. Checks: the trainer gives bit-identical losses and weights
+4,300 operations, most of them element-wise passes over 16-33 MB tensors.
+
+**Measured on the 5090 (10 December, `train/m4-queue/bench.json`; 300 steps on M4's cache, steps 150-300):**
+
+| Trainer | Step | GPU load | Power | Peak memory |
+| --- | --- | --- | --- | --- |
+| plain PyTorch, after the pass | 56 ms | 92% | 459 W | 11.8 GB |
+| `torch.compile` (`--compile`, Triton from `triton-windows`) | 34 ms | 90% | 465 W | 16.1 GB |
+
+The GPU is the bottleneck in both (about 90% busy). Compilation costs about 5 minutes at the start of a run; the losses
+match the plain trainer's. Both draw more than the GPU safety guard's 450 W 5-minute mean, at which it pauses a run a
+minute in six: `--power-target 440` holds the draw instead (a short GPU idle every ten steps), at about 10% of speed.
+A run is then about 35-40 min of training, about 6 min of validation, about 2 min an exam (six) and 5 min of
+compilation: under an hour, against about 3 h estimated before. The queue (`train/m4-queue/m4_queue.py`) runs the six
+runs and then the data jobs; a PAUSE file there pauses the running step and frees the GPU (`pause.cmd`, `resume.cmd`). Checks: the trainer gives bit-identical losses and weights
 before and after (18 steps with a resume); the prefetched batches equal the inline ones; batched sampling equals
 sampling alone (tests in `test_motion_t2_v2.py`, `test_exam_archetypes.py`; the PyTorch tests run in
 `t2mf-native/envs/motion`, where they pass, 159 of them).
@@ -2551,7 +2562,7 @@ characters, and UAL1 stays benchmark-only.
   sampling seeds, contrast pairs ≥ 90%, held items 100%. Add `creature-turn-v1` and `hit-v1` for the creature
   families' turns and hits.
 - **Order:** 1 and 2, then 3 (the gate needs it), then 4 to 6. The 120M run follows only if 31M passes.
-- **GPU:** about 5-7 hours for the six runs after the performance pass (to be measured; about 18 hours before).
+- **GPU:** about 6 hours for the six runs after the performance pass (measured step; about 18 hours before).
   - Before each run, check the GPU: WSL (Afterimage) idle, and Strata's 29 GB released.
   - Every run is capped at 400 W through `for fun/gpu-safety`.
 - **Data first.** `go t2-any --release` is one command (`--skip-datasets` works with it). It builds the release selection of the
