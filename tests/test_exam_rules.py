@@ -283,6 +283,17 @@ def test_release_exam_keeps_frozen_rigs_and_scores_holdout_cohorts_separately(tm
     assert (report.parent / result["cases"][0]["rig_file"]).is_file()
 
 
+def test_release_exam_previews_are_drawn_for_every_case(tmp_path):
+    # M4 queue, 10 December: the final exam's GIFs are drawn by a process pool (one at a time they idled the GPU for
+    # about 8 minutes between runs). Every case still gets its preview, named in its first sample.
+    spec, flap = _clip("bird", E["bird"][0])
+    cases = [{"cohort": "frozen D5", "rig": "bird", "family": "bird", "action": "fly_flap", "prompt": f"A bird flies {n}.",
+              "spec": spec} for n in range(3)]
+    result = evaluate(cases, lambda case, seed: flap, tmp_path / "report", seeds=(1,), gifs=True)
+    previews = [case["samples"][0]["preview"] for case in result["cases"]]
+    assert len(previews) == 3 and all((tmp_path / "report" / name).stat().st_size > 0 for name in previews)
+
+
 # --------------------------------------------------------------------------- creature turn and hit (reviewer, 8 December)
 
 

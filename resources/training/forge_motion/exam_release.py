@@ -66,6 +66,7 @@ def evaluate(cases: list[dict], make_clip, out: Path, *, seeds: tuple[int, ...],
     cells = []
     rig_files = {}
     need = math.ceil(2 * len(seeds) / 3)
+    previews: list[tuple] = []
     for number, case in enumerate(cases, 1):
         record = {k: v for k, v in case.items() if k != "spec"}
         spec = case["spec"]
@@ -85,18 +86,45 @@ def evaluate(cases: list[dict], make_clip, out: Path, *, seeds: tuple[int, ...],
             row = {"seed": seed, "file": clip_path.name, **verdict}
             scores.append(row)
             if gifs and seed == seeds[0]:
-                from text2model_forge.learn.previews import motion_gif
-
                 image = out / f"{stem}.gif"
-                motion_gif((spec, clip), image, target_fps=8, size_px=200, title=case["prompt"])
+                previews.append(((spec, clip), image, case["prompt"]))
                 row["preview"] = image.name
         judged = [s["pass"] for s in scores if s["pass"] is not None]
         passes = sum(judged)
         status = "visual review" if len(judged) < len(seeds) else "pass" if passes >= need else "fail"
         counts[case["cohort"]][status] += 1
         cells.append({**record, "verdict": status, "passes": passes, "scored": len(judged), "samples": scores})
+    _render_previews(previews)
     return {"seeds": list(seeds), "gate_needs": need, "counts": counts, "cases": cells,
             "seconds": round(time.monotonic() - started, 1)}
+
+
+def _preview(job: tuple) -> None:
+    from text2model_forge.learn.previews import motion_gif
+
+    rig_and_clip, image, title = job
+    motion_gif(rig_and_clip, image, target_fps=8, size_px=200, title=title)
+
+
+def _render_previews(jobs: list[tuple], workers: int | None = None) -> None:
+    """Draw the exam's GIFs in parallel processes. One at a time they took about 2 s each, so the final exam's 225 GIFs
+    held the GPU idle for about 8 minutes between runs (M4 queue, 10 December). Falls back to one process on failure."""
+    if not jobs:
+        return
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+
+    workers = workers or max(1, min(8, (os.cpu_count() or 2) // 2, len(jobs)))
+    if workers > 1:
+        try:
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(_preview, jobs, chunksize=4))
+            return
+        except Exception:                                               # a pool problem must not lose the exam
+            pass
+    for job in jobs:
+        if not Path(job[1]).exists():
+            _preview(job)
 
 
 def write_page(path: Path, result: dict) -> None:
