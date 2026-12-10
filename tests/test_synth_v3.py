@@ -206,6 +206,45 @@ def test_a_clip_below_the_ground_is_raised_never_lowered(dragon_reference) -> No
     assert np.array_equal(v3.lift_to_ground(spec, lifted, "dragon").root_translation, lifted.root_translation)
 
 
+def _on_the_floor(spec, clip: MotionClip) -> MotionClip:
+    """``clip`` moved so its lowest joint touches the floor in every frame."""
+    low = clip_world(spec, clip)[:, :, 2, 3].min(axis=1)
+    return v3._clip(clip, clip.rotations, clip.root_translation - np.outer(low, [0.0, 0.0, 1.0]))
+
+
+def test_one_frame_under_the_ground_is_raised_without_lifting_the_rest_of_the_clip(dragon_reference) -> None:
+    # Reviewer's board pass, 9 December: a hand pushing through the floor in one frame of a get-up raised the whole
+    # clip, so the standing body floated 0.11 h for the rest of it.
+    spec = dragon_reference["spec"]
+    grounded = _on_the_floor(spec, dragon_reference["clips"]["Idle"])
+    root = grounded.root_translation.copy()
+    root[10, 2] -= 0.1
+    raised = v3.lift_to_ground(spec, v3._clip(grounded, grounded.rotations, root), "dragon")
+    low = clip_world(spec, raised)[:, :, 2, 3].min(axis=1)
+    assert low.min() > -1e-9                                   # nothing under the ground
+    assert np.abs(low[30:]).max() < 1e-9                       # far from the dip, still on the floor
+    assert low[10] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_settling_sets_a_floating_grounded_clip_down(dragon_reference) -> None:
+    spec = dragon_reference["spec"]
+    grounded = _on_the_floor(spec, dragon_reference["clips"]["Idle"])
+    floating = v3._clip(grounded, grounded.rotations, grounded.root_translation + np.array([0.0, 0.0, 0.3]))
+    settled = v3.lift_to_ground(spec, floating, "dragon", settle=True)
+    assert np.abs(clip_world(spec, settled)[:, :, 2, 3].min(axis=1)).max() < 1e-9
+
+
+def test_a_tiled_cycle_carries_its_travel_but_not_its_height(dragon_reference) -> None:
+    # Reviewer's board pass, 9 December: a gallop cycle ending 0.01 h higher than it began rose 0.17 h in a window.
+    walk = dragon_reference["clips"]["Walk"]
+    root = walk.root_translation.copy()
+    root[:, 0] += np.linspace(0.0, 0.5, walk.frames)          # travels forward
+    root[:, 2] += np.linspace(0.0, 0.05, walk.frames)         # and ends a little higher than it starts
+    tiled = v3.tile(v3._clip(walk, walk.rotations, root), 4 * walk.frames)
+    assert np.ptp(tiled.root_translation[:, 2]) < 0.06        # the height repeats each cycle
+    assert tiled.root_translation[-1, 0] > 1.5                # the travel carries on
+
+
 # --------------------------------------------------------------------------- variants and acceptance
 
 

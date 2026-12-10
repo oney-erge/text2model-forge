@@ -72,14 +72,14 @@ failed step: report it.
 | --- | --- | --- |
 | D1 | superseded: wrong CMU rotations and mislabels | none; kept as the record |
 | D1.1 | `ready_for_training` for the M1 proof (6 December). The owner approved all 507 windows and 15 paraphrases. The verifier passed with one warning: only 27 idle windows and one in test. The owner receipt binds the manifest, splits and paraphrases in `t2-loco-data-v1.1/review/owner_decision_20261206.json`. | M1 uses the rebuilt cache of 1,385 clips from the approved dataset. The full proof is queued behind existing GPU work (`m1-t2-loco/queue_status.json`). |
-| D2.1 | `ready_for_owner_review` (7 December), with 18,693 windows from 423 groups and eight sources. The reviewer pass is in `t2-motion-data-v2.1/review/REVIEWER.md`. The saved RoboMoCap conversion has 11,383 takes. Its first candidate windows are in the separate intake above. | Finish the visual queue of 578 takes and the owner board. Use the converted RoboMoCap takes for the targeted review in 11E. |
+| D2.1 | `ready_for_training` (9 December). The board review (11E, "Board review") rejected 8 of 34 actions whose windows miss the action (sit, crouch, attack_strike, get_up, fly_flap, fall, attack_thrust, dive: 431 rows) and 14 single windows; 445 of 18,693 rows carry `review: rejected`. The reviewer pass is in `t2-motion-data-v2.1/review/REVIEWER.md`; decisions in `review/decisions.json`. | Re-window the rejected actions by a measured rule (the action inside the window) and board them again. The visual queue of 578 takes and the RoboMoCap reading wait for the GPU go. |
 | D3 | CPU reference checks cover foot skate, frozen legs and low-severity jitter on two D1.1 walks. Foot skate and frozen legs are evident. Low jitter is measurable but hard to see in sampled stills. | Calibrate near-minimum jitter visibility and finish the remaining kinds before the full D3 run. D3 waits for accepted D2.1 and is separate from M2. Evidence: `t3-critic-data-v1/cpu-reference-checks-20261206/REPORT.md`. |
 | D4 | CPU pilot has six geometry-checked candidate records from three rights-resolved humanoids. Headless voxel fusion made tiny disconnected fragments in three variants. The cleanup alternates preserve one connected mesh, joint containment, skin weights, and the part labels. | Build the larger set with the planned five-prop holdout and visual review. The six pilot records remain review evidence. See `t1-anatomy-data-v1/cpu-pilot-20261206/REPORT.md`. |
 | D5 | The owner approved all 100 open prompts on 6 December. The current nine rigs and prompts are frozen. An exact holdout audit of 10,599 saved windows, 329 M1 cache skeletons and 31,555 text records found no frozen-rig or open-prompt matches. One of 156 canonical UniMate pairs was run as a CPU smoke test and its clip hash is excluded. | Complete the 156-pair baseline on the queued GPU run after M1. Recheck overlap on the full D2.1 manifest and later add held-out UniML3D rigs. The audit and CPU sample are in `exam-set-v1/review/audit-20261206/`. |
 | D6 synthetic | v1 trot 51/65, strike 64/65. The owner-board audit (6 December) verified 20/28 agreement and 4/24 false accepts among accepted clips with owner decisions. All four received full visual scores for the action and missed a requested style. Saved cases and frames are in `d6-pilot-v1/review/audit-20261206/`. v2 style calibration was unfit, and v2 stopped for GPU memory before producing a clip. | Retest the already authorized unstyled v2 pilot on an idle GPU and score its blind board before scaling D6 (11A). |
-| D6 v3 | `ready_for_owner_review` (7 December): reference-anchored synthetic motion, 3,180 rows over seven families (dragon 660, quadruped 828, bird 420, serpent 299, arthropod 313, marine 180, kaiju 480), each passing `verify --profile d2.1`; `d6-v3/REVIEWER.md`. 8 December: the 60 quadruped turn rows were rebuilt (the horse turn did not rotate; 11D). | The owner's boards, one per family (`d6-v3/<family>/review/board/index.html`). |
-| D6 v3 fills | `ready_for_owner_review` (8 December): 815 rows of procedural turns, hits and deaths, and the lizard set, over eight sets, each passing verify; `d6-v3-fills/REVIEWER.md`; rulings and the new turn and hit rules in 11D. | The owner's boards (`d6-v3-fills/<set>/review/board/index.html`); until then `go t2-any --skip-datasets d6-v3-fills`. |
-| D7 characters | `ready_for_owner_review` (8 December): human set 2,442 rows, 25 actions (`d7-characters/human`), and floating set 417 rows (`d7-characters/floating`, with damped-pelvis punches), each passing `verify --profile d2.1`. Regenerated without benchmark rig 2's clips (rule 1.3, 11D). Kaiju 480 rows in D6 v3; 933 D2.1 rows with persona captions; lexicon and measured signs in `resources/registry/`. | Reviewer note `d7-characters/REVIEWER.md`; the owner's boards (`d7-characters/<set>/review/board/index.html`). Not built: the kaiju's 100STYLE source (mapped in 11D). |
+| D6 v3 | `ready_for_training` (9 December): 3,197 rows over seven families (dragon 660, quadruped 830, bird 420, serpent 299, arthropod 328, marine 180, kaiju 480), regenerated after the grounding fixes (11E, "Board review") and verified. The board review rejected the arthropod walk (4 variants sprawl flat) and 11 single clips: 52 rows. | The arthropod walk's flat-legged variants (a rig check), then a new board for it. |
+| D6 v3 fills | `ready_for_training` (9 December): 815 rows over eight sets, regenerated after the grounding fixes and verified; every action passed its board, 5 single clips rejected. | none |
+| D7 characters | `ready_for_training` (9 December): human set 2,436 rows, floating set 417 rows, regenerated after the grounding fixes and verified. The board review rejected walk_cautious (a knee snap) and gesture_help (finger and hand snaps) and 3 single clips: 56 rows. | The pop repair for one-frame knee and chain snaps (builder), then those two recipes again. |
 
 **D2.1 measured trial audit (6 December).** The trial is separate from the full run. Its 7,010 rows come from
 2,317 takes and 14 groups (SAM 6,630 rows from 12 groups; motion matching 380 rows from 2 groups). The verifier
@@ -2695,9 +2695,9 @@ evaluation only. 42 of its performances are in Mesh2Motion's human library, and 
 
 | Reviewer (Opus) | Builder (Sonnet) | Data worker (local Qwen; GPU) | Owner |
 | --- | --- | --- | --- |
-| Pictures of each new family's first trial; exam rules for blob, tentacled and winged humanoid after them | Templates and generators: `winged_humanoid`, `digitigrade`, `blob`, `tentacled`; the kaiju's 100STYLE trial | RoboMoCap captions, then its window, verify and reviewer look | Boards: every board on `train/REVIEW.html` |
+| Pictures of each new family's first trial; exam rules for blob, tentacled and winged humanoid after them | Templates and generators: `winged_humanoid`, `digitigrade`, `blob`, `tentacled`; the kaiju's 100STYLE trial | RoboMoCap captions, then its window, verify and reviewer look | Boards: decided 9 December by the reviewer on the owner's delegation (11E, "Board review") |
 | M4 gates once the boards are in (plan.md, M4) | Damped hip twist for floating punches | The visual check of D2.1's 578 queued takes | Downloads: Quaternius animal, monster and dinosaur packs; KayKit animation packs |
-| Reviewer passes on each new set | Recipes for the downloads once they arrive | D6 generate-and-judge for gap cells (11A) | The GPU go (400 W cap); the default animation style; whether UAL1 stays benchmark-only |
+| Reviewer passes on each new set | Recipes for the downloads once they arrive | D6 generate-and-judge for gap cells (11A) | The GPU go (400 W cap). Decided 9 December: keyframed default style; UAL1 stays benchmark-only |
 
 ## 11E. Release corpus and contact data (9 December)
 
@@ -2770,6 +2770,46 @@ the 100STYLE windows are 8 s and curve and turn, so each needs cropping to a str
 
 Not started: winged humanoid, digitigrade legs, blob and tentacled. Each is a new family or a retarget mapping that touches a
 dozen files (a kaiju took 25), and blob and tentacled have no reference motion.
+
+### Board review (9 December, evening)
+
+The owner delegated the clip-by-clip board review to the reviewer: 4,029 clips on 19 boards. His own marks (D2.1
+dance, all useful) and his three answers (keyframed style by default; UAL1 stays benchmark-only; GPU jobs wait) are
+kept as his. Evidence: `train/board_review/` (measurements of every clip, one sheet per action, the flagged clips,
+verdict files and `apply_summary.json`).
+
+**Method.** Every clip was measured (lowest point, floating, height drift, foot slide, one-frame jumps, jitter,
+motion), flags were compared within each action, and every action sheet (each clip at 4 moments, side and front) was
+looked at. A flag became a verdict by its size, checked against GIF frames around the event.
+
+**Generator defects found and fixed** (`learn/synth/v3.py`, tests in `test_synth_v3.py`, each shown to fail without
+its fix):
+- A clip was raised by its deepest frame, so one dipping frame left the rest floating: D7 get_up stood 0.11 h above
+  the floor, the quadruped stand-up 0.12 h, arthropod legs 0.12 h. Now only the frames under the ground are raised,
+  eased over 0.2 s; a grounded clip that floats is set down (not take-offs or landings).
+- A tiled cycle carried its height step into every repeat: the gallop rose 0.17 h in 4 s, run_ninja sank 0.14 h.
+  Now only the travel carries.
+- Every D6 v3, fill, lizard and D7 set was regenerated with the same seeds and verified: 14 of 17 sets changed motion,
+  no row was lost but 6 D7 human variants, and the arthropod set gained 15 accepted variants.
+
+**Verdicts.**
+
+| Board | Failed actions | Rows rejected |
+| --- | --- | --- |
+| D2.1 | sit, crouch, attack_strike, get_up, fly_flap, fall, attack_thrust, dive: windows that miss the action (a walk before the sit, a rise out of a crouch, ACCAD attack windows standing still), bodies captioned with the wrong family | 445 of 18,693 |
+| D7 human | walk_cautious (the right knee turns 17 then 43 degrees in two frames, under the 50 degree pop repair), gesture_help (hand and finger snaps) | 56 of 2,436 |
+| D6 v3 arthropod | walk_forward (4 variants sprawl flat with the body on the ground) | 43 of 328 |
+| other 15 boards | none | 14 single clips |
+
+Rejected rows carry `review: {status: rejected, reason}`; the release excludes them ("source board review"). The
+intake (`forge-curation-20261208-v1/review-corpus`) stays `ready_for_review`: 19 KayKit windows sink under the floor,
+the monster rigs repeat one performance (one performance ID), and its 9 UAL2 rows are rejected by rule 1.3.
+
+**Release.** `train/releases/t2-any` is `ready_for_training` with no source waiting: 18,435 train, 3,203 val and
+3,003 test windows; 458 rows excluded for release rights and 459 by the boards.
+
+**Follow-ups.** Pop repair for one-frame knee and chain snaps (builder); D2.1 re-windowing of the rejected actions
+(reviewer rule, data worker); the intake fixes (data worker); the arthropod flat-legged rigs.
 
 ## 12. Handoff to training
 

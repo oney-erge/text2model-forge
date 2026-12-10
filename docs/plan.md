@@ -2511,6 +2511,11 @@ reviewer.
 **M4 run plan** (reviewer, 8 December; runs only after the owner's GPU go). Each run is 31M (v2, 384 wide, 6 layers)
 for 50K steps: about 3 h at batch 8, with the exam every 10K steps.
 
+**Ready (9 December, evening).** The boards are decided (data plan 11E, "Board review") and every source is
+`ready_for_training`. The selection `train/releases/t2-any` is built and checked: 18,435 train, 3,203 val and 3,003 test
+windows. M4 waits only for the owner's GPU go. The owner chose keyframed motion as the default style for game
+characters, and UAL1 stays benchmark-only.
+
 | Run | Command | What it answers |
 | --- | --- | --- |
 | 1. base | `go t2-any --release` | M4's gate |
@@ -2559,8 +2564,8 @@ caption says "a woman" only where the source records it. No gait rule is invente
 
 **Owner decisions.**
 
-1. The default animation style for game characters: keyframed game style or mocap realism. Recommendation:
-   keyframed for game characters, mocap when the brief says "realistic".
+1. The default animation style for game characters: decided 9 December, keyframed game style; mocap when the brief
+   says "realistic".
 2. The GPU go for C2's 9B work and for C3, when the Afterimage campaign allows.
 
 #### Props and timed contacts (9 December; parked until after M4)

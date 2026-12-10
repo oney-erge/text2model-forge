@@ -474,11 +474,14 @@ def _is_loop(clip: MotionClip) -> bool:
 
 
 def tile(clip: MotionClip, frames: int) -> MotionClip:
-    """Repeat a cycle to ``frames``; the closing frame of a seamless loop is not doubled, and the root carries on."""
+    """Repeat a cycle to ``frames``; the closing frame of a seamless loop is not doubled, and the root carries on
+    over the ground. Its height does not carry: a cycle that ends a little higher than it starts climbed with every
+    repeat (reviewer's board pass, 9 December: the quadruped gallop rose 0.17 h in 4 s, run_ninja sank 0.14 h)."""
     cycle = clip
     if _is_loop(clip) and clip.frames > 2:
         cycle = _clip(clip, clip.rotations[:-1], clip.root_translation[:-1])
     step = clip.root_translation[-1] - clip.root_translation[0]
+    step[2] = 0.0
     rotations, roots, k = [], [], 0
     while sum(len(r) for r in rotations) < frames:
         rotations.append(cycle.rotations)
@@ -612,14 +615,37 @@ def max_step_deg(clip: MotionClip) -> float:
     return float(np.degrees(2 * np.arccos(dots)).max()) if clip.frames > 1 else 0.0
 
 
-def lift_to_ground(spec: ArticulationSpec, clip: MotionClip, family: str) -> MotionClip:
-    """Raise the clip so no joint is below the ground in any frame (a crouch or a lying body included)."""
-    lowest = float(clip_world(spec, clip)[:, :, 2, 3].min())
-    if lowest >= 0.0:
-        return clip
+def _sliding_max(values: np.ndarray, half: int) -> np.ndarray:
+    padded = np.pad(values, half, mode="edge")
+    return np.lib.stride_tricks.sliding_window_view(padded, 2 * half + 1).max(axis=1)
+
+
+def lift_to_ground(spec: ArticulationSpec, clip: MotionClip, family: str, *, settle: bool = False) -> MotionClip:
+    """Keep the clip out of the ground: the frames that go under it are raised, eased in and out over 0.2 s, and only
+    those frames. Raising the whole clip by its deepest frame left a body floating once one frame dipped: a hand
+    pushing through the floor while getting up, a fold of the horse's legs while lying (reviewer's board pass,
+    9 December: D7 get_up stood 0.11 h above the floor, the quadruped stand-up 0.12 h).
+
+    ``settle`` (grounded recipes): a clip whose lowest point stays off the ground is first set down on it, at the
+    10th percentile of its lowest point. Without it the clip is only ever raised, never lowered."""
+    low = clip_world(spec, clip)[:, :, 2, 3].min(axis=1)
     root = clip.root_translation.copy()
-    root[:, 2] -= lowest
-    return _clip(clip, clip.rotations, root)
+    changed = False
+    if settle:
+        base = float(np.percentile(low, 10))
+        if base > 0.02 * body_scale(spec):
+            root[:, 2] -= base
+            low = low - base
+            changed = True
+    need = np.maximum(-low, 0.0)
+    if need.max() > 0.0:
+        half = max(1, round(0.2 * clip.fps))
+        window = np.hanning(2 * half + 3)[1:-1]
+        window /= window.sum()
+        # The widest need within reach of each frame, smoothed: never below the need of any frame it covers.
+        root[:, 2] += np.convolve(np.pad(_sliding_max(need, half), half, mode="edge"), window, mode="valid")
+        changed = True
+    return _clip(clip, clip.rotations, root) if changed else clip
 
 
 def damp_rotations(spec: ArticulationSpec, clip: MotionClip, factor: float, semantics: tuple[str, ...] = ("pelvis",)) -> MotionClip:
@@ -779,10 +805,11 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
         params["tail_sway_deg"] = round(amp, 2)
         clip = sway(spec, clip, amp, float(rng.uniform(1.2, 2.4)))
     # Ease one-frame flips that planting (two-bone IK) or a loop seam can leave, then stand the clip on the ground:
-    # a blend between two grounded poses can dip a foot below it. Only ever raised, never lowered.
+    # a blend between two grounded poses can dip a foot below it. Only the frames under the ground are raised.
     clip = R.repair_pops(clip, max_deg=50.0)
     if not recipe.airborne:
-        clip = lift_to_ground(spec, clip, family)
+        # A take-off or landing spends most of its window in the air: raised where it dips, never set down.
+        clip = lift_to_ground(spec, clip, family, settle=not (recipe.ramp or recipe.then))
     excess = limit_excess(spec, clip)
     gross = {j: v for j, v in excess.items() if v["p90_deg"] > LIMIT_GROSS_DEG and v["share"] > LIMIT_GROSS_SHARE}
     params["limit_excess"] = {"joints": len(excess), "gross": gross,
