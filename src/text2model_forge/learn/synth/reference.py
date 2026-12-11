@@ -150,8 +150,11 @@ CHAINS: dict[str, list[tuple[list[tuple[str, str]], list[str]]]] = {
     "mesh2motion/shark": [([(r"tail_\d+", "asc")], [f"tail_{n}" for n in range(1, 9)] + ["tail_tip"])],
     "mesh2motion/kaiju": [([(r"tail_\d+", "asc")], ["tail_1", "tail_2", "tail_3", "tail_4", "tail_5", "tail_tip"])],
 }
-# Reference rigs moved rest-relative (``retarget(relative=True)``): a person driving a kaiju keeps the kaiju's lean.
-RELATIVE_RIGS = {"100style/human"}
+# Reference rigs moved rest-relative (``retarget(relative=True)``), by target family: a person driving a kaiju keeps the
+# kaiju's lean. Only there: onto a person, rest-relative turns from 100STYLE's T-pose kept the target's hanging arms
+# where the source held them forward or out (reviewer, 10 December: a zombie's arms hung, a heavyset walk lost its
+# spread), so person to person is aligned by bone directions.
+RELATIVE_RIGS = {("100style/human", "kaiju")}
 # Families whose length, not height, sets their scale (``rigs.body_scale``): their root path scales by body length.
 LENGTH_FAMILIES = ("serpent", "arthropod", "marine")
 
@@ -485,7 +488,7 @@ def to_rig(reference: dict, clip: MotionClip, target: ArticulationSpec, family: 
     mapping = role_mapping(reference["rig"], target)
     length_scaled = family in LENGTH_FAMILIES
     moved, report = retarget(clip, reference["spec"], target, mapping=mapping, scale_root=not length_scaled,
-                             reversed_chains=True, relative=reference["rig"] in RELATIVE_RIGS)
+                             reversed_chains=True, relative=(reference["rig"], family) in RELATIVE_RIGS)
     if length_scaled:
         # A snake or a spider is sized by its length: its path scales by the ratio of body lengths, not hip heights.
         ratio = body_scale(target) / max(body_scale(reference["spec"]), 1e-9)
@@ -501,9 +504,30 @@ def to_rig(reference: dict, clip: MotionClip, target: ArticulationSpec, family: 
         feet = feet_of(target, family)
         if feet:
             contacts = detect_contacts(target, moved, feet)
-            moved = plant_contacts(moved, target, feet, contacts)
+            planted = plant_contacts(moved, target, feet, contacts)
+            # A dragged foot (a zombie's) slides while it reads as a contact: pinned, it stays behind until the leg is
+            # straight (reviewer, 10 December: 0.49 h behind the pelvis, 0.18 h in the source). Its slide is the style.
+            grown = foot_reach(target, planted, feet) - foot_reach(target, moved, feet)
+            report["plant_reach_growth_h"] = round(grown, 3)
+            if grown <= PLANT_REACH_GROWTH_H:
+                moved = planted
             moved.licence, moved.source = clip.licence, clip.source
     return moved, report
+
+
+PLANT_REACH_GROWTH_H = 0.1     # planting may move a foot this much further from the root (body heights), no more
+
+
+def foot_reach(spec: ArticulationSpec, clip: MotionClip, feet: list[str]) -> float:
+    """The furthest any foot gets from the root over the clip, across the ground, in body heights."""
+    from ...articulation.motion import joint_positions
+    from .rigs import body_scale
+
+    index = {j.joint_id: n for n, j in enumerate(spec.joints)}
+    root = next(n for n, j in enumerate(spec.joints) if j.parent_id is None)
+    P = joint_positions(clip_world(spec, clip))
+    reach = np.linalg.norm(P[:, [index[f] for f in feet], :2] - P[:, root:root + 1, :2], axis=-1)
+    return float(reach.max() / max(body_scale(spec), 1e-9))
 
 
 def rest_height(spec: ArticulationSpec) -> float:

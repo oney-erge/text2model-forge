@@ -5,6 +5,8 @@ register a role map for it; every rule the real references go through is exercis
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -110,6 +112,26 @@ def test_a_variant_whose_body_moves_far_more_than_its_reference_is_rejected_in_b
     for case in (lively, quiet):
         ok, reasons, _ = v3.accept(recipe, target, clip, "dragon", case)
         assert not ok and any("reference envelope" in r for r in reasons), case
+
+
+
+def test_a_source_that_walks_through_the_world_is_captioned_forward_and_not_in_place(dragon_reference) -> None:
+    """A mocap walk (100STYLE) keeps its own root path; its row once said "walks", D2.1's wording for a walk in place
+    (reviewer, 10 December)."""
+    walk = dragon_reference["clips"]["Walk"]
+    root = walk.root_translation.copy()
+    root[:, 1] -= np.linspace(0.0, 2.0, walk.frames)              # forward is -Y on Forge rigs
+    travelling = {**dragon_reference, "clips": {**dragon_reference["clips"], "Walk": MotionClip(
+        fps=walk.fps, joint_ids=list(walk.joint_ids), rotations=walk.rotations, root_translation=root)}}
+    recipe = v3.Recipe("walk_forward", "Walk", loop=True, lead="none", retime=(1.0, 1.0), checks=v3.FALLING)
+    target = make_rig("dragon", "L1", seed=101)
+    _, params = v3.make_variant(recipe, travelling, target, "dragon", np.random.default_rng(0), {})
+    assert params.get("source_travel_h_s", 0) > 0.05, params
+    assert "forward" in v3.caption("dragon", recipe, params)
+    row = v3._row(Path("."), Path("x.npz"), "", "dragon", "walk_forward", "c", "r", "train", "", params, {})
+    assert row["in_place"] is False
+    _, still = v3.make_variant(recipe, dragon_reference, target, "dragon", np.random.default_rng(0), {})
+    assert "source_travel_h_s" not in still and "forward" not in v3.caption("dragon", recipe, still)
 
 
 def test_a_landing_counts_toes_by_any_name() -> None:
@@ -271,6 +293,46 @@ def test_a_blend_across_a_large_pose_change_turns_no_joint_too_fast() -> None:
     assert _steps(joined.rotations[:, 0]).max() <= 1.7 * v3.BLEND_DEG_S / 30.0    # smoothstep peaks at 1.5x the mean
     small = v3.chain(_clip(np.stack([_turn(10.0)] * 40)[:, None]), b)
     assert small.frames == 80 - 9                                                  # a small change keeps the 0.3 s fade
+
+
+
+def test_a_person_onto_a_person_is_aligned_and_only_a_kaiju_is_moved_rest_relative(monkeypatch) -> None:
+    """Rest-relative from 100STYLE's T-pose left a zombie's forward arms hanging on Forge's people (reviewer,
+    10 December); the kaiju styles keep it."""
+    seen = []
+
+    def fake(clip, source, target, **kw):
+        seen.append(kw["relative"])
+        return clip, {}
+
+    monkeypatch.setattr(R, "retarget", fake)
+    monkeypatch.setattr(R, "ground", lambda target, clip, family, airborne=False: clip)
+    monkeypatch.setattr(R, "lift_tail", lambda target, clip: clip)
+    monkeypatch.setattr(R, "role_mapping", lambda rig, target: {})
+    clip = MotionClip(fps=30.0, joint_ids=["a"], rotations=np.zeros((2, 1, 4)), root_translation=np.zeros((2, 3)))
+    reference = {"rig": "100style/human", "spec": None}
+    for family in ("humanoid", "kaiju"):
+        R.to_rig(reference, clip, make_rig(family, seed=1), family, plant=False)
+    assert seen == [False, True]
+
+
+
+def test_planting_that_pulls_a_dragged_foot_far_behind_is_not_kept(monkeypatch) -> None:
+    """A zombie drags its feet; pinned as contacts they stayed 0.49 h behind the pelvis (reviewer, 10 December)."""
+    clip = MotionClip(fps=30.0, joint_ids=["a"], rotations=np.zeros((2, 1, 4)), root_translation=np.zeros((2, 3)))
+    planted = MotionClip(fps=30.0, joint_ids=["a"], rotations=np.zeros((2, 1, 4)), root_translation=np.ones((2, 3)))
+    monkeypatch.setattr(R, "retarget", lambda clip, source, target, **kw: (clip, {}))
+    monkeypatch.setattr(R, "ground", lambda target, clip, family, airborne=False: clip)
+    monkeypatch.setattr(R, "lift_tail", lambda target, clip: clip)
+    monkeypatch.setattr(R, "role_mapping", lambda rig, target: {})
+    monkeypatch.setattr(R, "detect_contacts", lambda target, clip, feet: None)
+    monkeypatch.setattr(R, "plant_contacts", lambda clip, target, feet, contacts: planted)
+    reference = {"rig": "mesh2motion/human", "spec": None}
+    for grown, kept in ((0.4, clip), (0.05, planted)):
+        monkeypatch.setattr(R, "foot_reach", lambda spec, c, feet, g=grown: 0.2 + (g if c is planted else 0.0),
+                            raising=False)
+        moved, report = R.to_rig(reference, clip, make_rig("humanoid", seed=1), "humanoid", plant=True)
+        assert moved is kept and report["plant_reach_growth_h"] == pytest.approx(grown)
 
 
 def test_a_kaiju_driven_by_a_person_keeps_its_own_lean() -> None:

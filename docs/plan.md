@@ -2579,6 +2579,36 @@ Run 7 (`--relabel --balanced-sampling --contact-loss 1`) follows run 6, then M3 
 (`train/m4-queue/after_m4.py`). Open: persona data whose motion shows the archetype; the D7 walk generator drifts
 sideways (8 of 9 sampled walks); new skeleton styles (the mannequin) need copies on more rigs.
 
+**Run 7 and T1 v1 (10 December, night).** Run 7 is the best so far: 32 of 52 frozen D5 cases, 34 with planted feet;
+waves pass on every rig. The character exam fails (unseen words 15%, contrast pairs 25%, look-only pairs 0 of 5).
+T1 v1 (M3) finds held-out weapons (92%) and the warrior's sword at its best step (83%), but calls the warrior's whole
+body `rigid_mounted` (gate fails); T1 v2 (`go t1-d4b`) follows the data jobs.
+
+Why the personas failed, in four parts (reviewer, with contact sheets; each fix has a test that fails without it):
+
+- **No data for the question.** The exam asks "An ogre walks forward." on the base body; D7 says a persona only on a
+  body the archetype has (`v3.persona_captions`). New recipe flag `persona_any_body`: the persona is the motion's, said
+  on any body, once with the archetype's verb and once with the plain verb ("An ogre walks forward.").
+- **Signs that forward walks miss.** The archetype signs pooled forward, backward and sideways walks, and lean and foot
+  strike flip with the direction: 100STYLE's own forward Heavyset walks fitted the ogre 0 of 5, Zombie 2 of 8. Walking
+  forward now has its own signs (`archetypes.OWN_SIGN_ACTIONS`, 5 windows at least); every archetype's forward seed
+  walks fit them (ogre 5 of 5).
+- **Another skeleton's medians.** Unseen words were held against 100STYLE's neutral medians, but a Forge rig's
+  proportions alone read about 3.5 degrees less lean and a faster foot strike. They are now held against "A person
+  walks forward." on the same body and seed, as the contrast pairs are (`exam_archetypes.held_out_score`). A kaiju's or
+  a spirit's words keep the absolute test.
+- **Retargeting lost the style.** 100STYLE references were moved rest-relative onto every family (`RELATIVE_RIGS`), set
+  for the kaiju: onto a person, a zombie's forward arms hung and a heavyset walk lost its spread. Rest-relative is now
+  kaiju-only. And planting pinned a dragged foot until the leg was straight (0.49 h behind the pelvis against the
+  source's 0.18): `reference.to_rig` keeps the unplanted clip when planting moves a foot over 0.1 h further from the
+  root (fires on dragged and shuffling 100STYLE walks, on none of 124 Mesh2Motion walks, runs and idles).
+- Also: a mocap source that travels now records its travel (`source_travel_h_s`), so its caption says "forward" and its
+  row is not in place. The kaiju styles had said "A kaiju walks like a chicken.", D2.1's wording for a walk in place.
+
+The persona set is data plan 11E, "Persona styles". Queued (`train/m4-queue/next_run8.py`): run 7 re-scored with the
+corrected exam, then run 8 = run 7's recipe with the persona set and the regenerated kaiju styles, once both are
+`ready_for_training`.
+
 **Ready (9 December, evening).** The boards are decided (data plan 11E, "Board review") and every source is
 `ready_for_training`. The selection `train/releases/t2-any` is built and checked from 20 datasets (the intake and the
 kaiju's 100STYLE walking styles joined): 18,992 train, 3,277 val and 3,033 test windows. M4 waits only for the owner's GPU go. The owner chose keyframed motion as the default style for game

@@ -79,14 +79,15 @@ def pick_word(archetype: str, key: str, k: int = 0, sex: str = "") -> str:
 
 def persona_caption(archetype: str, family: str, action: str, *, key: str, k: int = 0, style: str = "neutral",
                     speed: str = "", direction: str = "", phrase: str = "", turn_deg: float = 0.0, sex: str = "",
-                    verb: str = "") -> str:
+                    verb: str = "", own_verb: bool = True) -> str:
     """'An ogre lumbers forward.': the canonical caption with the archetype as subject and its verb for the action.
 
     A persona verb already carries the manner, so the style adverb is dropped where the persona has a verb. ``verb`` is
-    the clip's own verb ("cheers"), used where the archetype has none for the action."""
+    the clip's own verb ("cheers"), used where the archetype has none for the action. ``own_verb=False`` keeps the plain
+    verb ("An ogre walks forward."), the way a brief says it."""
     entry = lexicon()[archetype]
     word = pick_word(archetype, key, k, sex)
-    own = entry.get("verbs", {}).get(action, "")
+    own = entry.get("verbs", {}).get(action, "") if own_verb else ""
     # The archetype already says what the style would ("A zombie rises ...", not "... rises like a zombie").
     named = style == archetype or style in entry["words"]
     text = T.caption(family, action, style="neutral" if own or named else style, speed=speed, direction=direction,
@@ -105,6 +106,11 @@ def group_of(action: str) -> str:
 
 LOCOMOTION = ("walk_forward", "walk_backward", "strafe", "jog", "run")
 NEUTRAL_MIN_ROWS = 6       # 100STYLE's neutral style has 7 forward, 24 backward and 24 sideways windows in D2.1
+# Walking forward also has signs of its own (reviewer, 10 December): pooled with backward and sideways walks, a lean or a
+# foot strike that flips with the direction gave signs that the style's own forward walks miss (Heavyset 0 of 5,
+# Zombie 2 of 8 fit), and the archetype exam scores forward walks. 100STYLE has 5-13 forward windows per style.
+OWN_SIGN_ACTIONS = ("walk_forward",)
+OWN_SIGN_MIN_ROWS = 5
 
 
 def compute_signs(rows: list[dict[str, Any]], *, seed_rows: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
@@ -115,6 +121,8 @@ def compute_signs(rows: list[dict[str, Any]], *, seed_rows: dict[str, list[dict[
     against the neutral median and spread of its own action, and the scores pool over its group (walking forward,
     backward and sideways are one group), so a handful of windows per direction is enough. The spread has a floor
     (``IQR_FLOOR`` of the median), so a quality the neutral walk barely varies does not turn small shifts into signs.
+
+    Walking forward is also scored on its own (``OWN_SIGN_ACTIONS``), from at least ``OWN_SIGN_MIN_ROWS`` windows.
 
     Returns ``{"neutral": {action: {quality: [median, iqr]}}, "styles": {name: {group: {quality: way}}},
     "rows": {name: {group: n}}}``.
@@ -144,23 +152,34 @@ def compute_signs(rows: list[dict[str, Any]], *, seed_rows: dict[str, list[dict[
             for q, (mid, iqr) in reference.items():
                 value = row["qualities"].get(q)
                 if _finite(value):
-                    scores.setdefault(group_of(row["action"]), {}).setdefault(q, []).append((float(value) - mid) / iqr)
+                    z = (float(value) - mid) / iqr
+                    scores.setdefault(group_of(row["action"]), {}).setdefault(q, []).append(z)
+                    if row["action"] in OWN_SIGN_ACTIONS:
+                        scores.setdefault(row["action"], {}).setdefault(q, []).append(z)
         for key, by_quality in scores.items():
             n = max(len(v) for v in by_quality.values())
             counts.setdefault(name, {})[key] = n
-            if n < SIGN_MIN_ROWS:
+            least = OWN_SIGN_MIN_ROWS if key in OWN_SIGN_ACTIONS else SIGN_MIN_ROWS
+            if n < least:
                 continue
             for q, z in by_quality.items():
                 shift = float(np.median(z))
-                if len(z) >= SIGN_MIN_ROWS and abs(shift) >= SIGN_EFFECT:
+                if len(z) >= least and abs(shift) >= SIGN_EFFECT:
                     out.setdefault(name, {}).setdefault(key, {})[q] = "high" if shift > 0 else "low"
     return {"neutral": neutral, "styles": out, "rows": counts}
+
+
+def style_marks(style: str, action: str, table: dict[str, Any] | None = None) -> dict[str, str] | None:
+    """A style's signs for an action: the action's own where measured (walking forward), else its group's."""
+    table = table or signs()
+    styles = table.get("styles", {}).get(style, {})
+    return styles.get(action) or styles.get(group_of(action))
 
 
 def fits_style(style: str, action: str, qualities: dict[str, float], table: dict[str, Any] | None = None) -> bool | None:
     """Whether measured ``qualities`` show ``style``'s signs for ``action``; None when none are measured."""
     table = table or signs()
-    marks = table.get("styles", {}).get(style, {}).get(group_of(action))
+    marks = style_marks(style, action, table)
     reference = table.get("neutral", {}).get(action) or table.get("neutral", {}).get("walk_forward" if action in LOCOMOTION else action)
     if not marks or not reference:
         return None

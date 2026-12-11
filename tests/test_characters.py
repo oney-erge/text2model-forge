@@ -77,6 +77,25 @@ def test_a_style_slower_than_neutral_gets_a_low_speed_sign_and_its_rows_fit_it()
     assert A.fits_style("heavyset", "jump", slow, table) is None                 # no signs measured for jumps
 
 
+
+def test_walking_forward_is_judged_by_the_signs_of_forward_walks_not_the_pooled_directions() -> None:
+    """A lean that flips with the direction: pooled with backward walks, a style's forward walks missed their own signs
+    (reviewer, 10 December: 100STYLE Heavyset 0 of 5)."""
+    def lean(rows: list[dict], value: float) -> list[dict]:
+        for r in rows:
+            r["qualities"]["lean_deg"] = value + float(np.random.default_rng(len(r["row_id"])).normal(0, 0.02))
+        return rows
+
+    neutral = lean(_rows("neutral", "walk_forward", 0.45), 1.0) + lean(_rows("neutral", "walk_backward", 0.40, seed=1), 1.0)
+    forward = lean(_rows("zombie", "walk_forward", 0.45, n=5, seed=2), 1.5)        # leans into the walk
+    backward = lean(_rows("zombie", "walk_backward", 0.40, n=10, seed=3), 0.5)      # and back, walking back
+    table = A.compute_signs(neutral + forward + backward, seed_rows={"zombie": forward + backward})
+    assert table["styles"]["zombie"]["locomotion"]["lean_deg"] == "low"
+    assert table["styles"]["zombie"]["walk_forward"] == {"lean_deg": "high"}
+    assert A.fits_style("zombie", "walk_forward", dict(forward[0]["qualities"]), table) is True
+    assert A.fits_style("zombie", "walk_backward", dict(backward[0]["qualities"]), table) is True
+
+
 def test_persona_captions_name_the_archetype_with_its_verb_and_never_a_held_out_word() -> None:
     text = A.persona_caption("ogre", "humanoid", "walk_forward", key="row-1", direction="forward")
     word = text.split()[1]
@@ -160,6 +179,21 @@ def test_a_rigs_body_decides_which_persona_a_recipe_gives() -> None:
     strike = v3.RECIPES["humanoid"]["strike_sword"]
     assert v3.persona_captions("humanoid", strike, {}, "elf", "k") == []           # an elf is not one of its fighters
     assert v3.persona_captions("humanoid", strike, {}, "", "k") == []
+
+
+
+def test_a_persona_style_recipe_says_its_persona_on_the_base_body_with_its_verb_and_the_plain_verb() -> None:
+    """The archetype exam asks "An ogre walks forward." on the base body; D7 only ever said a persona on its own body
+    (persona style, 10 December)."""
+    from dataclasses import replace
+
+    recipe = v3.Recipe("walk_forward", ("s000:100style-Heavyset_FW",), lead="none", personas=("ogre",),
+                       persona_any_body=True, name="walk_ogre_heavyset")
+    captions = v3.persona_captions("humanoid", recipe, {"source_travel_h_s": 0.6}, "base", "row-1")
+    words = A.lexicon()["ogre"]["words"]
+    assert len(captions) == 2 and all(c.split()[1] in words for c in captions), captions
+    assert "lumbers forward" in captions[0] and "walks forward" in captions[1], captions
+    assert v3.persona_captions("humanoid", replace(recipe, persona_any_body=False), {}, "base", "row-1") == []
 
 
 # --------------------------------------------------------------------------- the floating humanoid

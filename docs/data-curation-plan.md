@@ -2923,6 +2923,32 @@ recipe.
 
 **Release.** `train/releases/t2-any`, 20 datasets: 18,992 train, 3,277 val and 3,033 test windows, `ready_for_training`.
 
+**Travel captions (10 December).** The kaiju styles keep their 100STYLE root path, but said "A kaiju walks like a
+chicken.", D2.1's wording for a walk in place, with `in_place: true`. The generator now records a travelling source's
+own travel (`source_travel_h_s`): the caption says "forward" and the row is not in place. Regenerated with the same seed
+(`scripts/regen_travel.py`; the reviewed copy is `kaiju-style-v1-backup`); the board's four rejections are applied
+again by row id. Rest-relative retargeting stays the kaiju's (`RELATIVE_RIGS` is now keyed by target family).
+
+### Persona styles (10 December, night)
+
+Run 7's character exam asks "An ogre walks forward." on the base body, and D7 never said a persona there: a persona
+caption went only on a body the archetype has. `train/d7-characters/persona-style` (`scripts/build.py`) puts the
+archetypes' 100STYLE seed styles on the body bank, base and woman included, with persona captions
+(`Recipe.persona_any_body`).
+
+| Step | Rule |
+| --- | --- |
+| Crops | Every accepted 100STYLE walk_forward window of a seed style, straightened, then its straightest 4 s (heading change < 15 degrees, drift < 0.08 h, travel > 0.8 h); idle windows, their first 4 s; crops of a take 2 s apart. 100STYLE's performers walk circles (up to ~45 degrees a second; 13 of ~300 forward windows hold a straight 4 s, the neutral style none), so a window is straightened first: each frame's body turned about the vertical by its path's slow turn (travel heading over 1 s), its steps re-laid along the first heading; at most 180 degrees is taken out of a crop. 53 walk crops of 20 styles, 102 idle crops. |
+| Recipes | One per (archetype, style, action), persona on any body: bodies base, woman and the archetype's own; retime 0.95-1.05, so a style keeps its speed and cadence. Persona captions: the archetype's verb and the plain verb ("An ogre lumbers forward.", "A troll walks forward."). |
+| Retarget | Aligned bone to bone (rest-relative was the kaiju's and hung a zombie's forward arms). Planting is not kept where it pulls a foot over 0.1 h further from the root (`reference.to_rig`): a dragged foot read as a contact and was pinned until the leg was straight. |
+| Signs gate | Against 100STYLE's neutral style moved onto the same rig: a walk is kept when it differs from the neutral walk the archetype's way (its main style's forward-walk signs, the exam's contrast rule), an idle unless it differs against its own style's idle signs. 1,435 generated, 177 dropped (elf 47 of 72 measured walks, elder 47, ogre 33, noble 24), 1,258 kept. |
+| Rights and splits | 100STYLE's rights (CC BY 4.0 and its attribution). Rigs are seeds 600-651 (D7's are 100-138, the exam's 9001); the last tenth go to val and test. Each row names its take, so the release puts a take's people and kaiju in one split. |
+| Board | `board_review/persona_board.py`: the 9 December rules on this board alone. |
+
+The forward-walk signs are now measured on forward walks (`archetypes.OWN_SIGN_ACTIONS`): pooled with backward and
+sideways walks, the lean and foot strike flipped with the direction, and 100STYLE's own forward Heavyset walks fitted
+the ogre 0 of 5. `resources/registry/archetype_signs.json` is regenerated from the same quality file.
+
 Not started: the four new families (winged humanoid, digitigrade, blob, tentacled). Each is a new template rig, generator and
 recipes; blob and tentacled have no reference motion to move.
 

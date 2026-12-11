@@ -22,14 +22,14 @@ def test_every_held_out_word_is_the_lexicons_and_no_training_word_is_examined_as
 def test_the_exam_prompts_cover_every_section_with_words_only_captions() -> None:
     prompts = E.prompts()
     sections = {p["section"] for p in prompts}
-    assert sections == {"held_out", "contrast", "invariant", "two_handed"}
+    assert sections == {"held_out", "contrast", "invariant", "two_handed", "neutral"}
     assert len([p for p in prompts if p["section"] == "held_out"]) == len(E.HELD_OUT)
     assert all(p["prompt"].endswith(".") and not any(ch.isdigit() for ch in p["prompt"]) for p in prompts)
     assert next(p for p in prompts if p.get("word") == "banshee")["prompt"] == "A banshee drifts forward."
 
 
 def test_contrast_follows_the_first_archetypes_signs() -> None:
-    marks = A.signs()["styles"][A.main_style("zombie")][A.group_of("walk_forward")]
+    marks = A.style_marks(A.main_style("zombie"), "walk_forward")
     zombie = {q: (1.0 if way == "high" else -1.0) for q, way in marks.items()}
     knight = {q: 0.0 for q in marks}
     assert E.contrast_passes("zombie", zombie, knight) is True
@@ -53,7 +53,7 @@ def test_a_two_handed_grip_keeps_the_hands_apart_by_the_items_length() -> None:
 
 
 def test_held_out_words_pass_on_two_of_three_seeds_and_unsigned_words_are_not_scored() -> None:
-    marks = A.signs()["styles"][A.main_style("ogre")][A.group_of("walk_forward")]
+    marks = A.style_marks(A.main_style("ogre"), "walk_forward")
     neutral = A.signs()["neutral"]["walk_forward"]
     ogreish = {q: neutral[q][0] + (1 if way == "high" else -1) * 5 * neutral[q][1] for q, way in marks.items()}
     plain = {q: neutral[q][0] - (1 if way == "high" else -1) * 5 * neutral[q][1] for q, way in marks.items()}
@@ -61,6 +61,23 @@ def test_held_out_words_pass_on_two_of_three_seeds_and_unsigned_words_are_not_sc
                             "gladiator": [ogreish, ogreish, ogreish]})
     assert out["words"] == {"cyclops": True, "yeti": False, "gladiator": None}
     assert out["share"] == 0.5 and out["pass"] is False
+
+
+
+def test_a_held_out_word_is_held_against_a_plain_person_on_the_same_body_and_seed() -> None:
+    """A Forge rig reads less lean and a faster strike than 100STYLE's skeleton whatever it does (reviewer, 10 December):
+    a held-out word is judged against "A person walks forward." on its body, as the contrast pairs are."""
+    marks = A.style_marks(A.main_style("ogre"), "walk_forward")
+    plain = {q: 1.0 for q in marks}
+    ogreish = {q: 1.0 + (0.1 if way == "high" else -0.1) for q, way in marks.items()}
+    out = E.held_out_score({"cyclops": [ogreish, ogreish, plain], "yeti": [plain, plain, ogreish],
+                            "raptor": [ogreish]},
+                           {"cyclops": [plain] * 3, "yeti": [plain] * 3})
+    assert out["words"]["cyclops"] is True and out["words"]["yeti"] is False
+    neutral = [p for p in E.prompts() if p["section"] == "neutral"]
+    assert {p["prompt"] for p in neutral} == {"A person walks forward."}
+    cyclops = next(p for p in E.prompts() if p.get("word") == "cyclops")
+    assert any(E.exam_rig(p).joints[0].translation == E.exam_rig(cyclops).joints[0].translation for p in neutral)
 
 
 # --------------------------------------------------------------------------- the whole exam with a stand-in generator

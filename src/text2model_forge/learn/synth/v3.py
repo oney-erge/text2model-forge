@@ -81,6 +81,9 @@ class Recipe:
     short_clip: bool = False                     # under 0.5 s of action: judged by its action rule, not the envelope (11D)
     damp: float = 1.0                            # the pelvis's rotation, scaled toward rest (a legless body's tail hangs from it)
     levels: tuple[str, ...] = ()                 # rig detail levels this recipe may go on ("L2", "L3"); empty: any
+    # Persona style (10 December): the persona is the motion's, said on any body it goes on ("An ogre walks forward." on
+    # the base body, as the archetype exam asks), once with the archetype's verb and once with the plain verb.
+    persona_any_body: bool = False
 
     @property
     def key(self) -> str:
@@ -825,6 +828,14 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
     gross = {j: v for j, v in excess.items() if v["p90_deg"] > LIMIT_GROSS_DEG and v["share"] > LIMIT_GROSS_SHARE}
     params["limit_excess"] = {"joints": len(excess), "gross": gross,
                               "max_deg": max((v["max_deg"] for v in excess.values()), default=0.0)}
+    if not (recipe.walk or recipe.travel or recipe.edit) and T.ACTIONS[recipe.action].locomotion:
+        # A mocap source that travels (a 100STYLE walk) keeps its own root path. Its travel is recorded, so the caption
+        # says "forward" and the row is not in place, by D2.1's in-place rule (reviewer, 10 December: the kaiju styles
+        # walked forward under "A kaiju walks.", D2.1's wording for a walk in place).
+        root = clip.root_translation[:, :2]
+        if float(np.ptp(root, axis=0).max()) / h > P.IN_PLACE_RANGE_H:
+            seconds = max(clip.frames - 1, 1) / FPS
+            params["source_travel_h_s"] = round(float(np.linalg.norm(root[-1] - root[0])) / h / seconds, 3)
     clip.name = f"{family}:{recipe.action}"
     return clip, params
 
@@ -926,11 +937,17 @@ def caption(family: str, recipe: Recipe, params: dict) -> str:
         third = (high - low) / 3
         speed = "slowly" if params["travel_h_s"] < low + third else "quickly" if params["travel_h_s"] > high - third else ""
     # A clip that travels says so, as D2.1's captions do: there "A person walks." is a walk in place.
-    travels = bool(recipe.walk or recipe.travel) and T.ACTIONS[recipe.action].locomotion
+    travels = travels_in_world(recipe, params)
     verb, turned = turn_words(recipe, params)
     return T.caption(family, recipe.action, style=recipe.style, speed=speed, direction="forward" if travels else "",
                      subject=recipe.subject or None, phrase=props_phrase(props_for_clip(recipe, params), recipe.verb), verb=verb,
                      turn_deg=turned)
+
+
+def travels_in_world(recipe: Recipe, params: dict) -> bool:
+    """Whether a locomotion clip moves through the world: travel the recipe adds, or the source's own (a mocap walk)."""
+    moves = bool(recipe.walk or recipe.travel or params.get("source_travel_h_s"))
+    return moves and T.ACTIONS[recipe.action].locomotion
 
 
 TURN_AROUND_DEG = 135.0       # "turns around" is a half turn: the humanoid exam's turn rule asks 135 degrees for it
@@ -1056,7 +1073,10 @@ def persona_captions(family: str, recipe: Recipe, params: dict, body: str, key: 
 
     if not recipe.personas:
         return []
-    if family == "humanoid":                       # the body says which of the recipe's personas it can be
+    if family == "humanoid" and recipe.persona_any_body:   # the motion says who moves so, whatever the body
+        names = list(recipe.personas[:2])
+        names = names * 2 if len(names) == 1 else names
+    elif family == "humanoid":                     # the body says which of the recipe's personas it can be
         if not body:
             return []
         names = [n for n in A.archetype_of_body(body) if n in recipe.personas][:2]
@@ -1068,13 +1088,14 @@ def persona_captions(family: str, recipe: Recipe, params: dict, body: str, key: 
         low, high = recipe.travel
         third = (high - low) / 3
         speed = "slowly" if params["travel_h_s"] < low + third else "quickly" if params["travel_h_s"] > high - third else ""
-    travels = bool(recipe.walk or recipe.travel) and T.ACTIONS[recipe.action].locomotion
+    travels = travels_in_world(recipe, params)
     out = []
     for k, name in enumerate(names):
         verb, turned = turn_words(recipe, params)
         out.append(A.persona_caption(name, family, recipe.action, key=key, k=k, style=recipe.style, speed=speed,
                                      direction="forward" if travels else "", phrase=props_phrase(props_for_clip(recipe, params), recipe.verb),
-                                     sex=BODY_SEX.get(body, ""), verb=verb, turn_deg=turned))
+                                     sex=BODY_SEX.get(body, ""), verb=verb, turn_deg=turned,
+                                     own_verb=not (recipe.persona_any_body and k == 1)))
     return out
 
 
@@ -1269,7 +1290,8 @@ def _row(out: Path, path: Path, sha: str, family: str, action: str, clip_id: str
          params: dict, numbers: dict) -> dict:
     return {
         "profile": "d6-v3", "row_id": clip_id, "window_id": clip_id, "action": action, "compat_action": action,
-        "secondary": [], "style": params.get("style", "neutral"), "in_place": not params.get("travel_h_s"), "family": family,
+        "secondary": [], "style": params.get("style", "neutral"), "family": family,
+        "in_place": not (params.get("travel_h_s") or params.get("source_travel_h_s")),
         "tier": T.tier_of(family, action), "source_id": "d6-v3", "take_id": clip_id, "performer_id": rig_id,
         "rig_id": rig_id, "group_id": f"d6-v3:{rig_id}", "split": split, "subset": "standard",
         "rights": {"source_id": "d6-v3", "licence": LICENCE, "bucket": "commercial",

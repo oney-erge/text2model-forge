@@ -3,8 +3,11 @@
 Four sections, measured where they can be (``learn.motion_qualities`` and the lexicon's measured signs):
 
 1. **Held-out words.** Characters no training caption names ("A cyclops lumbers forward."), each with the archetype it
-   should move like. Pass: the clip shows that archetype's measured signs (``archetypes.fits``) on 2 of 3 seeds, for
-   at least 70% of the words that have signs.
+   should move like. Pass: the clip differs from the family's plain prompt ("A person walks forward.") on the same body
+   and seed the way that archetype's measured signs say, on 2 of 3 seeds, for at least 70% of the words that have
+   signs. On the same body, as the contrast pairs are: against 100STYLE's own medians, a Forge rig's proportions alone
+   moved some qualities (about 3.5 degrees less lean, a faster foot strike; reviewer, 10 December). A kaiju's or a
+   spirit's words, whose family is its archetype, are held against 100STYLE's medians (``archetypes.fits``).
 2. **Contrast pairs.** Two characters doing the same thing (an ogre and an elf walking): for each signed quality of
    the first, the first's value lies on its sign's side of the second's. Pass: 90% of pairs.
 3. **Invariance pairs.** Words that change looks only (an ice ogre and a fire ogre): every quality differs by less than
@@ -51,6 +54,14 @@ def prompts() -> list[dict[str, Any]]:
             word = A.lexicon()[name]["words"][0]
             out.append({"section": "contrast", "prompt": f"{A.article(word)} walks forward.", "archetype": name,
                         "family": A.lexicon()[name]["family"], "action": ACTION, "pair": f"{first}|{second}"})
+    from text2model_forge.learn.curation import taxonomy as T
+
+    # A plain person on each body a held-out word goes on. A kaiju or a spirit is its own archetype, so its words keep
+    # the absolute test.
+    for family, body in sorted({(p["family"], held_out_body(p)) for p in out
+                                if p["section"] == "held_out" and p["family"] == "humanoid"}):
+        out.append({"section": "neutral", "prompt": T.caption(family, ACTION, direction="forward"), "family": family,
+                    "action": ACTION, "body": body})
     for a, b in INVARIANT:
         for subject in (a, b):
             family = "dragon" if "dragon" in subject else "humanoid"
@@ -62,13 +73,30 @@ def prompts() -> list[dict[str, Any]]:
     return out
 
 
-def held_out_score(results: dict[str, list[dict[str, float]]]) -> dict[str, Any]:
-    """``results``: word -> the measured qualities of each seed's clip. A word passes when 2 of 3 seeds fit."""
+def held_out_body(prompt: dict[str, Any]) -> str:
+    """The body a held-out word is generated on: its archetype's first body, else the family's base."""
+    from text2model_forge.learn.curation import archetypes as A
+
+    if prompt["family"] != "humanoid":
+        return ""
+    return (A.lexicon()[prompt["archetype"]].get("bodies") or ["base"])[0]
+
+
+def held_out_score(results: dict[str, list[dict[str, float]]],
+                   neutral: dict[str, list[dict[str, float]]] | None = None) -> dict[str, Any]:
+    """``results``: word -> the measured qualities of each seed's clip; ``neutral``: word -> the plain prompt's on the
+    same body and seeds. A word passes when 2 of 3 seeds differ from the plain prompt the archetype's way. Without
+    ``neutral``, each seed is held against 100STYLE's neutral medians (``archetypes.fits``)."""
     from text2model_forge.learn.curation import archetypes as A
 
     per_word, scored = {}, []
     for word, runs in results.items():
-        fits = [A.fits(HELD_OUT[word], ACTION, q) for q in runs]
+        if neutral is not None and neutral.get(word):
+            style = A.main_style(HELD_OUT[word])
+            fits = [None if style is None else _differs(A.style_marks(style, ACTION), q, plain)
+                    for q, plain in zip(runs, neutral.get(word, []))]
+        else:
+            fits = [A.fits(HELD_OUT[word], ACTION, q) for q in runs]
         if all(f is None for f in fits):
             per_word[word] = None                                     # no measured signs: reported, not scored
             continue
@@ -83,7 +111,11 @@ def contrast_passes(first: str, a: dict[str, float], b: dict[str, float]) -> boo
     from text2model_forge.learn.curation import archetypes as A
 
     style = A.main_style(first)
-    marks = A.signs().get("styles", {}).get(style or "", {}).get(A.group_of(ACTION)) if style else None
+    return _differs(A.style_marks(style, ACTION) if style else None, a, b)
+
+
+def _differs(marks: dict[str, str] | None, a: dict[str, float], b: dict[str, float]) -> bool | None:
+    """Whether ``a`` lies on each mark's side of ``b`` for two thirds of the marks both measure."""
     if not marks:
         return None
     agree = total = 0
@@ -120,7 +152,9 @@ def exam_rig(prompt: dict[str, Any]):
     if family == "humanoid":
         body = "base"
         if prompt["section"] == "held_out":
-            body = (A.lexicon()[prompt["archetype"]].get("bodies") or ["base"])[0]
+            body = held_out_body(prompt)
+        elif prompt["section"] == "neutral":
+            body = prompt["body"]
         return make_rig("humanoid", "L1", seed=9001, subject=body)
     return make_rig(family, seed=9001)
 
@@ -132,6 +166,7 @@ def run(generate_one, *, seeds: tuple[int, ...] = (1, 2, 3), generate_many=None)
     from text2model_forge.learn.motion_qualities import measure
 
     held: dict[str, list] = {}
+    plain: dict[tuple[str, str], list] = {}
     pairs: dict[str, dict[str, list]] = {}
     grips = []
     plan = []
@@ -155,11 +190,14 @@ def run(generate_one, *, seeds: tuple[int, ...] = (1, 2, 3), generate_many=None)
             q = measure(spec, clip)
             if prompt["section"] == "held_out":
                 held.setdefault(prompt["word"], []).append(q)
+            elif prompt["section"] == "neutral":
+                plain.setdefault((prompt["family"], prompt["body"]), []).append(q)
             else:
                 key = prompt["pair"]
                 member = prompt.get("archetype") or prompt["prompt"]
                 pairs.setdefault(f"{prompt['section']}|{key}", {}).setdefault(member, []).append(q)
-    held_out = held_out_score(held)
+    words = {p["word"]: (p["family"], held_out_body(p)) for p in prompts() if p["section"] == "held_out"}
+    held_out = held_out_score(held, {word: plain.get(words[word], []) for word in held})
     contrast = {}
     for first, second in CONTRASTS:
         members = pairs.get(f"contrast|{first}|{second}", {})

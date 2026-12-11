@@ -266,375 +266,467 @@
  },
  "rows": {
   "aeroplane": {
-   "locomotion": 20
+   "locomotion": 20,
+   "walk_forward": 8
   },
   "akimbo": {
    "idle": 6,
-   "locomotion": 19
+   "locomotion": 19,
+   "walk_forward": 7
   },
   "angry": {
    "idle": 6,
-   "locomotion": 42
+   "locomotion": 42,
+   "walk_forward": 6
   },
   "armsabovehead": {
    "idle": 7,
-   "locomotion": 52
+   "locomotion": 52,
+   "walk_forward": 4
   },
   "armsbehindback": {
    "idle": 9,
-   "locomotion": 52
+   "locomotion": 52,
+   "walk_forward": 4
   },
   "armsbyside": {
    "idle": 6,
-   "locomotion": 40
+   "locomotion": 40,
+   "walk_forward": 4
   },
   "armsfolded": {
    "idle": 8,
-   "locomotion": 43
+   "locomotion": 43,
+   "walk_forward": 7
   },
   "balance": {
    "idle": 5,
-   "locomotion": 45
+   "locomotion": 45,
+   "walk_forward": 9
   },
   "beatchest": {
    "idle": 7,
-   "locomotion": 45
+   "locomotion": 45,
+   "walk_forward": 9
   },
   "bentforward": {
    "idle": 7,
-   "locomotion": 49
+   "locomotion": 49,
+   "walk_forward": 13
   },
   "bentknees": {
    "idle": 7,
-   "locomotion": 29
+   "locomotion": 29,
+   "walk_forward": 5
   },
   "bigsteps": {
    "idle": 7,
-   "locomotion": 31
+   "locomotion": 31,
+   "walk_forward": 7
   },
   "bouncyleft": {
    "idle": 5,
-   "locomotion": 41
+   "locomotion": 41,
+   "walk_forward": 5
   },
   "bouncyright": {
    "idle": 3,
-   "locomotion": 42
+   "locomotion": 42,
+   "walk_forward": 6
   },
   "cat": {
    "idle": 9,
-   "locomotion": 44
+   "locomotion": 44,
+   "walk_forward": 8
   },
   "chicken": {
    "idle": 4,
-   "locomotion": 53
+   "locomotion": 53,
+   "walk_forward": 5
   },
   "crossover": {
    "idle": 6,
-   "locomotion": 59
+   "locomotion": 59,
+   "walk_forward": 11
   },
   "crouched": {
    "idle": 5,
-   "locomotion": 47
+   "locomotion": 47,
+   "walk_forward": 11
   },
   "crowdavoidance": {
    "idle": 3,
-   "locomotion": 33
+   "locomotion": 33,
+   "walk_forward": 9
   },
   "depressed": {
    "idle": 5,
-   "locomotion": 35
+   "locomotion": 35,
+   "walk_forward": 11
   },
   "dinosaur": {
    "idle": 7,
-   "locomotion": 48
+   "locomotion": 48,
+   "walk_forward": 12
   },
   "dragleftleg": {
    "idle": 7,
-   "locomotion": 43
+   "locomotion": 43,
+   "walk_forward": 7
   },
   "dragrightleg": {
    "idle": 4,
-   "locomotion": 47
+   "locomotion": 47,
+   "walk_forward": 11
   },
   "drunk": {
    "idle": 5,
-   "locomotion": 32
+   "locomotion": 32,
+   "walk_forward": 9
   },
   "duckfoot": {
    "idle": 7,
-   "locomotion": 33
+   "locomotion": 33,
+   "walk_forward": 10
   },
   "elated": {
    "idle": 3,
-   "locomotion": 57
+   "locomotion": 57,
+   "walk_forward": 9
   },
   "fairysteps": {
    "idle": 4,
-   "locomotion": 60
+   "locomotion": 60,
+   "walk_forward": 12
   },
   "flapping": {
    "idle": 4,
-   "locomotion": 56
+   "locomotion": 56,
+   "walk_forward": 8
   },
   "flicklegs": {
    "idle": 6,
-   "locomotion": 55
+   "locomotion": 55,
+   "walk_forward": 8
   },
   "followed": {
    "idle": 7,
-   "locomotion": 59
+   "locomotion": 59,
+   "walk_forward": 11
   },
   "gracefularms": {
    "idle": 5,
-   "locomotion": 57
+   "locomotion": 57,
+   "walk_forward": 9
   },
   "handsbetweenlegs": {
-   "locomotion": 57
+   "locomotion": 57,
+   "walk_forward": 9
   },
   "handsinpockets": {
    "idle": 6,
-   "locomotion": 43
+   "locomotion": 43,
+   "walk_forward": 7
   },
   "heavyset": {
    "idle": 8,
-   "locomotion": 29
+   "locomotion": 29,
+   "walk_forward": 5
   },
   "highknees": {
    "idle": 5,
-   "locomotion": 45
+   "locomotion": 45,
+   "walk_forward": 9
   },
   "inthedark": {
    "idle": 7,
-   "locomotion": 57
+   "locomotion": 57,
+   "walk_forward": 9
   },
   "karatechop": {
    "idle": 3,
-   "locomotion": 57
+   "locomotion": 57,
+   "walk_forward": 9
   },
   "kick": {
    "idle": 5,
-   "locomotion": 54
+   "locomotion": 54,
+   "walk_forward": 6
   },
   "lawnmower": {
    "idle": 6,
-   "locomotion": 44
+   "locomotion": 44,
+   "walk_forward": 8
   },
   "leanback": {
    "idle": 4,
-   "locomotion": 41
+   "locomotion": 41,
+   "walk_forward": 5
   },
   "leanleft": {
    "idle": 6,
-   "locomotion": 53
+   "locomotion": 53,
+   "walk_forward": 5
   },
   "leanright": {
    "idle": 8,
-   "locomotion": 50
+   "locomotion": 50,
+   "walk_forward": 2
   },
   "lefthop": {
    "idle": 5,
-   "locomotion": 38
+   "locomotion": 38,
+   "walk_forward": 5
   },
   "legsapart": {
    "idle": 8,
-   "locomotion": 39
+   "locomotion": 39,
+   "walk_forward": 3
   },
   "limpleft": {
    "idle": 5,
-   "locomotion": 29
+   "locomotion": 29,
+   "walk_forward": 5
   },
   "limpright": {
    "idle": 7,
-   "locomotion": 34
+   "locomotion": 34,
+   "walk_forward": 10
   },
   "lookup": {
    "idle": 7,
-   "locomotion": 33
+   "locomotion": 33,
+   "walk_forward": 9
   },
   "lunge": {
    "idle": 3,
-   "locomotion": 44
+   "locomotion": 44,
+   "walk_forward": 8
   },
   "march": {
    "idle": 5,
-   "locomotion": 47
+   "locomotion": 47,
+   "walk_forward": 11
   },
   "monk": {
    "idle": 4,
    "locomotion": 43,
-   "turn": 12
+   "turn": 12,
+   "walk_forward": 7
   },
   "morris": {
    "idle": 6,
    "locomotion": 51,
-   "turn": 12
+   "turn": 12,
+   "walk_forward": 3
   },
   "old": {
    "idle": 10,
-   "locomotion": 43
+   "locomotion": 43,
+   "walk_forward": 7
   },
   "onheels": {
    "idle": 7,
-   "locomotion": 43
+   "locomotion": 43,
+   "walk_forward": 7
   },
   "onphoneleft": {
    "idle": 7,
-   "locomotion": 39
+   "locomotion": 39,
+   "walk_forward": 3
   },
   "onphoneright": {
    "idle": 7,
-   "locomotion": 40
+   "locomotion": 40,
+   "walk_forward": 4
   },
   "ontoesbentforward": {
    "idle": 4,
-   "locomotion": 44
+   "locomotion": 44,
+   "walk_forward": 8
   },
   "ontoescrouched": {
    "idle": 1,
-   "locomotion": 29
+   "locomotion": 29,
+   "walk_forward": 5
   },
   "pendulumhands": {
    "idle": 6,
-   "locomotion": 30
+   "locomotion": 30,
+   "walk_forward": 6
   },
   "penguin": {
    "idle": 4,
-   "locomotion": 40
+   "locomotion": 40,
+   "walk_forward": 5
   },
   "pigeontoed": {
    "idle": 6,
-   "locomotion": 55
+   "locomotion": 55,
+   "walk_forward": 7
   },
   "proud": {
    "idle": 1,
-   "locomotion": 57
+   "locomotion": 57,
+   "walk_forward": 9
   },
   "punch": {
    "idle": 7,
-   "locomotion": 42
+   "locomotion": 42,
+   "walk_forward": 6
   },
   "quail": {
    "idle": 4,
-   "locomotion": 45
+   "locomotion": 45,
+   "walk_forward": 9
   },
   "raisedleftarm": {
    "idle": 7,
-   "locomotion": 48
+   "locomotion": 48,
+   "walk_forward": 12
   },
   "raisedrightarm": {
    "idle": 9,
-   "locomotion": 44
+   "locomotion": 44,
+   "walk_forward": 8
   },
   "righthop": {
    "idle": 6,
-   "locomotion": 46
+   "locomotion": 46,
+   "walk_forward": 11
   },
   "roadrunner": {
    "idle": 3,
-   "locomotion": 47
+   "locomotion": 47,
+   "walk_forward": 11
   },
   "robot": {
    "idle": 6,
-   "locomotion": 45
+   "locomotion": 45,
+   "walk_forward": 9
   },
   "rocket": {
    "idle": 5,
-   "locomotion": 40
+   "locomotion": 40,
+   "walk_forward": 4
   },
   "rushed": {
    "idle": 4,
-   "locomotion": 52
+   "locomotion": 52,
+   "walk_forward": 6
   },
   "shieldedleft": {
    "idle": 5,
-   "locomotion": 57
+   "locomotion": 57,
+   "walk_forward": 9
   },
   "shieldedright": {
    "idle": 4,
-   "locomotion": 36
+   "locomotion": 36,
+   "walk_forward": 12
   },
   "skip": {
    "idle": 4,
-   "locomotion": 35
+   "locomotion": 35,
+   "walk_forward": 11
   },
   "slidefeet": {
    "idle": 8,
-   "locomotion": 42
+   "locomotion": 42,
+   "walk_forward": 6
   },
   "spinanticlock": {
    "idle": 6,
-   "locomotion": 33
+   "locomotion": 33,
+   "walk_forward": 5
   },
   "spinclock": {
    "idle": 7,
-   "locomotion": 31
+   "locomotion": 31,
+   "walk_forward": 7
   },
   "star": {
    "idle": 7,
-   "locomotion": 39
+   "locomotion": 39,
+   "walk_forward": 3
   },
   "startstop": {
    "idle": 4,
-   "locomotion": 42
+   "locomotion": 42,
+   "walk_forward": 6
   },
   "stiff": {
    "idle": 8,
-   "locomotion": 32
+   "locomotion": 32,
+   "walk_forward": 8
   },
   "strutting": {
    "idle": 3,
-   "locomotion": 35
+   "locomotion": 35,
+   "walk_forward": 11
   },
   "superman": {
    "idle": 5,
-   "locomotion": 45
+   "locomotion": 45,
+   "walk_forward": 9
   },
   "swat": {
    "idle": 6,
-   "locomotion": 57
+   "locomotion": 57,
+   "walk_forward": 9
   },
   "sweep": {
    "idle": 5,
-   "locomotion": 49
+   "locomotion": 49,
+   "walk_forward": 7
   },
   "swimming": {
    "idle": 6,
-   "locomotion": 50
+   "locomotion": 50,
+   "walk_forward": 3
   },
   "swingarmsround": {
    "idle": 7,
-   "locomotion": 54
+   "locomotion": 54,
+   "walk_forward": 6
   },
   "swingshoulders": {
    "idle": 9,
-   "locomotion": 48
+   "locomotion": 48,
+   "walk_forward": 12
   },
   "teapot": {
    "idle": 6,
-   "locomotion": 35
+   "locomotion": 35,
+   "walk_forward": 11
   },
   "tiptoe": {
    "idle": 8,
-   "locomotion": 35
+   "locomotion": 35,
+   "walk_forward": 11
   },
   "togetherstep": {
    "idle": 8,
-   "locomotion": 57
+   "locomotion": 57,
+   "walk_forward": 9
   },
   "twofootjump": {
    "idle": 1
   },
   "walkingstickleft": {
    "idle": 8,
-   "locomotion": 54
+   "locomotion": 54,
+   "walk_forward": 6
   },
   "walkingstickright": {
    "idle": 6,
-   "locomotion": 42
+   "locomotion": 42,
+   "walk_forward": 6
   },
   "waving": {
    "idle": 5,
-   "locomotion": 39
+   "locomotion": 39,
+   "walk_forward": 3
   },
   "whirlarms": {
    "idle": 6
@@ -644,19 +736,23 @@
   },
   "wigglehips": {
    "idle": 6,
-   "locomotion": 22
+   "locomotion": 22,
+   "walk_forward": 10
   },
   "wildarms": {
    "idle": 8,
-   "locomotion": 31
+   "locomotion": 31,
+   "walk_forward": 7
   },
   "wildlegs": {
    "idle": 6,
-   "locomotion": 26
+   "locomotion": 26,
+   "walk_forward": 3
   },
   "zombie": {
    "idle": 7,
-   "locomotion": 44
+   "locomotion": 44,
+   "walk_forward": 8
   }
  },
  "source": {
@@ -675,6 +771,17 @@
     "speed_h_s": "low",
     "stance_h": "high",
     "step_h": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low"
    }
   },
   "akimbo": {
@@ -688,6 +795,16 @@
     "speed_h_s": "low",
     "stance_h": "high",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low"
    }
   },
   "angry": {
@@ -700,6 +817,18 @@
     "lean_deg": "low",
     "speed_h_s": "high",
     "stance_h": "low",
+    "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
     "strike_h_s": "high"
    }
   },
@@ -755,6 +884,16 @@
     "lean_deg": "low",
     "stance_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "stance_h": "low"
    }
   },
   "balance": {
@@ -768,6 +907,20 @@
     "speed_h_s": "low",
     "stance_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "high",
+    "jerk_log": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "low"
    }
   },
   "beatchest": {
@@ -779,6 +932,15 @@
     "lean_deg": "low",
     "stance_h": "high",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "stance_h": "high",
+    "strike_h_s": "low"
    }
   },
   "bentforward": {
@@ -788,6 +950,18 @@
     "head_height": "low",
     "lean_deg": "high",
     "stance_h": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "head_height": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "bentknees": {
@@ -802,6 +976,14 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "hands_forward_h": "low",
+    "hands_spread_h": "low",
+    "jerk_log": "low",
+    "lean_deg": "high"
    }
   },
   "bigsteps": {
@@ -815,6 +997,19 @@
     "lean_deg": "high",
     "stance_h": "high",
     "step_h": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "stance_h": "high",
+    "step_h": "high",
+    "strike_h_s": "high"
    }
   },
   "bouncyleft": {
@@ -822,6 +1017,16 @@
     "bob_h": "high",
     "cadence_hz": "high",
     "step_h": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "bouncyright": {
@@ -829,6 +1034,19 @@
     "bob_h": "high",
     "lean_deg": "low",
     "step_h": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "stance_h": "high",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "cat": {
@@ -848,6 +1066,19 @@
     "lean_deg": "low",
     "step_h": "high",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "cadence_hz": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "step_h": "high",
+    "strike_h_s": "high"
    }
   },
   "chicken": {
@@ -861,6 +1092,20 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "head_height": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "crossover": {
@@ -869,6 +1114,15 @@
     "cadence_hz": "low",
     "stance_h": "low",
     "step_h": "high"
+   },
+   "walk_forward": {
+    "bob_h": "high",
+    "cadence_hz": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "crouched": {
@@ -879,6 +1133,17 @@
     "jerk_log": "low",
     "lean_deg": "high",
     "stance_h": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "head_height": "low",
+    "lean_deg": "high",
+    "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "crowdavoidance": {
@@ -892,6 +1157,13 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "high",
+    "hands_forward_h": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high"
    }
   },
   "depressed": {
@@ -904,6 +1176,16 @@
     "speed_h_s": "low",
     "stance_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "hands_forward_h": "low",
+    "hands_spread_h": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "strike_h_s": "high"
    }
   },
   "dinosaur": {
@@ -918,12 +1200,35 @@
     "speed_h_s": "low",
     "stance_h": "low",
     "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "head_height": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "step_h": "high",
+    "strike_h_s": "high"
    }
   },
   "dragleftleg": {
    "locomotion": {
     "hands_forward_h": "low",
     "stance_h": "low",
+    "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low",
     "strike_h_s": "low"
    }
   },
@@ -934,6 +1239,16 @@
     "hands_forward_h": "low",
     "stance_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low"
    }
   },
   "drunk": {
@@ -942,6 +1257,19 @@
     "arm_swing_h": "high",
     "hands_spread_h": "high",
     "lean_deg": "high",
+    "stance_h": "high",
+    "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
     "stance_h": "high",
     "strike_h_s": "high"
    }
@@ -957,6 +1285,17 @@
     "stance_h": "high",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "low",
+    "hands_forward_h": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low"
    }
   },
   "elated": {
@@ -969,6 +1308,18 @@
     "lean_deg": "low",
     "speed_h_s": "high",
     "step_h": "high",
+    "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "stance_h": "high",
     "strike_h_s": "high"
    }
   },
@@ -984,6 +1335,19 @@
     "speed_h_s": "low",
     "stance_h": "low",
     "step_h": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "low",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "jerk_log": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "step_h": "low"
    }
   },
   "flapping": {
@@ -994,6 +1358,18 @@
     "hands_spread_h": "high",
     "jerk_log": "high",
     "lean_deg": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "strike_h_s": "high"
    }
   },
   "flicklegs": {
@@ -1001,6 +1377,16 @@
     "bob_h": "low",
     "hands_forward_h": "low",
     "lean_deg": "low",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low",
+    "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "hands_forward_h": "low",
+    "lean_deg": "high",
     "speed_h_s": "low",
     "stance_h": "high",
     "step_h": "low",
@@ -1016,6 +1402,17 @@
     "lean_deg": "low",
     "speed_h_s": "high",
     "stance_h": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "stance_h": "low",
+    "strike_h_s": "high"
    }
   },
   "gracefularms": {
@@ -1023,6 +1420,18 @@
     "arm_swing_h": "high",
     "hands_forward_h": "high",
     "hands_spread_h": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "stance_h": "high",
+    "step_h": "high",
+    "strike_h_s": "high"
    }
   },
   "handsbetweenlegs": {
@@ -1037,6 +1446,19 @@
     "stance_h": "high",
     "step_h": "high",
     "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "low",
+    "hands_spread_h": "low",
+    "head_height": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "stance_h": "high",
+    "strike_h_s": "high"
    }
   },
   "handsinpockets": {
@@ -1045,6 +1467,13 @@
     "lean_deg": "low",
     "stance_h": "low",
     "step_h": "high"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_spread_h": "low",
+    "lean_deg": "high",
+    "stance_h": "low"
    }
   },
   "heavyset": {
@@ -1061,6 +1490,16 @@
     "hands_spread_h": "high",
     "jerk_log": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high"
    }
   },
   "highknees": {
@@ -1068,6 +1507,16 @@
     "lean_deg": "low",
     "speed_h_s": "low",
     "stance_h": "low",
+    "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "high",
+    "jerk_log": "high",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "step_h": "low",
     "strike_h_s": "high"
    }
   },
@@ -1080,6 +1529,19 @@
     "lean_deg": "low",
     "speed_h_s": "low",
     "step_h": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "low",
+    "speed_h_s": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "karatechop": {
@@ -1092,12 +1554,36 @@
     "lean_deg": "low",
     "step_h": "high",
     "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "cadence_hz": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "stance_h": "high",
+    "step_h": "high",
+    "strike_h_s": "high"
    }
   },
   "kick": {
    "locomotion": {
     "bob_h": "high",
     "cadence_hz": "low",
+    "jerk_log": "high",
+    "lean_deg": "low",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "low",
+    "hands_forward_h": "high",
     "jerk_log": "high",
     "lean_deg": "low",
     "speed_h_s": "low",
@@ -1113,6 +1599,17 @@
     "hands_spread_h": "low",
     "lean_deg": "high",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "bob_h": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "stance_h": "high",
+    "strike_h_s": "high"
    }
   },
   "leanback": {
@@ -1122,6 +1619,18 @@
     "lean_deg": "low",
     "stance_h": "low",
     "step_h": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "low",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "leanleft": {
@@ -1129,6 +1638,18 @@
     "hands_forward_h": "low",
     "lean_deg": "high",
     "step_h": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "leanright": {
@@ -1158,6 +1679,20 @@
     "jerk_log": "high",
     "lean_deg": "high",
     "stance_h": "low",
+    "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "step_h": "low",
     "strike_h_s": "high"
    }
   },
@@ -1191,6 +1726,18 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "limpright": {
@@ -1202,6 +1749,16 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "step_h": "low"
    }
   },
   "lookup": {
@@ -1216,6 +1773,16 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "hands_spread_h": "low",
+    "lean_deg": "low",
+    "speed_h_s": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "lunge": {
@@ -1229,6 +1796,18 @@
     "lean_deg": "high",
     "stance_h": "high",
     "step_h": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "low",
+    "hands_forward_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "stance_h": "high",
+    "step_h": "high",
+    "strike_h_s": "high"
    }
   },
   "march": {
@@ -1237,6 +1816,18 @@
     "hands_forward_h": "high",
     "hands_spread_h": "low",
     "lean_deg": "low",
+    "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "high"
@@ -1266,6 +1857,18 @@
     "lean_deg": "high",
     "speed_h_s": "low",
     "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
     "step_h": "low",
     "strike_h_s": "low"
    }
@@ -1319,6 +1922,19 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "low",
+    "hands_spread_h": "low",
+    "head_height": "low",
+    "jerk_log": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "strike_h_s": "low"
    }
   },
   "onheels": {
@@ -1328,6 +1944,19 @@
     "hands_forward_h": "high",
     "lean_deg": "high",
     "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "high",
+    "bob_h": "low",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
     "step_h": "low",
     "strike_h_s": "low"
    }
@@ -1360,6 +1989,17 @@
     "lean_deg": "high",
     "stance_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "head_height": "low",
+    "lean_deg": "high",
+    "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "low"
    }
   },
   "ontoescrouched": {
@@ -1368,6 +2008,19 @@
     "hands_forward_h": "low",
     "lean_deg": "high",
     "stance_h": "low",
+    "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "low",
+    "hands_spread_h": "low",
+    "head_height": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "step_h": "low",
     "strike_h_s": "low"
    }
   },
@@ -1380,6 +2033,18 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "penguin": {
@@ -1395,6 +2060,17 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "low",
+    "hands_forward_h": "low",
+    "hands_spread_h": "low",
+    "jerk_log": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low"
    }
   },
   "pigeontoed": {
@@ -1405,6 +2081,19 @@
     "hands_spread_h": "high",
     "jerk_log": "low",
     "lean_deg": "low",
+    "stance_h": "high",
+    "step_h": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "low",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "jerk_log": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
     "stance_h": "high",
     "step_h": "low"
    }
@@ -1418,6 +2107,15 @@
     "lean_deg": "low",
     "stance_h": "low",
     "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "hands_forward_h": "high",
+    "jerk_log": "high",
+    "speed_h_s": "high",
+    "strike_h_s": "high"
    }
   },
   "punch": {
@@ -1428,6 +2126,16 @@
     "hands_spread_h": "low",
     "lean_deg": "low",
     "stance_h": "low",
+    "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "low",
     "strike_h_s": "low"
    }
   },
@@ -1442,6 +2150,19 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "raisedleftarm": {
@@ -1449,6 +2170,14 @@
     "hands_spread_h": "high",
     "lean_deg": "low",
     "step_h": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high"
    }
   },
   "raisedrightarm": {
@@ -1466,6 +2195,17 @@
     "hands_forward_h": "high",
     "hands_spread_h": "high",
     "step_h": "high"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "stance_h": "low",
+    "strike_h_s": "high"
    }
   },
   "righthop": {
@@ -1480,6 +2220,19 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "roadrunner": {
@@ -1491,6 +2244,19 @@
     "head_height": "low",
     "lean_deg": "high",
     "stance_h": "low",
+    "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "head_height": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
     "strike_h_s": "high"
    }
   },
@@ -1504,6 +2270,18 @@
     "speed_h_s": "low",
     "stance_h": "low",
     "step_h": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "rocket": {
@@ -1529,6 +2307,20 @@
     "speed_h_s": "high",
     "step_h": "high",
     "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "stance_h": "high",
+    "step_h": "high",
+    "strike_h_s": "high"
    }
   },
   "shieldedleft": {
@@ -1537,6 +2329,18 @@
     "hands_forward_h": "high",
     "hands_spread_h": "low",
     "lean_deg": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "head_height": "low",
+    "lean_deg": "high",
+    "stance_h": "high",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "shieldedright": {
@@ -1550,6 +2354,19 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "head_height": "low",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "skip": {
@@ -1563,6 +2380,19 @@
     "jerk_log": "high",
     "lean_deg": "low",
     "stance_h": "low",
+    "step_h": "low",
+    "strike_h_s": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
     "step_h": "low",
     "strike_h_s": "high"
    }
@@ -1584,6 +2414,18 @@
     "jerk_log": "low",
     "stance_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "low",
+    "speed_h_s": "low",
+    "stance_h": "low",
+    "strike_h_s": "low"
    }
   },
   "spinanticlock": {
@@ -1595,6 +2437,19 @@
     "lean_deg": "high",
     "stance_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "jerk_log": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low",
+    "strike_h_s": "low"
    }
   },
   "spinclock": {
@@ -1604,6 +2459,17 @@
     "bob_h": "low",
     "lean_deg": "high",
     "stance_h": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low"
    }
   },
   "star": {
@@ -1626,6 +2492,17 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "low",
+    "hands_forward_h": "low",
+    "jerk_log": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "step_h": "low"
    }
   },
   "stiff": {
@@ -1648,6 +2525,17 @@
     "stance_h": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "high",
+    "bob_h": "low",
+    "cadence_hz": "high",
+    "hands_forward_h": "low",
+    "jerk_log": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low"
    }
   },
   "strutting": {
@@ -1659,6 +2547,17 @@
     "stance_h": "high",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "high",
+    "bob_h": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "low",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low"
    }
   },
   "superman": {
@@ -1668,6 +2567,18 @@
     "hands_spread_h": "high",
     "lean_deg": "high",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "strike_h_s": "high"
    }
   },
   "swat": {
@@ -1679,6 +2590,19 @@
     "lean_deg": "high",
     "speed_h_s": "high",
     "stance_h": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "stance_h": "high",
+    "step_h": "high",
+    "strike_h_s": "high"
    }
   },
   "sweep": {
@@ -1689,6 +2613,18 @@
     "head_height": "low",
     "lean_deg": "high",
     "stance_h": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "low",
+    "head_height": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "stance_h": "high",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "swimming": {
@@ -1710,6 +2646,17 @@
     "jerk_log": "high",
     "lean_deg": "low",
     "stance_h": "low",
+    "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
     "strike_h_s": "low"
    }
   },
@@ -1733,6 +2680,17 @@
     "lean_deg": "low",
     "stance_h": "high",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "stance_h": "low",
+    "strike_h_s": "high"
    }
   },
   "teapot": {
@@ -1743,6 +2701,13 @@
     "hands_spread_h": "high",
     "lean_deg": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high"
    }
   },
   "tiptoe": {
@@ -1761,6 +2726,17 @@
     "lean_deg": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "cadence_hz": "high",
+    "hands_forward_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "high",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "togetherstep": {
@@ -1778,6 +2754,18 @@
     "hands_forward_h": "low",
     "hands_spread_h": "high",
     "lean_deg": "high"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "high",
+    "hands_forward_h": "low",
+    "hands_spread_h": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low",
+    "strike_h_s": "high"
    }
   },
   "walkingstickleft": {
@@ -1794,6 +2782,13 @@
     "lean_deg": "low",
     "step_h": "high",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "arm_swing_h": "low",
+    "hands_forward_h": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "strike_h_s": "low"
    }
   },
   "walkingstickright": {
@@ -1805,6 +2800,12 @@
     "jerk_log": "low",
     "lean_deg": "low",
     "stance_h": "low",
+    "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "hands_forward_h": "high",
+    "lean_deg": "high",
+    "step_h": "high",
     "strike_h_s": "low"
    }
   },
@@ -1830,6 +2831,19 @@
     "speed_h_s": "low",
     "stance_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "cadence_hz": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "low",
+    "jerk_log": "low",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "strike_h_s": "low"
    }
   },
   "wildarms": {
@@ -1852,6 +2866,16 @@
     "stance_h": "low",
     "step_h": "high",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "high",
+    "arm_swing_h": "high",
+    "bob_h": "high",
+    "hands_forward_h": "high",
+    "jerk_log": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "step_h": "high"
    }
   },
   "wildlegs": {
@@ -1874,6 +2898,17 @@
     "speed_h_s": "low",
     "step_h": "low",
     "strike_h_s": "low"
+   },
+   "walk_forward": {
+    "activity_h_s": "low",
+    "arm_swing_h": "low",
+    "bob_h": "low",
+    "hands_forward_h": "high",
+    "hands_spread_h": "high",
+    "lean_deg": "high",
+    "speed_h_s": "low",
+    "stance_h": "high",
+    "step_h": "low"
    }
   }
  }
