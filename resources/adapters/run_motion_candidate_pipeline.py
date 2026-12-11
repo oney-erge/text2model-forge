@@ -347,6 +347,8 @@ def run(args: argparse.Namespace) -> dict[str, object]:
             str(args.checked_motion_python), "-m", "forge_motion.studio_motion", "--target", str(target),
             "--out", str(checked), "--device", str(args.checked_motion_device),
         ]
+        if blender is not None:
+            motion_command += ["--blender", str(blender)]
         if character_spec is not None:
             motion_command += ["--character-spec", str(character_spec)]
         if args.checked_motion_run is not None:

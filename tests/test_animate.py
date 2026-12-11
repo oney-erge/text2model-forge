@@ -36,7 +36,7 @@ def test_the_first_passing_model_sample_is_handed_over(monkeypatch) -> None:
 
 def test_when_no_sample_passes_the_library_clip_that_passes_is_handed_over(monkeypatch) -> None:
     monkeypatch.setattr(A, "score", _rule({9.0}))
-    monkeypatch.setattr(v3, "make_variant", lambda recipe, refs, spec, family, rng, on_rig: (_clip(9.0), {"reference": "r:x"}))
+    monkeypatch.setattr(v3, "make_variant", lambda recipe, refs, spec, family, rng, on_rig, **kw: (_clip(9.0), {"reference": "r:x"}))
     monkeypatch.setattr(v3, "accept", lambda recipe, spec, clip, family, params: (True, [], {}))
     out = A.animate(make_rig("humanoid", seed=1), "humanoid", "walk_forward", "A person walks forward.",
                     sample=lambda spec, prompt, seed: _clip(0.0), references={})
@@ -46,7 +46,7 @@ def test_when_no_sample_passes_the_library_clip_that_passes_is_handed_over(monke
 
 def test_a_clip_that_fails_its_rule_is_never_handed_over(monkeypatch) -> None:
     monkeypatch.setattr(A, "score", _rule(set()))
-    monkeypatch.setattr(v3, "make_variant", lambda recipe, refs, spec, family, rng, on_rig: (_clip(9.0), {}))
+    monkeypatch.setattr(v3, "make_variant", lambda recipe, refs, spec, family, rng, on_rig, **kw: (_clip(9.0), {}))
     monkeypatch.setattr(v3, "accept", lambda recipe, spec, clip, family, params: (True, [], {}))
     out = A.animate(make_rig("humanoid", seed=1), "humanoid", "walk_forward", "A person walks forward.",
                     sample=lambda spec, prompt, seed: _clip(0.0), references={})
@@ -109,7 +109,7 @@ def test_a_named_character_gets_its_own_checked_clip_first_and_falls_back_withou
 
     seen = []
 
-    def lookup(spec, family, archetype, action, seed=0, references=None):
+    def lookup(spec, family, archetype, action, seed=0, references=None, accept=None):
         seen.append(archetype)
         if archetype == "zombie":
             return {"clip": _clip(5.0), "recipe": "walk_zombie", "reference": "r", "checked": True, "signs": True, "tried": []}
@@ -136,3 +136,22 @@ def test_a_sentence_names_its_action_a_walk_in_place_and_a_characters_own_verb()
     assert action_of("A cyclops lumbers forward.", "humanoid") == "walk_forward"   # the ogre's verb
     assert action_of("A dragon dives through the air.", "dragon") == "dive"
     assert action_of("Something happens.", "humanoid") is None
+
+
+def test_the_assets_own_check_refuses_a_clip_and_the_next_source_is_tried(monkeypatch) -> None:
+    """An attack swung with the wrong hand (the generator mirrored it; 11 December's live D7 run) is refused, and the
+    hand-over itself never mirrors."""
+    seen = {}
+    monkeypatch.setattr(A, "score", _rule({1.0, 9.0}))
+
+    def variant(recipe, refs, spec, family, rng, on_rig, **kw):
+        seen["allow_mirror"] = kw.get("allow_mirror")
+        return _clip(9.0), {"reference": "r:x"}
+
+    monkeypatch.setattr(v3, "make_variant", variant)
+    monkeypatch.setattr(v3, "accept", lambda recipe, spec, clip, family, params: (True, [], {}))
+    refuse_model = lambda spec, clip: "wrong hand" if float(clip.root_translation[0, 0]) == 1.0 else None   # noqa: E731
+    out = A.animate(make_rig("humanoid", seed=1), "humanoid", "attack_strike", "A person swings a sword.",
+                    sample=lambda spec, prompt, seed: _clip(1.0), references={}, character=False, accept=refuse_model)
+    assert out["source"] == "library" and all(t.get("refused") == "wrong hand" for t in out["tried"] if t["source"] == "model")
+    assert seen["allow_mirror"] is False

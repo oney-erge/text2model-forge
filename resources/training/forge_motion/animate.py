@@ -60,12 +60,14 @@ def library_references(family: str, root: Path | None = None) -> dict:
 
 def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sample: Sample | None = None,
             seeds: tuple[int, ...] = (1, 2, 3), references: dict | None = None, seed: int = 0,
-            character: str | bool | None = None, character_references: tuple | None = None) -> dict[str, Any]:
+            character: str | bool | None = None, character_references: tuple | None = None,
+            accept: Callable[[ArticulationSpec, MotionClip], str | None] | None = None) -> dict[str, Any]:
     """The first model sample that passes the action's rule, else a library clip that does (see the module).
 
     A humanoid prompt that names a character ("An ogre walks forward.") is looked up first (``characters``): the
     character's own checked clip when it has one for the action. ``character`` names the archetype; None reads it from
-    the prompt; False skips the lookup."""
+    the prompt; False skips the lookup. ``accept(spec, clip)`` is the asset's own check (its weapon in the right hand):
+    a reason string refuses the clip, and the next source is tried. The hand-over never mirrors a clip."""
     tried: list[dict[str, Any]] = []
     if character is None and family == "humanoid":
         from .characters import archetype_of
@@ -75,7 +77,8 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
     if character and family == "humanoid":
         from .characters import character_clip
 
-        looked = character_clip(spec, family, character, action, seed=seed, references=character_references)
+        looked = character_clip(spec, family, character, action, seed=seed, references=character_references,
+                                accept=accept)
         tried += [{"source": "character", **t} for t in looked["tried"]]
         if looked["clip"] is not None:
             return {"clip": looked["clip"], "source": "character", "character": character, "recipe": looked["recipe"],
@@ -85,7 +88,10 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
     for s in seeds if sample is not None else ():
         clip = sample(spec, prompt, s)
         verdict = score(spec, family, action, clip)
-        tried.append({"source": "model", "seed": s, "rule": verdict["rule"], "pass": verdict["pass"]})
+        refused = accept(spec, clip) if accept is not None else None
+        tried.append({"source": "model", "seed": s, "rule": verdict["rule"], "pass": verdict["pass"], "refused": refused})
+        if refused:
+            continue
         if verdict["pass"]:
             return {"clip": clip, "source": "model", "seed": s, "checked": True, "rule": verdict["rule"], "tried": tried}
         if verdict["pass"] is None and unchecked is None:
@@ -103,8 +109,11 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
         for recipe in recipes:
             for _ in range(LIBRARY_TRIES):
                 try:
-                    clip, params = v3.make_variant(recipe, references, spec, family, rng, on_rig)
+                    clip, params = v3.make_variant(recipe, references, spec, family, rng, on_rig, allow_mirror=False)
                     ok, reasons, _ = v3.accept(recipe, spec, clip, family, params)
+                    refused = accept(spec, clip) if accept is not None else None
+                    if refused:
+                        ok, reasons = False, [refused]
                 except Exception as error:  # noqa: BLE001  (a reference this rig cannot take: the next one)
                     tried.append({"source": "library", "recipe": recipe.key, "error": f"{type(error).__name__}: {error}"})
                     continue

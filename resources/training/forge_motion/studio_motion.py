@@ -42,21 +42,59 @@ def subject_of(spec: dict) -> str:
     return A.article(found[1]) if found else "A person"
 
 
-def rig_from_blend(target: Path, work: Path):
-    """The D5 rig as an articulation spec (world-aligned, joints named as the bones)."""
-    from text2model_forge.articulation.blend_import import export_blend, load_export
+def weapon_of(spec: dict) -> dict | None:
+    """The asset's one weapon as a held-item input ({category, hand, grip}), or None: the Studio contract is one
+    weapon in the anatomical right hand (retarget_humanoid_motion.py)."""
+    weapons = [e for e in spec.get("equipment", []) if e.get("category") == "weapon"]
+    if not weapons:
+        return None
+    text = f"{weapons[0].get('description', '')} {weapons[0].get('equipment_id', '')}".lower()
+    category = next((c for c in ("greataxe", "axe", "club", "hammer", "mace", "spear", "staff", "dagger", "sword") if c in text),
+                    "sword")
+    return {"category": category, "hand": "r" if weapons[0].get("side", "right") == "right" else "l", "grip": "one_hand"}
 
-    raw = export_blend(target, work / f"{target.stem}.rig.export.npz")
-    return load_export(raw, main_root_only=True)["spec"]
+
+def swings_with(side: str):
+    """The asset's own check for an attack: the hand that swings, measured against the chest (the body's own turn
+    carries both hands), is the weapon's. A wrong-handed clip is refused, and the next source is tried."""
+    def check(spec, clip) -> str | None:
+        sem = {j.semantic: n for n, j in enumerate(spec.joints) if j.semantic}
+        hand = {"r": sem.get("hand_r", sem.get("hand_end_r")), "l": sem.get("hand_l", sem.get("hand_end_l"))}
+        chest = sem.get("chest", sem.get("spine_02", sem.get("spine_01")))
+        if None in hand.values() or chest is None:
+            return None
+        world = clip_world(spec, clip)
+        rotation, origin = world[:, chest, :3, :3], world[:, chest, :3, 3]
+        travel = {}
+        for name, joint in hand.items():
+            local = np.einsum("tji,tj->ti", rotation, world[:, joint, :3, 3] - origin)
+            travel[name] = float(np.linalg.norm(np.diff(local, axis=0), axis=1).sum())
+        other = "l" if side == "r" else "r"
+        if travel[side] < 1.15 * travel[other]:
+            return f"swings with the wrong hand ({travel})"
+        return None
+    return check
+
+
+def rig_from_blend(target: Path, work: Path, blender: Path | None = None):
+    """The D5 rig as an articulation spec (world-aligned, joints named as the bones): Blender's export of the rig
+    (``reference.export_blend``), its deforming bones only (a grip socket carries no skin)."""
+    from text2model_forge.articulation.blend_import import load_export
+    from text2model_forge.learn.synth.reference import BLENDER, deform_only, export_blend
+
+    raw = export_blend(target, work / f"{target.stem}.rig.export.npz", blender=Path(blender) if blender else BLENDER)
+    lean = deform_only(raw, work / f"{target.stem}.rig.deform.npz")
+    return load_export(lean, main_root_only=True)["spec"]
 
 
 def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | None = None,
-                  device: str = "cuda") -> dict[str, Any]:
+                  device: str = "cuda", blender: Path | None = None) -> dict[str, Any]:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    spec = rig_from_blend(Path(target), out)
+    spec = rig_from_blend(Path(target), out, blender)
     character = json.loads(Path(character_spec).read_text(encoding="utf-8"))
     subject = subject_of(character)
+    weapon = weapon_of(character)
     sample = None
     if run is not None:
         from .make_motion import model_sampler
@@ -66,8 +104,9 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
     for name, action in CLIPS.items():
         prompt = f"{subject} {VERBS[name]}."
         if run is not None:
-            sample = lambda s, p, seed, a=action: inner(s, p, seed, a)        # noqa: E731
-        result = animate(spec, "humanoid", action, prompt, sample=sample)
+            sample = lambda s, p, seed, a=action: inner(s, p, seed, a, [weapon] if weapon else None)   # noqa: E731
+        accept = swings_with(weapon["hand"]) if weapon and name == "attack" else None
+        result = animate(spec, "humanoid", action, prompt, sample=sample, accept=accept)
         clip = result["clip"]
         entry = {"prompt": prompt, "action": action, "source": result["source"], "character": result.get("character"),
                  "recipe": result.get("recipe"), "reference": result.get("reference"), "checked": result["checked"],
@@ -87,7 +126,9 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
             contact_sheet(spec, clip, out / f"{name}.png", title=f"{prompt} ({result['source']})")
         except Exception as error:  # noqa: BLE001  (a preview is evidence, not the clip)
             entry["preview_error"] = f"{type(error).__name__}: {error}"
-    report["passed"] = all(c["source"] is not None and c["checked"] for c in report["clips"].values())
+    # animate never returns a clip that failed a rule; an action no rule reads (death) is handed over unchecked, and says so.
+    report["passed"] = all(c["source"] is not None for c in report["clips"].values())
+    report["unchecked"] = sorted(name for name, c in report["clips"].items() if c["source"] is not None and not c["checked"])
     (out / "motion.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     return report
 
@@ -99,8 +140,10 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--run", type=Path)
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--blender", type=Path, help="Blender to read the rig with (the chain's)")
     args = parser.parse_args()
-    report = studio_motion(args.target, args.character_spec, args.out, run=args.run, device=args.device)
+    report = studio_motion(args.target, args.character_spec, args.out, run=args.run, device=args.device,
+                           blender=args.blender)
     print(json.dumps({k: v for k, v in report.items() if k != "clips"} | {"clips": {k: (v["source"], v["checked"])
                                                                                    for k, v in report["clips"].items()}}))
     return 0 if report["passed"] else 1

@@ -346,7 +346,8 @@ def _bake_checked_clips(
 
 
 def _baked_motion_hand_analysis(target: bpy.types.Object, attack: bpy.types.Action) -> dict[str, object]:
-    """The weapon side from the baked attack itself: the target hand that moves most must be the weapon bone."""
+    """The weapon side from the baked attack itself: the target hand that moves most, relative to the chest (the body's
+    own turn carries both hands), must be the weapon bone."""
     target.animation_data.action = attack
     start, end = int(attack.frame_range[0]), int(attack.frame_range[1])
     scores: dict[str, float] = {}
@@ -355,7 +356,8 @@ def _baked_motion_hand_analysis(target: bpy.types.Object, attack: bpy.types.Acti
         for frame in range(start, end + 1):
             bpy.context.scene.frame_set(frame)
             bpy.context.view_layer.update()
-            points.append(target.matrix_world @ target.pose.bones[name].head)
+            chest = target.pose.bones["chest"].matrix
+            points.append(chest.inverted() @ target.pose.bones[name].head)
         scores[name] = sum((points[i] - points[i - 1]).length for i in range(1, len(points)))
     ranked = sorted(scores, key=scores.get, reverse=True)
     dominance = scores[ranked[0]] / max(scores[ranked[1]], 1e-9)

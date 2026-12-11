@@ -691,8 +691,12 @@ def body_energy(spec: ArticulationSpec, clip: MotionClip) -> float:
 
 
 def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: ArticulationSpec, family: str,
-                 rng: np.random.Generator, on_rig: dict[str, MotionClip]) -> tuple[MotionClip, dict]:
+                 rng: np.random.Generator, on_rig: dict[str, MotionClip],
+                 allow_mirror: bool = True) -> tuple[MotionClip, dict]:
     """One variant of ``recipe`` on ``spec``; ``on_rig`` caches the reference clips already moved onto this rig.
+
+    ``allow_mirror=False`` keeps the source's own sides (an asset's weapon hand is fixed); the random draw is made
+    either way, so a data build's variants do not change.
 
     ``references`` is the family's reference rigs by folder (``load_family_references``), or one reference rig."""
     h = body_scale(spec)
@@ -808,7 +812,7 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
         clip, asked = E.apply(recipe.edit, spec, clip, family, rng, speed=speed, turn_deg=turn_deg)
         params.update(asked)
         params["edit"] = recipe.edit
-    if rng.random() < 0.5:
+    if rng.random() < 0.5 and allow_mirror:
         clip = mirror(clip, spec)
         params["mirrored"] = True
         if recipe.props:

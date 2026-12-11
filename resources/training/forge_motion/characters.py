@@ -91,7 +91,8 @@ def _neutral_walk(spec: ArticulationSpec, references: dict, crops: tuple) -> dic
 
 
 def character_clip(spec: ArticulationSpec, family: str, archetype: str, action: str, *, seed: int = 0,
-                   references: tuple | None = None, human_references: dict | None = None) -> dict[str, Any]:
+                   references: tuple | None = None, human_references: dict | None = None,
+                   accept=None) -> dict[str, Any]:
     """A clip of ``archetype`` doing ``action`` on ``spec``, checked (see the module), or ``clip: None`` with the tries."""
     from forge_motion.deliver import finish_for_delivery
     from forge_motion.exam_archetypes import _differs
@@ -113,9 +114,14 @@ def character_clip(spec: ArticulationSpec, family: str, archetype: str, action: 
         refs = style_refs if recipe.persona_any_body else (human_references if human_references is not None else _human())
         for _ in range(TRIES):
             try:
-                clip, params = v3.make_variant(recipe, refs, spec, family, rng, on_rig)
+                clip, params = v3.make_variant(recipe, refs, spec, family, rng, on_rig, allow_mirror=False)
                 ok, reasons, _ = v3.accept(recipe, spec, clip, family, params)
                 clip = finish_for_delivery(spec, action, clip)     # as delivery hands it over: path to facing, feet planted
+                refused = accept(spec, clip) if accept is not None else None
+                if refused:
+                    ok = False
+                    tried.append({"recipe": recipe.key, "refused": refused})
+                    continue
             except Exception as error:  # noqa: BLE001
                 tried.append({"recipe": recipe.key, "error": f"{type(error).__name__}: {error}"})
                 continue

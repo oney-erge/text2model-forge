@@ -2677,6 +2677,21 @@ GLB exported and reimported cleanly), "A person walks forward." on the mannequin
 far back in the last frames: it passes the rule, its quality is marginal), "A person walks in place." on forge-l1-01
 (library), "A dragon dives through the air." (model, nose down), "A cyclops lumbers forward." (the ogre's walk).
 
+**D7 in the Studio (11 December).** `[stages.D7] motion_source = "checked"` (base.toml, the default): the D7 chain first
+runs `forge_motion.studio_motion`, which reads the D5 rig from its Blender file (`reference.export_blend`,
+`deform_only`, `load_export`) and hands idle, walk, attack and death over through `animate` (the character the spec
+names, the trained model when `motion_model_run` is set and `[workers.motion]` names the motion environment, then the
+library); `retarget_humanoid_motion.py --checked-clips` bakes them onto the same armature; everything after the four
+actions (grip, equipment, renders, review, surface, sprites, Unity) is unchanged. `"donor"` keeps the old retarget. The
+hand-over never mirrors (`make_variant(allow_mirror=False)`; the random draw is kept, so data builds do not change),
+and `animate(accept=...)` takes the asset's own check: the attack must swing in the weapon's hand, measured against the
+chest. Live (`train/m4-queue/live-d7`): the Mesh2Motion human, remeshed and posed as D3 hands a character over, rigged
+by the app's own `blender.propose_short_biped_rig`; the checked worker gave the warrior's idle, walk and strike and the
+library's death; the bake ran in Blender and its renders show the skinned body standing, walking, striking and falling.
+The chain then stopped at the existing weapon-grip step in both modes ("no geometry past the weapon hand bone": the
+rigger runs the hand bone to the fingertips), a limit of the grip step on this body, not of the motion. First caught
+live: a mirrored variant put the sword in the left hand (fixed as above).
+
 Order: 2 and 3 are caption and recipe changes; 1 and 4 regenerate D6 cells; 5 is a reader change with its own test;
 they go into run 9 together with run 8's outcome. Each is proven on frozen inputs first, as above.
 

@@ -79,8 +79,8 @@ def model_sampler(run: Path, device: str = "cuda", cfg: float = 3.0):
     model, meta, stats, path = load_generator(run, "best", device)
     cache: dict = {}
 
-    def sample(spec: ArticulationSpec, prompt: str, seed: int, action: str = "") -> MotionClip:
-        feature, = generate_batch(model, meta, stats, [dict(spec=spec, prompt=prompt, seed=seed, props=None, loop=False)],
+    def sample(spec: ArticulationSpec, prompt: str, seed: int, action: str = "", props: list[dict] | None = None) -> MotionClip:
+        feature, = generate_batch(model, meta, stats, [dict(spec=spec, prompt=prompt, seed=seed, props=props, loop=False)],
                                   frames=120, cfg=cfg, device=device, text_cache=cache)
         clip = features_to_clip(spec, feature, name=prompt, source=f"forge-t2:{run.name}/{path.name}",
                                 licence=meta["licence"]["use"])
