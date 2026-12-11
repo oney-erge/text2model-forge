@@ -187,7 +187,7 @@ def discriminative_loss(embedding: torch.Tensor, part: torch.Tensor, *, pull: fl
     b, _, d = embedding.shape
     valid = (part >= 0).float()
     part = part.clamp(min=0)
-    k = int(part.max()) + 1
+    k = MAX_PARTS                                    # items keep at most MAX_PARTS parts; a fixed k needs no GPU sync
     counts = torch.zeros(b, k, device=embedding.device).scatter_add_(1, part, valid)
     sums = torch.zeros(b, k, d, device=embedding.device).scatter_add_(1, part[..., None].expand(-1, -1, d),
                                                                        embedding * valid[..., None])
@@ -200,14 +200,15 @@ def discriminative_loss(embedding: torch.Tensor, part: torch.Tensor, *, pull: fl
     gaps = torch.cdist(means, means) + torch.eye(k, device=embedding.device) * 2 * push
     pairs = present[:, :, None] & present[:, None, :]
     distance = (F.relu(2 * push - gaps).pow(2) * pairs).sum((1, 2)) / parts.pow(2).clamp(min=1)
-    keep = parts >= 2
-    return (variance + distance)[keep].mean() if keep.any() else embedding.sum() * 0
+    keep = (parts >= 2).float()                     # a masked mean: no host sync for ``keep.any()`` or a boolean index
+    return ((variance + distance) * keep).sum() / keep.sum().clamp(min=1)
 
 
 def batch_loss(output: dict, batch: dict, queries: int) -> tuple[torch.Tensor, dict]:
     """The 3 December loss terms, batched. Behaviour classes are weighted by inverse frequency in the batch (capped)."""
     behaviour = batch["behaviour"]
-    counts = torch.bincount(behaviour.reshape(-1), minlength=BEHAVIOURS).float()
+    flat = behaviour.reshape(-1)                      # scatter_add, not bincount: bincount reads its size back from the GPU
+    counts = torch.zeros(BEHAVIOURS, device=flat.device).scatter_add_(0, flat, torch.ones_like(flat, dtype=torch.float))
     weight = (counts.sum() / counts.clamp(min=1) / BEHAVIOURS).clamp(max=20.0)
     weight = torch.where(counts > 0, weight, torch.zeros_like(weight))
     terms = {"behaviour": F.cross_entropy(output["behaviour"].reshape(-1, BEHAVIOURS).float(), behaviour.reshape(-1), weight=weight),
@@ -219,8 +220,9 @@ def batch_loss(output: dict, batch: dict, queries: int) -> tuple[torch.Tensor, d
     position = torch.gather(output["position"].float(), 1, slot.clamp(min=0)[..., None].expand(-1, -1, 3))
     terms["position"] = 10 * ((position - batch["joints"]).abs().sum(-1) * valid).sum() / (3 * valid.sum().clamp(min=1))
     rows = torch.gather(output["parent"].float(), 1, slot.clamp(min=0)[..., None].expand(-1, -1, queries + 1))
-    ok = valid & (batch["parent_slot"] >= 0)
-    terms["parent"] = F.cross_entropy(rows[ok], batch["parent_slot"][ok]) if ok.any() else rows.sum() * 0
+    ok = (valid & (batch["parent_slot"] >= 0)).float()
+    parent = F.cross_entropy(rows.reshape(-1, queries + 1), batch["parent_slot"].clamp(min=0).reshape(-1), reduction="none")
+    terms["parent"] = (parent * ok.reshape(-1)).sum() / ok.sum().clamp(min=1)
     mask = torch.where(present > 0, 0.0, -1e4)
     log_prob = F.log_softmax(output["weights"].float() + mask[:, None, :], dim=-1)
     index = batch["weight_slot"]
@@ -305,7 +307,8 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
           schedule: str = "wsd", points: int = 4096, device: str = "cuda", resume: bool = False, seed: int = 0,
           log_every: int = 100, val_every: int = 2000, exam_every: int = 5000, pause_file: Path | None = None,
           power_target_w: float | None = None, min_free_gib: float = 8.0, memory_cap_gib: float = 20.0,
-          limit: int | None = None, model_options: dict | None = None, statue_dir: Path = WARRIOR, log=print) -> dict:
+          limit: int | None = None, model_options: dict | None = None, statue_dir: Path = WARRIOR,
+          compile_model: bool = False, log=print) -> dict:
     """Train T1 on D4; returns the summary. A pause saves and returns ``{"paused": True}`` (the caller exits 75)."""
     from .train import PowerHold, _learning_rate, _wait_if_paused, cap_memory, gpu_power_mean, keep_awake
 
@@ -326,8 +329,13 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
         f"{len(val_set)} val records, patch centres ready in {time.monotonic() - started:.0f} s")
     fused = device.startswith("cuda") and torch.cuda.is_available()
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01, fused=fused)
+    # ``compile_model``: the training forward goes through torch.compile (fixed shapes: batch, points, patches, queries);
+    # evaluation and the warrior gate keep the eager model, whose shapes differ and whose gate runs the 512-step
+    # farthest-point loop. Parameters are shared, so checkpoints are the eager model's.
+    forward = torch.compile(model) if compile_model else model
     queries = model.queries.shape[0]
     meta = {"kind": "t1-d4", "vocabulary": len(VOCABULARY), "model": options, "data": str(data), "points": points,
+            "compiled": compile_model,
             "steps": steps, "batch_size": batch_size, "lr": lr, "schedule": schedule, "seed": seed,
             "licence": {"use": "commercial", "note": "D4 v1: CC BY 4.0 meshes (attribution in the dataset's ATTRIBUTION.md), "
                         "CC0 weapons and Mesh2Motion art, first-party statues"}}
@@ -386,7 +394,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
             for group in optimizer.param_groups:
                 group["lr"] = _learning_rate(step, steps, lr, warmup_steps, schedule)
             with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=fused):
-                output = model(batch["points"], batch["normals"], batch["centres"])
+                output = forward(batch["points"], batch["normals"], batch["centres"])
             loss, terms = batch_loss(output, batch, queries)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
@@ -401,7 +409,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
                     time.sleep(10 * pause_ms / 1000)
             if step % log_every == 0:
                 seconds = (time.monotonic() - window_started) / max(step - window_step, 1)
-                parts = " ".join(f"{k} {float(v):.3f}" for k, v in terms.items())
+                parts = " ".join(f"{k} {float(v.detach()):.3f}" for k, v in terms.items())
                 log(f"step {step} loss {float(running) / log_every:.4f} ({parts}) {seconds:.3f} s/step"
                     + (f", hold {pause_ms:.0f} ms" if hold is not None else ""))
                 running.zero_()
@@ -469,7 +477,8 @@ def run_recipe(spec: dict, args, root: Path) -> int:
     result = train(data, run, steps=t["steps"], batch_size=t["batch"], lr=t["lr"], warmup_steps=t["warmup"],
                    schedule=t["schedule"], points=t.get("points", 4096), device=args.device, resume=args.resume,
                    log_every=t.get("log_every", 100), val_every=t.get("val_every", 2000), exam_every=t.get("exam_every", 5000),
-                   pause_file=args.pause_file, power_target_w=args.power_target, limit=t.get("limit"), log=log)
+                   pause_file=args.pause_file, power_target_w=args.power_target, limit=t.get("limit"),
+                   compile_model=bool(t.get("compile")) or bool(getattr(args, "compile", False)), log=log)
     if result["paused"]:
         return 75
     log(f"done: {write_report(run, result, spec)}")
