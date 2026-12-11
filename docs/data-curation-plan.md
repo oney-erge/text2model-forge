@@ -74,7 +74,7 @@ failed step: report it.
 | D1.1 | `ready_for_training` for the M1 proof (6 December). The owner approved all 507 windows and 15 paraphrases. The verifier passed with one warning: only 27 idle windows and one in test. The owner receipt binds the manifest, splits and paraphrases in `t2-loco-data-v1.1/review/owner_decision_20261206.json`. | M1 uses the rebuilt cache of 1,385 clips from the approved dataset. The full proof is queued behind existing GPU work (`m1-t2-loco/queue_status.json`). |
 | D2.1 | `ready_for_training` (9 December). The board review failed 8 of 34 actions whose windows miss the action; the reviewer's measured rule then took back 136 windows that contain it (sit, crouch, get_up, fall, attack_strike; `board_review/d21_recovered.json`). 310 of 18,693 rows carry `review: rejected`. The reviewer pass is in `t2-motion-data-v2.1/review/REVIEWER.md`; decisions in `review/decisions.json`. | The visual queue of 578 takes and the RoboMoCap reading wait for the GPU go. |
 | D3 | CPU reference checks cover foot skate, frozen legs and low-severity jitter on two D1.1 walks. Foot skate and frozen legs are evident. Low jitter is measurable but hard to see in sampled stills. | Calibrate near-minimum jitter visibility and finish the remaining kinds before the full D3 run. D3 waits for accepted D2.1 and is separate from M2. Evidence: `t3-critic-data-v1/cpu-reference-checks-20261206/REPORT.md`. |
-| D4 | v1 built 10 December: 4,643 records (Sources A, B, C), verify passes, `ready_for_training` (section 10.6). | T1 recipe for M3; denser joints-inside check; joint-name map for more Source B characters. |
+| D4 | v1.2 built 10 December: 5,347 records (Sources A, B, C), verify passes, `ready_for_training` (section 10.6). | M3 trains on it (`go t1-d4`); denser joints-inside check. |
 | D5 | The owner approved all 100 open prompts on 6 December. The current nine rigs and prompts are frozen. An exact holdout audit of 10,599 saved windows, 329 M1 cache skeletons and 31,555 text records found no frozen-rig or open-prompt matches. One of 156 canonical UniMate pairs was run as a CPU smoke test and its clip hash is excluded. | Complete the 156-pair baseline on the queued GPU run after M1. Recheck overlap on the full D2.1 manifest and later add held-out UniML3D rigs. The audit and CPU sample are in `exam-set-v1/review/audit-20261206/`. |
 | D6 synthetic | v1 trot 51/65, strike 64/65. The owner-board audit (6 December) verified 20/28 agreement and 4/24 false accepts among accepted clips with owner decisions. All four received full visual scores for the action and missed a requested style. Saved cases and frames are in `d6-pilot-v1/review/audit-20261206/`. v2 style calibration was unfit, and v2 stopped for GPU memory before producing a clip. | Retest the already authorized unstyled v2 pilot on an idle GPU and score its blind board before scaling D6 (11A). |
 | D6 v3 | `ready_for_training` (9 December): 3,180 rows over seven families (dragon 660, quadruped 827, bird 420, serpent 299, arthropod 314, marine 180, kaiju 480), regenerated after the grounding, snap and planting fixes (11E) and verified. Every action passes its board; 5 single clips rejected. | none |
@@ -199,8 +199,10 @@ counts. They are fixed in D1.1 and guarded by rules 1.9–1.10 and the kinematic
    - **Mixamo** content, wherever it appears. Adobe's Mixamo additional terms (2021) forbid using it to train or
      improve ML systems. This covers UniML3D's `mixamo` subset and its Mixamo characters, and any Articulation-XL or
      Objaverse item whose `fileIdentifier`, path or joint names contain `mixamo` (any case; auto-rigged meshes
-     carry `mixamorig*` joints and are often not named in the path). Code enforces it
-     (`learn.records.iter_uniml3d`, `learn.anatomy_data.is_mixamo_rig`).
+     carry `mixamorig*` joints and are often not named in the path). Joint names also count when the prefix is
+     stripped: Mixamo's own naming with an export suffix (`Hips_01`, `LeftHandThumb4_017`) is refused too
+     (10 December; `articulation.skeletons.mixamo_skeleton`). Code enforces it (`learn.records.iter_uniml3d`,
+     `learn.anatomy_data.is_mixamo_rig`, `learn.fused_props`, `learn.asset_import`, `learn.curation.rights`).
    - **Truebones Zoo.** It is a commercial library that may not be redistributed.
    - Anything whose terms forbid ML training, and anything whose rights cannot be resolved. Unresolved items go to
      the review queue, never into a dataset.
@@ -1567,20 +1569,23 @@ called the whole warrior statue rigid.
   - `rigid_held` points present in every Source B record.
 - Stop at `ready_for_owner_review`, then `ready_for_training`.
 
-**10.6 Built (10 December): D4 v1, `ready_for_training`.** 4,643 records in `train/t1-anatomy-data-v1/`
+**10.6 Built (10 December): D4 v1.2, `ready_for_training`.** 5,347 records in `train/t1-anatomy-data-v1/`
 (`manifest.jsonl`, `splits.json`, `verify.json` passes, `ATTRIBUTION.md`, `status.json`). The owner delegated the board
 to the reviewer (9 December); the evidence sheets are listed in `status.json`.
 
 | Source | Records (train / val / test) | Made from |
 | --- | --- | --- |
-| A, rigged meshes | 2,307 (1,720 / 226 / 361) | Articulation-XL 2.0 Sketchfab items, CC BY 4.0 (one CC0) per object |
-| B, fused statues | 2,304 (1,726 / 288 / 291) | 277 Source A characters × 10, with 22 CC0 weapons or procedural props; 1,147 with a cape |
+| A, rigged meshes | 2,169 (1,608 / 218 / 343) | Articulation-XL 2.0 Sketchfab items, CC BY 4.0 (one CC0) per object |
+| B, fused statues | 3,146 (2,382 / 358 / 406) | 369 Source A characters × 10, with 22 CC0 weapons or procedural props; 1,572 with a cape |
 | C, Mesh2Motion | 32 (29 / 1 / 2) | reviewed 8 December |
 
 - **Rights (reviewer ruling).** Only the 6,622 Sketchfab items are considered: 5,937 are CC BY or CC0 per object
   (`objaverse_rights`), 304 are non-commercial or share-alike and 381 mention Mixamo. The 42,015 GitHub-sourced items
   are excluded: a repository's licence does not cover the game assets committed in it, which are often Mixamo or Asset
-  Store characters. Of the cleared items, 2,452 have Mixamo rigs and are refused (rule 1.1).
+  Store characters. Of the cleared items, 2,452 have Mixamo rigs and are refused (rule 1.1). A scan of the bone
+  names then found 138 more with Mixamo's naming and the prefix stripped (`Hips_01`, `LeftHandThumb4_017`); they
+  are refused too (v1.1, `mixamo_like.json`), and rule 1.1 now reads stripped names everywhere it reads bone
+  names (`articulation.skeletons.mixamo_skeleton`). No statue was built from one.
 - **Two reader faults fixed, with regression tests.**
   - Articulation-XL's `pc_w_norm` is twice the vertex coordinates. Read as given, every skeleton sat at half size
     inside its points and each point took its labels from the wrong vertex. 79% of records failed the joints-inside
@@ -1601,8 +1606,12 @@ to the reviewer (9 December); the evidence sheets are listed in `status.json`.
 - **Rejections.** Source A: 1,035 `joints_outside`. By eye most are real (bones outside the mesh, tails and wings
   past their surface), but some thin-limbed humanoids fail on sparse points (`qa_a_rejected.png`). Source B: 466
   `joints_outside` (thin fingers lost in the weld) and one statue whose dagger vanished in the weld.
-- **Open.** The T1 recipe for M3; a denser joints-inside check; a name map for the 700 Source B characters whose
-  joints have no recognised names; D4 v2 only with an asset-level licence check for GitHub items.
+- **More characters for statues (v1.2).** Placement reads names with an export suffix (`upper_arm_L_5`,
+  `bip_hand_L_Armature`) and Rigify's numbered spine, and takes the head's parent when a rig has no neck
+  (`fused_props.placement_name`): 92 more characters, 842 more statues (`records_b_extra/`). Record labels keep
+  `joint_vocab_index`, so a statue's labels still match its character's Source A record.
+- **Open.** A denser joints-inside check; 477 statue candidates still lack named thighs or arms (partial rigs,
+  creatures, names in other languages); D4 v2 only with an asset-level licence check for GitHub items.
 
 ## 11. D5: the exam set (evaluation only; runs with D1.1)
 

@@ -333,6 +333,38 @@ def required_level(request: str) -> str:
 
 _PREFIX = re.compile(r"^(mixamorig\d*|def|org|mch|bip0?1|cc_base|valvebiped\.bip01|valvebiped|bone)[_:.\s-]*", re.I)
 
+# Rule 1.1 (no Mixamo data) read from bone names. A "mixamo" substring is not enough: many rigs keep Mixamo's bone names
+# with the prefix stripped and an export suffix added ("Hips_01", "LeftHandThumb4_017"); 2,452 Articulation-XL items in
+# D4 (10 December) and more without the prefix. A rig is Mixamo-type when, after its namespace and trailing export
+# suffixes are stripped, it has the HumanIK core and a name only Mixamo's skeleton adds to it. CMU-skeleton rigs
+# (LHipJoint, LowerBack, LeftFingerBase) share the core but none of those names. HumanIK rigs made by hand with Mixamo's
+# full naming are refused too: the rule errs towards leaving data out.
+_EXPORT_SUFFIX = re.compile(r"(_\d+)+$|_armature$|_cop_rig$|\.\d+$", re.I)
+_HUMANIK_CORE = frozenset({"hips", "leftupleg", "leftforearm"})
+_MIXAMO_ONLY = frozenset({"headtop_end", "lefttoe_end", "righttoe_end", "lefthandmiddle1", "righthandmiddle1",
+                          "lefthandthumb4", "lefthandindex4", "lefteye", "righteye"})
+
+
+def _bare_bone_name(name: str) -> str:
+    name = str(name).split(":")[-1].split("|")[-1]
+    for _ in range(3):
+        name = _EXPORT_SUFFIX.sub("", name)
+    return name.lower()
+
+
+def mixamo_skeleton(names) -> bool:
+    """Whether bone names show a Mixamo rig: the word itself, or Mixamo's own naming with the prefix stripped."""
+    names = [str(n) for n in names]
+    if any("mixamo" in n.lower() for n in names):
+        return True
+    bare = {_bare_bone_name(n) for n in names}
+    if not _HUMANIK_CORE <= bare:
+        return False
+    if bare & _MIXAMO_ONLY:
+        return True
+    return "spine2" in bare and any(b.startswith(("lefthandthumb", "lefthandindex")) for b in bare)
+
+
 _BONE_RULES: list[tuple[re.Pattern, str, bool]] = [
     (re.compile(r"hips?|pelvis|root_?hip", re.I), "pelvis", False),
     (re.compile(r"^spine$|spine_0?1$|lowerback|abdomen", re.I), "spine_01", False),

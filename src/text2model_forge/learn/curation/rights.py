@@ -22,6 +22,7 @@ from typing import Any
 
 import numpy as np
 
+from ...articulation.skeletons import mixamo_skeleton
 from .. import objaverse_rights
 from .paths import RunPaths
 
@@ -53,7 +54,7 @@ def collect(converted: Path, *, fetch: objaverse_rights.Fetch | None = None, cac
         own = [take for take in takes if take["object_id"] == object_id]
         record = dict(resolved.get(object_id, {"bucket": "unresolved", "reason": "not resolved"}))
         mixamo = [take["take_id"] for take in own if "mixamo" in take["caption"].lower()
-                  or any("mixamo" in joint.lower() for joint in take["joints"])]
+                  or mixamo_skeleton(take["joints"])]
         if mixamo:
             record.update(bucket="excluded", reason=f"mentions Mixamo in a caption or bone name (rule 1.1): {mixamo[:3]}")
         record["takes"] = [take["take_id"] for take in own]

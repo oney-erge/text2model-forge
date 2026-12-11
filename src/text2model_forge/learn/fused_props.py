@@ -23,13 +23,14 @@ Builder choices waiting for the reviewer's sign-off (each is a keyword argument)
   every prop a dagger);
 - the grip sits a palm's width past the wrist (``palm_offset_h``), not on the wrist joint;
 - blades, shafts and capes are at least two voxels thick, or the remesh loses them;
-- characters with Mixamo auto-rig joint names (``mixamorig*``) are always refused (rule 1.1).
+- characters with Mixamo auto-rig joint names, prefixed or stripped, are always refused (rule 1.1).
 """
 from __future__ import annotations
 
 import json
 import math
 import random
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -39,7 +40,7 @@ from typing import Callable
 import numpy as np
 
 from ..articulation.assembly import cloth_panel, merge_parts, place_prop
-from ..articulation.skeletons import normalize_bone_name
+from ..articulation.skeletons import mixamo_skeleton, normalize_bone_name
 from .anatomy_data import _parents, joint_vocab_index, joints_inside_fraction, sample_surface, static_behaviour
 from .autolabel import BEHAVIOUR_CLASSES, transfer_labels
 
@@ -260,9 +261,12 @@ class Character:
     def __post_init__(self) -> None:
         if not self.semantic:
             for index, name in enumerate(self.joint_names):
-                key = normalize_bone_name(name)
+                key = placement_name(name)
                 if key and key not in self.semantic:
                     self.semantic[key] = index
+            if "head" in self.semantic and "neck" not in self.semantic:       # no neck bone: the head's parent
+                parent = int(self.parents[self.semantic["head"]])
+                self.semantic["neck"] = parent if parent >= 0 else self.semantic["head"]
 
     def joint(self, name: str) -> np.ndarray:
         return self.joints[self.semantic[name]]
@@ -272,8 +276,30 @@ class Character:
         return np.array([joint_vocab_index(name) for name in self.joint_names], dtype=np.int64)
 
 
+_EXPORT_SUFFIX = re.compile(r"(_\d+)+$|_armature$|_cop_rig$|\.\d+$", re.I)
+_RIGIFY_SPINE = {4: "neck", 5: "neck", 6: "head"}
+
+
+def placement_name(name: str) -> str | None:
+    """The body part a bone is, for placing a prop and a cape (D4 Source B, 10 December).
+
+    ``normalize_bone_name`` first; then the name without an export suffix ("upper_arm_L_5", "bip_hand_L_Armature"),
+    and Rigify's numbered spine (spine.004-.005 neck, spine.006 head). Only placement reads this: record labels keep
+    ``joint_vocab_index``, so a statue's labels match its character's Source A record."""
+    key = normalize_bone_name(name)
+    if key:
+        return key
+    bare = str(name).split(":")[-1].split("|")[-1]
+    rigify = re.match(r"^spine[._](\d{3})", bare, re.I)
+    if rigify:
+        return _RIGIFY_SPINE.get(int(rigify.group(1)))
+    for _ in range(3):
+        bare = _EXPORT_SUFFIX.sub("", bare)
+    return normalize_bone_name(re.sub(r"^bip_", "", bare, flags=re.I))
+
+
 def is_mixamo_rig(joint_names: list[str]) -> bool:
-    return any("mixamo" in str(name).lower() for name in joint_names)
+    return mixamo_skeleton(joint_names)
 
 
 def character_from_axl(item: dict, *, licence: str = "research (CC-BY-4.0 annotations; Objaverse-XL per-object mesh terms)",

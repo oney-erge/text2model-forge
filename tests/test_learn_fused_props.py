@@ -228,3 +228,32 @@ def test_most_props_are_held_across_the_forearm() -> None:
     plans = [p for seed in range(30) for p in fp.plan_variants(character, [prop], random.Random(seed), procedural_fraction=0.0)]
     across = np.mean([math.degrees(p.tilt) >= 60 for p in plans])
     assert 0.6 <= across <= 0.8 and all(0 <= math.degrees(p.tilt) <= 90 for p in plans)
+
+
+def test_mixamo_rigs_with_stripped_names_are_refused() -> None:
+    # D4 review (10 December): Articulation-XL rigs keep Mixamo's bone names without the "mixamorig" prefix and with an
+    # export suffix. The substring check let them through; rule 1.1 refuses them. CMU and Rigify rigs stay allowed.
+    from text2model_forge.learn.anatomy_data import is_mixamo_rig as item_is_mixamo
+
+    stripped = ["Hips_01", "Spine_02", "Spine1_03", "Spine2_04", "Neck_05", "Head_06", "LeftEye_08", "LeftShoulder_010",
+                "LeftArm_011", "LeftForeArm_012", "LeftHand_013", "LeftHandThumb1_014", "LeftUpLeg_016"]
+    cmu = ["Hips_01", "LHipJoint_02", "LeftUpLeg_03", "LeftLeg_04", "LowerBack_07", "Spine_08", "Spine1_09",
+           "LeftArm_011", "LeftForeArm_012", "LeftHand_00", "LThumb_013", "LeftFingerBase_014", "Neck1_017", "Head_018"]
+    rigify = ["hips_00", "thigh_R_01", "shin_R_02", "upper_arm_R_010", "forearm_R_011", "hand_R_012"]
+    assert fp.is_mixamo_rig(stripped) and item_is_mixamo({"joint_names": stripped})
+    assert fp.is_mixamo_rig(["mixamorig:Hips", "mixamorig:LeftArm"])
+    assert not fp.is_mixamo_rig(cmu) and not fp.is_mixamo_rig(rigify)
+
+
+def test_suffixed_rigify_and_neckless_rigs_can_hold_a_prop() -> None:
+    # D4 Source B (10 December): 569 characters were skipped because names such as "upper_arm_L_5" or Rigify's
+    # "spine.006" did not resolve, or the rig had no neck bone. Placement now reads them; record labels do not change.
+    rigify = ["pelvis_00", "spine_001_1", "spine.004", "spine.006", "upper_arm_L_5", "forearm_L_4", "hand_L_3",
+              "upper_arm_R_9", "forearm_R_8", "hand_R_7", "thigh_L_22", "shin_L_21", "foot_L_20", "thigh_R_27",
+              "shin_R_26", "foot_R_25"]
+    character = _character(names=rigify)
+    assert all(name in character.semantic for name in fp.REQUIRED_JOINTS)
+    assert character.semantic["head"] == 3 and character.semantic["neck"] == 2
+    assert character.vocab.tolist() == [fp.joint_vocab_index(n) for n in rigify]        # labels as Source A has them
+    neckless = [n if n != "Neck" else "Collar_Ornament" for n, _, _ in SKELETON]
+    assert _character(names=neckless).semantic["neck"] == 2                             # the head's parent

@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..articulation.skeletons import normalize_bone_name, vocabulary
+from ..articulation.skeletons import mixamo_skeleton, normalize_bone_name, vocabulary
 from .autolabel import BEHAVIOUR_CLASSES, components
 
 VOCABULARY = ["<unnamed>"] + sorted(vocabulary())
@@ -145,11 +145,11 @@ def convert_record(item: dict, *, max_vertices: int = 60000) -> dict | None:
 
 
 def is_mixamo_rig(item: dict) -> bool:
-    """An item whose joints carry Mixamo auto-rig names (``mixamorig*``), whatever its file path says.
+    """An item whose joints carry Mixamo auto-rig names, prefixed or stripped (``skeletons.mixamo_skeleton``).
 
     Such items are always excluded (data-curation-plan rule 1.1); the file path alone does not show them.
     """
-    return any("mixamo" in str(name).lower() for name in item.get("joint_names", []))
+    return mixamo_skeleton(item.get("joint_names", []))
 
 
 class _StreamingUnpickler(pickle._Unpickler):

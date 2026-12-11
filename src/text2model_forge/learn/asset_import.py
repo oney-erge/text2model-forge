@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from ..articulation.blend_import import load_export
+from ..articulation.skeletons import mixamo_skeleton
 
 ADAPTER = Path(__file__).resolve().parents[3] / "resources" / "adapters" / "articulation_blend_export.py"
 
@@ -30,7 +31,7 @@ def import_animated(path: Path | str, *, blender: Path | str, family: str, licen
             raise RuntimeError(f"Blender import of {path.name} failed ({result.returncode}): {result.stderr[-1500:]}")
         exported = load_export(out, family=family)
     names = [joint.joint_id for joint in exported["spec"].joints]
-    if any("mixamo" in name.lower() for name in names):
+    if mixamo_skeleton(names):
         raise ValueError(f"{path.name} has a Mixamo rig (rule 1.1)")
     clips = {}
     for action, clip in exported["clips"].items():
