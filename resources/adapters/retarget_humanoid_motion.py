@@ -292,6 +292,17 @@ def _source_motion_hand_analysis(
     }
 
 
+def _checked_licence(clip: dict) -> str:
+    """A checked clip's licence from its reference: 100STYLE's styles are CC BY 4.0 (attribution), Mesh2Motion's
+    library CC0; a model sample is the Forge model's output."""
+    reference = str(clip.get("reference") or "")
+    if "100style" in reference:
+        return "CC-BY-4.0 (100STYLE, attribution required)"
+    if clip.get("source") == "model":
+        return "Text2Model Forge T2 output"
+    return "CC0-1.0 (Mesh2Motion)"
+
+
 def _bake_checked_clips(
     target: bpy.types.Object, directory: Path
 ) -> tuple[dict[str, bpy.types.Action], dict[str, tuple[int, int]]]:
@@ -364,7 +375,9 @@ def _baked_motion_hand_analysis(target: bpy.types.Object, attack: bpy.types.Acti
     passed = ranked[0] == EQUIPMENT["bone"] and dominance >= 1.15
     if not passed:
         raise RuntimeError(f"weapon-hand resolution failed on the checked attack: {scores}, weapon bone {EQUIPMENT['bone']}")
-    return {"source_action": attack.name, "hand_path_lengths": scores, "selected_target_weapon_bone": ranked[0],
+    # The attack's source is the clip on this rig, so its weapon hand is the target's (the review prints both).
+    return {"source_action": attack.name, "hand_path_lengths": scores, "selected_source_weapon_bone": ranked[0],
+            "selected_target_weapon_bone": ranked[0],
             "dominance_ratio": dominance, "method": "checked_motion_dominance_v1", "automatic_gate_passed": passed}
 
 
@@ -423,6 +436,46 @@ def _bind_modeled_grip(
         "rigidly_bound_vertices": len(rigid),
         "generated_deform_bones": [],
         "branches": [],
+        "automatic_gate_passed": True,
+    }
+
+
+def _bind_socket_grip(
+    armature: bpy.types.Object,
+    bone_name: str,
+    hand_matrix: Matrix,
+    hand_length: float,
+    body_height: float,
+) -> dict[str, object]:
+    """The weapon held at a socket on the hand bone, fingers not curled: the fallback when the hand has no finger
+    branches past its bone to close around the handle (``_build_articulated_grip``)."""
+    grip_center = Vector((0.0, hand_length * 0.5, 0.0))
+    bpy.context.view_layer.objects.active = armature
+    armature.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    socket = armature.data.edit_bones.new(str(EQUIPMENT["grip_socket_bone"]))
+    socket.head = hand_matrix @ grip_center
+    # The weapon grows along the socket: out of the fist, forward and a little up in the rest pose (the rig faces -Y),
+    # as a blade is held at the ready, not along the forearm (live D7, 11 December: a blade continuing the forearm
+    # made the strike unreadable).
+    blade = Vector((0.0, -math.cos(math.radians(20.0)), math.sin(math.radians(20.0))))
+    socket.tail = socket.head + blade * (body_height * 0.05)
+    socket.parent = armature.data.edit_bones[bone_name]
+    socket.use_deform = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+    armature.data.bones[str(EQUIPMENT["grip_socket_bone"])]["text2model_landmark_role"] = "grip_axis"
+    return {
+        "method": "socket_grip_v1",
+        "blade_rest_direction": list(blade),
+        "equipment_already_modeled": False,
+        "bone": bone_name,
+        "grip_socket_bone": EQUIPMENT["grip_socket_bone"],
+        "grip_center_in_hand_space": list(grip_center),
+        "detected_digit_branches": 0,
+        "generated_deform_bones": [],
+        "branches": [],
+        "fingers_curled": False,
+        "note": "no finger branches past the hand bone: the weapon rides the hand's grip socket, fingers are not curled",
         "automatic_gate_passed": True,
     }
 
@@ -490,12 +543,11 @@ def _build_articulated_grip(
             distal_components.append(component)
     distal_components.sort(key=len, reverse=True)
     if not distal_components:
-        # Nothing at all past the hand bone: not a closed grip, a missing hand.
-        # No amount of weighting rescues that, so it stays a hard failure.
-        raise RuntimeError(
-            "grip topology found no geometry past the weapon hand bone; the target mesh "
-            f"has no hand to grip with (bone={bone_name!r})"
-        )
+        # Nothing past the hand bone to curl: the rigger ran the hand bone to the fingertips, or the hand is a mitten or
+        # skinned to the forearm. Reviewer, 11 December: this stopped every character tried live in both motion modes.
+        # The weapon rides a grip socket on the hand bone instead; the equipment binding gate still checks it follows
+        # the socket in every action, and the report says the fingers are not curled.
+        return _bind_socket_grip(armature, bone_name, hand_matrix, bone.length, body_height)
     if len(distal_components) > 4 or len(distal_components) == 1:
         # One branch means the fingers are already closed -- welded to each
         # other and, in the Studio path, to the weapon the concept image
@@ -1597,11 +1649,17 @@ def main() -> int:
     )
     if args.checked_clips is not None:
         provenance = args.checked_clips.resolve() / "motion.json"
+        motion = json.loads(provenance.read_text(encoding="utf-8")) if provenance.is_file() else {"clips": {}}
         report["source"] = {
             "name": "Text2Model Forge checked motion (forge_motion.studio_motion)",
+            "license": "; ".join(sorted({_checked_licence(clip) for clip in motion["clips"].values()})) or "unknown",
             "path": str(args.checked_clips.resolve()),
-            "motion": json.loads(provenance.read_text(encoding="utf-8")) if provenance.is_file() else None,
+            "motion": motion,
         }
+        for name, clip in motion["clips"].items():
+            if name in report["clips"]:
+                # Where the clip came from, not the donor library's action it replaced.
+                report["clips"][name]["source_action"] = f"{clip.get('source')}:{clip.get('recipe') or clip.get('reference') or 'sample'}"
     else:
         report["source"] = {
             "name": "Quaternius Universal Animation Library Standard",

@@ -2692,6 +2692,16 @@ The chain then stopped at the existing weapon-grip step in both modes ("no geome
 rigger runs the hand bone to the fingertips), a limit of the grip step on this body, not of the motion. First caught
 live: a mirrored variant put the sword in the left hand (fixed as above).
 
+The grip step then gained a fallback (`socket_grip_v1`): with no finger branches past the hand bone it attaches the
+weapon to a grip socket on the hand bone, blade forward and a little up in the rest pose, fingers not curled, and says
+so; the equipment binding gate still checks the weapon follows the socket in every action. With it the live D7 chain
+completes in checked mode (exit 0): checked clips, Blender bake (hand positions equal the clip's to the millimetre),
+weapon, key-pose boards, and the Qwen mediator ("uncertain": idle, walk and strike acceptable; the library death's
+mesh compression flagged; digit wrapping cannot be judged). Visual: the strike swings from behind the body across it;
+the sword sits a little past the visible hand on this body, where the rigger's hand bone overshoots the fingertips.
+Fixed on the way: the checked report's licence (100STYLE CC BY 4.0, Mesh2Motion CC0, model output) and per-clip
+provenance, and the review's source-weapon field.
+
 Order: 2 and 3 are caption and recipe changes; 1 and 4 regenerate D6 cells; 5 is a reader change with its own test;
 they go into run 9 together with run 8's outcome. Each is proven on frozen inputs first, as above.
 
