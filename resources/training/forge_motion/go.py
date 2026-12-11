@@ -90,7 +90,12 @@ RECIPES = {
                      "train/d6-v3-dives/bird", "train/d6-v3-dives/dragon",
                      # Plain walks and idles: 100STYLE's neutral style, straightened, on the body bank (CC BY 4.0;
                      # 11 December), board-reviewed. Skip with --skip-datasets plain-walks.
-                     "train/d7-characters/plain-walks"],
+                     "train/d7-characters/plain-walks",
+                     # Release data (plan R1, 11 December): RoboMoCap (CC BY 4.0, confirmed at the source) read by
+                     # task text, and synthetic fills for the thin cells. Skip with --skip-datasets robomocap or r1-fills.
+                     "train/t2-robomocap-v1",
+                     "train/r1-fills/quadruped", "train/r1-fills/dragon", "train/r1-fills/serpent",
+                     "train/r1-fills/kaiju", "train/r1-fills/humanoid"],
         "run": "train/m4-t2-any",
         "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,
                   "family_root_stats": True, "text_tokens": True},

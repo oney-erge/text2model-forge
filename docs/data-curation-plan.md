@@ -3132,6 +3132,23 @@ and a verify script that recomputes its counts and hashes. Private paths and mac
 **R1.5 Gate.** The reviewer runs 6A on the release selection and on each published dataset, with pictures. The
 owner's board covers the newly filled cells. Then `ready_for_training`, and `ready_for_owner_review` for publishing.
 
+**Done, 11 December (reviewer, under the owner's "go full ahead, don't stop"; boards decided by the reviewer).**
+
+- **RoboMoCap** (`train/t2-robomocap-v1`, `ready_for_training`). The reviewer read its 288 task texts once each
+  (`scripts/reading.py`; the data AI's reading step, done by the reviewer). New in the window step: a reading may say
+  `measured` (a take that walks, stops and turns: each window labelled by measurement; RoboMoCap may give walk, run,
+  turn and idle, reviewer ruling in `MEASURED_ACTIONS`), and may give a `phrase` and held items, so a carrying walk is
+  captioned "A person walks forward, carrying a box in both hands." and carries the box token. 17,289 windows, 10,096
+  of them 4 s: walk forward 6,067 (2,856 with a phrase), jump 848, walk backward 768, dance 432, strafe 331, kick 318,
+  turn 216, sit 183, crouch, punch and wave 150 each, throw and bow draw 126 each, idle 125. Sheets showed some windows
+  of repeated sit-and-stand takes standing most of the time, so every sit, crouch, jump, kick, punch, throw, bow-draw
+  and wave window must show its action, measured (`scripts/evidence.py`); 381 of 4,138 are marked rejected. Dodge and
+  charades stay in the review queue (276 takes): no keyword or rule confirms them.
+- **Synthetic fills** (`train/r1-fills/<family>`, `ready_for_training`): trot 80, gallop 80, breathe fire 80,
+  slither 80, serpent strike 80, tail swing 80; for people thrust 160, get up 159, gun shot 86, lie 79, cast 75,
+  claw 80, wave 80. Verify passed on each; the sheets read as labelled.
+- **Still thin:** crawl and fall (no recipe, no source); dodge (RoboMoCap's takes unconfirmed).
+
 ## Sources
 
 - CMU Graphics Lab Motion Capture Database: [home and terms](http://mocap.cs.cmu.edu/), [FAQ: archive, units and frame rate](http://mocap.cs.cmu.edu/faqs.php)

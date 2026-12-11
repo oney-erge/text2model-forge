@@ -138,6 +138,25 @@ The whole release spends at most about 25 GPU hours, in stops of 1–4 hours.
 **Order and who.** R0 now. R1 (data worker on the runbook, reviewer gate) and R2 (builder to this spec, reviewer
 review) run in parallel without the GPU. Then R3 to R9 in order. T1 follows the first release.
 
+**Log (owner, 11 December evening: "go full ahead to R6, R7 completed, don't stop").** The reviewer decides each line
+and records the call here; the owner's R0 items that only R9 needs stay open.
+
+- **R2 built** (714076e): heading-frame features (`go --heading-root`; per-mode statistics; sampling hands world
+  features back) and the style input (`go --style-tokens`, `forge_motion/styles.py`).
+- **R1.2, RoboMoCap**: its own dataset (`train/t2-robomocap-v1`); the reviewer read its 288 task texts
+  (`scripts/reading.py`): actions where the whole take does one thing, `measured` for walks that stop and turn,
+  phrases and held items for carrying walks, `other` for stairs, carts, partners and object handling (3,299 of
+  11,383 takes). The window step reads one take at a time (b600896): reading them all first took 42 GB, Windows fell
+  to 1.4 GiB free and the GPU guard stopped a run, as it should.
+- **R1.2, synthetic fills** (`train/r1-fills`, `v3.run` on new rigs): trot, gallop, breathe fire, slither, serpent
+  strike, tail swing, and for people thrust, cast, gun shot, lie, get up, wave and claw, 80 each. Crawl and fall have
+  no recipe and no source: still thin.
+- **R3a, heading frame: line missed, rejected.** Run 9's recipe and data with heading-frame features, 10,000 steps:
+  24 of 52 frozen cases (run 9 at 10,000: 30), raw crab angle 20.9 degrees (run 9: 11.8). Every training rig has an
+  unrotated root, so the facing is read right; the picture shows why: integrating travel from noisy facing-frame
+  velocities makes the path loop and the legs flail. World features stay; delivery's `align_travel` keeps fixing the
+  crab walk (3 of 3 seeds on all four bodies with run 9's clips). The option stays in the code, off.
+
 ## What done means
 
 | Goal | Target | Measured today (27–29 November) |
