@@ -277,7 +277,8 @@ RECIPES: dict[str, dict[str, Recipe]] = {
                speed_words=True),
         Recipe("walk_forward", ("fox:Sneak",), loop=True, walk=True, lead="none", checks=STANDING, style="sneaky",
                name="walk_forward_sneaky"),
-        Recipe("trot", ("fox:Trot", "horse:Trot"), loop=True, walk=True, lead="none", retime=(0.9, 1.15), checks=GROUND),
+        # The fox's Trot only: the horse's "Trot" moves the same side's legs together (reviewer, 11 December).
+        Recipe("trot", ("fox:Trot",), loop=True, walk=True, lead="none", retime=(0.9, 1.15), checks=GROUND),
         Recipe("gallop", ("fox:Run", "horse:Run"), loop=True, walk=True, lead="none", retime=(0.9, 1.1),
                checks=("no_glitch", "smooth")),
         Recipe("idle", ("fox:Idle", "fox:Idle Alert", "horse:Idle"), loop=True, lead="none", checks=STANDING),

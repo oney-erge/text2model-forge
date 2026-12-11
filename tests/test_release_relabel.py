@@ -110,3 +110,12 @@ def test_a_caption_gets_other_wordings_of_its_own_verb_only() -> None:
     for family, caption in (("floating", "A floating spirit drifts forward."), ("humanoid", "An ogre lumbers forward.")):
         row = {"family": family, "action": "walk_forward", "text": {"caption_canonical": caption}}
         assert with_paraphrases(row)["text"]["paraphrases"] == []            # not the action's own verb: none
+
+
+def test_a_trot_is_made_from_the_foxs_trot_and_the_horses_leaves_the_selection() -> None:
+    """The horse's "Trot" is not a trot; the release had held the fox's out, so training saw only the horse's."""
+    from forge_motion.release import RETIRED_REFERENCES
+    from text2model_forge.learn.synth import v3
+
+    assert v3.RECIPES["quadruped"]["trot"].sources() == ("fox:Trot",)
+    assert RETIRED_REFERENCES["mesh2motion/horse:Trot"][0] == "trot"

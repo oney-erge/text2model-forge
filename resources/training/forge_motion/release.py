@@ -196,7 +196,14 @@ def propose_splits(rows: list[dict], window: int = 120) -> tuple[list[dict], set
 
 
 RELABEL_VERSION = ("2026-12-11: humanoid walk_forward, turn and wave labels read from the motion; walks in place kept "
-                   "and said as such; verb paraphrases")
+                   "and said as such; verb paraphrases; retired references")
+# Reference clips whose motion is not their label, by reference -> (action, why). Their rows leave the selection under
+# ``--relabel``; with them gone, the holdout keeps the cell's remaining performance in training (it never empties a cell).
+RETIRED_REFERENCES = {
+    "mesh2motion/horse:Trot": ("trot", "not a trot: the same side's legs move together (diagonals -0.22 and -0.55, "
+                                       "same side +0.47; the fox's Trot +1.00), and all 25 training trots failed the "
+                                       "exam's trot rule (reviewer, 11 December)"),
+}
 IN_PLACE_RANGE_H = 0.12        # the exam's walk_in_place range (exam.passes)
 NOUN = "A person"
 
@@ -349,6 +356,10 @@ def build(root: Path, out: Path, datasets: list[str] | None = None, *, relabel: 
                 continue
             if benchmark or collisions or {skeleton, row["file_sha256"]} & excluded_hashes:
                 exclusions.append({**evidence, "reason": "frozen exam", "references": benchmark, "prompts": collisions})
+                continue
+            retired = RETIRED_REFERENCES.get((row.get("lineage") or {}).get("reference") or "")
+            if relabel and retired and row.get("action") == retired[0]:
+                exclusions.append({**evidence, "reason": f"retired reference: {retired[1]}"})
                 continue
             if relabel:                          # after the fingerprint, which checks the file's own stored label
                 row, record = measured_relabel(row, directory / row["file"])
