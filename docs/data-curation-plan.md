@@ -3111,7 +3111,7 @@ hand.
 **R1.2 Thin cells.** Run 9's cache, after relabelling, trained on: fall 3, wave 6, crawl 6, crouch 8, trot 22,
 dodge 25, bow shot 26, sleep 27, gallop 31, thrust 33, gun shot 33, claw 33, cast 39, lie 39. Target: at least 100
 train clips per core cell, from at least 3 performers or sources, with synthetic clips at most half of a cell. Fill
-order, per 8A: another ✅ source (first RoboMoCap and BONES-SEED, if their owners say yes); Mesh2Motion CC0 recipes
+order, per 8A: another ✅ source (RoboMoCap, confirmed CC BY 4.0; BONES-SEED if its owners say yes); Mesh2Motion CC0 recipes
 times persona variation (as D7); the D6 loop for creatures; own capture last. Every new clip goes through the measured
 relabel, its action rule and a board.
 

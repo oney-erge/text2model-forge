@@ -74,7 +74,7 @@ GPU phase waits for the owner's go.
 
 | Phase | Work | GPU | Line |
 | --- | --- | --- | --- |
-| **R0** decisions | weights licence, Hugging Face namespace and names, the two licence questions, budgets, the bar above | 0 | — |
+| **R0** decisions | weights licence, Hugging Face namespace and names, the BONES-SEED question, budgets, the bar above | 0 | — |
 | **R1** release data | [data plan 14](data-curation-plan.md#14-release-data-11-december): rights audit and attribution, thin cells filled, style tags, redistributable subset, benchmark package | 0 | every row ✅; every core cell ≥ 100 train clips from ≥ 3 performers or sources |
 | **R2** model fixes on the CPU | heading-relative root; style input; inference package; safetensors export | 0 | unit tests; frozen replay |
 | **R3** short proofs | 10,000-step runs at 30M, each against run 9 on the same exam subset | ≤ 2 h | raw walk heading error ≤ 2°; unseen character words ≥ 50% raw; no exam case lost |
@@ -90,8 +90,9 @@ The whole release spends at most about 25 GPU hours, in stops of 1–4 hours.
 
 **Data levers, in order of value** (details in data plan 14):
 
-1. **Ask RoboMoCap (200+ h, listed CC BY, unconfirmed) and BONES-SEED (71,000 motions, custom terms).** One yes changes
-   human coverage more than any training change. The owner sends the questions; drafts are ready on request.
+1. **RoboMoCap (200+ h, 11,383 converted takes): its CC BY 4.0 was confirmed at the source on 7 December** (the
+   registry's verdict; the first draft of this plan said otherwise). It joins as its own dataset
+   (data plan 14, R1.2). BONES-SEED (71,000 motions, custom terms) is still a question for its owners.
 2. Mesh2Motion CC0 recipes times persona variation through the generator, as D7 did, for thin human cells. Each clip
    passes its rule and a board, with synthetic clips at most half of any cell.
 3. The D6 loop for thin creature cells (trot, gallop, claw, breathe fire, slither, tail swing).
@@ -130,7 +131,7 @@ The whole release spends at most about 25 GPU hours, in stops of 1–4 hours.
 
 1. Weights licence. Recommended: Apache-2.0 (as the code), with a NOTICE that lists the data attributions.
 2. The Hugging Face namespace (personal or an organisation) and neutral model names (§9, "Identity").
-3. Send the two licence questions (RoboMoCap, BONES-SEED).
+3. Send the BONES-SEED licence question (optional; RoboMoCap needs none).
 4. GPU budget per phase; R3 (≤ 2 h) first.
 5. The release bar above, including the character pairs judged by the owner.
 
