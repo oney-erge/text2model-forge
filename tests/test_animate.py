@@ -93,3 +93,36 @@ def test_a_crab_walk_is_turned_to_its_facing_and_a_straight_or_stationary_one_is
 def test_the_library_dives_from_the_familys_glide() -> None:
     dives = A.library_recipes("dragon", "dive")
     assert [r.edit for r in dives] == ["dive"] and dives[0].airborne
+
+
+def test_a_prompt_names_its_character_by_the_lexicons_longest_word_held_out_words_included() -> None:
+    from forge_motion.characters import archetype_of
+
+    assert archetype_of("A cyclops lumbers forward.") == ("ogre", "cyclops")
+    assert archetype_of("An old person walks.") == ("elder", "old person")
+    assert archetype_of("A person walks forward.") is None
+
+
+def test_a_named_character_gets_its_own_checked_clip_first_and_falls_back_without_one(monkeypatch) -> None:
+    """Characters by style lookup (11 December): training did not teach them (run 8: pairs 12.5%)."""
+    from forge_motion import characters as C
+
+    seen = []
+
+    def lookup(spec, family, archetype, action, seed=0, references=None):
+        seen.append(archetype)
+        if archetype == "zombie":
+            return {"clip": _clip(5.0), "recipe": "walk_zombie", "reference": "r", "checked": True, "signs": True, "tried": []}
+        return {"clip": None, "tried": [{"recipe": "x"}], "why": "none"}
+
+    monkeypatch.setattr(C, "character_clip", lookup)
+    monkeypatch.setattr(A, "score", _rule({1.0}))
+    rig = make_rig("humanoid", seed=1)
+    out = A.animate(rig, "humanoid", "walk_forward", "A zombie walks forward.", references={})
+    assert out["source"] == "character" and out["character"] == "zombie" and seen == ["zombie"]
+    out = A.animate(rig, "humanoid", "walk_forward", "An ogre walks forward.",
+                    sample=lambda spec, prompt, seed: _clip(1.0), references={})
+    assert out["source"] == "model" and out["tried"][0]["source"] == "character"
+    out = A.animate(rig, "humanoid", "walk_forward", "A zombie walks forward.", character=False,
+                    sample=lambda spec, prompt, seed: _clip(1.0), references={})
+    assert out["source"] == "model" and seen == ["zombie", "ogre"]

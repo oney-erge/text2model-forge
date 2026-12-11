@@ -7,7 +7,7 @@ same rule. A clip that fails a rule is never returned. An action with no rule is
 unchecked.
 
     result = animate(spec, family, action, prompt, sample=sample, references=references)
-    result["clip"], result["source"] ("model" | "library" | None), result["checked"], result["tried"]
+    result["clip"], result["source"] ("character" | "model" | "library" | None), result["checked"], result["tried"]
 """
 from __future__ import annotations
 
@@ -59,9 +59,28 @@ def library_references(family: str, root: Path | None = None) -> dict:
 
 
 def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sample: Sample | None = None,
-            seeds: tuple[int, ...] = (1, 2, 3), references: dict | None = None, seed: int = 0) -> dict[str, Any]:
-    """The first model sample that passes the action's rule, else a library clip that does (see the module)."""
+            seeds: tuple[int, ...] = (1, 2, 3), references: dict | None = None, seed: int = 0,
+            character: str | bool | None = None, character_references: tuple | None = None) -> dict[str, Any]:
+    """The first model sample that passes the action's rule, else a library clip that does (see the module).
+
+    A humanoid prompt that names a character ("An ogre walks forward.") is looked up first (``characters``): the
+    character's own checked clip when it has one for the action. ``character`` names the archetype; None reads it from
+    the prompt; False skips the lookup."""
     tried: list[dict[str, Any]] = []
+    if character is None and family == "humanoid":
+        from .characters import archetype_of
+
+        found = archetype_of(prompt)
+        character = found[0] if found else None
+    if character and family == "humanoid":
+        from .characters import character_clip
+
+        looked = character_clip(spec, family, character, action, seed=seed, references=character_references)
+        tried += [{"source": "character", **t} for t in looked["tried"]]
+        if looked["clip"] is not None:
+            return {"clip": looked["clip"], "source": "character", "character": character, "recipe": looked["recipe"],
+                    "reference": looked["reference"], "checked": looked["checked"], "signs": looked["signs"],
+                    "rule": "character", "tried": tried}
     unchecked = None
     for s in seeds if sample is not None else ():
         clip = sample(spec, prompt, s)

@@ -2657,6 +2657,18 @@ family's glide dived). Delivery turns a forward walk's path to the body's facing
 (`deliver.align_travel`, `finish_for_delivery`): on run 9's saved clips the walk then passes 3 of 3 seeds on all four
 humanoid bodies (sampled: 1, 0, 2 and 1), runs stay 3 of 3, and the picture shows a walk going where it faces.
 
+**Characters by style lookup (11 December).** `forge_motion.characters`: the prompt's character word (the lexicon's
+words, gendered words and held-out words; the longest wins) gives the archetype; walks and idles come from its 100STYLE
+seed styles (`learn.synth.style_library`, moved out of the persona-style build), other actions from Mesh2Motion recipes
+it is a persona of; each clip is accepted by the generator, aligned and planted as delivered, and must pass the
+action's rule and, for a walk, differ from a plain walk on the same rig the archetype's way. `animate` tries it first
+for a humanoid prompt that names a character. On the character exam's plain body (`m4-queue/poc_characters.py`):
+unseen words 50-67% (the model: 31%; the bar 70%), character pairs 2-3 of 7 by the exam's rule (the model: 25%; the bar
+90%). Pictures: the zombie holds its arms out and shambles, the knight marches, the goblin crouches, the ogre holds its
+arms out, the elf steps lightly, the plain person walks; they read as six different characters. The pair rule (the
+first character's signs against the second's, two thirds of 8-11 qualities) is blunt for two styled walks; it is
+reported as it stands.
+
 Order: 2 and 3 are caption and recipe changes; 1 and 4 regenerate D6 cells; 5 is a reader change with its own test;
 they go into run 9 together with run 8's outcome. Each is proven on frozen inputs first, as above.
 
