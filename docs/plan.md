@@ -2644,6 +2644,15 @@ relabel had called them curves. Re-scored from saved clips the measure changes l
 32): their walks do drift. New `train/d7-characters/plain-walks`: 86 straight neutral walks and 154 idles on the body
 bank, each passing the exam's rule.
 
+**Run 9 and the decision (11 December).** Run 9 (all the fixes above, plain walks): 39 of 52 frozen cases (run 7
+32), unseen rows 66 pass and 14 fail. Gains: dives 2 of 2, idle 4 of 4 bodies, fall 4 of 4, the mannequin runs,
+falls, turns, waves and strikes. It misses the agreed line (44 of 52, and walk, strike, run and jump on all four
+humanoid bodies): walk forward passes on 1 of 4 (the model walks straight but 4-22 degrees off its facing, a crab
+walk; training walks are within 1.6 degrees), the mannequin's jump fails, and slither and the dragon's landing slipped.
+Characters: contrast 25%, unseen words 31%. By the owner's rule, training stops here. The product uses
+`forge_motion.animate` (the model's sample when it passes the action's rule, else the library's clip, which covers
+walk, walk in place, idle, run, jump, turn and strike on all four bodies); characters move to a style lookup.
+
 Order: 2 and 3 are caption and recipe changes; 1 and 4 regenerate D6 cells; 5 is a reader change with its own test;
 they go into run 9 together with run 8's outcome. Each is proven on frozen inputs first, as above.
 
