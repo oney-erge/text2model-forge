@@ -38,6 +38,8 @@ SKIN, HELD, CLOTH = 0, BEHAVIOUR_CLASSES.index("rigid_held"), BEHAVIOUR_CLASSES.
 FIELDS = ("points", "normals", "part", "behaviour", "joints", "parents", "joint_vocab", "weight_index", "weight_value")
 WARRIOR = Path("C:/Users/oneye/t2mf-native/any-motion-20261202/imports")
 GATE = {"sword_recall": 0.5, "body_false_rigid": 0.1, "held_out_recall": 0.7}
+WEIGHTS = 4                                            # skin influences a point keeps (anatomy_data.convert_record)
+MAX_PARTS, MIN_PART_POINTS = 32, 8                     # parts the discriminative loss separates in one item
 
 
 # ---------------------------------------------------------------- data
@@ -59,6 +61,10 @@ class D4Dataset:
             with np.load(Path(data) / row["file"], allow_pickle=False) as record:
                 item = {k: record[k] for k in FIELDS}
             item["normals"] = item["normals"].astype(np.float32)
+            width = item["weight_index"].shape[1]
+            if width < WEIGHTS:                                # rigs of 2-3 joints keep fewer influences: pad, weight 0
+                item["weight_index"] = np.pad(item["weight_index"], ((0, 0), (0, WEIGHTS - width)))
+                item["weight_value"] = np.pad(item["weight_value"], ((0, 0), (0, WEIGHTS - width)))
             item["slots"] = assign_targets(item, self.vocabulary, free)["slots"]
             self.records.append(item)
         rng = np.random.default_rng(seed)
@@ -97,7 +103,14 @@ class D4Dataset:
         parent_slot[(parents >= 0) & (slots[np.maximum(parents, 0)] < 0)] = -1   # a parent without a slot is ignored
         parent_slot[slots < 0] = -1
         weight_slot = slots[record["weight_index"][pick].astype(np.int64)]
-        _, part = np.unique(record["part"][pick], return_inverse=True)
+        _, part, counts = np.unique(record["part"][pick], return_inverse=True, return_counts=True)
+        # The largest MAX_PARTS parts with MIN_PART_POINTS points or more keep an id; scraps are -1 and the part loss skips
+        # them. A mesh of thousands of strands gave 3,301 parts, and the loss compares every part with every other.
+        order = np.argsort(-counts, kind="stable")[:MAX_PARTS]
+        keep = order[counts[order] >= MIN_PART_POINTS]
+        remap = np.full(len(counts), -1, dtype=np.int64)
+        remap[keep] = np.arange(len(keep))
+        part = remap[part.reshape(-1)]
         return {"points": record["points"][pick].astype(np.float32) @ rotation.T,
                 "normals": record["normals"][pick] @ rotation.T,
                 "behaviour": record["behaviour"][pick].astype(np.int64), "part": part.astype(np.int64),
@@ -169,15 +182,19 @@ class Prefetcher:
 # ---------------------------------------------------------------- losses (batched)
 
 def discriminative_loss(embedding: torch.Tensor, part: torch.Tensor, *, pull: float = 0.1, push: float = 1.0) -> torch.Tensor:
-    """``t1.discriminative_loss`` for a whole batch: part means, pull to them, push them apart (parts 0..k-1)."""
+    """``t1.discriminative_loss`` for a whole batch: part means, pull to them, push them apart (parts 0..k-1; -1 is
+    skipped)."""
     b, _, d = embedding.shape
+    valid = (part >= 0).float()
+    part = part.clamp(min=0)
     k = int(part.max()) + 1
-    counts = torch.zeros(b, k, device=embedding.device).scatter_add_(1, part, torch.ones_like(part, dtype=torch.float))
-    sums = torch.zeros(b, k, d, device=embedding.device).scatter_add_(1, part[..., None].expand(-1, -1, d), embedding)
+    counts = torch.zeros(b, k, device=embedding.device).scatter_add_(1, part, valid)
+    sums = torch.zeros(b, k, d, device=embedding.device).scatter_add_(1, part[..., None].expand(-1, -1, d),
+                                                                       embedding * valid[..., None])
     means = sums / counts.clamp(min=1)[..., None]
     present = counts > 0
     spread = F.relu((embedding - torch.gather(means, 1, part[..., None].expand(-1, -1, d))).norm(dim=-1) - pull).pow(2)
-    per_part = torch.zeros(b, k, device=embedding.device).scatter_add_(1, part, spread) / counts.clamp(min=1)
+    per_part = torch.zeros(b, k, device=embedding.device).scatter_add_(1, part, spread * valid) / counts.clamp(min=1)
     parts = present.sum(1).float()
     variance = (per_part * present).sum(1) / parts.clamp(min=1)
     gaps = torch.cdist(means, means) + torch.eye(k, device=embedding.device) * 2 * push

@@ -98,3 +98,43 @@ def test_a_run_pauses_resumes_and_reports_the_gate(tmp_path) -> None:
     assert torch.load(run / "latest.pt", weights_only=False)["step"] == 4
     report = T.write_report(run, result, {"milestone": "M3", "what": "test"})
     assert "warrior" in report.read_text(encoding="utf-8").lower()
+
+
+def test_records_with_fewer_influences_batch_with_the_rest(tmp_path) -> None:
+    # D4 (10 December): 47 rigs of three joints keep three skin influences a point, not four; a batch holding one
+    # could not be stacked, which would have stopped T1's run at its first such draw.
+    data = _dataset(tmp_path)
+    record = tmp_path / "r_train_1.npz"
+    with np.load(record) as d:
+        fields = {k: d[k] for k in d.files}
+    three = fields["weight_value"][:, :3]
+    fields["weight_index"], fields["weight_value"] = fields["weight_index"][:, :3], three / three.sum(1, keepdims=True)
+    np.savez(record, **fields)
+    dataset = T.D4Dataset(data, "train", points=32, free=4)
+    dataset.prepare_centres(8, "cpu")
+    rng = np.random.default_rng(0)
+    batch = T.collate([dataset.item(i, rng) for i in range(len(dataset))])
+    assert batch["weight_slot"].shape[-1] == 4 and np.allclose(batch["weight_value"].sum(-1), 1.0, atol=1e-5)
+
+
+def test_parts_are_capped_and_scraps_skipped_by_the_part_loss(tmp_path) -> None:
+    # D4 (10 December): a mesh of strands gave 3,301 parts; the part loss compares every part with every other, so a
+    # batch built tensors of 8 x 3,301 squared. Items keep the largest parts and mark scraps -1, which the loss skips.
+    data = _dataset(tmp_path)
+    record = tmp_path / "r_train_1.npz"
+    with np.load(record) as d:
+        fields = {k: d[k] for k in d.files}
+    fields["part"] = np.arange(len(fields["part"]), dtype=np.int32)               # every point its own part
+    fields["part"][:40] = 7
+    np.savez(record, **fields)
+    dataset = T.D4Dataset(data, "train", points=96, free=4)
+    dataset.prepare_centres(8, "cpu")
+    item = dataset.item(1, np.random.default_rng(0), subset=0)
+    assert item["part"].max() < T.MAX_PARTS and (item["part"] == -1).sum() > 40
+    generator = torch.Generator().manual_seed(0)
+    embedding = torch.randn(2, 50, 8, generator=generator)
+    part = torch.randint(0, 3, (2, 50), generator=generator)
+    noisy = part.clone()
+    noisy[:, :10] = -1
+    kept = T.discriminative_loss(embedding[:, 10:], part[:, 10:])
+    assert torch.allclose(T.discriminative_loss(embedding, noisy), kept, atol=1e-5)    # skipped points change nothing
