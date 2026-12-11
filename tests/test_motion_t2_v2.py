@@ -441,3 +441,31 @@ def test_contact_term_marks_planted_feet_and_weighs_their_error() -> None:
     contact[:, :, 1] = 1.0
     torch.manual_seed(0)
     assert model.loss({**batch, "contact": contact}, contact_loss_weight=1.0) > plain
+
+
+def test_a_rig_with_a_control_bone_above_the_pelvis_is_sampled_without_it_and_gets_it_back() -> None:
+    """Every human training clip has its pelvis on top; run 7 barely moved the UAL mannequin, whose top joint is a
+    ground-level control bone (forward 0.02 h, 2.57 h with the pelvis on top; reviewer, 11 December)."""
+    from text2model_forge.articulation.motion import clip_world, joint_positions
+    from text2model_forge.articulation.synthetic import walk_clip
+    from text2model_forge.learn.motion_features import (clip_features, control_root, features_to_clip,
+                                                        without_control_root)
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    body = make_rig("humanoid", "L1", seed=3)
+    pelvis = next(j for j in body.joints if j.parent_id is None)
+    bone = pelvis.model_copy(update={"joint_id": "root", "semantic": None, "description": "control bone",
+                                     "translation": (pelvis.translation[0], pelvis.translation[1], 0.0)})
+    joints = [bone] + [j.model_copy(update={"parent_id": "root", "translation": (0.0, 0.0, pelvis.translation[2])})
+                       if j is pelvis else j for j in body.joints]
+    rig = body.model_copy(update={"joints": joints})
+    assert control_root(rig) == "root" and control_root(body) is None
+    folded = without_control_root(rig)
+    assert [j.joint_id for j in folded.joints] == [j.joint_id for j in body.joints]
+    walk = walk_clip(folded, frames=40)
+    features = clip_features(folded, walk)                       # what the model returns: the rig without the bone
+    full = features_to_clip(rig, features)
+    assert full.joint_ids == [j.joint_id for j in rig.joints]
+    on_body = joint_positions(clip_world(folded, features_to_clip(folded, features)))
+    on_rig = joint_positions(clip_world(rig, full))[:, 1:]
+    assert np.allclose(on_body, on_rig, atol=1e-6)               # every body joint where the features put it

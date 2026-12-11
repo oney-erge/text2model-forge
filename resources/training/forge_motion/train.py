@@ -761,9 +761,13 @@ def _prompt_inputs(model: FlowT2, meta: dict, specs_prompts: list[tuple], device
 
 def _request_batch(model: FlowT2, meta: dict, stats: dict, spec, prompt: str, *, frames: int, text_cache: dict,
                    prop_joints: list[str] | None, loop: bool, prefix: np.ndarray | None, props: list[dict] | None) -> dict:
-    """One request's model inputs, a batch of one (numpy)."""
+    """One request's model inputs, a batch of one (numpy). A rig with a control bone above the pelvis is sampled without it
+    (every human training clip has the pelvis on top); ``features_to_clip`` puts the bone back."""
+    from text2model_forge.learn.motion_features import without_control_root
+
     from .features import graph_distances, skeleton_features
 
+    spec = without_control_root(spec)
     names = joint_texts(spec, meta)
     flags = np.array([1.0 if prop_joints and j.joint_id in prop_joints else 0.0 for j in spec.joints])
     if meta.get("training", {}).get("prop_dropout") == 1.0:

@@ -102,9 +102,58 @@ def clip_features(spec: ArticulationSpec, clip: MotionClip) -> np.ndarray:
     return np.concatenate([rot6, relative / scale, velocity], axis=-1).astype(np.float32)
 
 
+CONTROL_ROOT_MAX_H = 0.05      # a control bone sits at the ground: within this share of the rig's height of its lowest joint
+
+
+def control_root(spec: ArticulationSpec) -> str | None:
+    """The id of a body-less control bone on top of the hierarchy, at the ground above the pelvis (as Quaternius' UAL and
+    KayKit rigs have), else None. Every sampled human training clip has its pelvis on top (800 of 800), and run 7 barely
+    moved the UAL mannequin through one: forward 0.02 h, 2.57 h with the pelvis on top (reviewer, 11 December)."""
+    top = [j for j in spec.joints if j.parent_id is None]
+    if len(top) != 1 or top[0].semantic:
+        return None
+    children = [j for j in spec.joints if j.parent_id == top[0].joint_id]
+    if len(children) != 1 or children[0].semantic != "pelvis":
+        return None
+    rest = rest_world(spec)[:, :3, 3]
+    index = next(n for n, j in enumerate(spec.joints) if j is top[0])
+    if rest[index, 2] - rest[:, 2].min() > CONTROL_ROOT_MAX_H * (float(np.ptp(rest[:, 2])) or 1.0):
+        return None
+    return top[0].joint_id
+
+
+def without_control_root(spec: ArticulationSpec) -> ArticulationSpec:
+    """The rig with its control bone folded out (``control_root``): the pelvis on top, every rest position kept."""
+    bone = control_root(spec)
+    if bone is None:
+        return spec
+    top = next(j for j in spec.joints if j.joint_id == bone)
+    if any(not np.allclose(j.rotation_xyzw, (0.0, 0.0, 0.0, 1.0), atol=1e-6) for j in spec.joints):
+        return spec                                        # only world-aligned binds fold by adding translations
+    joints = []
+    for j in spec.joints:
+        if j is top:
+            continue
+        if j.parent_id == bone:
+            j = j.model_copy(update={"parent_id": None,
+                                     "translation": tuple(float(a) + float(b) for a, b in zip(top.translation, j.translation))})
+        joints.append(j)
+    return spec.model_copy(update={"joints": joints})
+
+
 def features_to_clip(spec: ArticulationSpec, features: np.ndarray, *, fps: float = 30.0, name: str = "generated",
                      source: str = "forge-t2", licence: str = "research") -> MotionClip:
-    """Inverse of ``clip_features`` for rotations and the root trajectory."""
+    """Inverse of ``clip_features`` for rotations and the root trajectory.
+
+    Features one joint short of a rig with a control bone were made on the rig without it (``without_control_root``): the
+    bone goes back at rest, carrying the root path, so every body joint stays where the features put it."""
+    bone = control_root(spec)
+    if bone is not None and np.asarray(features).shape[1] == len(spec.joints) - 1:
+        body = features_to_clip(without_control_root(spec), features, fps=fps, name=name, source=source, licence=licence)
+        at = next(n for n, j in enumerate(spec.joints) if j.joint_id == bone)
+        rotations = np.insert(body.rotations, at, np.array([0.0, 0.0, 0.0, 1.0]), axis=1)
+        return MotionClip(fps=fps, joint_ids=[j.joint_id for j in spec.joints], rotations=rotations,
+                          root_translation=body.root_translation, name=name, source=source, licence=licence)
     scale = float(np.ptp(rest_world(spec)[:, :3, 3], axis=0).max()) or 1.0
     root = next(i for i, j in enumerate(spec.joints) if j.parent_id is None)
     rotations = rotation_6d_to_quat(np.asarray(features[..., :6], dtype=np.float64))
