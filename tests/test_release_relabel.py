@@ -96,3 +96,17 @@ def test_the_frozen_exam_is_the_same_when_only_its_training_exclusions_grew(tmp_
     assert exam_matches(tmp_path, "exam_set.json", recorded)
     current.write_text(json.dumps({**exam, "seeds": [1, 2]}), encoding="utf-8")
     assert not exam_matches(tmp_path, "exam_set.json", recorded)                    # a case changed: not the same
+
+
+def test_a_caption_gets_other_wordings_of_its_own_verb_only() -> None:
+    """M4's selection had one wording per motion; run 7 idled for "stands idle" but not "stands still" (11 December)."""
+    from forge_motion.release import with_paraphrases
+
+    row = {"family": "humanoid", "action": "idle", "text": {"caption_canonical": "A person stands idle angrily."}}
+    assert "A person stands still angrily." in with_paraphrases(row)["text"]["paraphrases"]
+    walk = {"family": "humanoid", "action": "walk_forward", "compat_action": "walk_in_place",
+            "text": {"caption_canonical": "A person walks in place."}}
+    assert "A person steps in place." in with_paraphrases(walk)["text"]["paraphrases"]
+    for family, caption in (("floating", "A floating spirit drifts forward."), ("humanoid", "An ogre lumbers forward.")):
+        row = {"family": family, "action": "walk_forward", "text": {"caption_canonical": caption}}
+        assert with_paraphrases(row)["text"]["paraphrases"] == []            # not the action's own verb: none

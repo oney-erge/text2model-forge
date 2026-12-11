@@ -100,3 +100,14 @@ def test_several_datasets_merge_into_one_cache_and_creatures_keep_their_own_rig(
     assert len(dragons) == 3 and {c["rig"] for c in dragons} == {"native"} and {c["family"] for c in dragons} == {"dragon"}
     assert any(c["rig"] != "native" for c in index["clips"] if c["dataset"] == "human")      # humans still get copies
     assert set(index["manifest_sha256"]) == {"human", "dragon"} and index["licence"]["use"] == "commercial"
+
+
+def test_a_rows_own_wordings_reach_the_cache(tmp_path):
+    """The release's verb paraphrases (11 December) are per row; the cache once took only a dataset's per-action file."""
+    dataset = _dataset(tmp_path / "dataset")
+    rows = [json.loads(line) for line in (dataset / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+    rows[1]["text"]["paraphrases"] = ["A person stands still."]
+    (dataset / "manifest.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    index = build_cache_from_manifest(dataset, tmp_path / "cache", retarget_per_window=0, log=lambda _: None)
+    idle = next(c for c in index["clips"] if c["row_id"] == "r1")
+    assert idle["paraphrases"] == ["A person stands still."]

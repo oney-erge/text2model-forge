@@ -457,7 +457,9 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
         text = row.get("text") or {}
         base = {"row_id": row["row_id"], "split": row["split"], "group_id": row["group_id"], "action": _action(row),
                 "caption": text.get("caption_canonical") or row.get("caption_canonical"),
-                "paraphrases": paraphrases.get(_action(row), []), "source_id": _rights(row)["source_id"],
+                # A row's own wordings of its caption (the release's verb paraphrases) before the dataset's per-action file.
+                "paraphrases": list(text.get("paraphrases") or []) or paraphrases.get(_action(row), []),
+                "source_id": _rights(row)["source_id"],
                 # Who moves so (data plan 11B D7.4): "An ogre lumbers forward."; the dataset only gives them where
                 # the measured movement shows the archetype.
                 "persona_captions": list(text.get("persona_captions") or []),

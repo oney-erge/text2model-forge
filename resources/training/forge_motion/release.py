@@ -196,7 +196,7 @@ def propose_splits(rows: list[dict], window: int = 120) -> tuple[list[dict], set
 
 
 RELABEL_VERSION = ("2026-12-11: humanoid walk_forward, turn and wave labels read from the motion; walks in place kept "
-                   "and said as such")
+                   "and said as such; verb paraphrases")
 IN_PLACE_RANGE_H = 0.12        # the exam's walk_in_place range (exam.passes)
 NOUN = "A person"
 
@@ -261,6 +261,19 @@ def measured_relabel(row: dict, path: Path) -> tuple[dict | None, dict | None]:
     text.update(caption_canonical=caption, caption_original=caption, caption_detailed=None, persona_captions=[],
                 paraphrase_set=[], paraphrases=[])
     return {**row, "action": action, "text": text, "relabel": record}, record
+
+
+def with_paraphrases(row: dict) -> dict:
+    """The row with other wordings of its caption (``taxonomy.verb_paraphrases``) where it has none: M4's selection had one
+    wording per motion (reviewer, 11 December)."""
+    from text2model_forge.learn.curation import taxonomy as T
+
+    text = dict(row.get("text") or {})
+    if text.get("paraphrases"):
+        return row
+    action = "walk_in_place" if row.get("compat_action") == "walk_in_place" else row.get("action", "")
+    text["paraphrases"] = T.verb_paraphrases(text.get("caption_canonical") or "", row.get("family", ""), action)
+    return {**row, "text": text}
 
 
 def clip_heading_change(spec, clip) -> float:
@@ -342,8 +355,10 @@ def build(root: Path, out: Path, datasets: list[str] | None = None, *, relabel: 
                 if record is not None:
                     relabels.append({**evidence, **record})
                 if row is None:
-                    exclusions.append({**evidence, "reason": "measured: not a turn", "details": record})
+                    exclusions.append({**evidence, "reason": f"measured: not a {record['from'].replace('_', ' ')}",
+                                       "details": record})
                     continue
+                row = with_paraphrases(row)
             fingerprints[fingerprint].append({**row, **evidence, "original_split": row["split"],
                  "file": f"{dataset}/{row['file']}", "skeleton_sha256": skeleton, "performance_id": performance,
                  "contributors": sorted({performance} | {_reference(alias) for alias in aliases})})

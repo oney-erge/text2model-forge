@@ -263,6 +263,64 @@ def caption(family: str, action: str, *, style: str = "neutral", speed: str = ""
     return text + "."
 
 
+# Other wordings of an action's own verb (reviewer, 11 December). M4's selection had one wording per motion, and run 7,
+# unchanged, stood idle for "stands idle" (3 of 3 seeds) but not for "stands still" (0 of 3). Each swaps only the verb
+# phrase, so a clip's style, speed and direction stay as its caption says them; none implies a speed or a manner the
+# clip may not have ("strolls", "sprints"). "walk_in_place" is a walk_forward row that steps in place.
+VERB_PARAPHRASES: dict[str, tuple[str, ...]] = {
+    "idle": ("stands still", "stands in place", "waits"),
+    "walk_in_place": ("steps in place", "marches in place", "walks on the spot"),
+    "walk_forward": ("is walking",),
+    "walk_backward": ("steps backward", "backs up", "is walking backward"),
+    "run": ("is running",), "jog": ("is jogging",), "trot": ("is trotting",), "gallop": ("is galloping",),
+    "strafe": ("sidesteps", "moves sideways"),
+    "turn": ("turns back around", "turns to face the other way"),
+    "jump": ("leaps", "jumps up"),
+    "attack_strike": ("strikes down with a weapon", "brings a weapon down"),
+    "attack_thrust": ("stabs forward with a weapon", "lunges with a weapon"),
+    "punch": ("punches", "strikes with a fist"),
+    "kick": ("kicks out", "lashes out with a kick"),
+    "block": ("blocks an attack", "raises a guard"),
+    "hit_react": ("flinches from a hit", "takes a hit"),
+    "die": ("dies", "falls dead"),
+    "fall": ("falls over", "topples over"),
+    "get_up": ("stands back up", "rises from the ground"),
+    "crouch": ("crouches down", "squats down"),
+    "fly_flap": ("is flying",),
+    "glide": ("soars", "glides on open wings"),
+    "take_off": ("lifts off", "launches into the air"),
+    "land": ("touches down", "comes in to land"),
+    "dive": ("swoops down", "dives down"),
+    "sit": ("sits", "takes a seat"),
+    "lie": ("lies flat on the ground",),
+    "wave": ("waves a hand", "waves hello"),
+    "dance": ("is dancing",),
+    "roar": ("bellows", "lets out a roar"),
+    "sleep": ("is sleeping", "naps"),
+    "swim": ("is swimming",), "crawl": ("is crawling",), "slither": ("is slithering",),
+    "eat": ("is eating", "feeds"),
+    "breathe_fire": ("spews fire", "breathes out flames"),
+    "tail_swing": ("lashes its tail", "whips its tail"),
+    "cast": ("casts magic", "conjures a spell"),
+}
+
+
+def verb_paraphrases(caption: str, family: str, action: str) -> list[str]:
+    """Other wordings of a canonical caption: the action's own verb phrase swapped for each of ``VERB_PARAPHRASES``.
+    None where the caption does not say the action's own verb: a family's ("drifts"), a persona's ("lumbers") or a
+    clip's ("salutes")."""
+    if action == "walk_in_place":
+        main = "walks in place"
+    else:
+        act = ACTIONS.get(action)
+        if act is None or (family, action) in FAMILY_VERBS:
+            return []
+        main = act.verb.partition(", ")[0]
+    if f" {main}" not in caption:
+        return []
+    return [caption.replace(f" {main}", f" {alt}", 1) for alt in VERB_PARAPHRASES.get(action, ()) if alt != main]
+
+
 def tier_of(family: str, action: str) -> str | None:
     act = ACTIONS.get(action)
     return act.tier.get(family) if act else None
