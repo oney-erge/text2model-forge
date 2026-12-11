@@ -156,6 +156,23 @@ and records the call here; the owner's R0 items that only R9 needs stay open.
   unrotated root, so the facing is read right; the picture shows why: integrating travel from noisy facing-frame
   velocities makes the path loop and the legs flail. World features stay; delivery's `align_travel` keeps fixing the
   crab walk (3 of 3 seeds on all four bodies with run 9's clips). The option stays in the code, off.
+- **R3b, style input: line missed, not carried.** Run 9's recipe and data with the style token, 10,000 steps: 23 of
+  52 frozen cases (1 seed and 3 seeds alike); unseen character words 23% at best (line 50%), character pairs 0%. A
+  control settles the comparison: run 9's own step-10,000 checkpoint, scored by today's exam code, passes 29 (30
+  when it ran), so the exam is stable and both R3 changes are worse at this length. R4 is run 9's recipe on the R1
+  data, so it measures the data alone; characters stay with the style lookup.
+- **R1 selection and cache** (release `f499a3e5a54d`): 44,765 rows, 31,011 cached 4 s clips, 18,626 of them train
+  (run 9: 15,302), 1.22 times; half of the new rows are 8 s windows the 4 s cache does not use. So R5's conditions
+  (1.5 times the data; 30,000 train windows for 120M) are not met: R5 is skipped unless R4 changes the picture.
+- **R6, first critic** (`train/r6-t3-d3-v1`, 256 wide, 4 deep, best at 14,000 steps): validation AUROC 0.958; test
+  0.932 (line 0.95), false alarms on clean real mocap 10.6% (line 5%) at a threshold from every clean validation
+  item. Strong on crushed motion, skate, jitter and text mismatch (AUROC 0.99 and up), pops 0.95, limit violations
+  0.93; weak on frozen limbs (0.72) and time reversal (0.86), both partly ambiguous (a still limb is often natural; a
+  cyclic motion reversed looks alike). On run 9's exam samples it calls 80% bad whether their rule passes or not:
+  the scorer is right on real motion (5% flagged on clean real mocap), so it sees generated motion as unlike real
+  motion while the rules see whether the action happened. The 85% agreement line asked two different questions to
+  agree; it is withdrawn. The critic ranks R7's pairs after the rule. Next: a larger critic (R6b) with the threshold
+  set on clean real mocap, which is what the false-alarm line measures.
 
 ## What done means
 
