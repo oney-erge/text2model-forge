@@ -307,7 +307,7 @@ class FlowT2(nn.Module):
         return {k: batch[k] for k in self.V2_INPUTS if k in batch} if self.net.v2 else {}
 
     def loss(self, batch: dict, *, root_loss_weight: float = 0.0, uniform_timestep_fraction: float = 0.0,
-             loop_loss_weight: float = 0.0) -> torch.Tensor:
+             loop_loss_weight: float = 0.0, contact_loss_weight: float = 0.0) -> torch.Tensor:
         x1 = batch["x"]
         x0 = torch.randn_like(x1)
         uniform = torch.rand(x1.shape[0], device=x1.device)
@@ -337,7 +337,20 @@ class FlowT2(nn.Module):
             loss = loss + root_loss_weight * travel_error
         if loop_loss_weight and self.net.v2 and "loop" in batch:
             loss = loss + loop_loss_weight * self.loop_loss(batch, xt, t, prediction, known)
+        if contact_loss_weight and "contact" in batch:
+            loss = loss + contact_loss_weight * self.contact_loss(batch, t, error, weight)
         return loss
+
+    @staticmethod
+    def contact_loss(batch: dict, t: torch.Tensor, error: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+        """A foot on the ground stays put: the clean-sample error, x1 - (xt + (1 - t) v) = (1 - t)(v - v_hat), of the
+        position and velocity channels of feet and paws on the frames the real motion has them in contact. Generated
+        walks slid their feet at 1.5 body heights a second (M4 results, 10 December)."""
+        channels = torch.zeros(error.shape[-1], device=error.device, dtype=error.dtype)
+        channels[6:12] = 1
+        contact = batch["contact"][..., None] * weight * channels                # (B, T, J, C)
+        scale = (1 - t).square()[:, None, None, None]
+        return (error * scale * contact).sum() / contact.sum().clamp(min=1)
 
     @staticmethod
     def loop_loss(batch: dict, xt: torch.Tensor, t: torch.Tensor, prediction: torch.Tensor,

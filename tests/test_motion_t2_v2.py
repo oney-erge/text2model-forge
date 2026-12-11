@@ -408,3 +408,36 @@ def test_no_props_run_masks_items_during_sampling() -> None:
              text_cache=cached)
     assert held[0][0] > 0
     assert held[1] == [0, 0, 0]
+
+
+def test_contact_term_marks_planted_feet_and_weighs_their_error() -> None:
+    # M4 results (10 December): generated walks slid their feet. The trainer can weigh the feet's position and velocity
+    # error on the frames the real motion has them on the ground; with the weight at 0 the loss is unchanged.
+    from forge_motion.data import contact_mask, foot_joints
+    from text2model_forge.articulation.motion import MotionClip
+    from text2model_forge.learn.motion_features import clip_features
+
+    spec = make_rig("humanoid", seed=8)
+    feet = foot_joints(spec.model_dump_json())
+    assert len(feet) == 2
+    frames = 30
+    clip = MotionClip.rest(spec)
+    clip = MotionClip(fps=30.0, joint_ids=clip.joint_ids, rotations=np.repeat(clip.rotations, frames, axis=0),
+                      root_translation=np.zeros((frames, 3)))
+    clip.root_translation[15:, 2] = np.linspace(0.0, 0.5, frames - 15)          # standing, then rising off the ground
+    features = clip_features(spec, clip)
+    root = next(i for i, j in enumerate(spec.joints) if j.parent_id is None)
+    mask = contact_mask(features, feet, root)
+    assert mask[:14, feet].all() and not mask[20:, feet].any()
+    assert not np.delete(mask, feet, axis=1).any()                              # only feet and paws
+
+    batch = make_batch()
+    model = awake(FlowT2(dim=32, depth=1, heads=2, v2=True))
+    contact = torch.zeros(batch["x"].shape[:3])
+    torch.manual_seed(0)
+    plain = model.loss(batch)
+    torch.manual_seed(0)
+    assert torch.allclose(model.loss({**batch, "contact": contact}, contact_loss_weight=1.0), plain)   # no contacts
+    contact[:, :, 1] = 1.0
+    torch.manual_seed(0)
+    assert model.loss({**batch, "contact": contact}, contact_loss_weight=1.0) > plain

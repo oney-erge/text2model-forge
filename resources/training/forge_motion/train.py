@@ -344,7 +344,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           v2: bool = False, loop_loss_weight: float = 0.0, joint_budget: int = 64,
           known_probability: float = 0.3, persona_probability: float | None = None,
           prop_dropout: float | None = None, balanced_sampling: bool = False, paired_props: bool = False,
-          pause_file: Path | None = None, compile_model: bool = False, power_target_w: float | None = None) -> dict:
+          pause_file: Path | None = None, compile_model: bool = False, power_target_w: float | None = None,
+          contact_loss_weight: float = 0.0) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -406,7 +407,9 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             v2_options["persona_probability"] = persona_probability
         if prop_dropout is not None:
             v2_options["prop_dropout"] = prop_dropout
-        dataset = WindowDataset(cache, split="train", **v2_options)
+        # The contact term (model.contact_loss) needs each item's ground contacts; validation stays the plain flow loss,
+        # so runs with and without it compare on one number.
+        dataset = WindowDataset(cache, split="train", contacts=contact_loss_weight > 0, **v2_options)
         model = FlowT2(dim=dim, depth=depth, heads=heads, v2=v2, paired_props=paired_props).to(device)
         validation = WindowDataset(cache, split="val", **v2_options) if manifest_split(index) else None
     else:
@@ -481,7 +484,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                          "balanced_sampling": balanced_sampling, "prop_dropout": prop_dropout,
                          "root_loss_weight": root_loss_weight, "procedural_pilot": procedural_pilot,
                          "uniform_timestep_fraction": uniform_timestep_fraction, "max_tokens": max_tokens,
-                         "loop_loss_weight": loop_loss_weight, "joint_budget": joint_budget if v2 else None,
+                         "loop_loss_weight": loop_loss_weight, "contact_loss_weight": contact_loss_weight,
+                         "joint_budget": joint_budget if v2 else None,
                          "known_probability": known_probability if v2 else None}}
     (run / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     log(f"{kind}: {meta['parameters'] / 1e6:.1f}M parameters, {len(dataset)} training items"
@@ -546,7 +550,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                     if kind == "t2":
                         loss = model.loss(batch, root_loss_weight=root_loss_weight,
                                           uniform_timestep_fraction=uniform_timestep_fraction,
-                                          loop_loss_weight=loop_loss_weight)
+                                          loop_loss_weight=loop_loss_weight, contact_loss_weight=contact_loss_weight)
                     else:
                         logits, pooled = model(batch)
                         weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]

@@ -296,6 +296,33 @@ PERSONA_PROBABILITY = 0.5
 PROP_DROPOUT = 0.3
 
 
+CONTACT_HEIGHT, CONTACT_SPEED = 0.04, 0.3      # skeleton extents above the clip's lowest foot, extents a second
+
+
+def foot_joints(spec_json: str) -> list[int]:
+    """Indices (spec order, as in the features) of the rig's feet and paws (``skeletons.effectors``)."""
+    from text2model_forge.articulation.contracts import ArticulationSpec
+    from text2model_forge.articulation.skeletons import effectors
+
+    spec = ArticulationSpec.model_validate_json(spec_json)
+    feet = set(effectors(spec, "foot") + effectors(spec, "paw"))
+    return [i for i, joint in enumerate(spec.joints) if joint.joint_id in feet]
+
+
+def contact_mask(features: np.ndarray, feet: list[int], root: int) -> np.ndarray:
+    """(T, J) 1 where a foot or paw is on the ground in raw ``clip_features``: within CONTACT_HEIGHT of the clip's
+    lowest foot and slower than CONTACT_SPEED horizontally (both in skeleton extents, the features' unit)."""
+    frames, joints = features.shape[:2]
+    mask = np.zeros((frames, joints), np.float32)
+    if not feet:
+        return mask
+    root_position = features[:, root, 6:9]
+    height = features[:, feet, 8] + root_position[:, None, 2]                 # relative z + the root's own z
+    speed = np.linalg.norm(features[:, feet, 9:11], axis=-1)
+    mask[:, feet] = ((height - height.min() < CONTACT_HEIGHT) & (speed < CONTACT_SPEED)).astype(np.float32)
+    return mask
+
+
 class WindowDataset:
     """Fixed-length windows, joints padded to the batch maximum (PyTorch-style indexing).
 
@@ -308,8 +335,12 @@ class WindowDataset:
     def __init__(self, cache: Path, *, window: int = 60, split: str = "train", holdout: float = 0.05, seed: int = 0,
                  text_dropout: float = 0.1, v2: bool = False, joint_budget: int = JOINT_BUDGET,
                  known_probability: float = 0.3, persona_probability: float = PERSONA_PROBABILITY,
-                 prop_dropout: float = PROP_DROPOUT):
+                 prop_dropout: float = PROP_DROPOUT, contacts: bool = False):
         self.cache = Path(cache)
+        # ``contacts``: each item also carries ``contact`` (T, J), the frames a foot or paw is on the ground in the real
+        # motion, for the trainer's contact term (generated feet slid; M4 results, 10 December). Off, nothing changes.
+        self.contacts = contacts
+        self._contact_masks: dict[int, np.ndarray] = {}
         # A row's persona captions ("An ogre lumbers forward."; data plan 11B D7.4) replace its caption this often in
         # training; 0 trains without them (M4's with-and-without ablation). Validation always reads the caption.
         self.persona_probability = persona_probability if split == "train" else 0.0
@@ -363,7 +394,8 @@ class WindowDataset:
                 self._skeleton_cache[key] = {
                     "skeleton": data["skeleton"].astype(np.float32), "graph": data["graph"].astype(np.int64),
                     "names": self.name_embeddings[[self.name_index[n] for n in names]],
-                    "root": skeleton_root(data["skeleton"])}
+                    "root": skeleton_root(data["skeleton"]),
+                    "feet": foot_joints(str(data["spec_json"])) if self.contacts and "spec_json" in data.files else []}
         return self._skeleton_cache[key]
 
     def __getitem__(self, i: int, rng: np.random.Generator | None = None) -> dict:
@@ -377,6 +409,8 @@ class WindowDataset:
                 if features.shape[0] != self.window:
                     raise ValueError(f"{clip['clip']}: {features.shape[0]} frames, the dataset's windows are {self.window}")
                 x = self._windows[i] = normalize(features, self.stats, skeleton["root"], clip.get("family"))
+                if self.contacts:
+                    self._contact_masks[i] = contact_mask(features, skeleton["feet"], skeleton["root"])
             valid_frames = self.window
             caption = clip["caption"]
             if clip.get("persona_captions") and rng.random() < self.persona_probability:
@@ -395,16 +429,22 @@ class WindowDataset:
                 window = np.concatenate([window, np.repeat(window[-1:], self.window - valid_frames, axis=0)])
             caption = clip["caption"]
             x = normalize(window, self.stats, skeleton["root"], clip.get("family"))
+            if self.contacts:
+                self._contact_masks[i] = contact_mask(window, skeleton["feet"], skeleton["root"])
         text = self.caption_embeddings[self.caption_index[caption]]
         keep_text = rng.random() >= self.text_dropout
         item = {"x": x, "skeleton": skeleton["skeleton"], "graph": skeleton["graph"],
                 "names": skeleton["names"], "text": text * keep_text, "has_text": float(keep_text),
                 "frame_mask": (np.arange(self.window) < valid_frames).astype(np.float32)}
+        if self.contacts:
+            item["contact"] = self._contact_masks[i]
         if self.v2:
             item.update(self._v2_item(clip, caption, keep_text, valid_frames, rng))
             if self.split == "train" and item["x"].shape[1] > self.joint_budget:
                 kept = select_joints(skeleton["graph"], skeleton["root"], self.joint_budget, rng)
                 item["x"], item["skeleton"], item["names"] = item["x"][:, kept], item["skeleton"][kept], item["names"][kept]
+                if "contact" in item:
+                    item["contact"] = item["contact"][:, kept]
                 item["graph"] = item["graph"][np.ix_(kept, kept)]
         return item
 
@@ -446,9 +486,13 @@ def collate(items: list[dict]) -> dict:
         if "prop_category" in items[0]:
             out.update(prop_category=np.stack([i["prop_category"] for i in items]),
                        prop_hand=np.stack([i["prop_hand"] for i in items]))
+    if "contact" in items[0]:
+        out["contact"] = np.zeros((batch, frames, joints), np.float32)
     for b, item in enumerate(items):
         j = item["x"].shape[1]
         out["x"][b, :, :j] = item["x"]
+        if "contact" in out:
+            out["contact"][b, :, :j] = item["contact"]
         out["skeleton"][b, :j] = item["skeleton"]
         out["graph"][b, :j, :j] = np.minimum(item["graph"], 64)
         out["names"][b, :j] = item["names"]

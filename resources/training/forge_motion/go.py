@@ -267,6 +267,10 @@ def main() -> None:
     parser.add_argument("--pause-file", type=Path, help="while this file exists the run saves, frees the GPU and exits 75")
     parser.add_argument("--compile", action="store_true", help="train through torch.compile (needs Triton)")
     parser.add_argument("--power-target", type=float, help="hold the GPU's power draw near this many watts")
+    parser.add_argument("--relabel", action="store_true",
+                        help="M4: read humanoid walk, turn and wave labels from the motion (release.measured_relabel)")
+    parser.add_argument("--contact-loss", type=float, default=0.0,
+                        help="weight of the foot-contact term (feet on the ground stay put; M4 results, 10 December)")
     args = parser.parse_args()
     if args.recipe == "list":
         for name, spec in RECIPES.items():
@@ -294,9 +298,9 @@ def main() -> None:
 
         # The selection is a function of the datasets, so it lives beside the caches and is rebuilt when a source changes.
         release_dir = root / "train" / "releases" / (args.recipe + ("-skip-" + args.skip_datasets.replace(",", "-").replace("/", "-")
-                                                                    if args.skip_datasets else ""))
+                                                                    if args.skip_datasets else "") + ("-relabel" if args.relabel else ""))
         try:
-            receipt = ensure_release(root, release_dir, chosen, cache_options["window"])
+            receipt = ensure_release(root, release_dir, chosen, cache_options["window"], relabel=args.relabel)
         except (OSError, ValueError) as error:
             parser.error(str(error))
         dataset = root
@@ -317,7 +321,7 @@ def main() -> None:
                        f"-rt{args.retarget_per_window}" if args.retarget_per_window is not None else "",
                        "-rootstats" if args.separate_root_stats else "", "-init" if args.init_from else "",
                        "-no-personas" if args.no_personas else "", "-no-props" if args.no_props else "",
-                       "-skip" if args.skip_datasets else ""])
+                       "-skip" if args.skip_datasets else "", f"-contact{args.contact_loss:g}" if args.contact_loss else ""])
     if variant and not args.run:
         run = run.with_name(run.name + variant)
     if args.release and not args.cache:
@@ -361,7 +365,8 @@ def main() -> None:
                    joint_budget=t.get("joint_budget", 64), known_probability=t.get("known_probability", 0.3),
                    persona_probability=0.0 if args.no_personas else None, prop_dropout=1.0 if args.no_props else None,
                    balanced_sampling=args.balanced_sampling, paired_props=args.paired_props,
-                   pause_file=args.pause_file, compile_model=args.compile, power_target_w=args.power_target)
+                   pause_file=args.pause_file, compile_model=args.compile, power_target_w=args.power_target,
+                   contact_loss_weight=args.contact_loss)
     if result.get("paused"):
         log(f"paused at step {result['steps']}: remove {args.pause_file} and run again with --resume")
         raise SystemExit(75)

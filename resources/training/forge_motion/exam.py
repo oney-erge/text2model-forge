@@ -156,7 +156,7 @@ def exam_prompts(meta: dict) -> dict[str, str]:
 
 
 def run_exam(run: Path, checkpoint: str | None = None, *, seeds: tuple[int, ...] = (1, 2, 3), gifs: bool = True,
-             device: str = "cuda", cfg: float = 3.0, log=print) -> dict:
+             device: str = "cuda", cfg: float = 3.0, log=print, plant: bool = False) -> dict:
     from .train import generate, load_generator
 
     run = Path(run)
@@ -165,7 +165,8 @@ def run_exam(run: Path, checkpoint: str | None = None, *, seeds: tuple[int, ...]
     if meta.get("release_cache"):
         from .exam_release import run_release_exam
 
-        return run_release_exam(run, path, step, model, meta, stats, seeds=seeds, gifs=gifs, device=device, cfg=cfg, log=log)
+        return run_release_exam(run, path, step, model, meta, stats, seeds=seeds, gifs=gifs, device=device, cfg=cfg, log=log,
+                                plant=plant)
     rigs, prompts = exam_rigs(meta), exam_prompts(meta)
     label = ("best" if path.name == "best.pt" else f"step_{step:07d}") + ("" if cfg == 3.0 else f"_cfg{cfg:g}")
     out = run / "exam" / label
@@ -271,9 +272,10 @@ def main() -> None:
     parser.add_argument("--no-gifs", action="store_true")
     parser.add_argument("--cfg", type=float, default=3.0, help="classifier-free guidance scale for sampling")
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--plant", action="store_true", help="plant feet as delivery does (ik.plant_feet) before scoring")
     args = parser.parse_args()
     result = run_exam(args.run, args.checkpoint, seeds=tuple(int(s) for s in args.seeds.split(",")),
-                      gifs=not args.no_gifs, device=args.device, cfg=args.cfg)
+                      gifs=not args.no_gifs, device=args.device, cfg=args.cfg, plant=args.plant)
     print(json.dumps({k: v for k, v in result.items() if k not in ("samples", "cases")}, indent=1))
 
 

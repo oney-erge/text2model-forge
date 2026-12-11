@@ -195,8 +195,76 @@ def propose_splits(rows: list[dict], window: int = 120) -> tuple[list[dict], set
     return result, held, observed
 
 
-def build(root: Path, out: Path, datasets: list[str] | None = None) -> dict:
-    """Write the selection for these datasets (default: every M4 dataset). The original manifests and approvals stay on disk."""
+RELABEL_VERSION = "2026-12-10: humanoid walk_forward, turn and wave labels read from the motion"
+NOUN = "A person"
+
+
+def measured_relabel(row: dict, path: Path) -> tuple[dict | None, dict | None]:
+    """A humanoid walk, turn or wave whose motion does not show its label gets the label it shows (reviewer, 10 December).
+
+    The labels of these three came from sources whose words disagree with the motion: 52 of 60 sampled "walk forward"
+    windows curve or drift (100STYLE's performers walk in circles), half the turns are quarter turns, and 51 of 60 waves
+    never raise a hand. The model learnt exactly that. Measured with the exam's own rules:
+    - walk_forward stays when it goes forward (at least 0.25 h, heading within 30 degrees, drift within 0.15 h); otherwise
+      it is walk_curve, "walks along a curve to the left/right";
+    - turn stays "turns around" at 135 degrees or more, is turn_side, "turns to the side", from 45, and leaves the
+      selection below 45 (it is not a turn);
+    - wave stays when a hand is raised and swings (the exam's wave rule); otherwise it is gesture, "gestures with a hand".
+    Returns (row, None), (changed row, record) or (None, record) for a row that leaves."""
+    if row.get("family") != "humanoid" or row.get("action") not in ("walk_forward", "turn", "wave"):
+        return row, None
+    from text2model_forge.articulation.contracts import ArticulationSpec
+    from text2model_forge.articulation.motion import MotionClip
+
+    from .exam import measure
+    from .exam_rules import humanoid_numbers, score
+
+    with np.load(path, allow_pickle=False) as data:
+        spec = ArticulationSpec.model_validate_json(str(data["spec_json"]))
+        clip = MotionClip(fps=float(data["fps"]), joint_ids=[str(j) for j in data["joint_ids"]],
+                          rotations=data["rotations"].astype(np.float64),
+                          root_translation=data["root_translation"].astype(np.float64))
+    action, caption, numbers = row["action"], None, {}
+    if action == "walk_forward":
+        m = measure(spec, clip)
+        numbers = {k: round(m[k], 3) for k in ("forward_h", "heading_max_deg", "lateral_h")}
+        if not (m["forward_h"] >= 0.25 and m["heading_max_deg"] <= 30 and m["lateral_h"] <= 0.15):
+            heading = clip_heading_change(spec, clip)
+            action, caption = "walk_curve", f"{NOUN} walks along a curve to the {'left' if heading > 0 else 'right'}."
+    elif action == "turn":
+        turned = float(humanoid_numbers(spec, clip)["turn_deg"])
+        numbers = {"turn_deg": round(turned, 1)}
+        if turned < 45:
+            return None, {"from": "turn", "to": None, "numbers": numbers}
+        if turned < 135:
+            action, caption = "turn_side", f"{NOUN} turns to the side."
+    elif not score(spec, "humanoid", "wave", clip).get("pass"):
+        action, caption = "gesture", f"{NOUN} gestures with a hand."
+    if caption is None:
+        return row, None
+    record = {"from": row["action"], "to": action, "numbers": numbers}
+    text = dict(row.get("text") or {})
+    text.update(caption_canonical=caption, caption_original=caption, caption_detailed=None, persona_captions=[],
+                paraphrase_set=[], paraphrases=[])
+    return {**row, "action": action, "text": text, "relabel": record}, record
+
+
+def clip_heading_change(spec, clip) -> float:
+    """Signed change of the hips' facing over the clip, radians (positive turns left, z up)."""
+    from text2model_forge.articulation.motion import clip_world
+
+    index = {j.semantic or j.joint_id: i for i, j in enumerate(spec.joints)}
+    world = clip_world(spec, clip)[..., :3, 3]
+    if {"thigh_l", "thigh_r"} <= set(index):
+        lateral = world[:, index["thigh_l"], :2] - world[:, index["thigh_r"], :2]
+        angles = np.unwrap(np.arctan2(lateral[:, 1], lateral[:, 0]))
+        return float(angles[-1] - angles[0])
+    return 0.0
+
+
+def build(root: Path, out: Path, datasets: list[str] | None = None, *, relabel: bool = False) -> dict:
+    """Write the selection for these datasets (default: every M4 dataset). The original manifests and approvals stay on disk.
+    ``relabel``: humanoid walk, turn and wave labels are read from the motion (``measured_relabel``)."""
     from .go import RECIPES
 
     datasets = list(RECIPES["t2-any"]["datasets"] if datasets is None else datasets)
@@ -214,6 +282,7 @@ def build(root: Path, out: Path, datasets: list[str] | None = None) -> dict:
     exclusions = []
     fingerprints: dict[str, list[dict]] = defaultdict(list)
     registry_excluded = {"uniml3d-objaverse"}  # Item-level motion and caption clearance is still open.
+    relabels: list[dict] = []
     for dataset in datasets:
         directory = root / dataset
         originals = _rows(directory)
@@ -254,6 +323,13 @@ def build(root: Path, out: Path, datasets: list[str] | None = None) -> dict:
             if benchmark or collisions or {skeleton, row["file_sha256"]} & excluded_hashes:
                 exclusions.append({**evidence, "reason": "frozen exam", "references": benchmark, "prompts": collisions})
                 continue
+            if relabel:                          # after the fingerprint, which checks the file's own stored label
+                row, record = measured_relabel(row, directory / row["file"])
+                if record is not None:
+                    relabels.append({**evidence, **record})
+                if row is None:
+                    exclusions.append({**evidence, "reason": "measured: not a turn", "details": record})
+                    continue
             fingerprints[fingerprint].append({**row, **evidence, "original_split": row["split"],
                  "file": f"{dataset}/{row['file']}", "skeleton_sha256": skeleton, "performance_id": performance,
                  "contributors": sorted({performance} | {_reference(alias) for alias in aliases})})
@@ -290,7 +366,8 @@ def build(root: Path, out: Path, datasets: list[str] | None = None) -> dict:
         if row["window"]["frames"] == window:
             cohort = (row["holdout"] or "test_other") if row["split"] == "test" else row["split"]
             coverage[_cell(row)][cohort] += 1
-    report = {"rules": RULES_VERSION, "datasets": datasets, "sources": receipts, "exam_sha256": _sha256(exam), "open_exam_sha256": _sha256(open_exam),
+    report = {"rules": RULES_VERSION + (" + " + RELABEL_VERSION if relabel else ""), "datasets": datasets,
+              "relabel_counts": dict(Counter(f"{r['from']}->{r['to']}" for r in relabels)), "sources": receipts, "exam_sha256": _sha256(exam), "open_exam_sha256": _sha256(open_exam),
               "open_exam_approved": prompt_data["approved"], "window": window, "held_out_performances": sorted(held),
               "training_contributors": len(observed), "coverage_120": coverage,
               "training_performances_by_cell": dict(Counter(cell for cell, _ in donor_count)),
@@ -299,7 +376,7 @@ def build(root: Path, out: Path, datasets: list[str] | None = None) -> dict:
                   r["split"] for r in selection if r.get("review_correction") == "mirrored prop handedness")),
               "exclusion_counts": dict(Counter(r["reason"] for r in exclusions))}
     out.mkdir(parents=True, exist_ok=True)
-    for filename, records in (("manifest.jsonl", selection), ("exclusions.jsonl", exclusions)):
+    for filename, records in (("manifest.jsonl", selection), ("exclusions.jsonl", exclusions), ("relabels.jsonl", relabels)):
         with (out / filename).open("w", encoding="utf-8", newline="\n") as handle:
             for record in records:
                 print(json.dumps(record), file=handle)
@@ -339,16 +416,17 @@ def check_release(directory: Path, root: Path, *, approved: bool, window: int) -
             "exam_sha256": audit["exam_sha256"]}
 
 
-def ensure_release(root: Path, directory: Path, datasets: list[str], window: int) -> dict:
+def ensure_release(root: Path, directory: Path, datasets: list[str], window: int, *, relabel: bool = False) -> dict:
     """The selection of ``datasets``, built when missing or stale and checked against every source's receipts. It is refused
     while a source awaits the owner's board (``check_release(approved=True)``): that approval is the only one."""
+    rules = RULES_VERSION + (" + " + RELABEL_VERSION if relabel else "")
     try:
         audit = json.loads((directory / "audit.json").read_text(encoding="utf-8"))
-        if audit["datasets"] != list(datasets) or audit.get("rules") != RULES_VERSION:
+        if audit["datasets"] != list(datasets) or audit.get("rules") != rules:
             raise ValueError("built for other datasets or under older rules")
         check_release(directory, root, approved=False, window=window)
     except (OSError, ValueError, KeyError):
-        build(root, directory, datasets)
+        build(root, directory, datasets, **({"relabel": True} if relabel else {}))     # the plain call stays as it was
     return check_release(directory, root, approved=True, window=window)
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from text2model_forge.articulation.contracts import ArticulationSpec
+from text2model_forge.articulation.ik import plant_feet
 
 from .baseline import load_exam_set
 from .exam_rules import score
@@ -162,7 +163,7 @@ def write_page(path: Path, result: dict) -> None:
 
 
 def run_release_exam(run: Path, path: Path, step: int, model, meta: dict, stats: dict, *,
-                     seeds: tuple[int, ...], gifs: bool, device: str, cfg: float, log) -> dict:
+                     seeds: tuple[int, ...], gifs: bool, device: str, cfg: float, log, plant: bool = False) -> dict:
     from . import exam_archetypes
     from .train import generate, generate_batch
 
@@ -171,15 +172,19 @@ def run_release_exam(run: Path, path: Path, step: int, model, meta: dict, stats:
     if index.get("release_cache") != meta["release_cache"]:
         raise ValueError("The release checkpoint and its cache belong to different releases")
     cases = release_cases(cache, index, data_root() / "train/exam-set-v1")
-    label = ("best" if path.name == "best.pt" else f"step_{step:07d}") + ("" if cfg == 3.0 else f"_cfg{cfg:g}")
+    label = (("best" if path.name == "best.pt" else f"step_{step:07d}") + ("" if cfg == 3.0 else f"_cfg{cfg:g}")
+             + ("_planted" if plant else ""))
     out = run / "exam" / label
+    # ``plant``: every clip goes through the delivery path's foot planting (ik.plant_feet) before it is scored.
+    finish = (lambda spec, clip: plant_feet(clip, spec)) if plant else (lambda spec, clip: clip)
     text_cache = {}
     frames = int(index["window"])
 
     def generate_one(spec, prompt, seed, props=None, loop=False):
         feature, = generate(model, meta, stats, spec, [prompt], frames=frames, seed=seed, device=device, cfg=cfg,
                             text_cache=text_cache, props=props, loop=loop)
-        return features_to_clip(spec, feature, name=prompt, source=f"forge-t2:{path.name}", licence=meta["licence"]["use"])
+        return finish(spec, features_to_clip(spec, feature, name=prompt, source=f"forge-t2:{path.name}",
+                                             licence=meta["licence"]["use"]))
 
     # Every case and seed sampled together first (performance pass, 9 December): one at a time, each clip ran 80
     # batch-one forward passes. Each request keeps its own seed's noise, so the clips are the ones sampled alone.
@@ -192,17 +197,17 @@ def run_release_exam(run: Path, path: Path, step: int, model, meta: dict, stats:
     def make_clip(case, seed):
         key = (id(case["spec"]), case["prompt"], seed, bool(case.get("loop", False)),
                json.dumps(case.get("props"), sort_keys=True))
-        return features_to_clip(case["spec"], sampled[key], name=case["prompt"], source=f"forge-t2:{path.name}",
-                                licence=meta["licence"]["use"])
+        return finish(case["spec"], features_to_clip(case["spec"], sampled[key], name=case["prompt"],
+                                                     source=f"forge-t2:{path.name}", licence=meta["licence"]["use"]))
 
     result = evaluate(cases, make_clip, out, seeds=seeds, gifs=gifs)
-    result.update(label=label, step=step, checkpoint=path.name, cfg=cfg, release_cache=meta["release_cache"])
+    result.update(label=label, step=step, checkpoint=path.name, cfg=cfg, release_cache=meta["release_cache"], planted=plant)
     try:
         def generate_many(requests):
             features = generate_batch(model, meta, stats, requests, frames=frames, cfg=cfg, device=device,
                                       text_cache=text_cache)
-            return [features_to_clip(r["spec"], f, name=r["prompt"], source=f"forge-t2:{path.name}",
-                                     licence=meta["licence"]["use"]) for r, f in zip(requests, features)]
+            return [finish(r["spec"], features_to_clip(r["spec"], f, name=r["prompt"], source=f"forge-t2:{path.name}",
+                                                       licence=meta["licence"]["use"])) for r, f in zip(requests, features)]
 
         result["characters"] = exam_archetypes.run(generate_one, seeds=seeds, generate_many=generate_many)
     except Exception as error:

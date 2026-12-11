@@ -1,0 +1,61 @@
+"""Humanoid walk, turn and wave labels read from the motion (``forge_motion.release.measured_relabel``, 10 December).
+
+M4's first runs learnt the data's words: most "walk forward" windows curve, half the turns are quarter turns and most
+waves never raise a hand. The release can relabel them by the exam's own measurements."""
+from __future__ import annotations
+
+import numpy as np
+
+from forge_motion.release import measured_relabel
+from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, quat_multiply
+from text2model_forge.learn.synth.rigs import make_rig
+
+FRAMES = 120
+
+
+def _save(tmp_path, spec, clip, name):
+    path = tmp_path / f"{name}.npz"
+    np.savez(path, spec_json=spec.model_dump_json(), joint_ids=np.array(clip.joint_ids), rotations=clip.rotations,
+             root_translation=clip.root_translation, fps=np.float32(clip.fps))
+    return path
+
+
+def _clip(spec, *, travel=(0.0, 0.0), yaw_deg=0.0):
+    """The rest pose carried along ``travel`` (metres, x and y over the clip) while the body yaws by ``yaw_deg``."""
+    rest = MotionClip.rest(spec)
+    t = np.linspace(0.0, 1.0, FRAMES)
+    rotations = np.repeat(rest.rotations, FRAMES, axis=0)
+    root = next(i for i, j in enumerate(spec.joints) if j.parent_id is None)
+    yaw = axis_angle_to_quat(np.tile([0.0, 0.0, 1.0], (FRAMES, 1)), np.radians(yaw_deg) * t)
+    rotations[:, root] = quat_multiply(yaw, rotations[:, root])
+    translation = np.zeros((FRAMES, 3))
+    translation[:, 0], translation[:, 1] = travel[0] * t, travel[1] * t
+    return MotionClip(fps=30.0, joint_ids=rest.joint_ids, rotations=rotations, root_translation=translation)
+
+
+def _row(action):
+    return {"row_id": action, "family": "humanoid", "action": action,
+            "text": {"caption_canonical": "x", "persona_captions": ["An ogre does x."]}}
+
+
+def test_walks_turns_and_waves_get_the_labels_their_motion_shows(tmp_path) -> None:
+    spec = make_rig("humanoid", seed=8)
+    straight = _save(tmp_path, spec, _clip(spec, travel=(0.0, -1.5)), "straight")       # the rest faces -Y
+    curved = _save(tmp_path, spec, _clip(spec, travel=(0.6, -1.2), yaw_deg=70.0), "curved")
+    row, record = measured_relabel(_row("walk_forward"), straight)
+    assert record is None and row["action"] == "walk_forward"
+    row, record = measured_relabel(_row("walk_forward"), curved)
+    assert row["action"] == "walk_curve" and "curve" in row["text"]["caption_canonical"]
+    assert row["text"]["persona_captions"] == [] and record["from"] == "walk_forward"
+
+    around = _save(tmp_path, spec, _clip(spec, yaw_deg=180.0), "around")
+    quarter = _save(tmp_path, spec, _clip(spec, yaw_deg=90.0), "quarter")
+    small = _save(tmp_path, spec, _clip(spec, yaw_deg=20.0), "small")
+    assert measured_relabel(_row("turn"), around) == (_row("turn"), None)
+    assert measured_relabel(_row("turn"), quarter)[0]["action"] == "turn_side"
+    assert measured_relabel(_row("turn"), small)[0] is None                          # not a turn: leaves the selection
+
+    still = _save(tmp_path, spec, _clip(spec), "still")
+    assert measured_relabel(_row("wave"), still)[0]["action"] == "gesture"          # no hand raised: not a wave
+    other = {"row_id": "r", "family": "quadruped", "action": "walk_forward"}
+    assert measured_relabel(other, curved) == (other, None)                          # other families are untouched

@@ -2556,6 +2556,29 @@ recompiled the model (100 s idle, step 3,143); the final exam's 225 GIFs were dr
 process pool); and the power hold now settles (one update a 50 steps from a 60 s mean) instead of swinging
 380-480 W.
 
+**Runs 2-4 and what the exam was really saying (10 December, evening).** Run 2 (balanced sampling) is the best:
+27 of 52 frozen D5 cases, held-out rigs 45 pass and 7 fail. Run 3 (no D6) falls to 17: the synthetic creatures are
+essential. Run 4 (no persona captions) is no worse, and its archetype numbers are no lower (unseen words 31% against 15%,
+small samples): persona captions as built do not teach persona motion. Sampling with guidance 5 changed nothing (27).
+
+Scoring the training data with the exam's own rules found the cause of the humanoid failures: 52 of 60 sampled
+"walk forward" windows curve or drift (100STYLE's performers walk in circles; CMU 26 of 34), 51 of 60 "wave" windows
+never raise a hand, and half the turns are under 135 degrees. The model learnt the data's meaning. The "ankle slide"
+number quoted first is near-floor ankle speed, which the 5 December review found is heel and toe roll, not slide; the
+walks failed for drifting and curving. Three changes, each opt-in so runs 5 and 6 stay comparable:
+
+- `go --relabel`: humanoid walk, turn and wave labels read from the motion by the exam's measurements
+  (`release.measured_relabel`): 2,846 walks become "walks along a curve to the left/right", 738 turns "turns to the
+  side" (39 under 45 degrees leave), 62 waves "gestures with a hand".
+- `go --contact-loss W`: the trainer weighs the clean-sample error of feet and paws on the frames the real motion has
+  them on the ground (`FlowT2.contact_loss`, masks from `data.contact_mask`: walk 53% of foot frames, run 24%, flight 0).
+- Delivery plants feet (`ik.plant_feet`); `exam --plant` scores that output. On run 2's best it lifted the idles
+  (0 of 3 seeds to 2 of 3 on three rigs) and the frozen D5 count to 28.
+
+Run 7 (`--relabel --balanced-sampling --contact-loss 1`) follows run 6, then M3 (T1), then the data jobs
+(`train/m4-queue/after_m4.py`). Open: persona data whose motion shows the archetype; the D7 walk generator drifts
+sideways (8 of 9 sampled walks); new skeleton styles (the mannequin) need copies on more rigs.
+
 **Ready (9 December, evening).** The boards are decided (data plan 11E, "Board review") and every source is
 `ready_for_training`. The selection `train/releases/t2-any` is built and checked from 20 datasets (the intake and the
 kaiju's 100STYLE walking styles joined): 18,992 train, 3,277 val and 3,033 test windows. M4 waits only for the owner's GPU go. The owner chose keyframed motion as the default style for game

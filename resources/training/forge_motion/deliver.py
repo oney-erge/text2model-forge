@@ -300,6 +300,8 @@ def deliver(run: Path, checkpoint: str | None = "best", *, seeds: tuple[int, ...
             cfg: float = 3.0, glb: bool = True, preview: bool = False, log=print) -> dict:
     """The M1 deliverables of a run's checkpoint (sampling needs the GPU; everything after it runs on the CPU)."""
     from .exam import exam_prompts, exam_rigs, measure, passes
+    from text2model_forge.articulation.ik import plant_feet
+
     from .features import features_to_clip
     from .train import generate, load_generator
 
@@ -319,8 +321,8 @@ def deliver(run: Path, checkpoint: str | None = "best", *, seeds: tuple[int, ...
         chosen = None
         for seed in seeds:
             feature = generate(model, meta, stats, spec, [prompts[action]], seed=seed, device=device, cfg=cfg)[0]
-            clip = features_to_clip(spec, feature, name=f"warrior {action} {seed}", source=f"forge-t2:{path.name}",
-                                    licence=meta["licence"]["use"])
+            clip = plant_feet(features_to_clip(spec, feature, name=f"warrior {action} {seed}", source=f"forge-t2:{path.name}",
+                                               licence=meta["licence"]["use"]), spec)        # delivered feet stay planted
             if passes(action, measure(spec, clip)):
                 chosen = (seed, clip)
                 break

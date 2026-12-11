@@ -198,6 +198,17 @@ def _intervals(flags: np.ndarray, circular: bool) -> list[np.ndarray]:
     return pieces
 
 
+def plant_feet(clip: MotionClip, spec: ArticulationSpec) -> MotionClip:
+    """``plant_contacts`` on every foot and paw the rig has (generated motion slides its feet; M4 results, 10 December).
+
+    Contacts are found from the clip itself, so a clip in the air (flying, swimming) has none and comes back unchanged;
+    a rig without feet or paws comes back unchanged too."""
+    from .skeletons import effectors
+
+    feet = [e for e in effectors(spec, "foot") + effectors(spec, "paw") if e in clip.joint_ids]
+    return plant_contacts(clip, spec, feet) if feet else clip
+
+
 def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[str], contacts: np.ndarray | None = None,
                    *, blend_frames: int = 3, loop: bool | None = None, max_correction_speed: float = 2.0,
                    max_blend_frames: int = 12) -> MotionClip:
