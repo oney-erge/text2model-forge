@@ -2702,6 +2702,33 @@ the sword sits a little past the visible hand on this body, where the rigger's h
 Fixed on the way: the checked report's licence (100STYLE CC BY 4.0, Mesh2Motion CC0, model output) and per-clip
 provenance, and the review's source-weapon field.
 
+The run then went on through texture (SDXL surface master, Qwen "ready_for_final_render") and sprite render, and
+stopped at sprite packaging: two walk directions under the luminance gate (26.95 and 27.89 < 28). The pictures gave two
+causes, neither the gate's. (1) The checked walk kept its travel, so the camera framed the whole path and the body came
+out small and off-centre; the donor clips the sprites were built on are in place. `studio_motion` now hands the idle
+and the walk over as loops (`deliver.best_loop`), the walk in place (`deliver.in_place`) with its ground speed recorded
+(`ground_speed_m_s`, for the game to move the sprite), and checks each loop, played twice, by the rule of what it is
+now (`walk_in_place` for the walk); a loop that fails is not handed over. (2) The sword floated beside the hand
+because the hand bone was 30-37 cm outside the mesh. **D4's rig is a fixed template** (`bounded_short_biped_proportions_v1`,
+box fractions for the "stylized chunky heroic figure in a neutral A-pose" the D1 prompt asks for): on a realistic
+human its shoulders sit at 0.70 of the height instead of 0.79 and its wrists at hip height, so the hand and wrist
+bones got no skin at all. For the live run the arms were fitted through D4's own bounded correction channel
+(`landmark_adjustments`, |value| <= 0.20 of the box; measured from the mesh by `live-d7/fit_arm_adjustments.py`):
+every arm joint then lies within 2 cm of the surface and the hand and wrist carry skin. Open, for realistic bodies
+(elves, tall humans): D4 should measure the arms from the mesh rather than the box, with held equipment kept out of
+the measurement (an arm's farthest vertex can be a sword tip), or ask the 9B for the same correction it can already
+make. Also note: the adjustment bound is checked in Blender's float32, so 0.20 itself is refused (use 0.199).
+
+With both, the live chain (`live-d7/chain5`) runs through every stage up to Unity: checked clips (the walk a 1.5 s
+in-place loop at 0.55 m/s that passes `walk_in_place`, the idle a 2.9 s loop), Blender bake with the sword in the right
+fist in every key pose, SDXL surface (Qwen "uncertain": 2.35% of the body's vertices got no paint), sprite render and
+packaging (every direction passes; the walk's darkest frame 30.9, was 26.95) and the Qwen sprite review
+("ready_for_unity_candidate"); the Unity smoke bundle is built. Unity's batch check stops on the editor's licence
+("No valid Unity Editor license found"): the owner activates Unity once in Unity Hub, then the chain is rerun or the
+bundle's result is handed back (`--unity-result`). Visual: the strike reads in one of the ten sprite frames (the
+clip's lead-in and recovery fill the rest); the library death falls backwards with its legs thrown up, and Qwen flags
+its mesh strain (edge ratio 6.6).
+
 Order: 2 and 3 are caption and recipe changes; 1 and 4 regenerate D6 cells; 5 is a reader change with its own test;
 they go into run 9 together with run 8's outcome. Each is proven on frozen inputs first, as above.
 

@@ -166,3 +166,40 @@ def test_an_action_no_rule_reads_takes_the_librarys_hand_made_clip_over_an_unrea
     out = A.animate(make_rig("humanoid", seed=1), "humanoid", "die", "A person collapses and dies.",
                     sample=lambda spec, prompt, seed: _clip(1.0), references={}, character=False)
     assert out["source"] == "library" and out["checked"] is False and out["reference"] == "r:die"
+
+
+def test_the_studio_walk_is_handed_over_as_an_in_place_loop_with_its_ground_speed(monkeypatch) -> None:
+    """Live D7, 11 December: the checked walk kept its travel, so the sprite camera framed the whole path and the
+    character came out small and off-centre. The donor clips the sprites were built on are in place; the chain now
+    bakes the walk's best loop in place, records its speed, and checks the loop by the in-place rule."""
+    from forge_motion import studio_motion as S
+    from text2model_forge.articulation.motion import axis_angle_to_quat, quat_multiply
+
+    spec = make_rig("humanoid", seed=8)
+    rest = MotionClip.rest(spec)
+    frames, fps = 120, 30.0
+    t = np.arange(frames) / fps
+    swing = axis_angle_to_quat(np.array([1.0, 0.0, 0.0]), 0.4 * np.sin(2 * np.pi * t))      # a 1-second stride
+    rotations = np.repeat(rest.rotations, frames, axis=0)
+    thigh = next(n for n, j in enumerate(spec.joints) if j.semantic == "thigh_l")
+    rotations[:, thigh] = quat_multiply(swing, rotations[:, thigh])
+    path = np.repeat(rest.root_translation, frames, axis=0)
+    path[:, 1] -= 1.2 * t
+    path[:, 0] += 0.02 * np.sin(2 * np.pi * t)
+    walk = MotionClip(fps=fps, joint_ids=rest.joint_ids, rotations=rotations, root_translation=path)
+    asked = []
+    monkeypatch.setattr(S, "score", lambda spec, family, action, clip: asked.append((action, clip.frames))
+                        or {"rule": "m1", "pass": True})
+
+    loop, numbers = S.delivered_loop(spec, "walk", "walk_forward", walk)
+    assert numbers["action"] == "walk_in_place" and numbers["pass"] is True
+    assert abs(numbers["ground_speed_m_s"] - 1.2) < 0.05
+    assert np.ptp(loop.root_translation[:, 1]) < 0.05 < 0.3 < np.ptp(walk.root_translation[:, 1])
+    assert asked == [("walk_in_place", 2 * loop.frames)]                       # the loop played twice is checked
+
+    _, idle = S.delivered_loop(spec, "idle", "idle", MotionClip(fps=fps, joint_ids=rest.joint_ids, rotations=rotations,
+                                                                root_translation=np.repeat(rest.root_translation, frames, 0)))
+    assert idle["action"] == "idle" and "ground_speed_m_s" not in idle
+
+    monkeypatch.setattr(S, "score", lambda spec, family, action, clip: {"rule": "m1", "pass": False})
+    assert S.delivered_loop(spec, "walk", "walk_forward", walk)[1]["pass"] is False

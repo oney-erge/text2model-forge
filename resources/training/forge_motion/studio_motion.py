@@ -8,7 +8,10 @@ Run in the motion environment by the D7 chain (``run_motion_candidate_pipeline.p
 The D5 rig is read from its Blender file (``blend_import.export_blend`` / ``load_export``: world-aligned joints named
 as the bones). The four clips the chain bakes (idle, walk, attack, death) are each handed over through ``animate``:
 the character the spec names first (``characters``), then the trained model's samples when ``--run`` is given, then
-the library; every clip passes its action's rule, or the run fails. Each clip is written as ``DIR/<clip>.npz`` with
+the library; every clip passes its action's rule, or the run fails. The idle and the walk are handed over as loops
+(``deliver.best_loop``), the walk in place with its ground speed recorded: the sprite sheets and the donor clips they
+replace are in place, and the game moves the character. Each loop is checked again, played twice, by the rule of what
+it now is (``walk_in_place`` for the walk). Each clip is written as ``DIR/<clip>.npz`` with
 ``joint_names``, ``world`` (T, J, 4, 4: every bone's world transform, the rest's being the translation to its head) and
 ``fps``, which ``retarget_humanoid_motion.py --checked-clips DIR`` bakes onto the same armature. ``DIR/motion.json``
 records where each clip came from and every check.
@@ -26,9 +29,11 @@ import numpy as np
 from text2model_forge.articulation.motion import clip_world
 
 from .animate import animate
-from .deliver import finish_for_delivery
+from .deliver import LOOPED, best_loop, cycle_travel, finish_for_delivery, in_place, repeat
+from .exam_rules import score
 
 CLIPS = {"idle": "idle", "walk": "walk_forward", "attack": "attack_strike", "death": "die"}
+IN_PLACE = {"walk": "walk_in_place"}        # clips handed over in place, and the rule the in-place loop must pass
 VERBS = {"idle": "stands idle", "walk": "walks forward", "attack": "swings a weapon down", "death": "collapses and dies"}
 
 
@@ -76,6 +81,22 @@ def swings_with(side: str):
     return check
 
 
+def delivered_loop(spec, name: str, action: str, clip):
+    """The clip as the loop the chain bakes, and its check: the best cycle (``best_loop``), the walk's taken in place
+    (``in_place``) with its ground speed kept as a number; then the loop played twice must pass the rule of what it
+    is now (``exam_rules.score``)."""
+    travel = action != "idle"
+    loop, info = best_loop(spec, clip, travel=travel)
+    delivered_action = action
+    numbers: dict[str, Any] = {"loop": info}
+    if name in IN_PLACE:
+        shift = cycle_travel(loop)
+        numbers["ground_speed_m_s"] = round(float(np.linalg.norm(shift[:2]) * loop.fps / loop.frames), 4)
+        loop, delivered_action, travel = in_place(loop), IN_PLACE[name], False
+    verdict = score(spec, "humanoid", delivered_action, repeat(loop, 2, travel=travel))
+    return loop, {**numbers, "action": delivered_action, "rule": verdict["rule"], "pass": bool(verdict["pass"])}
+
+
 def rig_from_blend(target: Path, work: Path, blender: Path | None = None):
     """The D5 rig as an articulation spec (world-aligned, joints named as the bones): Blender's export of the rig
     (``reference.export_blend``), its deforming bones only (a grip socket carries no skin)."""
@@ -116,6 +137,11 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
             continue
         if result["source"] == "library":                   # model samples and character clips arrive finished
             clip = finish_for_delivery(spec, action, clip)
+        if action in LOOPED:
+            clip, entry["delivered"] = delivered_loop(spec, name, action, clip)
+            if not entry["delivered"]["pass"]:
+                entry["refused"] = f"the delivered loop fails {entry['delivered']['action']}"   # not handed over
+                continue
         order = [clip.joint_ids.index(j.joint_id) for j in spec.joints]
         world = clip_world(spec, clip)[:, order] if order != list(range(len(order))) else clip_world(spec, clip)
         np.savez_compressed(out / f"{name}.npz", joint_names=np.array([j.joint_id for j in spec.joints]),
@@ -127,7 +153,7 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
         except Exception as error:  # noqa: BLE001  (a preview is evidence, not the clip)
             entry["preview_error"] = f"{type(error).__name__}: {error}"
     # animate never returns a clip that failed a rule; an action no rule reads (death) is handed over unchecked, and says so.
-    report["passed"] = all(c["source"] is not None for c in report["clips"].values())
+    report["passed"] = all(c["source"] is not None and not c.get("refused") for c in report["clips"].values())
     report["unchecked"] = sorted(name for name, c in report["clips"].items() if c["source"] is not None and not c["checked"])
     (out / "motion.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     return report
