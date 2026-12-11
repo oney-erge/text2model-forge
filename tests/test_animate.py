@@ -1,0 +1,66 @@
+"""The checked hand-over (``forge_motion.animate``, 11 December): the model's sample when it passes the action's rule,
+else the library's clip that does, and never a clip that fails a rule."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
+
+from forge_motion import animate as A  # noqa: E402
+from text2model_forge.articulation.motion import MotionClip  # noqa: E402
+from text2model_forge.learn.synth import v3  # noqa: E402
+from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
+
+
+def _clip(tag: float) -> MotionClip:
+    return MotionClip(fps=30.0, joint_ids=["a"], rotations=np.zeros((2, 1, 4)), root_translation=np.full((2, 3), tag))
+
+
+def _rule(passing: set[float], unruled: set[float] = frozenset()):
+    def score(spec, family, action, clip):
+        tag = float(clip.root_translation[0, 0])
+        return {"rule": None if tag in unruled else "r", "pass": None if tag in unruled else tag in passing}
+    return score
+
+
+def test_the_first_passing_model_sample_is_handed_over(monkeypatch) -> None:
+    monkeypatch.setattr(A, "score", _rule({2.0}))
+    out = A.animate(make_rig("humanoid", seed=1), "humanoid", "run", "A person runs.",
+                    sample=lambda spec, prompt, seed: _clip(float(seed)), references={})
+    assert out["source"] == "model" and out["seed"] == 2 and out["checked"] is True
+    assert [t["pass"] for t in out["tried"]] == [False, True]
+
+
+def test_when_no_sample_passes_the_library_clip_that_passes_is_handed_over(monkeypatch) -> None:
+    monkeypatch.setattr(A, "score", _rule({9.0}))
+    monkeypatch.setattr(v3, "make_variant", lambda recipe, refs, spec, family, rng, on_rig: (_clip(9.0), {"reference": "r:x"}))
+    monkeypatch.setattr(v3, "accept", lambda recipe, spec, clip, family, params: (True, [], {}))
+    out = A.animate(make_rig("humanoid", seed=1), "humanoid", "walk_forward", "A person walks forward.",
+                    sample=lambda spec, prompt, seed: _clip(0.0), references={})
+    assert out["source"] == "library" and out["checked"] is True and out["reference"] == "r:x"
+    assert sum(t["source"] == "model" for t in out["tried"]) == 3
+
+
+def test_a_clip_that_fails_its_rule_is_never_handed_over(monkeypatch) -> None:
+    monkeypatch.setattr(A, "score", _rule(set()))
+    monkeypatch.setattr(v3, "make_variant", lambda recipe, refs, spec, family, rng, on_rig: (_clip(9.0), {}))
+    monkeypatch.setattr(v3, "accept", lambda recipe, spec, clip, family, params: (True, [], {}))
+    out = A.animate(make_rig("humanoid", seed=1), "humanoid", "walk_forward", "A person walks forward.",
+                    sample=lambda spec, prompt, seed: _clip(0.0), references={})
+    assert out["clip"] is None and out["source"] is None and "why" in out
+
+
+def test_an_action_no_rule_reads_comes_from_the_model_marked_unchecked(monkeypatch) -> None:
+    monkeypatch.setattr(A, "score", _rule(set(), unruled={1.0, 2.0, 3.0}))
+    out = A.animate(make_rig("humanoid", seed=1), "humanoid", "dance", "A person dances.",
+                    sample=lambda spec, prompt, seed: _clip(float(seed)), references={})
+    assert out["source"] == "model" and out["checked"] is False and out["seed"] == 1
+
+
+def test_the_library_walks_in_place_from_walk_cycles_and_strikes_with_its_weapon_recipes() -> None:
+    in_place = A.library_recipes("humanoid", "walk_in_place")
+    assert in_place and all(r.action == "walk_forward" and not r.walk and r.travel is None for r in in_place)
+    assert {r.key for r in A.library_recipes("humanoid", "attack_strike")} >= {"strike_sword"}

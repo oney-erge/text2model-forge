@@ -2623,6 +2623,15 @@ wrong. Training longer helps little (the frozen count is 28 at step 20,000 and 3
 | 8 | T1's warrior gate | T1 v2 learns D4's statues (held-out weapons 91%, statue bodies rigid 10-20%) but flips on the welded warrior: at step 2,000 the sword 57% and the body rigid 54%, at the end 0% and 97%. The warrior is unlike D4's statues. | Statue-style training examples made like the warrior (one welded game mesh, weapon fused in). | A held-out welded statue of that kind, scored by T1 v2 as it is, should fail like the warrior; then the new examples. | Warrior gate |
 | 7 | Release holdout | A cell's only correct performance can go to test (the trot). | The holdout already keeps one train performance per cell; it kept the wrong one. Wrong references are retired (row 1), and `m4-queue/data_audit.py` lists cells whose train rows fail their rule. | Rerun the audit after run 9's data. | (data check) |
 
+**Safety net (11 December, the owner's go for "run 8's end, run 9, then decide").** `forge_motion.animate`: the
+model's samples, each scored by the exam's rule for the action; when none passes, the action's library clip (the v3
+generator: a CC0 Mesh2Motion reference on the rig), scored by the same rule; never a clip that fails a rule. Library
+alone, no model (`m4-queue/poc_library.py`): walk, walk in place, stand still, run, jump, turn and strike pass on all
+four frozen humanoid bodies, mannequin included (28 of 36); wave (its source raises no hand by the rule) and fall (no
+library clip) rely on the model, which passes wave on 4 of 4 and fall on 3. Decision lines for run 9: at least 44 of
+52 frozen cases, and walk, strike, run and jump on all four humanoid bodies; run 8's character pairs above 25%, else
+characters move to a style lookup (archetype to its 100STYLE seed style) instead of more training.
+
 Order: 2 and 3 are caption and recipe changes; 1 and 4 regenerate D6 cells; 5 is a reader change with its own test;
 they go into run 9 together with run 8's outcome. Each is proven on frozen inputs first, as above.
 

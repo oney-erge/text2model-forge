@@ -1,0 +1,95 @@
+"""One clip for an asked action on any rig, checked before it is handed over (docs/plan.md, "Next steps after run 7").
+
+The model's samples come first, each scored by the exam's own rule for the action (``exam_rules.score``). When none
+passes, the action's library clip is made instead: the generator that made the synthetic training data
+(``learn.synth.v3``), a CC0 Mesh2Motion reference moved onto the rig, accepted by its own checks and scored by the
+same rule. A clip that fails a rule is never returned. An action with no rule is returned from the model, marked
+unchecked.
+
+    result = animate(spec, family, action, prompt, sample=sample, references=references)
+    result["clip"], result["source"] ("model" | "library" | None), result["checked"], result["tried"]
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+
+from text2model_forge.articulation.contracts import ArticulationSpec
+from text2model_forge.articulation.motion import MotionClip
+
+from .exam_rules import score
+
+Sample = Callable[[ArticulationSpec, str, int], MotionClip]
+LIBRARY_TRIES = 3              # variants of each library recipe tried before the next recipe
+
+
+def library_recipes(family: str, action: str) -> list:
+    """The generator's plain recipes for the action (no held item, no body restriction, no persona), else any of its
+    recipes for the action. A walk in place is
+    a walk cycle with no travel added (Mesh2Motion's cycles are made in place)."""
+    from dataclasses import replace
+
+    from text2model_forge.learn.synth import v3
+
+    recipes = list(v3.RECIPES.get(family, {}).values()) + list(v3.FILL_RECIPES.get(family, {}).values())
+    wanted = "walk_forward" if action == "walk_in_place" else action
+    plain = [r for r in recipes if r.action == wanted and not r.props and not r.bodies and not r.persona_any_body]
+    if not plain:                                   # a strike is a strike without the sword: the item is the asset's
+        plain = [r for r in recipes if r.action == wanted]
+    if action == "walk_in_place":
+        return [replace(r, walk=False, travel=None, speed_words=False, name=f"{r.key}_in_place") for r in plain if r.walk]
+    return plain
+
+
+def library_references(family: str, root: Path | None = None) -> dict:
+    """The family's reference clips as the generator loads them (exports under the data root)."""
+    from text2model_forge.learn.synth import v3
+
+    from .manifest import data_root
+
+    root = Path(root or data_root()) / "train"
+    folder = root / ("d7-characters/rig-exports" if family in ("humanoid", "floating") else "d6-v3/shared-reference")
+    return v3.load_family_references(family, folder)
+
+
+def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sample: Sample | None = None,
+            seeds: tuple[int, ...] = (1, 2, 3), references: dict | None = None, seed: int = 0) -> dict[str, Any]:
+    """The first model sample that passes the action's rule, else a library clip that does (see the module)."""
+    tried: list[dict[str, Any]] = []
+    unchecked = None
+    for s in seeds if sample is not None else ():
+        clip = sample(spec, prompt, s)
+        verdict = score(spec, family, action, clip)
+        tried.append({"source": "model", "seed": s, "rule": verdict["rule"], "pass": verdict["pass"]})
+        if verdict["pass"]:
+            return {"clip": clip, "source": "model", "seed": s, "checked": True, "rule": verdict["rule"], "tried": tried}
+        if verdict["pass"] is None and unchecked is None:
+            unchecked = (s, clip)
+    if unchecked is not None:                          # no rule reads this action: the model's own, marked unchecked
+        return {"clip": unchecked[1], "source": "model", "seed": unchecked[0], "checked": False, "rule": None,
+                "tried": tried}
+    from text2model_forge.learn.synth import v3
+
+    recipes = library_recipes(family, action)
+    if recipes:
+        references = references if references is not None else library_references(family)
+        rng = np.random.default_rng(seed)
+        on_rig: dict = {}
+        for recipe in recipes:
+            for _ in range(LIBRARY_TRIES):
+                try:
+                    clip, params = v3.make_variant(recipe, references, spec, family, rng, on_rig)
+                    ok, reasons, _ = v3.accept(recipe, spec, clip, family, params)
+                except Exception as error:  # noqa: BLE001  (a reference this rig cannot take: the next one)
+                    tried.append({"source": "library", "recipe": recipe.key, "error": f"{type(error).__name__}: {error}"})
+                    continue
+                verdict = score(spec, family, action, clip)
+                tried.append({"source": "library", "recipe": recipe.key, "accepted": ok, "reasons": reasons[:2],
+                              "rule": verdict["rule"], "pass": verdict["pass"]})
+                if ok and verdict["pass"] is not False:
+                    return {"clip": clip, "source": "library", "recipe": recipe.key, "reference": params.get("reference"),
+                            "checked": verdict["pass"] is True, "rule": verdict["rule"], "tried": tried}
+    return {"clip": None, "source": None, "checked": False, "rule": None, "tried": tried,
+            "why": "no model sample passed the action's rule and the library had no clip that did"}
