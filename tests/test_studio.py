@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 
@@ -457,6 +458,14 @@ class FakeScriptRunner:
             json.dumps({"corrected_overall": "ready_for_human_gate", "reason": "Motion is clean."}),
             encoding="utf-8",
         )
+        if "--checked-motion-python" in command:
+            # forge_motion.studio_motion's record: where each clip came from, every clip checked.
+            checked = root / "checked_motion"
+            sources = {"idle": "library", "walk": "character", "attack": "character", "death": "library"}
+            for name in sources:
+                _synthetic_image(checked / f"{name}.png")
+            (checked / "motion.json").write_text(json.dumps({"passed": True, "clips": {
+                name: {"source": source, "checked": True} for name, source in sources.items()}}), encoding="utf-8")
         if stop_after == "retarget_qwen_review":
             return
         package = root / "sprites" / "package"
@@ -2288,6 +2297,38 @@ def test_a_deformable_character_runs_the_whole_chain_end_to_end(
         if "--stop-after" in cmd
     ]
     assert stop_points == ["retarget_qwen_review", "sprite_qwen_review", "unity_smoke_bundle"]
+    # Checked motion is the default (base.toml [stages.D7] motion_source): this Python runs it, no model is sampled.
+    chain = [cmd for cmd in scripts.commands if "--stop-after" in cmd]
+    assert all(cmd[cmd.index("--checked-motion-python") + 1] == sys.executable for cmd in chain)
+    assert not any("--checked-motion-run" in cmd for cmd in chain)
+    metrics = run.stage("D7").metrics
+    assert metrics["motion_source"] == "checked" and metrics["clips_checked"] is True
+    assert {name: metrics[f"{name}_source"] for name in ("idle", "walk", "attack", "death")} == {
+        "idle": "library", "walk": "character", "attack": "character", "death": "library"}
+
+
+def test_d7_checked_motion_runs_here_samples_a_model_only_in_the_motion_environment_or_retargets_the_donor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[stages.D7] motion_source (11 December): "checked" hands each clip over through forge_motion.animate; a model run
+    needs the motion environment and says so before the chain starts; "donor" keeps the historical retarget."""
+    store = StudioStore(tmp_path)
+    coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen())
+    run = store.create("checked-motion-v1", DESCRIPTION)
+    settings: dict = {}
+    monkeypatch.setattr(coordinator, "_stage_settings", lambda run, stage_id: settings if stage_id == "D7" else {})
+    bare = _machine_config_with_blender(tmp_path)
+    assert coordinator._checked_motion_arguments(run, bare) == [
+        "--checked-motion-python", sys.executable, "--checked-motion-device", "cuda"]
+    settings.update(motion_model_run="C:/runs/run9")
+    with pytest.raises(RuntimeError, match=r"\[workers.motion\]"):
+        coordinator._checked_motion_arguments(run, bare)
+    motion = bare.model_copy(update={"workers": {**bare.workers, "motion": WorkerBinding(command_prefix=["C:/envs/motion/python.exe"])}})
+    assert coordinator._checked_motion_arguments(run, motion) == [
+        "--checked-motion-python", "C:/envs/motion/python.exe", "--checked-motion-device", "cuda",
+        "--checked-motion-run", "C:/runs/run9"]
+    settings.update(motion_source="donor")
+    assert coordinator._checked_motion_arguments(run, motion) == []
 
 
 CHAIR_DESCRIPTION = (

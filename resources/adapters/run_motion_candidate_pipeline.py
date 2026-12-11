@@ -53,6 +53,14 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--surface-checkpoint", default="dreamshaper_xl_v2_turbo.safetensors")
     parser.add_argument("--timeout-seconds", type=int, default=900)
     parser.add_argument(
+        "--checked-motion-python",
+        type=Path,
+        help="the motion environment's Python: bake the checked hand-over (forge_motion.studio_motion) instead of "
+        "sampling the donor library",
+    )
+    parser.add_argument("--checked-motion-run", type=Path, help="a trained T2 run whose samples are tried first")
+    parser.add_argument("--checked-motion-device", default="cuda")
+    parser.add_argument(
         "--stop-after",
         choices=STAGES,
         help="Return after this resumable stage so an external control plane can enforce a human gate.",
@@ -331,6 +339,19 @@ def run(args: argparse.Namespace) -> dict[str, object]:
     retarget_report = retarget / "retarget_validation.json"
     retarget_glb = retarget / "quaternius_retargeted_candidate.glb"
     retarget_error = retarget / "retarget_error.txt"
+    checked = root / "checked_motion"
+    if args.checked_motion_python is not None and not retarget_glb.is_file() and not (checked / "motion.json").is_file():
+        # The checked hand-over: every clip passes its action's rule (the character, the trained model, the library).
+        _record(status, root, "retarget", "running", "Making checked idle, walk, attack and death clips for this rig.")
+        motion_command = [
+            str(args.checked_motion_python), "-m", "forge_motion.studio_motion", "--target", str(target),
+            "--out", str(checked), "--device", str(args.checked_motion_device),
+        ]
+        if character_spec is not None:
+            motion_command += ["--character-spec", str(character_spec)]
+        if args.checked_motion_run is not None:
+            motion_command += ["--run", str(args.checked_motion_run)]
+        _run(motion_command, cwd=repo / "training", timeout=args.timeout_seconds)
     if not retarget_glb.is_file():
         blender = _require_executable(blender, "retarget")
         _archive_partial(retarget)
@@ -356,6 +377,8 @@ def run(args: argparse.Namespace) -> dict[str, object]:
             ]
         if character_spec is not None:
             retarget_command.extend(["--character-spec", str(character_spec)])
+        if args.checked_motion_python is not None:
+            retarget_command.extend(["--checked-clips", str(checked)])
         _launch_and_wait(
             retarget_command,
             cwd=repo,

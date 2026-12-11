@@ -275,6 +275,18 @@ timeout_seconds = 3600
 # or whose file has not been downloaded fails loudly rather than silently
 # retargeting a motion you did not choose.
 donor_motion_id = ""
+# WIRED. How D7 makes the rig's idle, walk, attack and death clips:
+#   "checked" -- each handed over through forge_motion.animate (resources/training): the character the spec's title or
+#                description names (style lookup), then the trained model's samples when motion_model_run is set, then
+#                the CC0 library; a clip that fails its action's rule is never baked, and D7 fails instead
+#                (docs/plan.md, "Next steps after run 7");
+#   "donor"   -- the historical retarget of the donor library clip (donor_motion_id).
+motion_source = "checked"
+# WIRED. A trained T2 run folder; its best checkpoint is sampled first. Sampling needs the motion environment (torch):
+# name its Python in config.local.toml as [workers.motion] command_prefix = ["C:/path/to/envs/motion/python.exe"].
+# Empty: the character lookup and the library only, in this environment.
+motion_model_run = ""
+motion_device = "cuda"
 
 [stages.D10]                          # WIRED -- final review
 # How the delivered asset is judged (D10_runtime/iteration-NN/judge.json):

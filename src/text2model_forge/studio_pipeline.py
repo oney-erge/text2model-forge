@@ -4607,6 +4607,31 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             raise RuntimeError(f"donor motion source is missing: {motion_source}")
         return motion_source
 
+    def _checked_motion_arguments(self, run: StudioRun, config) -> list[str]:
+        """The chain's checked-motion arguments from [stages.D7] (base.toml): none for "donor"; for "checked", the Python
+        that runs forge_motion.studio_motion (this one, or [workers.motion] when a trained model is sampled) and the
+        model run. A model run without the motion environment fails here with the remedy, not deep in the chain."""
+        settings = self._stage_settings(run, "D7")
+        source = str(settings.get("motion_source", "checked"))
+        if source == "donor":
+            return []
+        if source != "checked":
+            raise RuntimeError(f'[stages.D7] motion_source must be "checked" or "donor", not {source!r}')
+        model_run = str(settings.get("motion_model_run") or "")
+        binding = worker_binding(config, "motion")
+        if model_run and (binding is None or not binding.command_prefix):
+            raise RuntimeError(
+                "[stages.D7] motion_model_run is set, and sampling it needs the motion environment (torch). Add "
+                '[workers.motion] command_prefix = ["C:/path/to/envs/motion/Scripts/python.exe"] to config.local.toml, '
+                "or clear motion_model_run to use the character lookup and the library only."
+            )
+        python = binding.command_prefix[0] if binding is not None and binding.command_prefix else sys.executable
+        arguments = ["--checked-motion-python", str(python),
+                     "--checked-motion-device", str(settings.get("motion_device", "cuda"))]
+        if model_run:
+            arguments += ["--checked-motion-run", model_run]
+        return arguments
+
     def _run_motion_chain(self, run: StudioRun, *, stop_after: str, timeout_seconds: int = 3600) -> Path:
         if run.spec is None:
             raise RuntimeError("the motion chain requires an asset specification")
@@ -4657,6 +4682,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             "--stop-after",
             stop_after,
         ]
+        command += self._checked_motion_arguments(run, config)
         completed = self._run_script(command, timeout=timeout_seconds)
         if completed.returncode != 0:
             raise RuntimeError(
@@ -4770,6 +4796,27 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                 "qwen_mediator_passed": passed,
                 "maximum_stretched_edge_share": max(strain_shares) if strain_shares else None,
             }
+            checked = chain / "checked_motion" / "motion.json"
+            if checked.is_file():
+                # Where each baked clip came from (the character lookup, the model or the library) and that it passed
+                # its action's rule (forge_motion.studio_motion).
+                motion = json.loads(checked.read_text(encoding="utf-8"))
+                stage.metrics["motion_source"] = "checked"
+                for name, clip in motion.get("clips", {}).items():
+                    stage.metrics[f"{name}_source"] = clip.get("source")
+                stage.metrics["clips_checked"] = bool(motion.get("passed"))
+                for name in motion.get("clips", {}):
+                    sheet = checked.parent / f"{name}.png"
+                    if sheet.is_file():
+                        self.store.evidence(
+                            run,
+                            "D7",
+                            sheet,
+                            evidence_id=f"d7-i{stage.iteration:02d}-checked-{name}",
+                            label=f"Checked {name}: {motion['clips'][name].get('source')}",
+                            media_type="image/png",
+                            metrics={"iteration": stage.iteration, "selectable": False, "role": "checked_motion"},
+                        )
         stage.progress = 1
         stage.state = "awaiting_review"
         stage.finished_at = utc_now()

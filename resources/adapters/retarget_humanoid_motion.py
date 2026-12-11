@@ -89,7 +89,13 @@ def _arguments() -> argparse.Namespace:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", type=Path, required=True)
-    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--source", type=Path, help="the donor motion library (GLB); not read with --checked-clips")
+    parser.add_argument(
+        "--checked-clips",
+        type=Path,
+        help="checked clips to bake instead of sampling the donor library (forge_motion.studio_motion: idle, walk, "
+        "attack and death .npz with joint_names, world and fps)",
+    )
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--render-size", type=int, default=448)
     parser.add_argument(
@@ -284,6 +290,80 @@ def _source_motion_hand_analysis(
         "dominance_ratio": dominance_ratio,
         "automatic_gate_passed": passed,
     }
+
+
+def _bake_checked_clips(
+    target: bpy.types.Object, directory: Path
+) -> tuple[dict[str, bpy.types.Action], dict[str, tuple[int, int]]]:
+    """Bake checked clips (forge_motion.studio_motion) onto the target armature as its four actions.
+
+    Each clip gives every bone's world transform per frame, the rest's being the translation to the bone's head (the
+    articulation kernel's convention, read from this armature by ``blend_import``). A pose bone is set to that
+    transform carrying the bone's own rest orientation, parents first, as ``articulation_export_glb.py`` does."""
+    import numpy as np
+
+    to_armature = target.matrix_world.inverted()
+    rest_world = {bone.name: target.matrix_world @ bone.matrix_local for bone in target.data.bones}
+    depth = {}
+    for bone in target.data.bones:
+        level, parent = 0, bone.parent
+        while parent is not None:
+            level, parent = level + 1, parent.parent
+        depth[bone.name] = level
+    target.animation_data_create()
+    actions: dict[str, bpy.types.Action] = {}
+    ranges: dict[str, tuple[int, int]] = {}
+    for clip_name, spec in CLIPS.items():
+        data = np.load(directory / f"{clip_name}.npz", allow_pickle=False)
+        names = [str(name) for name in data["joint_names"]]
+        world = data["world"]
+        column = {name: index for index, name in enumerate(names)}
+        order = sorted((name for name in column if name in target.pose.bones), key=lambda name: depth[name])
+        missing = sorted(set(CRITICAL_BONES[clip_name]) - set(order))
+        if missing:
+            raise ValueError(f"checked {clip_name} does not move critical bones {missing}")
+        action = bpy.data.actions.new(name=clip_name)
+        action.use_fake_user = True
+        target.animation_data.action = action
+        bpy.context.scene.render.fps = int(round(float(data["fps"])))
+        for frame in range(world.shape[0]):
+            bpy.context.scene.frame_set(frame + 1)
+            for name in order:
+                pose_bone = target.pose.bones[name]
+                rest = rest_world[name]
+                posed = Matrix(world[frame, column[name]].tolist()) @ Matrix.Translation(rest.translation).inverted() @ rest
+                pose_bone.matrix = to_armature @ posed
+                bpy.context.view_layer.update()
+                pose_bone.rotation_mode = "QUATERNION"
+                pose_bone.keyframe_insert("location", frame=frame + 1)
+                pose_bone.keyframe_insert("rotation_quaternion", frame=frame + 1)
+        ranges[clip_name] = (1, int(world.shape[0]))
+        action["text2model_clip"] = clip_name
+        action["text2model_loop"] = bool(spec["loop"])
+        action["text2model_source"] = "Text2Model Forge checked motion"
+        actions[clip_name] = action
+    return actions, ranges
+
+
+def _baked_motion_hand_analysis(target: bpy.types.Object, attack: bpy.types.Action) -> dict[str, object]:
+    """The weapon side from the baked attack itself: the target hand that moves most must be the weapon bone."""
+    target.animation_data.action = attack
+    start, end = int(attack.frame_range[0]), int(attack.frame_range[1])
+    scores: dict[str, float] = {}
+    for name in ("hand_l", "hand_r"):
+        points = []
+        for frame in range(start, end + 1):
+            bpy.context.scene.frame_set(frame)
+            bpy.context.view_layer.update()
+            points.append(target.matrix_world @ target.pose.bones[name].head)
+        scores[name] = sum((points[i] - points[i - 1]).length for i in range(1, len(points)))
+    ranked = sorted(scores, key=scores.get, reverse=True)
+    dominance = scores[ranked[0]] / max(scores[ranked[1]], 1e-9)
+    passed = ranked[0] == EQUIPMENT["bone"] and dominance >= 1.15
+    if not passed:
+        raise RuntimeError(f"weapon-hand resolution failed on the checked attack: {scores}, weapon bone {EQUIPMENT['bone']}")
+    return {"source_action": attack.name, "hand_path_lengths": scores, "selected_target_weapon_bone": ranked[0],
+            "dominance_ratio": dominance, "method": "checked_motion_dominance_v1", "automatic_gate_passed": passed}
 
 
 def _smoothstep(start: float, end: float, value: float) -> float:
@@ -1349,23 +1429,8 @@ def _validate_and_render(
     }
 
 
-def main() -> int:
-    args = _arguments()
-    _load_equipment_spec(args.character_spec)
-    target_path = args.target.resolve()
-    source_path = args.source.resolve()
-    output_root = args.output_directory.resolve()
-    if output_root.exists() and any(output_root.iterdir()):
-        raise FileExistsError(f"output directory is not empty: {output_root}")
-    output_root.mkdir(parents=True, exist_ok=True)
-    bpy.ops.wm.open_mainfile(filepath=str(target_path), load_ui=False, use_scripts=False)
-    target = _armature("Text2ModelShortBipedRig")
-    target_objects = set(bpy.context.scene.objects)
-    target_meshes = {item for item in target_objects if item.type == "MESH"}
-    target.animation_data_clear()
-    for action in list(bpy.data.actions):
-        bpy.data.actions.remove(action)
-
+def _sample_donor(target: bpy.types.Object, target_objects: set, target_meshes: set, source_path: Path):
+    """The donor library's four actions sampled onto the target (the original retarget)."""
     bpy.ops.import_scene.gltf(filepath=str(source_path))
     imported_objects = set(bpy.context.scene.objects) - target_objects
     source_armatures = sorted(
@@ -1420,7 +1485,42 @@ def main() -> int:
         action["text2model_source"] = "Quaternius Universal Animation Library Standard"
         target_actions[clip_name] = action
 
-    source.animation_data_clear()
+    return target_actions, ranges, source_hand_analysis, location_scale, imported_objects, source
+
+
+def main() -> int:
+    args = _arguments()
+    _load_equipment_spec(args.character_spec)
+    target_path = args.target.resolve()
+    if args.checked_clips is None and args.source is None:
+        raise ValueError("--source (the donor library) is required without --checked-clips")
+    source_path = args.source.resolve() if args.source is not None else None
+    output_root = args.output_directory.resolve()
+    if output_root.exists() and any(output_root.iterdir()):
+        raise FileExistsError(f"output directory is not empty: {output_root}")
+    output_root.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.open_mainfile(filepath=str(target_path), load_ui=False, use_scripts=False)
+    target = _armature("Text2ModelShortBipedRig")
+    target_objects = set(bpy.context.scene.objects)
+    target_meshes = {item for item in target_objects if item.type == "MESH"}
+    target.animation_data_clear()
+    for action in list(bpy.data.actions):
+        bpy.data.actions.remove(action)
+
+    if args.checked_clips is not None:
+        # The checked hand-over (forge_motion.studio_motion): the clips are already on this rig, so nothing is sampled
+        # from a donor library; everything after the four actions exist is unchanged.
+        target_actions, ranges = _bake_checked_clips(target, args.checked_clips.resolve())
+        source_hand_analysis = _baked_motion_hand_analysis(target, target_actions["attack"])
+        location_scale = 1.0
+        imported_objects: set[bpy.types.Object] = set()
+        source = None
+    else:
+        target_actions, ranges, source_hand_analysis, location_scale, imported_objects, source = _sample_donor(
+            target, target_objects, target_meshes, source_path
+        )
+    if source is not None:
+        source.animation_data_clear()
     _remove_objects(imported_objects)
     for action in list(bpy.data.actions):
         if action not in target_actions.values():
@@ -1493,13 +1593,21 @@ def main() -> int:
         ranges,
         render_size=args.render_size,
     )
-    report["source"] = {
-        "name": "Quaternius Universal Animation Library Standard",
-        "url": "https://quaternius.com/packs/universalanimationlibrary.html",
-        "license": "CC0-1.0",
-        "path": str(source_path),
-        "sha256": _sha256(source_path),
-    }
+    if args.checked_clips is not None:
+        provenance = args.checked_clips.resolve() / "motion.json"
+        report["source"] = {
+            "name": "Text2Model Forge checked motion (forge_motion.studio_motion)",
+            "path": str(args.checked_clips.resolve()),
+            "motion": json.loads(provenance.read_text(encoding="utf-8")) if provenance.is_file() else None,
+        }
+    else:
+        report["source"] = {
+            "name": "Quaternius Universal Animation Library Standard",
+            "url": "https://quaternius.com/packs/universalanimationlibrary.html",
+            "license": "CC0-1.0",
+            "path": str(source_path),
+            "sha256": _sha256(source_path),
+        }
     report["target"] = {"path": str(target_path), "sha256": _sha256(target_path)}
     report["bone_chains"] = {name: list(chain) for name, chain in BONE_CHAINS.items()}
     report["location_scale"] = location_scale
