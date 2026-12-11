@@ -73,7 +73,7 @@ failed step: report it.
 | D1 | superseded: wrong CMU rotations and mislabels | none; kept as the record |
 | D1.1 | `ready_for_training` for the M1 proof (6 December). The owner approved all 507 windows and 15 paraphrases. The verifier passed with one warning: only 27 idle windows and one in test. The owner receipt binds the manifest, splits and paraphrases in `t2-loco-data-v1.1/review/owner_decision_20261206.json`. | M1 uses the rebuilt cache of 1,385 clips from the approved dataset. The full proof is queued behind existing GPU work (`m1-t2-loco/queue_status.json`). |
 | D2.1 | `ready_for_training` (9 December). The board review failed 8 of 34 actions whose windows miss the action; the reviewer's measured rule then took back 136 windows that contain it (sit, crouch, get_up, fall, attack_strike; `board_review/d21_recovered.json`). 310 of 18,693 rows carry `review: rejected`. The reviewer pass is in `t2-motion-data-v2.1/review/REVIEWER.md`; decisions in `review/decisions.json`. | The visual queue of 578 takes and the RoboMoCap reading wait for the GPU go. |
-| D3 | CPU reference checks cover foot skate, frozen legs and low-severity jitter on two D1.1 walks. Foot skate and frozen legs are evident. Low jitter is measurable but hard to see in sampled stills. | Calibrate near-minimum jitter visibility and finish the remaining kinds before the full D3 run. D3 waits for accepted D2.1 and is separate from M2. Evidence: `t3-critic-data-v1/cpu-reference-checks-20261206/REPORT.md`. |
+| D3 | v1 built 10 December: 71,357 damaged copies of the 25,302 reviewed M4 windows plus 15 board hard negatives, severity in body heights, per-kind visibility floors from 192 QA strips, `ready_for_training` (section 9.7). | Mesh-level negatives (prop bending, cloth skinned) need motion on D4's meshes; T3 v2 recipe. |
 | D4 | v1.2 built 10 December: 5,347 records (Sources A, B, C), verify passes, `ready_for_training` (section 10.6). | M3 trains on it (`go t1-d4`); denser joints-inside check. |
 | D5 | The owner approved all 100 open prompts on 6 December. The current nine rigs and prompts are frozen. An exact holdout audit of 10,599 saved windows, 329 M1 cache skeletons and 31,555 text records found no frozen-rig or open-prompt matches. One of 156 canonical UniMate pairs was run as a CPU smoke test and its clip hash is excluded. | Complete the 156-pair baseline on the queued GPU run after M1. Recheck overlap on the full D2.1 manifest and later add held-out UniML3D rigs. The audit and CPU sample are in `exam-set-v1/review/audit-20261206/`. |
 | D6 synthetic | v1 trot 51/65, strike 64/65. The owner-board audit (6 December) verified 20/28 agreement and 4/24 false accepts among accepted clips with owner decisions. All four received full visual scores for the action and missed a requested style. Saved cases and frames are in `d6-pilot-v1/review/audit-20261206/`. v2 style calibration was unfit, and v2 stopped for GPU memory before producing a clip. | Retest the already authorized unstyled v2 pilot on an idle GPU and score its blind board before scaling D6 (11A). |
@@ -146,7 +146,7 @@ that nobody compared with a picture or a known-good reference.
 - **D1** reached `ready_for_training` (owner: approve as is): 591 windows from 96 takes in 47 groups, all
   commercial (CMU 434, ACCAD 157).
 - **D2** has started: readers copied and 20 CMU, 40 ACCAD and 20 UniML3D takes converted. It has no windows yet.
-- **D3** has not started. **D4** v1 is built (section 10.6).
+- **D3** v1 is built (section 9.7). **D4** v1.2 is built (section 10.6).
 
 **What the review of D1 found.** Of these findings, 1 and 2 are serious.
 
@@ -1429,6 +1429,28 @@ Record the final severity ranges in `thresholds.json`.
 - The board has one pseudo-source per corruption kind.
 - `verify_dataset.py` also checks that every damaged row's parent is in the same split.
 - Stop at `ready_for_owner_review`, then `ready_for_training`.
+
+**9.7 Built (10 December): D3 v1, `ready_for_training`.** `train/t3-critic-data-v1/` (`manifest.jsonl`, `census.json`,
+`thresholds.json`, `verify.json`, `hard_negatives.jsonl`, `qa/`). The owner delegated the board to the reviewer
+(9 December).
+
+- **Parents (reviewer ruling).** The reviewed M4 selection (`train/releases/t2-any`, 25,302 windows over nine families),
+  not D1.1 and D2.1 alone: the critic must judge every family T2 makes. Positives are the parents by reference.
+- **Negatives.** 71,357 copies, three kinds per parent, in the parent's split and group: jitter 12,014, limit
+  violation 11,484, foot skate 11,868, crushed amplitude 10,557, pop 9,337, frozen limb 7,843, text mismatch 5,909,
+  time reversal 2,345. Time reversal is damage only where the reverse is implausible (jumps, falls, strikes, throws,
+  take-off, landing); a reversed walk is a text-mismatch negative with the opposite caption. Foot skate needs feet and
+  ground; crushed amplitude needs an action that moves.
+- **Calibration (shared code, with tests).** Severity is the worst joint shift in any frame, in body heights
+  (`corruptions.severity_h`): an average over all joints hid a pop on one limb. Skate drift scales with the rig (at least
+  0.45 h/s, above the board's 0.4 h/s slide rule), the jitter floor rose to 0.06 rad, and pops and twists go on joints
+  that carry at least 0.1 h of body (`corruptions.visible_joints`).
+- **Visual QA (9.4).** 24 strips per kind, centred on the damaged frames. By eye, pops, frozen limbs and twists under
+  about 0.12 h cannot be seen, so floors of 0.15 h (pop, frozen limb, limit violation) and 0.10 h (jitter) removed
+  8,381 copies (`thresholds.json`). Jitter and skate are motion over time: their stills differ less than their speeds.
+- **Hard negatives (9.5).** 15 board rows rejected as `bad_motion` (slides, snaps), by reference. Rejections for a label,
+  a style or a licence are not used.
+- **Open.** Mesh-level negatives need motion on D4's meshes; the T3 v2 recipe reads this set.
 
 ## 10. D4: T1 anatomy data (independent of D1–D3; start when the owner says)
 
