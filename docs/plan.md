@@ -2600,12 +2600,14 @@ Why the personas failed, in four parts (reviewer, with contact sheets; each fix 
 - **Retargeting lost the style.** 100STYLE references were moved rest-relative onto every family (`RELATIVE_RIGS`), set
   for the kaiju: onto a person, a zombie's forward arms hung and a heavyset walk lost its spread. Rest-relative is now
   kaiju-only. And planting pinned a dragged foot until the leg was straight (0.49 h behind the pelvis against the
-  source's 0.18): `reference.to_rig` keeps the unplanted clip when planting moves a foot over 0.1 h further from the
-  root (fires on dragged and shuffling 100STYLE walks, on none of 124 Mesh2Motion walks, runs and idles).
+  source's 0.18): on people, `reference.to_rig` keeps the unplanted clip when planting moves a foot over 0.1 h
+  further from the root (fires on dragged and shuffling 100STYLE walks, on none of 124 Mesh2Motion walks, runs and
+  idles; on a kaiju's long legs planting moves feet that far as a matter of course, so it keeps planting).
 - Also: a mocap source that travels now records its travel (`source_travel_h_s`), so its caption says "forward" and its
   row is not in place. The kaiju styles had said "A kaiju walks like a chicken.", D2.1's wording for a walk in place.
 
-The persona set is data plan 11E, "Persona styles". Queued (`train/m4-queue/next_run8.py`): run 7 re-scored with the
+The persona set is data plan 11E, "Persona styles": 1,258 clips, board passed (2 rejected), `ready_for_training`,
+in M4's recipe. Queued (`train/m4-queue/next_run8.py`): run 7 re-scored with the
 corrected exam, then run 8 = run 7's recipe with the persona set and the regenerated kaiju styles, once both are
 `ready_for_training`.
 

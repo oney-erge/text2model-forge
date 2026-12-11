@@ -318,7 +318,8 @@ def test_a_person_onto_a_person_is_aligned_and_only_a_kaiju_is_moved_rest_relati
 
 
 def test_planting_that_pulls_a_dragged_foot_far_behind_is_not_kept(monkeypatch) -> None:
-    """A zombie drags its feet; pinned as contacts they stayed 0.49 h behind the pelvis (reviewer, 10 December)."""
+    """A zombie drags its feet; pinned as contacts they stayed 0.49 h behind the pelvis (reviewer, 10 December). A
+    kaiju's long legs move planted feet that far anyway: it keeps planting."""
     clip = MotionClip(fps=30.0, joint_ids=["a"], rotations=np.zeros((2, 1, 4)), root_translation=np.zeros((2, 3)))
     planted = MotionClip(fps=30.0, joint_ids=["a"], rotations=np.zeros((2, 1, 4)), root_translation=np.ones((2, 3)))
     monkeypatch.setattr(R, "retarget", lambda clip, source, target, **kw: (clip, {}))
@@ -328,10 +329,10 @@ def test_planting_that_pulls_a_dragged_foot_far_behind_is_not_kept(monkeypatch) 
     monkeypatch.setattr(R, "detect_contacts", lambda target, clip, feet: None)
     monkeypatch.setattr(R, "plant_contacts", lambda clip, target, feet, contacts: planted)
     reference = {"rig": "mesh2motion/human", "spec": None}
-    for grown, kept in ((0.4, clip), (0.05, planted)):
+    for family, grown, kept in (("humanoid", 0.4, clip), ("humanoid", 0.05, planted), ("kaiju", 0.4, planted)):
         monkeypatch.setattr(R, "foot_reach", lambda spec, c, feet, g=grown: 0.2 + (g if c is planted else 0.0),
                             raising=False)
-        moved, report = R.to_rig(reference, clip, make_rig("humanoid", seed=1), "humanoid", plant=True)
+        moved, report = R.to_rig(reference, clip, make_rig(family, seed=1), family, plant=True)
         assert moved is kept and report["plant_reach_growth_h"] == pytest.approx(grown)
 
 

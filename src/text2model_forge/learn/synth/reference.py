@@ -507,15 +507,18 @@ def to_rig(reference: dict, clip: MotionClip, target: ArticulationSpec, family: 
             planted = plant_contacts(moved, target, feet, contacts)
             # A dragged foot (a zombie's) slides while it reads as a contact: pinned, it stays behind until the leg is
             # straight (reviewer, 10 December: 0.49 h behind the pelvis, 0.18 h in the source). Its slide is the style.
+            # People only: a kaiju's long legs move their planted feet that far as a matter of course (its foot slide
+            # doubled without planting).
             grown = foot_reach(target, planted, feet) - foot_reach(target, moved, feet)
             report["plant_reach_growth_h"] = round(grown, 3)
-            if grown <= PLANT_REACH_GROWTH_H:
+            if family not in PLANT_REACH_FAMILIES or grown <= PLANT_REACH_GROWTH_H:
                 moved = planted
             moved.licence, moved.source = clip.licence, clip.source
     return moved, report
 
 
 PLANT_REACH_GROWTH_H = 0.1     # planting may move a foot this much further from the root (body heights), no more
+PLANT_REACH_FAMILIES = ("humanoid",)      # where that limit holds (measured on people)
 
 
 def foot_reach(spec: ArticulationSpec, clip: MotionClip, feet: list[str]) -> float:

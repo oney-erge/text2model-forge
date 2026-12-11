@@ -78,7 +78,10 @@ RECIPES = {
                      # review-corpus.
                      "train/forge-curation-20261208-v1/review-corpus",
                      # Kaiju walking styles from 100STYLE (CC BY 4.0; data plan 11E), board-reviewed.
-                     "train/d6-v3/kaiju-style"],
+                     "train/d6-v3/kaiju-style",
+                     # Persona styles: the archetypes' 100STYLE styles on every body, with persona captions (CC BY 4.0;
+                     # data plan 11E, 10 December), board-reviewed. Skip with --skip-datasets persona-style.
+                     "train/d7-characters/persona-style"],
         "run": "train/m4-t2-any",
         "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,
                   "family_root_stats": True, "text_tokens": True},
