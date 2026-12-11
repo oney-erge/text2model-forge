@@ -469,3 +469,39 @@ def test_a_rig_with_a_control_bone_above_the_pelvis_is_sampled_without_it_and_ge
     on_body = joint_positions(clip_world(folded, features_to_clip(folded, features)))
     on_rig = joint_positions(clip_world(rig, full))[:, 1:]
     assert np.allclose(on_body, on_rig, atol=1e-6)               # every body joint where the features put it
+
+
+def test_a_heading_frame_run_with_styles_trains_and_samples_world_features(tmp_path, monkeypatch) -> None:
+    """Plan R2 (11 December): ``root_mode="heading"`` trains on heading-frame features with their own statistics and
+    hands world features back from sampling; ``style_tokens`` learns a style per row and reads one from the prompt."""
+    import forge_motion.train as T
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    clips = ([{"split": "train", "family": "quadruped", "caption": "a quadruped trots", "style_token": "sneaky"}
+              for _ in range(4)]
+             + [{"split": "train", "family": "quadruped", "caption": "a quadruped trots",
+                 "performance_id": "100style:100style-Heavyset_FW"} for _ in range(4)]
+             + [{"split": "val", "family": "quadruped", "caption": "a quadruped trots"}])
+    cache = write_cache(tmp_path / "cache", parents=spider(legs=4, segments=2, toes=0), clips=clips)
+    compute_stats(cache)
+    run_dir = tmp_path / "run"
+    summary = train("t2", cache, run_dir, steps=4, batch_size=2, lr=1e-3, save_every=2, resume=False, dim=32, depth=1,
+                    heads=2, device="cpu", log_every=2, eval_every=2, max_tokens=None, warmup_steps=1, v2=True,
+                    min_disk_gib=0.0, root_mode="heading", style_tokens=True)
+    assert summary["steps"] == 4 and (cache / "stats_heading.npz").exists() and (cache / "stats.npz").exists()
+    meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+    assert meta["root_mode"] == "heading" and meta["styles"] == ["<none>", "100style:heavyset", "sneaky"]
+    model, meta, stats, _ = load_generator(run_dir, device="cpu")
+    assert model.net.style is not None and model.net.style.num_embeddings == 3
+    monkeypatch.setattr("forge_motion.data.embed_texts", lambda texts, device="cpu": np.stack(
+        [np.random.default_rng(len(t)).random(512).astype(np.float32) for t in texts]))
+    monkeypatch.setattr(T, "embed_text_tokens", lambda texts, device="cpu": (np.stack(
+        [np.random.default_rng(len(t)).random((TOKENS, 512)).astype(np.float32) for t in texts]),
+        np.array([5 for _ in texts])))
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    rig = make_rig("quadruped", seed=1)
+    features, = T.generate_batch(model, meta, stats, [dict(spec=rig, prompt="an ogre walks", seed=1)], frames=8, steps=2,
+                                 device="cpu")
+    root = next(n for n, j in enumerate(rig.joints) if j.parent_id is None)
+    assert np.isfinite(features).all() and np.allclose(features[0, root, 6:8], 0.0)   # the path is integrated from rest

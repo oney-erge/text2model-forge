@@ -99,8 +99,23 @@ def skeleton_root(skeleton_features_array: np.ndarray) -> int:
 MIN_FAMILY_WINDOWS = 30            # a family with fewer training windows keeps the shared root statistics
 
 
+def stats_file(root_mode: str = "world") -> str:
+    """World features keep ``stats.npz``; heading-frame features (plan R2) have their own statistics beside them."""
+    return "stats.npz" if root_mode == "world" else f"stats_{root_mode}.npz"
+
+
+def as_mode(features: np.ndarray, root: int, root_mode: str) -> np.ndarray:
+    """Cached (world) features in the run's root mode (``motion_features.to_heading`` for ``heading``)."""
+    if root_mode == "world":
+        return features
+    from text2model_forge.learn.motion_features import to_heading
+
+    return to_heading(features, root)
+
+
 def compute_stats(cache: Path, sample: int = 2000, *, holdout: float = 0.05, seed: int = 0,
-                  window: int = 60, separate_root: bool = False, family_root: bool = False) -> dict:
+                  window: int = 60, separate_root: bool = False, family_root: bool = False,
+                  root_mode: str = "world") -> dict:
     """Channel statistics from training clips only.
 
     Manifest caches use every train window (up to 20,000) and nothing else. ``separate_root`` adds
@@ -122,6 +137,14 @@ def compute_stats(cache: Path, sample: int = 2000, *, holdout: float = 0.05, see
     rng = np.random.default_rng(seed)
     picks = rng.choice(len(clips), size=min(sample, len(clips)), replace=False)
     arrays = [np.load(cache / clips[int(i)]["file"]).astype(np.float32) for i in picks]
+    if root_mode != "world":
+        roots_of = {}
+        for i in picks:
+            key = clips[int(i)]["skeleton"]
+            if key not in roots_of:
+                with np.load(cache / index["skeletons"][key]["file"], allow_pickle=False) as data:
+                    roots_of[key] = skeleton_root(data["skeleton"])
+        arrays = [as_mode(a, roots_of[clips[int(i)]["skeleton"]], root_mode) for i, a in zip(picks, arrays)]
     stacked = np.concatenate([a.reshape(-1, CHANNELS) for a in arrays])
     mean, std = stacked.mean(axis=0), stacked.std(axis=0) + 1e-4
     extra = {}
@@ -143,15 +166,15 @@ def compute_stats(cache: Path, sample: int = 2000, *, holdout: float = 0.05, see
                     extra[f"root_mean__{name}"] = rows.mean(axis=0)
                     extra[f"root_std__{name}"] = rows.std(axis=0) + 1e-4
                     families[name] = len(rows) // window_length
-    np.savez(cache / "stats.npz", mean=mean, std=std, split_seed=seed, holdout=holdout,
+    np.savez(cache / stats_file(root_mode), mean=mean, std=std, split_seed=seed, holdout=holdout,
              window=window, sample_count=len(picks), **extra)
     return {"mean": mean.tolist(), "std": std.tolist(), "split_seed": seed, "holdout": holdout,
             "window": window, "sample_count": len(picks), "separate_root": separate_root or family_root,
             "family_root": families}
 
 
-def load_stats(cache: Path) -> dict:
-    with np.load(Path(cache) / "stats.npz") as data:
+def load_stats(cache: Path, root_mode: str = "world") -> dict:
+    with np.load(Path(cache) / stats_file(root_mode)) as data:
         stats = {"mean": data["mean"].astype(np.float32), "std": data["std"].astype(np.float32)}
         if "root_mean" in data:
             stats["root_mean"] = data["root_mean"].astype(np.float32)
@@ -335,8 +358,13 @@ class WindowDataset:
     def __init__(self, cache: Path, *, window: int = 60, split: str = "train", holdout: float = 0.05, seed: int = 0,
                  text_dropout: float = 0.1, v2: bool = False, joint_budget: int = JOINT_BUDGET,
                  known_probability: float = 0.3, persona_probability: float = PERSONA_PROBABILITY,
-                 prop_dropout: float = PROP_DROPOUT, contacts: bool = False):
+                 prop_dropout: float = PROP_DROPOUT, contacts: bool = False, root_mode: str = "world",
+                 styles: list[str] | None = None, style_dropout: float = 0.3):
         self.cache = Path(cache)
+        # Plan R2: ``root_mode`` "heading" gives the model heading-frame features (``as_mode``); ``styles`` (a vocabulary
+        # from ``styles.vocabulary``) adds each row's style index, dropped to 0 this often in training.
+        self.root_mode, self.styles = root_mode, styles
+        self.style_dropout = style_dropout if split == "train" else 0.0
         # ``contacts``: each item also carries ``contact`` (T, J), the frames a foot or paw is on the ground in the real
         # motion, for the trainer's contact term (generated feet slid; M4 results, 10 December). Off, nothing changes.
         self.contacts = contacts
@@ -366,7 +394,7 @@ class WindowDataset:
         names = np.load(self.cache / "joint_names.npz", allow_pickle=False)
         self.name_index = {str(t): i for i, t in enumerate(names["texts"])}
         self.name_embeddings = names["embeddings"].astype(np.float32)
-        self.stats = load_stats(self.cache)
+        self.stats = load_stats(self.cache, root_mode)
         self.mean, self.std = self.stats["mean"], self.stats["std"]
         if v2:
             if not (self.cache / "caption_tokens.npy").exists():
@@ -408,9 +436,10 @@ class WindowDataset:
                 features = np.load(self.cache / clip["file"]).astype(np.float32)
                 if features.shape[0] != self.window:
                     raise ValueError(f"{clip['clip']}: {features.shape[0]} frames, the dataset's windows are {self.window}")
-                x = self._windows[i] = normalize(features, self.stats, skeleton["root"], clip.get("family"))
                 if self.contacts:
                     self._contact_masks[i] = contact_mask(features, skeleton["feet"], skeleton["root"])
+                x = self._windows[i] = normalize(as_mode(features, skeleton["root"], self.root_mode), self.stats,
+                                                 skeleton["root"], clip.get("family"))
             valid_frames = self.window
             caption = clip["caption"]
             if clip.get("persona_captions") and rng.random() < self.persona_probability:
@@ -428,7 +457,7 @@ class WindowDataset:
             if valid_frames < self.window:
                 window = np.concatenate([window, np.repeat(window[-1:], self.window - valid_frames, axis=0)])
             caption = clip["caption"]
-            x = normalize(window, self.stats, skeleton["root"], clip.get("family"))
+            x = normalize(as_mode(window, skeleton["root"], self.root_mode), self.stats, skeleton["root"], clip.get("family"))
             if self.contacts:
                 self._contact_masks[i] = contact_mask(window, skeleton["feet"], skeleton["root"])
         text = self.caption_embeddings[self.caption_index[caption]]
@@ -460,7 +489,14 @@ class WindowDataset:
         categories, hands = prop_tokens(clip.get("props"))
         if self.prop_dropout and rng.random() < self.prop_dropout:
             categories, hands = [0] * len(categories), [0] * len(hands)
-        return {"text_tokens": states * keep_text,
+        style = 0
+        if self.styles is not None:
+            from .styles import clip_style, index_of
+
+            style = index_of(self.styles, clip_style(clip))
+            if self.style_dropout and rng.random() < self.style_dropout:
+                style = 0
+        return {"style": np.int64(style), "text_tokens": states * keep_text,
                 "text_token_mask": (np.arange(len(states)) < length).astype(np.float32) * keep_text,
                 "family": family_index(clip.get("family")), "loop": float(bool(clip.get("loop"))), "known": known,
                 "prop_category": np.array(categories, np.int64), "prop_hand": np.array(hands, np.int64)}
@@ -483,6 +519,8 @@ def collate(items: list[dict]) -> dict:
                    text_token_mask=np.stack([i["text_token_mask"] for i in items]),
                    family=np.array([i["family"] for i in items], np.int64),
                    loop=np.array([i["loop"] for i in items], np.float32), known=np.stack([i["known"] for i in items]))
+        if "style" in items[0]:
+            out["style"] = np.array([i["style"] for i in items], np.int64)
         if "prop_category" in items[0]:
             out.update(prop_category=np.stack([i["prop_category"] for i in items]),
                        prop_hand=np.stack([i["prop_hand"] for i in items]))

@@ -293,6 +293,9 @@ def main() -> None:
                         help="M4: read humanoid walk, turn and wave labels from the motion (release.measured_relabel)")
     parser.add_argument("--contact-loss", type=float, default=0.0,
                         help="weight of the foot-contact term (feet on the ground stay put; M4 results, 10 December)")
+    parser.add_argument("--heading-root", action="store_true",
+                        help="plan R2: train on heading-frame features (travel in the root's own facing frame)")
+    parser.add_argument("--style-tokens", action="store_true", help="plan R2: the style input (styles.py), T2 v2 only")
     args = parser.parse_args()
     if args.recipe == "list":
         for name, spec in RECIPES.items():
@@ -343,7 +346,8 @@ def main() -> None:
                        f"-rt{args.retarget_per_window}" if args.retarget_per_window is not None else "",
                        "-rootstats" if args.separate_root_stats else "", "-init" if args.init_from else "",
                        "-no-personas" if args.no_personas else "", "-no-props" if args.no_props else "",
-                       "-skip" if args.skip_datasets else "", f"-contact{args.contact_loss:g}" if args.contact_loss else ""])
+                       "-skip" if args.skip_datasets else "", f"-contact{args.contact_loss:g}" if args.contact_loss else "",
+                       "-heading" if args.heading_root else "", "-style" if args.style_tokens else ""])
     if variant and not args.run:
         run = run.with_name(run.name + variant)
     if args.release and not args.cache:
@@ -388,7 +392,8 @@ def main() -> None:
                    persona_probability=0.0 if args.no_personas else None, prop_dropout=1.0 if args.no_props else None,
                    balanced_sampling=args.balanced_sampling, paired_props=args.paired_props,
                    pause_file=args.pause_file, compile_model=args.compile, power_target_w=args.power_target,
-                   contact_loss_weight=args.contact_loss)
+                   contact_loss_weight=args.contact_loss, root_mode="heading" if args.heading_root else "world",
+                   style_tokens=args.style_tokens)
     if result.get("paused"):
         log(f"paused at step {result['steps']}: remove {args.pause_file} and run again with --resume")
         raise SystemExit(75)

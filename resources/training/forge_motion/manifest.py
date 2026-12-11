@@ -396,6 +396,12 @@ def screen_failure(action: str, spec: ArticulationSpec, clip: MotionClip) -> str
     return next((name for name, failed in checks if failed), "fails")
 
 
+def _style_token(row: dict) -> str | None:
+    from .styles import row_style
+
+    return row_style(row)
+
+
 def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | None = None,
                               retarget_per_window: int = 2, native: bool = True, window: int = 60,
                               screen: bool = False, seed: int = 0, log=print, release: Path | None = None) -> dict:
@@ -465,6 +471,9 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
                 "persona_captions": list(text.get("persona_captions") or []),
                 # Held items and where the motion comes from (11B D7.8): T2 v2's prop tokens and source-style token.
                 "props": list(row.get("props") or []), "source_style": row.get("source_style") or "mocap",
+                # The row's style token for T2's style input (plan R2; styles.row_style): its 100STYLE style, else a
+                # stated style other than neutral, else none.
+                "style_token": _style_token(row),
                 "derived": (row.get("lineage") or {}).get("derived"),
                 "mirrored": bool((row.get("lineage") or {}).get("mirrored")), "frames": window,
                 # For T2 v2: the profile's own cycle flag, and the measured loop error it may be decided from. No threshold

@@ -102,6 +102,55 @@ def clip_features(spec: ArticulationSpec, clip: MotionClip) -> np.ndarray:
     return np.concatenate([rot6, relative / scale, velocity], axis=-1).astype(np.float32)
 
 
+ROOT_MODES = ("world", "heading")
+
+
+def heading_yaw(features: np.ndarray, root: int) -> np.ndarray:
+    """(T,) the root's facing about the up axis, 0 facing -Y (``deliver``'s convention): the ground projection of the root
+    rotation's -Y column (the 6D features hold the matrix's first two columns)."""
+    second = np.asarray(features[:, root, 3:6], dtype=np.float64)
+    return np.arctan2(-second[:, 0], second[:, 1])
+
+
+def _turn(xy: np.ndarray, angle: np.ndarray) -> np.ndarray:
+    """``xy`` (T, ..., 2) turned by ``angle`` (T,) about the up axis."""
+    c, s = np.cos(angle), np.sin(angle)
+    shape = (-1,) + (1,) * (xy.ndim - 2)
+    c, s = c.reshape(shape), s.reshape(shape)
+    return np.stack([c * xy[..., 0] - s * xy[..., 1], s * xy[..., 0] + c * xy[..., 1]], axis=-1)
+
+
+def to_heading(features: np.ndarray, root: int) -> np.ndarray:
+    """World features (``clip_features``) in the root's own heading frame (plan R2, 11 December): every joint's ground
+    position relative to the root and every velocity turned by minus the root's facing, and the root's ground position
+    dropped (its travel is its heading-frame velocity, the 9:11 channels). Run 9 walked straight but 4-22 degrees off its
+    facing: in world features nothing tied the root's path to its rotation; here travel is stated in the facing frame,
+    so a walk forward is forward wherever the body turns. Heights and rotations are unchanged."""
+    out = np.array(features, dtype=np.float32, copy=True)
+    yaw = heading_yaw(features, root)
+    others = [j for j in range(out.shape[1]) if j != root]
+    out[:, others, 6:8] = _turn(np.asarray(features[:, others, 6:8], np.float64), -yaw)
+    out[:, :, 9:11] = _turn(np.asarray(features[:, :, 9:11], np.float64), -yaw)
+    out[:, root, 6:8] = 0.0
+    return out
+
+
+def from_heading(features: np.ndarray, root: int, fps: float) -> np.ndarray:
+    """Inverse of ``to_heading``: velocities and positions turned back by the root's facing, and the root's ground path
+    integrated from its world velocity (frame 0 at the rest position; features are in skeleton extents, so a frame moves
+    the root by velocity / fps)."""
+    out = np.array(features, dtype=np.float32, copy=True)
+    yaw = heading_yaw(features, root)
+    others = [j for j in range(out.shape[1]) if j != root]
+    out[:, others, 6:8] = _turn(np.asarray(features[:, others, 6:8], np.float64), yaw)
+    velocity = _turn(np.asarray(features[:, :, 9:11], np.float64), yaw)
+    out[:, :, 9:11] = velocity
+    path = np.zeros((out.shape[0], 2))
+    path[1:] = np.cumsum(velocity[1:, root] / float(fps), axis=0)
+    out[:, root, 6:8] = path
+    return out
+
+
 CONTROL_ROOT_MAX_H = 0.05      # a control bone sits at the ground: within this share of the rig's height of its lowest joint
 
 

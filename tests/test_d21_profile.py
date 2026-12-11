@@ -644,3 +644,30 @@ def test_a_walk_whose_caption_names_terrain_or_another_gait_is_not_a_plain_walk(
     assert kept == {"cmu-01-plain", "100style-Skip_FW"}                 # 100STYLE's phrase carries its gait
     dropped = [json.loads(line) for line in (tmp_path / "dropped.jsonl").read_text(encoding="utf-8").splitlines()]
     assert {d["take_id"] for d in dropped if d["reason"].startswith("caption names")} == {"cmu-02-terrain", "a2c-03-skip"}
+
+
+def test_a_measured_reading_labels_each_window_and_a_phrase_and_held_item_reach_the_row(tmp_path: Path) -> None:
+    """RoboMoCap (11 December): a take that changes action is read ``measured`` and each window gets its measured
+    action; a carrying walk's reading says so in a phrase and names the box, so its caption is not a plain walk's and
+    a gait word in the task text ("march") no longer drops it."""
+    configure(tmp_path)
+    for n in range(4):
+        spec = make_rig("humanoid", seed=n)
+        _save_clip(tmp_path, "robomocap", f"rm-{n}", f"p{n}", spec, _walk_then_stand(spec), "Walk; stop; stand.")
+    _save(tmp_path, "robomocap", "rm-box", "p9", "humanoid", parse(WALK)[0], "March across the room with the box.", seed=9)
+    readings = [{"take_id": f"rm-{n}", "action": "measured", "style": "neutral"} for n in range(4)]
+    readings.append({"take_id": "rm-box", "action": "walk_forward", "style": "neutral",
+                     "phrase": "carrying a box in both hands", "props": [{"category": "box", "hand": "both",
+                                                                           "grip": "two_hand"}]})
+    (tmp_path / "caption_ai.jsonl").write_text("".join(json.dumps(r) + "\n" for r in readings), encoding="utf-8")
+    summary = P.run(sorted((tmp_path / "converted").glob("*")), overwrite=True)
+    rows = [json.loads(line) for line in (tmp_path / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+    measured = [r for r in rows if r["take_id"].startswith("rm-") and r["take_id"] != "rm-box"]
+    assert {"walk_forward", "idle"} <= {r["action"] for r in measured}
+    assert all(r["text"]["caption_ai"]["label_source"] == "measured" for r in measured)
+    assert summary["reading"]["measured_reading"] == 4
+    box = [r for r in rows if r["take_id"] == "rm-box"]
+    assert box and all(r["text"]["caption_canonical"].endswith(", carrying a box in both hands.") for r in box)
+    assert all(r["props"] == [{"category": "box", "hand": "both", "grip": "two_hand"}] for r in box)
+    with pytest.raises(ValueError, match="lower-case words only"):
+        P.reading_phrase({"phrase": "Carrying 2 boxes"})

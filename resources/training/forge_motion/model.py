@@ -185,7 +185,7 @@ class Block(nn.Module):
 
 class MotionTransformer(nn.Module):
     def __init__(self, dim: int = 384, heads: int = 6, depth: int = 8, *, out_channels: int = CHANNELS, use_text: bool = True,
-                 v2: bool = False, paired_props: bool = False):
+                 v2: bool = False, paired_props: bool = False, styles: int = 0):
         super().__init__()
         if paired_props and not v2:
             raise ValueError("Paired prop conditioning requires T2 v2")
@@ -220,6 +220,15 @@ class MotionTransformer(nn.Module):
         nn.init.zeros_(self.final_mod[-1].bias)
         nn.init.zeros_(self.output.weight)
         nn.init.zeros_(self.output.bias)
+        # The style input (plan R2, 11 December; ``styles.py``): index 0 is no style and adds nothing. Built last and
+        # only when asked, so a model without it keeps its layers and random stream.
+        self.style = None
+        if styles:
+            with torch.random.fork_rng(devices=[]):
+                self.style = nn.Embedding(styles, dim, padding_idx=0)
+                nn.init.normal_(self.style.weight, std=0.02)
+                with torch.no_grad():
+                    self.style.weight[0].zero_()
         self.prop_pair = None
         if paired_props:
             # Keep the shared layers and random stream identical for matched-seed runs.
@@ -239,7 +248,7 @@ class MotionTransformer(nn.Module):
 
     def forward(self, x, t, *, skeleton, names, graph, joint_mask, frame_mask, text=None, has_text=None,
                 text_tokens=None, text_token_mask=None, family=None, loop=None, known=None, known_x=None,
-                prop_category=None, prop_hand=None):
+                prop_category=None, prop_hand=None, style=None):
         """v1 uses ``text``; v2 also uses ``text_tokens`` (B, L, 512) with ``text_token_mask`` (B, L), ``family`` (B,)
         indices, ``loop`` (B,) flags, ``known`` (B, T) with ``known_x`` (B, T, J, 12), the clamped frames, and the held
         items as ``prop_category`` and ``prop_hand`` (B, MAX_PROPS) indices (0: none)."""
@@ -262,6 +271,8 @@ class MotionTransformer(nn.Module):
         else:
             if family is not None:
                 cond = cond + self.family(family)
+            if style is not None and self.style is not None:
+                cond = cond + self.style(style).to(cond.dtype)
             if loop is not None:
                 cond = cond + loop[:, None].to(cond.dtype) * self.loop_flag[None]
             if prop_category is not None:
@@ -297,7 +308,7 @@ class FlowT2(nn.Module):
     left out of the flow loss, so the model learns to fill the rest; ``loop_loss_weight`` adds the loop seam loss.
     """
 
-    V2_INPUTS = ("text_tokens", "text_token_mask", "family", "loop", "prop_category", "prop_hand")
+    V2_INPUTS = ("text_tokens", "text_token_mask", "family", "loop", "prop_category", "prop_hand", "style")
 
     def __init__(self, **kwargs):
         super().__init__()
@@ -394,6 +405,8 @@ class FlowT2(nn.Module):
                           joint_mask=batch["joint_mask"], frame_mask=batch["frame_mask"], text=batch["text"], **extra)
             conditional = self.net(x, t, has_text=ones, **kwargs)
             if cfg != 1.0:
+                if "style" in kwargs:                    # guidance moves away from no prompt and no style
+                    kwargs = {**kwargs, "style": torch.zeros_like(kwargs["style"])}
                 unconditional = self.net(x, t, has_text=0 * ones, **kwargs)
                 velocity = unconditional + cfg * (conditional - unconditional)
             else:

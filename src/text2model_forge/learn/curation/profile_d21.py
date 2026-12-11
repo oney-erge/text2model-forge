@@ -82,6 +82,8 @@ BATCH = 40                                                # 8.0a step 4
 # Sources with no text to read (ids only: the motion-matching data, SAM) are labelled window by window from
 # measurement; the data AI looks at a rendered sample of 20 windows instead of reading them.
 MEASURED_SOURCES = {"motion-matching-env", "sam"}
+# A reading may say ``measured``: the take changes action, so each window is labelled by measurement (11 December).
+MEASURED_READING = "measured"
 TURN_DEG_MIN, TURN_RANGE_MAX_H = 90.0, 0.5                # ruled: a turn is at least 90 degrees within 0.5 h of root range
 # The idle rule is D1.1's (thresholds v1.1r1, 7A.2), not a new one:
 IDLE_RANGE_MAX_H, IDLE_HEADING_MAX_DEG, IDLE_CONTACT_MIN = 0.06, 30.0, 0.90
@@ -91,7 +93,10 @@ CONTACT_H, CONTACT_SPEED_H_S = 0.02, 0.15
 # source may give by measurement, and the checks a measured window must pass. A window that fails is dropped with its
 # reason (it has no text to read; the 20-window visual sample per action still checks what is kept).
 MEASURED_ACTIONS = {"motion-matching-env": {"walk_forward", "run", "turn", "idle"},
-                    "sam": {"turn", "idle"}}                   # SAM is reactions to sounds: its "walks" are not walks
+                    "sam": {"turn", "idle"},                   # SAM is reactions to sounds: its "walks" are not walks
+                    # Reviewer, 11 December: RoboMoCap windows are measured only where the reader marked a walking or
+                    # running task ``measured`` (walk, stop, turn, walk on); its manipulation tasks are never measured.
+                    "robomocap": {"walk_forward", "run", "turn", "idle"}}
 WALK_PACE_H_S = 0.3                                            # a frame walks when its pace along the facing (0.5 s mean) is this
 WALK_SHARE_MIN = 0.5                                           # a measured walk walks in at least this share of its frames
 IDLE_UPPER_MAX_H = 0.10                                        # a measured idle's hands and head move at most this (facing frame)
@@ -718,11 +723,25 @@ def speed_words(rows: list[Row]) -> None:
             row.measurement["speed_word"] = words
             # 100STYLE's own style, as a phrase (8.0a item 9): the closed style list misses most of its 100 styles.
             phrase = T.style_phrase_100style(row.take.caption) if row.take.source_id == "100style" else None
+            # A reading may describe what the body does besides the action, in words ("carrying a box in both
+            # hands"; RoboMoCap, 11 December): a walk with a box is not a plain walk, and its caption says so.
+            phrase = phrase or reading_phrase(row.caption_ai)
             row.caption = T.caption(family, action, style=row.style, speed=words,
                                     direction="" if row.measurement["in_place"] else row.measurement["direction"],
                                     turn_deg=row.measurement["turn_deg"], subject=subject_for(row.take, family),
                                     phrase=phrase or "")
             persona_captions(row, words, phrase or "")
+
+
+def reading_phrase(reading: dict[str, Any] | None) -> str | None:
+    """The reading's ``phrase``: lower-case words only, or None."""
+    phrase = (reading or {}).get("phrase")
+    if not isinstance(phrase, str) or not phrase.strip():
+        return None
+    phrase = phrase.strip().rstrip(".")
+    if re.search(r"[0-9()]", phrase) or phrase != phrase.lower():
+        raise ValueError(f"a reading's phrase must be lower-case words only: {phrase!r}")
+    return phrase
 
 
 def style_100(caption: str) -> str | None:
@@ -778,6 +797,8 @@ def _row_json(row: Row, path: Path, sha: str, rights: dict[str, Any], handcheck:
         "profile": PROFILE, "row_id": row.row_id, "window_id": row.row_id, "action": row.action,
         "compat_action": "walk_in_place" if row.action == "walk_forward" and row.measurement["in_place"] else row.action,
         "secondary": row.secondary, "style": row.style, "in_place": bool(row.measurement["in_place"]),
+        # Held items the reading names (11B D7.8's form: category, hand, grip): T2's prop tokens.
+        "props": [dict(p) for p in (row.caption_ai or {}).get("props") or []],
         "family": row.family, "anatomy": row.anatomy, "tier": T.tier_of(row.family, row.action),
         "source_id": take.source_id, "take_id": take.take_id, "performer_id": take.performer_id, "rig_id": take.rig_id,
         "group_id": row.group_id, "split": row.split, "subset": row.subset,
@@ -889,11 +910,22 @@ def run(converted_dirs: list[Path], *, prepare: bool = False, seed: int = 1729, 
             review.append({"take_id": take.take_id, "reason": "not read yet (caption_ai.jsonl)"})
             continue
         action = str(reading.get("action", "other"))
+        if action == MEASURED_READING:
+            # The reader saw a take that changes action (walk, stop, turn, walk on; RoboMoCap, 11 December): each
+            # window is labelled by measurement, as for a source with no text (8.0a item 8).
+            agreement["measured_reading"] += 1
+            if notes:
+                review.append({"take_id": take.take_id, "reason": "; ".join(notes), "family": family, "rows_kept": True})
+            made, cut = windows_of(take, None, {**reading, "style": reading.get("style", "neutral")}, family, anatomy, True,
+                                   notes)
+            rows += made
+            dropped += cut
+            continue
         if action not in T.ACTIONS:
             dropped.append({"take_id": take.take_id, "reason": f"action {action!r} is not in the taxonomy (step 8)"})
             agreement["other"] += 1
             continue
-        if (T.ACTIONS[action].locomotion and take.source_id not in STYLE_PHRASE_SOURCES
+        if (T.ACTIONS[action].locomotion and take.source_id not in STYLE_PHRASE_SOURCES and not reading_phrase(reading)
                 and NOT_PLAIN_LOCOMOTION.search(take.caption or "")):
             dropped.append({"take_id": take.take_id, "reason": f"caption names a gait, apparatus or terrain {action} does not "
                                                                f"cover (6A ruling): {take.caption[:60]!r}"})

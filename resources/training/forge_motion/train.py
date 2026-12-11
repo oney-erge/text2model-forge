@@ -37,8 +37,10 @@ import torch
 
 from text2model_forge.learn.sources import weights_licence
 
-from .data import (WindowDataset, add_token_states, build_cache, collate, compute_stats, denormalize, embed_cache,
-                   embed_text_tokens, load_stats, manifest_split, normalize, skeleton_root)
+from text2model_forge.learn.motion_features import from_heading
+
+from .data import (WindowDataset, add_token_states, as_mode, build_cache, collate, compute_stats, denormalize,
+                   embed_cache, embed_text_tokens, load_stats, manifest_split, normalize, skeleton_root)
 from .families import family_index, prop_tokens
 from .features import CHANNELS
 from .model import Critic, FlowT2, count_parameters
@@ -345,7 +347,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           known_probability: float = 0.3, persona_probability: float | None = None,
           prop_dropout: float | None = None, balanced_sampling: bool = False, paired_props: bool = False,
           pause_file: Path | None = None, compile_model: bool = False, power_target_w: float | None = None,
-          contact_loss_weight: float = 0.0) -> dict:
+          contact_loss_weight: float = 0.0, root_mode: str = "world", style_tokens: bool = False,
+          style_dropout: float = 0.3) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -402,7 +405,18 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     keep_awake(True)
     torch.manual_seed(seed)
     if kind == "t2":
-        v2_options = dict(v2=v2, joint_budget=joint_budget, known_probability=known_probability)
+        v2_options = dict(v2=v2, joint_budget=joint_budget, known_probability=known_probability, root_mode=root_mode)
+        # Plan R2 (11 December): heading-frame features have their own statistics, made once per cache; the style
+        # input reads a vocabulary of the train rows' styles (``styles.py``).
+        ensure_stats(Path(cache), root_mode, index)
+        style_vocab = None
+        if style_tokens:
+            if not v2:
+                raise ValueError("the style input needs T2 v2")
+            from .styles import vocabulary
+
+            style_vocab = vocabulary([c for c in index["clips"] if c.get("split", "train") == "train"])
+            v2_options.update(styles=style_vocab, style_dropout=style_dropout)
         if persona_probability is not None:
             v2_options["persona_probability"] = persona_probability
         if prop_dropout is not None:
@@ -410,7 +424,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         # The contact term (model.contact_loss) needs each item's ground contacts; validation stays the plain flow loss,
         # so runs with and without it compare on one number.
         dataset = WindowDataset(cache, split="train", contacts=contact_loss_weight > 0, **v2_options)
-        model = FlowT2(dim=dim, depth=depth, heads=heads, v2=v2, paired_props=paired_props).to(device)
+        model = FlowT2(dim=dim, depth=depth, heads=heads, v2=v2, paired_props=paired_props,
+                       styles=len(style_vocab) if style_vocab else 0).to(device)
         validation = WindowDataset(cache, split="val", **v2_options) if manifest_split(index) else None
     else:
         dataset = CorruptionDataset(cache)
@@ -473,7 +488,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             licence = {"use": "research", "sources": {**licence.get("sources", {}), **parent.get("sources", {})}}
         log(f"initialised from {init_from} (licence now {licence['use']})")
     meta = {"kind": kind, "dim": dim, "depth": depth, "heads": heads, "v2": v2, "parameters": count_parameters(model),
-            "paired_props": paired_props,
+            "paired_props": paired_props, "root_mode": root_mode if kind == "t2" else "world", "fps": 30.0,
+            "styles": style_vocab if kind == "t2" else None,
             "cache": str(Path(cache).resolve()), "licence": licence, "window": getattr(dataset, "window", 60),
             "split_source": index.get("split_source", "random-skeleton"),
             "manifest_sha256": index.get("manifest_sha256"), "splits_sha256": index.get("splits_sha256"),
@@ -732,15 +748,28 @@ def joint_texts(spec, meta: dict) -> list[str]:
     return [(j.description or j.semantic or j.joint_id).split(" (")[0] for j in spec.joints]
 
 
+def ensure_stats(cache: Path, root_mode: str, index: dict) -> None:
+    """The cache's statistics for ``root_mode``, made like its world ones (same root and family options) if missing."""
+    from .data import compute_stats, stats_file
+
+    if (cache / stats_file(root_mode)).exists():
+        return
+    with np.load(cache / "stats.npz") as data:
+        separate = "root_mean" in data.files
+        family = any(k.startswith("root_mean__") for k in data.files)
+        window = int(data["window"]) if "window" in data.files else int(index.get("window", 60))
+    compute_stats(cache, window=window, separate_root=separate, family_root=family, root_mode=root_mode)
+
+
 def load_generator(run: Path, checkpoint: str | None = None, device: str = "cuda") -> tuple[FlowT2, dict, dict, Path]:
     meta = json.loads((run / "meta.json").read_text(encoding="utf-8"))
     path = resolve_checkpoint(run, checkpoint)
     state = torch.load(path, map_location="cpu", weights_only=True)
     model = FlowT2(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"], v2=bool(meta.get("v2", False)),
-                   paired_props=bool(meta.get("paired_props", False))).to(device)
+                   paired_props=bool(meta.get("paired_props", False)), styles=len(meta.get("styles") or [])).to(device)
     model.load_state_dict(state["ema"])
     model.eval()
-    return model, meta, load_stats(Path(meta["cache"])), path
+    return model, meta, load_stats(Path(meta["cache"]), meta.get("root_mode", "world")), path
 
 
 def _prompt_inputs(model: FlowT2, meta: dict, specs_prompts: list[tuple], device: str, text_cache: dict) -> None:
@@ -760,7 +789,8 @@ def _prompt_inputs(model: FlowT2, meta: dict, specs_prompts: list[tuple], device
 
 
 def _request_batch(model: FlowT2, meta: dict, stats: dict, spec, prompt: str, *, frames: int, text_cache: dict,
-                   prop_joints: list[str] | None, loop: bool, prefix: np.ndarray | None, props: list[dict] | None) -> dict:
+                   prop_joints: list[str] | None, loop: bool, prefix: np.ndarray | None, props: list[dict] | None,
+                   style: str | None = None) -> dict:
     """One request's model inputs, a batch of one (numpy). A rig with a control bone above the pelvis is sampled without it
     (every human training clip has the pelvis on top); ``features_to_clip`` puts the bone back."""
     from text2model_forge.learn.motion_features import without_control_root
@@ -786,11 +816,17 @@ def _request_batch(model: FlowT2, meta: dict, stats: dict, spec, prompt: str, *,
                      family=np.array([family_index(spec.family)], np.int64), loop=np.array([float(loop)], np.float32))
         categories, hands = prop_tokens(props)                   # what the asset holds (the Character Card's items)
         batch.update(prop_category=np.array([categories], np.int64), prop_hand=np.array([hands], np.int64))
+        if meta.get("styles"):
+            from .styles import index_of, prompt_style
+
+            wanted = style if style is not None else prompt_style(prompt, spec.family or "humanoid")
+            batch["style"] = np.array([index_of(meta["styles"], wanted)], np.int64)
         if prefix is not None:
             known = np.zeros((1, frames), np.float32)
             known[0, :len(prefix)] = 1.0
             known_x = np.zeros((1, frames, len(spec.joints), CHANNELS), np.float32)
-            known_x[0, :len(prefix)] = normalize(np.asarray(prefix, np.float32), stats, root, spec.family)
+            given = as_mode(np.asarray(prefix, np.float32), root, meta.get("root_mode", "world"))
+            known_x[0, :len(prefix)] = normalize(given, stats, root, spec.family)
             batch.update(known=known, known_x=known_x)
     batch["_root"] = root
     return batch
@@ -821,7 +857,7 @@ def generate_batch(model: FlowT2, meta: dict, stats: dict, requests: list[dict],
     _prompt_inputs(model, meta, [(r["spec"], r["prompt"]) for r in requests], device, text_cache)
     built = [_request_batch(model, meta, stats, r["spec"], r["prompt"], frames=frames, text_cache=text_cache,
                             prop_joints=r.get("prop_joints"), loop=bool(r.get("loop", False)), prefix=r.get("prefix"),
-                            props=r.get("props")) for r in requests]
+                            props=r.get("props"), style=r.get("style")) for r in requests]
     groups: dict[tuple, list[int]] = {}
     for n, (request, inputs) in enumerate(zip(requests, built)):
         key = tuple(sorted((k, v.shape) for k, v in inputs.items() if k != "_root"))   # items are independent
@@ -840,7 +876,10 @@ def generate_batch(model: FlowT2, meta: dict, stats: dict, requests: list[dict],
             x = x.float().cpu().numpy()
             for row, n in enumerate(chunk):
                 spec = requests[n]["spec"]
-                results[n] = denormalize(x[row], stats, built[n]["_root"], spec.family)
+                features = denormalize(x[row], stats, built[n]["_root"], spec.family)
+                if meta.get("root_mode", "world") != "world":            # callers always get world features
+                    features = from_heading(features, built[n]["_root"], float(meta.get("fps", 30.0)))
+                results[n] = features
     return results
 
 
