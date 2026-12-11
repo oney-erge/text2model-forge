@@ -164,6 +164,49 @@ def in_place(loop: MotionClip) -> MotionClip:
 
 # --------------------------------------------------------------------------- GLB
 
+ALIGNED = ("walk_forward", "jog", "run")     # forward locomotion whose path is turned to the body's facing
+ALIGN_MIN_DEG = 2.0
+
+
+def align_travel(spec: ArticulationSpec, clip: MotionClip, *, window_s: float = 1.0) -> tuple[MotionClip, float]:
+    """A forward walk's path turned about its start to the body's facing (the hips' facing averaged over the first
+    second, as the exam reads it), and the turn in degrees. Run 9 walked straight but 4-22 degrees off its facing, a
+    crab walk; training walks are within 1.6 (reviewer, 11 December). Feet are planted again after (``plant_feet``)."""
+    from text2model_forge.articulation.motion import clip_world, joint_positions
+
+    sem = {j.semantic: n for n, j in enumerate(spec.joints) if j.semantic}
+    if not {"thigh_l", "thigh_r"} <= set(sem):
+        return clip, 0.0
+    p = joint_positions(clip_world(spec, clip))
+    lateral = p[:, sem["thigh_l"], :2] - p[:, sem["thigh_r"], :2]
+    angles = np.unwrap(np.arctan2(lateral[:, 1], lateral[:, 0]))
+    n = max(1, min(clip.frames, int(round(window_s * clip.fps))))
+    facing = float(angles[:n].mean()) - np.pi / 2               # forward is the hip line turned a quarter clockwise
+    root = clip.root_translation[:, :2] - clip.root_translation[:1, :2]
+    if float(np.linalg.norm(root[-1])) < 0.25 * standing_height(spec):
+        return clip, 0.0                                          # hardly travels: nothing to align
+    turn = float(np.arctan2(np.sin(facing - np.arctan2(root[-1, 1], root[-1, 0])),
+                            np.cos(facing - np.arctan2(root[-1, 1], root[-1, 0]))))
+    if abs(np.degrees(turn)) < ALIGN_MIN_DEG:
+        return clip, 0.0
+    c, s_ = np.cos(turn), np.sin(turn)
+    path = clip.root_translation.copy()
+    path[:, 0] = clip.root_translation[0, 0] + c * root[:, 0] - s_ * root[:, 1]
+    path[:, 1] = clip.root_translation[0, 1] + s_ * root[:, 0] + c * root[:, 1]
+    return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=clip.rotations, root_translation=path,
+                      name=clip.name, source=clip.source, licence=clip.licence), float(np.degrees(turn))
+
+
+def finish_for_delivery(spec: ArticulationSpec, action: str, clip: MotionClip) -> MotionClip:
+    """What delivery does to a sampled clip before it is checked and handed over: a forward walk's path turned to its
+    facing, then feet planted (``ik.plant_feet``)."""
+    from text2model_forge.articulation.ik import plant_feet
+
+    if action in ALIGNED:
+        clip, _ = align_travel(spec, clip)
+    return plant_feet(clip, spec)
+
+
 def warrior_asset(root: Path | None = None) -> dict:
     """The warrior as a typed asset: textured source, centred joints, voxel weights, rigid sword, cloth cape."""
     from text2model_forge.articulation.compose import typed_binding

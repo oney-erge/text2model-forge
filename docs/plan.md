@@ -2651,7 +2651,11 @@ humanoid bodies): walk forward passes on 1 of 4 (the model walks straight but 4-
 walk; training walks are within 1.6 degrees), the mannequin's jump fails, and slither and the dragon's landing slipped.
 Characters: contrast 25%, unseen words 31%. By the owner's rule, training stops here. The product uses
 `forge_motion.animate` (the model's sample when it passes the action's rule, else the library's clip, which covers
-walk, walk in place, idle, run, jump, turn and strike on all four bodies); characters move to a style lookup.
+walk, walk in place, idle, run, jump, turn and strike on all four bodies); characters move to a style lookup. The
+library also covers slither, both landings, trot and the quadruped walk on the frozen creature bodies, and dives (the
+family's glide dived). Delivery turns a forward walk's path to the body's facing before planting the feet
+(`deliver.align_travel`, `finish_for_delivery`): on run 9's saved clips the walk then passes 3 of 3 seeds on all four
+humanoid bodies (sampled: 1, 0, 2 and 1), runs stay 3 of 3, and the picture shows a walk going where it faces.
 
 Order: 2 and 3 are caption and recipe changes; 1 and 4 regenerate D6 cells; 5 is a reader change with its own test;
 they go into run 9 together with run 8's outcome. Each is proven on frozen inputs first, as above.

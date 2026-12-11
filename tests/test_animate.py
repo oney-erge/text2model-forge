@@ -64,3 +64,32 @@ def test_the_library_walks_in_place_from_walk_cycles_and_strikes_with_its_weapon
     in_place = A.library_recipes("humanoid", "walk_in_place")
     assert in_place and all(r.action == "walk_forward" and not r.walk and r.travel is None for r in in_place)
     assert {r.key for r in A.library_recipes("humanoid", "attack_strike")} >= {"strike_sword"}
+
+
+def test_a_crab_walk_is_turned_to_its_facing_and_a_straight_or_stationary_one_is_left_alone() -> None:
+    """Run 9 walked straight but 4-22 degrees off its facing; delivery turns the path to the facing (11 December)."""
+    from forge_motion.deliver import align_travel
+    from forge_motion.exam import measure
+
+    spec = make_rig("humanoid", seed=8)
+    rest = MotionClip.rest(spec)
+
+    def walk(angle_deg: float, length: float = 3.0) -> MotionClip:
+        path = np.zeros((120, 3))
+        a = np.radians(angle_deg)                                    # 0: straight ahead (-Y)
+        path[:, 0] = np.sin(a) * np.linspace(0.0, length, 120)
+        path[:, 1] = -np.cos(a) * np.linspace(0.0, length, 120)
+        return MotionClip(fps=30.0, joint_ids=rest.joint_ids, rotations=np.repeat(rest.rotations, 120, axis=0),
+                          root_translation=path)
+
+    crab = walk(15.0)
+    assert measure(spec, crab)["lateral_h"] > 0.15
+    fixed, turned = align_travel(spec, crab)
+    assert abs(turned + 15.0) < 0.5 and measure(spec, fixed)["lateral_h"] < 0.02
+    assert align_travel(spec, walk(0.0))[1] == 0.0                   # already straight
+    assert align_travel(spec, walk(15.0, length=0.1))[1] == 0.0      # hardly travels
+
+
+def test_the_library_dives_from_the_familys_glide() -> None:
+    dives = A.library_recipes("dragon", "dive")
+    assert [r.edit for r in dives] == ["dive"] and dives[0].airborne

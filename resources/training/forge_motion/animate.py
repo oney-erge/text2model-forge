@@ -27,7 +27,7 @@ LIBRARY_TRIES = 3              # variants of each library recipe tried before th
 
 def library_recipes(family: str, action: str) -> list:
     """The generator's plain recipes for the action (no held item, no body restriction, no persona), else any of its
-    recipes for the action. A walk in place is
+    recipes for the action; a dive, the family's glide dived (``creature_edits.dive``). A walk in place is
     a walk cycle with no travel added (Mesh2Motion's cycles are made in place)."""
     from dataclasses import replace
 
@@ -40,6 +40,10 @@ def library_recipes(family: str, action: str) -> list:
         plain = [r for r in recipes if r.action == wanted]
     if action == "walk_in_place":
         return [replace(r, walk=False, travel=None, speed_words=False, name=f"{r.key}_in_place") for r in plain if r.walk]
+    if action == "dive" and not plain and "glide" in v3.RECIPES.get(family, {}):
+        # The dives set's recipe (train/d6-v3-dives): the family's glide, nose down on a falling path.
+        glide = v3.RECIPES[family]["glide"]
+        return [replace(glide, action="dive", edit="dive", envelope=False, checks=("no_glitch", "smooth"), name="dive")]
     return plain
 
 
