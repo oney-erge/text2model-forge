@@ -3,8 +3,9 @@
 The model's samples come first, each scored by the exam's own rule for the action (``exam_rules.score``). When none
 passes, the action's library clip is made instead: the generator that made the synthetic training data
 (``learn.synth.v3``), a CC0 Mesh2Motion reference moved onto the rig, accepted by its own checks and scored by the
-same rule. A clip that fails a rule is never returned. An action with no rule is returned from the model, marked
-unchecked.
+same rule. A clip that fails a rule is never returned. An action no rule reads takes the library's hand-made clip
+when it has one, else the model's sample; either way it is marked unchecked (11 December: the model's death was
+handed over unread while the library had a hand-made one).
 
     result = animate(spec, family, action, prompt, sample=sample, references=references)
     result["clip"], result["source"] ("character" | "model" | "library" | None), result["checked"], result["tried"]
@@ -96,12 +97,12 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
             return {"clip": clip, "source": "model", "seed": s, "checked": True, "rule": verdict["rule"], "tried": tried}
         if verdict["pass"] is None and unchecked is None:
             unchecked = (s, clip)
-    if unchecked is not None:                          # no rule reads this action: the model's own, marked unchecked
-        return {"clip": unchecked[1], "source": "model", "seed": unchecked[0], "checked": False, "rule": None,
-                "tried": tried}
     from text2model_forge.learn.synth import v3
 
     recipes = library_recipes(family, action)
+    if unchecked is not None and not recipes:      # no rule reads this action and the library has none: the model's
+        return {"clip": unchecked[1], "source": "model", "seed": unchecked[0], "checked": False, "rule": None,
+                "tried": tried}
     if recipes:
         references = references if references is not None else library_references(family)
         rng = np.random.default_rng(seed)
@@ -123,5 +124,8 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
                 if ok and verdict["pass"] is not False:
                     return {"clip": clip, "source": "library", "recipe": recipe.key, "reference": params.get("reference"),
                             "checked": verdict["pass"] is True, "rule": verdict["rule"], "tried": tried}
+    if unchecked is not None:                      # the library could not make one either
+        return {"clip": unchecked[1], "source": "model", "seed": unchecked[0], "checked": False, "rule": None,
+                "tried": tried}
     return {"clip": None, "source": None, "checked": False, "rule": None, "tried": tried,
             "why": "no model sample passed the action's rule and the library had no clip that did"}

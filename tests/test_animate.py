@@ -53,8 +53,9 @@ def test_a_clip_that_fails_its_rule_is_never_handed_over(monkeypatch) -> None:
     assert out["clip"] is None and out["source"] is None and "why" in out
 
 
-def test_an_action_no_rule_reads_comes_from_the_model_marked_unchecked(monkeypatch) -> None:
+def test_an_action_no_rule_reads_comes_from_the_model_marked_unchecked_when_the_library_has_none(monkeypatch) -> None:
     monkeypatch.setattr(A, "score", _rule(set(), unruled={1.0, 2.0, 3.0}))
+    monkeypatch.setattr(A, "library_recipes", lambda family, action: [])
     out = A.animate(make_rig("humanoid", seed=1), "humanoid", "dance", "A person dances.",
                     sample=lambda spec, prompt, seed: _clip(float(seed)), references={})
     assert out["source"] == "model" and out["checked"] is False and out["seed"] == 1
@@ -155,3 +156,13 @@ def test_the_assets_own_check_refuses_a_clip_and_the_next_source_is_tried(monkey
                     sample=lambda spec, prompt, seed: _clip(1.0), references={}, character=False, accept=refuse_model)
     assert out["source"] == "library" and all(t.get("refused") == "wrong hand" for t in out["tried"] if t["source"] == "model")
     assert seen["allow_mirror"] is False
+
+
+def test_an_action_no_rule_reads_takes_the_librarys_hand_made_clip_over_an_unread_sample(monkeypatch) -> None:
+    """11 December: the model's death was handed over unread while the library had a hand-made one."""
+    monkeypatch.setattr(A, "score", _rule(set(), unruled={1.0, 9.0}))
+    monkeypatch.setattr(v3, "make_variant", lambda recipe, refs, spec, family, rng, on_rig, **kw: (_clip(9.0), {"reference": "r:die"}))
+    monkeypatch.setattr(v3, "accept", lambda recipe, spec, clip, family, params: (True, [], {}))
+    out = A.animate(make_rig("humanoid", seed=1), "humanoid", "die", "A person collapses and dies.",
+                    sample=lambda spec, prompt, seed: _clip(1.0), references={}, character=False)
+    assert out["source"] == "library" and out["checked"] is False and out["reference"] == "r:die"
