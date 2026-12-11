@@ -2669,6 +2669,14 @@ arms out, the elf steps lightly, the plain person walks; they read as six differ
 first character's signs against the second's, two thirds of 8-11 qualities) is blunt for two styled walks; it is
 reported as it stands.
 
+**The command (11 December).** `python -m forge_motion.make_motion --rig RIG --prompt "..." --out OUT [--run RUN]
+[--glb]`: a frozen exam rig, a spec JSON or a Blender file; the action read from the sentence (keywords, "in place", a
+character's own verb such as "lumbers"); every clip through `animate`. Live with run 9 on the GPU, 2-10 s each: "An
+ogre walks forward." on the warrior (character, big steps), "The warrior swings a sword." (character, strike, textured
+GLB exported and reimported cleanly), "A person walks forward." on the mannequin (model, path aligned; one leg kicks
+far back in the last frames: it passes the rule, its quality is marginal), "A person walks in place." on forge-l1-01
+(library), "A dragon dives through the air." (model, nose down), "A cyclops lumbers forward." (the ogre's walk).
+
 Order: 2 and 3 are caption and recipe changes; 1 and 4 regenerate D6 cells; 5 is a reader change with its own test;
 they go into run 9 together with run 8's outcome. Each is proven on frozen inputs first, as above.
 

@@ -126,3 +126,13 @@ def test_a_named_character_gets_its_own_checked_clip_first_and_falls_back_withou
     out = A.animate(rig, "humanoid", "walk_forward", "A zombie walks forward.", character=False,
                     sample=lambda spec, prompt, seed: _clip(1.0), references={})
     assert out["source"] == "model" and seen == ["zombie", "ogre"]
+
+
+def test_a_sentence_names_its_action_a_walk_in_place_and_a_characters_own_verb() -> None:
+    from forge_motion.make_motion import action_of
+
+    assert action_of("The warrior swings a sword.", "humanoid") == "attack_strike"
+    assert action_of("The knight walks in place.", "humanoid") == "walk_in_place"
+    assert action_of("A cyclops lumbers forward.", "humanoid") == "walk_forward"   # the ogre's verb
+    assert action_of("A dragon dives through the air.", "dragon") == "dive"
+    assert action_of("Something happens.", "humanoid") is None
