@@ -2632,6 +2632,18 @@ library clip) rely on the model, which passes wave on 4 of 4 and fall on 3. Deci
 52 frozen cases, and walk, strike, run and jump on all four humanoid bodies; run 8's character pairs above 25%, else
 characters move to a style lookup (archetype to its 100STYLE seed style) instead of more training.
 
+**Run 8 and the walk cell (11 December).** Run 8 (persona styles): 31 of 52 frozen cases (run 7: 32); character
+pairs 12.5%, under the 25% line, so characters move to a style lookup. Its pictures showed why the character exam
+could not pass: on the plain L1 body every walk is hunched, "A person walks forward." included (lean 33 degrees; run 7
+29), while the warrior leans 10. Two data causes, fixed before run 9 (stopped in its cache build, no GPU used):
+the walk forward cell had about 100 rows saying "A person walks forward.", some of them hunched (100STYLE styles D2.1
+files as neutral, and the persona set said them plainly: now each says its style as D2.1 does, 0 plain); and the
+exam's walk measure took "forward" from the hips at frame 0, which swing each step, so straight synthetic walks read as
+drift (14 of 60 passed; 53 of 60 with the facing averaged over the first second, `exam.FACING_WINDOW_S`) and the
+relabel had called them curves. Re-scored from saved clips the measure changes little for the models (run 7 31, run 8
+32): their walks do drift. New `train/d7-characters/plain-walks`: 86 straight neutral walks and 154 idles on the body
+bank, each passing the exam's rule.
+
 Order: 2 and 3 are caption and recipe changes; 1 and 4 regenerate D6 cells; 5 is a reader change with its own test;
 they go into run 9 together with run 8's outcome. Each is proven on frozen inputs first, as above.
 

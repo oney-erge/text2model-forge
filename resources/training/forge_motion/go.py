@@ -87,7 +87,10 @@ RECIPES = {
                      "train/d7-characters/in-place",
                      # Dives made from each family's glide (CC0; plan "Fix plan after run 7", row 4, 11 December),
                      # board-reviewed. Skip with --skip-datasets d6-v3-dives.
-                     "train/d6-v3-dives/bird", "train/d6-v3-dives/dragon"],
+                     "train/d6-v3-dives/bird", "train/d6-v3-dives/dragon",
+                     # Plain walks and idles: 100STYLE's neutral style, straightened, on the body bank (CC BY 4.0;
+                     # 11 December), board-reviewed. Skip with --skip-datasets plain-walks.
+                     "train/d7-characters/plain-walks"],
         "run": "train/m4-t2-any",
         "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,
                   "family_root_stats": True, "text_tokens": True},

@@ -119,3 +119,33 @@ def test_a_trot_is_made_from_the_foxs_trot_and_the_horses_leaves_the_selection()
 
     assert v3.RECIPES["quadruped"]["trot"].sources() == ("fox:Trot",)
     assert RETIRED_REFERENCES["mesh2motion/horse:Trot"][0] == "trot"
+
+
+def test_a_straight_walk_whose_hips_swing_reads_straight_and_a_curve_still_curves() -> None:
+    """Forward was the hips' facing at frame 0; a walk's hips swing each step, so a straight 2 h walk read as 0.2 h of
+    drift (reviewer, 11 December: 14 of 60 synthetic walks passed the rule, 53 of 60 with the facing averaged)."""
+    from forge_motion.exam import measure
+
+    spec = make_rig("humanoid", seed=8)
+    rest = MotionClip.rest(spec)
+    t = np.linspace(0.0, 4.0, FRAMES)                                       # 4 s, a step cycle a second
+    root = next(i for i, j in enumerate(spec.joints) if j.parent_id is None)
+
+    def walk(yaw_deg: np.ndarray, path: np.ndarray) -> MotionClip:
+        rotations = np.repeat(rest.rotations, FRAMES, axis=0)
+        yaw = axis_angle_to_quat(np.tile([0.0, 0.0, 1.0], (FRAMES, 1)), np.radians(yaw_deg))
+        rotations[:, root] = quat_multiply(yaw, rotations[:, root])
+        return MotionClip(fps=30.0, joint_ids=rest.joint_ids, rotations=rotations, root_translation=path)
+
+    straight = np.zeros((FRAMES, 3))
+    straight[:, 1] = -np.linspace(0.0, 3.0, FRAMES)                         # 3 m: about 2 body heights
+    swing = 8.0 * np.cos(2 * np.pi * t)                                     # frame 0 at the swing's end
+    m = measure(spec, walk(swing, straight))
+    assert m["lateral_h"] <= 0.15 and m["heading_max_deg"] <= 30 and m["forward_h"] >= 1.5, m
+    turn = 70.0 * t / 4.0
+    curve = np.zeros((FRAMES, 3))
+    ang = np.radians(turn)
+    curve[:, 0] = np.cumsum(np.sin(ang)) * 3.0 / FRAMES
+    curve[:, 1] = -np.cumsum(np.cos(ang)) * 3.0 / FRAMES
+    m = measure(spec, walk(swing + turn, curve))
+    assert m["heading_max_deg"] > 30 or m["lateral_h"] > 0.15, m

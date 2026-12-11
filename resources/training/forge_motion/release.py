@@ -196,7 +196,7 @@ def propose_splits(rows: list[dict], window: int = 120) -> tuple[list[dict], set
 
 
 RELABEL_VERSION = ("2026-12-11: humanoid walk_forward, turn and wave labels read from the motion; walks in place kept "
-                   "and said as such; verb paraphrases; retired references")
+                   "and said as such; verb paraphrases; retired references; facing over the first second")
 # Reference clips whose motion is not their label, by reference -> (action, why). Their rows leave the selection under
 # ``--relabel``; with them gone, the holdout keeps the cell's remaining performance in training (it never empties a cell).
 RETIRED_REFERENCES = {

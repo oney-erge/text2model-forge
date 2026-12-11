@@ -52,6 +52,9 @@ def _lift_events(height: np.ndarray, *, rise: float = 0.02, rearm: float = 0.005
     return events
 
 
+FACING_WINDOW_S = 1.0       # about one step cycle
+
+
 def measure(spec: ArticulationSpec, clip: MotionClip) -> dict:
     """Locomotion measurements in body heights (h) and seconds, from the clip alone."""
     world = clip_world(spec, clip)[..., :3, 3]
@@ -65,10 +68,14 @@ def measure(spec: ArticulationSpec, clip: MotionClip) -> dict:
         forward = np.array([0.0, -1.0])
         heading = np.zeros(clip.frames)
     else:
-        forward = np.cross([0.0, 0.0, 1.0], -lateral[0])[:2]
-        forward = forward / max(np.linalg.norm(forward), 1e-9)
+        # The facing over the first FACING_WINDOW_S, and its change smoothed over as long: a walk's hips swing several
+        # degrees each step, and read at frame 0 they turned a straight 2 h walk into 0.2 h of drift (reviewer,
+        # 11 December: 14 of 60 synthetic walks passed, 53 of 60 with the facing averaged).
         angles = np.unwrap(np.arctan2(lateral[:, 1], lateral[:, 0]))
-        heading = angles - angles[0]
+        n = max(1, min(clip.frames, int(round(FACING_WINDOW_S * clip.fps))))
+        start = float(angles[:n].mean())
+        forward = np.array([np.sin(start), -np.cos(start)])
+        heading = np.convolve(angles, np.ones(n) / n, mode="valid") - start
     travel = root[-1, :2] - root[0, :2]
     side = np.array([-forward[1], forward[0]])
     path = np.linalg.norm(np.diff(root[:, :2], axis=0), axis=1).sum()
