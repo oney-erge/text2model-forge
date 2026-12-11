@@ -9,6 +9,8 @@ window) and changes only what the action needs:
   flare, and it settles again. Feet stay planted.
 - ``belly_up``: a fish rolls over, its tail stops beating, and it sinks.
 - ``fade``: a floating spirit's head and arms drop, its tail goes slack, and it sinks to the ground.
+- ``dive``: a glide pitched nose down (eased in over the first third) on a path that falls faster and faster, still
+  airborne at the end (reviewer, 11 December: no bird or dragon dive existed in training).
 
 A mirrored variant (``v3.make_variant``) turns or is hit the other way, so the caption reads the final direction.
 :func:`measure_edit` returns what an edit actually did, for the generator's own acceptance check. These checks say the
@@ -215,7 +217,27 @@ def fade(spec: ArticulationSpec, clip: MotionClip, family: str, rng: np.random.G
     return _clip(clip, rotations, root), {"slump_deg": round(slump, 1)}
 
 
-EDITS = {"turn": turn, "flinch": flinch, "belly_up": belly_up, "fade": fade}
+DIVE_PITCH_DEG = (20.0, 35.0)          # nose down, reached a third of the way in
+DIVE_DROP_H = (1.5, 2.5)               # body heights fallen over the window (the exam's dive rule asks 1.0)
+DIVE_END_H = 0.3                       # the lowest joint stays this high above the ground at the end
+
+
+def dive(spec: ArticulationSpec, clip: MotionClip, family: str, rng: np.random.Generator) -> tuple[MotionClip, dict]:
+    """A glide turned into a dive: nose down about the body's left axis (+X), falling along a steepening path."""
+    h = body_scale(spec)
+    t = np.linspace(0.0, 1.0, clip.frames)
+    pitch, drop = float(rng.uniform(*DIVE_PITCH_DEG)), float(rng.uniform(*DIVE_DROP_H))
+    rotations = clip.rotations.copy()
+    _turned(rotations, _root(spec), X, pitch * _ease(np.minimum(1.0, 3.0 * t)))      # +X: -Y (the nose) goes down
+    root = clip.root_translation.copy()
+    root[:, 2] -= drop * h * t ** 1.3
+    moved = _clip(clip, rotations, root)
+    lowest = joint_positions(clip_world(spec, moved))[..., 2].min(axis=1)
+    root[:, 2] += max(0.0, DIVE_END_H * h - float(lowest[-1]))
+    return _clip(clip, rotations, root), {"dive_pitch_deg": round(pitch, 1), "dive_drop_h": round(drop, 3)}
+
+
+EDITS = {"turn": turn, "flinch": flinch, "belly_up": belly_up, "fade": fade, "dive": dive}
 
 
 def apply(name: str, spec: ArticulationSpec, clip: MotionClip, family: str, rng: np.random.Generator,
@@ -268,6 +290,14 @@ def measure_edit(name: str, spec: ArticulationSpec, clip: MotionClip, params: di
         return True, "", numbers
     drop = float((root[0, 2] - root[-1, 2]) / h)
     numbers = {"drop_h": round(drop, 3)}
+    if name == "dive":
+        nose = quat_to_matrix(clip.rotations[-1, _root(spec)]) @ FORWARD
+        numbers["nose_down_deg"] = round(math.degrees(math.asin(float(np.clip(-nose[2], -1, 1)))), 1)
+        if numbers["nose_down_deg"] < 10.0:
+            return False, f"its nose points {numbers['nose_down_deg']} deg down", numbers
+        if drop < 1.0:
+            return False, f"it fell only {numbers['drop_h']} h", numbers
+        return True, "", numbers
     if name == "belly_up":
         up = quat_to_matrix(clip.rotations[-1, _root(spec)]) @ Z
         numbers["tilt_deg"] = round(math.degrees(math.acos(float(np.clip(up[2], -1, 1)))), 1)

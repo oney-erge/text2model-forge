@@ -81,7 +81,13 @@ RECIPES = {
                      "train/d6-v3/kaiju-style",
                      # Persona styles: the archetypes' 100STYLE styles on every body, with persona captions (CC BY 4.0;
                      # data plan 11E, 10 December), board-reviewed. Skip with --skip-datasets persona-style.
-                     "train/d7-characters/persona-style"],
+                     "train/d7-characters/persona-style",
+                     # Walks in place from Mesh2Motion's walk cycles (CC0; plan "Fix plan after run 7", row 2, 11 December),
+                     # board-reviewed. Skip with --skip-datasets in-place.
+                     "train/d7-characters/in-place",
+                     # Dives made from each family's glide (CC0; plan "Fix plan after run 7", row 4, 11 December),
+                     # board-reviewed. Skip with --skip-datasets d6-v3-dives.
+                     "train/d6-v3-dives/bird", "train/d6-v3-dives/dragon"],
         "run": "train/m4-t2-any",
         "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,
                   "family_root_stats": True, "text_tokens": True},

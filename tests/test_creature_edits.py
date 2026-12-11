@@ -202,3 +202,21 @@ def test_a_turn_clip_that_only_steps_is_turned_the_way_its_footwork_goes() -> No
     finally:
         R.ROLE_MAPS.pop("test/horse", None)
 
+
+
+def test_a_dive_tips_the_nose_down_and_falls_but_ends_in_the_air() -> None:
+    """No bird or dragon dive existed in training (reviewer, 11 December); a first sketch pitched the nose up."""
+    for family in ("bird", "dragon"):
+        spec = make_rig(family, seed=5)
+        h = body_scale(spec)
+        rest = MotionClip.rest(spec)
+        rotations = np.repeat(rest.rotations, 120, axis=0)
+        root = np.zeros((120, 3))
+        root[:, 2] = 3.0 * h                                      # gliding high
+        root[:, 1] = -np.linspace(0.0, 4.0 * h, 120)
+        glide = MotionClip(fps=30.0, joint_ids=rest.joint_ids, rotations=rotations, root_translation=root)
+        clip, params = E.dive(spec, glide, family, np.random.default_rng(0))
+        ok, why, numbers = E.measure_edit("dive", spec, clip, params)
+        assert ok, (family, why, numbers)
+        assert numbers["nose_down_deg"] >= 15.0 and numbers["drop_h"] >= 1.0
+        assert joint_positions(clip_world(spec, clip))[-1, :, 2].min() >= E.DIVE_END_H * h - 1e-6
