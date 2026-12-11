@@ -195,7 +195,9 @@ def propose_splits(rows: list[dict], window: int = 120) -> tuple[list[dict], set
     return result, held, observed
 
 
-RELABEL_VERSION = "2026-12-10: humanoid walk_forward, turn and wave labels read from the motion"
+RELABEL_VERSION = ("2026-12-11: humanoid walk_forward, turn and wave labels read from the motion; walks in place kept "
+                   "and said as such")
+IN_PLACE_RANGE_H = 0.12        # the exam's walk_in_place range (exam.passes)
 NOUN = "A person"
 
 
@@ -205,8 +207,9 @@ def measured_relabel(row: dict, path: Path) -> tuple[dict | None, dict | None]:
     The labels of these three came from sources whose words disagree with the motion: 52 of 60 sampled "walk forward"
     windows curve or drift (100STYLE's performers walk in circles), half the turns are quarter turns, and 51 of 60 waves
     never raise a hand. The model learnt exactly that. Measured with the exam's own rules:
-    - walk_forward stays when it goes forward (at least 0.25 h, heading within 30 degrees, drift within 0.15 h); otherwise
-      it is walk_curve, "walks along a curve to the left/right";
+    - walk_forward that stays within the exam's in-place range is "walks in place" when it steps (the exam's walk_in_place
+      rule) and leaves otherwise; one that goes forward (at least 0.25 h, heading within 30 degrees, drift within 0.15 h)
+      stays; otherwise it is walk_curve, "walks along a curve to the left/right";
     - turn stays "turns around" at 135 degrees or more, is turn_side, "turns to the side", from 45, and leaves the
       selection below 45 (it is not a turn);
     - wave stays when a hand is raised and swings (the exam's wave rule); otherwise it is gesture, "gestures with a hand".
@@ -216,7 +219,7 @@ def measured_relabel(row: dict, path: Path) -> tuple[dict | None, dict | None]:
     from text2model_forge.articulation.contracts import ArticulationSpec
     from text2model_forge.articulation.motion import MotionClip
 
-    from .exam import measure
+    from .exam import measure, passes
     from .exam_rules import humanoid_numbers, score
 
     with np.load(path, allow_pickle=False) as data:
@@ -227,7 +230,18 @@ def measured_relabel(row: dict, path: Path) -> tuple[dict | None, dict | None]:
     action, caption, numbers = row["action"], None, {}
     if action == "walk_forward":
         m = measure(spec, clip)
-        numbers = {k: round(m[k], 3) for k in ("forward_h", "heading_max_deg", "lateral_h")}
+        numbers = {k: round(m[k], 3) for k in ("forward_h", "heading_max_deg", "lateral_h", "horizontal_range_h")}
+        if m["horizontal_range_h"] <= IN_PLACE_RANGE_H:
+            # A walk that stays put is a walk in place, not a curve (reviewer, 11 December: all 28 were captioned
+            # "walks along a curve", and run 7 failed "walks in place" on every rig). Said as the exam says it.
+            if not passes("walk_in_place", m):
+                return None, {"from": "walk_forward", "to": None, "numbers": numbers}
+            caption = f"{NOUN} walks in place."
+            record = {"from": "walk_forward", "to": "walk_in_place", "numbers": numbers}
+            text = dict(row.get("text") or {})
+            text.update(caption_canonical=caption, caption_original=caption, caption_detailed=None,
+                        paraphrase_set=[], paraphrases=[])
+            return {**row, "compat_action": "walk_in_place", "in_place": True, "text": text, "relabel": record}, record
         if not (m["forward_h"] >= 0.25 and m["heading_max_deg"] <= 30 and m["lateral_h"] <= 0.15):
             heading = clip_heading_change(spec, clip)
             action, caption = "walk_curve", f"{NOUN} walks along a curve to the {'left' if heading > 0 else 'right'}."

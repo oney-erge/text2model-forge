@@ -2606,6 +2606,25 @@ Why the personas failed, in four parts (reviewer, with contact sheets; each fix 
 - Also: a mocap source that travels now records its travel (`source_travel_h_s`), so its caption says "forward" and its
   row is not in place. The kaiju styles had said "A kaiju walks like a chicken.", D2.1's wording for a walk in place.
 
+**Fix plan after run 7: data first, each fix proven before GPU time (reviewer, 11 December).** Run 7's 18 failing
+frozen cases, traced into the training data with the exam's own scorer (`train/m4-queue/data_audit.py`,
+`data_audit.json`): what the selection offers each failing cell. Most failures are data the model never saw, or saw
+wrong. Training longer helps little (the frozen count is 28 at step 20,000 and 32 at 50,000; train loss 0.06 against
+0.21 on held-out rows), and the 30M network fits what it is shown.
+
+| # | Fault (cases) | Measured | Fix | Proof before the GPU | Pass line on the GPU |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Trot (1) | All 25 training trots fail the exam's trot rule. They are Mesh2Motion's horse "Trot", which is not a trot (diagonal legs -0.22 and -0.55, same side +0.47); the fox's Trot is (+1.00, +1.00). The release held the fox's performance out (test), so training saw only the horse's. | Trot from the fox only; the horse's clip leaves the trot recipe. | Fox trots on 6 new rigs: generator accepts 6, exam rule passes 5 (horse 0). Done. | Trot case 2 of 3 seeds |
+| 2 | Walk in place (4) | The exam says "walks in place"; no caption did, and run 7 fails both wordings ("walks in place", "walks") 0 of 3: data, not words. My relabel captioned all 28 in-place walks "walks along a curve" (fixed, `release.measured_relabel`, test): now 4 step in place (1 in train), 35 stand still and leave. | In-place walk recipe from Mesh2Motion's walk cycles (no added travel), "walks in place". | Relaxed and happy walks pass the exam's in-place rule 15 of 16 (cautious 0 of 8: left out). Done. | 3 of 4 rigs |
+| 3 | Idle (3) | 3,066 idle rows all pass the exam rule, but say "stands idle"; the exam says "stands still" and no idle row has a paraphrase. | Idle paraphrases ("stands still", "stands in place", "waits"). | Run 7, unchanged, CPU (`m4-queue/poc_model_side.py`): "stands still" 0 of 3 seeds on the warrior and on forge-l1-01, "stands idle" 3 of 3 on both. The wording is the whole failure. Done. | 3 of 3 rigs |
+| 4 | Dive (2) | No dive in training at all (bird, dragon). | Procedural dive fill: a glide pitched nose down on a falling path, ending airborne. | Bird 6 of 6 and dragon 6 of 6 pass the exam's dive rule. Picture check pending. | 2 of 2 |
+| 5 | Mannequin (7) | Its top joint is a ground-level control bone above the pelvis; 800 of 800 sampled human training clips have the pelvis on top. It barely moves (forward 0.10 h). | Fold a body-less control root out before generating (pelvis on top) and back in for delivery: a reader change, no new data. | Run 7, unchanged, CPU: with the pelvis on top the mannequin walks (forward 0.02 h to 2.57 h; 1 of 3 seeds pass) and runs (1 to 3 of 3); jumps still fail (0 of 3), and its run is fast (6 h/s): the layout is the main cause, not all of it. Done. | 5 of 7 |
+| 6 | Turn collapse, sideways drift (3) | Training turns pass the rule 36 of 40; the collapse is mid-turn pose, the drift is D7's synthetic walks (8 of 9 drift). | Measure the D7 walk generator's drift and fix it there; turn: look at the collapse frames. | Not yet. | 2 of 3 |
+| 7 | Release holdout | A cell's only correct performance can go to test (the trot). | The release keeps at least one train performance per cell that passes its exam rule, and its audit lists cells whose train rows fail their rule. | Rerun the audit: no cell left whose train rows all fail. | (data check) |
+
+Order: 2 and 3 are caption and recipe changes; 1 and 4 regenerate D6 cells; 5 is a reader change with its own test;
+they go into run 9 together with run 8's outcome. Each is proven on frozen inputs first, as above.
+
 The persona set is data plan 11E, "Persona styles": 1,258 clips, board passed (2 rejected), `ready_for_training`,
 in M4's recipe. Queued (`train/m4-queue/next_run8.py`): run 7 re-scored with the
 corrected exam, then run 8 = run 7's recipe with the persona set and the regenerated kaiju styles, once both are

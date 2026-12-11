@@ -59,3 +59,20 @@ def test_walks_turns_and_waves_get_the_labels_their_motion_shows(tmp_path) -> No
     assert measured_relabel(_row("wave"), still)[0]["action"] == "gesture"          # no hand raised: not a wave
     other = {"row_id": "r", "family": "quadruped", "action": "walk_forward"}
     assert measured_relabel(other, curved) == (other, None)                          # other families are untouched
+
+
+def test_a_walk_that_stays_put_is_a_walk_in_place_not_a_curve(tmp_path, monkeypatch) -> None:
+    """All 28 in-place walks were captioned "walks along a curve" and run 7 failed "walks in place" on every rig
+    (reviewer, 11 December)."""
+    from forge_motion import exam
+
+    spec = make_rig("humanoid", seed=8)
+    path = _save(tmp_path, spec, _clip(spec), "in_place")
+    stepping = {"forward_h": 0.02, "heading_max_deg": 4.0, "lateral_h": 0.03, "horizontal_range_h": 0.05,
+                "alternating_lifts": 4, "max_lift_h": [0.06, 0.06], "mean_speed_h_s": 0.0}
+    monkeypatch.setattr(exam, "measure", lambda spec, clip: stepping)
+    row, record = measured_relabel(_row("walk_forward"), path)
+    assert row["action"] == "walk_forward" and row["compat_action"] == "walk_in_place" and row["in_place"] is True
+    assert row["text"]["caption_canonical"] == "A person walks in place." and record["to"] == "walk_in_place"
+    monkeypatch.setattr(exam, "measure", lambda spec, clip: {**stepping, "alternating_lifts": 0})
+    assert measured_relabel(_row("walk_forward"), path)[0] is None            # stands still: not a walk
