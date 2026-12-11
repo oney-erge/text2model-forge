@@ -3082,6 +3082,56 @@ went wrong.
 **D2, D3 or D4, later:** the same prompt with "section 8 (D2)", "section 9 (D3)" or "section 10 (D4)", that
 dataset's run directory, and that dataset's sources. For D2, start with 8.0. D4 is the one T1 waits for.
 
+## 14. Release data (11 December)
+
+Phase R1 of [plan.md, "Next: trained models on Hugging Face"](plan.md#next-trained-models-on-hugging-face-11-december).
+It prepares the data the release models train on and the datasets we publish. It ends at `ready_for_training` for
+the release selection, and at `ready_for_owner_review` for each published dataset. Like the rest of this plan, it
+makes no calls to the local 9B; the D6 loop keeps its exception (11A).
+
+**R1.1 Rights audit, row by row.** For every row of the release selection (`train/releases/t2-any`), the audit writes
+its source, licence text, licence class and whether it may be redistributed. Sources on 11 December, D2.1 part:
+
+| Source | Rows | Licence | Train | Redistribute |
+| --- | ---: | --- | --- | --- |
+| 100STYLE | 4,921 | CC BY 4.0 | yes | yes, with attribution |
+| AIST++ (3D keypoints only, fitted without SMPL) | 3,916 | annotations CC BY 4.0 | yes | yes, the fitted motion with attribution; never the videos or music |
+| CMU Graphics Lab | 3,691 | free use, may be in products, not resold | yes | yes, free of charge, with the no-resale terms stated |
+| SAM (BVH only) | 2,660 | CC BY 4.0 | yes | yes, with attribution |
+| Adult2Child (Kinder-Gator 2.0) | 2,598 | CC BY 4.0 | yes | yes, with attribution |
+| UniML3D, Objaverse subset | 458 | per object | only rows whose object is CC BY or CC0 | the same rows |
+| ACCAD Open Motion | 349 | CC BY 3.0 | yes | yes, with attribution |
+| Motion-matching environment | 100 | CC BY 4.0 | yes | yes, with attribution |
+
+The D6 and D7 rows (synthetic from CC0 references, and 100STYLE styles) inherit their references' terms. The audit
+refuses any row with a missing or non-✅ licence, any share-alike or non-commercial source, and any SMPL, SMPL-X or
+MANO path (rule 1.1 and the dataset survey). It writes `ATTRIBUTION.md` and `licences.json` from the rows, not by
+hand.
+
+**R1.2 Thin cells.** Run 9's cache, after relabelling, trained on: fall 3, wave 6, crawl 6, crouch 8, trot 22,
+dodge 25, bow shot 26, sleep 27, gallop 31, thrust 33, gun shot 33, claw 33, cast 39, lie 39. Target: at least 100
+train clips per core cell, from at least 3 performers or sources, with synthetic clips at most half of a cell. Fill
+order, per 8A: another ✅ source (first RoboMoCap and BONES-SEED, if their owners say yes); Mesh2Motion CC0 recipes
+times persona variation (as D7); the D6 loop for creatures; own capture last. Every new clip goes through the measured
+relabel, its action rule and a board.
+
+**R1.3 Style tags.** Every row gets a structured `style`: the 100STYLE style name, the persona archetype, or `plain`.
+This is the label the model's style input reads (plan R2). Rows whose style is unknown are marked `unknown`, never
+guessed.
+
+**R1.4 Published datasets.**
+
+- **Curated motion:** the redistributable rows, as BVH and npz files with a parquet index (row id, source, licence,
+  action, caption and paraphrases, style, family, rig, measurements, split).
+- **Synthetic creatures:** D6 and D7.
+- **The benchmark:** the frozen exam rigs, prompts, rules and scorer, and the open-prompt exam.
+
+Each gets a contact sheet per action cell, a card (sources, licences, how rows were selected and checked, known gaps)
+and a verify script that recomputes its counts and hashes. Private paths and machine names are scanned out.
+
+**R1.5 Gate.** The reviewer runs 6A on the release selection and on each published dataset, with pictures. The
+owner's board covers the newly filled cells. Then `ready_for_training`, and `ready_for_owner_review` for publishing.
+
 ## Sources
 
 - CMU Graphics Lab Motion Capture Database: [home and terms](http://mocap.cs.cmu.edu/), [FAQ: archive, units and frame rate](http://mocap.cs.cmu.edu/faqs.php)

@@ -1,6 +1,6 @@
 # Text2Model Forge plan
 
-Updated 9 December 2026 · **the only plan for this repository.** It absorbs the earlier plans, the roadmap and the
+Updated 11 December 2026 · **the only plan for this repository.** It absorbs the earlier plans, the roadmap and the
 public-readiness execution order (their full text is in Git history). Change this file instead of starting another
 plan, and date every number you add.
 
@@ -29,6 +29,113 @@ and no motion knowledge. The new plan assembles the asset as games do: a body, p
 It then moves the skeleton with learned or video-derived motion and measures every frame. It trains models of its
 own on the RTX 5090: an anatomy model first, then a motion model and a critic, and later heads on a generator. It
 scores every provider against exact ground truth.
+
+## Next: trained models on Hugging Face (11 December)
+
+**Goal (owner, 11 December).** Train the models well on curated data and publish them on Hugging Face with proper
+examples. What we publish, and where each stands:
+
+| Release | What it is | 11 December | Publish when |
+| --- | --- | --- | --- |
+| **T2 motion model** | text and any named skeleton (humanoid or a creature family) → motion | run 9: 39 of 52; walks crab (corrected only at delivery); characters 12.5–31% | it meets the release bar below |
+| **T3 motion critic** | a clip → plausibility per joint and frame | data ready (D3, 71,357 damaged copies); recipe not built | R6's line |
+| **Motion benchmark** | the exam: frozen rigs, prompts, rules, scorer, baseline rows | built and used for runs 1–9; internal | documented, with baseline rows |
+| **Curated motion dataset** | the redistributable rows of the release selection, with previews | 25,302 rows selected, rights per row | data plan 14 R1 passes |
+| **Synthetic creature motion** | D6 and D7 clips (ours) | 3,189 rows plus fills | its card |
+| T1 anatomy model (second release) | a mesh → parts, skeleton, skin | v2 failed its gate (warrior body called rigid) | after T2, its own gate |
+
+**What runs 1–9 taught, and what this plan is built on.**
+
+1. **Labels first.** Reading labels from the motion took run 2's 27 to run 7's 32; the next fixes reached 39 (run 9).
+2. **Thin cells.** After relabelling, run 9's cache trained on 3 falls, 6 waves, 6 crawls, 8 crouches, 22 trots, 25
+   dodges, 26 bow shots and 31 gallops. Balanced sampling repeats them; it cannot make variety.
+3. **Representation.** The root's path is stored in world coordinates beside its rotation (`motion_features`), and
+   nothing ties travel to facing: run 9 walked straight but 4–22 degrees off its facing. Delivery corrects it; the
+   model should not make it.
+4. **Characters.** Words alone do not carry style (run 8: 12.5% of pairs). The lookup that picks a real 100STYLE
+   style for each character reaches 50–67% on unseen words. The model needs style as an input it learns from labelled
+   rows.
+5. **Size.** 29.9M parameters on about 20,000 clips. The 120M step was rightly never tried: data was the limit.
+6. **GPU is not the constraint.** A 50,000-step run at 30M with its exam takes about an hour on the 5090.
+
+**The T2 release bar** (reviewer proposal, set before any run; the owner confirms in R0). The raw model, with no
+delivery corrections:
+
+- Frozen exam ≥ 46 of 52. On all four humanoid bodies, idle, walk forward, walk in place, run, jump, turn, strike,
+  wave and fall each pass on 2 of 3 seeds. Every creature family passes each of its actions on 2 of 3 seeds.
+- Unseen rigs ≥ 85% pass; open prompts ≥ 60% judged right.
+- Owner's blind pairs against the UniMate baseline: T2 preferred or tied in ≥ 50% of 40 pairs.
+- Characters: unseen words ≥ 70%. The pair rule is blunt for two styled walks (§4, "Characters by style lookup"), so
+  it gives way to 20 blind owner pairs, ≥ 70% judged "different, and the right way".
+- Every training row ✅ by construction (`docs/dataset-survey.md`); attribution generated from the rows.
+
+**Phases.** Each phase stops at its line. A missed line means stopping to look at pictures, never a blind rerun. Each
+GPU phase waits for the owner's go.
+
+| Phase | Work | GPU | Line |
+| --- | --- | --- | --- |
+| **R0** decisions | weights licence, Hugging Face namespace and names, the two licence questions, budgets, the bar above | 0 | — |
+| **R1** release data | [data plan 14](data-curation-plan.md#14-release-data-11-december): rights audit and attribution, thin cells filled, style tags, redistributable subset, benchmark package | 0 | every row ✅; every core cell ≥ 100 train clips from ≥ 3 performers or sources |
+| **R2** model fixes on the CPU | heading-relative root; style input; inference package; safetensors export | 0 | unit tests; frozen replay |
+| **R3** short proofs | 10,000-step runs at 30M, each against run 9 on the same exam subset | ≤ 2 h | raw walk heading error ≤ 2°; unseen character words ≥ 50% raw; no exam case lost |
+| **R4** full T2 at 30M | R1 data with R2 changes | ~1 h | ≥ 44 of 52 raw |
+| **R5** T2 at 120M | only if R4 passes and the data grew 1.5 times or more | ≤ 4 h | the release bar |
+| **R6** T3 critic | the D3 recipe (plan, "T3 v2 heads") | ≤ 2 h | AUROC ≥ 0.95 on held-out damage above the floors; ≤ 5% false alarms on clean real mocap; agrees with the exam rules on ≥ 85% of T2 samples |
+| **R7** post-training (M5) | DPO on pairs ranked by the rules, T3 and owner votes | ≤ 4 h | blind win rate up ≥ 10 points; no exam case lost |
+| **R8** final retrain (M6) | from scratch on the frozen release data, three seeds | ≤ 4 h | matches R5 or R7 on the exam |
+| **R9** package and publish | cards, examples, Space, datasets, benchmark | 0 | the owner reviews each page before upload |
+| T1 track | second release, after R9 | ≤ 8 h | T1's gate, plus joints inside the mesh (the D4 template's arm fault, §4) |
+
+The whole release spends at most about 25 GPU hours, in stops of 1–4 hours.
+
+**Data levers, in order of value** (details in data plan 14):
+
+1. **Ask RoboMoCap (200+ h, listed CC BY, unconfirmed) and BONES-SEED (71,000 motions, custom terms).** One yes changes
+   human coverage more than any training change. The owner sends the questions; drafts are ready on request.
+2. Mesh2Motion CC0 recipes times persona variation through the generator, as D7 did, for thin human cells. Each clip
+   passes its rule and a board, with synthetic clips at most half of any cell.
+3. The D6 loop for thin creature cells (trot, gallop, claw, breathe fire, slither, tail swing).
+4. Own capture (a suit or an optical session), only if 1 is refused and 2 fails its board. The cost is the owner's call.
+
+**Model fixes (R2).** Each one is proven on frozen inputs first.
+
+- **Root in the heading frame.** Per frame: the root's ground velocity in its own facing frame, its yaw rate and its
+  height; the world path is integrated at decode. Proof: run 9's crab walks re-encode and decode unchanged; then R3's
+  raw walk heading error.
+- **Style input.** A learned style token (the 100 styles of 100STYLE plus "plain", and the persona set's archetypes),
+  taken from the row's style tag and dropped 30% of the time. At inference the character lookup maps a word to its
+  style; captions keep their character words.
+- **Inference package.** The sampler, features, rig reading and exam rules move from `resources/training/forge_motion`
+  into `src/text2model_forge/motion/`, so that `pip install text2model-forge[motion]` runs them. Weights are saved
+  as safetensors with a config JSON. A CPU sampling path serves the Space.
+
+**What goes on Hugging Face.**
+
+- **Model repositories:**
+  - T2: weights, config, model card, `examples/` (a GIF per action per family, three GLBs on textured bodies, the exam
+    report), a quick start (load, pick a rig, sample, export a GLB) and the attribution file.
+  - T3: weights, card, and examples of caught damage.
+- **Datasets:** curated motion (redistributable rows, each with its licence and source; BVH and npz files with a parquet
+  index; preview sheets); synthetic creatures (ours); the benchmark (frozen rigs, prompts, rules, scorer, and baseline
+  rows for UniMate, run 9 and the release).
+- **A Space:** type a sentence and pick a body to get a GIF and a GLB. It shows the raw sample and whether it passed
+  its rule.
+- **Cards:** intended use; out-of-scope uses; training data with licences and attribution; compute (GPU hours on one
+  RTX 5090); the exam tables; limitations shown with failing GIFs; citation. Card introductions are public writing
+  under the owner's name, so they are written with his style skill.
+- **Before upload:** the release audit (data plan 14 R1), a secret and private-path scan of every file, and the
+  owner's review of each card. The owner uploads, or gives the go for an upload with his token.
+
+**R0, the owner's decisions:**
+
+1. Weights licence. Recommended: Apache-2.0 (as the code), with a NOTICE that lists the data attributions.
+2. The Hugging Face namespace (personal or an organisation) and neutral model names (§9, "Identity").
+3. Send the two licence questions (RoboMoCap, BONES-SEED).
+4. GPU budget per phase; R3 (≤ 2 h) first.
+5. The release bar above, including the character pairs judged by the owner.
+
+**Order and who.** R0 now. R1 (data worker on the runbook, reviewer gate) and R2 (builder to this spec, reviewer
+review) run in parallel without the GPU. Then R3 to R9 in order. T1 follows the first release.
 
 ## What done means
 
