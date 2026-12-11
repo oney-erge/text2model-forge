@@ -17,14 +17,14 @@ from text2model_forge.articulation.ik import plant_feet
 from .baseline import load_exam_set
 from .exam_rules import score
 from .features import features_to_clip
-from .manifest import _sha256, data_root
-from .release import _name
+from .manifest import data_root
+from .release import _name, exam_matches
 
 
 def release_cases(cache: Path, index: dict, exam_folder: Path) -> list[dict]:
     """Use the same native representatives as the CPU reference audit."""
     exam_hash = index["release_cache"].get("exam_sha256")
-    if exam_hash and _sha256(exam_folder / "exam_set.json") != exam_hash:
+    if exam_hash and not exam_matches(exam_folder, "exam_set.json", exam_hash):
         raise ValueError("The frozen D5 exam changed after the release cache was built")
     exam, rigs, refused = load_exam_set(exam_folder)
     if refused or not rigs:

@@ -424,10 +424,33 @@ def check_release(directory: Path, root: Path, *, approved: bool, window: int) -
             raise ValueError(f"Source board awaits approval: {source}")
     exam_dir = root / "train/exam-set-v1"
     for filename, key in (("exam_set.json", "exam_sha256"), ("open_prompts_v1.json", "open_exam_sha256")):
-        if audit[key] != _sha256(exam_dir / filename):
+        if not exam_matches(exam_dir, filename, audit[key]):
             raise ValueError(f"Frozen exam changed: {filename}. Rebuild the release selection.")
     return {"manifest_sha256": status["manifest_sha256"], "audit_sha256": status["audit_sha256"],
             "exam_sha256": audit["exam_sha256"]}
+
+
+EXAM_CASE_KEYS = ("version", "seeds", "rigs", "prompts")
+
+
+def exam_matches(exam_dir: Path, filename: str, recorded: str) -> bool:
+    """Whether the frozen exam is the one a selection recorded: the same file, or the same cases. The D5 baseline appends
+    its clips' hashes to ``exam_set.json``'s training exclusions, which changes no case (11 December: 15 to 171 hashes,
+    and run 7's cache refused its exam). The recorded file is found among the baseline's backups (``_scratch/*/``)."""
+    current = exam_dir / filename
+    if _sha256(current) == recorded:
+        return True
+    if filename != "exam_set.json":
+        return False
+
+    def cases(path: Path) -> dict:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {k: data.get(k) for k in EXAM_CASE_KEYS}
+
+    for old in sorted(exam_dir.glob("_scratch/*/exam_set.json")):
+        if _sha256(old) == recorded:
+            return cases(old) == cases(current)
+    return False
 
 
 def ensure_release(root: Path, directory: Path, datasets: list[str], window: int, *, relabel: bool = False) -> dict:

@@ -76,3 +76,23 @@ def test_a_walk_that_stays_put_is_a_walk_in_place_not_a_curve(tmp_path, monkeypa
     assert row["text"]["caption_canonical"] == "A person walks in place." and record["to"] == "walk_in_place"
     monkeypatch.setattr(exam, "measure", lambda spec, clip: {**stepping, "alternating_lifts": 0})
     assert measured_relabel(_row("walk_forward"), path)[0] is None            # stands still: not a walk
+
+
+def test_the_frozen_exam_is_the_same_when_only_its_training_exclusions_grew(tmp_path) -> None:
+    """The D5 baseline appends its clips' hashes to exam_set.json (11 December) and run 7's cache refused its exam."""
+    import hashlib
+    import json
+
+    from forge_motion.release import exam_matches
+
+    exam = {"version": "exam-set-v1", "seeds": [1, 2, 3], "rigs": [{"id": "warrior"}], "prompts": {"humanoid": {}},
+            "excluded_hashes": ["a"]}
+    backup = tmp_path / "_scratch" / "baseline" / "exam_set.json"
+    backup.parent.mkdir(parents=True)
+    backup.write_text(json.dumps(exam), encoding="utf-8")
+    recorded = hashlib.sha256(backup.read_bytes()).hexdigest()
+    current = tmp_path / "exam_set.json"
+    current.write_text(json.dumps({**exam, "excluded_hashes": ["a", "b"]}), encoding="utf-8")
+    assert exam_matches(tmp_path, "exam_set.json", recorded)
+    current.write_text(json.dumps({**exam, "seeds": [1, 2]}), encoding="utf-8")
+    assert not exam_matches(tmp_path, "exam_set.json", recorded)                    # a case changed: not the same
