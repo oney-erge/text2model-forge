@@ -94,6 +94,16 @@ RECIPES = {
                   "points": 4096, "val_every": 2000, "exam_every": 5000, "log_every": 100},
         "exam_every": 5000,
     },
+    "t1-d4b": {
+        "milestone": "M3",
+        "what": "T1 v2 on D4 v1.2: gentler class weights, batch 32, early best (v1 overfit after 6,000 steps and called "
+                "the warrior's body rigid_mounted)",
+        "dataset": "train/t1-anatomy-data-v1", "run": "train/m3-t1-d4b",
+        "train": {"kind": "t1", "steps": 4000, "batch": 32, "lr": 4e-4, "warmup": 200, "schedule": "wsd",
+                  "points": 4096, "val_every": 500, "exam_every": 1000, "log_every": 50,
+                  "class_power": 0.5, "class_cap": 5.0},
+        "exam_every": 1000,
+    },
 }
 
 

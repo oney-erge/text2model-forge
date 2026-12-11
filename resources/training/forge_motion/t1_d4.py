@@ -204,12 +204,15 @@ def discriminative_loss(embedding: torch.Tensor, part: torch.Tensor, *, pull: fl
     return ((variance + distance) * keep).sum() / keep.sum().clamp(min=1)
 
 
-def batch_loss(output: dict, batch: dict, queries: int) -> tuple[torch.Tensor, dict]:
-    """The 3 December loss terms, batched. Behaviour classes are weighted by inverse frequency in the batch (capped)."""
+def batch_loss(output: dict, batch: dict, queries: int, *, class_power: float = 1.0,
+               class_cap: float = 20.0) -> tuple[torch.Tensor, dict]:
+    """The 3 December loss terms, batched. Behaviour classes are weighted by inverse frequency in the batch raised to
+    ``class_power`` and capped at ``class_cap``. The full weighting (1, 20) made rigid_mounted count about 8 times skin,
+    and T1 v1 called the welded warrior's whole body rigid_mounted (10 December); v2 uses 0.5 and 5."""
     behaviour = batch["behaviour"]
     flat = behaviour.reshape(-1)                      # scatter_add, not bincount: bincount reads its size back from the GPU
     counts = torch.zeros(BEHAVIOURS, device=flat.device).scatter_add_(0, flat, torch.ones_like(flat, dtype=torch.float))
-    weight = (counts.sum() / counts.clamp(min=1) / BEHAVIOURS).clamp(max=20.0)
+    weight = (counts.sum() / counts.clamp(min=1) / BEHAVIOURS).pow(class_power).clamp(max=class_cap)
     weight = torch.where(counts > 0, weight, torch.zeros_like(weight))
     terms = {"behaviour": F.cross_entropy(output["behaviour"].reshape(-1, BEHAVIOURS).float(), behaviour.reshape(-1), weight=weight),
              "part": discriminative_loss(output["part"].float(), batch["part"])}
@@ -308,7 +311,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
           log_every: int = 100, val_every: int = 2000, exam_every: int = 5000, pause_file: Path | None = None,
           power_target_w: float | None = None, min_free_gib: float = 8.0, memory_cap_gib: float = 20.0,
           limit: int | None = None, model_options: dict | None = None, statue_dir: Path = WARRIOR,
-          compile_model: bool = False, log=print) -> dict:
+          compile_model: bool = False, class_power: float = 1.0, class_cap: float = 20.0, log=print) -> dict:
     """Train T1 on D4; returns the summary. A pause saves and returns ``{"paused": True}`` (the caller exits 75)."""
     from .train import PowerHold, _learning_rate, _wait_if_paused, cap_memory, gpu_power_mean, keep_awake
 
@@ -335,7 +338,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
     forward = torch.compile(model) if compile_model else model
     queries = model.queries.shape[0]
     meta = {"kind": "t1-d4", "vocabulary": len(VOCABULARY), "model": options, "data": str(data), "points": points,
-            "compiled": compile_model,
+            "compiled": compile_model, "class_power": class_power, "class_cap": class_cap,
             "steps": steps, "batch_size": batch_size, "lr": lr, "schedule": schedule, "seed": seed,
             "licence": {"use": "commercial", "note": "D4 v1: CC BY 4.0 meshes (attribution in the dataset's ATTRIBUTION.md), "
                         "CC0 weapons and Mesh2Motion art, first-party statues"}}
@@ -395,7 +398,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
                 group["lr"] = _learning_rate(step, steps, lr, warmup_steps, schedule)
             with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=fused):
                 output = forward(batch["points"], batch["normals"], batch["centres"])
-            loss, terms = batch_loss(output, batch, queries)
+            loss, terms = batch_loss(output, batch, queries, class_power=class_power, class_cap=class_cap)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -478,7 +481,8 @@ def run_recipe(spec: dict, args, root: Path) -> int:
                    schedule=t["schedule"], points=t.get("points", 4096), device=args.device, resume=args.resume,
                    log_every=t.get("log_every", 100), val_every=t.get("val_every", 2000), exam_every=t.get("exam_every", 5000),
                    pause_file=args.pause_file, power_target_w=args.power_target, limit=t.get("limit"),
-                   compile_model=bool(t.get("compile")) or bool(getattr(args, "compile", False)), log=log)
+                   compile_model=bool(t.get("compile")) or bool(getattr(args, "compile", False)),
+                   class_power=t.get("class_power", 1.0), class_cap=t.get("class_cap", 20.0), log=log)
     if result["paused"]:
         return 75
     log(f"done: {write_report(run, result, spec)}")
