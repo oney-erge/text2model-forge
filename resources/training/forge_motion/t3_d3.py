@@ -452,7 +452,11 @@ def evaluate(cache: Path, run: Path, device: str = "cuda") -> dict:
     model, _ = load(run, device)
     val_set, test_set = D3Dataset(cache, "val"), D3Dataset(cache, "test")
     val_scores = scores(model, val_set, device)
-    val_clean = np.array([s for s, i in zip(val_scores, val_set.items) if i["kind"] == "clean"])
+    # The threshold is set where 95% of clean real mocap in the validation split passes: the false-alarm line is about
+    # real motion (R6 first critic, 11 December: a threshold from every clean item, synthetic included, let 10.6% of the
+    # test split's real mocap through as damaged).
+    val_clean = np.array([s for s, i in zip(val_scores, val_set.items)
+                          if i["kind"] == "clean" and i.get("source_id") in REAL_MOCAP])
     threshold = float(np.quantile(val_clean, 0.95))
     test_scores = scores(model, test_set, device)
     kinds = [i["kind"] for i in test_set.items]
@@ -487,6 +491,9 @@ def main() -> None:
     t.add_argument("--cache", type=Path, required=True)
     t.add_argument("--run", type=Path, required=True)
     t.add_argument("--steps", type=int, default=20_000)
+    t.add_argument("--dim", type=int, default=256)
+    t.add_argument("--depth", type=int, default=4)
+    t.add_argument("--heads", type=int, default=4)
     t.add_argument("--device", default="cuda")
     g = sub.add_parser("agree")
     g.add_argument("--run", type=Path, required=True)
@@ -510,7 +517,8 @@ def main() -> None:
             log_file.write(stamped + "\n")
             log_file.flush()
 
-        print(json.dumps(train(args.cache, args.run, steps=args.steps, device=args.device, log=log)))
+        print(json.dumps(train(args.cache, args.run, steps=args.steps, dim=args.dim, depth=args.depth, heads=args.heads,
+                               device=args.device, log=log)))
     elif args.command == "agree":
         print(json.dumps(agree(args.run, args.t2_run, args.label, device=args.device), indent=1))
     else:
