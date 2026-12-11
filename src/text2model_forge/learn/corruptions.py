@@ -13,7 +13,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..articulation.contracts import ArticulationSpec
-from ..articulation.motion import MotionClip, axis_angle_to_quat, quat_angle, quat_multiply, quat_normalize
+from ..articulation.motion import (MotionClip, axis_angle_to_quat, clip_world, joint_positions, quat_angle, quat_multiply,
+                                   quat_normalize, rest_world, standing_height)
 from ..articulation.skeletons import effectors, group_joints
 
 KINDS = ("jitter", "limit_violation", "crushed_amplitude", "time_reversal", "frozen_limb", "foot_skate", "pop",
@@ -47,15 +48,61 @@ def _scale(q: np.ndarray, factor: float | np.ndarray) -> np.ndarray:
     return axis_angle_to_quat(axis, angle * factor)
 
 
-def corrupt(clip: MotionClip, spec: ArticulationSpec, kind: str, rng: np.random.Generator) -> Corruption:
-    """One skeleton-level corruption of ``clip``."""
+# Calibration for D3 (reviewer, 10 December; data plan 9.2). The 6 December reference check found jitter's low end
+# invisible in stills and foot skate's drift in source units; a pop or a twist on a fingertip moves nothing anyone sees.
+JITTER_RAD = (0.06, 0.15)
+SKATE_STEP_H = (0.015, 0.04)         # random-walk step a frame, in body heights: at least 0.45 h/s, above the 0.4 h/s
+                                     # stance-slide rule of the board review (data plan 11E)
+MIN_REACH_H = 0.1                    # a pop or twist goes on a joint that carries at least this much body
+
+
+def visible_joints(clip: MotionClip, spec: ArticulationSpec, *, height: float | None = None,
+                   min_reach_h: float = MIN_REACH_H) -> list[int]:
+    """Clip indices of the non-root joints whose rest subtree reaches at least ``min_reach_h`` body heights."""
+    height = height or standing_height(spec)
+    rest = joint_positions(rest_world(spec))
+    spec_index = {joint.joint_id: i for i, joint in enumerate(spec.joints)}
+    children: dict[str, list[str]] = {}
+    for joint in spec.joints:
+        if joint.parent_id is not None:
+            children.setdefault(joint.parent_id, []).append(joint.joint_id)
+    chosen = []
+    for k, joint_id in enumerate(clip.joint_ids):
+        if spec.joint(joint_id).parent_id is None:
+            continue
+        stack, reach = list(children.get(joint_id, [])), 0.0
+        while stack:
+            child = stack.pop()
+            reach = max(reach, float(np.linalg.norm(rest[spec_index[child]] - rest[spec_index[joint_id]])))
+            stack += children.get(child, [])
+        if reach >= min_reach_h * height:
+            chosen.append(k)
+    return chosen
+
+
+def severity_h(clean: MotionClip, damaged: MotionClip, spec: ArticulationSpec, bad_joints: np.ndarray, *,
+               height: float | None = None) -> float:
+    """How far the damage moves the body: the largest shift of any joint in any frame, in body heights. An average
+    over all joints hid a pop or a twist on one limb (D3 reference strips, 10 December); the eye sees the worst point."""
+    height = height or standing_height(spec)
+    a = joint_positions(clip_world(spec, clean))
+    b = joint_positions(clip_world(spec, damaged))
+    return float(np.linalg.norm(a - b, axis=-1).max() / height)
+
+
+def corrupt(clip: MotionClip, spec: ArticulationSpec, kind: str, rng: np.random.Generator, *,
+            height: float | None = None) -> Corruption:
+    """One skeleton-level corruption of ``clip``. ``height``: the rig's standing height (measured when omitted)."""
     frames, joints = clip.rotations.shape[:2]
     bad_frames = np.zeros(frames, dtype=bool)
     bad_joints = np.zeros(joints, dtype=bool)
     position = {j: k for k, j in enumerate(clip.joint_ids)}
     movable = [k for k, j in enumerate(clip.joint_ids) if spec.joint(j).parent_id is not None]
+    height = height or standing_height(spec)
+    if kind in ("limit_violation", "pop"):
+        movable = visible_joints(clip, spec, height=height) or movable
     if kind == "jitter":
-        sigma = rng.uniform(0.03, 0.12)
+        sigma = rng.uniform(*JITTER_RAD)
         noise_axis = rng.normal(size=(frames, joints, 3))
         noise = axis_angle_to_quat(noise_axis, rng.normal(scale=sigma, size=(frames, joints)))
         chosen = rng.random(joints) < 0.5
@@ -98,13 +145,13 @@ def corrupt(clip: MotionClip, spec: ArticulationSpec, kind: str, rng: np.random.
         return Corruption(kind, _copy(clip, rotations, name_suffix="+frozen"), bad_frames, bad_joints, 1.0, str(group))
     if kind == "foot_skate":
         root = clip.root_translation.copy()
-        drift = np.cumsum(rng.normal(scale=0.02, size=(frames, 2)), axis=0)
+        drift = np.cumsum(rng.normal(scale=rng.uniform(*SKATE_STEP_H) * height, size=(frames, 2)), axis=0)
         root[:, :2] += drift
         feet = [position[e] for e in effectors(spec, "foot") + effectors(spec, "paw") if e in position]
         bad_frames[:] = True
         bad_joints[feet] = True
         return Corruption(kind, _copy(clip, root=root, name_suffix="+skate"), bad_frames, bad_joints,
-                          float(np.abs(drift).max()))
+                          float(np.abs(drift).max() / height))
     if kind == "pop":
         frame = int(rng.integers(1, max(frames - 1, 2)))
         rotations = clip.rotations.copy()
