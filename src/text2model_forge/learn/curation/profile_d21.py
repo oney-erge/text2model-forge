@@ -148,6 +148,16 @@ class Take:
     h: float
     positions: np.ndarray = field(repr=False)
 
+    def release(self) -> "Take":
+        """Drop the take's motion arrays and keep what rows need (spec, ids, caption, fps, joint ids). The run keeps
+        thousands of takes: RoboMoCap's hours-long takes held 42 GB until the GPU guard stopped a run (11 December).
+        ``load_take(self.path)`` gives the arrays back."""
+        self.clip = MotionClip(fps=self.clip.fps, joint_ids=list(self.clip.joint_ids),
+                               rotations=np.zeros((0, len(self.clip.joint_ids), 4)), root_translation=np.zeros((0, 3)),
+                               name=self.clip.name)
+        self.positions = np.zeros(0)
+        return self
+
 
 def load_take(path: Path) -> Take:
     with np.load(path, allow_pickle=False) as data:
@@ -884,67 +894,86 @@ def run(converted_dirs: list[Path], *, prepare: bool = False, seed: int = 1729, 
                                    f"anatomy reads {family} but {take.source_id} is human mocap: held for review, not relabelled"})
                     continue
             families[take.take_id], anatomies[take.take_id] = family, anatomy.as_dict()
-            takes.append(take)
+            takes.append(take.release())                    # its arrays are read again, one take at a time, below
     if prepare:
         return {"to_read": prepare_reading(takes, families), "takes": len(takes)}
 
     rows: list[Row] = []
     agreement = Counter()
-    for take in takes:
-        family, anatomy = families[take.take_id], anatomies[take.take_id]
-        notes = []
-        if not anatomy["confident"]:
-            notes.append("family by shape only")
-        if agrees_with_hint(family_from_anatomy(take.spec), take.provenance.get("category")) is False:
-            notes.append(f"family {family} disagrees with the source's category {take.provenance.get('category')!r}")
-        if take.source_id in MEASURED_SOURCES:            # no text to read: each window is labelled by measurement
-            agreement["measured_source"] += 1
-            if notes:
-                review.append({"take_id": take.take_id, "reason": "; ".join(notes), "family": family, "rows_kept": True})
-            made, cut = windows_of(take, None, {"style": "neutral", "confidence": 1.0}, family, anatomy, True, notes)
-            rows += made
-            dropped += cut
-            continue
-        reading = readings.get(take.take_id)
-        if reading is None:
-            review.append({"take_id": take.take_id, "reason": "not read yet (caption_ai.jsonl)"})
-            continue
-        action = str(reading.get("action", "other"))
-        if action == MEASURED_READING:
-            # The reader saw a take that changes action (walk, stop, turn, walk on; RoboMoCap, 11 December): each
-            # window is labelled by measurement, as for a source with no text (8.0a item 8).
-            agreement["measured_reading"] += 1
-            if notes:
-                review.append({"take_id": take.take_id, "reason": "; ".join(notes), "family": family, "rows_kept": True})
-            made, cut = windows_of(take, None, {**reading, "style": reading.get("style", "neutral")}, family, anatomy, True,
-                                   notes)
-            rows += made
-            dropped += cut
-            continue
-        if action not in T.ACTIONS:
-            dropped.append({"take_id": take.take_id, "reason": f"action {action!r} is not in the taxonomy (step 8)"})
-            agreement["other"] += 1
-            continue
-        if (T.ACTIONS[action].locomotion and take.source_id not in STYLE_PHRASE_SOURCES and not reading_phrase(reading)
-                and NOT_PLAIN_LOCOMOTION.search(take.caption or "")):
-            dropped.append({"take_id": take.take_id, "reason": f"caption names a gait, apparatus or terrain {action} does not "
-                                                               f"cover (6A ruling): {take.caption[:60]!r}"})
-            continue
-        if family not in T.ACTIONS[action].tier:
-            review.append({"take_id": take.take_id, "reason": f"no ({family}, {action}) cell in the taxonomy", "family": family})
-            continue
-        candidates = T.propose_actions(take.caption, family)
-        rule = rule_passes(action, measure(take.spec, take.positions, take.h, take.clip.fps))
-        agreement["agrees" if action in candidates else "measured" if rule else "unconfirmed"] += 1
-        if action not in candidates and not rule:
-            review.append({"take_id": take.take_id, "reason": "the AI's action is neither a keyword candidate nor measured",
-                           "action": action, "candidates": candidates, "rule": rule})
-            continue
+    for light in takes:
+        take = load_take(light.path)
+        try:
+            made_rows = _rows_of_take(take, families[take.take_id], anatomies[take.take_id], readings, review, dropped,
+                                      agreement)
+        finally:
+            take.release()                                  # rows keep their own window copies and the take's metadata
+        rows += made_rows
+    return _finish(rows, dropped, review, agreement, rights, handcheck, seed, overwrite, stopped_sources)
+
+
+def _rows_of_take(take: Take, family: str, anatomy: dict[str, Any], readings: dict[str, Any], review: list,
+                  dropped: list, agreement: Counter) -> list[Row]:
+    """One take's rows (its windows), with its review and drop records appended to the run's lists."""
+    rows: list[Row] = []
+    notes = []
+    if not anatomy["confident"]:
+        notes.append("family by shape only")
+    if agrees_with_hint(family_from_anatomy(take.spec), take.provenance.get("category")) is False:
+        notes.append(f"family {family} disagrees with the source's category {take.provenance.get('category')!r}")
+    if take.source_id in MEASURED_SOURCES:            # no text to read: each window is labelled by measurement
+        agreement["measured_source"] += 1
         if notes:
             review.append({"take_id": take.take_id, "reason": "; ".join(notes), "family": family, "rows_kept": True})
-        made, cut = windows_of(take, action, reading, family, anatomy, rule is None, notes)
+        made, cut = windows_of(take, None, {"style": "neutral", "confidence": 1.0}, family, anatomy, True, notes)
         rows += made
         dropped += cut
+        return rows
+    reading = readings.get(take.take_id)
+    if reading is None:
+        review.append({"take_id": take.take_id, "reason": "not read yet (caption_ai.jsonl)"})
+        return rows
+    action = str(reading.get("action", "other"))
+    if action == MEASURED_READING:
+        # The reader saw a take that changes action (walk, stop, turn, walk on; RoboMoCap, 11 December): each
+        # window is labelled by measurement, as for a source with no text (8.0a item 8).
+        agreement["measured_reading"] += 1
+        if notes:
+            review.append({"take_id": take.take_id, "reason": "; ".join(notes), "family": family, "rows_kept": True})
+        made, cut = windows_of(take, None, {**reading, "style": reading.get("style", "neutral")}, family, anatomy, True,
+                               notes)
+        rows += made
+        dropped += cut
+        return rows
+    if action not in T.ACTIONS:
+        dropped.append({"take_id": take.take_id, "reason": f"action {action!r} is not in the taxonomy (step 8)"})
+        agreement["other"] += 1
+        return rows
+    if (T.ACTIONS[action].locomotion and take.source_id not in STYLE_PHRASE_SOURCES and not reading_phrase(reading)
+            and NOT_PLAIN_LOCOMOTION.search(take.caption or "")):
+        dropped.append({"take_id": take.take_id, "reason": f"caption names a gait, apparatus or terrain {action} does not "
+                                                           f"cover (6A ruling): {take.caption[:60]!r}"})
+        return rows
+    if family not in T.ACTIONS[action].tier:
+        review.append({"take_id": take.take_id, "reason": f"no ({family}, {action}) cell in the taxonomy", "family": family})
+        return rows
+    candidates = T.propose_actions(take.caption, family)
+    rule = rule_passes(action, measure(take.spec, take.positions, take.h, take.clip.fps))
+    agreement["agrees" if action in candidates else "measured" if rule else "unconfirmed"] += 1
+    if action not in candidates and not rule:
+        review.append({"take_id": take.take_id, "reason": "the AI's action is neither a keyword candidate nor measured",
+                       "action": action, "candidates": candidates, "rule": rule})
+        return rows
+    if notes:
+        review.append({"take_id": take.take_id, "reason": "; ".join(notes), "family": family, "rows_kept": True})
+    made, cut = windows_of(take, action, reading, family, anatomy, rule is None, notes)
+    rows += made
+    dropped += cut
+    return rows
+
+
+def _finish(rows: list[Row], dropped: list, review: list, agreement: Counter, rights: dict[str, Any],
+            handcheck: dict[str, Any] | None, seed: int, overwrite: bool, stopped_sources: dict[str, str]) -> dict[str, Any]:
+    """Duplicates, ids, splits, balance and captions over every take's rows; then the manifest and its records."""
 
     seen: set[str] = set()
     unique = []
