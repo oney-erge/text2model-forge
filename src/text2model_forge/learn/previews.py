@@ -11,6 +11,7 @@ import numpy as np
 
 from ..articulation.contracts import ArticulationSpec, Joint
 from ..articulation.motion import MotionClip, clip_world
+from ..paths import resource_root
 
 _TARGET_IDENTITY = np.eye(3, dtype=np.float64)
 _YUP_TO_TARGET = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]], dtype=np.float64)
@@ -248,7 +249,7 @@ def mesh_render(
             raise ValueError("mesh_render output directory must be new")
         shutil.rmtree(out)
     npz_path = write_mesh_render_npz(record, out.parent / f"{out.name}_frames.npz")
-    adapter = Path(__file__).resolve().parents[3] / "resources" / "adapters" / "articulation_render_frames.py"
+    adapter = resource_root() / "adapters" / "articulation_render_frames.py"
     command = [
         str(blender),
         "--background",

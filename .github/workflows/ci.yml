@@ -170,10 +170,21 @@ jobs:
           "${RUNNER_TEMP}/wheel-check/bin/python" -m pip install --upgrade "pip==26.2.1"
           "${RUNNER_TEMP}/wheel-check/bin/python" -m pip install --require-hashes -r requirements.lock
           "${RUNNER_TEMP}/wheel-check/bin/python" -m pip install --no-deps dist/*.whl
+          python -c 'import json; from pathlib import Path; print(json.dumps(sorted(json.loads(p.read_text(encoding="utf-8"))["capability"]["worker_id"] for p in Path("resources/workers").glob("*.json"))))' > "${RUNNER_TEMP}/expected-workers.json"
           cd "${RUNNER_TEMP}"
           "${RUNNER_TEMP}/wheel-check/bin/text2model-forge" config show --profile simple --values-only >/dev/null
           "${RUNNER_TEMP}/wheel-check/bin/text2model-forge" workers > workers.json
-          "${RUNNER_TEMP}/wheel-check/bin/python" -c 'import json; assert len(json.load(open("workers.json", encoding="utf-8"))) == 13'
+          "${RUNNER_TEMP}/wheel-check/bin/python" - <<'PY'
+          import json
+          from pathlib import Path
+          from text2model_forge.paths import resource_root
+
+          expected = set(json.loads(Path("expected-workers.json").read_text(encoding="utf-8")))
+          installed = set(json.loads(Path("workers.json").read_text(encoding="utf-8")))
+          assert expected and installed == expected, (expected - installed, installed - expected)
+          adapter = resource_root() / "adapters" / "articulation_render_frames.py"
+          assert adapter.is_file(), adapter
+          PY
           "${RUNNER_TEMP}/wheel-check/bin/text2model-forge" demo --workspace "${RUNNER_TEMP}/wheel-demo" >/dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
