@@ -95,7 +95,10 @@ RECIPES = {
                      # task text, and synthetic fills for the thin cells. Skip with --skip-datasets robomocap or r1-fills.
                      "train/t2-robomocap-v1",
                      "train/r1-fills/quadruped", "train/r1-fills/dragon", "train/r1-fills/serpent",
-                     "train/r1-fills/kaiju", "train/r1-fills/humanoid"],
+                     "train/r1-fills/kaiju", "train/r1-fills/humanoid",
+                     # Walks in place derived from plain forward walks (D2.1, RoboMoCap), the root's slow path removed
+                     # (12 December): R4' asked to walk in place mostly stood still. Skip with --skip-datasets in-place-derived.
+                     "train/r1-in-place-derived"],
         "run": "train/m4-t2-any",
         "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,
                   "family_root_stats": True, "text_tokens": True},
