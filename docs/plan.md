@@ -173,6 +173,15 @@ and records the call here; the owner's R0 items that only R9 needs stay open.
   motion while the rules see whether the action happened. The 85% agreement line asked two different questions to
   agree; it is withdrawn. The critic ranks R7's pairs after the rule. Next: a larger critic (R6b) with the threshold
   set on clean real mocap, which is what the false-alarm line measures.
+- **R4, run 9's recipe on the R1 data: line missed (37 of 52; line 44).** Three seeds at its best: frozen 37 (run 9:
+  39), unseen rigs 45 pass and 9 fail (run 9: 42 and 11), unseen performances 7 and 2 (run 9: 9 and 1), unseen
+  character words 46% (run 9: 31%), pairs 25% (25%). It trailed run 9 early (21 against 30 at 10,000 steps, 26
+  against 32 at 20,000) and caught up by 30,000 (34 both): more data, slower to converge. The added data helps the
+  model generalise (unseen rigs, unseen words) but does not lift the frozen exam. Raw walks forward and in place fail
+  on all four bodies at 50,000; RoboMoCap's "walks in place, marching" windows likely pull the plain in-place prompt
+  toward marching (to check). The cell weights and splits were compared with run 9's: identical shares, and 15,298
+  of run 9's 15,302 train rows still train. R5 (120M) is skipped: R4 missed its line, and the cache grew 1.22 times
+  (18,626 train clips), not 1.5, and under the 30,000-window rule. R7 starts from the better frozen result, run 9.
 
 ## What done means
 
