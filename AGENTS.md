@@ -211,6 +211,26 @@ gitignored; copy `machine.example.toml` to get one.
   that must always happen is a hook in code, not an instruction in a prompt. Repairs are typed skills that code
   validates, applies and re-measures (`docs/plan.md`, "Next").
 
+## Progress Reports (owner's format)
+
+When the owner asks for progress, and at every milestone of a GPU or data programme, report in this order. Use plain
+words, exact numbers and one table each.
+
+1. **Verdict first.** One or two sentences: where things stand and whether the current line was met.
+2. **Timeline table.** What happened at what time, then what runs next and when it ends. Columns: *time*, *step*,
+   *result* (numbers), *verdict*.
+3. **Results table.** For model runs, compare every run against the same reference on the same exam. For example,
+   frozen cases out of 52, unseen rigs and performances as pass · fail, and character scores. Mark the best result.
+4. **Next steps table.** Columns: *step*, *GPU time*, *ends at*, *what we gain*, *plan item*. The plan item is the
+   `docs/plan.md` phase or line the step serves (R1–R9, M-numbers). A step outside the plan says so, with its reason.
+5. **GPU budget.** Hours used, hours left in the plan's budget, and the estimated time to complete.
+6. **Corrections and open items.** Name wrong earlier claims plainly ("my diagnosis was wrong"). List what waits on
+   the owner, with a link.
+
+Keep the GPU busy back to back, or stop at the time the owner names. Never leave it idle without saying why and for
+how long. Compare a pilot only with the same recipe run to the same length. Run one GPU job at a time, and never
+force-stop a running GPU job; stop at a safe point.
+
 ## Who Does What (development agents)
 
 Three kinds of agent work on this repository. Work goes to the cheapest one that can do it safely. The test: a step
