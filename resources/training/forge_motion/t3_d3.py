@@ -387,12 +387,16 @@ class Scorer:
         from .train import _to_device
 
         prepared = []
+        # One CLIP load for every name and caption of the batch: ``embed_texts`` loads the model on each call, and a
+        # call per clip stalled R7's pair step for half an hour (11 December).
+        self._embed(sorted({joint_text(j) for spec, _, _ in items for j in canonical_root(spec, MotionClip.rest(spec))[0].joints}
+                           | {caption for _, _, caption in items}))
         for spec, clip, caption in items:
             spec, clip = canonical_root(spec, clip)
             crop = MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=clip.rotations[:WINDOW],
                               root_translation=clip.root_translation[:WINDOW], name=clip.name)
             names = [joint_text(j) for j in spec.joints]
-            self._embed(names + [caption])
+            self._embed(names + [caption])                      # nothing new after the batch's single load
             skeleton = skeleton_features(spec)
             features = as_mode(clip_features(spec, crop).astype(np.float32), skeleton_root(skeleton), "heading")
             frames = features.shape[0]
