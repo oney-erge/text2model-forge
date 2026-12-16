@@ -43,12 +43,15 @@ def exam_sentences(root: Path) -> set[str]:
     return found
 
 
-def recaption(index: dict, cache: Path, refused: set[str], *, common: int = 12, creature: int = 40, seed: int = 0) -> tuple[dict, dict]:
-    """The index with each training clip's paraphrases replaced by ``wordings`` (its old ones kept first), and a report."""
+def recaption(index: dict, cache: Path, refused: set[str], *, common: int = 12, creature: int = 40, seed: int = 0,
+              move: bool = True) -> tuple[dict, dict]:
+    """The index with each training clip's paraphrases replaced by ``wordings`` (its old ones kept first), and a report.
+    ``move``: the new index is for another folder, so it names the old one's files by their full paths."""
+    at = (lambda name: str((cache / name).resolve())) if move else (lambda name: name)
     made: dict[tuple, list[str]] = {}
     clips, stats = [], Counter()
     for clip in index["clips"]:
-        clip = {**clip, "file": str((cache / clip["file"]).resolve())}
+        clip = {**clip, "file": at(clip["file"])}
         if clip["split"] == "train":
             action = "walk_in_place" if " in place" in clip["caption"] and clip["action"] == "walk_forward" else clip["action"]
             key = (clip["caption"], clip["family"], action)
@@ -60,7 +63,7 @@ def recaption(index: dict, cache: Path, refused: set[str], *, common: int = 12, 
             stats["train clips"] += 1
             stats["reworded clips"] += len(made[key]) > 3
         clips.append(clip)
-    skeletons = {key: {**value, **({"file": str((cache / value["file"]).resolve())} if "file" in value else {})}
+    skeletons = {key: {**value, **({"file": at(value["file"])} if "file" in value else {})}
                  for key, value in index["skeletons"].items()}
     train = [c for c in clips if c["split"] == "train"]
     sentences = {t for c in train for t in (c["caption"], *c["paraphrases"])}

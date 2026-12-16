@@ -98,7 +98,13 @@ RECIPES = {
                      "train/r1-fills/kaiju", "train/r1-fills/humanoid",
                      # Walks in place derived from plain forward walks (D2.1, RoboMoCap), the root's slow path removed
                      # (12 December): R4' asked to walk in place mostly stood still. Skip with --skip-datasets in-place-derived.
-                     "train/r1-in-place-derived"],
+                     "train/r1-in-place-derived",
+                     # Animals that never trained before (data plan 15, 16 December): Quaternius and poly.pizza creatures, 25 cleared
+                     # Sketchfab animals, a captured Labrador, and procedural slithers, swims and landings; and KayKit's and
+                     # Quaternius's characters for people's thin actions. Looked at sheet by sheet. Skip with --skip-datasets packs-v1.
+                     "train/packs-v1/quadruped", "train/packs-v1/dog-capture", "train/packs-v1/kaiju", "train/packs-v1/arthropod",
+                     "train/packs-v1/bird", "train/packs-v1/marine", "train/packs-v1/slither", "train/packs-v1/swim",
+                     "train/packs-v1/land-bird", "train/packs-v1/land-dragon", "train/packs-v1/people"],
         "run": "train/m4-t2-any",
         "cache": {"retarget_per_window": 1, "native": True, "screen": False, "window": 120,
                   "family_root_stats": True, "text_tokens": True},
@@ -160,8 +166,8 @@ def preflight(log) -> None:
         f"python.exe ({sys.executable}); the trainer's memory cap covers PyTorch's own allocations")
 
 
-def build_cache(dataset: Path | list[Path], cache: Path, options: dict, log, *, release: Path | None = None) -> dict:
-    from .data import compute_stats, embed_cache
+def build_cache(dataset: Path | list[Path], cache: Path, options: dict, log, *, release: Path | None = None, device: str = "cuda") -> dict:
+    from .data import compute_stats, embed_cache, pack_windows
     from .manifest import build_cache_from_manifest, build_cache_from_manifests, check_dataset
 
     if release is not None:
@@ -179,13 +185,23 @@ def build_cache(dataset: Path | list[Path], cache: Path, options: dict, log, *, 
                 raise ValueError(f"{cache} has a different cache recipe. Use a separate --cache path.")
         index = build_cache_from_manifest(dataset, cache, release=release, retarget_per_window=0,
                                           window=options["window"], log=log)
+        if options.get("wordings"):                            # many ways to say each clip; the exams' own sentences are refused
+            from .recaption import exam_sentences, recaption
+
+            index, report = recaption(index, cache, exam_sentences(data_root() / "train"), move=False)
+            (cache / "recaption.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+            log(f"sentences: {report['sentences before']} -> {report['sentences after']}")
+        index_path.write_text(json.dumps(index), encoding="utf-8")
         compute_stats(cache, window=options["window"], separate_root=options.get("separate_root_stats", False),
                       family_root=options.get("family_root_stats", False))
-        embed_cache(cache, tokens=options.get("text_tokens", False))
-        index["release_cache"] = signature
+        log(f"embedding the sentences ({device})")
+        embed_cache(cache, device, tokens=options.get("text_tokens", False))
+        index["release_cache"] = signature                     # last, so a cache cut short is never taken for a finished one
         temp = index_path.with_suffix(".tmp")
-        temp.write_text(json.dumps(index, indent=1), encoding="utf-8")
+        temp.write_text(json.dumps(index), encoding="utf-8")
         temp.replace(index_path)
+        pack_windows(cache)
+        log("windows packed")
         return index
 
     if isinstance(dataset, list):                              # several datasets (M4): one merged cache
@@ -306,6 +322,11 @@ def main() -> None:
     parser.add_argument("--heading-root", action="store_true",
                         help="plan R2: train on heading-frame features (travel in the root's own facing frame)")
     parser.add_argument("--style-tokens", action="store_true", help="plan R2: the style input (styles.py), T2 v2 only")
+    parser.add_argument("--wordings", action="store_true", help="give each training clip many sentences (recaption.py; needs --release)")
+    parser.add_argument("--validation-windows", type=int, default=0,
+                        help="validate on this many fixed windows, spread over the cells (0: every one)")
+    parser.add_argument("--exam-every", type=int, help="exam every N steps (0: only the finished model)")
+    parser.add_argument("--cache-only", action="store_true", help="build the cache and stop (with --device cpu it needs no GPU)")
     args = parser.parse_args()
     if args.recipe == "list":
         for name, spec in RECIPES.items():
@@ -328,7 +349,9 @@ def main() -> None:
     chosen = chosen_datasets(spec["datasets"], args.skip_datasets) if "datasets" in spec else []
     dataset = args.dataset or ([root / d for d in chosen] if "datasets" in spec else root / spec["dataset"])
     run = args.run or root / (spec["run"] + ("-smoke" if args.smoke else ""))
-    cache_options = dict(spec["cache"])
+    if args.wordings and not args.release:
+        parser.error("--wordings requires --release")
+    cache_options = {**spec["cache"], **({"wordings": True} if args.wordings else {})}
     release_dir = None
     if args.release:
         from .release import ensure_release
@@ -361,17 +384,22 @@ def main() -> None:
                        "-rootstats" if args.separate_root_stats else "", "-init" if args.init_from else "",
                        "-no-personas" if args.no_personas else "", "-no-props" if args.no_props else "",
                        "-skip" if args.skip_datasets else "", f"-contact{args.contact_loss:g}" if args.contact_loss else "",
-                       "-heading" if args.heading_root else "", "-style" if args.style_tokens else ""])
+                       "-heading" if args.heading_root else "", "-style" if args.style_tokens else "",
+                       "-words" if args.wordings else ""])
     if variant and not args.run:
         run = run.with_name(run.name + variant)
     if args.release and not args.cache:
-        cache = cache.with_name(f"{cache.name}-{receipt['manifest_sha256'][:12]}")
+        cache = cache.with_name(f"{cache.name}-{receipt['manifest_sha256'][:12]}" + ("-words" if args.wordings else ""))
     run.mkdir(parents=True, exist_ok=True)
     log = _log(run / "go.log")
     log(f"{spec['milestone']} {args.recipe}: {spec['what']}")
     log(f"dataset {dataset}; cache {cache}; run {run}")
-    preflight(log)
-    index = build_cache(dataset, cache, cache_options, log, release=release_dir)
+    if not args.cache_only:
+        preflight(log)
+    index = build_cache(dataset, cache, cache_options, log, release=release_dir, device=args.device)
+    if args.cache_only:
+        log(f"cache ready: {len(index['clips'])} clips ({cache})")
+        return
     t = dict(spec["train"])
     if args.smoke:
         t.update(steps=60, warmup=10, save_every=30, log_every=10)
@@ -379,6 +407,9 @@ def main() -> None:
         t["steps"] = args.steps
     seeds = (1,) if args.smoke else (1, 2, 3)
     exam_every = None if args.no_exam or spec["exam_every"] is None else (30 if args.smoke else spec["exam_every"])
+    final_exam = exam_every is not None
+    if args.exam_every is not None:
+        exam_every = args.exam_every or None
 
     def on_checkpoint(step: int, path: Path) -> None:
         if exam_every and (step % exam_every == 0 or step >= t["steps"]):
@@ -397,7 +428,7 @@ def main() -> None:
                    device=args.device, warmup_steps=t["warmup"], log_every=t["log_every"], max_tokens=t["max_tokens"],
                    min_free_gib=8.0, root_loss_weight=t["root_loss_weight"],
                    uniform_timestep_fraction=t["uniform_timestep_fraction"], schedule=t["schedule"],
-                   require_manifest_split=True, memory_cap_gib=26.0, max_temp=83.0, min_disk_gib=50.0,
+                   require_manifest_split=True, memory_cap_gib=24.0, max_temp=83.0, min_disk_gib=50.0,
                    on_checkpoint=on_checkpoint,
                    init_from=args.init_from.expanduser() if args.init_from else None,
                    # T2 v2 (a recipe sets "v2": True; there is none until D2.1 is ready for training)
@@ -407,7 +438,8 @@ def main() -> None:
                    balanced_sampling=args.balanced_sampling, paired_props=args.paired_props,
                    pause_file=args.pause_file, compile_model=args.compile, power_target_w=args.power_target,
                    contact_loss_weight=args.contact_loss, root_mode="heading" if args.heading_root else "world",
-                   style_tokens=args.style_tokens, in_place_share=args.in_place_share, seed=args.seed)
+                   style_tokens=args.style_tokens, in_place_share=args.in_place_share, seed=args.seed,
+                   validation_windows=args.validation_windows)
     if result.get("paused"):
         log(f"paused at step {result['steps']}: remove {args.pause_file} and run again with --resume")
         raise SystemExit(75)
@@ -418,10 +450,14 @@ def main() -> None:
         (run / "t3_eval.json").write_text(json.dumps(scores, indent=1), encoding="utf-8")
         log(f"T3 held-out: clip AUC {scores['clip_auc']}, frame AUC {scores['frame_auc']}, by kind "
             f"{scores['clip_auc_by_kind']}")
-    elif exam_every and (run / "best.pt").exists():
+    elif final_exam and (run / "best.pt").exists():
         from .exam import run_exam
 
         best = run_exam(run, "best", seeds=seeds, device=args.device, cfg=args.cfg, log=log)
+        if args.wordings:                                      # the same cases in sentences it never read
+            from .exam_wording import run_wording_exam
+
+            run_wording_exam(run, split="dev", seeds=seeds, device=args.device)
         if best.get("gate_numeric_pass") and not args.no_deliver and not args.smoke:
             # M1's deliverables (plan, "Training roadmap"): loops, in-place walk and textured GLBs on the warrior,
             # made as soon as the numeric gate passes, so the owner judges them with the GIFs.

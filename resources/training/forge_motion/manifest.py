@@ -406,6 +406,74 @@ def _style_token(row: dict) -> str | None:
     return row_style(row)
 
 
+def _clip_base(row: dict, paraphrases: dict, window: int, *, release: bool) -> dict:
+    """A clip's index entry: everything but its file and skeleton."""
+    text = row.get("text") or {}
+    base = {"row_id": row["row_id"], "split": row["split"], "group_id": row["group_id"], "action": _action(row),
+            "caption": text.get("caption_canonical") or row.get("caption_canonical"),
+            # A row's own wordings of its caption (the release's verb paraphrases) before the dataset's per-action file.
+            "paraphrases": list(text.get("paraphrases") or []) or paraphrases.get(_action(row), []),
+            "source_id": _rights(row)["source_id"],
+            # Who moves so (data plan 11B D7.4): "An ogre lumbers forward."; the dataset only gives them where
+            # the measured movement shows the archetype.
+            "persona_captions": list(text.get("persona_captions") or []),
+            # Held items and where the motion comes from (11B D7.8): T2 v2's prop tokens and source-style token.
+            "props": list(row.get("props") or []), "source_style": row.get("source_style") or "mocap",
+            # The row's style token for T2's style input (plan R2; styles.row_style): its 100STYLE style, else a
+            # stated style other than neutral, else none.
+            "style_token": _style_token(row),
+            "derived": (row.get("lineage") or {}).get("derived"),
+            "mirrored": bool((row.get("lineage") or {}).get("mirrored")), "frames": window,
+            # For T2 v2: the profile's own cycle flag, and the measured loop error it may be decided from. No threshold
+            # is applied here; a row with no flag trains as a non-loop.
+            "loop": bool(row.get("loop") or (row.get("flags") or {}).get("loop")),
+            "loop_error_h": (row.get("measurements") or {}).get("loop_error_h")}
+    if release:
+        base.update({"holdout": row.get("holdout"), "performance_id": row["performance_id"],
+                     "sampling_weight": row.get("sampling_weight")})
+    if not base["caption"]:
+        raise ValueError(f"row {row['row_id']}: no canonical caption")
+    return base
+
+
+def _release_window(job: tuple[Path, Path, dict]) -> tuple[str, str, str, int, bool]:
+    """One release row's features, written to its clip file: (file name, spec JSON, family, joints, ASF placement fixed)."""
+    path, out, row = job
+    if _sha256(path) != row["file_sha256"]:
+        raise ValueError(f"row {row['row_id']}: file hash mismatch")
+    spec, clip = _load_window(path)
+    fixed = asf_end_placed(spec)
+    if fixed:
+        spec, clip = fix_asf_placement(spec, clip)
+        clip = reground(spec, clip)
+    spec, clip = canonical_root(spec, clip)
+    features = clip_features(spec, clip)
+    if not np.isfinite(features).all():
+        raise ValueError(f"row {row['row_id']}: non-finite features on native")
+    name = "clip_" + hashlib.sha1(f"{row['dataset']}:{row['row_id']}|native".encode()).hexdigest()[:16] + ".npy"
+    np.save(out / name, features.astype(np.float32))
+    return name, spec.model_dump_json(), spec.family, len(spec.joints), fixed
+
+
+def _release_windows(dataset: Path, out: Path, rows: list[dict], log) -> list[tuple]:
+    """``_release_window`` over every row, on all cores: one at a time, 45,000 rows took 11 minutes before each run
+    (performance pass, 16 December). The results come back in the rows' order, so the cache is the same."""
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+
+    jobs = [(dataset / row["file"], out, row) for row in rows]
+    workers = min(12, max(1, (os.cpu_count() or 2) // 2))
+    if len(jobs) < 400 or workers == 1:
+        return [_release_window(job) for job in jobs]
+    done = []
+    with ProcessPoolExecutor(workers) as pool:
+        for result in pool.map(_release_window, jobs, chunksize=32):
+            done.append(result)
+            if len(done) % 5000 == 0:
+                log(f"cache: {len(done)}/{len(jobs)} windows")
+    return done
+
+
 def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | None = None,
                               retarget_per_window: int = 2, native: bool = True, window: int = 60,
                               screen: bool = False, seed: int = 0, log=print, release: Path | None = None) -> dict:
@@ -445,7 +513,21 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
     reasons: dict[str, int] = {}
     screened: dict[str, int] = {}
     asf_fixed = 0
+    ready: dict[int, tuple] = {}
+    if release is not None:                                    # windows of another length are left out before they are read
+        rejected["frames"] = sum(row["window"]["frames"] != window for row in rows)
+        rows = [row for row in rows if row["window"]["frames"] == window]
+        ready = dict(enumerate(_release_windows(dataset, out, rows, log)))
     for n, row in enumerate(rows):
+        if release is not None:
+            name, spec_json, family, joints, fixed = ready.pop(n)
+            asf_fixed += fixed
+            key = "skel_" + hashlib.sha1(spec_json.encode()).hexdigest()[:16]
+            if key not in skeletons:
+                skeleton_key(ArticulationSpec.model_validate_json(spec_json))
+            clips.append({**_clip_base(row, paraphrases, window, release=True), "clip": f"{row['row_id']}|native", "file": name, "rig": "native",
+                          "skeleton": key, "family": family, "retarget": None})
+            continue
         path = dataset / row["file"]
         if _sha256(path) != row["file_sha256"]:
             raise ValueError(f"row {row['row_id']}: file hash mismatch")
@@ -464,31 +546,7 @@ def build_cache_from_manifest(dataset: Path, out: Path, *, actions: list[str] | 
                 key = f"{_action(row)}:{failure}"
                 screened[key] = screened.get(key, 0) + 1
                 continue
-        text = row.get("text") or {}
-        base = {"row_id": row["row_id"], "split": row["split"], "group_id": row["group_id"], "action": _action(row),
-                "caption": text.get("caption_canonical") or row.get("caption_canonical"),
-                # A row's own wordings of its caption (the release's verb paraphrases) before the dataset's per-action file.
-                "paraphrases": list(text.get("paraphrases") or []) or paraphrases.get(_action(row), []),
-                "source_id": _rights(row)["source_id"],
-                # Who moves so (data plan 11B D7.4): "An ogre lumbers forward."; the dataset only gives them where
-                # the measured movement shows the archetype.
-                "persona_captions": list(text.get("persona_captions") or []),
-                # Held items and where the motion comes from (11B D7.8): T2 v2's prop tokens and source-style token.
-                "props": list(row.get("props") or []), "source_style": row.get("source_style") or "mocap",
-                # The row's style token for T2's style input (plan R2; styles.row_style): its 100STYLE style, else a
-                # stated style other than neutral, else none.
-                "style_token": _style_token(row),
-                "derived": (row.get("lineage") or {}).get("derived"),
-                "mirrored": bool((row.get("lineage") or {}).get("mirrored")), "frames": window,
-                # For T2 v2: the profile's own cycle flag, and the measured loop error it may be decided from. No threshold
-                # is applied here; a row with no flag trains as a non-loop.
-                "loop": bool(row.get("loop") or (row.get("flags") or {}).get("loop")),
-                "loop_error_h": (row.get("measurements") or {}).get("loop_error_h")}
-        if release is not None:
-            base.update({"holdout": row.get("holdout"), "performance_id": row["performance_id"],
-                         "sampling_weight": row.get("sampling_weight")})
-        if not base["caption"]:
-            raise ValueError(f"row {row['row_id']}: no canonical caption")
+        base = _clip_base(row, paraphrases, window, release=release is not None)
         variants = [("native", spec, clip, None)] if native else []
         # The Forge-rig copies are humanoid fixtures: a creature row keeps its own rig (and its other skeletons come
         # from D6 v3's rig augmentation), instead of failing a humanoid retarget every time.
