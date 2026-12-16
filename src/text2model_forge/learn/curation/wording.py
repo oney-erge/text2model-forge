@@ -162,9 +162,11 @@ def _tail(tail: str, rng: random.Random) -> str:
     return tail
 
 
-def wordings(caption: str, family: str, action: str, count: int, *, seed: int = 0) -> list[str]:
+def wordings(caption: str, family: str, action: str, count: int, *, seed: int = 0,
+             subjects: tuple[str, ...] = ()) -> list[str]:
     """At most ``count`` distinct wordings of ``caption``, never the caption itself. Deterministic for a seed; empty where the
-    caption does not use its action's own verb (a persona's "lumbers", a clip's "salutes")."""
+    caption does not use its action's own verb (a persona's "lumbers", a clip's "salutes"). ``subjects`` names who moves
+    ("A wolf", on a wolf's own skeleton) instead of the family's bank."""
     parts = _split(caption, family, action)
     bank = FAMILY_BANK.get((family, action)) or VERBS.get(action)
     if parts is None or not bank:
@@ -176,7 +178,7 @@ def wordings(caption: str, family: str, action: str, count: int, *, seed: int = 
         verb, form = rng.choice(bank), rng.choices([f for f, _ in _FRAMES], [w for _, w in _FRAMES])[0]
         if verb.startswith("keep ") and verb.endswith("ing"):
             form = "command" if form == "gerund" else "third"                   # never "is keeping walking"
-        who, rest = rng.choice(SUBJECTS[subject]), _tail(tail, rng)
+        who, rest = rng.choice(subjects or SUBJECTS[subject]), _tail(tail, rng)
         if form == "third":
             text = f"{who} {_inflect(verb, _third)}{rest}"
         elif form == "progressive":

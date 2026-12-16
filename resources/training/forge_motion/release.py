@@ -195,8 +195,9 @@ def propose_splits(rows: list[dict], window: int = 120) -> tuple[list[dict], set
     return result, held, observed
 
 
-RELABEL_VERSION = ("2026-12-11: humanoid walk_forward, turn and wave labels read from the motion; walks in place kept "
-                   "and said as such; verb paraphrases; retired references; facing over the first second")
+RELABEL_VERSION = ("2026-12-16: humanoid walk_forward, turn and wave labels read from the motion; walks in place kept "
+                   "and said as such; verb paraphrases; retired references; facing over the first second; CMU's own style words; "
+                   "the snake's sidewinding says so; ducking is not a duck")
 # Reference clips whose motion is not their label, by reference -> (action, why). Their rows leave the selection under
 # ``--relabel``; with them gone, the holdout keeps the cell's remaining performance in training (it never empties a cell).
 RETIRED_REFERENCES = {
@@ -204,6 +205,10 @@ RETIRED_REFERENCES = {
                                        "same side +0.47; the fox's Trot +1.00), and all 25 training trots failed the "
                                        "exam's trot rule (reviewer, 11 December)"),
 }
+# References whose motion is real and whose label is another motion's: reference -> (action, new action, verb). Mesh2Motion's only
+# snake gait is sidewinding, the body sliding across its own line. As "slithers forward" it was the whole cell, and no run passed
+# the exam's slither (reviewer, 16 December); the slither cell now has ``synth.trails``' snakes, which follow their own track.
+RENAMED_REFERENCES = {"mesh2motion/snake:Side winding": ("slither", "sidewind", "sidewinds")}
 IN_PLACE_RANGE_H = 0.12        # the exam's walk_in_place range (exam.passes)
 NOUN = "A person"
 
@@ -296,6 +301,57 @@ def clip_heading_change(spec, clip) -> float:
     return 0.0
 
 
+def renamed(row: dict) -> dict:
+    """The row under the action its reference really shows (``RENAMED_REFERENCES``)."""
+    change = RENAMED_REFERENCES.get((row.get("lineage") or {}).get("reference") or "")
+    if change is None or row.get("action") != change[0]:
+        return row
+    text = dict(row["text"])
+    old = {"slither": "slithers"}[change[0]]
+    for key in ("caption_canonical", "caption_original"):
+        if text.get(key):
+            text[key] = text[key].replace(f" {old}", f" {change[2]}", 1)
+    text.update(paraphrases=[], persona_captions=[c.replace(f" {old}", f" {change[2]}", 1) for c in text.get("persona_captions") or []])
+    return {**row, "action": change[1], "text": text}
+
+
+def unducked(row: dict) -> dict:
+    """Quaternius's clip "Duck" is the verb, and its monsters' names are not how they move: "A person crouches like a duck."
+    and "stands idle like a frog" lose the animal."""
+    text = row.get("text") or {}
+    if row.get("source_id") != "quaternius-animated" or " like a " not in (text.get("caption_canonical") or ""):
+        return row
+    plain = {key: re.sub(r" like an? \w+", "", text[key]) for key in ("caption_canonical", "caption_original") if text.get(key)}
+    return {**row, "text": {**text, **plain, "caption_detailed": None, "paraphrase_set": [], "paraphrases": []}}
+
+
+def _examine(job: tuple[Path, dict, bool]) -> tuple[str, str, dict | None, dict | None]:
+    """One row's file work: its skeleton and motion hashes and, with ``relabel``, the row under its measured label. Pure, so
+    rows are examined in parallel and the selection is the same as one by one."""
+    path, row, relabel = job
+    skeleton, fingerprint = _window_fingerprint(path, row)
+    if not relabel:
+        return skeleton, fingerprint, row, None
+    from text2model_forge.learn.curation.cmu_styles import describe
+
+    described = describe(unducked(row))
+    if described is None:
+        return skeleton, fingerprint, None, {"from": row["action"], "to": None, "numbers": {"trial": row["text"].get("caption_original")}}
+    changed, record = measured_relabel(renamed(described), path)
+    return skeleton, fingerprint, with_paraphrases(changed) if changed is not None else None, record
+
+
+def examine_rows(jobs: list[tuple[Path, dict, bool]], workers: int | None = None) -> list[tuple]:
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+
+    workers = workers or min(12, max(1, (os.cpu_count() or 2) // 2))
+    if workers == 1 or len(jobs) < 400:
+        return [_examine(job) for job in jobs]
+    with ProcessPoolExecutor(workers) as pool:
+        return list(pool.map(_examine, jobs, chunksize=64))
+
+
 def build(root: Path, out: Path, datasets: list[str] | None = None, *, relabel: bool = False) -> dict:
     """Write the selection for these datasets (default: every M4 dataset). The original manifests and approvals stay on disk.
     ``relabel``: humanoid walk, turn and wave labels are read from the motion (``measured_relabel``)."""
@@ -325,6 +381,7 @@ def build(root: Path, out: Path, datasets: list[str] | None = None, *, relabel: 
             raise ValueError(f"Duplicate row ID in {dataset}")
         receipts[dataset] = {name: _sha256(directory / name) for name in ("manifest.jsonl", "splits.json", "status.json")}
         receipts[dataset]["status"] = json.loads((directory / "status.json").read_text(encoding="utf-8"))["status"]
+        kept: list[tuple[dict, dict]] = []
         for row in originals:
             evidence = {"dataset": dataset, "row_id": row["row_id"]}
             rights = row["rights"]
@@ -340,14 +397,15 @@ def build(root: Path, out: Path, datasets: list[str] | None = None, *, relabel: 
             if review not in (None, "accepted"):
                 exclusions.append({**evidence, "reason": "source board review", "details": review})
                 continue
-            row = _correct_mirrored_props(row)
+            kept.append((_correct_mirrored_props(row), evidence))
+        examined = examine_rows([(directory / row["file"], row, relabel) for row, _ in kept])
+        for (row, evidence), (skeleton, fingerprint, changed, record) in zip(kept, examined, strict=True):
             performance, aliases = _performance(row, by_id)
             benchmark = sorted(a for a in aliases if is_benchmark_reference(a))
             text = row.get("text") or {}
             captions = [text.get(key) for key in ("caption_canonical", "caption_original", "caption_detailed")]
             captions.extend(text.get("persona_captions") or [])
             collisions = sorted({excluded_text[_name(c)] for c in captions if isinstance(c, str) and _name(c) in excluded_text})
-            skeleton, fingerprint = _window_fingerprint(directory / row["file"], row)
             if skeleton not in rig_keys:
                 with np.load(directory / row["file"], allow_pickle=False) as motion:
                     rig_keys[skeleton] = skeleton_key(str(motion["spec_json"]))
@@ -362,14 +420,13 @@ def build(root: Path, out: Path, datasets: list[str] | None = None, *, relabel: 
                 exclusions.append({**evidence, "reason": f"retired reference: {retired[1]}"})
                 continue
             if relabel:                          # after the fingerprint, which checks the file's own stored label
-                row, record = measured_relabel(row, directory / row["file"])
                 if record is not None:
                     relabels.append({**evidence, **record})
-                if row is None:
+                if changed is None:
                     exclusions.append({**evidence, "reason": f"measured: not a {record['from'].replace('_', ' ')}",
                                        "details": record})
                     continue
-                row = with_paraphrases(row)
+                row = changed
             fingerprints[fingerprint].append({**row, **evidence, "original_split": row["split"],
                  "file": f"{dataset}/{row['file']}", "skeleton_sha256": skeleton, "performance_id": performance,
                  "contributors": sorted({performance} | {_reference(alias) for alias in aliases})})

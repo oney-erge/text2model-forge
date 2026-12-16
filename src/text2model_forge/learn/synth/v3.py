@@ -84,6 +84,9 @@ class Recipe:
     # Persona style (10 December): the persona is the motion's, said on any body it goes on ("An ogre walks forward." on
     # the base body, as the archetype exam asks), once with the archetype's verb and once with the plain verb.
     persona_any_body: bool = False
+    # An in-place cycle drawn cleanly needs no foot planting once its travel matches its stance (packs.py, 15 December: on
+    # Quaternius's walks the contact test read 75-100% stance, and planting pinned each foot across several steps).
+    plant: bool = True
 
     @property
     def key(self) -> str:
@@ -709,6 +712,12 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
     def moved(name: str, airborne: bool = False, plant: bool | None = None) -> MotionClip:
         plant = (not airborne and name not in ("Take_Off", "Land", "Death")) if plant is None else plant
         key = f"{folder}:{name}|{airborne}|{plant}"
+        if key not in on_rig and spec is reference["spec"]:             # an imported animal on its own skeleton (packs.py)
+            own = R.ground(spec, reference["clips"][name.split(":")[-1]], family, airborne=airborne)
+            feet = R.feet_of(spec, family) if plant and not airborne else []
+            on_rig[key] = plant_contacts(own, spec, feet, detect_contacts(spec, own, feet)) if feet else own
+        if key not in on_rig and "move" in reference:                   # an imported creature brings its own (packs.py)
+            on_rig[key] = reference["move"](reference, reference["clips"][name.split(":")[-1]], spec, family, airborne, plant)
         if key not in on_rig:
             on_rig[key] = R.to_rig(reference, reference["clips"][name.split(":")[-1]], spec, family, airborne=airborne,
                                    plant=plant)[0]
@@ -736,9 +745,10 @@ def make_variant(recipe: Recipe, references: dict | dict[str, dict], spec: Artic
         speed = stance_speed(spec, core, family)
         params["travel_h_s"] = round(speed / h, 3)
         core = add_travel(core, max(speed, 0.0))
-        feet = R.feet_of(spec, family)
-        core = plant_contacts(core, spec, feet, detect_contacts(spec, core, feet))
-        core = R.repair_snaps(core, R.leg_joints(spec, family))      # a knee the planting straightened in a frame
+        if recipe.plant:
+            feet = R.feet_of(spec, family)
+            core = plant_contacts(core, spec, feet, detect_contacts(spec, core, feet))
+            core = R.repair_snaps(core, R.leg_joints(spec, family))      # a knee the planting straightened in a frame
     elif recipe.travel:
         v = float(rng.uniform(*recipe.travel))
         params["travel_h_s"] = round(v, 3)
