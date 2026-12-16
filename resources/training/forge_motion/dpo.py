@@ -206,10 +206,21 @@ def train_dpo(run: Path, pairs_dir: Path, out: Path, *, steps: int = 3000, lr: f
             margin = (mine[0] - ref[0]) - (mine[1] - ref[1])
             loss = -torch.nn.functional.logsigmoid(-beta * margin) / accumulate
             loss.backward()
-            margins.append(float(margin))
+            margins.append(float(margin.detach()))
         if sft_weight:
-            items = [real.__getitem__(int(i), rng) for i in rng.integers(0, len(real), 8)]
-            sft = policy.loss(_to_device(collate(items), device))
+            # Real windows within T2's own token budget (frames x the batch's most joints x items <= max_tokens) and in
+            # bf16 as T2 trains: a fixed 8 windows of up to 64 joints in fp32 ran out of memory (11 December).
+            budget = int(meta.get("training", {}).get("max_tokens") or 24_000)
+            items, widest = [], 0
+            while len(items) < 8:
+                item = real.__getitem__(int(rng.integers(0, len(real))), rng)
+                wider = max(widest, item["x"].shape[1])
+                if items and (len(items) + 1) * item["x"].shape[0] * wider > budget:
+                    break
+                items.append(item)
+                widest = wider
+            with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
+                sft = policy.loss(_to_device(collate(items), device))
             (sft_weight * sft).backward()
         torch.nn.utils.clip_grad_norm_(policy.parameters(), 1.0)
         optimizer.step()
