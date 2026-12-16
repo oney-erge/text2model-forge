@@ -1,6 +1,6 @@
 # Text2Model Forge data curation plan
 
-3 December 2026. This document covers everything needed to prepare training data for the Forge's three learned
+Started 3 December 2026, status updated 15 December. This document covers everything needed to prepare training data for the Forge's three learned
 models, except the training itself:
 
 - **T2:** text to motion;
@@ -23,24 +23,24 @@ language and visual work itself and never calls another local model. Its languag
 Code does everything else: conversion, measurement, filtering, deduplication, grouping and splitting. The owner
 decides on the review boards.
 
-**Order.**
+**Where the data stands (15 December).** Read this first; the dated sections below are the record.
 
-1. **D1** (section 7) is superseded: its CMU motion is wrong in two ways (section 0). **D1.1** (section 7A) replaces
-   it. The owner approved the verified D1.1 dataset and paraphrases for the M1 proof run on 6 December. The M1,
-   M1b and M2 recipes read `t2-loco-data-v1.1`, because the cache can fix D1's joint placement but not its rotations.
-2. **D2** (section 8) was built early (4 December). It has to be redone after 8.0a before its board. **D3 and D4**
-   (sections 9–10) start only when the owner says "continue to D*n*". D4 is independent, and T1 waits for it.
-3. **D5** (section 11), the frozen exam set, is small and runs with D1.1's board. It now includes the
-   open-prompt exam.
-4. **D2.1 then measures coverage** (8A). **D6** (section 11A, synthetic motion by generate and judge) fills the
-   gaps it finds. A pilot on two cells comes first, and the judge must agree with the owner before D6 scales.
+| Data | Size | State | Open work |
+| --- | --- | --- | --- |
+| Human motion (D2.1: 100STYLE, AIST++, CMU, SAM, Adult2Child, ACCAD) | 18,693 windows | trains | CMU's styled walks are captioned as plain walks |
+| RoboMoCap | 17,289 windows, 10,267 in the 4 s cache | trains | **Only 2,654 of 10,267 train.** Split by session, not performer |
+| Creatures (D6 v3, fills, dives, R1 fills, floating) | 5,444 clips from 107 source animations on 490 skeletons | trains | One source library; see the next row |
+| **Four CC0 packs on disk** (12 animals 152 takes, monsters 311, KayKit 173, a dog 32) | 668 takes | **never trained** | Ground rigs that have no hoof joint (reviewer ruling), then windows, labels, a board |
+| Characters (D7 human, personas, in-place walks) | 4,497 rows | trains | — |
+| Captions | 27,526 training sentences (were 5,308) | cache built 15 December, `caches/t2-any-words1-3dd5a92086f6` | Train on it (plan P2a) |
+| Damaged copies for the critic (D3) | 71,357 | trains | Frozen-limb and reversed-time copies are often not visibly wrong |
+| Statues for T1 (D4 v1.2) | 5,347 records | trains | Statues rebuilt by the real 3D generator (plan P4) |
+| Exams (D5 frozen, wording v1) | 52 cases; 75 development and 50 reserved sentences | frozen | The swing rule accepts waves |
 
-Every dataset ends at `ready_for_training`, after the reviewer's pass and the owner's decisions (section 6). The AI
-then stops.
-
-The original plan's links, counts, licence terms and paths were checked on 3 December 2026. Dated entries record
-subsequent checks. Where a fact could not be settled in advance, the step says how to check it. Never guess around a
-failed step: report it.
+The history in short: D1 was wrong in two ways and D1.1 replaced it. D2 was redone as D2.1. D6 fills creature gaps with
+synthetic motion, and D7 adds characters. Every dataset ends at `ready_for_training`, after the reviewer's pass and the
+owner's decisions (section 6). Where a fact could not be settled in advance, the step says how to check it. Never guess
+around a failed step: report it.
 
 ## 0. Status and review
 
@@ -3084,7 +3084,7 @@ dataset's run directory, and that dataset's sources. For D2, start with 8.0. D4 
 
 ## 14. Release data (11 December)
 
-Phase R1 of [plan.md, "Next: trained models on Hugging Face"](plan.md#next-trained-models-on-hugging-face-11-december).
+Phase R1 of [plan.md, "Next: trained models on Hugging Face"](training-log.md#next-trained-models-on-hugging-face-11-december).
 It prepares the data the release models train on and the datasets we publish. It ends at `ready_for_training` for
 the release selection, and at `ready_for_owner_review` for each published dataset. Like the rest of this plan, it
 makes no calls to the local 9B; the D6 loop keeps its exception (11A).

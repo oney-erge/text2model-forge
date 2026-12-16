@@ -45,7 +45,7 @@ When a measured mesh check fails, the local reviewer receives the brief, labelle
 - Every proposal, applied value and outcome is logged to `optimizer/episodes.jsonl` in the run.
 - Turn it off with `[optimizer] enabled = false` (or `--no-optimizer`) to get a plain seed re-roll instead.
 
-In a live stool, crate and chair comparison, **8 of 9 assets passed the campaign checks in each arm**. Two of four applied corrections fixed their targeted measurement. On one crate a cleanup remesh cleared five detected sheet-like regions. Human visual preference and a general acceptance gain remain unverified. [Optimizer evidence](docs/plan.md#27-how-we-know-it-works)
+In a live stool, crate and chair comparison, **8 of 9 assets passed the campaign checks in each arm**. Two of four applied corrections fixed their targeted measurement. On one crate a cleanup remesh cleared five detected sheet-like regions. Human visual preference and a general acceptance gain remain unverified. [Optimizer evidence](docs/design/static-pipeline.md#27-how-we-know-it-works)
 
 To compare both settings on your own machine:
 
@@ -183,8 +183,9 @@ waits for you; `make --resume ID --max-minutes N` raises it.
 | Installer, Set up page, pinned Blender | beta; clean-machine core install measured; native Windows full install measured once (43 min, about 40 GB); see [docs/setup.md](docs/setup.md#fresh-machine-checks) |
 | `make`, `export`, `report`, MCP server | beta; `make` delivered GLBs on native Windows and in WSL; MCP driven with fakes |
 | Live text-to-final-asset quality | Static props work on one RTX 5090: five of five stools passed the mechanical checks (median 117 s native), and a barrel, chair, crate and sword came out usable. The AI final judge is often uncertain, and no person has reviewed these assets. [Evidence](docs/plan.md#where-it-stands) |
-| Rigging | heuristic short-biped path only; on the first live characters it did not fit the mesh. Learned rigging is research |
-| Motion | retargeting of a CC0 clip, only for a character with exactly one right-hand weapon; it has not completed on a live character |
+| Rigging | one fixed template for short, chunky figures; it does not fit most generated characters. A learned rigger is the [next product step](docs/plan.md#next-steps-in-order) |
+| Motion | experimental. D7 checks each clip against a rule for its action and uses a library clip when the generated one fails. It has run live once, on a library human body and not on a character made from a description |
+| Trained motion model | in development, not released. One model animates people, animals and dragons from a sentence. [Scores and limits](docs/plan.md#the-models) |
 | TRELLIS.2 | works in WSL2 with manual setup; no container worker yet |
 
 ## Experimental articulation research
@@ -208,7 +209,7 @@ To ask a locally configured OpenAI-compatible reviewer for one bounded restart, 
 `--api-key-env NAME` using an environment variable. The output retains both attempts; a review failure is reported
 with exit code 3. The reviewer cannot change contact tolerances, joint limits or targets. The graph extractor
 `resources/adapters/export_articulation_graph.py` records Blender rest bones; axes and limits require explicit
-evidence-backed overrides. See the [implementation status and remaining work](docs/plan.md#adaptive-mechanical-synthesis-implementation-status-and-remaining-work).
+evidence-backed overrides. See the [implementation status and remaining work](docs/design/characters-and-motion.md#adaptive-mechanical-synthesis-implementation-status-and-remaining-work).
 
 ## Documentation
 
@@ -219,7 +220,8 @@ evidence-backed overrides. See the [implementation status and remaining work](do
 - [Experimental 8 GB local stack](docs/8gb-local-stack.md)
 - [Worker guide](docs/worker-guide.md) · [Sprite renderer](docs/sprite-renderer.md) · [Review rubric](docs/review-rubric.md)
 - [Packaging and releases](docs/packaging.md)
-- [Plan, roadmap and release gates](docs/plan.md), [support matrix](SUPPORT.md), and [security policy](SECURITY.md)
+- [Plan, state and release gates](docs/plan.md) · [Training log](docs/training-log.md) · Design notes: [static pipeline](docs/design/static-pipeline.md), [characters and motion](docs/design/characters-and-motion.md)
+- [Support matrix](SUPPORT.md) and [security policy](SECURITY.md)
 
 Studio has no accounts and must not be exposed to a network. It binds to loopback by default.
 

@@ -16,8 +16,11 @@ special case.
 
 Use these durable sources of truth:
 
-- `docs/plan.md` for what is being built next, its targets, and the order of
-  work. It is the only plan; update it instead of writing a new one. **Load it by section header (## headings) — never load the entire file at once.** Only read sections relevant to the current task or milestone order when asked what to build next.
+- `docs/plan.md` for what we want, where we are, and what comes next. It is the only plan, and it stays short enough to
+  read whole (under 300 lines): update it instead of writing a new one, and move finished work out of it.
+- `docs/training-log.md` for every training run, its numbers and its decision. Add each new run there, newest first.
+- `docs/design/static-pipeline.md` and `docs/design/characters-and-motion.md` for designs and their evidence. Code
+  comments that cite "plan §…" mean these files. They are long: **load them by section header, never whole.**
 - `docs/data-curation-plan.md`, the companion to `docs/plan.md`, for preparing training data: sources, licences,
   conversion, visual review by the data-preparation AI, owner review boards and the data contracts training reads.
   `docs/plan.md` points to it and covers training.
@@ -209,23 +212,29 @@ gitignored; copy `machine.example.toml` to get one.
 - AI-pipeline structure: one coordinator writes. The local model works in narrow roles (observer, planner,
   supervisor). Each role gets its context from one shared run record, built by code to a token budget. Behaviour
   that must always happen is a hook in code, not an instruction in a prompt. Repairs are typed skills that code
-  validates, applies and re-measures (`docs/plan.md`, "Next").
+  validates, applies and re-measures (`docs/design/static-pipeline.md`, "Next: paint").
 
 ## Progress Reports (owner's format)
 
 When the owner asks for progress, and at every milestone of a GPU or data programme, report in this order. Use plain
 words, exact numbers and one table each.
 
+0. **"Where are we?" means the overview, not the runs** (owner, 12 December). Give one row per model or release: *status*,
+   *score against its bar*, *can do*, *cannot do*, *next step*, *what it needs* (GPU hours, agent work, the owner). Run
+   names, phases and timelines come after it, or not at all.
 1. **Verdict first.** One or two sentences: where things stand and whether the current line was met.
 2. **Timeline table.** What happened at what time, then what runs next and when it ends. Columns: *time*, *step*,
    *result* (numbers), *verdict*.
 3. **Results table.** For model runs, compare every run against the same reference on the same exam. For example,
    frozen cases out of 52, unseen rigs and performances as pass · fail, and character scores. Mark the best result.
 4. **Next steps table.** Columns: *step*, *GPU time*, *ends at*, *what we gain*, *plan item*. The plan item is the
-   `docs/plan.md` phase or line the step serves (R1–R9, M-numbers). A step outside the plan says so, with its reason.
+   `docs/plan.md` step it serves (P1–P5). A step outside the plan says so, with its reason.
 5. **GPU budget.** Hours used, hours left in the plan's budget, and the estimated time to complete.
 6. **Corrections and open items.** Name wrong earlier claims plainly ("my diagnosis was wrong"). List what waits on
    the owner, with a link.
+
+Quote a model's typical score, never the best of several runs: the same recipe moves by 3–4 cases of 52 by chance.
+Say which sentences, rigs and performers were new to the model, because a score on training wording says little.
 
 Keep the GPU busy back to back, or stop at the time the owner names. Never leave it idle without saying why and for
 how long. Compare a pilot only with the same recipe run to the same length. Run one GPU job at a time, and never

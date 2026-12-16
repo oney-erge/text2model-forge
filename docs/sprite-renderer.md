@@ -96,7 +96,7 @@ For production characters, the packager requires one owned Blender master and no
 
 For east/west clips with at least two frames, QA also centers small previews of the visible subject and compares the pair both as drawn and horizontally flipped. If the unflipped pair is closer at every phase by at least 20% and two mean channel-intensity levels, QA asks for a facing review. This is an advisory cue. Lighting, asymmetric equipment and camera angle can change it. No source pixels or export directions are rewritten.
 
-When reviewing a warning, compare the same pose across cameras at gameplay size. Check the hand or socket carrying an asymmetric item, its expected visibility and its attachment throughout the turn. A symmetric pose can legitimately match. A direction label swap, a plausible mirror image or an equipment attachment that slips can all produce different pixels and still be wrong. The [character qualification plan](plan.md#directional-character-sprites) specifies labelled controls for these cases.
+When reviewing a warning, compare the same pose across cameras at gameplay size. Check the hand or socket carrying an asymmetric item, its expected visibility and its attachment throughout the turn. A symmetric pose can legitimately match. A direction label swap, a plausible mirror image or an equipment attachment that slips can all produce different pixels and still be wrong. The [character qualification plan](design/characters-and-motion.md#directional-character-sprites) specifies labelled controls for these cases.
 
 ## Qualification
 
