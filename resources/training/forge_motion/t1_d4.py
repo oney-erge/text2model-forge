@@ -36,7 +36,7 @@ from .t1 import BEHAVIOURS, AnatomyModel, assign_targets, farthest_point_sample
 
 SKIN, HELD, CLOTH = 0, BEHAVIOUR_CLASSES.index("rigid_held"), BEHAVIOUR_CLASSES.index("cloth")
 FIELDS = ("points", "normals", "part", "behaviour", "joints", "parents", "joint_vocab", "weight_index", "weight_value")
-WARRIOR = Path("C:/Users/oneye/t2mf-native/any-motion-20261202/imports")
+WARRIOR = Path.home() / "t2mf-native/any-motion-20261202/imports"
 GATE = {"sword_recall": 0.5, "body_false_rigid": 0.1, "held_out_recall": 0.7}
 WEIGHTS = 4                                            # skin influences a point keeps (anatomy_data.convert_record)
 MAX_PARTS, MIN_PART_POINTS = 32, 8                     # parts the discriminative loss separates in one item

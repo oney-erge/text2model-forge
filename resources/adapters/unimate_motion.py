@@ -249,7 +249,7 @@ def sample(asset: Path, exp_dir: Path, prompts: list[str], out: Path, *, unimate
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="unimate_motion")
-    parser.add_argument("--unimate", type=Path, default=Path("C:/Users/oneye/t2mf-native/providers/UniMate"))
+    parser.add_argument("--unimate", type=Path, default=Path.home() / "t2mf-native/providers/UniMate")
     commands = parser.add_subparsers(dest="command", required=True)
     asset = commands.add_parser("asset")
     asset.add_argument("--spec", type=Path, required=True)

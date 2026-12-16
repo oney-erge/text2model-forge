@@ -72,7 +72,7 @@ def load_rig(rig: str) -> ArticulationSpec:
 
 
 def model_sampler(run: Path, device: str = "cuda", cfg: float = 3.0):
-    """``sample(spec, prompt, seed)`` from a trained T2 run, finished as delivery finishes a clip."""
+    """Sample an unmodified clip from a trained T2 run."""
     from .features import features_to_clip
     from .train import generate_batch, load_generator
 
@@ -84,7 +84,7 @@ def model_sampler(run: Path, device: str = "cuda", cfg: float = 3.0):
                                   frames=120, cfg=cfg, device=device, text_cache=cache)
         clip = features_to_clip(spec, feature, name=prompt, source=f"forge-t2:{run.name}/{path.name}",
                                 licence=meta["licence"]["use"])
-        return finish_for_delivery(spec, action, clip)
+        return clip
 
     return sample
 
@@ -102,8 +102,9 @@ def make_motion(spec: ArticulationSpec, prompt: str, out: Path, *, action: str |
         inner = model_sampler(Path(run), device)
         sample = lambda s, p, seed: inner(s, p, seed, action)          # noqa: E731
     started = time.monotonic()
-    result = animate(spec, family, action, prompt, sample=sample, seeds=seeds)
+    result = animate(spec, family, action, prompt, sample=sample, seeds=seeds, finish=finish_for_delivery)
     record = {"prompt": prompt, "family": family, "action": action, "source": result["source"],
+              "mode": result.get("mode"),
               "character": result.get("character"), "recipe": result.get("recipe"), "reference": result.get("reference"),
               "checked": result["checked"], "rule": result.get("rule"), "why": result.get("why"),
               "tried": result["tried"], "seconds": round(time.monotonic() - started, 1)}

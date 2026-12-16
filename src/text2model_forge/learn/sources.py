@@ -7,6 +7,7 @@ the most restrictive use across the sources a model was trained on.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
@@ -48,7 +49,7 @@ SOURCES: dict[str, Source] = {source.name: source for source in (
            licence="unverified", use="research", provides=["rig", "skin", "mesh", "parts"], families=["humanoid"],
            notes="38K humanoids with garment chains; read the terms before use"),
     Source(name="uniml3d-objaverse", kind="manual",
-           location="C:/Users/oneye/t2mf-native/data/uniml3d/features/objaverse/",
+           location=(Path.home() / "t2mf-native/data/uniml3d/features/objaverse").as_posix() + "/",
            licence="mixed: Objaverse-XL per object; captions ODC-BY 1.0", use="research",
            provides=["motion", "rig", "captions"], families=["humanoid"],
            notes="UniML3D clips for rigged Objaverse-XL objects; use category == bipedal only; exclude every Mixamo path or identifier; resolve per-object licences for 32-hex ids",
@@ -176,7 +177,7 @@ SOURCES: dict[str, Source] = {source.name: source for source in (
            attribution="Lei Han et al., Lifelike agility and play in quadrupedal robots, raw BVH, "
                        "https://doi.org/10.6084/m9.figshare.24968946, CC BY 4.0."),
     Source(name="quaternius-ual-standard", kind="manual",
-           location="C:/Users/oneye/Text2ModelForgeRuns/sources/quaternius_universal_animation_library_standard/",
+           location=(Path.home() / "Text2ModelForgeRuns/sources/quaternius_universal_animation_library_standard").as_posix() + "/",
            licence="CC0", use="excluded", provides=["motion", "rig"], families=["humanoid"],
            notes="Evaluation-only benchmark asset; never enters training datasets, splits, statistics or fits",
            evaluation_only=True),

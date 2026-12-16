@@ -62,7 +62,9 @@ def library_references(family: str, root: Path | None = None) -> dict:
 def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sample: Sample | None = None,
             seeds: tuple[int, ...] = (1, 2, 3), references: dict | None = None, seed: int = 0,
             character: str | bool | None = None, character_references: tuple | None = None,
-            accept: Callable[[ArticulationSpec, MotionClip], str | None] | None = None) -> dict[str, Any]:
+            accept: Callable[[ArticulationSpec, MotionClip], str | None] | None = None,
+            finish: Callable[[ArticulationSpec, str, MotionClip], MotionClip] | None = None,
+            use_library: bool = True) -> dict[str, Any]:
     """The first model sample that passes the action's rule, else a library clip that does (see the module).
 
     A humanoid prompt that names a character ("An ogre walks forward.") is looked up first (``characters``): the
@@ -88,20 +90,26 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
     unchecked = None
     for s in seeds if sample is not None else ():
         clip = sample(spec, prompt, s)
-        verdict = score(spec, family, action, clip)
-        refused = accept(spec, clip) if accept is not None else None
-        tried.append({"source": "model", "seed": s, "rule": verdict["rule"], "pass": verdict["pass"], "refused": refused})
-        if refused:
-            continue
-        if verdict["pass"]:
-            return {"clip": clip, "source": "model", "seed": s, "checked": True, "rule": verdict["rule"], "tried": tried}
-        if verdict["pass"] is None and unchecked is None:
-            unchecked = (s, clip)
+        versions = [("raw", clip)]
+        if finish is not None:
+            versions.insert(0, ("corrected", finish(spec, action, clip)))
+        for mode, candidate in versions:
+            verdict = score(spec, family, action, candidate)
+            refused = accept(spec, candidate) if accept is not None else None
+            tried.append({"source": "model", "mode": mode, "seed": s, "rule": verdict["rule"],
+                          "pass": verdict["pass"], "refused": refused})
+            if refused:
+                continue
+            if verdict["pass"]:
+                return {"clip": candidate, "source": "model", "mode": mode, "seed": s, "checked": True,
+                        "rule": verdict["rule"], "tried": tried}
+            if verdict["pass"] is None and unchecked is None:
+                unchecked = (s, mode, candidate)
     from text2model_forge.learn.synth import v3
 
-    recipes = library_recipes(family, action)
+    recipes = library_recipes(family, action) if use_library else []
     if unchecked is not None and not recipes:      # no rule reads this action and the library has none: the model's
-        return {"clip": unchecked[1], "source": "model", "seed": unchecked[0], "checked": False, "rule": None,
+        return {"clip": unchecked[2], "source": "model", "mode": unchecked[1], "seed": unchecked[0], "checked": False, "rule": None,
                 "tried": tried}
     if recipes:
         references = references if references is not None else library_references(family)
@@ -125,7 +133,7 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
                     return {"clip": clip, "source": "library", "recipe": recipe.key, "reference": params.get("reference"),
                             "checked": verdict["pass"] is True, "rule": verdict["rule"], "tried": tried}
     if unchecked is not None:                      # the library could not make one either
-        return {"clip": unchecked[1], "source": "model", "seed": unchecked[0], "checked": False, "rule": None,
+        return {"clip": unchecked[2], "source": "model", "mode": unchecked[1], "seed": unchecked[0], "checked": False, "rule": None,
                 "tried": tried}
     return {"clip": None, "source": None, "checked": False, "rule": None, "tried": tried,
             "why": "no model sample passed the action's rule and the library had no clip that did"}

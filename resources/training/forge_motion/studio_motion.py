@@ -127,9 +127,10 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
         if run is not None:
             sample = lambda s, p, seed, a=action: inner(s, p, seed, a, [weapon] if weapon else None)   # noqa: E731
         accept = swings_with(weapon["hand"]) if weapon and name == "attack" else None
-        result = animate(spec, "humanoid", action, prompt, sample=sample, accept=accept)
+        result = animate(spec, "humanoid", action, prompt, sample=sample, accept=accept, finish=finish_for_delivery)
         clip = result["clip"]
-        entry = {"prompt": prompt, "action": action, "source": result["source"], "character": result.get("character"),
+        entry = {"prompt": prompt, "action": action, "source": result["source"], "mode": result.get("mode"),
+                 "character": result.get("character"),
                  "recipe": result.get("recipe"), "reference": result.get("reference"), "checked": result["checked"],
                  "rule": result.get("rule"), "why": result.get("why"), "tries": len(result["tried"])}
         report["clips"][name] = entry

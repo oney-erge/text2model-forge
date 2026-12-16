@@ -34,6 +34,16 @@ def test_the_first_passing_model_sample_is_handed_over(monkeypatch) -> None:
     assert [t["pass"] for t in out["tried"]] == [False, True]
 
 
+def test_corrected_motion_cannot_displace_a_passing_raw_motion(monkeypatch) -> None:
+    monkeypatch.setattr(A, "score", _rule({1}))
+    spec = make_rig("humanoid", seed=1)
+    out = A.animate(spec, "humanoid", "walk_in_place", "A person walks in place.",
+                    sample=lambda spec, prompt, seed: _clip(seed),
+                    finish=lambda spec, action, clip: _clip(9), seeds=(1,), use_library=False)
+    assert out["mode"] == "raw" and out["checked"]
+    assert [(row["mode"], row["pass"]) for row in out["tried"]] == [("corrected", False), ("raw", True)]
+
+
 def test_when_no_sample_passes_the_library_clip_that_passes_is_handed_over(monkeypatch) -> None:
     monkeypatch.setattr(A, "score", _rule({9.0}))
     monkeypatch.setattr(v3, "make_variant", lambda recipe, refs, spec, family, rng, on_rig, **kw: (_clip(9.0), {"reference": "r:x"}))

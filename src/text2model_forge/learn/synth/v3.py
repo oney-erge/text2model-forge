@@ -427,7 +427,7 @@ REFERENCES = {"dragon": [("mesh2motion/dragon", "dragon")],
               "arthropod": [("mesh2motion/spider", "spider")], "marine": [("mesh2motion/shark", "shark")],
               "kaiju": [("mesh2motion/kaiju", "kaiju")], "humanoid": [("mesh2motion/human", "human")],
               "floating": [("mesh2motion/human", "human")], "lizard": [("mesh2motion/iguana", "iguana")]}
-MESH2MOTION = Path("C:/Users/oneye/t2mf-native/data/mesh2motion/assets/rigs")
+MESH2MOTION = Path.home() / "t2mf-native/data/mesh2motion/assets/rigs"
 LICENCE = "CC0 1.0 (Mesh2Motion, github.com/Mesh2Motion/mesh2motion-assets)"
 ENVELOPE = (0.6, 1.7)                 # a variant's body motion against its unvaried reference, over the action's frames
 # Joint limits are recorded, not enforced (reviewer, 7 December): retargeting copies the reference's posture, so angles

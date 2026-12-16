@@ -24,9 +24,11 @@ from typing import Any
 
 import numpy as np
 
+from text2model_forge.paths import resource_root
+
 from . import taxonomy as T
 
-REGISTRY = Path(__file__).resolve().parents[4] / "resources" / "registry"
+REGISTRY = resource_root() / "registry"
 LEXICON = REGISTRY / "archetypes.json"
 SIGNS = REGISTRY / "archetype_signs.json"
 SIGN_EFFECT = 0.5          # a quality is a sign when the seeds' median moves by half the neutral IQR or more
