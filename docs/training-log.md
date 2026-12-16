@@ -7,6 +7,10 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**16 December, later: tests of the new data code, no GPU.** The pack sets were rebuilt after a fault the tests found (different animations counted
+as one performance; [data plan 15](data-curation-plan.md#15-packs-v1-the-animals-and-characters-that-never-trained-16-december)). Selection and
+cache must be rebuilt before W2; numbers above are from before this fix. The rebuild waits: a timing run of the other project was on the PC.
+
 **16 December: new data and a faster trainer, no GPU.** The run is staged as [plan W2](plan.md#w2-the-training-run-sonnet-gpu-owners-go).
 
 - **Selection `be969232395c`**, cache `caches/t2-any-rt0-be969232395c-words`: 27,165 training windows (18,721 before), 4,043 validation, 3,652

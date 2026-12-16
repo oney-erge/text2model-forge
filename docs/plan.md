@@ -119,7 +119,7 @@ comparison is published.
 
 | # | Release | Worth publishing? | Ready when | GPU |
 | --- | --- | --- | --- | --- |
-| 1 | **Creature motion dataset**: 5,444 clips, 8 body types, 27 actions, as GLB, BVH and npz. They are **107 original CC0 animations carried onto 490 skeletons**, not 5,444 different movements, and the card must say so | **Yes.** The clean licence, the captions and the checks are the point. The animal packs of 16 December make it stronger; recount before writing the card | W5 | 0 |
+| 1 | **Creature motion dataset**: about 8,000 clips, 8 body types, as GLB, BVH and npz. About 270 are animated or captured movements and 680 procedural variations, carried onto about 1,450 skeletons; the card says so | **Yes.** The clean licence, the captions and the checks are the point. The package counts itself | W5 | 0 |
 | 2 | **Motion exam**: rigs, sentences (known and new), rules, scorer, baselines | **Yes, with 1.** It needs the fair UniMate row and the swing rule fixed | W4, W5 | 0 |
 | 3 | **T2 motion model**, called a research preview | **Yes, after W3.** Today it would disappoint anyone who types their own sentence | W3's gate | ~2–3 h |
 | 4 | Human motion we curated | Later. Its sources are already on the Hub; ours adds checks and captions | after 3 | 0 |
@@ -149,10 +149,11 @@ cause, never a blind rerun. One agent per file, one GPU job at a time, one cache
 W1 and the rule half of W4 can start now, side by side. **W6 matters most for the product**; W2 to W5 matter most for publishing.
 GPU budget: about 9 of 25 hours used since 11 December; these orders need about 4, or 8 with W7.
 
-### W1. Tests for the new data code (Sonnet, CPU)
+### W1. Tests for the new data code (Sonnet, CPU) — written 16 December, full suite still to run
 
-The code works on the real data (1,510 tests pass, pictures checked) but these files have no tests of their own. Use small
-synthetic rigs and clips; never a downloaded file. **Prove each test fails without its line of code.**
+50 tests in `tests/test_{creature_packs,synth_packs,synth_trails,cmu_styles,release_data,motion_cache_build,package_dataset}.py`, each seen
+to fail with its line broken. They found two faults, both fixed: **different animations counted as one** (the average over all joints hid a
+limb) and a cache cut short while packing counted as finished. **Left:** run the whole suite once the CPU is free. The list they cover:
 
 | File | Assert |
 | --- | --- |
@@ -167,7 +168,8 @@ Done when the full suite passes (`.venv/Scripts/python.exe -m pytest tests -q`; 
 
 ### W2. The training run (Sonnet, GPU, owner's go)
 
-Everything is built and frozen. A 12-step trial on the CPU ran from cache to checkpoint.
+The code is frozen in `m4-queue/p2-code`; a 12-step CPU trial ran from cache to checkpoint. The merge fix of 16 December changed the data,
+so the selection and cache are built again: the script does that itself (a few minutes), or run `forge_motion.go … --cache-only` first.
 
 1. Check the card: `nvidia-smi` under 3 GB used, and Afterimage idle in WSL. On 16 December it held 23 GB.
 2. Start `m4-queue/gpu_queue_p2.sh`, detached. It trains seeds 0 and 1, sits the known and the new-sentence exams, and gives
@@ -201,6 +203,11 @@ Never quote the better seed as the score. The 120M model stays off: 27,165 windo
   never finished a rig: let it use the GPU, then replace 27 of 52 with the result. No comparison is published before that.
 
 ### W5. Dataset and exam packages (Sonnet, then Opus)
+
+**State, 16 December.** `forge_motion.package_dataset` is written and tried on two real clips of each of the 33 creature datasets: rights gate,
+GLB, BVH and npz, parquet and JSONL index, attribution, card (`dataset_card.md`), sheets and `verify.py`. **Left:** install `pyarrow`, export
+all (~8,000 clips, ~2 GB) after W2's selection is rebuilt, look at the sheets, the owner reads the card, then the exam package after W4.
+On the current selection: 7,966 clips from **272 animated or captured movements and 683 procedural variations**, on 1,456 skeletons.
 
 - Creature rows only, from the selection `t2-any-relabel` (`be969232395c`): GLB, BVH, npz and a parquet index. Leave out any row whose
   `rights` forbid sharing it; write `ATTRIBUTION.md` from the rows, not by hand. CC BY authors (Sketchfab, poly.pizza) must be named.

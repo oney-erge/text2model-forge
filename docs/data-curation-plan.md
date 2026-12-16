@@ -3179,6 +3179,10 @@ skeletons with each foot on its own path, and judges every window. One animation
 **RoboMoCap's split** is by performer: validation `huruoxuan`, test `xiaobo`, the rest train (`t2-robomocap-v1/scripts/resplit.py`; the old files are kept
 as `*.before-resplit`).
 
+**Which clips are one animation** (fixed 16 December, found by a test). `mark_repeats` averaged the difference over every joint, so KayKit's
+block, block attack and block hit, two different jumps and left and right hit reactions counted as one performance. Now: no joint differs by
+12°, or the clip names match and the whole body stays close. People went from 90 to 105 performances, quadrupeds from 133 to 142.
+
 **A fault worth remembering.** One-shot actions froze in their last pose because the idle they return to was looked up as `Idle`, and these files call it
 `Armature|Idle`. Every number passed; only the contact sheet showed it.
 
