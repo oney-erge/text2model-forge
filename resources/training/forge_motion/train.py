@@ -336,6 +336,23 @@ def validation_loss(model: FlowT2, dataset: WindowDataset, device: str, *, batch
     return float(total) / count
 
 
+def balanced_probabilities(clips: list[dict], in_place_share: float = 0.0) -> np.ndarray:
+    from .manifest import _action
+
+    weights = np.array([c.get("sampling_weight") for c in clips], dtype=np.float64)
+    if not len(weights) or not np.isfinite(weights).all() or not (weights > 0).all():
+        raise ValueError("The release cache has missing or invalid training weights")
+    if in_place_share:
+        if not 0 < in_place_share < 1:
+            raise ValueError("The in-place share must be between zero and one")
+        in_place = np.array([_action(c) == "walk_in_place" for c in clips])
+        if not in_place.any() or in_place.all():
+            raise ValueError("An in-place sampling share requires both in-place and other motions")
+        weights[in_place] *= in_place_share / weights[in_place].sum()
+        weights[~in_place] *= (1 - in_place_share) / weights[~in_place].sum()
+    return weights / weights.sum()
+
+
 def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr: float, save_every: int,
           resume: bool, dim: int, depth: int, heads: int, device: str = "cuda", workers: int = 0,
           warmup_steps: int | None = None, log_every: int = 100, max_tokens: int | None = 120_000,
@@ -348,7 +365,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           prop_dropout: float | None = None, balanced_sampling: bool = False, paired_props: bool = False,
           pause_file: Path | None = None, compile_model: bool = False, power_target_w: float | None = None,
           contact_loss_weight: float = 0.0, root_mode: str = "world", style_tokens: bool = False,
-          style_dropout: float = 0.3) -> dict:
+          style_dropout: float = 0.3, in_place_share: float = 0.0) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -441,19 +458,19 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     best = {"loss": None, "step": None}
     latest = run / "latest.pt"
     sampling = None
+    if in_place_share and not balanced_sampling:
+        raise ValueError("An in-place sampling share requires balanced sampling")
     if balanced_sampling:
         if kind != "t2" or not index.get("release_cache"):
             raise ValueError("Balanced sampling requires a T2 release cache")
-        weights = np.array([c.get("sampling_weight") for c in dataset.clips], dtype=np.float64)
-        if not len(weights) or not np.isfinite(weights).all() or not (weights > 0).all():
-            raise ValueError("The release cache has missing or invalid training weights")
-        sampling = weights / weights.sum()
+        sampling = balanced_probabilities(dataset.clips, in_place_share)
     rng = np.random.default_rng(seed)
     if resume and latest.exists():
         state = torch.load(latest, map_location=device, weights_only=False)
         previous_meta = state.get("meta", {})
         previous_training = previous_meta.get("training", {})
-        if previous_training.get("balanced_sampling", False) != balanced_sampling:
+        if (previous_training.get("balanced_sampling", False) != balanced_sampling
+                or previous_training.get("in_place_share", 0.0) != in_place_share):
             raise ValueError("Resume must use the checkpoint's sampling policy")
         if previous_meta.get("release_cache") != index.get("release_cache"):
             raise ValueError("Resume must use the checkpoint's release cache")
@@ -497,7 +514,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             "joint_text": index.get("joint_text", "description"), "init_from": str(init_from) if init_from else None,
             "training": {"steps": steps, "batch_size": batch_size, "lr": lr, "warmup_steps": warmup_steps, "seed": seed,
                          "schedule": schedule, "save_every": save_every, "log_every": log_every,
-                         "balanced_sampling": balanced_sampling, "prop_dropout": prop_dropout,
+                         "balanced_sampling": balanced_sampling, "in_place_share": in_place_share,
+                         "prop_dropout": prop_dropout,
                          "root_loss_weight": root_loss_weight, "procedural_pilot": procedural_pilot,
                          "uniform_timestep_fraction": uniform_timestep_fraction, "max_tokens": max_tokens,
                          "loop_loss_weight": loop_loss_weight, "contact_loss_weight": contact_loss_weight,

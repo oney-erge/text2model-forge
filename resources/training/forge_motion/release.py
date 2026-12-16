@@ -15,7 +15,7 @@ import numpy as np
 from text2model_forge.learn.curation.benchmarks import is_benchmark_reference, shared_performance
 from text2model_forge.learn.sources import SOURCES
 
-from .manifest import _rows, _sha256, data_root
+from .manifest import _action, _rows, _sha256, data_root
 
 
 def _name(value: str) -> str:
@@ -56,7 +56,7 @@ def _performance(row: dict, rows: dict[str, dict]) -> tuple[str, set[str]]:
 
 
 # Bumped whenever the selection rules change, so a saved selection built under older rules is rebuilt, not reused.
-RULES_VERSION = "2026-12-09c: frozen exam rigs by structure; UAL2 performances shared with Mesh2Motion; take rigs"
+RULES_VERSION = "2026-12-11d: frozen rigs, shared performances, and measured in-place walk cells"
 # Reference rigs whose clips are takes of a source in the release (data plan 11E: 100STYLE walks on kaiju bodies).
 TAKE_RIGS = {"100style/human": "100style"}
 
@@ -102,7 +102,7 @@ def _window_fingerprint(path: Path, row: dict) -> tuple[str, str]:
 
 
 def _cell(row: dict) -> str:
-    return f"{row['family']}/{row['action']}"
+    return f"{row['family']}/{_action(row)}"
 
 
 def _correct_mirrored_props(row: dict) -> dict:

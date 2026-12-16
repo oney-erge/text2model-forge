@@ -78,6 +78,17 @@ def test_a_walk_that_stays_put_is_a_walk_in_place_not_a_curve(tmp_path, monkeypa
     assert measured_relabel(_row("walk_forward"), path)[0] is None            # stands still: not a walk
 
 
+def test_in_place_walks_get_their_own_cell_and_existing_caches_keep_working() -> None:
+    from forge_motion.manifest import _action
+    from forge_motion.release import _cell
+
+    row = {"family": "humanoid", "action": "walk_forward", "compat_action": "walk_in_place"}
+    assert _cell(row) == "humanoid/walk_in_place"
+    old_cache = {"family": "humanoid", "action": "walk_forward", "caption": "A person walks in place."}
+    assert _action(old_cache) == "walk_in_place"
+    assert _action({**old_cache, "caption": "A person walks forward."}) == "walk_forward"
+
+
 def test_the_frozen_exam_is_the_same_when_only_its_training_exclusions_grew(tmp_path) -> None:
     """The D5 baseline appends its clips' hashes to exam_set.json (11 December) and run 7's cache refused its exam."""
     import hashlib

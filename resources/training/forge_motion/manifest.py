@@ -317,6 +317,10 @@ def _rights(row: dict) -> dict:
 
 
 def _action(row: dict) -> str:
+    if row.get("family") == "humanoid" and row.get("action") == "walk_forward":
+        caption = (row.get("text") or {}).get("caption_canonical") or row.get("caption")
+        if row.get("compat_action") == "walk_in_place" or caption == "A person walks in place.":
+            return "walk_in_place"
     return str(row.get("action") or row.get("class") or row.get("behaviour"))
 
 

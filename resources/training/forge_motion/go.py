@@ -275,6 +275,8 @@ def main() -> None:
                         help="M4: train on the release selection of the chosen datasets (built here from the approved boards: "
                              "native rigs, performance holdouts, no exam or benchmark clips, no exact copies)")
     parser.add_argument("--balanced-sampling", action="store_true", help="use the release sampling weights (needs --release)")
+    parser.add_argument("--in-place-share", type=float, default=0.0, help="set the fraction of draws for in-place walks")
+    parser.add_argument("--seed", type=int, default=0, help="training seed")
     parser.add_argument("--run", type=Path)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--steps", type=int, help="override the recipe's step count")
@@ -314,6 +316,8 @@ def main() -> None:
         raise SystemExit(run_recipe(spec, args, root))
     if args.balanced_sampling and not args.release:
         parser.error("--balanced-sampling requires --release")
+    if args.in_place_share and (not args.balanced_sampling or not 0 < args.in_place_share < 1):
+        parser.error("--in-place-share requires balanced sampling and a fraction between zero and one")
     if args.paired_props and not spec["train"].get("v2"):
         parser.error("--paired-props requires a T2 v2 recipe")
     if args.release and (args.recipe != "t2-any" or args.dataset or args.retarget_per_window):
@@ -347,6 +351,8 @@ def main() -> None:
                                                        + ("-rootstats" if cache_options.get("separate_root_stats") else ""))
     variant = "".join([f"-release-{receipt['manifest_sha256'][:12]}" if args.release else "",
                        "-balanced" if args.balanced_sampling else "",
+                       f"-in-place{args.in_place_share:g}" if args.in_place_share else "",
+                       f"-seed{args.seed}" if args.seed else "",
                        "-paired-props" if args.paired_props else "",
                        f"-rt{args.retarget_per_window}" if args.retarget_per_window is not None else "",
                        "-rootstats" if args.separate_root_stats else "", "-init" if args.init_from else "",
@@ -398,7 +404,7 @@ def main() -> None:
                    balanced_sampling=args.balanced_sampling, paired_props=args.paired_props,
                    pause_file=args.pause_file, compile_model=args.compile, power_target_w=args.power_target,
                    contact_loss_weight=args.contact_loss, root_mode="heading" if args.heading_root else "world",
-                   style_tokens=args.style_tokens)
+                   style_tokens=args.style_tokens, in_place_share=args.in_place_share, seed=args.seed)
     if result.get("paused"):
         log(f"paused at step {result['steps']}: remove {args.pause_file} and run again with --resume")
         raise SystemExit(75)

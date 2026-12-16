@@ -17,7 +17,7 @@ from text2model_forge.articulation.ik import plant_feet
 from .baseline import load_exam_set
 from .exam_rules import score
 from .features import features_to_clip
-from .manifest import data_root
+from .manifest import _action, data_root
 from .release import _name, exam_matches
 
 
@@ -40,7 +40,7 @@ def release_cases(cache: Path, index: dict, exam_folder: Path) -> list[dict]:
     representatives = {}
     for clip in index["clips"]:
         if clip["split"] == "test" and clip["rig"] == "native" and clip.get("holdout"):
-            representatives.setdefault((clip["holdout"], clip["family"], clip["action"]), clip)
+            representatives.setdefault((clip["holdout"], clip["family"], _action(clip)), clip)
     if not representatives:
         raise ValueError("The release cache has no native holdout cases")
     skeletons = {}
