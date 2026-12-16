@@ -179,6 +179,8 @@ def build_cache(dataset: Path | list[Path], cache: Path, options: dict, log, *, 
         if index_path.exists():
             index = json.loads(index_path.read_text(encoding="utf-8"))
             if index.get("release_cache") == signature:
+                if not (cache / "windows.npy").exists():       # cut short while packing: the signature is written before the pack
+                    pack_windows(cache)
                 return index
             if (index.get("release_cache") is not None or index.get("manifest_sha256") != receipt["manifest_sha256"]
                     or index.get("splits_sha256") != receipt["audit_sha256"]):

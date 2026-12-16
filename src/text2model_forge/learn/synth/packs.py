@@ -293,10 +293,12 @@ def recipe_for(family: str, action: str, clip: str, key: str, travels: bool) -> 
 
 
 def mark_repeats(sources: list[Source], family: str, *, close_deg: float = 4.0) -> int:
-    """Packs reuse one animation on several animals. Every clip is put on one body; two of the same action whose joints stay
-    within ``close_deg`` on average, beat for beat, are one performance, named after the first."""
+    """Packs reuse one animation on several animals. Every clip is put on one body; two of the same action are one performance,
+    named after the first, where no joint ever differs by three times ``close_deg``, or where they carry the same clip name and
+    the whole body stays within ``close_deg`` on average (the same animation on another character's proportions). The average
+    alone called KayKit's block, block attack and block hit one animation (16 December): a limb among thirty joints is lost."""
     body = make_rig(family, "L2", seed=1)
-    kept: dict[str, list[tuple[str, np.ndarray]]] = {}
+    kept: dict[str, list[tuple[str, str, np.ndarray]]] = {}
     repeats = 0
     for source in sources:
         register(source)
@@ -304,14 +306,16 @@ def mark_repeats(sources: list[Source], family: str, *, close_deg: float = 4.0) 
             carry = source.reference.get("move") or (lambda *a: R.to_rig(*a[:4], airborne=a[4], plant=a[5])[0])
             clip = carry(source.reference, source.reference["clips"][name], body, family, True, False)
             curve = v3.resample(clip, 48).rotations
-            for reference, other in kept.get(action, []):
+            bare = re.sub(r"^.*\|", "", name).lower()
+            for reference, other_bare, other in kept.get(action, []):
                 turn = np.degrees(2 * np.arccos(np.clip(np.abs((curve * other).sum(-1)), 0, 1)))
-                if turn.mean() < close_deg and turn.max(0).mean() < 3 * close_deg:
+                alike = turn.mean() < close_deg and turn.max(0).mean() < 3 * close_deg
+                if turn.max() < 3 * close_deg or (bare == other_bare and alike):
                     source.same_as[name] = reference
                     repeats += 1
                     break
             else:
-                kept.setdefault(action, []).append((source.same_as.get(name) or f"{source.reference['rig']}:{name}", curve))
+                kept.setdefault(action, []).append((source.same_as.get(name) or f"{source.reference['rig']}:{name}", bare, curve))
     return repeats
 
 
