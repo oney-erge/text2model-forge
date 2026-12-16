@@ -35,12 +35,13 @@ CFG = 3.0
 def _prompts(cache: Path, split: str, n: int, rng: np.random.Generator) -> list[dict]:
     """Up to ``n`` rows of ``split``, spread evenly over actions; each with its rig's spec."""
     from text2model_forge.articulation.contracts import ArticulationSpec
+    from .manifest import _action
 
     index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
     by_action: dict[str, list[dict]] = {}
     for clip in index["clips"]:
         if clip.get("split") == split and clip.get("caption"):
-            by_action.setdefault(clip.get("action") or "?", []).append(clip)
+            by_action.setdefault(_action(clip), []).append(clip)
     per = max(1, n // max(len(by_action), 1))
     chosen = []
     for action, clips in sorted(by_action.items()):
@@ -53,7 +54,7 @@ def _prompts(cache: Path, split: str, n: int, rng: np.random.Generator) -> list[
         if key not in specs:
             with np.load(cache / index["skeletons"][key]["file"], allow_pickle=False) as data:
                 specs[key] = ArticulationSpec.model_validate_json(str(data["spec_json"]))
-        out.append({"spec": specs[key], "skeleton": key, "prompt": clip["caption"], "action": clip.get("action"),
+        out.append({"spec": specs[key], "skeleton": key, "prompt": clip["caption"], "action": _action(clip),
                     "family": clip.get("family") or specs[key].family, "loop": bool(clip.get("loop")),
                     "props": clip.get("props") or None})
     return out
@@ -66,9 +67,10 @@ def quality(spec, family: str, action: str, clip, critic_logit: float) -> tuple[
     from .exam_rules import score
 
     verdict = score(spec, family, action, clip)["pass"]
-    value = (2.0 if verdict else 0.0 if verdict is None else -2.0) - float(critic_logit)
+    tie_break = -float(critic_logit)
     if action == "walk_forward":
-        value -= abs(align_travel(spec, clip)[1]) / 10.0
+        tie_break -= abs(align_travel(spec, clip)[1]) / 10.0
+    value = (2.0 if verdict else 0.0 if verdict is None else -2.0) + float(np.tanh(tie_break / 4.0))
     return value, verdict
 
 
@@ -257,11 +259,87 @@ def compare(base: Path, tuned: Path, critic: Path, *, prompts: int = 200, sample
         results[name] = {"values": values, "rule_pass": float(np.mean([v for v in rules if v is not None]))}
     wins = np.array(results["tuned"]["values"]) > np.array(results["base"]["values"])
     ties = np.array(results["tuned"]["values"]) == np.array(results["base"]["values"])
-    out = {"prompts": len(rows), "samples": samples, "tuned_win_rate": float(wins.mean()), "ties": float(ties.mean()),
+    out = {"prompts": len(rows), "samples": samples, "judge": "rule-and-training-critic",
+           "tuned_win_rate": float(wins.mean()), "ties": float(ties.mean()),
            "rule_pass": {k: v["rule_pass"] for k, v in results.items()}}
     out["line_win_rate_ge_0.60"] = out["tuned_win_rate"] >= 0.60
     (Path(tuned) / "dpo_compare.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
     return out
+
+
+def blind_board(base: Path, tuned: Path, exam: Path, out: Path, *, count: int = 40, seed: int = 42,
+                device: str = "cuda") -> None:
+    """Render paired samples on the approved open prompts, with the answer key beside the board."""
+    import html
+    import gc
+
+    from text2model_forge.articulation.contracts import ArticulationSpec
+    from text2model_forge.learn.previews import motion_gif
+
+    from .baseline import load_exam_set
+    from .train import load_generator
+
+    if count < 1:
+        raise ValueError("At least one pair is needed")
+    _, rig_paths, refused = load_exam_set(exam)
+    if refused:
+        raise ValueError(f"Benchmark rig hash mismatch: {refused}")
+    spec = {name: ArticulationSpec.model_validate_json(path.read_text(encoding="utf-8"))
+            for name, path in rig_paths.items()}
+    data = json.loads((exam / "open_prompts_v1.json").read_text(encoding="utf-8"))
+    if not data["approved"]:
+        raise ValueError("Use the approved open-prompt set")
+    rng = np.random.default_rng(seed)
+    by_family: dict[str, list[dict]] = {}
+    for p in data["prompts"]:
+        by_family.setdefault(p["family"], []).append(p)
+    for group in by_family.values():
+        rng.shuffle(group)
+    rows = []
+    for i in range(max(map(len, by_family.values()))):
+        for group in by_family.values():
+            if i < len(group):
+                p = group[i]
+                rig = str(rng.choice(p["rigs"]))
+                rows.append({"id": p["id"], "spec": spec[rig], "rig": rig, "prompt": p["text"],
+                             "loop": False, "props": None})
+    rows = rows[:count]
+    display_seed = int(rng.integers(1, 2**30))
+    tuned_side = dict(zip((p["id"] for p in rows), rng.choice(("a", "b"), len(rows)).tolist(), strict=True))
+    out.mkdir(parents=True, exist_ok=True)
+    for name, run in (("base", base), ("tuned", tuned)):
+        model, meta, stats, _ = load_generator(run, "best", device)
+        cache: dict = {}
+        for start in range(0, len(rows), 16):
+            chunk = rows[start:start + 16]
+            groups = _sample(model, meta, stats, chunk, [display_seed], device, cache)
+            for p, sample in zip(chunk, groups, strict=True):
+                side = tuned_side[p["id"]]
+                if name == "base":
+                    side = "a" if side == "b" else "b"
+                motion_gif((p["spec"], sample[0][1]), out / f"{p['id']}-{side}.gif", target_fps=8, size_px=240)
+        del model
+        gc.collect()
+    parts = ['<!doctype html><html lang="en"><meta charset="utf-8"><title>Motion preference review</title>',
+             '<h1>Motion preference review</h1><p>For each prompt, choose the clip that better follows the request and '
+             'moves naturally. Choose tie when the clips are equally good or equally poor.</p>',
+             '<form id="votes">']
+    for p in rows:
+        case = html.escape(p["id"])
+        parts.append(f'<fieldset><legend>{case} · {html.escape(p["prompt"])} · {html.escape(p["rig"])}</legend>')
+        for side in ("a", "b"):
+            parts.append(f'<label><input type="radio" name="{case}" value="{side}">{side.upper()} '
+                         f'<img loading="lazy" alt="Clip {side.upper()}" src="{case}-{side}.gif"></label>')
+        parts.append(f'<label><input type="radio" name="{case}" value="tie">Tie</label></fieldset>')
+    parts.extend(['<button type="button" id="save">Download votes</button></form>',
+                  '<script>document.querySelector("#save").onclick=()=>{const votes=Object.fromEntries(new FormData('
+                  'document.querySelector("#votes")));const a=document.createElement("a");'
+                  'a.href=URL.createObjectURL(new Blob([JSON.stringify(votes,null,2)],{type:"application/json"}));'
+                  'a.download="motion-votes.json";a.click();URL.revokeObjectURL(a.href)}</script></html>'])
+    (out / "index.html").write_text("\n".join(parts), encoding="utf-8")
+    out.with_name(out.name + "-answer-key.json").write_text(
+        json.dumps({"base": str(base), "tuned": str(tuned), "sample_seed": display_seed, "tuned_side": tuned_side},
+                   indent=2), encoding="utf-8")
 
 
 def main() -> None:

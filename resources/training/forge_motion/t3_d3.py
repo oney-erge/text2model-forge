@@ -24,6 +24,7 @@ import hashlib
 import json
 import time
 from concurrent.futures import ProcessPoolExecutor
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -180,12 +181,76 @@ def _stats(cache: Path, index: dict) -> None:
     np.savez(cache / "stats.npz", mean=stacked.mean(axis=0), std=stacked.std(axis=0) + 1e-4)
 
 
+def balance_captions(base: Path, out: Path, seed: int = 42) -> dict:
+    """Replace reversed-motion negatives with reciprocal caption swaps over the same cached motion."""
+    base, out = base.resolve(), out.resolve()
+    if base == out:
+        raise ValueError("Write the balanced index to a new cache directory")
+    index = json.loads((base / "index.json").read_text(encoding="utf-8"))
+    features = Path(index.get("feature_cache", base))
+    rng = np.random.default_rng(seed)
+    items = [item for item in index["items"] if item["kind"] != "text_mismatch"]
+    actions = {"idle", "walk_forward", "walk_backward", "run", "jump", "climb", "dance", "sit",
+               "crawl", "turn", "fly_flap", "land", "take_off", "glide", "trot", "slither"}
+    eligible = [item for item in items if item["kind"] == "clean" and item["action"] in actions]
+    swapped = []
+    def pair_within(rows, rig_group, scope):
+        buckets = defaultdict(lambda: defaultdict(list))
+        for item in rows:
+            key = (item["split"], item["family"], item["source_id"], rig_group(item))
+            buckets[key][item["action"]].append(item)
+        for by_action in buckets.values():
+            for group in by_action.values():
+                rng.shuffle(group)
+            while True:
+                biggest = sorted(by_action.values(), key=len, reverse=True)[:2]
+                if len(biggest) < 2 or not biggest[1]:
+                    break
+                left, right = [group.pop() for group in biggest]
+                if left["caption"] == right["caption"]:
+                    continue
+                for motion, caption in ((left, right), (right, left)):
+                    swapped.append({**motion, "kind": "text_mismatch", "caption": caption["caption"],
+                                    "row_id": motion["row_id"] + "__caption_swap", "match_file": motion["file"],
+                                    "caption_file": caption["file"], "swap_scope": scope})
+
+    # Held-out comparisons always use the same rig and source. Training can use
+    # the remaining single-action rigs when source, family and joint count match.
+    pair_within(eligible, lambda r: r["skeleton"], "same_rig")
+    used = {r["file"] for r in swapped}
+    remaining = [r for r in eligible if r["split"] == "train" and r["file"] not in used]
+    pair_within(remaining, lambda r: index["skeletons"][r["skeleton"]]["joints"], "same_joint_count")
+    counts = {split: sum(item["split"] == split for item in swapped) for split in LIMITS}
+    if not all(counts.values()):
+        raise ValueError(f"Every split needs caption swaps. Found {counts}")
+    out.mkdir(parents=True, exist_ok=True)
+    result = {**index, "feature_cache": str(features), "items": [*items, *swapped],
+              "caption_swaps": counts, "caption_swap_seed": seed, "caption_swap_version": 2}
+    result["census"] = {split: {kind: sum(i["split"] == split and i["kind"] == kind for i in result["items"])
+                                for kind in sorted({i["kind"] for i in result["items"]})} for split in LIMITS}
+    pending = out / "index.json.tmp"
+    pending.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    pending.replace(out / "index.json")
+    return counts
+
+
+def caption_pair_metrics(items: list[dict], logits: np.ndarray) -> dict | None:
+    clean = {item["file"]: float(logit) for item, logit in zip(items, logits) if item["kind"] == "clean"}
+    gaps = [float(logit) - clean[item["match_file"]] for item, logit in zip(items, logits) if item.get("match_file")]
+    if not gaps:
+        return None
+    wins = sum(gap > 0 for gap in gaps)
+    ties = sum(gap == 0 for gap in gaps)
+    return {"clips": len(gaps), "wins": wins, "ties": ties, "accuracy": (wins + 0.5 * ties) / len(gaps)}
+
+
 # --------------------------------------------------------------------------- data
 
 class D3Dataset:
     def __init__(self, cache: Path, split: str):
         self.cache = Path(cache)
         index = json.loads((self.cache / "index.json").read_text(encoding="utf-8"))
+        self.cache = Path(index.get("feature_cache", self.cache))
         self.items = [i for i in index["items"] if i["split"] == split]
         self.skeletons = index["skeletons"]
         captions = np.load(self.cache / "captions.npz", allow_pickle=False)
@@ -232,13 +297,14 @@ class D3Dataset:
         return {"x": (features - self.mean) / self.std, "skeleton": skeleton["skeleton"], "graph": skeleton["graph"],
                 "names": skeleton["names"], "text": self.caption_embeddings[self.caption_index[item["caption"]]],
                 "has_text": 1.0, "frame_mask": np.ones(WINDOW, np.float32), "bad": bad,
-                "clip_bad": float(item["kind"] != "clean")}
+                "clip_bad": float(item["kind"] != "clean"), "dense_supervision": not bool(item.get("match_file"))}
 
 
 def collate(items: list[dict]) -> dict:
     from .train import collate_corruptions
 
-    return collate_corruptions(items)
+    return {**collate_corruptions(items),
+            "dense_supervision": np.asarray([i.get("dense_supervision", True) for i in items], np.float32)}
 
 
 # --------------------------------------------------------------------------- train and evaluate
@@ -323,6 +389,7 @@ def train(cache: Path, run: Path, *, steps: int = 20_000, batch_size: int = 32, 
         with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
             logits, pooled = model(batch)
         weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]
+        weight = weight * batch["dense_supervision"][:, None, None]
         dense = torch.nn.functional.binary_cross_entropy_with_logits(logits.float(), batch["bad"], reduction="none")
         loss = (dense * weight).sum() / weight.sum().clamp(min=1) + \
             torch.nn.functional.binary_cross_entropy_with_logits(pooled.float(), batch["clip_bad"])
@@ -336,11 +403,15 @@ def train(cache: Path, run: Path, *, steps: int = 20_000, batch_size: int = 32, 
         if step % 200 == 0:
             log(f"step {step} loss {loss.item():.4f} {(time.time() - started) / step * 1000:.0f} ms/step")
         if step % eval_every == 0 or step == steps:
-            value = auc(scores(ema, val_set, device), val_labels)
-            log(f"step {step} validation clip AUROC {value:.4f}")
+            val_scores = scores(ema, val_set, device)
+            paired = caption_pair_metrics(val_set.items, val_scores)
+            physical = np.array([i["kind"] != "text_mismatch" for i in val_set.items])
+            value = auc(val_scores[physical], val_labels[physical]) if paired else auc(val_scores, val_labels)
+            combined = (value + paired["accuracy"]) / 2 if paired else value
+            log(f"step {step} validation AUROC {value:.4f}, caption pairs {paired}")
             torch.save({"ema": ema.state_dict(), "meta": meta, "step": step}, run / "latest.pt")
-            if value > best["auc"]:
-                best = {"auc": value, "step": step}
+            if combined > best.get("selection_score", -1.0):
+                best = {"auc": value, "selection_score": combined, "caption_pairs": paired, "step": step}
                 torch.save({"ema": ema.state_dict(), "meta": meta, "step": step}, run / "best.pt")
     (run / "train_summary.json").write_text(json.dumps(best, indent=1), encoding="utf-8")
     return best
@@ -363,7 +434,12 @@ class Scorer:
 
     def __init__(self, run: Path, device: str = "cuda"):
         self.model, self.meta = load(Path(run), device)
-        with np.load(Path(self.meta["cache"]) / "stats.npz") as data:
+        cache = Path(self.meta["cache"])
+        index_file = cache / "index.json"
+        if index_file.exists():
+            index = json.loads(index_file.read_text(encoding="utf-8"))
+            cache = Path(index.get("feature_cache", cache))
+        with np.load(cache / "stats.npz") as data:
             self.mean, self.std = data["mean"].astype(np.float32), data["std"].astype(np.float32)
         self.device, self.embedded = device, {}
 
@@ -462,6 +538,10 @@ def evaluate(cache: Path, run: Path, device: str = "cuda") -> dict:
     kinds = [i["kind"] for i in test_set.items]
     labels = np.array([k != "clean" for k in kinds], float)
     out = {"test_auroc": auc(test_scores, labels), "threshold": threshold, "by_kind": {}}
+    paired = caption_pair_metrics(test_set.items, test_scores)
+    if paired:
+        physical = np.array([i["kind"] != "text_mismatch" for i in test_set.items])
+        out.update(caption_pairs=paired, physical_auroc=auc(test_scores[physical], labels[physical]))
     clean = np.array([k == "clean" for k in kinds])
     for kind in sorted(set(kinds) - {"clean"}):
         mask = np.array([k == kind for k in kinds])
@@ -487,6 +567,9 @@ def main() -> None:
     b.add_argument("--cache", type=Path, required=True)
     b.add_argument("--workers", type=int, default=6)
     b.add_argument("--device", default="cuda")
+    swap = sub.add_parser("balance-captions")
+    swap.add_argument("--base", type=Path, required=True)
+    swap.add_argument("--out", type=Path, required=True)
     t = sub.add_parser("train")
     t.add_argument("--cache", type=Path, required=True)
     t.add_argument("--run", type=Path, required=True)
@@ -507,6 +590,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "build":
         build(args.d3, args.release, args.cache, workers=args.workers, device=args.device)
+    elif args.command == "balance-captions":
+        print(json.dumps(balance_captions(args.base, args.out), indent=1))
     elif args.command == "train":
         args.run.mkdir(parents=True, exist_ok=True)
         log_file = (args.run / "train.log").open("a", encoding="utf-8")
