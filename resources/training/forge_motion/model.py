@@ -243,6 +243,10 @@ class MotionTransformer(nn.Module):
         bias = self.hop_bias(hops).permute(0, 3, 1, 2).to(dtype)          # (B, H, J, J)
         key_pad = (1.0 - joint_mask)[:, None, None, :].to(dtype) * -1e4
         spatial = (bias + key_pad)[:, None]                                # (B, 1, H, J, J) over frames
+        if frame_mask is None:
+            # Every window is full (``data.trim``): no mask, so temporal attention takes PyTorch's flash kernel instead of
+            # the masked one. A mask of zeros gives the same numbers and costs more (performance pass, 15 December).
+            return spatial, None
         temporal = ((1.0 - frame_mask)[:, None, None, None, :].to(dtype) * -1e4)  # (B, 1, 1, 1, T) over joints, heads
         return spatial, temporal
 
@@ -330,14 +334,15 @@ class FlowT2(nn.Module):
         target = x1 - x0
         known = batch.get("known") if self.net.v2 else None                  # (B, T), 1 = a frame the caller gives
         extra = self._v2_inputs(batch)
-        weight = (batch["joint_mask"][:, None, :, None] * batch["frame_mask"][:, :, None, None])
+        frame_mask = batch["frame_mask"]
+        weight = (batch["joint_mask"][:, None, :, None] * frame_mask[:, :, None, None])
         if known is not None:
             xt = torch.where(known[:, :, None, None] > 0, x1, xt)
             extra.update(known=known, known_x=x1)
             weight = weight * (1 - known)[:, :, None, None]
         prediction = self.net(xt, t, skeleton=batch["skeleton"], names=batch["names"], graph=batch["graph"],
-                              joint_mask=batch["joint_mask"], frame_mask=batch["frame_mask"], text=batch["text"],
-                              has_text=batch["has_text"], **extra)
+                              joint_mask=batch["joint_mask"], frame_mask=None if batch.get("whole") else frame_mask,
+                              text=batch["text"], has_text=batch["has_text"], **extra)
         error = (prediction - target).square()
         loss = (error * weight).sum() / (weight.sum() * x1.shape[-1]).clamp(min=1)
         if root_loss_weight:
@@ -399,10 +404,11 @@ class FlowT2(nn.Module):
         if pinned is not None:
             extra.update(known=batch["known"], known_x=batch["known_x"])
             x = torch.where(pinned, batch["known_x"], x)
+        frame_mask = None if bool(batch["frame_mask"].min() >= 1.0) else batch["frame_mask"]     # full windows need no mask
         for k in range(steps):
             t = torch.full((shape[0],), k / steps, device=x.device)
             kwargs = dict(skeleton=batch["skeleton"], names=batch["names"], graph=batch["graph"],
-                          joint_mask=batch["joint_mask"], frame_mask=batch["frame_mask"], text=batch["text"], **extra)
+                          joint_mask=batch["joint_mask"], frame_mask=frame_mask, text=batch["text"], **extra)
             conditional = self.net(x, t, has_text=ones, **kwargs)
             if cfg != 1.0:
                 if "style" in kwargs:                    # guidance moves away from no prompt and no style

@@ -10,7 +10,7 @@ from motion_v2_support import TOKENS, WINDOW, spider, tree, write_cache
 
 torch = pytest.importorskip("torch")
 
-from forge_motion.data import WindowDataset, collate, compute_stats  # noqa: E402
+from forge_motion.data import WindowDataset, collate, compute_stats, trim  # noqa: E402
 from forge_motion.features import CHANNELS, SKELETON_CHANNELS  # noqa: E402
 from forge_motion.model import FlowT2, SwiGLU, count_parameters  # noqa: E402
 from forge_motion.train import _to_device, generate, joint_texts, load_generator, train  # noqa: E402
@@ -232,14 +232,14 @@ def test_the_prefetched_batches_are_the_ones_the_loop_drew_inline(tmp_path, monk
     inline_rng, expected = np.random.default_rng(3), []
     while len(expected) < 9:                                           # 4 batches an epoch: past two epoch boundaries
         for index in _bucketed_batches(dataset, 2, inline_rng, max_tokens=None):
-            expected.append((collate([dataset.__getitem__(int(i), inline_rng) for i in index]),
+            expected.append((trim(collate([dataset.__getitem__(int(i), inline_rng) for i in index])),
                              inline_rng.bit_generator.state))
     prefetcher = _Prefetcher(dataset, 2, np.random.default_rng(3), kind="t2", max_tokens=None, sampling=None, pin=False)
     try:
         for batch, state in expected[:9]:
             got, got_state = prefetcher.next()
             assert got_state == state
-            assert set(got) == set(batch) and all(np.array_equal(got[k].numpy(), batch[k]) for k in batch)
+            assert set(got) == set(batch) and all(np.array_equal(np.asarray(got[k]), batch[k]) for k in batch)
     finally:
         prefetcher.close()
 

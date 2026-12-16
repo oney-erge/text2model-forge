@@ -406,6 +406,12 @@ class WindowDataset:
         # eight files from disk before (performance pass, 9 December). The arrays are read, never written.
         self._windows: dict[int, np.ndarray] = {}
         self.held_out = sorted(held)
+        self._packed = self._starts = None
+        if self.manifest and (self.cache / "windows.npy").exists() and (self.cache / "windows.json").exists():
+            record = json.loads((self.cache / "windows.json").read_text(encoding="utf-8"))
+            if record["index_sha256"] == _index_mark(self.cache):          # a pack of another index is ignored
+                self._starts = record["starts"]
+                self._packed = np.load(self.cache / "windows.npy")          # one sequential read, kept in memory
 
     def __len__(self) -> int:
         return len(self.clips)
@@ -433,7 +439,9 @@ class WindowDataset:
         if self.manifest:
             x = self._windows.get(i)
             if x is None:
-                features = np.load(self.cache / clip["file"]).astype(np.float32)
+                span = self._starts.get(clip["clip"]) if self._packed is not None else None
+                features = (np.load(self.cache / clip["file"]) if span is None else
+                            self._packed[span[0]:span[1]].reshape(self.window, -1, CHANNELS)).astype(np.float32)
                 if features.shape[0] != self.window:
                     raise ValueError(f"{clip['clip']}: {features.shape[0]} frames, the dataset's windows are {self.window}")
                 if self.contacts:
@@ -500,6 +508,60 @@ class WindowDataset:
                 "text_token_mask": (np.arange(len(states)) < length).astype(np.float32) * keep_text,
                 "family": family_index(clip.get("family")), "loop": float(bool(clip.get("loop"))), "known": known,
                 "prop_category": np.array(categories, np.int64), "prop_hand": np.array(hands, np.int64)}
+
+
+def trim(batch: dict) -> dict:
+    """The collated batch without work that changes nothing (performance pass, 15 December).
+
+    - ``whole``: True when no frame is padding, as in every manifest cache; the model then attends over time without a mask.
+    - Prompt tokens past the batch's longest prompt are dropped. The cache pads every prompt to its longest (33 tokens now),
+      and a batch's longest is usually 10 to 15. Lengths go up in eights, so a compiled model sees few shapes."""
+    out = dict(batch)
+    out["whole"] = bool(np.asarray(batch["frame_mask"]).min() >= 1.0)
+    if "text_token_mask" in batch:
+        mask = np.asarray(batch["text_token_mask"])
+        longest = int(np.flatnonzero(mask.any(axis=0)).max(initial=0)) + 1
+        keep = min(max(8, -(-longest // 8) * 8), mask.shape[1])
+        out["text_tokens"], out["text_token_mask"] = batch["text_tokens"][:, :keep], batch["text_token_mask"][:, :keep]
+    return out
+
+
+def pack_windows(cache: Path) -> Path:
+    """Every training and validation window of a manifest cache in one file, in index order (``windows.npy``, float32 rows of
+    12 channels, with each clip's start in ``windows.json``), so training reads exactly what the single files hold.
+
+    A run's first pass read about 19,000 small files in random order, which held its first thousand steps to half speed."""
+    index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
+    if not manifest_split(index):
+        raise ValueError("only a manifest cache has fixed windows to pack")
+    clips = [c for c in index["clips"] if c["split"] in ("train", "val")]
+    window = int(index["window"])
+    sizes = [int(index["skeletons"][c["skeleton"]]["joints"]) * window for c in clips]
+    starts = np.concatenate([[0], np.cumsum(sizes)]).astype(int)
+    pending = cache / "windows.tmp.npy"
+    out = np.lib.format.open_memmap(pending, mode="w+", dtype=np.float32, shape=(int(starts[-1]), CHANNELS))
+    from concurrent.futures import ThreadPoolExecutor
+
+    def read(n: int) -> None:
+        features = np.load(cache / clips[n]["file"])
+        if features.shape[0] != window or features.shape[0] * features.shape[1] != sizes[n]:
+            raise ValueError(f"{clips[n]['clip']}: the cached window does not match its skeleton")
+        out[starts[n]:starts[n + 1]] = features.reshape(-1, CHANNELS)
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(read, range(len(clips)), chunksize=64))
+    out.flush()
+    del out
+    (cache / "windows.json").write_text(json.dumps({"starts": {c["clip"]: [int(starts[n]), int(starts[n + 1])] for n, c in enumerate(clips)},
+                                                    "index_sha256": _index_mark(cache)}), encoding="utf-8")
+    pending.replace(cache / "windows.npy")
+    return cache / "windows.npy"
+
+
+def _index_mark(cache: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256((cache / "index.json").read_bytes()).hexdigest()
 
 
 def collate(items: list[dict]) -> dict:

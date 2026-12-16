@@ -40,14 +40,14 @@ from text2model_forge.learn.sources import weights_licence
 from text2model_forge.learn.motion_features import from_heading
 
 from .data import (WindowDataset, add_token_states, as_mode, build_cache, collate, compute_stats, denormalize,
-                   embed_cache, embed_text_tokens, load_stats, manifest_split, normalize, skeleton_root)
+                   embed_cache, embed_text_tokens, load_stats, manifest_split, normalize, skeleton_root, trim)
 from .families import family_index, prop_tokens
 from .features import CHANNELS
 from .model import Critic, FlowT2, count_parameters
 
 
 def _to_device(batch: dict, device: str) -> dict:
-    return {k: torch.as_tensor(v).to(device, non_blocking=True) for k, v in batch.items()}
+    return {k: v if isinstance(v, bool) else torch.as_tensor(v).to(device, non_blocking=True) for k, v in batch.items()}
 
 
 def _bucketed_batches(dataset: WindowDataset, batch_size: int, rng: np.random.Generator, *,
@@ -109,10 +109,10 @@ class _Prefetcher:
             while not self._stop.is_set():
                 for batch_index in _bucketed_batches(dataset, batch_size, rng, max_tokens=max_tokens, sampling=sampling):
                     items = [dataset.__getitem__(int(i), rng) for i in batch_index]
-                    batch = {k: torch.as_tensor(v) for k, v in
-                             (collate(items) if kind == "t2" else collate_corruptions(items)).items()}
+                    batch = {k: v if isinstance(v, bool) else torch.as_tensor(v) for k, v in
+                             (trim(collate(items)) if kind == "t2" else collate_corruptions(items)).items()}
                     if pin:
-                        batch = {k: v.pin_memory() for k, v in batch.items()}
+                        batch = {k: v if isinstance(v, bool) else v.pin_memory() for k, v in batch.items()}
                     entry = (batch, copy.deepcopy(rng.bit_generator.state), None)
                     while not self._stop.is_set():
                         try:
@@ -313,27 +313,52 @@ def _licence(cache: Path, kind: str, procedural_pilot: bool) -> dict:
 @torch.no_grad()
 def validation_loss(model: FlowT2, dataset: WindowDataset, device: str, *, batch_size: int = 16,
                     root_loss_weight: float = 0.0, uniform_timestep_fraction: float = 0.0, seed: int = 1234,
-                    loop_loss_weight: float = 0.0) -> float | None:
-    """Flow loss on every held-out window with fixed noise, so checkpoints compare fairly."""
+                    loop_loss_weight: float = 0.0, picks: np.ndarray | None = None) -> float | None:
+    """Flow loss on held-out windows with fixed noise, so checkpoints compare fairly: every window, or ``picks``
+    (``validation_sample``)."""
     if not len(dataset):
         return None
+    chosen = np.arange(len(dataset)) if picks is None else np.asarray(picks)
     rng = np.random.default_rng(seed)
     total, count = 0.0, 0
     devices = [torch.device(device).index or 0] if device.startswith("cuda") and torch.cuda.is_available() else []
     with torch.random.fork_rng(devices=devices):
         torch.manual_seed(seed)
-        starts = list(range(0, len(dataset), batch_size))
-        if len(starts) > 1 and len(dataset) - starts[-1] == 1:
+        starts = list(range(0, len(chosen), batch_size))
+        if len(starts) > 1 and len(chosen) - starts[-1] == 1:
             starts.pop()                                                    # no batch of one: it recompiles a compiled model
-        for start, end in zip(starts, starts[1:] + [len(dataset)]):
-            items = [dataset.__getitem__(i, rng) for i in range(start, end)]
-            batch = _to_device(collate(items), device)
+        for start, end in zip(starts, starts[1:] + [len(chosen)]):
+            items = [dataset.__getitem__(int(i), rng) for i in chosen[start:end]]
+            batch = _to_device(trim(collate(items)), device)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.startswith("cuda")):
                 loss = model.loss(batch, root_loss_weight=root_loss_weight,
                                   uniform_timestep_fraction=uniform_timestep_fraction, loop_loss_weight=loop_loss_weight)
             total = total + loss.detach().float() * len(items)            # one sync at the end, not one per batch
             count += len(items)
     return float(total) / count
+
+
+def validation_sample(dataset: WindowDataset, size: int, seed: int = 99) -> np.ndarray | None:
+    """A fixed sample of the validation windows, the same number from each family and action while they last, ordered by joint
+    count so a batch pads little. None: use them all.
+
+    Scoring all 6,569 windows took 22 s every 2,500 steps, 7 of a run's 49 minutes, and two thirds of them were one source's
+    walks. A thousand spread over the cells say more about the model and take 3 s (performance pass, 15 December)."""
+    if not size or len(dataset) <= size:
+        return None
+    from .manifest import _action
+
+    rng = np.random.default_rng(seed)
+    cells: dict[tuple, list[int]] = {}
+    for i, clip in enumerate(dataset.clips):
+        cells.setdefault((clip.get("family"), _action(clip)), []).append(i)
+    queues = [list(rng.permutation(v)) for _, v in sorted(cells.items(), key=lambda kv: str(kv[0]))]
+    picked: list[int] = []
+    while len(picked) < size and any(queues):
+        for queue in queues:
+            if queue and len(picked) < size:
+                picked.append(int(queue.pop()))
+    return np.array(sorted(picked, key=lambda i: (dataset.joints_used(dataset.clips[i]), i)))
 
 
 def balanced_probabilities(clips: list[dict], in_place_share: float = 0.0) -> np.ndarray:
@@ -365,7 +390,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           prop_dropout: float | None = None, balanced_sampling: bool = False, paired_props: bool = False,
           pause_file: Path | None = None, compile_model: bool = False, power_target_w: float | None = None,
           contact_loss_weight: float = 0.0, root_mode: str = "world", style_tokens: bool = False,
-          style_dropout: float = 0.3, in_place_share: float = 0.0) -> dict:
+          style_dropout: float = 0.3, in_place_share: float = 0.0, validation_windows: int = 0) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -519,7 +544,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                          "root_loss_weight": root_loss_weight, "procedural_pilot": procedural_pilot,
                          "uniform_timestep_fraction": uniform_timestep_fraction, "max_tokens": max_tokens,
                          "loop_loss_weight": loop_loss_weight, "contact_loss_weight": contact_loss_weight,
-                         "joint_budget": joint_budget if v2 else None,
+                         "joint_budget": joint_budget if v2 else None, "validation_windows": validation_windows,
                          "known_probability": known_probability if v2 else None}}
     (run / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     log(f"{kind}: {meta['parameters'] / 1e6:.1f}M parameters, {len(dataset)} training items"
@@ -551,6 +576,9 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
 
     initial_step = step
     started = time.monotonic()
+    picks = validation_sample(validation, validation_windows) if validation is not None else None
+    if picks is not None:
+        log(f"validating on {len(picks)} of {len(validation)} windows, spread over families and actions")
     if torch.cuda.is_available() and min_free_gib:
         log(f"GPU free {gpu_free_gib(device):.1f} GiB (needs {min_free_gib:.0f})")
     guard = dict(min_free_gib=min_free_gib, device=device, max_temp=max_temp, min_disk_gib=min_disk_gib)
@@ -575,7 +603,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             if step % 50 == 0 or (run / "PAUSE").exists():
                 _wait_if_paused(run, log, before_wait=save_before_wait, **guard)
             host_batch, batch_rng_state = prefetcher.next()
-            batch = {k: v.to(device, non_blocking=True) for k, v in host_batch.items()}
+            batch = {k: v if isinstance(v, bool) else v.to(device, non_blocking=True) for k, v in host_batch.items()}
             current_lr = _learning_rate(step, steps, lr, warmup_steps, schedule)
             for group in optimizer.param_groups:
                 group["lr"] = current_lr
@@ -629,7 +657,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             if validation is not None and (step % eval_every == 0 or step >= steps):
                 value = validation_loss(ema, validation, device, root_loss_weight=root_loss_weight,
                                         uniform_timestep_fraction=uniform_timestep_fraction,
-                                        loop_loss_weight=loop_loss_weight)
+                                        loop_loss_weight=loop_loss_weight, picks=picks)
                 improved = best["loss"] is None or value < best["loss"]
                 if improved:
                     best = {"loss": value, "step": step}
