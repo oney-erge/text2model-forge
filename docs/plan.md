@@ -1,6 +1,6 @@
 # Text2Model Forge plan
 
-Updated 15 December 2026 · **the only plan for this repository.** It says what we want, where we are and what comes next.
+Updated 16 December 2026 · **the only plan for this repository.** It says what we want, where we are and what comes next.
 It stays short: evidence, designs and run logs live in the files below, and this file links to them. Change this file
 instead of starting another plan, date every number, and move what is finished to the log.
 
@@ -77,15 +77,18 @@ And 46 of the 52 sentences are word for word training captions.
 An earlier check on run 9 agrees: 8 of 8 known, 2 of 8 new. Creatures and three tries per sentence are still to run
 (`python -m forge_motion.exam_wording`).
 
-**What limits T2 today is data, not GPU time.** Three faults, found by counting on 15 December:
+**What limited T2 was data, not GPU time.** Three faults were counted on 15 December. All three are fixed in a new cache
+that **has not trained yet**:
 
-1. **Its sentences were templates.** 392 different words in the whole training set; 37 sentences for every four-legged
-   animal. Fixed in a new cache, not yet trained (P2a).
-2. **Its creatures have one teacher.** All creature clips come from one free library, and 57 of 73 creature actions have a
-   single source movement. Four more CC0 packs (12 animals, monsters, a dog, KayKit; 668 takes) have been converted since
-   9 December and, one clip aside, never reached training: most animal legs end without a hoof joint and fail the ground check (P2c).
-3. **Most of its best human source is not used.** RoboMoCap has 10,267 windows in the cache and only 2,654 of them train;
-   the split keeps 74% for validation and test (P2c).
+| Fault | Before | Now (`caches/t2-any-rt0-be969232395c-words`) |
+| --- | --- | --- |
+| Template sentences | 5,308 sentences, 392 words | 29,940 sentences, 792 words; every exam sentence refused |
+| One source movement per action | 75 of 110 cells | 55 of 112. Four-legged animals: 17 sources → about 160 |
+| RoboMoCap mostly unused | 2,654 of its 10,267 windows trained | 8,211 of 10,267 |
+| **Training windows (4 s)** | 18,721 | **27,165** |
+
+Still thin, and not a blocker: people's `fall` (2 sources) and `crawl` (3); a spider's walk trains on one source.
+How it was made and what was refused: [data plan 15](data-curation-plan.md#15-packs-v1-the-animals-and-characters-that-never-trained-16-december).
 
 ### The field, checked 15 December
 
@@ -116,49 +119,130 @@ comparison is published.
 
 | # | Release | Worth publishing? | Ready when | GPU |
 | --- | --- | --- | --- | --- |
-| 1 | **Creature motion dataset**: 5,444 clips, 8 body types, 27 actions, as GLB, BVH and npz. They are **107 original CC0 animations carried onto 490 skeletons**, not 5,444 different movements, and the card must say so | **Yes.** The clean licence, the captions and the checks are the point. Much stronger once P2c adds the animal packs | P1 | 0 |
-| 2 | **Motion exam**: rigs, sentences (known and new), rules, scorer, baselines | **Yes, with 1.** It needs the fair UniMate row and the swing rule fixed or marked loose | P1 | 0 |
-| 3 | **T2 motion model**, called a research preview | **Yes, after P2.** Today it would disappoint anyone who types their own sentence | P2's gate | ~3–5 h |
+| 1 | **Creature motion dataset**: 5,444 clips, 8 body types, 27 actions, as GLB, BVH and npz. They are **107 original CC0 animations carried onto 490 skeletons**, not 5,444 different movements, and the card must say so | **Yes.** The clean licence, the captions and the checks are the point. The animal packs of 16 December make it stronger; recount before writing the card | W5 | 0 |
+| 2 | **Motion exam**: rigs, sentences (known and new), rules, scorer, baselines | **Yes, with 1.** It needs the fair UniMate row and the swing rule fixed | W4, W5 | 0 |
+| 3 | **T2 motion model**, called a research preview | **Yes, after W3.** Today it would disappoint anyone who types their own sentence | W3's gate | ~2–3 h |
 | 4 | Human motion we curated | Later. Its sources are already on the Hub; ours adds checks and captions | after 3 | 0 |
 | 5 | T3 critic | **Not alone.** It misses its bar twice and no one can use it without T2. Ship it inside 3's folder if it helps there | with 3 or never | 0 |
-| 6 | T1 anatomy | **Not yet.** It fails on the case it was built for | P4's gate | ≤ 4 h |
+| 6 | T1 anatomy | **Not yet.** It fails on the case it was built for | W7's gate | ≤ 4 h |
 
 Expect a modest audience: hundreds to a few thousand downloads a month, mostly game and tool developers who need animals,
 dragons or a licence they can ship. It is useful, and it is not a state-of-the-art claim.
 
-## Next steps, in order
+## Next steps: work orders
 
-Stop at each gate and look at pictures. A missed gate means fixing the cause, never a blind rerun.
+Each order can be handed to one agent as it stands. **Opus** takes what needs judgement (reading results, rules, a new
+provider). **Sonnet** takes what is fully specified. Stop at each gate and look at pictures. A missed gate means fixing the
+cause, never a blind rerun. One agent per file, one GPU job at a time, one cache build at a time (memory).
 
-| # | Step | Needs | Gate |
-| --- | --- | --- | --- |
-| **P1** | **Package the creature dataset and the exam.** Rights file from the rows, preview sheets, verify script, cards in the owner's style | CPU; agent work | The owner reads both cards and gives the go to upload |
-| **P2a** | **Teach T2 to understand sentences.** Training captions were templates: 5,308 sentences, 392 words, every horse and wolf "a four-legged animal". The new cache has 27,526 sentences and changes nothing else | **Built 15 December, waits for the GPU go**: `m4-queue/gpu_queue_a1.sh`, two seeds, **~2.2 GPU h** | New sentences: ≥ 60% pass, and known ones stay ≥ 37 of 52 on both seeds |
-| **P2b** | Pick the release model; score it once on the sentences kept back (`confirm`) and on the owner's blind pairs | ~0.3 GPU h; owner, 10 min | New sentences ≥ 60% again; owner prefers or ties ≥ 50% against UniMate |
-| **P2c** | **The data on disk that never trained.** Ground the animal rigs that have no hoof joint (a reader ruling), window and label the four packs, split RoboMoCap by session, caption CMU's styled walks as styled | CPU; agent work. Then two seeds, ~2.2 GPU h | As P2a, plus turns, trot, dragon landing and slither |
-| **P3** | **Rig a generated character.** Run [SkinTokens](https://huggingface.co/VAST-AI/SkinTokens) (MIT weights) as a D4 provider on five described characters against today's template, then take one described warrior through D0–D10 | ~1–2 GPU h | Joints inside the mesh on 4 of 5; one described character delivered, walking, sword stiff |
-| **P4** | **T1, narrowed to parts only** (the rigger gives the skeleton). Train on statues rebuilt by the real 3D generator, which v1 and v2 never saw | ≤ 4 GPU h, only if P3 shows bent swords | Warrior: sword ≥ 50%, body called rigid ≤ 10% |
-| **P5** | Publish T2; add Kimodo as an optional provider for people | agent work; owner uploads | Owner's go |
+| Order | What | Who | GPU | Waits for |
+| --- | --- | --- | --- | --- |
+| **W1** | Tests for the new data code | Sonnet | 0 | — |
+| **W2** | Train T2 on the new cache, two seeds | Sonnet runs it | ~2 h | **owner's GPU go** |
+| **W3** | Read W2, decide, pick the release model | Opus | ~0.3 h | W2 |
+| **W4** | The exam: tighten the swing rule, fair UniMate row | Opus | ~0.5 h | — (rule), GPU go (row) |
+| **W5** | Package the creature dataset and the exam | Sonnet builds, Opus reviews | 0 | W1; W4 for the exam |
+| **W6** | Rig a generated character | Opus | 1–2 h | GPU go |
+| **W7** | T1, parts only | Opus | ≤ 4 h | W6 showing bent swords |
+| **W8** | Publish T2; Kimodo as an optional provider for people | Sonnet, Opus reviews | 0 | W3's gate, owner |
 
-P1, P2a and the CPU half of P2c do not wait for each other. **P3 matters most for the product**; P1 and P2 matter most for publishing.
+W1 and the rule half of W4 can start now, side by side. **W6 matters most for the product**; W2 to W5 matter most for publishing.
+GPU budget: about 9 of 25 hours used since 11 December; these orders need about 4, or 8 with W7.
 
-**GPU budget:** about 9 of 25 hours used since 11 December. P2–P4 need about 6–12. The card is shared with the Afterimage
-runs in WSL, so check `vmwp` first.
+### W1. Tests for the new data code (Sonnet, CPU)
+
+The code works on the real data (1,510 tests pass, pictures checked) but these files have no tests of their own. Use small
+synthetic rigs and clips; never a downloaded file. **Prove each test fails without its line of code.**
+
+| File | Assert |
+| --- | --- |
+| `learn/creature_packs.py` | `read_glb` refuses Mixamo names; an IK foot at the root is hung under its shin; a person whose bind pose lies on its side comes out upright, facing −y, pelvis where the clip starts; a one-bone leg is refused |
+| `learn/synth/packs.py` | `one_cycle` cuts two cycles to one; a one-shot returns to the clip named `Armature\|Idle`; `onto_the_floor` never pushes a joint under 0.04 h; `hangs` refuses a body whose hips end 0.3 h up; `mark_repeats` gives two copies one performance name; `person_clip("Duck")` is crouch and weapon idles are unused |
+| `learn/synth/trails.py` | a slither's joints follow the head's own track; a landing ends with the feet on the ground; same seed, same clip |
+| `learn/curation/cmu_styles.py` | "jump up to grab, reach for, tiptoe" is a reach, not "sneakily"; two-person takes leave; other sources pass through unchanged |
+| `forge_motion/release.py` | `unducked`, `renamed`; `examine_rows` with one and with several workers gives the same rows |
+| `forge_motion/manifest.py`, `go.py` | parallel and serial caches are byte-identical; `--wordings` refuses exam sentences; a cache cut short is rebuilt, not taken as finished |
+
+Done when the full suite passes (`.venv/Scripts/python.exe -m pytest tests -q`; torch tests also in `t2mf-native/envs/motion`).
+
+### W2. The training run (Sonnet, GPU, owner's go)
+
+Everything is built and frozen. A 12-step trial on the CPU ran from cache to checkpoint.
+
+1. Check the card: `nvidia-smi` under 3 GB used, and Afterimage idle in WSL. On 16 December it held 23 GB.
+2. Start `m4-queue/gpu_queue_p2.sh`, detached. It trains seeds 0 and 1, sits the known and the new-sentence exams, and gives
+   R4' and R4'' the same new sentences to compare with. To pause, create `m4-queue/PAUSE`; to resume, remove it and start again.
+3. About an hour a seed, estimated from the last run's timings. The faster trainer is unmeasured on the GPU: **record its step time.**
+4. Make the GIFs after the run and look at them. Log it in the [training log](training-log.md); report in the owner's format.
+
+This replaces P2a, the run that changed only the sentences. We need a better model, not a separate answer for each cause. Its cache
+(`t2-any-words1-3dd5a92086f6`) stays on disk for the one case below that needs it.
+
+### W3. What to do with the result (Opus)
+
+**Gate: new sentences ≥ 60%, known ≥ 37 of 52, on both seeds.**
+
+| Result | Do this |
+| --- | --- |
+| Passes | Take the seed with more new sentences right. Score it **once** on the 50 reserved ones (`exam_wording --split confirm`). Build the owner's blind pairs against UniMate. Then W8 |
+| New 40–60% | List failures by action. A few bad actions: fix their data. Spread evenly: double the wordings (`recaption` common 24, creature 60; CPU) and train one seed |
+| New under 40% | The text encoder is the suspect. Pilot a sentence encoder in place of CLIP for 10,000 steps against this run's checkpoint at 10,000 |
+| Known under 37, both seeds | The new animals may have diluted people. One seed with `--skip-datasets packs-v1`, and compare cell by cell |
+| Known fine, new not better than R4'' | Run P2a's cache once: it shows whether wordings help at all |
+| Seeds differ by 5 cases or more | A third seed before any decision |
+
+Never quote the better seed as the score. The 120M model stays off: 27,165 windows is still under its 30,000.
+
+### W4. The exam (Opus)
+
+- **Swing rule.** `attack_strike` accepts every wave. Require a downward strike of the hand, not only a raised arm that moves.
+  Version the rules, rescore the saved clips of R4', R4'' and UniMate, and publish the new numbers even if ours fall.
+- **UniMate, fairly.** `train/exam-wording-v1/unimate_fair.py` gives it "An object …", as its card asks. It is CPU-only and
+  never finished a rig: let it use the GPU, then replace 27 of 52 with the result. No comparison is published before that.
+
+### W5. Dataset and exam packages (Sonnet, then Opus)
+
+- Creature rows only, from the selection `t2-any-relabel` (`be969232395c`): GLB, BVH, npz and a parquet index. Leave out any row whose
+  `rights` forbid sharing it; write `ATTRIBUTION.md` from the rows, not by hand. CC BY authors (Sketchfab, poly.pizza) must be named.
+- Say plainly how many **source movements** there are, not only clips. One contact sheet per action. `verify.py` recomputes counts and hashes.
+- The exam: rigs, known and new sentences, rules, scorer, baselines. Keep the 50 `confirm` sentences out of the package.
+- Both cards are public writing under the owner's name: use his writing skill. Scan for private paths. **The owner uploads.**
+
+### W6. Rig a generated character (Opus)
+
+The biggest gap to the vision: 0 described characters delivered.
+
+1. Add [SkinTokens](https://huggingface.co/VAST-AI/SkinTokens) (MIT weights) as a D4 provider, the way the other workers are added. Check the licence
+   of its code and of anything it downloads before the first run.
+2. Five described characters, SkinTokens against today's template. **Gate: joints inside the mesh on 4 of 5.**
+3. Take one described warrior through D0–D10. **Gate: delivered, walking, sword stiff.**
+4. If SkinTokens misses, fit the template to the mesh's own landmarks before trying a third model.
+
+### W7. T1, parts only (Opus, only if W6's swords bend)
+
+The rigger now gives the skeleton, so T1 only finds sword, shield and cape. Train on statues rebuilt by the real 3D generator, which v1 and v2
+never saw. **Gate on our warrior: sword ≥ 50%, body called rigid ≤ 10%.**
+
+### W8. Publish T2 (Sonnet, Opus reviews)
+
+Package as run 9's was, with T3 inside only if it helps rank T2's tries. The card states the typical score of two seeds, the new-sentence score and the
+failures, with GIFs of both. **The owner's go, then he uploads.**
 
 **Stopped, with the reason:**
 
 - A second DPO round on R4′: the first moved one case of 52 and won 46% of comparisons. Sentences are the larger fault.
-- The 120M model: it needs 30,000 training windows and we have 18,721. A bigger model would memorise. P2c may reach it.
+- The 120M model: it needs 30,000 training windows and we have 27,165. A bigger model would memorise.
 - Heading-frame features and the style token: both scored below their control.
 - T3 as its own product: see the table above.
 
 ## Waiting for the owner
 
-1. **GPU go for P2a** (~2.2 h).
-2. **Order of P1 and P3:** publish first, or the rigged character first. Recommended: P1 and P2a now, P3 next.
+1. **GPU go for W2** (~2 h), when Afterimage does not need the card.
+2. **GPU go for W6** (1–2 h). Recommended: right after W2.
 3. Names and licence on Hugging Face: `oneyerge/…`, Apache-2.0 for weights, CC BY 4.0 for the dataset. Recommended: yes.
-4. [40 blind votes](https://claude.ai/artifact/SCRjeB7EbqxXSTAp4P6VRo) (0 cast). They compare two old models; skip them and vote at P2b.
+4. Blind votes, 10 minutes, at W3. The [40 old pairs](https://claude.ai/artifact/SCRjeB7EbqxXSTAp4P6VRo) compare retired models; skip them.
 5. Unity sign-in, to finish the character run's last stage.
+6. Pushing the branch: its commits are local only.
 
 ## What done means
 

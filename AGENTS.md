@@ -228,7 +228,7 @@ words, exact numbers and one table each.
 3. **Results table.** For model runs, compare every run against the same reference on the same exam. For example,
    frozen cases out of 52, unseen rigs and performances as pass · fail, and character scores. Mark the best result.
 4. **Next steps table.** Columns: *step*, *GPU time*, *ends at*, *what we gain*, *plan item*. The plan item is the
-   `docs/plan.md` step it serves (P1–P5). A step outside the plan says so, with its reason.
+   `docs/plan.md` work order it serves (W1–W8). A step outside the plan says so, with its reason.
 5. **GPU budget.** Hours used, hours left in the plan's budget, and the estimated time to complete.
 6. **Corrections and open items.** Name wrong earlier claims plainly ("my diagnosis was wrong"). List what waits on
    the owner, with a link.

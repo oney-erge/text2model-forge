@@ -7,6 +7,19 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**16 December: new data and a faster trainer, no GPU.** The run is staged as [plan W2](plan.md#w2-the-training-run-sonnet-gpu-owners-go).
+
+- **Selection `be969232395c`**, cache `caches/t2-any-rt0-be969232395c-words`: 27,165 training windows (18,721 before), 4,043 validation, 3,652
+  test; 29,940 training sentences (5,637 before rewording). 55 of 112 cells have one source (75 of 110 before).
+- **Checks.** Of the 31,590 clips in R4''s last cache, 31,523 are in the new one; a sample of 4,000 is byte-identical. No held-out performance
+  trains, and no rig-holdout skeleton trains. 1,510 tests pass. Twelve CPU steps ran from cache to checkpoint.
+- **Speed.** R4'''s 73 minutes were 11 for the cache, 34 training, 7 validation and about 11 exams. The selection now builds in 86 s and the
+  windows in 83 s, both before the run. Full windows need no mask, prompts are trimmed, windows are packed in one file, and validation
+  reads 1,000 fixed windows. Measured for equality on the CPU; **the GPU gain is not measured yet.**
+- **Slither failed in every run because its only teacher was wrong:** "slithers forward" was a sidewinding clip. It is now its own action, and
+  191 procedural slithers teach the real one.
+- **Two labels were misread:** Quaternius's "Duck" (the verb) was "crouches like a duck", and a jump to "grab, reach for, tiptoe" was "sneakily".
+
 **15 December: review of the whole programme, no GPU.** Four checks of our own claims:
 
 - **New sentences.** `forge_motion.exam_wording` keeps the frozen exam's rigs, actions and rules and changes only the

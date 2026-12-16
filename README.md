@@ -183,7 +183,7 @@ waits for you; `make --resume ID --max-minutes N` raises it.
 | Installer, Set up page, pinned Blender | beta; clean-machine core install measured; native Windows full install measured once (43 min, about 40 GB); see [docs/setup.md](docs/setup.md#fresh-machine-checks) |
 | `make`, `export`, `report`, MCP server | beta; `make` delivered GLBs on native Windows and in WSL; MCP driven with fakes |
 | Live text-to-final-asset quality | Static props work on one RTX 5090: five of five stools passed the mechanical checks (median 117 s native), and a barrel, chair, crate and sword came out usable. The AI final judge is often uncertain, and no person has reviewed these assets. [Evidence](docs/plan.md#where-it-stands) |
-| Rigging | one fixed template for short, chunky figures; it does not fit most generated characters. A learned rigger is the [next product step](docs/plan.md#next-steps-in-order) |
+| Rigging | one fixed template for short, chunky figures; it does not fit most generated characters. A learned rigger is the [next product step](docs/plan.md#w6-rig-a-generated-character-opus) |
 | Motion | experimental. D7 checks each clip against a rule for its action and uses a library clip when the generated one fails. It has run live once, on a library human body and not on a character made from a description |
 | Trained motion model | in development, not released. One model animates people, animals and dragons from a sentence. [Scores and limits](docs/plan.md#the-models) |
 | TRELLIS.2 | works in WSL2 with manual setup; no container worker yet |

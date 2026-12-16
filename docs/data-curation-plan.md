@@ -1,6 +1,6 @@
 # Text2Model Forge data curation plan
 
-Started 3 December 2026, status updated 15 December. This document covers everything needed to prepare training data for the Forge's three learned
+Started 3 December 2026, status updated 16 December. This document covers everything needed to prepare training data for the Forge's three learned
 models, except the training itself:
 
 - **T2:** text to motion;
@@ -23,19 +23,19 @@ language and visual work itself and never calls another local model. Its languag
 Code does everything else: conversion, measurement, filtering, deduplication, grouping and splitting. The owner
 decides on the review boards.
 
-**Where the data stands (15 December).** Read this first; the dated sections below are the record.
+**Where the data stands (16 December).** Read this first; the dated sections below are the record.
 
 | Data | Size | State | Open work |
 | --- | --- | --- | --- |
-| Human motion (D2.1: 100STYLE, AIST++, CMU, SAM, Adult2Child, ACCAD) | 18,693 windows | trains | CMU's styled walks are captioned as plain walks |
-| RoboMoCap | 17,289 windows, 10,267 in the 4 s cache | trains | **Only 2,654 of 10,267 train.** Split by session, not performer |
+| Human motion (D2.1: 100STYLE, AIST++, CMU, SAM, Adult2Child, ACCAD) | 18,693 windows | trains | CMU's styled walks say so since 16 December (`cmu_styles.py`) |
+| RoboMoCap | 17,289 rows, 10,267 of them 4 s; 8,211 of those train since the new split | trains | — |
 | Creatures (D6 v3, fills, dives, R1 fills, floating) | 5,444 clips from 107 source animations on 490 skeletons | trains | One source library; see the next row |
-| **Four CC0 packs on disk** (12 animals 152 takes, monsters 311, KayKit 173, a dog 32) | 668 takes | **never trained** | Ground rigs that have no hoof joint (reviewer ruling), then windows, labels, a board |
+| **packs-v1** (section 15): animals, monsters, characters, procedural snakes, fish and landings | about 3,350 windows, 11 sets | `ready_for_training`, not trained yet | Thin: fall, crawl, a second spider walk |
 | Characters (D7 human, personas, in-place walks) | 4,497 rows | trains | — |
-| Captions | 27,526 training sentences (were 5,308) | cache built 15 December, `caches/t2-any-words1-3dd5a92086f6` | Train on it (plan P2a) |
+| Captions | 29,940 training sentences (were 5,308) | cache built 16 December, `caches/t2-any-rt0-be969232395c-words` | Train on it (plan W2) |
 | Damaged copies for the critic (D3) | 71,357 | trains | Frozen-limb and reversed-time copies are often not visibly wrong |
-| Statues for T1 (D4 v1.2) | 5,347 records | trains | Statues rebuilt by the real 3D generator (plan P4) |
-| Exams (D5 frozen, wording v1) | 52 cases; 75 development and 50 reserved sentences | frozen | The swing rule accepts waves |
+| Statues for T1 (D4 v1.2) | 5,347 records | trains | Statues rebuilt by the real 3D generator (plan W7) |
+| Exams (D5 frozen, wording v1) | 52 cases; 75 development and 50 reserved sentences | frozen | The swing rule accepts waves (plan W4) |
 
 The history in short: D1 was wrong in two ways and D1.1 replaced it. D2 was redone as D2.1. D6 fills creature gaps with
 synthetic motion, and D7 adds characters. Every dataset ends at `ready_for_training`, after the reviewer's pass and the
@@ -3148,6 +3148,39 @@ owner's board covers the newly filled cells. Then `ready_for_training`, and `rea
   slither 80, serpent strike 80, tail swing 80; for people thrust 160, get up 159, gun shot 86, lie 79, cast 75,
   claw 80, wave 80. Verify passed on each; the sheets read as labelled.
 - **Still thin:** crawl and fall (no recipe, no source); dodge (RoboMoCap's takes unconfirmed).
+
+## 15. Packs-v1: the animals and characters that never trained (16 December)
+
+`train/packs-v1/` holds 11 sets, all `ready_for_training`. Rebuild with `scripts/build.py [set]`, draw with `scripts/sheets.py`.
+
+| Set | Windows | Source movements | From |
+| --- | ---: | ---: | --- |
+| quadruped | 1,079 | 133 | Quaternius and poly.pizza (CC0, CC BY), Sketchfab animals cleared by hand (CC BY); trots made from their walks |
+| dog-capture | 596 | 16 | A captured Labrador (Lifelike, CC BY 4.0) |
+| people | 773 | 90 | KayKit (CC0), Quaternius characters (CC0, CC BY): thin actions only |
+| slither, swim | 239, 240 | 239, 240 | Procedural (`synth.trails`) |
+| land-bird, land-dragon | 85, 119 | 85, 119 | Procedural approach, flare and touchdown onto a library stand |
+| kaiju, arthropod, bird, marine | 80, 50, 36, 60 | 8, 5, 3, 3 | Quaternius, poly.pizza, Sketchfab |
+
+**How a file becomes rows.** `creature_packs` reads the GLB, keeps one tree of real bones, turns it to face −y and reads its legs, head and tail from
+its shape (people: from their bone names). `synth.packs` cuts one true cycle, measures the travel from the feet that stand, carries it onto generated
+skeletons with each foot on its own path, and judges every window. One animation is one performance, whatever bodies or files repeat it.
+
+**Rulings.**
+
+- Planting is off for these walks: the contact test read 75–100% stance on clean cycles and pinned feet across steps.
+- Refused by a rule made from the sheets: kneeling front legs; a body that ends its death with the hips over 0.2 body heights up; a crawl whose arms or
+  legs hang. Round game bodies lie with their hips high, so 57 of 112 deaths, 30 of 32 get-ups and 20 of 24 crawls went.
+- Refused by eye: upright insects, a hopping rabbit, rolls, slams, dragon and bat imports, the three-bone cobra.
+- People's walks, runs, jumps, punches and kicks from cartoons are left out: our captures of them are better.
+- **Never used:** Mixamo skeletons, and Quaternius's Universal Animation mannequin, which is the exam's own rig.
+- Gobkit (412 CC0 models) was rejected: about 100 animals share one animation and their legs have one bone.
+
+**RoboMoCap's split** is by performer: validation `huruoxuan`, test `xiaobo`, the rest train (`t2-robomocap-v1/scripts/resplit.py`; the old files are kept
+as `*.before-resplit`).
+
+**A fault worth remembering.** One-shot actions froze in their last pose because the idle they return to was looked up as `Idle`, and these files call it
+`Armature|Idle`. Every number passed; only the contact sheet showed it.
 
 ## Sources
 
