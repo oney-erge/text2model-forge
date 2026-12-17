@@ -149,11 +149,21 @@ W2's result sent us back to the causes. Measured that night (CPU; numbers in the
 
 | Order | What | Who | GPU | Gate |
 | --- | --- | --- | --- | --- |
-| **D1** | **The director** (`forge_motion/direct.py`): request → ordered steps → a checked clip per step → one animation. Prototype works on six sword-and-shield requests. Left: smoother joins (run to stop, lying to rising), a natural run (the library's is a ninja run; use captured runs), "sneak" as a style, then Studio and `make` call it, GLB with the items in hand | Opus | 0 | D3 |
-| **D2** | **The long run** (`m4-queue/gpu_queue_long.sh`, run `m4-t2-any-long1`): W2's data, 240,000 steps of about 15 clips, cells drawn by variety, 65% people. An exam every 40,000 steps | queued, starts after W6 | ~7-8 h | table below |
-| **D3** | **Forty everyday requests** end to end, on a person and a warrior with sword and shield, five on animals: right actions, right order, natural to the eye. The owner watches ten | Opus writes, owner watches | ~0.3 h | **32 of 40** |
-| **D4** | Rig a generated character (was W6) | running tonight | ~1.5 h | joints inside on 4 of 5 |
+| **D1** | **The director** (`forge_motion/direct.py`): request → ordered steps → a checked clip per step → one animation. **In Forge** (`make --motion "..."`, MCP `motions`): each request becomes an action in the delivered GLB. Checked live on the armed goblin: "swing the sword twice, then raise the shield and block" and "jump up, land, and slash" read right, made, baked with one sword and one shield. Left: toe tips of captured clips dip under the floor on the mannequin (6 of 18 person requests), the shield bends with the arm (blended weights), the run on chunky bodies is the library's ninja run | Opus | 0 | D3 |
+| **D2** | **The long run** (`m4-queue/gpu_queue_long3.sh`, run `m4-t2-any-long1`): W2's data, 240,000 steps of about 15 clips, cells drawn by variety, 65% people. An exam every 40,000 steps | queued, starts after `after_w6b.py` | ~7-8 h | table below |
+| **D3** | **Forty everyday requests** (`forge_motion.everyday`) end to end, on a warrior with sword and shield (the armed goblin), a person (the mannequin) and five on an animal: right actions, right order, made, clean. The owner watches ten. With the expected readings: all 40 made, **33 pass** (warrior 17/17, person 12/18, animal 4/5). With the 9B reading: queued in `after_w6b.py` | Opus writes, owner watches | ~0.3 h | **32 of 40** |
+| **D4** | Rig a generated character (was W6). **The first W6 found four product faults, all fixed** (below); W6b reruns the four makes with everyday motions | running tonight | ~1.5 h | joints inside on 4 of 5 |
 | **D5** | Publish: dataset and exam (ready but for the cards), then the model once D2 passes | Sonnet, owner uploads | 0 | owner |
+
+**Faults the first W6 found (16 December, night), each fixed and checked:**
+
+| Fault | Seen | Fix |
+| --- | --- | --- |
+| InstantMesh bodies reached Blender lying on their back | elf, dwarf, knight: D4 refused all three (D2 is InstantMesh on this machine) | `instantmesh_worker.py` hands on glTF's frame; elf and dwarf checked against their concepts, sides kept |
+| An unarmed character got "none" equipment | mage: 48 concepts rejected for not showing "none" in her hand | `chunked_spec.py` drops entries that state absence |
+| Bone heat left every weight zero on a dense mesh | knight (84k vertices) at D4 | `blender_worker.py` weights a decimated copy and carries the weights over; the knight's D4 passes on CPU |
+| A Studio body got a second sword and shield | goblin bake: the sculpted pair plus a generated pair | `retarget_humanoid_motion.py`: a Studio body keeps its modeled equipment |
+| SkinTokens stopped on flash-attention | every SkinTokens run | the shim also patches `from_config` |
 
 **Reading D2.** Compare its exams with W2 (31 and 36 known, 38-40% new).
 
