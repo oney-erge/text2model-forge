@@ -87,3 +87,28 @@ def test_validation_sample_spreads_over_families(cache):
     assert np.array_equal(picks, validation_sample(dataset, 3)) and validation_sample(dataset, 0) is None
     model = wake(FlowT2(dim=32, depth=1, heads=2, v2=True)).eval()
     assert validation_loss(model, dataset, "cpu", picks=picks) == validation_loss(model, dataset, "cpu", picks=picks)
+
+
+def _cells():
+    """Two performances of a fall, 100 of a walk, and 50 clips of one spider eating."""
+    clip = lambda family, action, n: {"family": family, "action": action, "caption": "x", "performance_id": f"{action}{n}"}  # noqa: E731
+    clips = [clip("humanoid", "fall", n) for n in range(2)] + [clip("humanoid", "walk_backward", n) for n in range(100)]
+    clips += [{**clip("arthropod", "eat", 0)} for _ in range(50)]
+    sizes = {"fall": 2, "walk_backward": 100, "eat": 50}
+    return [{**c, "sampling_weight": 1 / sizes[c["action"]]} for c in clips]
+
+
+def test_cells_are_drawn_by_their_variety_and_people_get_their_share():
+    from forge_motion.train import balanced_probabilities
+
+    clips = _cells()
+    share = lambda p, action: sum(x for x, c in zip(p, clips) if c["action"] == action)  # noqa: E731
+    equal = balanced_probabilities(clips)
+    assert share(equal, "fall") == pytest.approx(1 / 3) and share(equal, "eat") == pytest.approx(1 / 3)
+    varied = balanced_probabilities(clips, cell_power=0.5)
+    assert share(varied, "walk_backward") / share(varied, "fall") == pytest.approx((100 / 2) ** 0.5)
+    assert share(varied, "eat") / share(varied, "fall") == pytest.approx((1 / 2) ** 0.5)      # fifty clips, one performance
+    people = balanced_probabilities(clips, cell_power=0.5, people_share=0.6)
+    assert share(people, "eat") == pytest.approx(0.4) and people.sum() == pytest.approx(1.0)
+    with pytest.raises(ValueError):
+        balanced_probabilities(clips, cell_power=2.0)

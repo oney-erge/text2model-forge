@@ -361,7 +361,11 @@ def validation_sample(dataset: WindowDataset, size: int, seed: int = 99) -> np.n
     return np.array(sorted(picked, key=lambda i: (dataset.joints_used(dataset.clips[i]), i)))
 
 
-def balanced_probabilities(clips: list[dict], in_place_share: float = 0.0) -> np.ndarray:
+def balanced_probabilities(clips: list[dict], in_place_share: float = 0.0, *, cell_power: float = 0.0,
+                           people_share: float = 0.0) -> np.ndarray:
+    """Each clip's chance to be drawn. The release gives every body and action the same share. ``cell_power`` gives a cell
+    (its number of performances) ** power instead: equal shares showed 3 falls 730 times each and most of 14,598 people
+    clips not once in a whole run (16 December). ``people_share`` is the share of all draws that show a person."""
     from .manifest import _action
 
     weights = np.array([c.get("sampling_weight") for c in clips], dtype=np.float64)
@@ -375,6 +379,19 @@ def balanced_probabilities(clips: list[dict], in_place_share: float = 0.0) -> np
             raise ValueError("An in-place sampling share requires both in-place and other motions")
         weights[in_place] *= in_place_share / weights[in_place].sum()
         weights[~in_place] *= (1 - in_place_share) / weights[~in_place].sum()
+    if cell_power or people_share:
+        if not 0 <= cell_power <= 1 or not 0 <= people_share < 1:
+            raise ValueError("The cell power must be 0 to 1 and the people share 0 to below 1")
+        cells = np.array([f"{c.get('family')}/{_action(c)}" for c in clips])
+        donors = np.array([str(c.get("performance_id")) for c in clips])
+        if cell_power:
+            for cell in np.unique(cells):
+                mine = cells == cell
+                weights[mine] *= len(np.unique(donors[mine])) ** cell_power / weights[mine].sum()
+        people = np.array([c.get("family") == "humanoid" for c in clips])
+        if people_share and people.any() and not people.all():
+            weights[people] *= people_share / weights[people].sum()
+            weights[~people] *= (1 - people_share) / weights[~people].sum()
     return weights / weights.sum()
 
 
@@ -390,7 +407,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           prop_dropout: float | None = None, balanced_sampling: bool = False, paired_props: bool = False,
           pause_file: Path | None = None, compile_model: bool = False, power_target_w: float | None = None,
           contact_loss_weight: float = 0.0, root_mode: str = "world", style_tokens: bool = False,
-          style_dropout: float = 0.3, in_place_share: float = 0.0, validation_windows: int = 0) -> dict:
+          style_dropout: float = 0.3, in_place_share: float = 0.0, validation_windows: int = 0,
+          cell_power: float = 0.0, people_share: float = 0.0) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -488,14 +506,16 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     if balanced_sampling:
         if kind != "t2" or not index.get("release_cache"):
             raise ValueError("Balanced sampling requires a T2 release cache")
-        sampling = balanced_probabilities(dataset.clips, in_place_share)
+        sampling = balanced_probabilities(dataset.clips, in_place_share, cell_power=cell_power, people_share=people_share)
     rng = np.random.default_rng(seed)
     if resume and latest.exists():
         state = torch.load(latest, map_location=device, weights_only=False)
         previous_meta = state.get("meta", {})
         previous_training = previous_meta.get("training", {})
         if (previous_training.get("balanced_sampling", False) != balanced_sampling
-                or previous_training.get("in_place_share", 0.0) != in_place_share):
+                or previous_training.get("in_place_share", 0.0) != in_place_share
+                or previous_training.get("cell_power", 0.0) != cell_power
+                or previous_training.get("people_share", 0.0) != people_share):
             raise ValueError("Resume must use the checkpoint's sampling policy")
         if previous_meta.get("release_cache") != index.get("release_cache"):
             raise ValueError("Resume must use the checkpoint's release cache")
@@ -540,6 +560,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             "training": {"steps": steps, "batch_size": batch_size, "lr": lr, "warmup_steps": warmup_steps, "seed": seed,
                          "schedule": schedule, "save_every": save_every, "log_every": log_every,
                          "balanced_sampling": balanced_sampling, "in_place_share": in_place_share,
+                         "cell_power": cell_power, "people_share": people_share,
                          "prop_dropout": prop_dropout,
                          "root_loss_weight": root_loss_weight, "procedural_pilot": procedural_pilot,
                          "uniform_timestep_fraction": uniform_timestep_fraction, "max_tokens": max_tokens,

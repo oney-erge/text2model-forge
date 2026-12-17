@@ -328,6 +328,13 @@ def main() -> None:
     parser.add_argument("--validation-windows", type=int, default=0,
                         help="validate on this many fixed windows, spread over the cells (0: every one)")
     parser.add_argument("--exam-every", type=int, help="exam every N steps (0: only the finished model)")
+    parser.add_argument("--cell-power", type=float, default=0.0,
+                        help="weigh each body and action by (its performances) ** this, not all equally (needs --balanced-sampling)")
+    parser.add_argument("--people-share", type=float, default=0.0, help="share of all draws that show a person")
+    parser.add_argument("--batch", type=int, help="override the recipe's clips a step")
+    parser.add_argument("--max-tokens", type=int, help="override the recipe's token budget a step (clips x frames x joints)")
+    parser.add_argument("--lr", type=float, help="override the recipe's learning rate")
+    parser.add_argument("--save-every", type=int, help="override the recipe's checkpoint interval")
     parser.add_argument("--cache-only", action="store_true", help="build the cache and stop (with --device cpu it needs no GPU)")
     args = parser.parse_args()
     if args.recipe == "list":
@@ -342,6 +349,8 @@ def main() -> None:
         raise SystemExit(run_recipe(spec, args, root))
     if args.balanced_sampling and not args.release:
         parser.error("--balanced-sampling requires --release")
+    if (args.cell_power or args.people_share) and not args.balanced_sampling:
+        parser.error("--cell-power and --people-share require --balanced-sampling")
     if args.in_place_share and (not args.balanced_sampling or not 0 < args.in_place_share < 1):
         parser.error("--in-place-share requires balanced sampling and a fraction between zero and one")
     if args.paired_props and not spec["train"].get("v2"):
@@ -407,6 +416,9 @@ def main() -> None:
         t.update(steps=60, warmup=10, save_every=30, log_every=10)
     if args.steps:
         t["steps"] = args.steps
+    for key in ("batch", "max_tokens", "lr", "save_every"):
+        if getattr(args, key) is not None:
+            t[key] = getattr(args, key)
     seeds = (1,) if args.smoke else (1, 2, 3)
     exam_every = None if args.no_exam or spec["exam_every"] is None else (30 if args.smoke else spec["exam_every"])
     final_exam = exam_every is not None
@@ -441,7 +453,7 @@ def main() -> None:
                    pause_file=args.pause_file, compile_model=args.compile, power_target_w=args.power_target,
                    contact_loss_weight=args.contact_loss, root_mode="heading" if args.heading_root else "world",
                    style_tokens=args.style_tokens, in_place_share=args.in_place_share, seed=args.seed,
-                   validation_windows=args.validation_windows)
+                   validation_windows=args.validation_windows, cell_power=args.cell_power, people_share=args.people_share)
     if result.get("paused"):
         log(f"paused at step {result['steps']}: remove {args.pause_file} and run again with --resume")
         raise SystemExit(75)
