@@ -170,6 +170,15 @@ W2's result sent us back to the causes. Measured that night (CPU; numbers in the
 | A two-handed weapon cannot be swung with one hand | dwarf, D7: "the weapon-hand grip fails in the attack sequence", shipped on the third try; the axe is modelled welded to both fists and the attack moves only the right hand | **open**: bind the second hand's fist to the shaft and move both hands in the attack (needs a two-hand strike recipe), or refuse two-handed weapons at D0 in words |
 | The retarget gate failed whenever the user asked for a motion | goblin: `retarget_gate_passed` false, and D7 passes only on true | the gate wants the four standard clips present, not the action set equal to them |
 
+**Where each W6b character stopped (live, 16-17 December, after the fixes).** None reached delivery; each got further than before and stopped on a different limit.
+
+| Character | Reached | Stopped on | What it is |
+| --- | --- | --- | --- |
+| Knight (longsword, shield) | D1-D10 once, with both requested motions | the D10 judge found the longsword detached on the ground; the regenerated mesh failed D3's visual-change budget | geometry: InstantMesh does not keep a thin sword in the hand |
+| Elf (no weapon) | D1-D7 (unarmed motion approved) | D8 coverage 8.2% of vertices unseen, gate 8.0% | gate near miss on a hooded cloak |
+| Dwarf (two-handed axe) | D1-D7 on a fresh chain | D8 coverage 8.4%; D7 judge: grip fails in the attack | gate near miss; one-handed attack on a two-handed weapon |
+| Mage (no weapon) | D1-D8 (paint retried at 0.8, then 0.9) | D9: sprites too dark (20-26 against 28); the judge saw a purple dress for a red robe | paint drift darker than the concept |
+
 **D4 decision (owner).** Pictures agree with the counts (`train/w6-rigging/compare-w6b/`): the template's wrists and feet fall outside every
 body it was given (a fixed slim A-pose against a stocky dwarf: 8 of 21 inside), and SkinTokens fits all five shapes much better. Its bones are
 anonymous (`bone_0`..`bone_27`), so neither the retarget nor the director can use it until they carry names. Two ways forward:
