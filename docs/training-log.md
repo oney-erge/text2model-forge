@@ -19,7 +19,20 @@ training windows, 29,940 sentences, R4''s recipe; 50,000 steps in 38-39 min each
 
 **W2 understands more new sentences (38-40% against 30-32%) and passes fewer known ones (31-36 against 39-40).** On new
 sentences no model passes a person's turn or walk in place, a trot, or a landing (bird or dragon): those cells fail whatever the
-wording, so their data, not their sentences, is the next fault to fix. The seeds disagree on 11 of 52 cases. Both lose to R4'': a walk in place, a jump and a wave on human bodies, and the bird's
+wording, so their data, not their sentences, is the next fault to fix. The seeds disagree on 11 of 52 cases.
+
+Why the cells that fail for every model fail (pictures and numbers of W2 seed 1, `m4-queue/w3-report.md`):
+
+| Cell | What it does | Cause |
+|---|---|---|
+| Snake slither | waves (0.043-0.050 h, rule 0.03) but stays put | **The exam asks "A snake slithers."; training only says "slithers forward", and a bare verb means in place in this data.** The rule wants 0.25 h forward. An exam fault, in every run |
+| Bird and dragon landing | comes down 1.5 h and stands | feet end 0.06-0.16 h above the floor (rule 0.05); the motion itself reads as a landing |
+| Four-legged trot | shuffles | diagonal legs barely together (0.12-0.21, rule 0.4), feet in the floor in 50-100% of frames |
+| Person's turn and walk in place, new sentences | | words training never uses: "pivot", "does a 180", "as if on a treadmill", "does not move forward" |
+
+Also: W2's snakes float about 0.1 body lengths above the floor (R4's 0.01), which the new procedural slithers may cause. And
+W2's wording step removed exam sentences from training paraphrases on purpose; "A person stands still." (the idle case) had been
+one in R4'', so W2 met it as an unseen sentence. Both lose to R4'': a walk in place, a jump and a wave on human bodies, and the bird's
 landing; both gain weapon swings (the new people clips) and the warrior's walk in place. The data and the sentences changed together,
 so the next run separates them: P2a's cache (new sentences, old data), one seed, W2's code (`m4-queue/run_p2a.py`, after W6).
 
