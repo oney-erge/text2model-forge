@@ -1015,6 +1015,27 @@ _SOURCE_LABELS = {
 
 
 
+PAINT_TOO_WEAK = "paint_did_not_materially_change_surface"     # bake_surface.py's gate: the painted views match the unpainted
+REPAINT_DENOISE = 0.8                                           # stage_optimizer's "surface.repaint"; the bake's default is 0.44
+
+
+def _stronger_paint(command: list[str]) -> list[str] | None:
+    """``command`` (the D8 bake) with the painter allowed to change the colour as far as a repaint does, or ``None`` when it
+    already was. The default 0.44 left a mage's red robe grey (live W6b, 16 December): the gate failed, and a hard failure
+    reached no review and no retry."""
+    out = [str(part) for part in command]
+    if "--denoise" in out:
+        at = out.index("--denoise") + 1
+        if float(out[at]) >= REPAINT_DENOISE:
+            return None
+        out[at] = str(REPAINT_DENOISE)
+    else:
+        out += ["--denoise", str(REPAINT_DENOISE)]
+    if "--force" not in out:
+        out.append("--force")
+    return out
+
+
 def _retire_chain_of_another_rig(chain_root: Path, target: Path) -> Path | None:
     """The motion chain resumes its own folder from stage to stage (D7, D8, D9) and refuses a rig it did not start with. A
     revision that goes back to D1 and rebuilds the mesh gives a new rig: the old chain is set aside, its evidence kept, and the
@@ -5195,6 +5216,11 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if not reuse_paint and (latest_rejection is not None or overrides):
             command.append("--force")
         completed = self._run_script(command, timeout=3600)
+        if completed.returncode != 0 and PAINT_TOO_WEAK in completed.stdout + completed.stderr:
+            stronger = _stronger_paint(command)
+            if stronger is not None:         # the optimizer's own repaint, without going through a review that never happens
+                self.store.event(run, "surface_paint_retry", {"stage_id": "D8", "denoise": REPAINT_DENOISE})
+                completed = self._run_script(stronger, timeout=3600)
         if completed.returncode != 0:
             raise RuntimeError(f"D8 surface bake failed: {(completed.stdout + completed.stderr)[-5000:]}")
         self._capture_surface_observations(run, surface, surface / "surface_validation.json")

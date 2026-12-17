@@ -3710,3 +3710,54 @@ def test_a_motion_chain_started_for_another_rig_is_set_aside_not_resumed(tmp_pat
     chain.mkdir()
     (chain / "pipeline_status.json").write_text(json.dumps({"target_sha256": "old"}), encoding="utf-8")
     assert _retire_chain_of_another_rig(chain, rig) == tmp_path / "D7_D10_chain.superseded-02"
+
+
+def test_a_paint_too_weak_for_the_surface_gate_is_retried_once_at_the_repaint_strength(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live W6b: the default paint left a mage's red robe grey, the bake's gate said so, and the run ended there."""
+    from text2model_forge.studio_pipeline import PAINT_TOO_WEAK, REPAINT_DENOISE, _stronger_paint
+
+    assert _stronger_paint(["bake_surface.py", "--denoise", "0.85"]) is None
+    assert _stronger_paint(["bake_surface.py", "--denoise", "0.5", "--force"]) == ["bake_surface.py", "--denoise", str(REPAINT_DENOISE), "--force"]
+    assert _stronger_paint(["bake_surface.py"]) == ["bake_surface.py", "--denoise", str(REPAINT_DENOISE), "--force"]
+
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.load_local_config",
+        lambda *a, **k: _machine_config_with_blender(tmp_path),
+    )
+
+    original_settings = StudioCoordinator._stage_settings
+
+    def character_paint(self, run, stage_id):                  # a character's bake runs at the script's 0.44, a prop's at 0.8
+        settings = dict(original_settings(self, run, stage_id))
+        if stage_id == "D8":
+            settings["denoise"] = 0.44
+        return settings
+
+    monkeypatch.setattr(StudioCoordinator, "_stage_settings", character_paint)
+
+    class WeakFirst(FakeScriptRunner):
+        def __call__(self, command, **kwargs):
+            if any(str(part).endswith("bake_surface.py") for part in command) and not any("bake_surface.py" in " ".join(map(str, c)) for c in self.commands):
+                self.commands.append(list(command))
+                return subprocess.CompletedProcess(command, 1, stdout="", stderr=f"RuntimeError: surface gate failed: {PAINT_TOO_WEAK}\n")
+            return super().__call__(command, **kwargs)
+
+    store = StudioStore(tmp_path)
+    scripts = WeakFirst()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: ChairQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        store.create("weak-paint-v1", CHAIR_DESCRIPTION)
+        coordinator.submit("weak-paint-v1")
+        _approve_gate(store, coordinator, "weak-paint-v1", "D1")
+        _approve_gate(store, coordinator, "weak-paint-v1", "D8")
+        run = _wait_for_stage_settled(store, "weak-paint-v1", "D10")
+
+    bakes = [cmd for cmd in scripts.commands if any(str(part).endswith("bake_surface.py") for part in cmd)]
+    assert len(bakes) == 2 and "--force" not in bakes[0]
+    assert scripts._argument(bakes[1], "--denoise") == str(REPAINT_DENOISE) and "--force" in bakes[1]
+    assert run.stage("D8").state == "approved", run.stage("D8").error
