@@ -152,7 +152,7 @@ W2's result sent us back to the causes. Measured that night (CPU; numbers in the
 | **D1** | **The director** (`forge_motion/direct.py`): request → ordered steps → a checked clip per step → one animation. **In Forge** (`make --motion "..."`, MCP `motions`): each request becomes an action in the delivered GLB. Checked live on the armed goblin: "swing the sword twice, then raise the shield and block" and "jump up, land, and slash" read right, made, baked with one sword and one shield. Left: toe tips of captured clips dip under the floor on the mannequin (6 of 18 person requests), the shield bends with the arm (blended weights), the run on chunky bodies is the library's ninja run | Opus | 0 | D3 |
 | **D2** | **The long run** (`m4-queue/gpu_queue_long3.sh`, run `m4-t2-any-long1`): W2's data, 240,000 steps of about 15 clips, cells drawn by variety, 65% people. An exam every 40,000 steps | queued, starts after `after_w6b.py` | ~7-8 h | table below |
 | **D3** | **Forty everyday requests** (`forge_motion.everyday`) end to end, on a warrior with sword and shield (the armed goblin), a person (the mannequin) and five on an animal: right actions, right order, made, clean. The owner watches ten. With the expected readings: all 40 made, **33 pass** (warrior 17/17, person 12/18, animal 4/5). With the 9B reading: queued in `after_w6b.py` | Opus writes, owner watches | ~0.3 h | **32 of 40** |
-| **D4** | Rig a generated character (was W6). **The first W6 found four product faults, all fixed** (below); W6b reruns the four makes with everyday motions | running tonight | ~1.5 h | joints inside on 4 of 5 |
+| **D4** | Rig a generated character (was W6). **The first W6 found eight product faults, all fixed** (below). **W6b result, 16 December 23:49: the template rig has joints inside the body on 0 of 5 characters, SkinTokens on 3 of 5** (knight 22/22, elf 28/28, mage 17/17; goblin 20/23 and dwarf 23/28 miss at the shoulders and spine). Both miss the gate. Decision below | done; makes resuming | ~1.5 h | joints inside on 4 of 5 |
 | **D5** | Publish: dataset and exam (ready but for the cards), then the model once D2 passes | Sonnet, owner uploads | 0 | owner |
 
 **Faults the first W6 found (16 December, night), each fixed and checked:**
@@ -166,6 +166,17 @@ W2's result sent us back to the causes. Measured that night (CPU; numbers in the
 | SkinTokens stopped on flash-attention | every SkinTokens run | the shim also patches `from_config` |
 | A character with no weapon got no motion at all | elf at D7: "exactly one weapon in its right hand (this one has 0)" | D0's warning, D7's guard, the bake (no grip, no weapon hand), the review (no grip pictures, an unarmed prompt) and the standard attack (a punch) take no weapon or one; two are still refused |
 | The retarget gate failed whenever the user asked for a motion | goblin: `retarget_gate_passed` false, and D7 passes only on true | the gate wants the four standard clips present, not the action set equal to them |
+
+**D4 decision (owner).** Pictures agree with the counts (`train/w6-rigging/compare-w6b/`): the template's wrists and feet fall outside every
+body it was given (a fixed slim A-pose against a stocky dwarf: 8 of 21 inside), and SkinTokens fits all five shapes much better. Its bones are
+anonymous (`bone_0`..`bone_27`), so neither the retarget nor the director can use it until they carry names. Two ways forward:
+
+| Option | What | Cost | Gain |
+| --- | --- | --- | --- |
+| A | Name SkinTokens' bones (hips, spine, arms, legs, hands) from its hierarchy and positions, then feed the retarget as today | 1 day, CPU for the naming | joints inside on 3 of 5 now, shoulders on wide bodies still to fix |
+| B | Fit the template's landmarks to each mesh (arm length, hip width, stance) before skinning | 1-2 days | keeps one skeleton for everything, including T2's training rigs |
+
+Recommended: **A first**. It uses a model that already fits, and the naming also serves T1's rigs later.
 
 **Reading D2.** Compare its exams with W2 (31 and 36 known, 38-40% new).
 
