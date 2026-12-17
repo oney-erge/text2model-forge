@@ -141,7 +141,7 @@ W2's result sent us back to the causes. Measured that night (CPU; numbers in the
 | Cause | Evidence | Fix |
 | --- | --- | --- |
 | **1. The model is undertrained** | A whole run shows 246,000 clips: each people clip about 4 times, half of them about once, **a quarter of all clips never**. Its error on clips seen 100+ times (0.114) is close to clips barely seen (0.127) and unseen ones (0.16): it is not memorising, it has not finished learning. The exam score was still rising when every recent run ended | Train about 15 times longer (D2) |
-| **2. The reader is a keyword list** | It finds the action in 29 of 75 everyday sentences; the local 9B in 59 of 69. In a sentence the model knows, people cases pass within 3 tries 86% of the time; in free words about 50% | The 9B reads, the model is asked in its own sentences (D1) |
+| **2. The reader is a keyword list** | It finds the action in 29 of 75 everyday sentences; the local 9B in 65 of 75 (seven of its ten misses hold the right action plus an extra step). In a sentence the model knows, people cases pass within 3 tries 86% of the time; in free words about 50% | The 9B reads, the model is asked in its own sentences (D1) |
 | **3. One action per request** | Nothing joined two actions; the library alone already makes 18 of 23 everyday actions | The director (D1) |
 | **4. We tuned a laboratory exam** | 52 cases weigh a snake's slither like a sword swing, and none asks what a user would | Forty real requests, judged by eye (D3) |
 

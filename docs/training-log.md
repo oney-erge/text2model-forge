@@ -17,7 +17,7 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   "training longer helps little" (11 December) rested on one noisy batch loss; that run still rose from 28 to 32.
 - **The training clips pass the exam's rules:** 92-100% in nearly every action and source (swing 86%, jump 66%).
 - **Words or movement.** People cases with at least one pass in 3 tries: 86% in known sentences, 50-56% in new ones.
-- **Readers** on the new sentences: today's keyword reader 29 of 75, `qwen3.5:9b` with the action list 59 of 69.
+- **Readers** on the new sentences: today's keyword reader 29 of 75, `qwen3.5:9b` with the action list 65 of 75.
 - **The director** made six sword-and-shield requests in order from the library (`train/director-trial/`). Seen on the sheets: swings, block, jump, slash,
   hit, fall read well; the run is a ninja run, two joins are abrupt.
 - **UniMate prompted as its card asks:** people 20 of 36 (24 with our sentences), four-legged 1 of 4, bird 0 of 5, dragon 0 of 5, snake 0 of 1.
