@@ -151,11 +151,11 @@ cause, never a blind rerun. One agent per file, one GPU job at a time, one cache
 W1 and the rule half of W4 can start now, side by side. **W6 matters most for the product**; W2 to W5 matter most for publishing.
 GPU budget: about 9 of 25 hours used since 11 December; these orders need about 4, or 8 with W7.
 
-### W1. Tests for the new data code (Sonnet, CPU) — written 16 December, full suite still to run
+### W1. Tests for the new data code (Sonnet, CPU) — done 16 December: 1,562 pass, 135 torch tests pass
 
 50 tests in `tests/test_{creature_packs,synth_packs,synth_trails,cmu_styles,release_data,motion_cache_build,package_dataset}.py`, each seen
 to fail with its line broken. They found two faults, both fixed: **different animations counted as one** (the average over all joints hid a
-limb) and a cache cut short while packing counted as finished. **Left:** run the whole suite once the CPU is free. The list they cover:
+limb) and a cache cut short while packing counted as finished. The list they cover:
 
 | File | Assert |
 | --- | --- |
@@ -168,7 +168,10 @@ limb) and a cache cut short while packing counted as finished. **Left:** run the
 
 Done when the full suite passes (`.venv/Scripts/python.exe -m pytest tests -q`; torch tests also in `t2mf-native/envs/motion`).
 
-### W2. The training run (Sonnet, GPU, owner's go)
+### W2. The training run (Sonnet, GPU, owner's go) — running since 16 December, 18:56
+
+Started on the owner's go: `m4-queue/gpu_queue_p2.sh` (runs `m4-t2-any-p2-seed0`, `-seed1`), selection `6eb4ed032ce8`, 27,185 training
+windows. Steady speed about 0.037 s a step (R4″ 0.057). Then the UniMate rerun (`gpu_queue_after_p2.sh`) and W6 (`w6_queue.py`), queued.
 
 The code is frozen in `m4-queue/p2-code`; a 12-step CPU trial ran from cache to checkpoint. The merge fix of 16 December changed the data,
 so the selection and cache are built again: the script does that itself (a few minutes), or run `forge_motion.go … --cache-only` first.
@@ -218,7 +221,12 @@ On the current selection: 7,966 clips from **272 animated or captured movements 
 - The exam: rigs, known and new sentences, rules, scorer, baselines. Keep the 50 `confirm` sentences out of the package.
 - Both cards are public writing under the owner's name: use his writing skill. Scan for private paths. **The owner uploads.**
 
-### W6. Rig a generated character (Opus)
+### W6. Rig a generated character (Opus) — set up 16 December, queued after W2
+
+SkinTokens installed and hooked into the GPU safety guard (`resources/adapters/skintokens_shim/SETUP.md`). Only **one** earlier
+character mesh is usable: the second "goblin" run made a sword. `m4-queue/w6_queue.py` makes four more (knight, elf, dwarf, mage;
+realistic proportions), rigs all five with SkinTokens and compares with the template (`resources/adapters/compare_rigs.py`, the training
+data's 90%-inside test, with pictures). The template on the armed goblin: 16 of 21 joints inside (left arm and head outside), a fail.
 
 The biggest gap to the vision: 0 described characters delivered.
 
