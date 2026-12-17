@@ -7,6 +7,19 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**16 December, night: W2, two seeds on the new data and sentences. Both miss both gates.** Selection `6eb4ed032ce8`, 27,185
+training windows, 29,940 sentences, R4''s recipe; 50,000 steps in 38-39 min each (R4'' 47 min).
+
+| Run | Known, as run (old rules) | Known, current rules | New sentences (dev, 156) | People new | Creatures new |
+|---|---:|---:|---:|---:|---:|
+| W2 seed 0 | 33 of 52 | 31 | 60 (38%) | 33% | 50% |
+| W2 seed 1 | 36 of 52 | 36 | 63 (40%) | 35% | 52% |
+| R4'' (old data, old sentences) | 39 of 52 | 39 | queued | | |
+
+The seeds disagree on 11 of 52 cases. Both lose to R4'': a walk in place, a jump and a wave on human bodies, and the bird's
+landing; both gain weapon swings (the new people clips) and the warrior's walk in place. The data and the sentences changed together,
+so the next run separates them: P2a's cache (new sentences, old data), one seed, W2's code (`m4-queue/run_p2a.py`, after W6).
+
 **16 December, evening: W2 started (GPU go), the swing rule tightened.** The old `attack_strike` rule (any end at 1.5 h/s in the
 world) passed 75% of walks, 98% of runs and 66% of waves in the release's own windows. `strike-v1`: a hand at 1.5 h/s against the
 hips, not a wave: swings 87%, walks 3%, runs 11%, waves 0%. Saved exam clips rescored: R4′ 41 of 52 (was 43; two swings were

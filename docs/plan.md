@@ -171,8 +171,9 @@ Done when the full suite passes (`.venv/Scripts/python.exe -m pytest tests -q`; 
 
 ### W2. The training run (Sonnet, GPU, owner's go) — running since 16 December, 18:56
 
-Started on the owner's go: `m4-queue/gpu_queue_p2.sh` (runs `m4-t2-any-p2-seed0`, `-seed1`), selection `6eb4ed032ce8`, 27,185 training
-windows. Steady speed about 0.037 s a step (R4″ 0.057). Then the UniMate rerun (`gpu_queue_after_p2.sh`) and W6 (`w6_queue.py`), queued.
+**Result, 16 December: both seeds miss both gates.** Known 31 and 36 of 52 (R4″ 39), new sentences 38% and 40% (gate 60%). Full
+table in the [training log](training-log.md#runs-since-15-december); `m4-queue/w3_report.py` rebuilds it. Training took 38-39 min a seed.
+Next (W3's table, "known under 37 on both seeds"): separate data from sentences with P2a's cache, queued after W6.
 
 The code is frozen in `m4-queue/p2-code`; a 12-step CPU trial ran from cache to checkpoint. The merge fix of 16 December changed the data,
 so the selection and cache are built again: the script does that itself (a few minutes), or run `forge_motion.go … --cache-only` first.
