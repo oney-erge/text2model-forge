@@ -20,7 +20,7 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 - **Readers** on the new sentences: today's keyword reader 29 of 75, `qwen3.5:9b` with the action list 65 of 75.
 - **The director** made six sword-and-shield requests in order from the library (`train/director-trial/`). Seen on the sheets: swings, block, jump, slash,
   hit, fall read well; the run is a ninja run, two joins are abrupt.
-- **UniMate prompted as its card asks:** people 20 of 36 (24 with our sentences), four-legged 1 of 4, bird 0 of 5, dragon 0 of 5, snake 0 of 1.
+- **UniMate prompted as its card asks:** **22 of 52** (27 with our sentences): people 20 of 36, animals 2 of 16. W2 on the same rules: 31 and 36; R4' 40.
 
 **16 December, night: W2, two seeds on the new data and sentences. Both miss both gates.** Selection `6eb4ed032ce8`, 27,185
 training windows, 29,940 sentences, R4''s recipe; 50,000 steps in 38-39 min each (R4'' 47 min).
