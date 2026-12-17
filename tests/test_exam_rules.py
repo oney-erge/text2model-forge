@@ -346,3 +346,40 @@ def test_a_hit_is_one_sharp_jolt_that_settles() -> None:
     stays = np.where(t > 2.0, 40.0, 0.0)
     assert not hit_rule(spec, "bird", "hit_react", head_turned(stays))["pass"]               # snaps away and stays: no settle
     assert hit_rule(spec, "bird", "bite", hit) is None
+
+
+def _swinging(spec, *, walk_h_s=0.0, arm_deg=0.0, frames=60):
+    """The rest pose carried forward at ``walk_h_s`` body heights a second, the right arm swung by ``arm_deg`` in 0.2 s."""
+    from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, quat_multiply
+    from text2model_forge.learn.synth.rigs import body_scale
+
+    rest = MotionClip.rest(spec)
+    rotations = np.repeat(rest.rotations, frames, axis=0)
+    column = next(i for i, j in enumerate(spec.joints) if j.semantic == "upper_arm_r")
+    angle = np.radians(arm_deg) * np.clip((np.arange(frames) - 20) / 6, 0, 1)
+    rotations[:, column] = quat_multiply(axis_angle_to_quat(np.tile([1.0, 0.0, 0.0], (frames, 1)), angle), rotations[:, column])
+    path = np.zeros((frames, 3))
+    path[:, 1] = -walk_h_s * body_scale(spec) * np.arange(frames) / 30.0
+    return MotionClip(fps=30.0, joint_ids=list(rest.joint_ids), rotations=rotations, root_translation=path)
+
+
+def test_a_body_that_only_travels_is_not_a_weapon_swing():
+    from forge_motion.exam_rules import score
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    spec = make_rig("humanoid", "L2", seed=1)
+    verdict = score(spec, "humanoid", "attack_strike", _swinging(spec, walk_h_s=2.0))
+    assert verdict["rule"] == "strike-v1" and verdict["pass"] is False
+    assert score(spec, "humanoid", "attack_strike", _swinging(spec, arm_deg=150.0))["pass"] is True
+
+
+def test_a_fast_hand_that_waves_is_not_a_weapon_swing(monkeypatch):
+    from forge_motion import exam_rules
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    spec = make_rig("humanoid", "L2", seed=1)
+    clip = _swinging(spec, arm_deg=150.0)
+    real = exam_rules.humanoid_rule
+    monkeypatch.setattr(exam_rules, "humanoid_rule", lambda s, f, a, c: {**real(s, f, a, c), "pass": True} if a == "wave" else real(s, f, a, c))
+    verdict = exam_rules.score(spec, "humanoid", "attack_strike", clip)
+    assert verdict["pass"] is False and verdict["numbers"]["waving_too"] is True

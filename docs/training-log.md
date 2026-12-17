@@ -7,6 +7,11 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**16 December, evening: W2 started (GPU go), the swing rule tightened.** The old `attack_strike` rule (any end at 1.5 h/s in the
+world) passed 75% of walks, 98% of runs and 66% of waves in the release's own windows. `strike-v1`: a hand at 1.5 h/s against the
+hips, not a wave: swings 87%, walks 3%, runs 11%, waves 0%. Saved exam clips rescored: R4′ 41 of 52 (was 43; two swings were
+not), R4″ 39, run of 11 December (`f499…`) 36 (was 37), UniMate's first baseline 27. Our best known score is therefore 41.
+
 **16 December, later: tests of the new data code, no GPU.** The pack sets were rebuilt after a fault the tests found (different animations counted
 as one performance; [data plan 15](data-curation-plan.md#15-packs-v1-the-animals-and-characters-that-never-trained-16-december)). Selection and
 cache must be rebuilt before W2; numbers above are from before this fix. The rebuild waits: a timing run of the other project was on the PC.

@@ -347,6 +347,44 @@ def humanoid_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]
     return out
 
 
+# --------------------------------------------------------------------------- weapon swing (reviewer, 16 December)
+# Before this, "A person swings a weapon down." was judged by D2.1's strike rule: any hand, foot, head or tail at 1.5 h/s in
+# the world. A walking or running body carries its hands at that speed by travelling, so on a sample of the release's person
+# windows it passed 75% of walks, 98% of runs and 66% of waves. Now: one hand at 1.5 h/s or more against the hips (mean of 5
+# frames), and the clip is not a wave (the wave rule above). On 100 windows per action: weapon swings 87%, walks 3%, runs
+# 11%, waves 0%, idles 0%. The swings it misses are slow two-handed axe and staff swings (0.8-1.5 h/s). It cannot tell a swing
+# from a punch, a throw or a spell, which are as fast (79-93% pass): it says the arm struck, not with what.
+STRIKE_RULE = "strike-v1"
+STRIKE_HAND_SPEED_H_S = 1.5
+
+
+def strike_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]:
+    """The fastest hand's speed against the hips, body heights a second (None without hands)."""
+    p = joint_positions(clip_world(spec, clip)) / body_scale(spec)
+    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+    box = np.ones(5) / 5
+    fastest = None
+    for side in ("l", "r"):
+        hand = _find(spec, f"hand_{side}")
+        if hand is None or len(p) < 7:
+            continue
+        rel = np.stack([np.convolve(p[:, hand, a] - p[:, root, a], box, mode="valid") for a in range(3)], axis=1)
+        speed = float(np.linalg.norm(np.diff(rel, axis=0), axis=1).max() * clip.fps)
+        fastest = speed if fastest is None else max(fastest, speed)
+    return {"hand_speed_h_s": fastest}
+
+
+def strike_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any] | None:
+    """A person's weapon swing (``attack_strike``): a fast hand that is not waving. None for other cases."""
+    if family != "humanoid" or action != "attack_strike":
+        return None
+    n = strike_numbers(spec, clip)
+    waving = humanoid_rule(spec, family, "wave", clip)
+    n.update(waving_too=bool(waving["pass"]))
+    ok = n["hand_speed_h_s"] is not None and n["hand_speed_h_s"] >= STRIKE_HAND_SPEED_H_S and not n["waving_too"]
+    return {"rule": STRIKE_RULE, "pass": bool(ok), "numbers": _plain(n)}
+
+
 def humanoid_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any] | None:
     """The reviewer's humanoid rule for ``action`` on ``clip``, or None when this (family, action) has none."""
     if family != "humanoid" or action not in HUMANOID_RULES:
@@ -383,7 +421,7 @@ def score(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) ->
     humanoid = humanoid_rule(spec, family, action, clip)
     if humanoid is not None:
         return humanoid
-    for rule in (turn_rule, hit_rule):
+    for rule in (strike_rule, turn_rule, hit_rule):
         verdict = rule(spec, family, action, clip)
         if verdict is not None:
             return verdict

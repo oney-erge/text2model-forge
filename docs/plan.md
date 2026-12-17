@@ -64,7 +64,9 @@ one command.
 | **T1** | v2 | finds 91% of held-out weapon points; on our warrior statue 0% of the sword, and it calls the whole body rigid | 50% / 10% | Nothing yet | Generated statues |
 
 How to read the T2 exam: 9 skeletons × their actions = 52 cases, 3 tries each, 2 must pass a measured rule. Two limits,
-both found by checking our own work. The rules are ours and some are loose: the weapon-swing rule also accepts every wave.
+both found by checking our own work. The rules are ours and some are loose. The weapon-swing rule passed 75% of walks and 66%
+of waves; since 16 December (`strike-v1`) it passes 3% of walks and no waves, and R4′ rescores **41**, not 43 (R4″ stays 39,
+UniMate 27). It still cannot tell a swing from a punch or a throw.
 And 46 of the 52 sentences are word for word training captions.
 
 **The test that matters most for a public model** (15 December, R4′, one person skeleton, one try, raw output):
@@ -197,8 +199,9 @@ Never quote the better seed as the score. The 120M model stays off: 27,165 windo
 
 ### W4. The exam (Opus)
 
-- **Swing rule.** `attack_strike` accepts every wave. Require a downward strike of the hand, not only a raised arm that moves.
-  Version the rules, rescore the saved clips of R4', R4'' and UniMate, and publish the new numbers even if ours fall.
+- **Swing rule. Done 16 December** (`exam_rules.strike_rule`, `strike-v1`, measured on 100 windows per action). A downward-only
+  rule was tried and dropped: real swings are often sideways, and it kept 26–33% of them. Rescored: R4′ 43 → 41, R4″ 39, UniMate 27.
+  W2's own exam runs on the frozen code with the old rule: rescore it (`m4-queue/rescore_saved.py`) before W3 compares.
 - **UniMate, fairly.** `train/exam-wording-v1/unimate_fair.py` gives it "An object …", as its card asks. It is CPU-only and
   never finished a rig: let it use the GPU, then replace 27 of 52 with the result. No comparison is published before that.
 
