@@ -165,6 +165,8 @@ W2's result sent us back to the causes. Measured that night (CPU; numbers in the
 | A Studio body got a second sword and shield | goblin bake: the sculpted pair plus a generated pair | `retarget_humanoid_motion.py`: a Studio body keeps its modeled equipment |
 | SkinTokens stopped on flash-attention | every SkinTokens run | the shim also patches `from_config` |
 | A character with no weapon got no motion at all | elf at D7: "exactly one weapon in its right hand (this one has 0)" | D0's warning, D7's guard, the bake (no grip, no weapon hand), the review (no grip pictures, an unarmed prompt) and the standard attack (a punch) take no weapon or one; two are still refused |
+| An unarmed character's review was unsure of its hands | elf: the judge's confidence was 0.45 (needs 0.65) because no hand close-up existed; twice rejected, then shipped | the bake finds the hand that strikes and renders its close-ups; the close-up is centred on the template rig's hand joint, which sits outside the body (see D4), so it shows cloak more than fist until the rig fits |
+| D8 stops on a draped character | elf (hooded cloak): `too_many_uncovered_vertices`, more than 8% of vertices unseen by the four cameras; the gate counts before any fill by design | **open**: more painting views for a draped body, or a gate that counts what a fill can reach |
 | The retarget gate failed whenever the user asked for a motion | goblin: `retarget_gate_passed` false, and D7 passes only on true | the gate wants the four standard clips present, not the action set equal to them |
 
 **D4 decision (owner).** Pictures agree with the counts (`train/w6-rigging/compare-w6b/`): the template's wrists and feet fall outside every

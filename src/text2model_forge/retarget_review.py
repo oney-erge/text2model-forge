@@ -43,8 +43,9 @@ class RetargetMediatorDecision(StrictModel):
 
 _UNARMED = (
     "This character carries no weapon (equipment.unarmed is true). Ignore every instruction above about weapons, handles, "
-    "grips, sockets and weapon-hand sides: there is no grip close-up and none is needed. Judge the attack as an unarmed "
-    "strike: whether the arm and body movement reads as a punch or blow, and the rest as usual.\n\n"
+    "grips, sockets and weapon-hand sides: there is no handle and no grasp to judge. The close-up images show the hand that "
+    "strikes: use them to judge its shape and the limb's integrity. Judge the attack as an unarmed strike: whether the arm "
+    "and body movement reads as a punch or blow, and the rest as usual.\n\n"
 )
 
 

@@ -369,9 +369,10 @@ def _bake_checked_clips(
     return actions, ranges
 
 
-def _baked_motion_hand_analysis(target: bpy.types.Object, attack: bpy.types.Action) -> dict[str, object]:
+def _baked_motion_hand_analysis(target: bpy.types.Object, attack: bpy.types.Action, *, resolve: bool = False) -> dict[str, object]:
     """The weapon side from the baked attack itself: the target hand that moves most, relative to the chest (the body's
-    own turn carries both hands), must be the weapon bone."""
+    own turn carries both hands), must be the weapon bone. With ``resolve`` (a character with no weapon) it is simply the
+    hand that strikes: the close-ups and the travel are measured there."""
     target.animation_data.action = attack
     start, end = int(attack.frame_range[0]), int(attack.frame_range[1])
     scores: dict[str, float] = {}
@@ -385,13 +386,14 @@ def _baked_motion_hand_analysis(target: bpy.types.Object, attack: bpy.types.Acti
         scores[name] = sum((points[i] - points[i - 1]).length for i in range(1, len(points)))
     ranked = sorted(scores, key=scores.get, reverse=True)
     dominance = scores[ranked[0]] / max(scores[ranked[1]], 1e-9)
-    passed = ranked[0] == EQUIPMENT["bone"] and dominance >= 1.15
+    passed = resolve or (ranked[0] == EQUIPMENT["bone"] and dominance >= 1.15)
     if not passed:
         raise RuntimeError(f"weapon-hand resolution failed on the checked attack: {scores}, weapon bone {EQUIPMENT['bone']}")
     # The attack's source is the clip on this rig, so its weapon hand is the target's (the review prints both).
     return {"source_action": attack.name, "hand_path_lengths": scores, "selected_source_weapon_bone": ranked[0],
             "selected_target_weapon_bone": ranked[0],
-            "dominance_ratio": dominance, "method": "checked_motion_dominance_v1", "automatic_gate_passed": passed}
+            "dominance_ratio": dominance, "method": "unarmed_strike_hand_v1" if resolve else "checked_motion_dominance_v1",
+            "unarmed": resolve, "automatic_gate_passed": passed}
 
 
 def _smoothstep(start: float, end: float, value: float) -> float:
@@ -1435,7 +1437,7 @@ def _validate_and_render(
 
     grip_evidence: list[str] = []
     attack_samples = _frame_samples(*ranges["attack"])
-    for frame in () if EQUIPMENT.get("unarmed") else (attack_samples[1], attack_samples[2]):
+    for frame in (attack_samples[1], attack_samples[2]):
         armature.animation_data.action = actions["attack"]
         bpy.context.scene.frame_set(frame)
         bpy.context.view_layer.update()
@@ -1466,15 +1468,14 @@ def _validate_and_render(
     armature.animation_data.action = actions["attack"]
     bpy.context.scene.frame_set(attack_frames[0])
     attack_wrist = str(EQUIPMENT["bone"]).replace("hand_", "wrist_")
-    wrists = (attack_wrist,) if not EQUIPMENT.get("unarmed") else ("wrist_l", "wrist_r")      # a punch may use either hand
-    attack_start = {name: _bone_point(armature, name, tail=True) for name in wrists}
+    attack_start = _bone_point(armature, attack_wrist, tail=True)
     attack_travel = 0.0
     for frame in range(attack_frames[0], attack_frames[1] + 1):
         bpy.context.scene.frame_set(frame)
         bpy.context.view_layer.update()
         attack_travel = max(
             attack_travel,
-            *((_bone_point(armature, name, tail=True) - attack_start[name]).length for name in wrists),
+            (_bone_point(armature, attack_wrist, tail=True) - attack_start).length,
         )
     death_frames = ranges["death"]
     armature.animation_data.action = actions["death"]
@@ -1590,11 +1591,9 @@ def main() -> int:
         # The checked hand-over (forge_motion.studio_motion): the clips are already on this rig, so nothing is sampled
         # from a donor library; everything after the four actions exist is unchanged.
         target_actions, ranges = _bake_checked_clips(target, args.checked_clips.resolve())
-        source_hand_analysis = (
-            {"unarmed": True, "source_action": "punch", "method": "unarmed_v1", "automatic_gate_passed": True,
-             "selected_source_weapon_bone": None, "selected_target_weapon_bone": None}
-            if EQUIPMENT.get("unarmed") else _baked_motion_hand_analysis(target, target_actions["attack"])
-        )
+        source_hand_analysis = _baked_motion_hand_analysis(target, target_actions["attack"], resolve=bool(EQUIPMENT.get("unarmed")))
+        if EQUIPMENT.get("unarmed"):
+            EQUIPMENT["bone"] = str(source_hand_analysis["selected_target_weapon_bone"])      # the hand that strikes
         location_scale = 1.0
         imported_objects: set[bpy.types.Object] = set()
         source = None

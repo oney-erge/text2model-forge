@@ -78,10 +78,10 @@ def main(argv: list[str] | None = None) -> int:
     unarmed = bool((report.get("equipment") or {}).get("unarmed"))
     grip_front = sorted(root.glob("grip_attack_*_front.png"))
     grip_side = sorted(root.glob("grip_attack_*_right.png"))
-    if not unarmed and (not grip_front or not grip_side):
+    if not grip_front or not grip_side:
         raise FileNotFoundError("retarget output is missing dedicated grip close-up evidence")
     previous_grip: Path | None = None
-    if args.previous_retarget is not None and not unarmed:
+    if args.previous_retarget is not None:
         previous = sorted(args.previous_retarget.resolve().glob("grip_attack_*_front.png"))
         if not previous:
             raise FileNotFoundError("previous retarget is missing grip close-up evidence")
@@ -101,10 +101,12 @@ def main(argv: list[str] | None = None) -> int:
             _image(attack_side),
         ]
     )
-    grip_content = [] if unarmed else [
-        {"type": "text", "text": "Image 3: current front close-up of the weapon hand around the handle."},
+    hand = "the striking hand (the character carries no weapon)" if unarmed else "the weapon hand around the handle"
+    grip_content = [
+        {"type": "text", "text": f"Image 3: current front close-up of {hand}."},
         _image(grip_front[0]),
-        {"type": "text", "text": "Image 4: dedicated side close-up of the same deterministic grip corrective."},
+        {"type": "text", "text": "Image 4: dedicated side close-up of the same hand."
+         if unarmed else "Image 4: dedicated side close-up of the same deterministic grip corrective."},
         _image(grip_side[0]),
     ]
     critic = reviewer.review(
@@ -132,14 +134,12 @@ def main(argv: list[str] | None = None) -> int:
                 if previous_grip is not None
                 else []
             ),
-            *(
-                []
-                if unarmed
-                else [
-                    {"type": "text", "text": "Blinded mediator image: current weapon-hand grip close-up."},
-                    _image(grip_front[0]),
-                ]
-            ),
+            {
+                "type": "text",
+                "text": "Blinded mediator image: current striking-hand close-up."
+                if unarmed else "Blinded mediator image: current weapon-hand grip close-up.",
+            },
+            _image(grip_front[0]),
         ],
     )
     mediator_path = evidence / "qwen_retarget_mediator.json"
@@ -155,16 +155,16 @@ def main(argv: list[str] | None = None) -> int:
                 f"- Independent mediator: `{mediator.corrected_overall}`",
                 f"- More iteration recommended: `{mediator.recommend_more_iteration}`",
                 *(
-                    ["- The character carries no weapon: no grip to check, the attack is an unarmed strike."]
+                    ["- The character carries no weapon: the attack is an unarmed strike, the close-ups show its striking hand."]
                     if unarmed
                     else [
                         f"- Source weapon hand: `{report['equipment']['source_hand_analysis']['selected_source_weapon_bone']}`",
                         f"- Resolved target bone: `{report['equipment']['bone']}`",
                         f"- Grip corrective gate: `{report['equipment']['grip_corrective']['automatic_gate_passed']}`",
-                        f"- [Front grip close-up](../{grip_front[0].name})",
-                        f"- [Side grip close-up](../{grip_side[0].name})",
                     ]
                 ),
+                f"- [Front close-up](../{grip_front[0].name})",
+                f"- [Side close-up](../{grip_side[0].name})",
                 "- Human approval remains required.",
                 "",
                 "| Clip | Readability | Critical limbs | Observations |",

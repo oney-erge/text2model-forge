@@ -129,8 +129,9 @@ def test_the_retarget_gate_accepts_the_users_extra_actions_and_an_unarmed_charac
     (found on the armed goblin, 16 December). A character with no weapon is baked without a grip or grip close-ups."""
     source = (ROOT / "resources/adapters/retarget_humanoid_motion.py").read_text(encoding="utf-8")
     assert '"retarget_gate_passed": finite and set(CLIPS) <= set(actions),' in source
-    assert 'if EQUIPMENT.get("unarmed") else' in source and '"unarmed": weapon is None,' in source
+    assert 'resolve=bool(EQUIPMENT.get("unarmed"))' in source and '"unarmed": weapon is None,' in source
+    assert 'EQUIPMENT["bone"] = str(source_hand_analysis["selected_target_weapon_bone"])' in source     # close-ups follow the striking hand
     review = (ROOT / "resources/adapters/review_retargeted_motion.py").read_text(encoding="utf-8")
-    assert "if not unarmed and (not grip_front or not grip_side):" in review
+    assert "the striking hand (the character carries no weapon)" in review and "if not grip_front or not grip_side:" in review
     reviewer = (ROOT / "src/text2model_forge/retarget_review.py").read_text(encoding="utf-8")
     assert reviewer.count("_UNARMED if _unarmed(numeric_history)") == 2
