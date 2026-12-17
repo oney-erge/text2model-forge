@@ -64,9 +64,10 @@ one command.
 | **T1** | v2 | finds 91% of held-out weapon points; on our warrior statue 0% of the sword, and it calls the whole body rigid | 50% / 10% | Nothing yet | Generated statues |
 
 How to read the T2 exam: 9 skeletons × their actions = 52 cases, 3 tries each, 2 must pass a measured rule. Two limits,
-both found by checking our own work. The rules are ours and some are loose. The weapon-swing rule passed 75% of walks and 66%
-of waves; since 16 December (`strike-v1`) it passes 3% of walks and no waves, and R4′ rescores **41**, not 43 (R4″ stays 39,
-UniMate 27). It still cannot tell a swing from a punch or a throw.
+both found by checking our own work. The rules are ours and some were loose. The weapon-swing rule passed 75% of walks and
+66% of waves, and the four-legged bite rule 98% of walks and 100% of gallops. Since 16 December (`strike-v1`, `bite-v1`) they
+pass 0–3% of walks; R4′ rescores **40**, not 43 (R4″ stays 39, UniMate 27). They still cannot tell a swing from a punch, or a bite
+from eating.
 And 46 of the 52 sentences are word for word training captions.
 
 **The test that matters most for a public model** (15 December, R4′, one person skeleton, one try, raw output):
@@ -202,9 +203,11 @@ Never quote the better seed as the score. The 120M model stays off: 27,165 windo
 
 ### W4. The exam (Opus)
 
-- **Swing rule. Done 16 December** (`exam_rules.strike_rule`, `strike-v1`, measured on 100 windows per action). A downward-only
-  rule was tried and dropped: real swings are often sideways, and it kept 26–33% of them. Rescored: R4′ 43 → 41, R4″ 39, UniMate 27.
-  W2's own exam runs on the frozen code with the old rule: rescore it (`m4-queue/rescore_saved.py`) before W3 compares.
+- **Swing and bite rules. Done 16 December** (`strike-v1`, `bite-v1`, measured on 80–100 windows per action). A downward-only
+  swing rule was tried and dropped: real swings are often sideways, and it kept 26–33% of them. Rescored: R4′ 43 → 40, R4″ 39,
+  UniMate 27. Other cases still judged by D2.1's any-end rule: four-legged and spider walks, bird and dragon flaps and take-offs
+  (those check the wings, not speed); the walks pass on travel, which is their point.
+  W2's own exam runs on the frozen code with the old rules: rescore it (`m4-queue/rescore_saved.py`) before W3 compares.
 - **UniMate, fairly.** `train/exam-wording-v1/unimate_fair.py` gives it "An object …", as its card asks. It is CPU-only and
   never finished a rig: let it use the GPU, then replace 27 of 52 with the result. No comparison is published before that.
 

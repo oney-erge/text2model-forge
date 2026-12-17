@@ -385,6 +385,35 @@ def strike_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionCl
     return {"rule": STRIKE_RULE, "pass": bool(ok), "numbers": _plain(n)}
 
 
+# --------------------------------------------------------------------------- four-legged bite (reviewer, 16 December)
+# "A four-legged animal lunges and bites." was judged by the same any-end-in-the-world rule, which passed 98% of walks, 99% of
+# trots and 100% of gallops in the release's own quadruped windows. Now: the head (or jaw) moves at 1.0 h/s or more against the
+# hips (mean of 5 frames), the body stays within 0.8 h, and the hips drop less than 0.15 h (the first and last 0.5 s). On 80
+# windows per action: bites 100%, walks, trots, idles 0%, gallops, turns and deaths 1%. Eating, roaring and flinching are fast
+# head movements in place too and pass 61-76%: the rule says the head struck, not that it bit.
+BITE_RULE = "bite-v1"
+BITE_HEAD_SPEED_H_S, BITE_TRAVEL_MAX_H, BITE_HIP_DROP_MAX_H = 1.0, 0.8, 0.15
+
+
+def bite_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any] | None:
+    """A four-legged animal's bite: a fast head, a body that stays put and does not go down. None for other cases."""
+    if family != "quadruped" or action != "bite":
+        return None
+    p = joint_positions(clip_world(spec, clip)) / body_scale(spec)
+    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+    head = _find(spec, "jaw", "head")
+    k = max(1, int(0.5 * clip.fps))
+    n: dict[str, Any] = {"head_speed_h_s": None, "travel_h": float(np.ptp(p[:, root, :2], axis=0).max()),
+                         "hip_drop_h": float(np.median(p[:k, root, 2]) - np.median(p[-k:, root, 2]))}
+    if head is not None and len(p) >= 7:
+        box = np.ones(5) / 5
+        rel = np.stack([np.convolve(p[:, head, a] - p[:, root, a], box, mode="valid") for a in range(3)], axis=1)
+        n["head_speed_h_s"] = float(np.linalg.norm(np.diff(rel, axis=0), axis=1).max() * clip.fps)
+    ok = (n["head_speed_h_s"] is not None and n["head_speed_h_s"] >= BITE_HEAD_SPEED_H_S and n["travel_h"] <= BITE_TRAVEL_MAX_H
+          and n["hip_drop_h"] < BITE_HIP_DROP_MAX_H)
+    return {"rule": BITE_RULE, "pass": bool(ok), "numbers": _plain(n)}
+
+
 def humanoid_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any] | None:
     """The reviewer's humanoid rule for ``action`` on ``clip``, or None when this (family, action) has none."""
     if family != "humanoid" or action not in HUMANOID_RULES:
@@ -421,7 +450,7 @@ def score(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) ->
     humanoid = humanoid_rule(spec, family, action, clip)
     if humanoid is not None:
         return humanoid
-    for rule in (strike_rule, turn_rule, hit_rule):
+    for rule in (strike_rule, bite_rule, turn_rule, hit_rule):
         verdict = rule(spec, family, action, clip)
         if verdict is not None:
             return verdict

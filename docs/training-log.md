@@ -10,7 +10,10 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 **16 December, evening: W2 started (GPU go), the swing rule tightened.** The old `attack_strike` rule (any end at 1.5 h/s in the
 world) passed 75% of walks, 98% of runs and 66% of waves in the release's own windows. `strike-v1`: a hand at 1.5 h/s against the
 hips, not a wave: swings 87%, walks 3%, runs 11%, waves 0%. Saved exam clips rescored: R4′ 41 of 52 (was 43; two swings were
-not), R4″ 39, run of 11 December (`f499…`) 36 (was 37), UniMate's first baseline 27. Our best known score is therefore 41.
+not), R4″ 39, run of 11 December (`f499…`) 36 (was 37), UniMate's first baseline 27.
+The four-legged bite rule had the same fault (98% of walks, 100% of gallops passed). `bite-v1`: the head at 1.0 h/s against the
+hips, the body within 0.8 h and not going down: bites 100%, walks, trots, gallops, turns and deaths 0–1%. With both rules R4′
+scores **40** (a bite was not one either), R4″ 39, UniMate 27: R4′'s lead over R4″ is one case, within chance.
 
 **16 December, later: tests of the new data code, no GPU.** The pack sets were rebuilt after a fault the tests found (different animations counted
 as one performance; [data plan 15](data-curation-plan.md#15-packs-v1-the-animals-and-characters-that-never-trained-16-december)). Selection and

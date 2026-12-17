@@ -29,8 +29,10 @@ def _clip(family: str, example: dict, seed: int = 11):
 @pytest.mark.parametrize(("family", "example", "action", "rule", "ok"), [
     ("bird", E["bird"][0], "fly_flap", "d2.1", True),            # a flapping crow passes the flap rule
     ("bird", E["bird"][1], "fly_flap", "d2.1", False),           # a walking pigeon does not
-    ("quadruped", E["quadruped"][1], "bite", "d2.1", True),      # a lunge and bite is a strike
-    ("quadruped", E["quadruped"][2], "bite", "d2.1", False),     # a dog standing idle is not
+    # The engine's "crouches, then lunges and bites" blends whole-body poses: its head moves 0.25 h/s against the hips,
+    # where every library bite moves 1.0 h/s or more (bite-v1, 16 December). It passed the old any-end rule by travelling.
+    ("quadruped", E["quadruped"][1], "bite", "bite-v1", False),
+    ("quadruped", E["quadruped"][2], "bite", "bite-v1", False),  # a dog standing idle is not
     ("arthropod", E["arthropod"][0], "walk_forward", "d2.1", True),
     ("humanoid", E["humanoid"][0], "walk_forward", "m1", True),
     ("humanoid", E["humanoid"][0], "idle", "m1", False),
@@ -383,3 +385,32 @@ def test_a_fast_hand_that_waves_is_not_a_weapon_swing(monkeypatch):
     monkeypatch.setattr(exam_rules, "humanoid_rule", lambda s, f, a, c: {**real(s, f, a, c), "pass": True} if a == "wave" else real(s, f, a, c))
     verdict = exam_rules.score(spec, "humanoid", "attack_strike", clip)
     assert verdict["pass"] is False and verdict["numbers"]["waving_too"] is True
+
+
+def _animal(spec, *, travel_h=0.0, neck_deg=0.0, sink_h=0.0, bob_h=0.0, frames=60):
+    """The rest pose moved ``travel_h`` body heights forward and ``sink_h`` down over the clip, bobbing ``bob_h`` up and down
+    three times a second, the neck bent ``neck_deg`` in 0.2 s."""
+    from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, quat_multiply
+    from text2model_forge.learn.synth.rigs import body_scale
+
+    rest = MotionClip.rest(spec)
+    rotations = np.repeat(rest.rotations, frames, axis=0)
+    column = next(i for i, j in enumerate(spec.joints) if j.semantic == "neck_01")
+    angle = np.radians(neck_deg) * np.clip((np.arange(frames) - 20) / 6, 0, 1)
+    rotations[:, column] = quat_multiply(axis_angle_to_quat(np.tile([1.0, 0.0, 0.0], (frames, 1)), angle), rotations[:, column])
+    t = np.linspace(0, 1, frames)[:, None]
+    bob = bob_h * np.sin(2 * np.pi * 3.0 * np.arange(frames) / 30.0)[:, None]
+    path = np.hstack([np.zeros((frames, 1)), -travel_h * t, -sink_h * t + bob]) * body_scale(spec)
+    return MotionClip(fps=30.0, joint_ids=list(rest.joint_ids), rotations=rotations, root_translation=path)
+
+
+@pytest.mark.parametrize(("changes", "passes"), [({"neck_deg": 150.0}, True), ({"travel_h": 3.0}, False),
+                                                 ({"neck_deg": 150.0, "travel_h": 3.0}, False), ({"neck_deg": 150.0, "sink_h": 0.4}, False),
+                                                 ({"bob_h": 0.12}, False)])
+def test_a_bite_is_a_fast_head_on_a_body_that_stays_up_and_in_place(changes, passes):
+    from forge_motion.exam_rules import score
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    spec = make_rig("quadruped", "L2", seed=1)
+    verdict = score(spec, "quadruped", "bite", _animal(spec, **changes))
+    assert verdict["rule"] == "bite-v1" and verdict["pass"] is passes, verdict["numbers"]
