@@ -111,3 +111,14 @@ def test_a_private_path_stops_the_package(tmp_path):
     (release / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     with pytest.raises(ValueError, match="private path"):
         pack.build(release, tmp_path, tmp_path / "package", workers=1, log=lambda _: None)
+
+
+def test_a_row_is_filed_under_its_own_action_not_the_older_field(tmp_path):
+    """The release renames the snake's sidewinding to "sidewind" in ``action``; ``compat_action`` still says slither."""
+    release = _release(tmp_path, ["CC0 1.0"])
+    rows = [json.loads(line) for line in (release / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+    rows[0].update(action="sidewind", compat_action="slither")
+    (release / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    pack.build(release, tmp_path, tmp_path / "package", workers=1, sheets=False, log=lambda _: None)
+    entry = json.loads((tmp_path / "package" / "index.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert entry["action"] == "sidewind" and "/sidewind/" in entry["npz"]

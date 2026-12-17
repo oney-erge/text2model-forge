@@ -145,7 +145,7 @@ def _export(job: tuple[Path, Path, dict]) -> dict:
         raise ValueError(f"motion file changed for {row['row_id']}")
     spec, clip = load_window(source)
     name = hashlib.sha1(f"{row['dataset']}:{row['row_id']}".encode()).hexdigest()[:16]
-    folder = f"{row['family']}/{row.get('compat_action') or row['action']}"
+    folder = f"{row['family']}/{row['action']}"
     files = {kind: f"{kind}/{folder}/{name}.{kind}" for kind in ("npz", "bvh", "glb")}
     for relative in files.values():
         (out / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -157,7 +157,7 @@ def _export(job: tuple[Path, Path, dict]) -> dict:
         if found:
             raise ValueError(f"{relative} holds a private path ({found}); nothing was published")
     rights, text = row["rights"], row.get("text") or {}
-    return {"id": name, "family": row["family"], "action": row.get("compat_action") or row["action"],
+    return {"id": name, "family": row["family"], "action": row["action"],
             "caption": text.get("caption_canonical") or "", "other_captions": list(text.get("persona_captions") or []),
             "split": row["split"], "source_movement": row["performance_id"], "rig_id": row["rig_id"],
             "licence": rights["licence"], "attribution": rights.get("attribution") or "", "terms_url": rights.get("terms_url") or "",
@@ -170,7 +170,8 @@ def _attribution(entries: list[dict]) -> str:
     lines = ["# Attribution", "",
              "Written from the rows of this package. Each line names a source, its licence, and how many clips came from it.", ""]
     for (licence, attribution, url), count in sorted(groups.items()):
-        lines.append(f"- {attribution} Licence: {licence}. {url} ({count} clips)".replace("  ", " "))
+        said = licence.split(" (")[0] in attribution             # most attributions already name their licence
+        lines.append(f"- {attribution.rstrip('.')}{'' if said else f', {licence}'}. {url} ({count} clips)")
     return "\n".join(lines) + "\n"
 
 
@@ -230,13 +231,16 @@ def contact_sheets(out: Path, entries: list[dict], *, clips: int = 8, moments: i
         picked, groups = [], [list(group) for group in movements.values()]
         while len(picked) < clips and any(groups):
             picked.extend(group.pop(0) for group in groups if group and len(picked) < clips)
+        # A snake or a fish seen from the side is a line: those are drawn from above, head up the page.
+        above = family in ("serpent", "marine")
         figure, axes = plt.subplots(len(picked), moments, figsize=(1.6 * moments, 1.6 * len(picked)), squeeze=False)
         for row, entry in enumerate(picked):
             spec, clip = load_window(out / entry["npz"])
             world = clip_world(spec, clip)[..., :3, 3]
             index = {joint.joint_id: i for i, joint in enumerate(spec.joints)}
-            along = world[:, :, 1] - world[:, :, 1].mean(axis=1, keepdims=True)
-            half = 0.6 * max(float(np.ptp(along)), float(np.ptp(world[:, :, 2])), 1e-3)
+            across, up = (0, 1) if above else (1, 2)
+            along = world[:, :, across] - world[:, :, across].mean(axis=1, keepdims=True)
+            half = 0.6 * max(float(np.ptp(along)), float(np.ptp(world[:, :, up] - world[:, :, up].mean(axis=1, keepdims=True))), 1e-3)
             for column in range(moments):
                 axis, t = axes[row][column], round(column * (clip.frames - 1) / (moments - 1))
                 for i, joint in enumerate(spec.joints):
@@ -245,7 +249,14 @@ def contact_sheets(out: Path, entries: list[dict], *, clips: int = 8, moments: i
                     semantic = joint.semantic or joint.joint_id
                     colour = "#c0392b" if semantic.endswith("_l") else "#2471a3" if semantic.endswith("_r") else "#222222"
                     pair = [index[joint.parent_id], i]
-                    axis.plot(-world[t, pair, 1], world[t, pair, 2], color=colour, linewidth=1.2)
+                    if above:
+                        axis.plot(world[t, pair, 0], world[t, pair, 1], color=colour, linewidth=1.2)
+                    else:
+                        axis.plot(-world[t, pair, 1], world[t, pair, 2], color=colour, linewidth=1.2)
+                if above:                                       # follows the body; it faces -y, so the head is at the bottom
+                    cx, cy = float(world[t, :, 0].mean()), float(world[t, :, 1].mean())
+                    axis.set(xlim=(cx - half, cx + half), ylim=(cy + half, cy - half), aspect="equal", xticks=[], yticks=[])
+                    continue
                 middle, floor = -float(world[t, :, 1].mean()), min(0.0, float(world[:, :, 2].min()))
                 axis.axhline(0.0, color="#22aa22", linewidth=0.6)
                 axis.set(xlim=(middle - half, middle + half), ylim=(floor - 0.05 * half, floor + 1.95 * half), aspect="equal",
@@ -266,6 +277,22 @@ def write_index(out: Path, entries: list[dict]) -> None:
         print("pyarrow is not installed: index.parquet was not written (pip install pyarrow, then build again)")
         return
     pq.write_table(pa.Table.from_pylist(entries), out / "index.parquet")
+
+
+def refresh(out: Path, *, sheets: bool = True, log=print) -> dict:
+    """Card, attribution and pictures written again from the package's own index; the motion files stay as they are."""
+    entries = [json.loads(line) for line in (out / "index.jsonl").read_text(encoding="utf-8").splitlines() if line]
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    (out / "ATTRIBUTION.md").write_text(_attribution(entries), encoding="utf-8")
+    (out / "README.md").write_text(card(entries, summary), encoding="utf-8")
+    if sheets:
+        shutil.rmtree(out / "sheets", ignore_errors=True)
+        log(f"{contact_sheets(out, entries)} contact sheets")
+    for path in [out / "ATTRIBUTION.md", out / "README.md"]:
+        found = private_text(path)
+        if found:
+            raise ValueError(f"{path.name} holds a private path ({found})")
+    return summary
 
 
 def build(release: Path, root: Path, out: Path, *, limit: int | None = None, workers: int = 8, sheets: bool = True,
@@ -307,13 +334,19 @@ def build(release: Path, root: Path, out: Path, *, limit: int | None = None, wor
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release", type=Path, required=True)
-    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--release", type=Path)
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--refresh", action="store_true", help="rewrite the card, attribution and pictures of --out")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--no-sheets", action="store_true")
     args = parser.parse_args()
+    if args.refresh:
+        refresh(args.out, sheets=not args.no_sheets)
+        return
+    if args.release is None or args.root is None:
+        parser.error("--release and --root are needed to build")
     build(args.release, args.root, args.out, limit=args.limit, workers=args.workers, sheets=not args.no_sheets)
 
 
