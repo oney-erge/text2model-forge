@@ -14,9 +14,12 @@ training windows, 29,940 sentences, R4''s recipe; 50,000 steps in 38-39 min each
 |---|---:|---:|---:|---:|---:|
 | W2 seed 0 | 33 of 52 | 31 | 60 (38%) | 33% | 50% |
 | W2 seed 1 | 36 of 52 | 36 | 63 (40%) | 35% | 52% |
-| R4'' (old data, old sentences) | 39 of 52 | 39 | queued | | |
+| R4' (best of 15 December) | 43 of 52 | 40 | 50 (32%) | 27% | 44% |
+| R4'' (old data, old sentences) | 39 of 52 | 39 | 47 (30%) | 24% | 44% |
 
-The seeds disagree on 11 of 52 cases. Both lose to R4'': a walk in place, a jump and a wave on human bodies, and the bird's
+**W2 understands more new sentences (38-40% against 30-32%) and passes fewer known ones (31-36 against 39-40).** On new
+sentences no model passes a person's turn or walk in place, a trot, or a landing (bird or dragon): those cells fail whatever the
+wording, so their data, not their sentences, is the next fault to fix. The seeds disagree on 11 of 52 cases. Both lose to R4'': a walk in place, a jump and a wave on human bodies, and the bird's
 landing; both gain weapon swings (the new people clips) and the warrior's walk in place. The data and the sentences changed together,
 so the next run separates them: P2a's cache (new sentences, old data), one seed, W2's code (`m4-queue/run_p2a.py`, after W6).
 
