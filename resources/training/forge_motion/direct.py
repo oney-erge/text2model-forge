@@ -50,7 +50,8 @@ MEANS = {
     "land": "comes down from flying and stands on the ground", "breathe_fire": "breathes fire", "tail_swing": "swings its tail",
     "slither": "slithers, a snake moving along", "strike": "a snake strikes",
 }
-STAND_IN = {"fall": "die", "jog": "run"}                # the nearest action that shows it, offered beside its own clips
+STAND_IN = {"fall": "die", "jog": "run", "lie": "sleep"}  # the nearest action that shows it, offered beside its own clips
+                                                         # (an animal's sleep lies down; there is no lie recipe for one)
 STAND_IN_PENALTY = 0.5
 LOOPS = {"idle", "walk_forward", "walk_in_place", "walk_backward", "run", "jog", "strafe", "crawl", "swim", "dance", "trot", "gallop",
          "fly_flap", "glide", "slither", "eat", "sleep"}
@@ -150,7 +151,8 @@ def recipes_holding(family: str, action: str, holding: tuple[str, ...], style: s
 
 WEAPON_ACTIONS = {"attack_strike", "attack_thrust", "block", "shoot_bow", "shoot", "throw", "cast"}
 CAPTURED_ACTIONS = {"idle", "walk_forward", "walk_backward", "walk_in_place", "run", "jog", "strafe", "jump", "turn", "crouch", "crawl",
-                    "fall", "get_up", "wave", "gesture", "kick", "punch", "dance", "sit", "lie", "pick_up", "climb", "throw", "hit_react", "dodge"}
+                    "fall", "get_up", "wave", "gesture", "kick", "punch", "dance", "sit", "lie", "pick_up", "climb", "throw", "hit_react", "dodge",
+                    "swim"}
 _CAPTURED: list[dict] | None = None
 
 
@@ -203,13 +205,19 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
     # A rule is written for the plain action (an upright walk); a sneaking or limping one is held to the generator's checks.
     library_ok = rule_ok if step.style == "neutral" else (lambda clip: True)
     for recipe, penalty in recipes_holding(family, step.action, step.holding, step.style)[:per_source + 1]:
-        try:
-            clip, params = v3.make_variant(recipe, references, spec, family, rng, on_rig, allow_mirror=False)
-            ok, _, _ = v3.accept(recipe, spec, clip, family, params)
-        except Exception:  # noqa: BLE001  (a reference this rig cannot take)
-            continue
-        if ok and library_ok(clip):
-            out.append(Candidate(clip, {"source": "library", "recipe": recipe.key, "credit": "Mesh2Motion (CC0)"}, penalty))
+        kept = None
+        for _ in range(VARIANT_TRIES):          # a variant whose wrist or foot flips in one frame is passed over for another
+            try:
+                clip, params = v3.make_variant(recipe, references, spec, family, rng, on_rig, allow_mirror=False)
+                ok, _, _ = v3.accept(recipe, spec, clip, family, params)
+            except Exception:  # noqa: BLE001  (a reference this rig cannot take)
+                break
+            if ok and library_ok(clip):
+                kept = clip
+                if not rough(spec, clip, step.action, jerk=False):
+                    break
+        if kept is not None:
+            out.append(Candidate(kept, {"source": "library", "recipe": recipe.key, "credit": "Mesh2Motion (CC0)"}, penalty))
     if family == "humanoid" and step.action in CAPTURED_ACTIONS:
         from .manifest import _load_window, data_root, retarget_window
 
@@ -223,7 +231,7 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
             tried += 1
             try:
                 source, clip = _load_window(data_root() / row["file"])
-                moved, _ = retarget_window(source, clip, spec)
+                moved, _ = retarget_window(source, clip, spec, by_leg=True)
             except Exception:  # noqa: BLE001
                 continue
             if moved is not None and rule_ok(moved):
@@ -316,13 +324,15 @@ def shaped(step: Step, clip: MotionClip, spec: ArticulationSpec) -> list[MotionC
 
 
 ROUGH = 1.0           # a candidate whose own frames, or whose join with the last step, glitches or jerks
+VARIANT_TRIES = 4     # library variants tried per recipe before one that glitches is offered anyway
 SEAM_S = 1.0          # how much of each side of a join is judged
 
 
-def rough(spec: ArticulationSpec, clip: MotionClip, action: str) -> bool:
-    """The judge's glitch or jerk test fails on ``clip``. Its jerk limit was set on walks, so a fast swing fails it by nature."""
+def rough(spec: ArticulationSpec, clip: MotionClip, action: str, *, jerk: bool = True) -> bool:
+    """The judge's glitch test (a joint turning more than it can in one frame), or with ``jerk`` its jerk test, fails on ``clip``.
+    The jerk limit was set on walks, so a fast swing fails it by nature; a glitch is a glitch in any clip."""
     checks = judge(spec, clip, action=action, in_place=False).checks
-    return not (checks.get("no_glitch", True) and checks.get("smooth", True))
+    return not (checks.get("no_glitch", True) and (not jerk or checks.get("smooth", True)))
 
 
 def seam_rough(spec: ArticulationSpec, before: MotionClip, part: MotionClip, action: str) -> bool:
@@ -333,10 +343,10 @@ def seam_rough(spec: ArticulationSpec, before: MotionClip, part: MotionClip, act
 
 
 def roughness(spec: ArticulationSpec, before: MotionClip | None, part: MotionClip, action: str, *, own: bool = True) -> float:
-    """``ROUGH`` for each of: the part's own frames jerk or glitch (``own``: a library clip was already held to its reference's own
-    smoothness, and a sword's swing is jerky by nature); its join with ``before`` jerks where neither side does. (A captured fall that
+    """``ROUGH`` for each of: the part's own frames glitch, or jerk (``own``; a library clip was already held to its reference's
+    own smoothness, and a sword's swing is jerky by nature); its join with ``before`` jerks where neither side does. (A captured fall that
     spins as it drops, 16 December.)"""
-    cost = ROUGH if own and rough(spec, part, action) else 0.0
+    cost = ROUGH if rough(spec, part, action, jerk=own) else 0.0
     if before is not None and seam_rough(spec, before, part, action):
         cost += ROUGH
     return cost

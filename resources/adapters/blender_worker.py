@@ -1329,6 +1329,13 @@ def _bind_short_biped_weights_bone_heat(
     result = bpy.ops.object.parent_set(type="ARMATURE_AUTO")
     if "FINISHED" not in result:
         raise RuntimeError("Blender bone-heat weighting did not finish")
+    method = "blender_bone_heat_pruned_to_four_v1"
+    if _unweighted_vertex_count(obj) > 0:
+        # Bone heat finds no solution on a dense marching-cubes surface (an InstantMesh knight: 84k vertices, every weight
+        # zero, 16 December). Weight a merged, decimated copy instead and carry its weights to the original by the nearest
+        # surface; the original's vertices and faces stay as they are.
+        _weights_from_proxy(obj, armature)
+        method = "blender_bone_heat_on_decimated_proxy_pruned_to_four_v1"
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
@@ -1336,7 +1343,62 @@ def _bind_short_biped_weights_bone_heat(
     bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
     bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
     bpy.context.view_layer.update()
-    return _skinning_report(obj, armature, method="blender_bone_heat_pruned_to_four_v1")
+    return _skinning_report(obj, armature, method=method)
+
+
+PROXY_FACES = 20000
+
+
+def _unweighted_vertex_count(obj: bpy.types.Object) -> int:
+    return sum(1 for vertex in obj.data.vertices if not any(element.weight > 1e-6 for element in vertex.groups))
+
+
+def _weights_from_proxy(obj: bpy.types.Object, armature: bpy.types.Object) -> None:
+    import bmesh
+
+    proxy = obj.copy()
+    proxy.data = obj.data.copy()
+    proxy.modifiers.clear()
+    proxy.vertex_groups.clear()
+    proxy.parent = None
+    bpy.context.collection.objects.link(proxy)
+    size = max(obj.dimensions) or 1.0
+    mesh = bmesh.new()
+    mesh.from_mesh(proxy.data)
+    bmesh.ops.remove_doubles(mesh, verts=mesh.verts, dist=size * 1e-4)
+    mesh.to_mesh(proxy.data)
+    mesh.free()
+    if len(proxy.data.polygons) > PROXY_FACES:
+        decimate = proxy.modifiers.new("proxy_decimate", "DECIMATE")
+        decimate.ratio = PROXY_FACES / len(proxy.data.polygons)
+        bpy.ops.object.select_all(action="DESELECT")
+        proxy.select_set(True)
+        bpy.context.view_layer.objects.active = proxy
+        bpy.ops.object.modifier_apply(modifier=decimate.name)
+    bpy.ops.object.select_all(action="DESELECT")
+    proxy.select_set(True)
+    armature.select_set(True)
+    bpy.context.view_layer.objects.active = armature
+    if "FINISHED" not in bpy.ops.object.parent_set(type="ARMATURE_AUTO"):
+        raise RuntimeError("Blender bone-heat weighting did not finish on the decimated proxy")
+    for group in list(obj.vertex_groups):
+        obj.vertex_groups.remove(group)
+    for group in proxy.vertex_groups:
+        obj.vertex_groups.new(name=group.name)
+    transfer = obj.modifiers.new("proxy_weights", "DATA_TRANSFER")
+    transfer.object = proxy
+    transfer.use_vert_data = True
+    transfer.data_types_verts = {"VGROUP_WEIGHTS"}
+    transfer.vert_mapping = "POLYINTERP_NEAREST"
+    transfer.layers_vgroup_select_src = "ALL"
+    transfer.layers_vgroup_select_dst = "NAME"
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    while obj.modifiers.find(transfer.name) > 0:          # the armature modifier must come after the weights it reads
+        bpy.ops.object.modifier_move_up(modifier=transfer.name)
+    bpy.ops.object.modifier_apply(modifier=transfer.name)
+    bpy.data.objects.remove(proxy, do_unlink=True)
 
 
 def _vertex_group_weight(group: bpy.types.VertexGroup, vertex_index: int) -> float:

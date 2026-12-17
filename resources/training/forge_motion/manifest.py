@@ -258,11 +258,21 @@ def _motion_summary(spec: ArticulationSpec, clip: MotionClip) -> dict:
             "slide_p95": float(np.percentile(slide, 95)) if slide.size else 0.0}
 
 
-def retarget_window(spec: ArticulationSpec, clip: MotionClip, target: ArticulationSpec) -> tuple[MotionClip | None, dict]:
+def leg_height(spec: ArticulationSpec) -> float:
+    """The hips' rest height in body heights: how far a step reaches on this body."""
+    rest = clip_world(spec, MotionClip.rest(spec))[0, :, :3, 3]
+    hips = next((i for i, j in enumerate(spec.joints) if j.semantic == "pelvis"), _root(spec))     # not a marker at the floor
+    return float(rest[hips, 2] - rest[_ankles(spec), 2].min()) / standing_height(spec)
+
+
+def retarget_window(spec: ArticulationSpec, clip: MotionClip, target: ArticulationSpec, *,
+                    by_leg: bool = False) -> tuple[MotionClip | None, dict]:
     """Retarget, re-ground and gate the result.
 
     Grounding puts the target's planted ankles at the source's planted-ankle height (in body
-    heights). Rejected when the target's travel differs from the source's by more than 25%, either
+    heights). Rejected when the target's travel differs from the source's by more than 25% (with
+    ``by_leg``, travel in leg lengths: a big-headed goblin's step covers less of its height, and every
+    captured walk was refused on it for that alone, 16 December. The cache keeps body heights), either
     ankle's lowest point differs from the source's by more than 0.03 h (a floating or sunk foot), an
     ankle lifts more than 0.02 h + 35% above the source's lift, or the near-floor ankle speed grows by more
     than 0.25 h/s. Returns ``(None, report)`` on rejection.
@@ -277,6 +287,8 @@ def retarget_window(spec: ArticulationSpec, clip: MotionClip, target: Articulati
                        name=moved.name, source=moved.source, licence=moved.licence)
     after = _motion_summary(target, moved)
     source_travel, target_travel = np.linalg.norm(before["travel"]), np.linalg.norm(after["travel"])
+    if by_leg:
+        target_travel *= leg_height(spec) / max(leg_height(target), 1e-6)
     reasons = []
     if source_travel > 0.2 and not 0.75 <= target_travel / source_travel <= 1.33:
         reasons.append(f"travel {target_travel:.2f} h against {source_travel:.2f} h")

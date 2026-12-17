@@ -18,16 +18,20 @@ if os.environ.get("FORGE_SKINTOKENS_SHIM") == "1":
     except ImportError:
         pass
     try:
-        import transformers
+        # Every Auto class (AutoModel, AutoModelForCausalLM, ...) and both ways in: its token model is built with
+        # AutoModelForCausalLM.from_config(..., attn_implementation="flash_attention_2"), which a patch of
+        # AutoModel.from_pretrained alone missed (W6, 16 December).
+        from transformers.models.auto import auto_factory
 
-        _load = transformers.AutoModel.from_pretrained
+        def _sdpa(method):
+            def call(cls, *args, **kwargs):
+                for key in ("_attn_implementation", "attn_implementation"):
+                    if kwargs.get(key) == "flash_attention_2":
+                        kwargs[key] = "sdpa"
+                return method(cls, *args, **kwargs)
+            return classmethod(call)
 
-        def _from_pretrained(*args, **kwargs):
-            for key in ("_attn_implementation", "attn_implementation"):
-                if kwargs.get(key) == "flash_attention_2":
-                    kwargs[key] = "sdpa"
-            return _load(*args, **kwargs)
-
-        transformers.AutoModel.from_pretrained = _from_pretrained
+        for _name in ("from_config", "from_pretrained"):
+            setattr(auto_factory._BaseAutoModelClass, _name, _sdpa(getattr(auto_factory._BaseAutoModelClass, _name).__func__))
     except ImportError:
         pass

@@ -108,3 +108,17 @@ def test_sprite_packager_rejects_visible_but_effectively_black_frames(tmp_path: 
                 str(master),
             ]
         )
+
+
+def test_bone_heat_that_leaves_vertices_unweighted_is_redone_on_a_decimated_copy() -> None:
+    """An InstantMesh knight (84k vertices) came back with every weight zero; the weights now come from a merged, decimated copy
+    and are carried to the original, whose vertices and faces the skinning gate requires unchanged."""
+    source = (ROOT / "resources/adapters/blender_worker.py").read_text(encoding="utf-8")
+    start = source.index("def _bind_short_biped_weights_bone_heat(")
+    bind = source[start:source.index("\ndef ", start + 10)]
+    assert "if _unweighted_vertex_count(obj) > 0:" in bind and "_weights_from_proxy(obj, armature)" in bind
+    proxy = source[source.index("def _weights_from_proxy("):]
+    proxy = proxy[:proxy.index("\ndef ", 10)] if "\ndef " in proxy[10:] else proxy
+    assert 'proxy.modifiers.new("proxy_decimate", "DECIMATE")' in proxy and "bmesh.ops.remove_doubles(mesh" in proxy
+    assert 'obj.modifiers.new("proxy_weights", "DATA_TRANSFER")' in proxy and "bpy.data.objects.remove(proxy" in proxy
+    assert "obj.data" not in proxy.replace("obj.data.copy()", "")       # the original mesh data is only copied, never edited

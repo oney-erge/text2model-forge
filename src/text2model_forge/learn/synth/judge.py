@@ -133,8 +133,13 @@ def judge(spec: ArticulationSpec, clip: MotionClip, *, action: str, in_place: bo
             issues.append(f"a glitch (jump): the body moves {numbers['root_jump_h']:.2f} h in one frame near frame "
                           f"{int(np.argmax(jumps))}: keep changes gradual")
 
-    ground = float(np.percentile(p[..., 2].min(axis=1), 5))
-    below = (p[..., 2] < ground - limits.penetration_h).any(axis=1) | (p[..., 2] < -limits.penetration_h).any(axis=1)
+    # A parentless bone with no body role (the Quaternius mannequin's ``root``) only marks where the character stands. Grounding
+    # a captured clip lowers it with the body so the ankles land right; it is not a body part that can go through the floor
+    # (13 of 18 everyday person requests failed on it with their feet on the floor, 16 December).
+    body = [i for i, j in enumerate(spec.joints) if j.parent_id is not None or j.semantic]
+    z = p[:, body, 2]
+    ground = float(np.percentile(z.min(axis=1), 5))
+    below = (z < ground - limits.penetration_h).any(axis=1) | (z < -limits.penetration_h).any(axis=1)
     numbers["penetration_frames"] = float(below.mean())
     checks["no_penetration"] = numbers["penetration_frames"] <= limits.penetration_frames
     if not checks["no_penetration"]:

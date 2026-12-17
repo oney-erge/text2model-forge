@@ -67,6 +67,29 @@ def test_a_walk_travels_with_planted_feet_and_passes_the_code_judge() -> None:
     assert verdict.numbers["travel_h"] > 1.0 and verdict.numbers["planted_slide_h_s"] < 0.1
 
 
+def test_a_placement_bone_under_the_pelvis_is_not_a_body_through_the_floor() -> None:
+    """The Quaternius mannequin's ``root``: grounding a captured clip lowers it under the floor with the feet on it."""
+    from text2model_forge.articulation.motion import MotionClip
+
+    spec = make_rig("humanoid", seed=2)
+    sunk = 0.06 * body_scale(spec)
+    top = next(j for j in spec.joints if j.parent_id is None)
+    marker = top.model_copy(update={"joint_id": "root", "parent_id": None, "kind": "fixed", "translation": (0.0, 0.0, 0.0),
+                                    "rotation_xyzw": (0.0, 0.0, 0.0, 1.0), "semantic": None, "group": None})
+    lifted = top.model_copy(update={"parent_id": "root", "translation": tuple(np.add(top.translation, (0.0, 0.0, sunk)))})
+    marked = spec.model_copy(update={"joints": [marker] + [lifted if j is top else j for j in spec.joints]})
+    rest = MotionClip.rest(marked)
+
+    def held(drop: float) -> MotionClip:
+        return MotionClip(fps=30.0, joint_ids=list(rest.joint_ids), rotations=np.repeat(rest.rotations, 30, axis=0),
+                          root_translation=np.tile([0.0, 0.0, -drop], (30, 1)))
+
+    z = clip_world(marked, held(sunk))[:, :, 2, 3]
+    assert z[:, 0].max() < -0.05 * body_scale(spec) and z[:, 1:].min() > -0.01 * body_scale(spec)
+    assert judge(marked, held(sunk), action="idle").checks["no_penetration"]           # the marker under, the feet on the floor
+    assert not judge(marked, held(3 * sunk), action="idle").checks["no_penetration"]   # the body under the floor still fails
+
+
 def test_a_gliding_body_is_caught() -> None:
     spec = make_rig("humanoid")
     clip, report = synthesize(parse({"brief": "glide", "rig": "x", "root": {"path": "line", "speed_h_s": 0.4}})[0], spec)
