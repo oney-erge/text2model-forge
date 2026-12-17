@@ -80,8 +80,8 @@ And 46 of the 52 sentences are word for word training captions.
 An earlier check on run 9 agrees: 8 of 8 known, 2 of 8 new. Creatures and three tries per sentence are still to run
 (`python -m forge_motion.exam_wording`).
 
-**What limited T2 was data, not GPU time.** Three faults were counted on 15 December. All three are fixed in a new cache
-that **has not trained yet**:
+**We said T2 was limited by data, not GPU time. That was half right** (see the plan change below): the three data faults of 15
+December are fixed, and the model then turned out to be undertrained:
 
 | Fault | Before | Now (`caches/t2-any-rt0-be969232395c-words`) |
 | --- | --- | --- |
@@ -132,7 +132,42 @@ comparison is published.
 Expect a modest audience: hundreds to a few thousand downloads a month, mostly game and tool developers who need animals,
 dragons or a licence they can ship. It is useful, and it is not a state-of-the-art claim.
 
-## Next steps: work orders
+## Plan change, 16 December: make a spoken request work, then make the model good
+
+**The goal this serves:** say "swing the sword twice, then raise the shield and block", and the character does that, in order.
+
+W2's result sent us back to the causes. Measured that night (CPU; numbers in the [training log](training-log.md#runs-since-15-december)):
+
+| Cause | Evidence | Fix |
+| --- | --- | --- |
+| **1. The model is undertrained** | A whole run shows 246,000 clips: each people clip about 4 times, half of them about once, **a quarter of all clips never**. Its error on clips seen 100+ times (0.114) is close to clips barely seen (0.127) and unseen ones (0.16): it is not memorising, it has not finished learning. The exam score was still rising when every recent run ended | Train about 15 times longer (D2) |
+| **2. The reader is a keyword list** | It finds the action in 29 of 75 everyday sentences; the local 9B in 59 of 69. In a sentence the model knows, people cases pass within 3 tries 86% of the time; in free words about 50% | The 9B reads, the model is asked in its own sentences (D1) |
+| **3. One action per request** | Nothing joined two actions; the library alone already makes 18 of 23 everyday actions | The director (D1) |
+| **4. We tuned a laboratory exam** | 52 cases weigh a snake's slither like a sword swing, and none asks what a user would | Forty real requests, judged by eye (D3) |
+
+**Not the cause:** uneven data or a mismatched test. Real training clips pass the exam's rules 92-100% in nearly every action, from every source.
+
+| Order | What | Who | GPU | Gate |
+| --- | --- | --- | --- | --- |
+| **D1** | **The director** (`forge_motion/direct.py`): request → ordered steps → a checked clip per step → one animation. Prototype works on six sword-and-shield requests. Left: smoother joins (run to stop, lying to rising), a natural run (the library's is a ninja run; use captured runs), "sneak" as a style, then Studio and `make` call it, GLB with the items in hand | Opus | 0 | D3 |
+| **D2** | **The long run** (`m4-queue/gpu_queue_long.sh`, run `m4-t2-any-long1`): W2's data, 240,000 steps of about 15 clips, cells drawn by variety, 65% people. An exam every 40,000 steps | queued, starts after W6 | ~7-8 h | table below |
+| **D3** | **Forty everyday requests** end to end, on a person and a warrior with sword and shield, five on animals: right actions, right order, natural to the eye. The owner watches ten | Opus writes, owner watches | ~0.3 h | **32 of 40** |
+| **D4** | Rig a generated character (was W6) | running tonight | ~1.5 h | joints inside on 4 of 5 |
+| **D5** | Publish: dataset and exam (ready but for the cards), then the model once D2 passes | Sonnet, owner uploads | 0 | owner |
+
+**Reading D2.** Compare its exams with W2 (31 and 36 known, 38-40% new).
+
+| At 80,000 steps and after | Do |
+| --- | --- |
+| Still rising | Let it finish |
+| Flat, and error on seen clips falls while unseen stays | Now data is the limit: more captured people with weapons first |
+| Flat, and neither error falls | The model is too small: 60M parameters, same data |
+| Known ≥ 46 of 52 | Release candidate: the reserved sentences once, then the owner's blind pairs |
+
+**Dropped:** the wordings-only run (it asked a smaller question than undertraining answers), W7 unless D4 shows bent swords, and
+tuning single exam cells such as trot and slither. The orders below are the record; D1 to D5 replace what is open in them.
+
+## Work orders of 16 December, morning (record)
 
 Each order can be handed to one agent as it stands. **Opus** takes what needs judgement (reading results, rules, a new
 provider). **Sonnet** takes what is fully specified. Stop at each gate and look at pictures. A missed gate means fixing the

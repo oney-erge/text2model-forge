@@ -7,6 +7,21 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**16 December, late: why it does not work yet (no GPU).** W2 seed 1 and the caches, measured on the CPU:
+
+- **How often training shows a clip.** 4.9 clips a step (the 24,000-token budget, not the batch of 8, sets it), 246,000 a run. People clips 4.0 times on
+  average (median 1.3), animals 26; about 25% of W2's clips never. Every body and action got 0.9% of the draws, so three falls were shown
+  730 times each. W2 had 45% more clips than R4'' in the same steps: fewer looks each, which explains its lost known cases.
+- **Loss on seen and unseen clips** (72 each, EMA): people shown under 2 times 0.127, 2-10 times 0.106, 10-40 times 0.113, 40+ times 0.114;
+  unseen people 0.162; animals 0.132 and 0.080, unseen 0.143. Little memorising. **Correction:** "the 30M network fits what it is shown" and
+  "training longer helps little" (11 December) rested on one noisy batch loss; that run still rose from 28 to 32.
+- **The training clips pass the exam's rules:** 92-100% in nearly every action and source (swing 86%, jump 66%).
+- **Words or movement.** People cases with at least one pass in 3 tries: 86% in known sentences, 50-56% in new ones.
+- **Readers** on the new sentences: today's keyword reader 29 of 75, `qwen3.5:9b` with the action list 59 of 69.
+- **The director** made six sword-and-shield requests in order from the library (`train/director-trial/`). Seen on the sheets: swings, block, jump, slash,
+  hit, fall read well; the run is a ninja run, two joins are abrupt.
+- **UniMate prompted as its card asks:** people 20 of 36 (24 with our sentences), four-legged 1 of 4, bird 0 of 5, dragon 0 of 5, snake 0 of 1.
+
 **16 December, night: W2, two seeds on the new data and sentences. Both miss both gates.** Selection `6eb4ed032ce8`, 27,185
 training windows, 29,940 sentences, R4''s recipe; 50,000 steps in 38-39 min each (R4'' 47 min).
 
