@@ -122,3 +122,15 @@ def test_bone_heat_that_leaves_vertices_unweighted_is_redone_on_a_decimated_copy
     assert 'proxy.modifiers.new("proxy_decimate", "DECIMATE")' in proxy and "bmesh.ops.remove_doubles(mesh" in proxy
     assert 'obj.modifiers.new("proxy_weights", "DATA_TRANSFER")' in proxy and "bpy.data.objects.remove(proxy" in proxy
     assert "obj.data" not in proxy.replace("obj.data.copy()", "")       # the original mesh data is only copied, never edited
+
+
+def test_the_retarget_gate_accepts_the_users_extra_actions_and_an_unarmed_character() -> None:
+    """The gate compared the action set with the four standard clips for equality, so one requested animation failed it
+    (found on the armed goblin, 16 December). A character with no weapon is baked without a grip or grip close-ups."""
+    source = (ROOT / "resources/adapters/retarget_humanoid_motion.py").read_text(encoding="utf-8")
+    assert '"retarget_gate_passed": finite and set(CLIPS) <= set(actions),' in source
+    assert 'if EQUIPMENT.get("unarmed") else' in source and '"unarmed": weapon is None,' in source
+    review = (ROOT / "resources/adapters/review_retargeted_motion.py").read_text(encoding="utf-8")
+    assert "if not unarmed and (not grip_front or not grip_side):" in review
+    reviewer = (ROOT / "src/text2model_forge/retarget_review.py").read_text(encoding="utf-8")
+    assert reviewer.count("_UNARMED if _unarmed(numeric_history)") == 2

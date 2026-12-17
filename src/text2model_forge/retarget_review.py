@@ -41,6 +41,17 @@ class RetargetMediatorDecision(StrictModel):
     recommend_more_iteration: bool
 
 
+_UNARMED = (
+    "This character carries no weapon (equipment.unarmed is true). Ignore every instruction above about weapons, handles, "
+    "grips, sockets and weapon-hand sides: there is no grip close-up and none is needed. Judge the attack as an unarmed "
+    "strike: whether the arm and body movement reads as a punch or blow, and the rest as usual.\n\n"
+)
+
+
+def _unarmed(numeric_history: dict[str, Any]) -> bool:
+    return bool((numeric_history.get("equipment") or {}).get("unarmed"))
+
+
 class LocalDeployRetargetReviewer:
     def __init__(self, *, model: str = "qwen3.5:9b", base_url: str = "http://127.0.0.1:8000/v1") -> None:
         self.client: LocalDeployStructuredClient[Any] = LocalDeployStructuredClient(base_url=base_url)
@@ -73,6 +84,7 @@ class LocalDeployRetargetReviewer:
                     "not prove timing or foot sliding. Counts of severely compressed faces are soft warnings unless a "
                     "visible deformation is material. If the clips are usable and defects are soft, send them to the "
                     "human gate instead of asking for polish.\n\n"
+                    f"{_UNARMED if _unarmed(numeric_history) else ''}"
                     f"retarget_numeric_history={numeric_history}"
                 ),
             },
@@ -106,6 +118,7 @@ class LocalDeployRetargetReviewer:
                     "only for a clearly visible or numerically supported critical failure. Verify that the dominant "
                     "Quaternius source hand maps to the same physical rest-X side, and verify the claimed grasp against "
                     "the dedicated close-up rather than accepting socket error alone.\n\n"
+                    f"{_UNARMED if _unarmed(numeric_history) else ''}"
                     f"retarget_numeric_history={numeric_history}\ncritic={critic.model_dump_json()}"
                 ),
             },

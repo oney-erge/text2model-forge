@@ -34,6 +34,7 @@ from .exam_rules import score
 
 CLIPS = {"idle": "idle", "walk": "walk_forward", "attack": "attack_strike", "death": "die"}
 IN_PLACE = {"walk": "walk_in_place"}        # clips handed over in place, and the rule the in-place loop must pass
+UNARMED_ATTACK, UNARMED_VERB = "punch", "throws a punch"
 VERBS = {"idle": "stands idle", "walk": "walks forward", "attack": "swings a weapon down", "death": "collapses and dies"}
 
 
@@ -178,7 +179,9 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
         inner = model_sampler(Path(run), device)
     report: dict[str, Any] = {"target": str(target), "subject": subject, "clips": {}, "joints": len(spec.joints)}
     for name, action in CLIPS.items():
-        prompt = f"{subject} {VERBS[name]}."
+        if name == "attack" and weapon is None:
+            action = UNARMED_ATTACK                         # nothing to swing: a sword strike with empty hands reads as a fault
+        prompt = f"{subject} {UNARMED_VERB if name == 'attack' and weapon is None else VERBS[name]}."
         if run is not None:
             sample = lambda s, p, seed, a=action: inner(s, p, seed, a, [weapon] if weapon else None)   # noqa: E731
         accept = swings_with(weapon["hand"]) if weapon and name == "attack" else None

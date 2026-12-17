@@ -1015,6 +1015,27 @@ _SOURCE_LABELS = {
 
 
 
+def _retire_chain_of_another_rig(chain_root: Path, target: Path) -> Path | None:
+    """The motion chain resumes its own folder from stage to stage (D7, D8, D9) and refuses a rig it did not start with. A
+    revision that goes back to D1 and rebuilds the mesh gives a new rig: the old chain is set aside, its evidence kept, and the
+    chain starts fresh (live W6b, 16 December: a dwarf finished D10, was sent back for a new concept, and stopped at D7 with
+    "resume refused: target or motion-source hash changed")."""
+    status = chain_root / "pipeline_status.json"
+    if not status.is_file():
+        return None
+    try:
+        prior = json.loads(status.read_text(encoding="utf-8")).get("target_sha256")
+    except (OSError, ValueError):
+        return None
+    if prior == sha256_file(target):
+        return None
+    number = 1
+    while (aside := chain_root.with_name(f"{chain_root.name}.superseded-{number:02d}")).exists():
+        number += 1
+    chain_root.rename(aside)
+    return aside
+
+
 class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
     """Runs one GPU-heavy Studio stage at a time and stops at every human gate."""
 
@@ -2607,8 +2628,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             )
             stage.metrics["rig_unsupported"] = True
         if spec.behavior == "deformable_animated" and run.stage("D7").applicable and (
-                len(weapons) != 1 or weapons[0].side == "left"):
-            unsupported += (f"Motion clips need exactly one weapon in the right hand (this asset has {len(weapons)}): "
+                len(weapons) > 1 or any(weapon.side == "left" for weapon in weapons)):
+            unsupported += (f"Motion clips support one weapon, in the right hand (this asset has {len(weapons)}): "
                            "the run will stop at motion and keep the mesh and rig.")
             stage.metrics["motion_unsupported"] = True
         stage.progress = 1
@@ -4660,6 +4681,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         motion_source = self._resolve_donor_motion(run, Path(config.workspace_root))
         spec_path = self._latest_evidence_path(run, "D0", media_type="application/json")
         chain_root = self.store.run_root(run.run_id) / "D7_D10_chain"
+        _retire_chain_of_another_rig(chain_root, target)
         script = resource_root() / "adapters" / "run_motion_candidate_pipeline.py"
         command = [
             sys.executable,
@@ -4731,11 +4753,11 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         else:
             # The retargeter, its grip close-ups and the motion reviewer are all built around one right-hand weapon. A
             # first live character without one failed deep in Blender with a traceback.
-            weapons = sum(item.category == "weapon" for item in run.spec.equipment)
-            if weapons != 1:
+            weapons = [item for item in run.spec.equipment if item.category == "weapon"]
+            if len(weapons) > 1 or any(item.side == "left" for item in weapons):
                 raise RuntimeError(
-                    "motion is only implemented for a character carrying exactly one weapon in its right hand (this one "
-                    f"has {weapons}). The mesh and rig up to D6 are kept."
+                    "motion is only implemented for a character with no weapon or one weapon in its right hand (this one "
+                    f"has {len(weapons)}). The mesh and rig up to D6 are kept."
                 )
             self._progress(run, "D7", 0.08, "Retargeting qualified CC0 humanoid motions onto the Text2Model rig.")
             chain = self._run_motion_chain(

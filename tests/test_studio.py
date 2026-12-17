@@ -3602,35 +3602,45 @@ def test_every_value_the_cleanup_optimizer_can_propose_passes_override_validatio
         validate_stage_overrides({"component_policy": value})
 
 
-def test_an_unarmed_character_stops_at_motion_with_a_plain_reason(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("weapons", [0, 2])
+def test_motion_takes_no_weapon_or_one_and_stops_at_two_with_a_plain_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, weapons: int
 ) -> None:
+    """16 December: an unarmed character (an elf, a mage) was refused at D7; the bake, the review and the standard attack
+    (a punch) now handle it. Two weapons are still refused, with the reason said in words."""
     monkeypatch.setattr(
         "text2model_forge.studio_pipeline.load_local_config",
         lambda *a, **k: _machine_config_with_blender(tmp_path),
     )
 
-    class UnarmedQwen(FakeQwen):
+    class Qwen(FakeQwen):
         def compile_spec(self, description):
-            return footman_spec().model_copy(update={"equipment": [], "locked_features": ["original identity"]})
+            spec = footman_spec()
+            sword = next(item for item in spec.equipment if item.category == "weapon")
+            kept = [item for item in spec.equipment if item.category != "weapon"]
+            made = [sword.model_copy(update={"equipment_id": f"{sword.equipment_id}_{n}"}) for n in range(weapons)]
+            return spec.model_copy(update={"equipment": kept + made, "locked_features": ["original identity"]})
 
     store = StudioStore(tmp_path)
     scripts = FakeScriptRunner()
     with ThreadPoolExecutor(max_workers=1) as executor:
         coordinator = StudioCoordinator(
-            store, qwen_factory=lambda run: UnarmedQwen(), comfy_factory=lambda run: FakeComfy(),
+            store, qwen_factory=lambda run: Qwen(), comfy_factory=lambda run: FakeComfy(),
             worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
         )
-        store.create("unarmed-v1", DESCRIPTION)
-        coordinator.submit("unarmed-v1")
+        store.create("weapons-v1", DESCRIPTION)
+        coordinator.submit("weapons-v1")
         for gate in ("D1", "D4"):
-            _approve_gate(store, coordinator, "unarmed-v1", gate)
-        run = _wait_for_stage_settled(store, "unarmed-v1", "D7")
+            _approve_gate(store, coordinator, "weapons-v1", gate)
+        run = _wait_for_stage_settled(store, "weapons-v1", "D7")
 
     d7 = run.stage("D7")
-    assert d7.state == "failed"
-    assert "exactly one weapon" in (d7.error or "") and "has 0" in d7.error
-    assert not any("run_motion_candidate_pipeline" in " ".join(map(str, cmd)) for cmd in scripts.commands)
+    chain_ran = any("run_motion_candidate_pipeline" in " ".join(map(str, cmd)) for cmd in scripts.commands)
+    if weapons == 0:
+        assert chain_ran and "weapon" not in (d7.error or "")
+    else:
+        assert d7.state == "failed" and "one weapon in its right hand" in (d7.error or "") and "has 2" in d7.error
+        assert not chain_ran
 
 
 # --------------------------------------------------------------------------- the Character Card at D0
@@ -3678,3 +3688,25 @@ def test_the_models_card_is_used_when_it_answers_and_the_keywords_when_it_fails(
     card, who, error = build_card(Broken(), "a goblin with a dagger")
     assert who == "keywords" and "TimeoutError" in error and card.archetype == "goblin"
     assert not spec_mismatches(fallback_card("a knight with a sword and shield"), footman_spec())
+
+
+def test_a_motion_chain_started_for_another_rig_is_set_aside_not_resumed(tmp_path: Path) -> None:
+    """Live W6b: a revision that rebuilt the mesh left D7_D10_chain from the first rig; the chain refused to resume."""
+    from text2model_forge.studio_pipeline import _retire_chain_of_another_rig
+    from text2model_forge.hashing import sha256_file
+
+    rig = tmp_path / "rig.blend"
+    rig.write_bytes(b"first rig")
+    chain = tmp_path / "D7_D10_chain"
+    chain.mkdir()
+    (chain / "retarget.txt").write_text("evidence", encoding="utf-8")
+    assert _retire_chain_of_another_rig(chain, rig) is None                               # nothing to retire yet
+    (chain / "pipeline_status.json").write_text(json.dumps({"target_sha256": sha256_file(rig)}), encoding="utf-8")
+    assert _retire_chain_of_another_rig(chain, rig) is None and chain.is_dir()           # the same rig: resumed as before
+    rig.write_bytes(b"a rebuilt rig")
+    aside = _retire_chain_of_another_rig(chain, rig)
+    assert aside == tmp_path / "D7_D10_chain.superseded-01" and not chain.exists()
+    assert (aside / "retarget.txt").read_text(encoding="utf-8") == "evidence"            # kept
+    chain.mkdir()
+    (chain / "pipeline_status.json").write_text(json.dumps({"target_sha256": "old"}), encoding="utf-8")
+    assert _retire_chain_of_another_rig(chain, rig) == tmp_path / "D7_D10_chain.superseded-02"

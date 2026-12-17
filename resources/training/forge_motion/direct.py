@@ -347,6 +347,8 @@ def roughness(spec: ArticulationSpec, before: MotionClip | None, part: MotionCli
     own smoothness, and a sword's swing is jerky by nature); its join with ``before`` jerks where neither side does. (A captured fall that
     spins as it drops, 16 December.)"""
     cost = ROUGH if rough(spec, part, action, jerk=own) else 0.0
+    if not judge(spec, part, action=action, in_place=False).checks.get("no_penetration", True):
+        cost += ROUGH                   # toes through the floor: a captured foot keeps its own angle while the ankles are grounded
     if before is not None and seam_rough(spec, before, part, action):
         cost += ROUGH
     return cost

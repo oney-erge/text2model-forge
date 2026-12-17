@@ -164,6 +164,8 @@ W2's result sent us back to the causes. Measured that night (CPU; numbers in the
 | Bone heat left every weight zero on a dense mesh | knight (84k vertices) at D4 | `blender_worker.py` weights a decimated copy and carries the weights over; the knight's D4 passes on CPU |
 | A Studio body got a second sword and shield | goblin bake: the sculpted pair plus a generated pair | `retarget_humanoid_motion.py`: a Studio body keeps its modeled equipment |
 | SkinTokens stopped on flash-attention | every SkinTokens run | the shim also patches `from_config` |
+| A character with no weapon got no motion at all | elf at D7: "exactly one weapon in its right hand (this one has 0)" | D0's warning, D7's guard, the bake (no grip, no weapon hand), the review (no grip pictures, an unarmed prompt) and the standard attack (a punch) take no weapon or one; two are still refused |
+| The retarget gate failed whenever the user asked for a motion | goblin: `retarget_gate_passed` false, and D7 passes only on true | the gate wants the four standard clips present, not the action set equal to them |
 
 **Reading D2.** Compare its exams with W2 (31 and 36 known, 38-40% new).
 

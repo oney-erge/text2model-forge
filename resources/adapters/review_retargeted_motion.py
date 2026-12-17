@@ -75,12 +75,13 @@ def main(argv: list[str] | None = None) -> int:
     numeric = _summary(report)
     master = evidence / "all_motion_front_keyposes.png"
     attack_side = evidence / "attack_left_keyposes.png"
+    unarmed = bool((report.get("equipment") or {}).get("unarmed"))
     grip_front = sorted(root.glob("grip_attack_*_front.png"))
     grip_side = sorted(root.glob("grip_attack_*_right.png"))
-    if not grip_front or not grip_side:
+    if not unarmed and (not grip_front or not grip_side):
         raise FileNotFoundError("retarget output is missing dedicated grip close-up evidence")
     previous_grip: Path | None = None
-    if args.previous_retarget is not None:
+    if args.previous_retarget is not None and not unarmed:
         previous = sorted(args.previous_retarget.resolve().glob("grip_attack_*_front.png"))
         if not previous:
             raise FileNotFoundError("previous retarget is missing grip close-up evidence")
@@ -100,22 +101,19 @@ def main(argv: list[str] | None = None) -> int:
             _image(attack_side),
         ]
     )
+    grip_content = [] if unarmed else [
+        {"type": "text", "text": "Image 3: current front close-up of the weapon hand around the handle."},
+        _image(grip_front[0]),
+        {"type": "text", "text": "Image 4: dedicated side close-up of the same deterministic grip corrective."},
+        _image(grip_side[0]),
+    ]
     critic = reviewer.review(
         numeric_history=numeric,
         image_content=[
             {"type": "text", "text": "Image 1: fixed-camera front key poses for all four clips."},
             _image(master),
             *comparison_content,
-            {
-                "type": "text",
-                "text": "Image 3: current front close-up of the weapon hand around the handle.",
-            },
-            _image(grip_front[0]),
-            {
-                "type": "text",
-                "text": "Image 4: dedicated side close-up of the same deterministic grip corrective.",
-            },
-            _image(grip_side[0]),
+            *grip_content,
         ],
     )
     critic_path = evidence / "qwen_retarget_review.json"
@@ -134,11 +132,14 @@ def main(argv: list[str] | None = None) -> int:
                 if previous_grip is not None
                 else []
             ),
-            {
-                "type": "text",
-                "text": "Blinded mediator image: current weapon-hand grip close-up.",
-            },
-            _image(grip_front[0]),
+            *(
+                []
+                if unarmed
+                else [
+                    {"type": "text", "text": "Blinded mediator image: current weapon-hand grip close-up."},
+                    _image(grip_front[0]),
+                ]
+            ),
         ],
     )
     mediator_path = evidence / "qwen_retarget_mediator.json"
@@ -153,11 +154,17 @@ def main(argv: list[str] | None = None) -> int:
                 f"- Qwen critic: `{critic.overall}` ({critic.confidence})",
                 f"- Independent mediator: `{mediator.corrected_overall}`",
                 f"- More iteration recommended: `{mediator.recommend_more_iteration}`",
-                f"- Source weapon hand: `{report['equipment']['source_hand_analysis']['selected_source_weapon_bone']}`",
-                f"- Resolved target bone: `{report['equipment']['bone']}`",
-                f"- Grip corrective gate: `{report['equipment']['grip_corrective']['automatic_gate_passed']}`",
-                f"- [Front grip close-up](../{grip_front[0].name})",
-                f"- [Side grip close-up](../{grip_side[0].name})",
+                *(
+                    ["- The character carries no weapon: no grip to check, the attack is an unarmed strike."]
+                    if unarmed
+                    else [
+                        f"- Source weapon hand: `{report['equipment']['source_hand_analysis']['selected_source_weapon_bone']}`",
+                        f"- Resolved target bone: `{report['equipment']['bone']}`",
+                        f"- Grip corrective gate: `{report['equipment']['grip_corrective']['automatic_gate_passed']}`",
+                        f"- [Front grip close-up](../{grip_front[0].name})",
+                        f"- [Side grip close-up](../{grip_side[0].name})",
+                    ]
+                ),
                 "- Human approval remains required.",
                 "",
                 "| Clip | Readability | Critical limbs | Observations |",

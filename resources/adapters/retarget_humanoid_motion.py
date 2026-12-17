@@ -114,13 +114,13 @@ def _load_equipment_spec(path: Path | None) -> None:
     value = json.loads(path.resolve().read_text(encoding="utf-8"))
     equipment = list(value.get("equipment") or [])
     weapons = [item for item in equipment if item.get("category") == "weapon"]
-    if len(weapons) != 1:
-        raise ValueError("Studio humanoid retarget currently requires exactly one weapon")
-    weapon = weapons[0]
-    if weapon.get("side") != "right" or weapon.get("socket") != "hand_right.grip":
+    if len(weapons) > 1:
+        raise ValueError("Studio humanoid retarget supports at most one weapon")
+    weapon = weapons[0] if weapons else None
+    if weapon is not None and (weapon.get("side") != "right" or weapon.get("socket") != "hand_right.grip"):
         raise ValueError("Studio weapon contract requires the anatomical right-hand grip")
-    description = str(weapon.get("description", "")).lower()
-    archetype = "one_handed_sword" if "sword" in description or "sword" in str(weapon.get("equipment_id")) else "one_handed_club"
+    description = str((weapon or {}).get("description", "")).lower()
+    archetype = "one_handed_sword" if "sword" in description or "sword" in str((weapon or {}).get("equipment_id")) else "one_handed_club"
     shields = [item for item in equipment if item.get("category") == "shield"]
     if len(shields) > 1:
         raise ValueError("Studio humanoid retarget supports at most one shield")
@@ -133,7 +133,8 @@ def _load_equipment_spec(path: Path | None) -> None:
         raise ValueError("Studio shield contract requires the anatomical left forearm strap")
     EQUIPMENT.update(
         {
-            "component_id": str(weapon["equipment_id"]),
+            "unarmed": weapon is None,         # no grip to build, no weapon hand to resolve, no handle to show (16 December)
+            "component_id": str(weapon["equipment_id"]) if weapon is not None else "none",
             "archetype": archetype,
             "object_name": "Text2ModelWeapon",
             "shield": shield,
@@ -1434,7 +1435,7 @@ def _validate_and_render(
 
     grip_evidence: list[str] = []
     attack_samples = _frame_samples(*ranges["attack"])
-    for frame in (attack_samples[1], attack_samples[2]):
+    for frame in () if EQUIPMENT.get("unarmed") else (attack_samples[1], attack_samples[2]):
         armature.animation_data.action = actions["attack"]
         bpy.context.scene.frame_set(frame)
         bpy.context.view_layer.update()
@@ -1465,14 +1466,15 @@ def _validate_and_render(
     armature.animation_data.action = actions["attack"]
     bpy.context.scene.frame_set(attack_frames[0])
     attack_wrist = str(EQUIPMENT["bone"]).replace("hand_", "wrist_")
-    attack_start = _bone_point(armature, attack_wrist, tail=True)
+    wrists = (attack_wrist,) if not EQUIPMENT.get("unarmed") else ("wrist_l", "wrist_r")      # a punch may use either hand
+    attack_start = {name: _bone_point(armature, name, tail=True) for name in wrists}
     attack_travel = 0.0
     for frame in range(attack_frames[0], attack_frames[1] + 1):
         bpy.context.scene.frame_set(frame)
         bpy.context.view_layer.update()
         attack_travel = max(
             attack_travel,
-            (_bone_point(armature, attack_wrist, tail=True) - attack_start).length,
+            *((_bone_point(armature, name, tail=True) - attack_start[name]).length for name in wrists),
         )
     death_frames = ranges["death"]
     armature.animation_data.action = actions["death"]
@@ -1497,7 +1499,8 @@ def _validate_and_render(
         "death_hips_descent": death_hips_start.z - death_hips_end.z,
         "death_head_descent": death_head_start.z - death_head_end.z,
         "body_height": height,
-        "retarget_gate_passed": finite and set(actions) == set(CLIPS),
+        # The four standard clips, and whatever the user asked for beyond them (``requests``): extra actions are not a failure.
+        "retarget_gate_passed": finite and set(CLIPS) <= set(actions),
         "human_approval_required": True,
         "human_approved": False,
     }
@@ -1568,6 +1571,8 @@ def main() -> int:
     target_path = args.target.resolve()
     if args.checked_clips is None and args.source is None:
         raise ValueError("--source (the donor library) is required without --checked-clips")
+    if EQUIPMENT.get("unarmed") and args.checked_clips is None:
+        raise ValueError("a character with no weapon needs --checked-clips: the donor library's attack swings a sword")
     source_path = args.source.resolve() if args.source is not None else None
     output_root = args.output_directory.resolve()
     if output_root.exists() and any(output_root.iterdir()):
@@ -1585,7 +1590,11 @@ def main() -> int:
         # The checked hand-over (forge_motion.studio_motion): the clips are already on this rig, so nothing is sampled
         # from a donor library; everything after the four actions exist is unchanged.
         target_actions, ranges = _bake_checked_clips(target, args.checked_clips.resolve())
-        source_hand_analysis = _baked_motion_hand_analysis(target, target_actions["attack"])
+        source_hand_analysis = (
+            {"unarmed": True, "source_action": "punch", "method": "unarmed_v1", "automatic_gate_passed": True,
+             "selected_source_weapon_bone": None, "selected_target_weapon_bone": None}
+            if EQUIPMENT.get("unarmed") else _baked_motion_hand_analysis(target, target_actions["attack"])
+        )
         location_scale = 1.0
         imported_objects: set[bpy.types.Object] = set()
         source = None
@@ -1600,13 +1609,11 @@ def main() -> int:
         if action not in target_actions.values():
             bpy.data.actions.remove(action)
     body_height = _final_vertex_height(target_meshes)
-    grip_corrective = _build_articulated_grip(
-        target,
-        target_meshes,
-        target_actions,
-        ranges,
-        body_height,
-        body_height * HANDLE_RADIUS_FRACTION,
+    grip_corrective = (
+        {"method": "unarmed_no_grip_v1", "equipment_already_modeled": True, "bone": None, "generated_deform_bones": [],
+         "branches": [], "automatic_gate_passed": True}
+        if EQUIPMENT.get("unarmed") else
+        _build_articulated_grip(target, target_meshes, target_actions, ranges, body_height, body_height * HANDLE_RADIUS_FRACTION)
     )
     # Only generate equipment when the body does not already have it.
     #
