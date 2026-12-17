@@ -60,6 +60,9 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--checked-motion-run", type=Path, help="a trained T2 run whose samples are tried first")
     parser.add_argument("--checked-motion-device", default="cuda")
+    parser.add_argument("--checked-motion-requests", type=Path, help="animations in everyday words (JSON list of name, text)")
+    parser.add_argument("--checked-motion-reader", default="http://127.0.0.1:11434", help="the language model that reads them")
+    parser.add_argument("--checked-motion-reader-model", default="qwen3.5:9b")
     parser.add_argument(
         "--stop-after",
         choices=STAGES,
@@ -353,6 +356,9 @@ def run(args: argparse.Namespace) -> dict[str, object]:
             motion_command += ["--character-spec", str(character_spec)]
         if args.checked_motion_run is not None:
             motion_command += ["--run", str(args.checked_motion_run)]
+        if args.checked_motion_requests is not None:
+            motion_command += ["--requests", str(args.checked_motion_requests), "--reader", args.checked_motion_reader,
+                               "--reader-model", args.checked_motion_reader_model]
         _run(motion_command, cwd=repo / "training", timeout=args.timeout_seconds)
     if not retarget_glb.is_file():
         blender = _require_executable(blender, "retarget")

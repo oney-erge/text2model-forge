@@ -1,4 +1,4 @@
-"""From a request to one animation (``forge_motion.direct``): the reading, the joins, and no silent gaps."""
+"""From a request to one animation (``forge_motion.direct``): the reading, the choices, the joins, and no silent gaps."""
 from __future__ import annotations
 
 import sys
@@ -30,40 +30,69 @@ def _clip(spec, frames=60, *, ahead=0.0, turn_deg=0.0, arm=None):
     return MotionClip(fps=30.0, joint_ids=list(rest.joint_ids), rotations=rotations, root_translation=path)
 
 
-def test_a_request_is_read_in_order_with_its_counts_and_items():
+def test_a_request_is_read_in_order_with_its_counts_items_and_manner():
     seen = {}
 
     def ask(system, user, schema):
         seen.update(system=system, enum=schema["properties"]["steps"]["items"]["properties"]["action"]["enum"])
-        return {"holding": ["shield"], "steps": [{"action": "attack_strike", "times": 2}, {"action": "block", "times": 1}]}
+        return {"holding": ["shield"], "steps": [{"action": "walk_forward", "times": 1, "manner": "sneakily"},
+                                                 {"action": "attack_strike", "times": 2}, {"action": "block", "times": 1, "manner": ""}]}
 
-    steps = D.read_request("Swing the sword twice, then block.", "humanoid", holding=("sword",), ask=ask)
-    assert [(s.action, s.times) for s in steps] == [("attack_strike", 2), ("block", 1)] and steps[0].holding == ("sword", "shield")
+    steps = D.read_request("Sneak up, swing twice, then block.", "humanoid", holding=("sword",), ask=ask)
+    assert [(s.action, s.times, s.style) for s in steps] == [("walk_forward", 1, "sneaky"), ("attack_strike", 2, "neutral"), ("block", 1, "neutral")]
+    assert steps[0].holding == ("sword", "shield")
     assert all(f"- {name}: " in seen["system"] for name in seen["enum"])       # the reader sees the list it must choose from
     assert "trot" not in seen["enum"] and "trot" in D.actions_for("quadruped")
     with pytest.raises(ValueError, match="no action"):
         D.read_request("xyz", "humanoid", ask=lambda *a: {"holding": [], "steps": []})
 
 
-def test_the_next_step_faces_where_the_last_one_ended_and_starts_there():
+def test_the_library_choice_follows_what_the_character_holds_and_how_it_should_move():
+    order = lambda action, held, style="neutral": [r.key for r, _ in D.recipes_holding("humanoid", action, held, style)]  # noqa: E731
+    strikes = order("attack_strike", ("sword", "shield"))
+    assert strikes.index("strike_sword") < strikes.index("strike_dual") and strikes.index("strike_sword") < strikes.index("strike_greataxe")
+    thrusts = order("attack_thrust", ("sword", "shield"))
+    assert thrusts.index("thrust_dagger") < thrusts.index("thrust_spear")      # one hand and a blade, not two hands on a spear
+    assert order("walk_forward", (), "sneaky")[0] == "walk_stealth"
+    runs = dict((r.key, p) for r, p in D.recipes_holding("humanoid", "run", ()))
+    assert runs["run_ninja"] > 0                                               # a ninja's run only when asked for
+
+
+def test_the_next_step_faces_where_the_last_one_ended_and_takes_over_its_speed():
     spec = make_rig("humanoid", "L2", seed=1)
     whole = D.join(spec, [_clip(spec, turn_deg=90.0), _clip(spec, ahead=2.0)])
     assert np.degrees(D.facing(spec, whole, -1)) == pytest.approx(90.0, abs=1.0)
     moved = whole.root_translation[-1] - whole.root_translation[0]
-    assert moved[0] == pytest.approx(2.0, abs=0.1) and abs(moved[1]) < 0.1     # ahead is now +x
-    assert np.linalg.norm(np.diff(whole.root_translation, axis=0), axis=1).max() < 0.1      # no jump at the seam
+    assert 1.4 < moved[0] < 2.1 and abs(moved[1]) < 0.1                    # ahead is now +x; it sets off from standing, not at full speed
+    run, stop = _clip(spec, ahead=4.0), _clip(spec, frames=60)               # 4 m in 2 s, then standing
+    steps = np.linalg.norm(np.diff(D.join(spec, [run, stop]).root_translation[:, :2], axis=0), axis=1) * 30
+    slowing = int(((steps > 0.1) & (steps < 1.9)).sum())
+    assert np.abs(np.diff(steps)).max() < 0.4 and slowing >= 8 and steps[-5:].max() < 0.05      # slows over frames, then stands
 
 
 def test_the_standing_around_an_action_is_cut_away():
     spec = make_rig("humanoid", "L2", seed=1)
     part = D.active_part(spec, _clip(spec, frames=120, arm=(50, 70)))
     assert 20 <= part.frames <= 40
-    still = _clip(spec, frames=30)
-    assert D.active_part(spec, still).frames == 30
+    assert D.active_part(spec, _clip(spec, frames=30)).frames == 30
+
+
+def test_the_clip_that_continues_best_is_taken_and_a_clean_stand_in_beats_a_rough_clip(monkeypatch):
+    spec = make_rig("humanoid", "L2", seed=1)
+    rough, clean = _clip(spec, arm=(10, 12)), _clip(spec, arm=(10, 30))
+
+    def offered(spec_, step, **_):
+        return [D.Candidate(rough, {"source": "capture"})] if step.action == "fall" else [D.Candidate(clean, {"source": "library"})]
+
+    monkeypatch.setattr(D, "candidates", offered)
+    monkeypatch.setattr(D, "roughness", lambda spec_, before, part, action: D.ROUGH if part.frames < 20 else 0.0)
+    got = D.direct(spec, [D.Step("fall")], references={})
+    assert got["steps"][0]["shows"] == "die" and got["steps"][0]["choices"] == 2
 
 
 def test_a_step_no_source_can_make_is_reported(monkeypatch):
     spec = make_rig("humanoid", "L2", seed=1)
     monkeypatch.setattr(D, "recipes_holding", lambda *a: [])
+    monkeypatch.setattr(D, "captured_rows", lambda: [])
     got = D.direct(spec, [D.Step("climb")], references={})
     assert got["clip"] is None and got["steps"] == [{"action": "climb", "times": 1, "made": False}] and got["complete"] is False

@@ -381,6 +381,9 @@ class StudioRun(StrictModel):
     delivery_mode: Literal["auto", "static"] = "auto"
     intended_use: str | None = Field(default=None, max_length=120)
     must_have_features: str | None = Field(default=None, max_length=1000)
+    # Animations asked for in everyday words ("swing the sword twice, then raise the shield and block"): each is read into
+    # ordered actions and made by forge_motion.direct, then baked as an extra action beside idle, walk, attack and death.
+    motion_requests: list[str] = Field(default_factory=list, max_length=8)
     title: str = "New Text2Model Forge asset"
     state: Literal[
         "created", "running", "awaiting_review", "blocked", "failed", "completed"

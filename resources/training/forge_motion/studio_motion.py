@@ -81,6 +81,60 @@ def swings_with(side: str):
     return check
 
 
+def held_items(spec: dict) -> tuple[str, ...]:
+    """What the character carries, in the director's words: its weapon's kind, and a shield if it has one."""
+    held = []
+    weapon = weapon_of(spec)
+    if weapon is not None:
+        held.append({"greataxe": "axe", "club": "axe", "hammer": "axe", "mace": "axe"}.get(weapon["category"], weapon["category"]))
+    if any("shield" in f"{e.get('category', '')} {e.get('description', '')} {e.get('equipment_id', '')}".lower() for e in spec.get("equipment", [])):
+        held.append("shield")
+    return tuple(held)
+
+
+def save_clip(spec, clip, path: Path) -> None:
+    """Every bone's world transform per frame, as the chain's bake reads it."""
+    order = [clip.joint_ids.index(j.joint_id) for j in spec.joints]
+    world = clip_world(spec, clip)[:, order] if order != list(range(len(order))) else clip_world(spec, clip)
+    np.savez_compressed(path, joint_names=np.array([j.joint_id for j in spec.joints]), world=world.astype(np.float64),
+                        fps=np.float64(clip.fps))
+
+
+def directed(spec, character: dict, requests: list[dict], out: Path, *, reader: str, reader_model: str, sample=None) -> list[dict]:
+    """Each request in everyday words made by the director (``direct``) and saved as ``<name>.npz``: what was read, where every step
+    came from and what it was checked against. A request the director cannot make whole is still saved with its gaps reported."""
+    from . import direct as D
+
+    references = D.library_references("humanoid")
+    holding = held_items(character)
+    done = []
+    for request in requests:
+        entry = {"name": request["name"], "text": request["text"]}
+        try:
+            steps = D.read_request(request["text"], "humanoid", holding=holding,
+                                   ask=lambda system, user, schema: D.ask_ollama(system, user, schema, model=reader_model, url=reader))
+            entry["read"] = [{"action": s.action, "times": s.times, "style": s.style} for s in steps]
+            made = D.direct(spec, steps, references=references, sample=sample)
+        except Exception as error:  # noqa: BLE001  (one request that cannot be read does not stop the others)
+            entry["error"] = f"{type(error).__name__}: {error}"[:300]
+            done.append(entry)
+            continue
+        clip = made.pop("clip")
+        entry.update(made)
+        if clip is not None:
+            entry["file"] = f"{request['name']}.npz"
+            entry["seconds"] = round(clip.frames / clip.fps, 2)
+            save_clip(spec, clip, out / entry["file"])
+            try:
+                from text2model_forge.learn.synth.render import contact_sheet
+
+                contact_sheet(spec, clip, out / f"{request['name']}.png", title=request["text"])
+            except Exception as error:  # noqa: BLE001
+                entry["preview_error"] = f"{type(error).__name__}: {error}"
+        done.append(entry)
+    return done
+
+
 def delivered_loop(spec, name: str, action: str, clip):
     """The clip as the loop the chain bakes, and its check: the best cycle (``best_loop``), the walk's taken in place
     (``in_place``) with its ground speed kept as a number; then the loop played twice must pass the rule of what it
@@ -109,7 +163,8 @@ def rig_from_blend(target: Path, work: Path, blender: Path | None = None):
 
 
 def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | None = None,
-                  device: str = "cuda", blender: Path | None = None) -> dict[str, Any]:
+                  device: str = "cuda", blender: Path | None = None, requests: Path | None = None,
+                  reader: str = "http://127.0.0.1:11434", reader_model: str = "qwen3.5:9b") -> dict[str, Any]:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     spec = rig_from_blend(Path(target), out, blender)
@@ -143,10 +198,7 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
             if not entry["delivered"]["pass"]:
                 entry["refused"] = f"the delivered loop fails {entry['delivered']['action']}"   # not handed over
                 continue
-        order = [clip.joint_ids.index(j.joint_id) for j in spec.joints]
-        world = clip_world(spec, clip)[:, order] if order != list(range(len(order))) else clip_world(spec, clip)
-        np.savez_compressed(out / f"{name}.npz", joint_names=np.array([j.joint_id for j in spec.joints]),
-                            world=world.astype(np.float64), fps=np.float64(clip.fps))
+        save_clip(spec, clip, out / f"{name}.npz")
         try:
             from text2model_forge.learn.synth.render import contact_sheet
 
@@ -156,6 +208,12 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
     # animate never returns a clip that failed a rule; an action no rule reads (death) is handed over unchecked, and says so.
     report["passed"] = all(c["source"] is not None and not c.get("refused") for c in report["clips"].values())
     report["unchecked"] = sorted(name for name, c in report["clips"].items() if c["source"] is not None and not c["checked"])
+    if requests is not None:
+        asked = json.loads(Path(requests).read_text(encoding="utf-8"))
+        model = None
+        if run is not None:
+            model = lambda s, sentence, seed: inner(s, sentence, seed, "")       # noqa: E731
+        report["requests"] = directed(spec, character, asked, out, reader=reader, reader_model=reader_model, sample=model)
     (out / "motion.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     return report
 
@@ -168,9 +226,12 @@ def main() -> int:
     parser.add_argument("--run", type=Path)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--blender", type=Path, help="Blender to read the rig with (the chain's)")
+    parser.add_argument("--requests", type=Path, help="animations in everyday words: a JSON list of {name, text}")
+    parser.add_argument("--reader", default="http://127.0.0.1:11434", help="the Ollama server that reads them")
+    parser.add_argument("--reader-model", default="qwen3.5:9b")
     args = parser.parse_args()
     report = studio_motion(args.target, args.character_spec, args.out, run=args.run, device=args.device,
-                           blender=args.blender)
+                           blender=args.blender, requests=args.requests, reader=args.reader, reader_model=args.reader_model)
     print(json.dumps({k: v for k, v in report.items() if k != "clips"} | {"clips": {k: (v["source"], v["checked"])
                                                                                    for k, v in report["clips"].items()}}))
     return 0 if report["passed"] else 1

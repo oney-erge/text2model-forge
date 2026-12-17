@@ -60,6 +60,8 @@ BONE_CHAINS = {
     "foot_r": ("ball_l",),
 }
 
+# A request in everyday words (forge_motion.direct) can be any action: only the body's core must move with it.
+REQUEST_BONES = ("hips", "chest")
 CRITICAL_BONES = {
     "idle": ("hips", "chest", "head"),
     "walk": ("hips", "hip_l", "knee_l", "ankle_l", "hip_r", "knee_r", "ankle_r"),
@@ -303,6 +305,16 @@ def _checked_licence(clip: dict) -> str:
     return "CC0-1.0 (Mesh2Motion)"
 
 
+def requested_clips(directory: Path) -> dict[str, dict]:
+    """The requests in everyday words the checked motion made (motion.json "requests"), as extra clips: {name: {"loop", "text"}}."""
+    record = directory / "motion.json"
+    if not record.is_file():
+        return {}
+    entries = json.loads(record.read_text(encoding="utf-8")).get("requests") or []
+    return {e["name"]: {"loop": False, "text": e["text"], "source": "request"} for e in entries
+            if e.get("file") and (directory / e["file"]).is_file()}
+
+
 def _bake_checked_clips(
     target: bpy.types.Object, directory: Path
 ) -> tuple[dict[str, bpy.types.Action], dict[str, tuple[int, int]]]:
@@ -324,13 +336,13 @@ def _bake_checked_clips(
     target.animation_data_create()
     actions: dict[str, bpy.types.Action] = {}
     ranges: dict[str, tuple[int, int]] = {}
-    for clip_name, spec in CLIPS.items():
+    for clip_name, spec in [*CLIPS.items(), *requested_clips(directory).items()]:
         data = np.load(directory / f"{clip_name}.npz", allow_pickle=False)
         names = [str(name) for name in data["joint_names"]]
         world = data["world"]
         column = {name: index for index, name in enumerate(names)}
         order = sorted((name for name in column if name in target.pose.bones), key=lambda name: depth[name])
-        missing = sorted(set(CRITICAL_BONES[clip_name]) - set(order))
+        missing = sorted(set(CRITICAL_BONES.get(clip_name, REQUEST_BONES)) - set(order))
         if missing:
             raise ValueError(f"checked {clip_name} does not move critical bones {missing}")
         action = bpy.data.actions.new(name=clip_name)
@@ -1344,7 +1356,8 @@ def _validate_and_render(
             finally:
                 evaluated.to_mesh_clear()
         samples = sorted(set(_frame_samples(start, end)) | {int(worst_strain["frame"])})
-        excursion = {name: 0.0 for name in CRITICAL_BONES[clip_name]}
+        critical = CRITICAL_BONES.get(clip_name, REQUEST_BONES)
+        excursion = {name: 0.0 for name in critical}
         pose_reports: list[dict[str, object]] = []
         positions: dict[str, dict[str, list[float]]] = {}
         for frame in samples:
@@ -1352,7 +1365,7 @@ def _validate_and_render(
             bpy.context.scene.frame_set(frame)
             bpy.context.view_layer.update()
             positions[str(frame)] = {}
-            for name in CRITICAL_BONES[clip_name]:
+            for name in critical:
                 head = _bone_point(armature, name)
                 tail = _bone_point(armature, name, tail=True)
                 values = (*head, *tail)
@@ -1380,12 +1393,12 @@ def _validate_and_render(
                 )
             evidence_frames.append((clip_name, action, frame))
         clips[clip_name] = {
-            "source_action": CLIPS[clip_name]["source"],
+            "source_action": CLIPS[clip_name]["source"] if clip_name in CLIPS else "request (forge_motion.direct)",
             "frame_start": start,
             "frame_end": end,
             "sampled_frames": samples,
             "edge_strain_all_frames": worst_strain,
-            "critical_bones": list(CRITICAL_BONES[clip_name]),
+            "critical_bones": list(critical),
             "critical_joint_excursion_degrees": excursion,
             "critical_joint_positions": positions,
             "collapsed_faces": sum(int(item["collapsed_faces"]) for item in pose_reports),
@@ -1714,6 +1727,11 @@ def main() -> int:
                     "loop": CLIPS[name]["loop"],
                 }
                 for name in CLIPS
+            },
+            "requests": {
+                name: {"text": entry["text"], "frame_start": ranges[name][0], "frame_end": ranges[name][1], "loop": False}
+                for name, entry in (requested_clips(args.checked_clips.resolve()).items() if args.checked_clips is not None else [])
+                if name in ranges
             },
         },
     )

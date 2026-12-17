@@ -2331,6 +2331,26 @@ def test_d7_checked_motion_runs_here_samples_a_model_only_in_the_motion_environm
     assert coordinator._checked_motion_arguments(run, motion) == []
 
 
+def test_d7_hands_animations_in_everyday_words_to_the_checked_motion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """make --motion (16 December): each request goes to forge_motion.studio_motion in a JSON file, with the reader it should use."""
+    from text2model_forge.make import build_overrides
+
+    store = StudioStore(tmp_path)
+    coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen())
+    overrides = build_overrides(profile="simple", autonomy=3, optimizer=None, animate=None, intended_use=None, must_have=None,
+                                motions=["Swing the sword twice, then block.", "  ", "Jump and slash."])
+    run = store.create("motion-requests-v1", DESCRIPTION, overrides)
+    assert run.motion_requests == ["Swing the sword twice, then block.", "Jump and slash."]
+    monkeypatch.setattr(coordinator, "_stage_settings", lambda run, stage_id: {})
+    arguments = coordinator._checked_motion_arguments(run, _machine_config_with_blender(tmp_path))
+    path = Path(arguments[arguments.index("--checked-motion-requests") + 1])
+    assert json.loads(path.read_text(encoding="utf-8")) == [{"name": "request_1", "text": "Swing the sword twice, then block."},
+                                                             {"name": "request_2", "text": "Jump and slash."}]
+    assert arguments[arguments.index("--checked-motion-reader") + 1] == run.localdeploy_url.removesuffix("/v1")
+    plain = store.create("motion-requests-none", DESCRIPTION)
+    assert "--checked-motion-requests" not in coordinator._checked_motion_arguments(plain, _machine_config_with_blender(tmp_path))
+
+
 CHAIR_DESCRIPTION = (
     "An original sturdy oak dining chair with a straight slatted back and four tapered legs."
 )

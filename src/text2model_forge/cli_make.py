@@ -41,6 +41,9 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
     make.add_argument("--autonomy", type=int, choices=(1, 2, 3), help="1 guided, 2 checkpoints, 3 autopilot (default from the profile)")
     make.add_argument("--profile", default="simple", help="configuration profile (simple, advanced, 8gb, or your own)")
     make.add_argument("--animate", help="comma-separated clips to produce, e.g. idle,walk")
+    make.add_argument("--motion", action="append", default=[], metavar="REQUEST",
+                      help='an animation in everyday words, e.g. "swing the sword twice, then raise the shield and block" '
+                           "(repeat for more; each becomes its own action in the GLB)")
     make.add_argument("--use", dest="intended_use", help="intended use, e.g. 'Game-ready asset' (sets output budgets)")
     make.add_argument("--must-have", help="features the result must keep")
     make.add_argument("--no-optimizer", action="store_true", help="re-roll the seed on a miss instead of letting the judge correct it")
@@ -276,6 +279,7 @@ def run_command(args: argparse.Namespace) -> int:
             autonomy=args.autonomy,
             optimizer=False if args.no_optimizer else None,
             animate=animate,
+            motions=args.motion,
             intended_use=args.intended_use,
             must_have=args.must_have,
             extra={"budgets": {"max_run_minutes": args.max_minutes}} if args.max_minutes else None,

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import time
 import urllib.request
 from dataclasses import dataclass, field
@@ -20,7 +21,7 @@ from typing import Any, Callable
 import numpy as np
 
 from text2model_forge.articulation.contracts import ArticulationSpec
-from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, clip_world, quat_multiply
+from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, clip_world, quat_multiply, quat_to_matrix
 from text2model_forge.learn.curation import taxonomy as T
 from text2model_forge.learn.synth import v3
 from text2model_forge.learn.synth.judge import judge
@@ -28,6 +29,7 @@ from text2model_forge.learn.synth.rigs import body_scale
 
 from .animate import animate, library_recipes, library_references
 from .deliver import finish_for_delivery
+from .exam_rules import score
 
 # What each action looks like, in the reader's words.
 MEANS = {
@@ -48,7 +50,8 @@ MEANS = {
     "land": "comes down from flying and stands on the ground", "breathe_fire": "breathes fire", "tail_swing": "swings its tail",
     "slither": "slithers, a snake moving along", "strike": "a snake strikes",
 }
-STAND_IN = {"fall": "die", "jog": "run"}                # when no source has the action: the nearest one that shows it
+STAND_IN = {"fall": "die", "jog": "run"}                # the nearest action that shows it, offered beside its own clips
+STAND_IN_PENALTY = 0.5
 LOOPS = {"idle", "walk_forward", "walk_in_place", "walk_backward", "run", "jog", "strafe", "crawl", "swim", "dance", "trot", "gallop",
          "fly_flap", "glide", "slither", "eat", "sleep"}
 LOOP_S = {"idle": 1.2, "sleep": 3.0, "dance": 4.0}     # how long one pass of a repeating action lasts (others 2 s)
@@ -60,10 +63,23 @@ class Step:
     action: str
     times: int = 1
     holding: tuple[str, ...] = field(default_factory=tuple)
+    style: str = "neutral"                    # a taxonomy style (sneaky, tired, ...), "neutral" for none
+
+
+@dataclass
+class Candidate:
+    clip: MotionClip
+    how: dict
+    penalty: float = 0.0                      # how much worse a source is for this step, before the join is weighed
 
 
 def actions_for(family: str) -> list[str]:
     return [name for name, action in T.ACTIONS.items() if family in action.tier and name in MEANS]
+
+
+def style_of(text: str) -> str:
+    """The taxonomy style a few words name ("sneakily", "like a zombie"), or "neutral"."""
+    return next((name for name, (pattern, _) in T.STYLES.items() if text and re.search(pattern, text, re.I)), "neutral")
 
 
 def ask_ollama(system: str, user: str, schema: dict, *, model: str = "qwen3.5:9b", url: str = "http://127.0.0.1:11434",
@@ -83,38 +99,146 @@ def read_request(text: str, family: str, *, holding: tuple[str, ...] = (), ask: 
     schema = {"type": "object", "required": ["holding", "steps"], "properties": {
         "holding": {"type": "array", "items": {"type": "string", "enum": items}},
         "steps": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "required": ["action", "times"], "properties": {
-            "action": {"type": "string", "enum": known}, "times": {"type": "integer", "minimum": 1, "maximum": 5}}}}}}
+            "action": {"type": "string", "enum": known}, "times": {"type": "integer", "minimum": 1, "maximum": 5},
+            "manner": {"type": "string"}}}}}}
     system = ("You direct an animator. Turn the request into the actions to animate, in the order they happen. Choose only from this list:\n"
               + "\n".join(f"- {name}: {MEANS[name]}" for name in known)
               + "\nOne movement is one step; a request with several movements has several steps, and one movement described in several words is "
-                "one step. Add nothing that was not asked for. "
-                "'holding' lists the items the character has in hand. Answer with JSON.")
+                "one step. Add nothing that was not asked for. 'manner' is how a step is done in one or two words when the request says so "
+                "(sneakily, angrily, tired, drunk, like a zombie, proudly), else empty. 'holding' lists the items the character has in hand. "
+                "Answer with JSON.")
     answer = ask(system, f"Body: {family}. Request: {text}", schema)
     held = tuple(dict.fromkeys([*holding, *answer.get("holding", [])]))
-    steps = [Step(s["action"], max(1, int(s.get("times", 1))), held) for s in answer["steps"] if s["action"] in known]
+    steps = [Step(s["action"], max(1, int(s.get("times", 1))), held, style_of(s.get("manner", ""))) for s in answer["steps"] if s["action"] in known]
     if not steps:
         raise ValueError(f"no action found in {text!r}")
     return steps
 
 
-def known_sentence(family: str, action: str) -> str:
+def known_sentence(family: str, action: str, style: str = "neutral") -> str:
     """The sentence the motion model learned for the action."""
     moves = T.ACTIONS[action].locomotion
-    return T.caption(family, action, direction="" if action == "walk_backward" or not moves else "forward")
+    return T.caption(family, action, style=style, direction="" if action == "walk_backward" or not moves else "forward")
 
 
-def recipes_holding(family: str, action: str, holding: tuple[str, ...]) -> list:
-    """The library's recipes for the action, those made with exactly what the character holds first."""
-    everything = [r for r in v3.RECIPES.get(family, {}).values() if r.action == action and not r.bodies and not r.persona_any_body]
-    names = {"greataxe": "axe"}
-    held = set(holding)
+# What counts as the same thing in the hand: a dagger's stab is a sword's stab; a club swings like an axe.
+ITEM_NAMES = {"sword": "blade", "dagger": "blade", "knife": "blade", "greataxe": "axe", "club": "axe", "lantern": "", "box": "", "phone": "",
+              "grenade": ""}
 
-    def rank(recipe) -> tuple:
-        has = {names.get(item[0], item[0]) for item in recipe.props}
-        return (-len(has & held), len(has - held), recipe.style != "neutral")
 
-    fitting = sorted((r for r in everything if held and {names.get(i[0], i[0]) for i in r.props} & held), key=rank)
-    return fitting + [r for r in library_recipes(family, action) if r not in fitting]
+def recipes_holding(family: str, action: str, holding: tuple[str, ...], style: str = "neutral") -> list[tuple[object, float]]:
+    """The library's recipes for the action, each with a penalty: what it holds against what the character holds, its manner
+    against the one asked, and a character it plays (a ninja's run, a zombie's walk) that nobody asked for."""
+    found = [r for r in v3.RECIPES.get(family, {}).values() if r.action == action and not r.bodies and not r.persona_any_body]
+    for plain in library_recipes(family, action):
+        if plain not in found:
+            found.append(plain)
+    from collections import Counter
+
+    held = Counter(ITEM_NAMES.get(i, i) for i in holding)
+    del held[""]
+    out = []
+    for recipe in found:
+        has = Counter(ITEM_NAMES.get(item[0], item[0]) for item in recipe.props)
+        del has[""]
+        penalty = 0.6 * sum((has - held).values()) + (0.4 * sum((held - has).values()) if held and action in WEAPON_ACTIONS else 0.0)
+        penalty += 0.0 if recipe.style == style else 0.5
+        penalty += 0.4 if recipe.personas and style == "neutral" and not has else 0.0
+        out.append((recipe, round(penalty, 2)))
+    return sorted(out, key=lambda item: item[1])
+
+
+WEAPON_ACTIONS = {"attack_strike", "attack_thrust", "block", "shoot_bow", "shoot", "throw", "cast"}
+CAPTURED_ACTIONS = {"idle", "walk_forward", "walk_backward", "walk_in_place", "run", "jog", "strafe", "jump", "turn", "crouch", "crawl",
+                    "fall", "get_up", "wave", "gesture", "kick", "punch", "dance", "sit", "lie", "pick_up", "climb", "throw", "hit_react", "dodge"}
+_CAPTURED: list[dict] | None = None
+
+
+def captured_rows() -> list[dict]:
+    """Every person window of the release selection made from real capture (data root): file, action, caption, credit."""
+    global _CAPTURED
+    if _CAPTURED is None:
+        from .manifest import data_root
+
+        path = data_root() / "train/releases/t2-any-relabel/manifest.jsonl"
+        _CAPTURED = []
+        if path.exists():
+            with path.open(encoding="utf-8") as stream:
+                for line in stream:
+                    if '"humanoid"' not in line[:4000]:
+                        continue
+                    row = json.loads(line)
+                    if row["family"] != "humanoid" or row["window"]["frames"] != 120 or row["rights"]["source_id"] in ("d6-v3",):
+                        continue
+                    caption = row["text"]["caption_canonical"]
+                    if caption.startswith(T.CHILD_SUBJECT):
+                        continue
+                    action = "walk_in_place" if row.get("compat_action") == "walk_in_place" else row["action"]
+                    _CAPTURED.append({"file": row["file"], "action": action, "caption": caption,
+                                      "credit": row["rights"].get("attribution") or row["rights"]["source_id"],
+                                      "licence": row["rights"].get("licence", "")})
+    return _CAPTURED
+
+
+def end_pose_cost(spec: ArticulationSpec, before: MotionClip | None, part: MotionClip) -> float:
+    """How far apart the last pose and the next first pose are: mean joint turn (radians) plus twice the hips' height change in body
+    heights. Facing and place are not counted: the join turns and moves the next step to fit."""
+    if before is None:
+        return 0.0
+    columns = [part.joint_ids.index(j) for j in before.joint_ids if j in part.joint_ids]
+    root = next(i for i, j in enumerate(spec.joints) if j.parent_id is None)
+    a, b = before.rotations[-1].copy(), part.rotations[0, columns].copy()
+    a[root] = b[root] = (0.0, 0.0, 0.0, 1.0)
+    pitch_a, pitch_b = (quat_to_matrix(c.rotations[i, root])[2] for c, i in ((before, -1), (part, 0)))
+    turn = 2 * np.arccos(np.clip(np.abs((a * b).sum(-1)), 0, 1)).mean() + float(np.arccos(np.clip(pitch_a @ pitch_b, -1, 1)))
+    h = body_scale(spec)
+    return float(turn + 2 * abs(before.root_translation[-1, 2] - part.root_translation[0, 2]) / h)
+
+
+def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.random.Generator, on_rig: dict, sample=None,
+               per_source: int = 3) -> list[Candidate]:
+    """Clips that pass the step's rule (or the generator's checks where no rule reads the action), from every source."""
+    family, out = spec.family, []
+    rule_ok = lambda clip: score(spec, family, step.action, clip)["pass"] is not False      # noqa: E731
+    # A rule is written for the plain action (an upright walk); a sneaking or limping one is held to the generator's checks.
+    library_ok = rule_ok if step.style == "neutral" else (lambda clip: True)
+    for recipe, penalty in recipes_holding(family, step.action, step.holding, step.style)[:per_source + 1]:
+        try:
+            clip, params = v3.make_variant(recipe, references, spec, family, rng, on_rig, allow_mirror=False)
+            ok, _, _ = v3.accept(recipe, spec, clip, family, params)
+        except Exception:  # noqa: BLE001  (a reference this rig cannot take)
+            continue
+        if ok and library_ok(clip):
+            out.append(Candidate(clip, {"source": "library", "recipe": recipe.key, "credit": "Mesh2Motion (CC0)"}, penalty))
+    if family == "humanoid" and step.action in CAPTURED_ACTIONS:
+        from .manifest import _load_window, data_root, retarget_window
+
+        adverb = T.STYLES[step.style][1] if step.style in T.STYLES else ""
+        travels = T.ACTIONS[step.action].locomotion and step.action != "walk_in_place"
+        pool = [r for r in captured_rows() if r["action"] == step.action and (not adverb or adverb in r["caption"])
+                and not (travels and " in place" in r["caption"])]          # a run asked for goes somewhere
+        tried = 0
+        for k in rng.permutation(len(pool))[:4 * per_source]:
+            row = pool[int(k)]
+            tried += 1
+            try:
+                source, clip = _load_window(data_root() / row["file"])
+                moved, _ = retarget_window(source, clip, spec)
+            except Exception:  # noqa: BLE001
+                continue
+            if moved is not None and rule_ok(moved):
+                held = 0.4 if step.holding and step.action in WEAPON_ACTIONS else 0.0
+                extra = 0.15 if step.style == "neutral" and "," in row["caption"] else 0.0       # a manner nobody asked for
+                out.append(Candidate(moved, {"source": "capture", "caption": row["caption"], "credit": row["credit"], "licence": row["licence"]},
+                                     held + extra))
+                if sum(c.how["source"] == "capture" for c in out) >= per_source:
+                    break
+    if sample is not None:
+        got = animate(spec, family, step.action, known_sentence(family, step.action, step.style), sample=sample,
+                      seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False)
+        if got["clip"] is not None and got.get("checked"):
+            out.append(Candidate(got["clip"], {"source": "model", "seed": got.get("seed"), "credit": "Text2Model Forge T2"}, 0.1))
+    return out
 
 
 def active_part(spec: ArticulationSpec, clip: MotionClip, *, margin_s: float = 0.15, quiet: float = 0.12) -> MotionClip:
@@ -138,8 +262,6 @@ def cut(clip: MotionClip, start: int, stop: int) -> MotionClip:
 
 def facing(spec: ArticulationSpec, clip: MotionClip, frame: int) -> float:
     """Heading of the body (radians about z, 0 = -y) at a frame, from its hips' rotation."""
-    from text2model_forge.articulation.motion import quat_to_matrix
-
     root = next(i for i, j in enumerate(spec.joints) if j.parent_id is None)
     x, y, _ = quat_to_matrix(clip.rotations[frame, root]) @ np.array([0.0, -1.0, 0.0])
     return float(np.arctan2(x, -y))
@@ -157,70 +279,97 @@ def turned(spec: ArticulationSpec, clip: MotionClip, angle: float) -> MotionClip
     return out
 
 
+def ground_speed(clip: MotionClip, at_end: bool, frames: int = 6) -> np.ndarray:
+    """The hips' horizontal velocity (m/s) over the first or last few frames."""
+    path = clip.root_translation[-frames:, :2] if at_end else clip.root_translation[:frames, :2]
+    return (path[-1] - path[0]) * clip.fps / max(len(path) - 1, 1)
+
+
+def eased(part: MotionClip, carry: np.ndarray, settle_s: float = 0.5) -> MotionClip:
+    """``part`` with ``carry`` (m/s) added to its start and faded out over ``settle_s``: a run slows into the next step instead of
+    stopping in one frame, and a standing body speeds up into a run."""
+    out = cut(part, 0, part.frames)
+    t = np.arange(part.frames) / part.fps
+    span = min(settle_s, max(t[-1], 1e-6))
+    travel = np.where(t < span, t - t * t / (2 * span), span / 2)
+    out.root_translation[:, :2] += travel[:, None] * carry[None, :]
+    return out
+
+
 def join(spec: ArticulationSpec, parts: list[MotionClip], *, fade_s: float = 0.25) -> MotionClip:
-    """One clip: each part faces the way the last one ended and starts where it stopped, the poses blended."""
+    """One clip: each part faces the way the last one ended, starts where it stopped, takes over its speed, the poses blended."""
     whole = parts[0]
     for part in parts[1:]:
-        whole = v3.chain(whole, turned(spec, part, facing(spec, whole, -1) - facing(spec, part, 0)), fade_s)
+        part = turned(spec, part, facing(spec, whole, -1) - facing(spec, part, 0))
+        carry = ground_speed(whole, True) - ground_speed(part, False)
+        if np.linalg.norm(carry) > 0.2:
+            part = eased(part, carry)
+        whole = v3.chain(whole, part, fade_s)
     return whole
 
 
-def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references: dict | None = None, seed: int = 0,
-           prefer: str = "library") -> dict[str, Any]:
-    """The joined clip and what happened at each step. ``sample(spec, sentence, seed)`` is the trained model; ``prefer`` names
-    the source asked first ("library" or "model")."""
+def shaped(step: Step, clip: MotionClip, spec: ArticulationSpec) -> list[MotionClip]:
+    """The step's frames: a repeating action as long as asked, a one-off action without its standing around, times over."""
+    if step.action in LOOPS:
+        return [cut(clip, 0, min(clip.frames, round(LOOP_S.get(step.action, 2.0) * step.times * clip.fps)))]
+    return [active_part(spec, clip)] * step.times
+
+
+ROUGH = 1.0           # a candidate whose own frames, or whose join with the last step, glitches or jerks
+SEAM_S = 1.0          # how much of each side of a join is judged
+
+
+def roughness(spec: ArticulationSpec, before: MotionClip | None, part: MotionClip, action: str) -> float:
+    """``ROUGH`` for each of: the part's own frames jerk or glitch; its join with ``before`` does. (A captured fall that spins as it drops,
+    16 December.)"""
+    def rough(clip: MotionClip) -> bool:
+        checks = judge(spec, clip, action=action, in_place=False).checks
+        return not (checks.get("no_glitch", True) and checks.get("smooth", True))
+
+    cost = ROUGH if rough(part) else 0.0
+    if before is not None:
+        k = round(SEAM_S * part.fps)
+        cost += ROUGH if rough(join(spec, [cut(before, max(0, before.frames - k), before.frames), cut(part, 0, min(part.frames, k))])) else 0.0
+    return cost
+
+
+def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references: dict | None = None, seed: int = 0) -> dict[str, Any]:
+    """The joined clip and what happened at each step. ``sample(spec, sentence, seed)`` is the trained model. For each step every
+    source offers clips that pass the step's rule, and the one that continues best from where the last step ended is taken."""
     family = spec.family
     references = references if references is not None else library_references(family)
     rng = np.random.default_rng(seed)
     parts, record, on_rig = [], [], {}
-
-    def from_library(action: str, holding: tuple[str, ...]):
-        for recipe in recipes_holding(family, action, holding):
-            for _ in range(3):
-                try:
-                    clip, params = v3.make_variant(recipe, references, spec, family, rng, on_rig, allow_mirror=False)
-                    ok, _, _ = v3.accept(recipe, spec, clip, family, params)
-                except Exception:  # noqa: BLE001  (a reference this rig cannot take: the next one)
-                    break
-                if ok:
-                    return clip, {"source": "library", "recipe": recipe.key}
-        return None, {}
-
-    def from_model(action: str, _: tuple[str, ...]):
-        if sample is None:
-            return None, {}
-        got = animate(spec, family, action, known_sentence(family, action), sample=sample, seeds=tuple(range(1, MODEL_TRIES + 1)),
-                      character=False, finish=finish_for_delivery, use_library=False)
-        return got["clip"], {"source": "model", "seed": got.get("seed"), "tries": len({t.get("seed") for t in got["tried"]})}
-
-    sources = [from_library, from_model] if prefer == "library" else [from_model, from_library]
     for step in steps:
-        clip, how = None, {}
-        for action in (step.action, STAND_IN.get(step.action)):
-            for source in sources if action else ():
-                clip, how = source(action, step.holding)
-                if clip is not None:
-                    break
-            if clip is not None:
-                how["shows"] = action
-                break
-        if clip is None:
+        options = []
+        for action, extra in ((step.action, 0.0), (STAND_IN.get(step.action), STAND_IN_PENALTY)):
+            if action:                       # the stand-in competes: a clean death beats a fall that spins as it drops
+                for option in candidates(spec, Step(action, step.times, step.holding, step.style), references=references, rng=rng,
+                                         on_rig=on_rig, sample=sample):
+                    option.penalty += extra
+                    option.how["shows"] = action
+                    options.append(option)
+        if not options:
             record.append({"action": step.action, "times": step.times, "made": False})
             continue
-        if step.action in LOOPS:
-            part = cut(clip, 0, min(clip.frames, round(LOOP_S.get(step.action, 2.0) * step.times * clip.fps)))
-            repeats = [part]
-        else:
-            part = active_part(spec, clip)
-            repeats = [part] * step.times
-        record.append({"action": step.action, "times": step.times, "made": True, "seconds": round(sum(p.frames for p in repeats) / clip.fps, 2), **how})
-        parts += repeats
+        before = parts[-1] if parts else None
+        scored = []
+        for option in options:
+            part = shaped(step, option.clip, spec)[0]
+            scored.append((option.penalty + end_pose_cost(spec, before, part) + roughness(spec, before, part, step.action), option))
+        cost, best = min(scored, key=lambda item: item[0])
+        pieces = shaped(step, best.clip, spec)
+        record.append({"action": step.action, "times": step.times, "style": step.style, "made": True,
+                       "seconds": round(sum(p.frames for p in pieces) / best.clip.fps, 2), "choices": len(options), "cost": round(cost, 3),
+                       **best.how})
+        parts += pieces
     if not parts:
         return {"clip": None, "steps": record, "complete": False, "checks": {}}
     clip = join(spec, parts)
     verdict = judge(spec, clip, action=steps[0].action, in_place=False)
     checks = {k: bool(verdict.checks.get(k, True)) for k in ("no_glitch", "smooth", "no_penetration")}
-    return {"clip": clip, "steps": record, "complete": all(r["made"] for r in record), "checks": checks}
+    credits = sorted({r["credit"] for r in record if r.get("made") and r.get("credit")})
+    return {"clip": clip, "steps": record, "complete": all(r["made"] for r in record), "checks": checks, "credits": credits}
 
 
 def main() -> None:
@@ -230,7 +379,6 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--holding", default="", help="comma-separated items the character carries (sword,shield)")
     parser.add_argument("--run", type=Path, help="a trained model's run folder")
-    parser.add_argument("--prefer", choices=("library", "model"), default="library")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--reader-cpu", action="store_true", help="run the language model on the CPU")
     args = parser.parse_args()
@@ -247,7 +395,7 @@ def main() -> None:
     if args.run:
         inner = model_sampler(args.run, args.device)
         sample = lambda s, sentence, seed: inner(s, sentence, seed, "")  # noqa: E731
-    result = direct(spec, steps, sample=sample, prefer=args.prefer)
+    result = direct(spec, steps, sample=sample)
     args.out.mkdir(parents=True, exist_ok=True)
     clip = result.pop("clip")
     if clip is not None:

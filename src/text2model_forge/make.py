@@ -45,6 +45,7 @@ def build_overrides(
     intended_use: str | None,
     must_have: str | None,
     extra: dict[str, Any] | None = None,
+    motions: list[str] | None = None,
 ) -> dict[str, Any]:
     """The settings Studio's New Project form would build, plus the options ``make`` adds on top."""
     overrides = studio_overrides(resolve_settings(profile=profile))
@@ -57,6 +58,8 @@ def build_overrides(
     if animate:
         features.append("Animation clips required: " + ", ".join(animate) + ".")
     overrides["must_have_features"] = " ".join(features) or None
+    if motions:
+        overrides["motion_requests"] = [m.strip() for m in motions if m and m.strip()]
     overrides["intended_use"] = intended_use or None
     overrides.update(extra or {})
     return overrides

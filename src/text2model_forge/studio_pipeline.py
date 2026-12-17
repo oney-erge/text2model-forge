@@ -4630,6 +4630,13 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                      "--checked-motion-device", str(settings.get("motion_device", "cuda"))]
         if model_run:
             arguments += ["--checked-motion-run", model_run]
+        if run.motion_requests:
+            requests = self.store.run_root(run.run_id) / "D7_D10_chain" / "motion_requests.json"
+            requests.parent.mkdir(parents=True, exist_ok=True)
+            requests.write_text(json.dumps([{"name": f"request_{n}", "text": text} for n, text in enumerate(run.motion_requests, 1)],
+                                           indent=1), encoding="utf-8")
+            arguments += ["--checked-motion-requests", str(requests),
+                          "--checked-motion-reader", str(run.localdeploy_url).removesuffix("/v1"), "--checked-motion-reader-model", run.model]
         return arguments
 
     def _run_motion_chain(self, run: StudioRun, *, stop_after: str, timeout_seconds: int = 3600) -> Path:
