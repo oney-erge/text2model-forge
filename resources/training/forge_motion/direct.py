@@ -50,7 +50,8 @@ MEANS = {
     "land": "comes down from flying and stands on the ground", "breathe_fire": "breathes fire", "tail_swing": "swings its tail",
     "slither": "slithers, a snake moving along", "strike": "a snake strikes",
 }
-STAND_IN = {"fall": "die", "jog": "run", "lie": "sleep"}  # the nearest action that shows it, offered beside its own clips
+STAND_IN = {"fall": "die", "jog": "run", "lie": "sleep",  # the nearest action that shows it, offered beside its own clips
+            "stand_up": "get_up"}                          # (the reader says "stand up"; the captured motion is called get_up)
                                                          # (an animal's sleep lies down; there is no lie recipe for one)
 STAND_IN_PENALTY = 0.5
 LOOPS = {"idle", "walk_forward", "walk_in_place", "walk_backward", "run", "jog", "strafe", "crawl", "swim", "dance", "trot", "gallop",
@@ -110,7 +111,16 @@ def read_request(text: str, family: str, *, holding: tuple[str, ...] = (), ask: 
                 "Answer with JSON.")
     answer = ask(system, f"Body: {family}. Request: {text}", schema)
     held = tuple(dict.fromkeys([*holding, *answer.get("holding", [])]))
-    steps = [Step(s["action"], max(1, int(s.get("times", 1))), held, style_of(s.get("manner", ""))) for s in answer["steps"] if s["action"] in known]
+    steps: list[Step] = []
+    for s in answer["steps"]:
+        if s["action"] not in known:
+            continue
+        step = Step(s["action"], max(1, int(s.get("times", 1))), held, style_of(s.get("manner", "")))
+        last = steps[-1] if steps else None
+        if last is not None and (last.action, last.style) == (step.action, step.style):
+            steps[-1] = Step(last.action, min(5, last.times + step.times), held, last.style)    # "punch twice" read as two punches
+        else:
+            steps.append(step)
     if not steps:
         raise ValueError(f"no action found in {text!r}")
     return steps

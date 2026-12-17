@@ -108,3 +108,15 @@ def test_a_swing_jerky_by_nature_is_smooth_when_its_joins_add_no_jerk(monkeypatc
     monkeypatch.setattr(D, "seam_rough", lambda *a: seam)
     got = D.direct(spec, [D.Step("attack_strike", times=2), D.Step("block")], references={})
     assert got["checks"]["smooth"] is smooth and got["checks"]["no_glitch"] is True
+
+
+def test_one_movement_read_as_repeated_steps_is_one_step_with_a_count_and_stand_up_finds_get_up():
+    """Live, 17 December: 'Punch twice' came back as two punch steps, and 'stand up' as an action no source could make."""
+    again = lambda *a: {"holding": [], "steps": [{"action": "punch", "times": 1}, {"action": "punch", "times": 1}, {"action": "kick", "times": 1}]}  # noqa: E731
+    steps = D.read_request("Punch twice, then kick.", "humanoid", ask=again)
+    assert [(s.action, s.times) for s in steps] == [("punch", 2), ("kick", 1)]
+    mixed = lambda *a: {"holding": [], "steps": [{"action": "punch", "times": 2}, {"action": "kick", "times": 1}, {"action": "punch", "times": 1}]}  # noqa: E731
+    assert [(s.action, s.times) for s in D.read_request("x", "humanoid", ask=mixed)] == [("punch", 2), ("kick", 1), ("punch", 1)]   # not adjacent: kept
+    sneaky = lambda *a: {"holding": [], "steps": [{"action": "walk_forward", "manner": "sneakily"}, {"action": "walk_forward", "manner": ""}]}  # noqa: E731
+    assert len(D.read_request("x", "humanoid", ask=sneaky)) == 2                                                                  # another manner: kept
+    assert D.STAND_IN["stand_up"] == "get_up"
