@@ -54,6 +54,14 @@ def test_sword_attack_candidate_resolves_physical_side_and_builds_digit_grip_rig
     assert "maximum_grip_error" in source
 
 
+def test_a_studio_body_keeps_its_modeled_weapon_and_gets_no_second_copy() -> None:
+    source = (ROOT / "resources/adapters/retarget_humanoid_motion.py").read_text(encoding="utf-8")
+    start = source.index("    if not distal_components:")
+    branch = source[start:source.index("return _bind_socket_grip(", start)]
+    assert 'if EQUIPMENT.get("studio_character_spec"):' in branch
+    assert "return _bind_modeled_grip(obj, bone_name, group, distal_components)" in branch
+
+
 def test_public_hand_sockets_are_anatomical_despite_legacy_x_side_bone_suffixes() -> None:
     canonical = (ROOT / "resources/adapters/canonical_short_biped_worker.py").read_text(encoding="utf-8")
     blender = (ROOT / "resources/adapters/blender_worker.py").read_text(encoding="utf-8")

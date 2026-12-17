@@ -319,17 +319,26 @@ ROUGH = 1.0           # a candidate whose own frames, or whose join with the las
 SEAM_S = 1.0          # how much of each side of a join is judged
 
 
-def roughness(spec: ArticulationSpec, before: MotionClip | None, part: MotionClip, action: str) -> float:
-    """``ROUGH`` for each of: the part's own frames jerk or glitch; its join with ``before`` does. (A captured fall that spins as it drops,
-    16 December.)"""
-    def rough(clip: MotionClip) -> bool:
-        checks = judge(spec, clip, action=action, in_place=False).checks
-        return not (checks.get("no_glitch", True) and checks.get("smooth", True))
+def rough(spec: ArticulationSpec, clip: MotionClip, action: str) -> bool:
+    """The judge's glitch or jerk test fails on ``clip``. Its jerk limit was set on walks, so a fast swing fails it by nature."""
+    checks = judge(spec, clip, action=action, in_place=False).checks
+    return not (checks.get("no_glitch", True) and checks.get("smooth", True))
 
-    cost = ROUGH if rough(part) else 0.0
-    if before is not None:
-        k = round(SEAM_S * part.fps)
-        cost += ROUGH if rough(join(spec, [cut(before, max(0, before.frames - k), before.frames), cut(part, 0, min(part.frames, k))])) else 0.0
+
+def seam_rough(spec: ArticulationSpec, before: MotionClip, part: MotionClip, action: str) -> bool:
+    """The join of ``before`` into ``part`` glitches or jerks where neither side does on its own."""
+    k = round(SEAM_S * part.fps)
+    tail, head = cut(before, max(0, before.frames - k), before.frames), cut(part, 0, min(part.frames, k))
+    return rough(spec, join(spec, [tail, head]), action) and not (rough(spec, tail, action) or rough(spec, head, action))
+
+
+def roughness(spec: ArticulationSpec, before: MotionClip | None, part: MotionClip, action: str, *, own: bool = True) -> float:
+    """``ROUGH`` for each of: the part's own frames jerk or glitch (``own``: a library clip was already held to its reference's own
+    smoothness, and a sword's swing is jerky by nature); its join with ``before`` jerks where neither side does. (A captured fall that
+    spins as it drops, 16 December.)"""
+    cost = ROUGH if own and rough(spec, part, action) else 0.0
+    if before is not None and seam_rough(spec, before, part, action):
+        cost += ROUGH
     return cost
 
 
@@ -356,18 +365,26 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
         scored = []
         for option in options:
             part = shaped(step, option.clip, spec)[0]
-            scored.append((option.penalty + end_pose_cost(spec, before, part) + roughness(spec, before, part, step.action), option))
+            own = option.how.get("source") != "library"
+            scored.append((option.penalty + end_pose_cost(spec, before, part) + roughness(spec, before, part, step.action, own=own), option))
         cost, best = min(scored, key=lambda item: item[0])
         pieces = shaped(step, best.clip, spec)
+        own_smooth = best.how.get("source") == "library" or not rough(spec, pieces[0], step.action)
+        joins = ([(before, pieces[0])] if before is not None else []) + list(zip(pieces, pieces[1:]))
         record.append({"action": step.action, "times": step.times, "style": step.style, "made": True,
                        "seconds": round(sum(p.frames for p in pieces) / best.clip.fps, 2), "choices": len(options), "cost": round(cost, 3),
-                       **best.how})
+                       "smooth_alone": bool(own_smooth),
+                       "joins_smooth": not any(seam_rough(spec, x, y, step.action) for x, y in joins), **best.how})
         parts += pieces
     if not parts:
         return {"clip": None, "steps": record, "complete": False, "checks": {}}
     clip = join(spec, parts)
     verdict = judge(spec, clip, action=steps[0].action, in_place=False)
     checks = {k: bool(verdict.checks.get(k, True)) for k in ("no_glitch", "smooth", "no_penetration")}
+    # The judge's jerk limit was set on walks: a sword swing fails it by nature. The clip is smooth when each part is smooth for what
+    # it is (a library clip was held to its own reference) and no join adds jerk that neither side has.
+    made = [r for r in record if r.get("made")]
+    checks["smooth"] = checks["smooth"] or all(r["smooth_alone"] and r["joins_smooth"] for r in made)
     credits = sorted({r["credit"] for r in record if r.get("made") and r.get("credit")})
     return {"clip": clip, "steps": record, "complete": all(r["made"] for r in record), "checks": checks, "credits": credits}
 

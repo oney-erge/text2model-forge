@@ -85,7 +85,7 @@ def test_the_clip_that_continues_best_is_taken_and_a_clean_stand_in_beats_a_roug
         return [D.Candidate(rough, {"source": "capture"})] if step.action == "fall" else [D.Candidate(clean, {"source": "library"})]
 
     monkeypatch.setattr(D, "candidates", offered)
-    monkeypatch.setattr(D, "roughness", lambda spec_, before, part, action: D.ROUGH if part.frames < 20 else 0.0)
+    monkeypatch.setattr(D, "roughness", lambda spec_, before, part, action, own=True: D.ROUGH if own and part.frames < 20 else 0.0)
     got = D.direct(spec, [D.Step("fall")], references={})
     assert got["steps"][0]["shows"] == "die" and got["steps"][0]["choices"] == 2
 
@@ -96,3 +96,15 @@ def test_a_step_no_source_can_make_is_reported(monkeypatch):
     monkeypatch.setattr(D, "captured_rows", lambda: [])
     got = D.direct(spec, [D.Step("climb")], references={})
     assert got["clip"] is None and got["steps"] == [{"action": "climb", "times": 1, "made": False}] and got["complete"] is False
+
+
+@pytest.mark.parametrize(("source", "seam", "smooth"), [("library", False, True), ("capture", False, False), ("library", True, False)])
+def test_a_swing_jerky_by_nature_is_smooth_when_its_joins_add_no_jerk(monkeypatch, source, seam, smooth):
+    from types import SimpleNamespace
+
+    spec = make_rig("humanoid", "L2", seed=1)
+    monkeypatch.setattr(D, "candidates", lambda spec_, step, **_: [D.Candidate(_clip(spec, arm=(10, 30)), {"source": source})])
+    monkeypatch.setattr(D, "judge", lambda *a, **k: SimpleNamespace(checks={"no_glitch": True, "smooth": False, "no_penetration": True}))
+    monkeypatch.setattr(D, "seam_rough", lambda *a: seam)
+    got = D.direct(spec, [D.Step("attack_strike", times=2), D.Step("block")], references={})
+    assert got["checks"]["smooth"] is smooth and got["checks"]["no_glitch"] is True

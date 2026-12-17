@@ -431,10 +431,12 @@ def _bind_modeled_grip(
     # one per (vertex, group) pair.  Clearing every group first and re-adding a
     # single 1.0 influence keeps the weight sum at exactly 1.0 with one
     # influence, which is what blender_worker._skinning_report gates on.
-    for group in obj.vertex_groups:
-        group.remove(rigid)
-    hand_group.add(rigid, 1.0, "REPLACE")
-    obj.data.update()
+    # No branch past the hand bone: nothing to pin, the body's own weights carry the modeled weapon.
+    if rigid:
+        for group in obj.vertex_groups:
+            group.remove(rigid)
+        hand_group.add(rigid, 1.0, "REPLACE")
+        obj.data.update()
 
     obj["text2model_grip_corrective"] = "modeled_grip_rigid_bind_v1"
     obj["text2model_grip_bone"] = bone_name
@@ -555,6 +557,11 @@ def _build_articulated_grip(
             distal_components.append(component)
     distal_components.sort(key=len, reverse=True)
     if not distal_components:
+        if EQUIPMENT.get("studio_character_spec"):
+            # A Studio body already holds its equipment: D1 accepts no concept whose equipment check fails, and D2
+            # meshes that image. A fist welded to its sword shows no finger branches either, and the socket below then
+            # gave the goblin a second sword and a second shield beside the modeled ones (16 December).
+            return _bind_modeled_grip(obj, bone_name, group, distal_components)
         # Nothing past the hand bone to curl: the rigger ran the hand bone to the fingertips, or the hand is a mitten or
         # skinned to the forearm. Reviewer, 11 December: this stopped every character tried live in both motion modes.
         # The weapon rides a grip socket on the hand bone instead; the equipment binding gate still checks it follows
