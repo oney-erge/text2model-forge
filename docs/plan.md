@@ -132,6 +132,28 @@ comparison is published.
 Expect a modest audience: hundreds to a few thousand downloads a month, mostly game and tool developers who need animals,
 dragons or a licence they can ship. It is useful, and it is not a state-of-the-art claim.
 
+## Plan revision, 17 December, evening: finish the model, then deliver a character
+
+**Goal unchanged:** describe a character, say what it should do, get it delivered moving. The request side works (34 of 40 everyday
+requests, 9B reading). What stops a new character is the make chain after D2, not the motion model.
+
+**What the long run showed.** Loss never rose, but the gain per 10,000 steps fell from 0.030 to 0.002-0.003 (validation), training loss was
+flat from step 50,000, and the frozen exam did not rise from step 40,000 to 80,000 (43 and 40 of 52 on one seed; people 32 and 30 of 36
+against W2's 18-21; animals stuck at 10-12 of 16). The schedule held the full rate until step 204,000. The trainer is power-limited (23% of
+a step is the 450 W throttle), not code-limited; the power limit stays.
+
+| Order | What | State | GPU |
+| --- | --- | --- | --- |
+| **E1** | **Long run shortened to 130,000 steps** (`gpu_queue_long4.sh`): the decay runs from 110,500. Final exam on three seeds and new sentences. It can be extended later with `--steps` and `--resume` | running, ends ~22:00 | ~1 h |
+| **E2** | **The model as the director's third source**, the forty requests again (`w6c_queue.py`, `everyday-2`). CPU smoke: "walk forward, then wave" failed on a join and passes with the model's wave | queued | 0.2 h |
+| **E3** | **A character's paint starts from the generated mesh's own colours** (`--source-colors`). InstantMesh writes the concept's colours on its vertices, cleanup dropped them, and the concept image does not register on such a mesh (overlap 0.68-0.69, needs 0.80). An unseen vertex keeps its colour; only a vertex with no colour at all counts against the 8% gate. Addresses the mage's purple robe and dark sprites and the elf's and dwarf's coverage stop | built, checked in Blender on the elf; live in E4 | 0 |
+| **E4** | **Four fresh makes with every fix** (`w6c-*`), the knight on TRELLIS.2 geometry (`make --geometry trellis2.4b`; its InstantMesh sword detached) | queued after E2 | ~1 h |
+| **E5** | **SkinTokens' bones named** (hips, spine, arms, legs, hands) from hierarchy and position, then the retarget and the director use that rig. Template rig: joints inside the body on 0 of 5 characters; SkinTokens 3 of 5 | next, CPU | 0 |
+| **E6** | Open: two-handed weapons (one hand moves, the axe is welded to two); sprites optional when the goal is a GLB | after E4's results | 0 |
+
+**Parked, with the reason:** T1 anatomy training (SkinTokens rigs; T1 fails on the case it was built for), T3 as its own product (nothing in the
+working chain uses it), fitting the template rig to each mesh (only if E5 fails), more T2 training before E1's three-seed exam is read.
+
 ## Plan change, 16 December: make a spoken request work, then make the model good
 
 **The goal this serves:** say "swing the sword twice, then raise the shield and block", and the character does that, in order.
