@@ -609,3 +609,35 @@ def test_surface_wear_never_blocks_a_candidate() -> None:
     assert by_subject["seat"].kind == "style" and by_subject["seat"].severity == "minor"
     assert not by_subject["seat"].applies_to("D2")
     assert by_subject["drawer"].kind == "state" and by_subject["drawer"].severity == "major"
+
+
+def test_a_dwarf_with_a_two_handed_axe_is_not_asked_for_two_axes_a_walk_style_or_an_a_pose():
+    """Live W6b, 16 December: this checklist sent a finished, moving dwarf back to its concept ("only one axe is present",
+    "the asset is static, not an animation") and judged "relaxed A-pose" on a character that walks."""
+    brief = ("A stocky dwarf warrior with a long braided beard, a horned helmet and a two-handed axe, standing upright in a "
+             "relaxed A-pose with arms out from the body, whole body visible.")
+    requirements, dropped = build_requirements(brief, [
+        extracted("long braided beard", "part", "beard", "long braided"),
+        extracted("horned helmet", "part", "helmet", "horned"),
+        ExtractedRequirement(source="two-handed axe", kind="count", subject="axe", value="two-handed", count=2, side="none"),
+        extracted("standing upright", "part", "creature"),
+        extracted("Animation clips required: idle", "style", "creature", "idle animation"),
+        extracted("walk", "style", "creature", "walk animation"),
+        extracted("standing upright", "style", "creature", "upright creature"),
+        extracted("relaxed A-pose", "style", "creature", "relaxed a-pose creature"),
+        extracted("whole body visible", "style", "creature", "whole body visible creature"),
+    ], figure=True, title="Dwarf Warrior", must_have="Animation clips required: idle, walk.")
+    kept = {(item.kind, item.subject) for item in requirements if item.origin != "system"}
+    assert kept == {("part", "beard"), ("part", "helmet"), ("part", "axe")}
+    assert not any(item.kind == "count" for item in requirements)
+    assert sum("motion belongs" in item for item in dropped) == 2 and sum("about the picture" in item for item in dropped) == 4
+    assert any("describes the axe" in item for item in dropped)
+
+
+def test_a_number_joined_to_another_word_counts_nothing_and_a_legged_stool_still_counts_legs():
+    from text2model_forge.asset_judge import requested_counts
+
+    assert requested_counts("a three-legged stool") == {"leg": 3}
+    assert requested_counts("a two-handed blade") == {}
+    assert requested_counts("a knight with two blades and a four-wheeled cart") == {"blade": 2, "wheel": 4}
+    assert requested_counts("a two-bladed axe") == {"blade": 2}

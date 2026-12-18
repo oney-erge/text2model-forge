@@ -36,9 +36,13 @@ _FUNCTIONAL_STATES = {"closed", "open", "shut", "sealed", "lit", "unlit", "folde
                       "empty", "full", "sheathed", "drawn", "locked", "unlocked"}
 # Words about how the picture is presented rather than what the asset is.
 _PRESENTATION = re.compile(
-    r"\b(presentation|background|lighting|camera|studio|render(?:ed|ing)?|viewpoint|evenly\s+(?:lit|illuminated))\b",
+    r"\b(presentation|background|lighting|camera|studio|render(?:ed|ing)?|viewpoint|evenly\s+(?:lit|illuminated)"
+    # How the figure is posed for the picture: the delivered character walks and swings, and "relaxed A-pose" judged on
+    # that sent a finished dwarf back to its concept (17 December).
+    r"|[at]-pose|(?:whole|full)[\s-]+body|stand(?:s|ing)?\s+upright|arms\s+(?:out|away))\b",
     re.I,
 )
+_MOTION = re.compile(r"\banimat(?:ion|ions|ed)\b", re.I)
 
 # Which stages can show a requirement. Geometry stages are untextured, so material and color wait for paint.
 STAGES: dict[str, tuple[str, ...]] = {
@@ -262,13 +266,13 @@ def _requirement(kind: str, subject: str, *, value: str = "", count: int | None 
 
 def _counted_in(source: str, subject: str) -> int | None:
     """3 for ("three iron bands", "band"): a part named with a number above one is a count."""
-    from .asset_judge import _NUMBERS
+    from .asset_judge import _NUMBERS, number_of_another_word
 
     words = _singular(subject).split()
     if not words:
         return None
     match = re.search(rf"\b(\d+|{'|'.join(_NUMBERS)})\b(?:[\s-]+[a-z]+){{0,2}}[\s-]+{re.escape(words[-1])}", source, re.I)
-    if not match:
+    if not match or number_of_another_word(match.group(0), rf"{re.escape(words[-1])}\w*"):
         return None
     word = match.group(1).lower()
     number = int(word) if word.isdigit() else _NUMBERS[word]
@@ -325,6 +329,14 @@ def base_color_for(requirements: list[Requirement], description: str) -> str:
     return ""
 
 
+def _number_describes(source: str, subject: str) -> bool:
+    """The quote's number is joined to another word ("two-handed axe", "double" is not a number here)."""
+    from .asset_judge import _NUMBERS, number_of_another_word
+
+    match = re.search(rf"\b(?:\d+|{'|'.join(_NUMBERS)})-[a-z]+ed\b", source, re.I)
+    return bool(match) and number_of_another_word(match.group(0), rf"{re.escape(subject)}\w*")
+
+
 def _corrected(item: ExtractedRequirement, notes: list[str]) -> ExtractedRequirement:
     """The user's own words outrank the model's structured reading of them: a quote that says "left hand" cannot be
     recorded as right, "no helmet" cannot be a part, and "three" cannot be counted as two."""
@@ -341,7 +353,10 @@ def _corrected(item: ExtractedRequirement, notes: list[str]) -> ExtractedRequire
             rf"\b(?:no|without(?:\s+(?:a|an|any))?)\b(?:\s+\w+){{0,2}}?\s+{re.escape(subject[-1])}", _norm(item.source)):
         update["kind"] = "absent"
         notes.append(f"corrected: \"{item.source}\" asks for no {item.subject}")
-    if item.kind == "count" and subject:
+    if item.kind == "count" and subject and _number_describes(item.source, subject[-1]):
+        update.update(kind="part", count=0)             # "a two-handed axe" is one axe, held with two hands
+        notes.append(f"corrected: \"{item.source}\" describes the {item.subject}, it does not count it")
+    elif item.kind == "count" and subject:
         number = _counted_in(item.source, item.subject) or (1 if re.search(
             rf"\b(?:one|single|1)\b(?:\s+\w+){{0,2}}?\s+{re.escape(subject[-1])}", _norm(item.source)) else None)
         if number and item.count != number:
@@ -448,7 +463,8 @@ def build_requirements(
         if not _quoted(item.source, text):
             dropped.append(f"{label}: \"{item.source}\" is not in the brief")
             continue
-        if _singular(item.subject or "") in {"animation", "motion", "clip"} and item.kind in {
+        if (_singular(item.subject or "") in {"animation", "motion", "clip"}
+                or _MOTION.search(f"{item.subject} {item.value} {item.source}")) and item.kind in {
             "part", "count", "style", "state"
         }:
             # Clips belong to the D7 motion contract, not the D1 still-image checklist.

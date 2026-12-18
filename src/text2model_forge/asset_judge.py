@@ -57,11 +57,19 @@ _PARTS = {
 _PLURAL = {"shelf": "shelves"}
 
 
+def number_of_another_word(phrase: str, part_pattern: str) -> bool:
+    """"two-handed blade": the number is joined to "handed" and says nothing of how many blades. ("three-legged" counts legs.)"""
+    joined = re.match(rf"\s*(?:\d+|{'|'.join(_NUMBERS)})-([a-z]+ed)\b", phrase, re.I)
+    return bool(joined) and not re.fullmatch(part_pattern, joined.group(1), re.I)
+
+
 def requested_counts(text: str) -> dict[str, int]:
     """``{"leg": 3}`` for "a three-legged stool"; a part named with two different numbers is left out."""
     found: dict[str, set[int]] = {}
     for part, pattern in _PARTS.items():
         for match in re.finditer(rf"\b(\d+|{'|'.join(_NUMBERS)})[\s-]+(?:\w+[\s-]+)?(?:{pattern})\b", text, re.I):
+            if number_of_another_word(match.group(0), pattern):
+                continue
             word = match.group(1).lower()
             found.setdefault(part, set()).add(int(word) if word.isdigit() else _NUMBERS[word])
     return {part: values.pop() for part, values in found.items() if len(values) == 1}
