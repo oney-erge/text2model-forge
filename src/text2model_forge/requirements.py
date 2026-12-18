@@ -65,7 +65,10 @@ _PAINTED = {"stripe", "pattern", "logo", "emblem", "symbol", "decal", "marking",
 # Clothing on a bare shape: a long robe is a skirt-shaped body, and the judge saw "head, torso, arms, hands, legs" and no robe
 # (a mage, 17 December), which sent a good mesh back to its concept. A garment is judged where its surface shows.
 _WORN = {"robe", "cloak", "cape", "tunic", "dress", "gown", "skirt", "shirt", "trousers", "pants", "coat", "jacket", "vest",
-         "hood", "scarf", "sash", "clothing", "clothes", "outfit", "garment", "uniform", "hair", "beard"}
+         "hood", "scarf", "sash", "clothing", "clothes", "outfit", "garment", "uniform", "hair", "beard",
+         # an elf's "leather armour" read as missing on the same bare shape, the same evening; a helmet or a shield has a
+         # silhouette and stays with the shape
+         "armour", "armor", "boot", "glove", "gauntlet", "bracer", "belt", "legging"}
 _SURFACE_STAGES = ("D1", "D8", "D10")
 _SEVERITY: dict[str, Severity] = {
     "part": "critical", "count": "critical", "placement": "critical", "absent": "major", "material": "major",

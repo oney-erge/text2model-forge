@@ -659,4 +659,8 @@ def test_a_garment_is_judged_where_its_surface_shows_and_a_quality_is_not_a_part
     assert any("a quality of the whole" in item for item in dropped)
     for worn in ("robe", "hair"):
         assert [stage for stage in ("D1", "D2", "D3", "D8", "D10") if by[worn].applies_to(stage)] == ["D1", "D8", "D10"]
+    elf, _ = build_requirements("A slender elf ranger in a green hooded cloak and leather armour, with a horned helmet.", [
+        extracted("leather armour", "part", "leather armour"), extracted("horned helmet", "part", "helmet", "horned")], figure=True, title="Elf")
+    stages = {item.subject: [s for s in ("D2", "D3", "D8") if item.applies_to(s)] for item in elf if item.kind == "part"}
+    assert stages["leather armour"] == ["D8"] and stages["helmet"] == ["D2", "D3"]            # a helmet has a silhouette
     assert [stage for stage in ("D1", "D2", "D3", "D8", "D10") if by["staff"].applies_to(stage)] == ["D1", "D2", "D3", "D10"]   # a held thing has a shape
