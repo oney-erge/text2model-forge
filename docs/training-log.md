@@ -1248,3 +1248,23 @@ One seed moves by a few cases without the model changing: the two W2 seeds diffe
 The cases that fail at both: forge-l1-01 walk, the mannequin's strike and jump, the bird's land, the quadruped's bite, sit and trot. The rest change
 sides between the two exams. By the plan's table: not rising on one seed, loss still falling, no sign the model is too small, so **let it finish**; the
 release test (two of three seeds, new sentences) runs on the final model.
+
+### The long run, shortened to 130,000 steps: final exams (17 December, 22:10)
+
+Shortened at step 106,764 (training loss flat from step 50,000; the frozen exam flat from step 40,000: 43, 40, 42, 41 on one seed at steps 40,000, 80,000,
+120,000 and 130,000; the schedule would have held the full rate until 204,000). Validation loss 0.0953 at 100,000, 0.0906 at 120,000, **0.0870** at
+130,000: the decay's 20,000 steps gave more than the 40,000 before them. `m4-queue/e1_report.py` builds this table (`e1-report.md`):
+
+| Model | Known, three seeds, current rules | New sentences | People, new | Creatures, new |
+| --- | ---: | ---: | ---: | ---: |
+| **Long run (130,000 steps)** | **44 of 52** | **83 of 156 (53%)** | 54 of 108 (50%) | 29 of 48 (60%) |
+| W2 seed 0 | 31 | 60 (38%) | 33% | 50% |
+| W2 seed 1 | 36 | 63 (40%) | 35% | 52% |
+| R4' (best before) | 40 | 50 (32%) | 27% | 44% |
+
+Gates: release candidate at 46 known, 60% new. Both missed, by 2 cases and 11 sentences. Known: people 29 of 36, animals 15 of 16. The eight misses: the
+held-out mannequin's strike, fall, jump and wave; the warrior's fall; both L1 bodies' turn; the dragon's landing.
+
+New sentences by action, where the long run is under half: **turn 0 of 12 (W2 also 0 of 12)**, fall 4 of 12, walk in place 4 of 12, jump 5 of 12; glides,
+dives and landings of bird and dragon. Up against W2: walk forward 10 of 12 (5), run 7 (4), idle 10 (7), walk in place 4 (0). Down: strike 8 of 12 (12).
+Turn alone is 12 sentences and 2 known cases: a score of zero from every model points at the rule or the data, not at how long it trained.
