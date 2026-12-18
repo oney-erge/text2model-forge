@@ -403,9 +403,13 @@ class AutonomyMixin:
 
     def _surface_allowed_operations(self, run: StudioRun, stage: StudioStageState) -> set[str]:
         """Offer only repairs that can affect this backend and this attempt."""
+        # Going back to the concept is for a concept that shows the wrong colour or material. When the concept passed what
+        # fails here, the paint lost it: an elf's mesh, rig and motion were thrown away because its leather armour came out
+        # "flat, reddish-brown" at D8, a requirement the concept had passed (17 December).
+        route = set() if self._concept_passed_what_fails_here(run, stage) else {"route.concept"}
         if self._stage_settings(run, "D8").get("backend", "views") == "trellis2":
-            return {"surface.retexture", "route.concept"}
-        allowed = {"surface.repaint", "route.concept"}
+            return {"surface.retexture"} | route
+        allowed = {"surface.repaint"} | route
         report = self._find_evidence(stage, f"d8-i{stage.iteration:02d}-validation")
         if report is None or report.metrics.get("role") != "surface_validation":
             return allowed
@@ -426,6 +430,17 @@ class AutonomyMixin:
         except (OSError, ValueError, AttributeError):
             pass  # Missing, changed or malformed evidence cannot justify a retry.
         return allowed
+
+    @staticmethod
+    def _concept_passed_what_fails_here(run: StudioRun, stage: StudioStageState) -> bool:
+        """Every requirement failing at this stage passed on the approved concept (and at least one fails here)."""
+        from .requirements import current_results
+
+        failed = {item.requirement_id for item in current_results(stage) if item.result == "fail"}
+        if not failed:
+            return False
+        concept = {item.requirement_id: item.result for item in current_results(run.stage("D1"))}
+        return all(concept.get(requirement) == "pass" for requirement in failed)
 
     def _anchored_surface_repairs(self, run: StudioRun, stage: StudioStageState) -> set[str]:
         """recolor_part and exclude_region, when a failed colour or material requirement has a located anchor."""

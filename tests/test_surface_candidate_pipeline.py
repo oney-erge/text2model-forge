@@ -516,6 +516,35 @@ def test_reprojection_is_offered_only_after_verified_registration(tmp_path: Path
     assert "surface.reproject" in coordinator._surface_allowed_operations(run, stage)
 
 
+def test_the_concept_is_not_redrawn_for_what_the_paint_lost(tmp_path: Path) -> None:
+    """Live, 17 December: an elf's leather armour passed on its concept and came out flat at D8; the judge went back to D1 and
+    threw away a mesh, a rig and motion that had all passed."""
+    from text2model_forge.requirements import RequirementResult
+    from text2model_forge.studio_pipeline import StudioCoordinator
+    from text2model_forge.studio_store import StudioStore
+
+    store = StudioStore(tmp_path)
+    run = store.create("leather", "An elf in leather armour")
+    stage = run.stage("D8")
+    stage.iteration = 1
+    coordinator = object.__new__(StudioCoordinator)
+    coordinator.store = store
+    coordinator._stage_settings = lambda *_: {"backend": "views"}
+
+    def verdict(stage_id: str, result: str) -> RequirementResult:
+        return RequirementResult(requirement_id="req_material_armour_leather", stage_id=stage_id, result=result, iteration=1)
+
+    assert "route.concept" in coordinator._surface_allowed_operations(run, stage)            # nothing judged yet
+    stage.requirement_results = [verdict("D8", "fail")]
+    assert "route.concept" in coordinator._surface_allowed_operations(run, stage)            # the concept was not judged on it
+    run.stage("D1").requirement_results = [verdict("D1", "fail")]
+    assert "route.concept" in coordinator._surface_allowed_operations(run, stage)            # the concept shows it wrong: redraw
+    run.stage("D1").requirement_results = [verdict("D1", "pass")]
+    assert coordinator._surface_allowed_operations(run, stage) == {"surface.repaint"}        # the paint lost it: repaint
+    coordinator._stage_settings = lambda *_: {"backend": "trellis2"}
+    assert coordinator._surface_allowed_operations(run, stage) == {"surface.retexture"}
+
+
 def test_projection_repairs_are_offered_only_where_they_can_act(tmp_path: Path, monkeypatch) -> None:
     """recolor_part and exclude_region need a registration with its crop box and a failed colour requirement with a
     located anchor; fill_hidden needs surface no camera saw (plan N.4 item 5)."""
