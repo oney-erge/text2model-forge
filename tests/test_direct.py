@@ -154,3 +154,18 @@ def test_a_join_that_turns_a_joint_faster_than_either_side_is_rough_even_between
     assert D.seam_rough(spec, tail, head, "gallop") is False   # 40 is not 1.25 times 36
     joined = 50.0
     assert D.seam_rough(spec, tail, head, "gallop") is True
+
+
+def test_walking_on_the_spot_can_be_asked_for_and_is_made_in_place():
+    """17 December: three new exam sentences ("walks as if on a treadmill") had no action to be read as."""
+    assert "walk_in_place" in D.actions_for("humanoid") and "walk_in_place" not in D.actions_for("serpent")
+    assert D.known_sentence("humanoid", "walk_in_place") == "A person walks in place."
+    seen = {}
+    steps = D.read_request("Walking on the spot without going anywhere.", "humanoid",
+                           ask=lambda system, user, schema: seen.update(system=system) or {"holding": [], "steps": [{"action": "walk_in_place", "times": 1}]})
+    assert [s.action for s in steps] == ["walk_in_place"] and "- walk_in_place: " in seen["system"]
+    spec = make_rig("humanoid", "L2", seed=1)
+    got = D.direct(spec, steps)
+    assert got["complete"] and got["steps"][0]["source"] == "library"
+    path = got["clip"].root_translation
+    assert np.ptp(path[:, :2], axis=0).max() < 0.15 * 1.8                       # it stays where it is

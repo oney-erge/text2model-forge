@@ -75,8 +75,13 @@ class Candidate:
     penalty: float = 0.0                      # how much worse a source is for this step, before the join is weighed
 
 
+# A delivered form of an action that people ask for by its own name: the taxonomy has no entry for it, the exam and the library do.
+FORMS = {"walk_in_place": "walk_forward"}
+
+
 def actions_for(family: str) -> list[str]:
-    return [name for name, action in T.ACTIONS.items() if family in action.tier and name in MEANS]
+    names = [name for name, action in T.ACTIONS.items() if family in action.tier and name in MEANS]
+    return names + [form for form, base in FORMS.items() if base in names and form in MEANS]
 
 
 def style_of(text: str) -> str:
@@ -128,6 +133,8 @@ def read_request(text: str, family: str, *, holding: tuple[str, ...] = (), ask: 
 
 def known_sentence(family: str, action: str, style: str = "neutral") -> str:
     """The sentence the motion model learned for the action."""
+    if action == "walk_in_place":
+        return f"{T.FAMILY_SUBJECT.get(family, 'A creature')} walks in place."          # the caption the training data has
     moves = T.ACTIONS[action].locomotion
     return T.caption(family, action, style=style, direction="" if action == "walk_backward" or not moves else "forward")
 
@@ -232,7 +239,7 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
         from .manifest import _load_window, data_root, retarget_window
 
         adverb = T.STYLES[step.style][1] if step.style in T.STYLES else ""
-        travels = T.ACTIONS[step.action].locomotion and step.action != "walk_in_place"
+        travels = step.action not in FORMS and T.ACTIONS[step.action].locomotion
         pool = [r for r in captured_rows() if r["action"] == step.action and (not adverb or adverb in r["caption"])
                 and not (travels and " in place" in r["caption"])]          # a run asked for goes somewhere
         tried = 0
