@@ -42,6 +42,7 @@ _PRESENTATION = re.compile(
     r"|[at]-pose|(?:whole|full)[\s-]+body|stand(?:s|ing)?\s+upright|arms\s+(?:out|away))\b",
     re.I,
 )
+_QUALITIES = {"proportion", "silhouette", "shape", "size", "scale", "look", "appearance", "style", "build", "posture", "pose"}
 _MOTION = re.compile(r"\banimat(?:ion|ions|ed)\b", re.I)
 
 # Which stages can show a requirement. Geometry stages are untextured, so material and color wait for paint.
@@ -61,6 +62,10 @@ STAGES: dict[str, tuple[str, ...]] = {
 # Features made of paint: a bare shape cannot show a stripe, so judging it there only cost retries (live, 30 November).
 _PAINTED = {"stripe", "pattern", "logo", "emblem", "symbol", "decal", "marking", "lettering", "letter", "text", "number",
             "motif", "spot", "dot"}
+# Clothing on a bare shape: a long robe is a skirt-shaped body, and the judge saw "head, torso, arms, hands, legs" and no robe
+# (a mage, 17 December), which sent a good mesh back to its concept. A garment is judged where its surface shows.
+_WORN = {"robe", "cloak", "cape", "tunic", "dress", "gown", "skirt", "shirt", "trousers", "pants", "coat", "jacket", "vest",
+         "hood", "scarf", "sash", "clothing", "clothes", "outfit", "garment", "uniform", "hair", "beard"}
 _SURFACE_STAGES = ("D1", "D8", "D10")
 _SEVERITY: dict[str, Severity] = {
     "part": "critical", "count": "critical", "placement": "critical", "absent": "major", "material": "major",
@@ -89,7 +94,8 @@ class Requirement(StrictModel):
     @property
     def painted(self) -> bool:
         words = self.subject.replace("_", " ").split()
-        return self.kind in {"part", "count", "placement"} and bool(words) and words[-1] in _PAINTED
+        return self.kind in {"part", "count", "placement"} and bool(words) and (
+            words[-1] in _PAINTED or (self.kind == "part" and words[-1] in _WORN))
 
     def applies_to(self, stage_id: str) -> bool:
         return stage_id in (_SURFACE_STAGES if self.painted else STAGES[self.kind])
@@ -476,6 +482,9 @@ def build_requirements(
         if item.kind == "style" and set(_norm(item.value or item.subject).split()) <= set(_norm(_opening(brief)).split()):
             dropped.append(f"{label}: names the object, not a style")
             continue
+        if item.kind == "part" and _singular(item.subject or "") in _QUALITIES:
+            dropped.append(f"{label}: a quality of the whole, not one of its parts")
+            continue
         if item.kind == "part":
             subject = _singular(item.subject or "object")
             names = [_singular(word) for word in title.split()]
@@ -503,7 +512,7 @@ def build_requirements(
         quality = (item.kind == "state" and not set(_norm(item.value).split()) & _FUNCTIONAL_STATES) or item.kind == "style"
         thing = _singular(item.subject or "")
         # "A simple crossguard" must still require the crossguard: the quality is style, the part is a part.
-        if quality and thing and noun and thing != noun and thing not in _NOT_A_THING and thing not in {
+        if quality and thing and noun and thing != noun and thing not in _NOT_A_THING and thing not in _QUALITIES and thing not in {
                 "style", "design", "object", "asset", "look", "joinery", "presentation", "character", "game"}:
             add(_requirement("part", thing, source=item.source, figure=figure))
         if item.kind == "state" and quality:

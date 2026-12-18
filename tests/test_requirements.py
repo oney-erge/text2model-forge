@@ -641,3 +641,22 @@ def test_a_number_joined_to_another_word_counts_nothing_and_a_legged_stool_still
     assert requested_counts("a two-handed blade") == {}
     assert requested_counts("a knight with two blades and a four-wheeled cart") == {"blade": 2, "wheel": 4}
     assert requested_counts("a two-bladed axe") == {"blade": 2}
+
+
+def test_a_garment_is_judged_where_its_surface_shows_and_a_quality_is_not_a_part():
+    """Live, 17 December: 'has a red robe' asked on the bare grey shape sent a mage's good mesh back to its concept, and
+    'realistic proportions' became the part 'has a proportion'."""
+    brief = "A woman mage in a long red robe with short dark hair, realistic proportions, holding a wooden staff."
+    requirements, dropped = build_requirements(brief, [
+        extracted("long red robe", "part", "robe", "red"),
+        extracted("short dark hair", "part", "hair", "dark"),
+        extracted("wooden staff", "part", "staff", "wooden"),
+        extracted("realistic proportions", "part", "proportion"),
+        extracted("realistic proportions", "style", "proportion", "realistic"),
+    ], figure=True, title="Mage")
+    by = {item.subject: item for item in requirements if item.kind == "part"}       # the staff also has a material row
+    assert "proportion" not in by
+    assert any("a quality of the whole" in item for item in dropped)
+    for worn in ("robe", "hair"):
+        assert [stage for stage in ("D1", "D2", "D3", "D8", "D10") if by[worn].applies_to(stage)] == ["D1", "D8", "D10"]
+    assert [stage for stage in ("D1", "D2", "D3", "D8", "D10") if by["staff"].applies_to(stage)] == ["D1", "D2", "D3", "D10"]   # a held thing has a shape
