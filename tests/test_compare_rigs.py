@@ -53,3 +53,16 @@ def test_joints_come_from_the_bind_matrices_and_outside_ones_are_named(tmp_path)
     assert np.allclose(rig["joints"][0], inside[0], atol=1e-6) and rig["parents"] == [-1, 0, 0, 0]
     result = compare_rigs.check(rig)
     assert (result["inside"], result["joints"], result["outside"], result["pass"]) == (3, 4, ["joint3"], False)
+
+
+def test_a_joint_at_the_centre_of_a_thick_body_is_enclosed_though_not_surrounded():
+    """The stocky dwarf, 17 December: its spine was inside its torso and farther than 0.15 body heights from its own skin."""
+    import trimesh
+
+    box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))                # as thick as it is tall
+    joints = np.array([[0.0, 0.0, 0.0], [0.0, 0.45, 0.0], [0.0, 0.7, 0.0], [0.9, 0.0, 0.0]])
+    assert compare_rigs.enclosed(box.vertices, box.faces, joints).tolist() == [True, True, False, False]
+    got = compare_rigs.check({"vertices": np.asarray(box.vertices), "faces": np.asarray(box.faces), "joints": joints[:2],
+                              "names": ["centre", "under the skin"], "parents": [None, 0]})
+    assert got["enclosed"] == 2 and got["enclosed_pass"] and got["not_enclosed"] == []
+    assert "centre" in got["outside"] and not got["pass"]              # the data's test, unchanged, still says outside
