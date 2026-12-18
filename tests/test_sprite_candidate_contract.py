@@ -168,3 +168,18 @@ def test_the_rig_worker_takes_measured_landmarks_and_holds_them_to_order_and_sid
 
     block = worker[worker.index("    landmarks = {\n        \"hips\": point("):worker.index("    measured_problems: list[str] = []")]
     assert all(f'"{name}": point(' in block for name in NAMES) and block.count(": point(") == len(NAMES)     # the same 26 names
+
+
+def test_a_light_paint_over_the_meshs_own_colours_is_not_a_paint_that_did_nothing(tmp_path: Path) -> None:
+    import json
+
+    namespace = runpy.run_path(str(ROOT / "resources/adapters/bake_surface.py"), run_name="bake_surface_contract")
+    has_source = namespace["_baseline_has_source_colours"]
+    report = tmp_path / "semantic_surface_baseline.json"
+    assert has_source(report) is False                                      # no report: the old rule
+    report.write_text(json.dumps({"source_colours": {"status": "not_the_same_body"}}), encoding="utf-8")
+    assert has_source(report) is False
+    report.write_text(json.dumps({"source_colours": {"status": "transferred"}}), encoding="utf-8")
+    assert has_source(report) is True
+    source = (ROOT / "resources/adapters/bake_surface.py").read_text(encoding="utf-8")
+    assert 'if image_metrics["mean_absolute_paint_delta"] < MINIMUM_PAINT_DELTA and not base_is_source:' in source

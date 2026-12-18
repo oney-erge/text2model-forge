@@ -245,6 +245,15 @@ def _run_blender(command: list[str], *, work: Path) -> None:
 MINIMUM_PAINT_DELTA = 8.0
 
 
+def _baseline_has_source_colours(report_path: Path) -> bool:
+    """The baseline step carried the generated mesh's colours onto the body (``prepare_semantic_surface_baseline``)."""
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (report.get("source_colours") or {}).get("status") == "transferred"
+
+
 def _difference(first: Image.Image, second: Image.Image) -> float:
     """Mean colour change over the pixels the object covers, not over the empty frame around it."""
     left = first.convert("RGBA").resize(second.size, Image.Resampling.LANCZOS)
@@ -500,7 +509,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             }
         )
     rejected_atlases = [record["object"] for record in atlas_records if not record["production_eligible"]]
-    if image_metrics["mean_absolute_paint_delta"] < MINIMUM_PAINT_DELTA:
+    # A paint that changes little failed a body whose base coat was a guess. A base coat taken from the generated mesh's own
+    # colours is already the approved concept's: a light paint over it is the intended result, not a paint that did nothing.
+    base_is_source = _baseline_has_source_colours(baseline_report)
+    if image_metrics["mean_absolute_paint_delta"] < MINIMUM_PAINT_DELTA and not base_is_source:
         failures.append("paint_did_not_materially_change_surface")
     if image_metrics["maximum_alpha_mismatch_pixels"] != 0:
         failures.append("paint_changed_geometry_silhouette")
@@ -513,6 +525,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if not provenance.get("controlnet_sha256"):
         failures.append("controlnet_hash_not_registered")
 
+    image_metrics["base_coat_from_generated_mesh"] = base_is_source
     report = {
         "schema_version": 1,
         "stage": "text2model_surface_master",
