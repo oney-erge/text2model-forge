@@ -154,3 +154,17 @@ def test_the_paint_baseline_takes_the_generated_meshs_colours_and_unseen_vertice
     assert names == {'"Text2ModelSourceColor"'}                                               # both scripts name the same attribute
     bake = (ROOT / "resources/adapters/bake_surface.py").read_text(encoding="utf-8")
     assert 'or prior_baseline.get("source_colours_sha256") != expected_colours' in bake      # a baseline made without them is rebuilt
+
+
+def test_the_rig_worker_takes_measured_landmarks_and_holds_them_to_order_and_sides_not_mirror_symmetry() -> None:
+    """Rebuilt in Blender on four live characters (17 December): all 21 joints truly inside on the elf and the dwarf, 20 on the
+    knight, 19 on the mage, against 11, 9, 6 and 16 with the fixed proportions."""
+    worker = (ROOT / "resources/adapters/blender_worker.py").read_text(encoding="utf-8")
+    assert 'measured_landmarks = parameters.get("landmarks")' in worker
+    assert '"method": "measured_skeleton_v1" if measured is not None else "bounded_short_biped_proportions_v1",' in worker
+    assert "not measured_problems if measured is not None else maximum_symmetry_error <= max(extents) * 1e-6" in worker
+    assert 'raise ValueError(f"measured landmarks must be exactly {sorted(landmarks)}")' in worker
+    from text2model_forge.articulation.biped_landmarks import NAMES
+
+    block = worker[worker.index("    landmarks = {\n        \"hips\": point("):worker.index("    measured_problems: list[str] = []")]
+    assert all(f'"{name}": point(' in block for name in NAMES) and block.count(": point(") == len(NAMES)     # the same 26 names

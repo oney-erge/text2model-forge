@@ -47,6 +47,7 @@ def build_overrides(
     extra: dict[str, Any] | None = None,
     motions: list[str] | None = None,
     geometry: str | None = None,
+    rig: str | None = None,
 ) -> dict[str, Any]:
     """The settings Studio's New Project form would build, plus the options ``make`` adds on top. ``geometry`` is this
     run's image-to-3D backend (a worker of this machine, e.g. ``trellis2.4b``); the machine's default is not changed."""
@@ -67,6 +68,10 @@ def build_overrides(
     if geometry:
         parameters = {stage: dict(values) for stage, values in (overrides.get("stage_parameters") or {}).items()}
         parameters["D2"] = {**parameters.get("D2", {}), "backend": geometry, "worker_id": geometry}
+        overrides["stage_parameters"] = parameters
+    if rig:                                   # where the rig's joints come from: "proportions" or a learned rigger
+        parameters = {stage: dict(values) for stage, values in (overrides.get("stage_parameters") or {}).items()}
+        parameters["D4"] = {**parameters.get("D4", {}), "landmarks": rig}
         overrides["stage_parameters"] = parameters
     return overrides
 

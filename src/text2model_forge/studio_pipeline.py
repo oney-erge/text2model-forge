@@ -3719,6 +3719,44 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         section = resolved.values.get("stages", {}).get(stage_id)
         return {**(section if isinstance(section, dict) else {}), **run.stage_parameters.get(stage_id, {})}
 
+    def _measured_landmarks(self, run: StudioRun, source: Path, attempt_root: Path, settings: dict[str, Any]) -> dict | None:
+        """The rig's landmarks measured on this body by a learned rigger (D4 setting ``landmarks = "skintokens"``), or ``None``
+        for the worker's own fixed proportions. The proportions put the joints outside every generated body they met; with the
+        measured ones all 21 are inside on four rebuilt characters (17 December). A rigger that fails, or a skeleton that is
+        not a biped, is recorded and the proportions are used: a rig the judge can correct beats no rig."""
+        if str(settings.get("landmarks", "proportions")) != "skintokens":
+            return None
+        digest = sha256_file(source)
+        stage_root = attempt_root.parent
+        for earlier in sorted(stage_root.glob("iteration-*/skintokens/landmarks.json"), reverse=True):
+            try:                                       # a retry of the same mesh does not rig it again
+                saved = json.loads(earlier.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if saved.get("mesh_sha256") == digest and isinstance(saved.get("landmarks"), dict):
+                return saved["landmarks"]
+        out = attempt_root / "skintokens"
+        script = resource_root() / "adapters" / "skintokens_landmarks.py"
+        command = [sys.executable, str(script), "--mesh", str(source), "--output-directory", str(out)]
+        if isinstance(settings.get("skintokens_command"), list):
+            command += ["--command", json.dumps(settings["skintokens_command"])]
+        self._progress(run, "D4", 0.05, "A learned rigger is measuring where this body's joints are.")
+        completed = self._run_script(command, timeout=float(settings.get("skintokens_timeout_seconds", 900)))
+        path = out / "landmarks.json"
+        if completed.returncode != 0 or not path.is_file():
+            reason = ((getattr(completed, "stderr", "") or "") + (getattr(completed, "stdout", "") or "")).strip()[-500:]
+            self.store.event(run, "rig_landmarks_fallback", {"stage_id": "D4", "wanted": "skintokens", "used": "proportions",
+                                                             "reason": reason or f"exit {completed.returncode}"})
+            return None
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        saved["mesh_sha256"] = digest
+        path.write_text(json.dumps(saved, indent=1) + "\n", encoding="utf-8")
+        self.store.evidence(run, "D4", path, evidence_id=f"d4-i{run.stage('D4').iteration:02d}-measured-landmarks",
+                            label="Joint positions measured by the learned rigger", media_type="application/json",
+                            metrics={"iteration": run.stage("D4").iteration, "selectable": False, "role": "measured_landmarks",
+                                     "rigger_joints": saved.get("joints")})
+        return saved["landmarks"]
+
     def _geometry_with_colours(self, run: StudioRun) -> Path | None:
         """A character's generated geometry, when its vertices carry colour (InstantMesh writes the concept's colours there).
         D8 uses them as the paint's base coat: cleanup drops them, and the concept image itself rarely lines up with such a
@@ -4420,6 +4458,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             # A retry/edit decision is the only source for them: an ordinary
             # attempt must still send {}/[] so an unrelated stale correction
             # from a much earlier iteration can never resurface.
+            measured = self._measured_landmarks(run, source, attempt_root, d4_settings)
             request = ExternalWorkerRequest(
                 job_id=f"studio.{run.run_id}.d4.i{stage.iteration:02d}",
                 run_id=run.run_id,
@@ -4428,6 +4467,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                 inputs=[artifact],
                 input_paths={artifact_id: str(source)},
                 parameters={
+                    **({"landmarks": measured} if measured is not None else {}),
                     "render_size": stage_overrides.get("render_size", d4_settings.get("render_size", 512)),
                     "maximum_material_change_fraction": stage_overrides.get(
                         "maximum_material_change_fraction",

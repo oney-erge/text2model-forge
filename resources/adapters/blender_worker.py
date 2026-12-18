@@ -668,7 +668,10 @@ def _nearest_vertex(points: list[Vector], target: Vector) -> tuple[int, Vector, 
 
 def infer_short_biped_landmarks(
     normalized_adjustments: dict[str, list[float]] | None = None,
+    measured: dict[str, list[float]] | None = None,
 ) -> dict[str, object]:
+    """The rig's landmarks: fixed fractions of the bounding box, or ``measured`` world positions (a learned rigger's joints
+    read by ``articulation.biped_landmarks``; the fractions put the joints outside every generated body they met)."""
     objects = _mesh_objects()
     if len(objects) != 1:
         raise ValueError("short-biped landmark inference requires exactly one mesh object")
@@ -743,6 +746,25 @@ def infer_short_biped_landmarks(
         "foot_r": point(0.15, -0.04, 0.055),
         "toe_r": point(0.15, -0.43, 0.035),
     }
+    measured_problems: list[str] = []
+    if measured is not None:
+        if set(measured) != set(landmarks):
+            raise ValueError(f"measured landmarks must be exactly {sorted(landmarks)}")
+        margin = extents.z * 0.05
+        for name, values in measured.items():
+            if not isinstance(values, (list, tuple)) or len(values) != 3 or not all(math.isfinite(float(v)) for v in values):
+                raise ValueError(f"measured landmark {name} must be three finite numbers")
+            place = Vector(tuple(float(v) for v in values))
+            if any(place[axis] < minimum[axis] - margin or place[axis] > maximum[axis] + margin for axis in range(3)):
+                measured_problems.append(f"{name} is outside the body's bounds")
+            landmarks[name] = place
+        for lower, upper in (("ankle_l", "knee_l"), ("knee_l", "hip_l"), ("ankle_r", "knee_r"), ("knee_r", "hip_r"),
+                             ("hips", "chest"), ("chest", "neck"), ("neck", "head")):
+            if landmarks[lower].z >= landmarks[upper].z:
+                measured_problems.append(f"{lower} is not below {upper}")
+        for name in ("shoulder", "wrist", "hip", "ankle"):
+            if landmarks[f"{name}_l"].x >= landmarks[f"{name}_r"].x:
+                measured_problems.append(f"{name}_l is not on the -x side of {name}_r")
     adjustments = normalized_adjustments or {}
     unknown = sorted(set(adjustments) - set(landmarks))
     if unknown:
@@ -790,10 +812,14 @@ def infer_short_biped_landmarks(
         symmetry_errors.append(abs(left.y - right.y))
         symmetry_errors.append(abs(left.z - right.z))
     maximum_symmetry_error = max(symmetry_errors, default=0.0)
-    landmark_gate_passed = upright_gate_passed and maximum_symmetry_error <= max(extents) * 1e-6
+    # Fixed fractions are mirror images by construction; a measured body is not, and is held to order and sides instead.
+    landmark_gate_passed = upright_gate_passed and (
+        not measured_problems if measured is not None else maximum_symmetry_error <= max(extents) * 1e-6
+    )
     return {
         "schema_version": 1,
-        "method": "bounded_short_biped_proportions_v1",
+        "method": "measured_skeleton_v1" if measured is not None else "bounded_short_biped_proportions_v1",
+        "measured_problems": measured_problems,
         "normalized_adjustments": adjustments,
         "coordinate_system": "Blender Z-up; X left/right; -Y semantic front",
         "bounds": {"minimum": list(minimum), "maximum": list(maximum), "extents": list(extents)},
@@ -802,7 +828,7 @@ def infer_short_biped_landmarks(
         "confidence": {
             "anatomy_family": 0.8,
             "bilateral_symmetry": 1.0,
-            "internal_joint_centers": 0.55,
+            "internal_joint_centers": 0.8 if measured is not None else 0.55,
             "functional_contacts": 0.6,
         },
         "upright_gate_passed": upright_gate_passed,
@@ -970,13 +996,15 @@ def _run_short_biped_rig_probe(
     maximum_material_change_fraction: float,
     landmark_adjustments: dict[str, list[float]],
     weight_adjustments: list[dict[str, object]],
+    measured_landmarks: dict[str, list[float]] | None = None,
 ) -> tuple[list[dict[str, object]], dict[str, object], list[str]]:
     obj = _mesh_objects()[0]
     coordinate_digest_before = _mesh_coordinate_digest(obj)
     topology_digest_before = _mesh_topology_digest(obj)
-    landmark_report = infer_short_biped_landmarks(landmark_adjustments)
+    landmark_report = infer_short_biped_landmarks(landmark_adjustments, measured_landmarks)
     if not bool(landmark_report["landmark_gate_passed"]):
-        raise RuntimeError("short-biped landmark proposal failed its automatic gate")
+        raise RuntimeError("short-biped landmark proposal failed its automatic gate"
+                           + (": " + "; ".join(landmark_report["measured_problems"]) if landmark_report["measured_problems"] else ""))
     armature = _create_short_biped_armature(landmark_report)
     skinning_report = _bind_short_biped_weights_bone_heat(obj, armature)
     if weight_adjustments:
@@ -2595,6 +2623,9 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
             str(name): list(values) if isinstance(values, list) else values
             for name, values in raw_landmark_adjustments.items()
         }
+        measured_landmarks = parameters.get("landmarks")
+        if measured_landmarks is not None and not isinstance(measured_landmarks, dict):
+            raise ValueError("landmarks must be an object of name to [x, y, z]")
         raw_weight_adjustments = parameters.get("weight_adjustments", [])
         if not isinstance(raw_weight_adjustments, list):
             raise ValueError("weight_adjustments must be an array")
@@ -2606,6 +2637,7 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
             maximum_material_change_fraction=comparison_threshold,
             landmark_adjustments=landmark_adjustments,
             weight_adjustments=weight_adjustments,
+            measured_landmarks=measured_landmarks,
         )
         outputs.extend(probe_outputs)
         warnings.extend(probe_warnings)

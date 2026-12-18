@@ -3807,3 +3807,69 @@ def test_a_characters_paint_starts_from_the_generated_meshs_own_colours_and_a_pr
     else:
         assert "--source-colors" not in bake
     assert run.stage("D8").state == "approved", run.stage("D8").error
+
+
+@pytest.mark.parametrize("rigger_works", [True, False])
+def test_d4_builds_the_rig_on_measured_landmarks_when_asked_and_falls_back_when_the_rigger_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rigger_works: bool
+) -> None:
+    """17 December: fixed proportions put the joints outside every generated body; a learned rigger's joints are inside."""
+    from text2model_forge.articulation.biped_landmarks import NAMES
+
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    marks = {name: [0.0, 0.0, float(n)] for n, name in enumerate(NAMES)}
+
+    class Rigger(FakeScriptRunner):
+        def __call__(self, command, **kwargs):
+            if any(str(part).endswith("skintokens_landmarks.py") for part in command):
+                self.commands.append(list(command))
+                if not rigger_works:
+                    return subprocess.CompletedProcess(command, 1, stdout="", stderr="skintokens landmarks unavailable: NotABiped: the hips have 2 branches")
+                out = Path(self._argument(command, "--output-directory"))
+                out.mkdir(parents=True, exist_ok=True)
+                (out / "landmarks.json").write_text(json.dumps({"method": "measured_skeleton_v1", "landmarks": marks, "joints": 22}), encoding="utf-8")
+                return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+            return super().__call__(command, **kwargs)
+
+    store = StudioStore(tmp_path)
+    scripts, worker = Rigger(), FakeWorkerExecutor()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=worker, script_runner=scripts, executor=executor,
+        )
+        store.create("measured-v1", DESCRIPTION, overrides={"stage_parameters": {"D4": {"landmarks": "skintokens"}}})
+        coordinator.submit("measured-v1")
+        _approve_gate(store, coordinator, "measured-v1", "D1")
+        run = _wait_for_stage_settled(store, "measured-v1", "D4")
+
+    rig = next(item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig")
+    rigger = next(cmd for cmd in scripts.commands if any(str(part).endswith("skintokens_landmarks.py") for part in cmd))
+    assert Path(scripts._argument(rigger, "--mesh")).suffix == ".glb" and "D3_cleanup" in Path(scripts._argument(rigger, "--mesh")).parts
+    events = [json.loads(line) for line in (store.run_root("measured-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    fallback = [event for event in events if event["event_type"] == "rig_landmarks_fallback"]
+    if rigger_works:
+        assert rig.parameters["landmarks"] == marks and not fallback
+        assert any(item.metrics.get("role") == "measured_landmarks" for item in run.stage("D4").evidence)
+    else:
+        assert "landmarks" not in rig.parameters                         # the worker's own proportions
+        assert fallback and "hips have 2 branches" in fallback[0]["payload"]["reason"]
+    assert run.stage("D4").state == "awaiting_review", run.stage("D4").error
+
+
+def test_a_run_that_did_not_ask_for_a_learned_rigger_never_starts_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    store = StudioStore(tmp_path)
+    scripts, worker = FakeScriptRunner(), FakeWorkerExecutor()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=worker, script_runner=scripts, executor=executor,
+        )
+        store.create("proportions-v1", DESCRIPTION)
+        coordinator.submit("proportions-v1")
+        _approve_gate(store, coordinator, "proportions-v1", "D1")
+        _wait_for_stage_settled(store, "proportions-v1", "D4")
+    rig = next(item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig")
+    assert "landmarks" not in rig.parameters
+    assert not any("skintokens_landmarks.py" in " ".join(map(str, cmd)) for cmd in scripts.commands)
