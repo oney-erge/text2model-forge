@@ -51,12 +51,18 @@ def _longest(start: int, children: dict[int, list[int]], joints: np.ndarray) -> 
     return best
 
 
-def _main_three(path: list[int], joints: np.ndarray) -> int:
-    """Where the limb's two longest neighbouring bones start: index of the shoulder (or hip) in ``path``."""
-    if len(path) < 3:
-        raise NotABiped(f"a limb has {len(path)} joints; three are needed")
+def _main_three(path: list[int], joints: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[np.ndarray]]:
+    """The limb's three main joints (those around its two longest neighbouring bones) and the joints after them. A limb of two
+    joints gets its middle joint halfway: under a long robe a rigger gives each leg one bone, pelvis to ankle (a mage, 17
+    December)."""
+    if len(path) < 2:
+        raise NotABiped("a limb has one joint; two are needed")
+    if len(path) == 2:
+        first, last = joints[path[0]], joints[path[1]]
+        return first, (first + last) / 2, last, []
     lengths = [float(np.linalg.norm(joints[b] - joints[a])) for a, b in zip(path, path[1:])]
-    return max(range(len(lengths) - 1), key=lambda i: lengths[i] + lengths[i + 1])
+    i = max(range(len(lengths) - 1), key=lambda k: lengths[k] + lengths[k + 1])
+    return joints[path[i]], joints[path[i + 1]], joints[path[i + 2]], [joints[k] for k in path[i + 3:]]
 
 
 def _along(points: np.ndarray, share: float) -> np.ndarray:
@@ -96,33 +102,46 @@ def landmarks_from_skeleton(joints: np.ndarray, parents: list[int | None], verti
     neck_start = min(children[chest], key=lambda k: abs(joints[_longest(k, children, joints)[-1], 0] - joints[chest, 0]))
     arms = [k for k in children[chest] if k != neck_start]
     neck_chain = _longest(neck_start, children, joints)
-    out: dict[str, np.ndarray] = {"hips": joints[root]}
-    head = joints[neck_chain[-1]]
-    neck = joints[neck_chain[0]] if len(neck_chain) > 1 else (joints[chest] + head) / 2
-    trunk = np.stack([joints[root], *joints[spine], neck])
-    out.update(spine=_along(trunk, SPINE_AT), chest=_along(trunk, CHEST_AT), neck=neck, head=head)
-    crown = np.array([head[0], head[1], high[2] - 0.01 * height])
-    out["head_end"] = crown if crown[2] > head[2] + 0.02 * height else head + np.array([0.0, 0.0, 0.05 * height])
-
     def side(limb_start: int) -> str:
         return "l" if joints[_longest(limb_start, children, joints)[-1], 0] < joints[root, 0] else "r"
 
     if {side(a) for a in arms} != {"l", "r"} or {side(leg) for leg in legs} != {"l", "r"}:
         raise NotABiped("both arms or both legs are on one side of the hips")
+    def limb(start: int) -> list[int]:
+        path = _longest(start, children, joints)
+        # An arm that starts on the centre plane starts with a collar bone drawn from the chest: it is not the shoulder.
+        if start in arms and len(path) >= 4 and abs(joints[path[0], 0] - joints[chest, 0]) < 0.03 * height:
+            path = path[1:]
+        return path
+
+    limbs = {start: _main_three(limb(start), joints) for start in (*arms, *legs)}
+    # The pelvis is where the legs attach. A rigger's root may sit below it (a robe's hem bone): the hips go up to the legs.
+    hips = joints[root].copy()
+    tops = np.stack([limbs[leg][0] for leg in legs])
+    if float(tops[:, 2].min()) > hips[2] + 0.03 * height:
+        hips = np.array([hips[0], float(tops[:, 1].mean()), float(tops[:, 2].mean())])
+    out: dict[str, np.ndarray] = {"hips": hips}
+    head = joints[neck_chain[-1]]
+    neck = joints[neck_chain[0]] if len(neck_chain) > 1 else (joints[chest] + head) / 2
+    above = [joints[k] for k in spine if joints[k, 2] > hips[2] + 0.02 * height]
+    trunk = np.stack([hips, *above, neck])
+    out.update(spine=_along(trunk, SPINE_AT), chest=_along(trunk, CHEST_AT), neck=neck, head=head)
+    crown = np.array([head[0], head[1], high[2] - 0.01 * height])
+    out["head_end"] = crown if crown[2] > head[2] + 0.02 * height else head + np.array([0.0, 0.0, 0.05 * height])
+
     for start in arms:
-        path, s = _longest(start, children, joints), side(start)
-        i = _main_three(path, joints)
-        shoulder, elbow, wrist = joints[path[i]], joints[path[i + 1]], joints[path[i + 2]]
+        s = side(start)
+        shoulder, elbow, wrist, beyond = limbs[start]
         reach = (wrist - elbow) / max(float(np.linalg.norm(wrist - elbow)), 1e-9)
-        beyond = [joints[k] for k in path[i + 3:]]
         hand = beyond[0] if beyond else wrist + reach * 0.035 * height
         tip = beyond[-1] if len(beyond) > 1 else hand + reach * 0.035 * height
         out.update({f"shoulder_{s}": shoulder, f"elbow_{s}": elbow, f"wrist_{s}": wrist, f"hand_{s}": hand, f"hand_end_{s}": tip})
     for start in legs:
-        path, s = _longest(start, children, joints), side(start)
-        i = _main_three(path, joints)
-        hip, knee, ankle = joints[path[i]], joints[path[i + 1]], joints[path[i + 2]]
-        beyond = [joints[k] for k in path[i + 3:]]
+        s = side(start)
+        hip, knee, ankle, beyond = limbs[start]
+        if abs(hip[0] - hips[0]) < 0.02 * height:          # both legs start at the pelvis centre: each hip goes toward its ankle
+            hip = hip + np.array([0.6 * (ankle[0] - hips[0]), 0.0, 0.0])
+            knee = (hip + ankle) / 2 if not beyond and len(_longest(start, children, joints)) == 2 else knee
         if beyond:
             toe = beyond[-1]
         else:                                             # no toe bone: the front of this foot on the mesh

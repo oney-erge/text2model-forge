@@ -3824,6 +3824,9 @@ def test_d4_builds_the_rig_on_measured_landmarks_when_asked_and_falls_back_when_
             if any(str(part).endswith("skintokens_landmarks.py") for part in command):
                 self.commands.append(list(command))
                 if not rigger_works:
+                    out = Path(self._argument(command, "--output-directory"))
+                    out.mkdir(parents=True, exist_ok=True)
+                    (out / "skintokens_rig.glb").write_bytes(b"the rigger's skeleton, which the reader refused")
                     return subprocess.CompletedProcess(command, 1, stdout="", stderr="skintokens landmarks unavailable: NotABiped: the hips have 2 branches")
                 out = Path(self._argument(command, "--output-directory"))
                 out.mkdir(parents=True, exist_ok=True)
@@ -3854,6 +3857,8 @@ def test_d4_builds_the_rig_on_measured_landmarks_when_asked_and_falls_back_when_
     else:
         assert "landmarks" not in rig.parameters                         # the worker's own proportions
         assert fallback and "hips have 2 branches" in fallback[0]["payload"]["reason"]
+        kept = store.run_root("measured-v1") / "D4_structure" / "iteration-01" / "skintokens"
+        assert (kept / "mesh.sha256").read_text(encoding="utf-8").strip()      # a retry reads this rig again; the rigger is not rerun
     assert run.stage("D4").state == "awaiting_review", run.stage("D4").error
 
 

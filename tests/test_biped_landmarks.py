@@ -68,6 +68,29 @@ def test_a_biped_is_read_by_shape_whatever_extra_bones_it_has(collar, fingers, t
     assert not check(marks, body.min(axis=0), body.max(axis=0))
 
 
+def test_a_robed_body_with_one_bone_legs_a_low_root_and_centre_collars_is_read():
+    """Live, 17 December: for a mage in a long robe the rigger gave each leg one bone from the pelvis centre to the ankle, a root
+    bone at the hem, and arms that start with a collar bone at the chest's centre."""
+    joints, parents = [], []
+    def add(place, parent):
+        joints.append(place); parents.append(parent); return len(joints) - 1
+    hem = add((0, 0, 0.5), None)                               # the root, under the pelvis
+    pelvis = add((0, 0, 1.0), hem); chest = add((0, 0, 1.45), pelvis)
+    neck = add((0, 0, 1.6), chest); add((0, 0, 1.75), neck)
+    for s in (1, -1):
+        collar = add((0, 0, 1.6), chest)                       # at the centre, the same place for both arms
+        shoulder = add((0.2 * s, 0, 1.5), collar); elbow = add((0.55 * s, 0, 1.2), shoulder); add((0.75 * s, 0, 0.9), elbow)
+        top = add((0, 0, 1.0), hem); add((0.13 * s, 0, 0.08), top)
+    marks = {name: np.array(place) for name, place in landmarks_from_skeleton(np.array(joints, float), parents, _body())["landmarks"].items()}
+    assert np.allclose(marks["hips"], (0, 0, 1.0))                                           # where the legs attach, not the hem
+    for s, x in (("l", -1), ("r", 1)):
+        assert np.allclose(marks[f"shoulder_{s}"], (0.2 * x, 0, 1.5)) and np.allclose(marks[f"wrist_{s}"], (0.75 * x, 0, 0.9))
+        assert np.allclose(marks[f"ankle_{s}"], (0.13 * x, 0, 0.08))
+        assert np.isclose(marks[f"hip_{s}"][0], 0.6 * 0.13 * x) and np.isclose(marks[f"hip_{s}"][2], 1.0)   # spread toward the ankle
+        assert np.allclose(marks[f"knee_{s}"], (marks[f"hip_{s}"] + marks[f"ankle_{s}"]) / 2)              # halfway
+    assert marks["hips"][2] < marks["spine"][2] < marks["chest"][2] < marks["neck"][2]
+
+
 def test_what_is_not_a_standing_biped_is_refused_with_the_reason():
     body = _body()
     joints, parents = _skeleton(collar=False, fingers=False, toes=False)

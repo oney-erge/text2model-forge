@@ -3738,10 +3738,17 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         out = attempt_root / "skintokens"
         script = resource_root() / "adapters" / "skintokens_landmarks.py"
         command = [sys.executable, str(script), "--mesh", str(source), "--output-directory", str(out)]
-        if isinstance(settings.get("skintokens_command"), list):
+        rigged = next((folder / "skintokens_rig.glb" for folder in sorted(stage_root.glob("iteration-*/skintokens"), reverse=True)
+                       if (folder / "skintokens_rig.glb").is_file() and (folder / "mesh.sha256").is_file()
+                       and (folder / "mesh.sha256").read_text(encoding="utf-8").strip() == digest), None)
+        if rigged is not None:                         # this mesh was rigged on an earlier attempt: read that skeleton again
+            command += ["--rigged", str(rigged)]
+        elif isinstance(settings.get("skintokens_command"), list):
             command += ["--command", json.dumps(settings["skintokens_command"])]
         self._progress(run, "D4", 0.05, "A learned rigger is measuring where this body's joints are.")
         completed = self._run_script(command, timeout=float(settings.get("skintokens_timeout_seconds", 900)))
+        if (out / "skintokens_rig.glb").is_file():
+            (out / "mesh.sha256").write_text(digest + "\n", encoding="utf-8")
         path = out / "landmarks.json"
         if completed.returncode != 0 or not path.is_file():
             reason = ((getattr(completed, "stderr", "") or "") + (getattr(completed, "stdout", "") or "")).strip()[-500:]
