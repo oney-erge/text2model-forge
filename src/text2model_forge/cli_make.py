@@ -29,6 +29,9 @@ def _warn_if_no_donor_motion() -> None:
               f"{donor_install_hint(Path(config.workspace_root))}.", file=sys.stderr)
 
 
+GEOMETRY_BACKENDS = ("hunyuan3d", "trellis2.4b", "instantmesh.large", "triposg.1.5b")      # stage_optimizer's list
+
+
 def add_commands(subparsers: argparse._SubParsersAction) -> None:
     make = subparsers.add_parser(
         "make",
@@ -44,6 +47,7 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
     make.add_argument("--motion", action="append", default=[], metavar="REQUEST",
                       help='an animation in everyday words, e.g. "swing the sword twice, then raise the shield and block" '
                            "(repeat for more; each becomes its own action in the GLB)")
+    make.add_argument("--geometry", choices=GEOMETRY_BACKENDS, help="image-to-3D backend for this run (default: the machine's)")
     make.add_argument("--use", dest="intended_use", help="intended use, e.g. 'Game-ready asset' (sets output budgets)")
     make.add_argument("--must-have", help="features the result must keep")
     make.add_argument("--no-optimizer", action="store_true", help="re-roll the seed on a miss instead of letting the judge correct it")
@@ -280,6 +284,7 @@ def run_command(args: argparse.Namespace) -> int:
             optimizer=False if args.no_optimizer else None,
             animate=animate,
             motions=args.motion,
+            geometry=args.geometry,
             intended_use=args.intended_use,
             must_have=args.must_have,
             extra={"budgets": {"max_run_minutes": args.max_minutes}} if args.max_minutes else None,

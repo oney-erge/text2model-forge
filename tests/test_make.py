@@ -267,3 +267,14 @@ def test_an_exported_report_carries_no_local_paths(tmp_path: Path) -> None:
     assert str(store.workspace) not in text and "Ada" not in text and "/home/newus" not in text
     assert "[workspace]/studio/x.log" in text and "http://127.0.0.1:8188/prompt" in text
 
+
+
+def test_make_can_name_this_runs_geometry_backend_without_touching_other_stage_settings() -> None:
+    base = dict(profile="simple", autonomy=3, optimizer=None, animate=None, intended_use=None, must_have=None)
+    assert "D2" not in (build_overrides(**base).get("stage_parameters") or {})
+    chosen = build_overrides(**base, geometry="trellis2.4b", extra={"stage_parameters": {"D2": {"seed": 5}, "D8": {"denoise": 0.5}}})
+    assert chosen["stage_parameters"] == {"D2": {"seed": 5, "backend": "trellis2.4b", "worker_id": "trellis2.4b"}, "D8": {"denoise": 0.5}}
+    from text2model_forge.cli_make import GEOMETRY_BACKENDS
+    from text2model_forge.stage_optimizer import _ALL_BACKENDS
+
+    assert GEOMETRY_BACKENDS == _ALL_BACKENDS
