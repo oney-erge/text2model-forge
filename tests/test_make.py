@@ -285,3 +285,10 @@ def test_make_can_ask_for_a_learned_rigger_for_this_run() -> None:
     assert "D4" not in (build_overrides(**base).get("stage_parameters") or {})
     both = build_overrides(**base, geometry="trellis2.4b", rig="skintokens")
     assert both["stage_parameters"] == {"D2": {"backend": "trellis2.4b", "worker_id": "trellis2.4b"}, "D4": {"landmarks": "skintokens"}}
+
+
+def test_make_can_name_a_trained_motion_model_for_this_run() -> None:
+    base = dict(profile="simple", autonomy=3, optimizer=None, animate=None, intended_use=None, must_have=None)
+    got = build_overrides(**base, motion_model="C:/runs/t2", rig="skintokens")
+    assert got["stage_parameters"] == {"D4": {"landmarks": "skintokens"}, "D7": {"motion_model_run": "C:/runs/t2"}}
+    assert "D7" not in (build_overrides(**base).get("stage_parameters") or {})
