@@ -1238,3 +1238,13 @@ The in-run exam draws one seed per case. To compare with W2 on the same footing 
 People rose by 11-14 cases; animals did not move. The misses at 40,000: forge-l1-01 turn and walk, the mannequin's strike and jump, the bird's glide and
 land, the quadruped's bite, sit and trot. This is one seed, not the two-of-three rule the release gate uses, and no new-sentence exam yet. Validation loss
 0.168, 0.138, 0.125, 0.117 at steps 10,000 to 40,000, still falling. The plan's decision table is read at 80,000 steps.
+
+### Step 80,000 (17 December, 20:02)
+
+Seed 1, current rules, the 52 frozen cases: **40 pass** (people 30 of 36, animals 10 of 16), against 43 at step 40,000 (32 and 11). Validation loss
+0.1068, 0.1036, 0.1000 at steps 60,000 to 80,000, still falling slowly.
+
+One seed moves by a few cases without the model changing: the two W2 seeds differ on 11 of the 52 cases. Read the two exams together, not as a fall.
+The cases that fail at both: forge-l1-01 walk, the mannequin's strike and jump, the bird's land, the quadruped's bite, sit and trot. The rest change
+sides between the two exams. By the plan's table: not rising on one seed, loss still falling, no sign the model is too small, so **let it finish**; the
+release test (two of three seeds, new sentences) runs on the final model.
