@@ -151,6 +151,14 @@ a step is the 450 W throttle), not code-limited; the power limit stays.
 | **E5** | **The rig's joints measured on the body** (`make --rig skintokens`, D4 setting `landmarks = "skintokens"`). Forge keeps its own bone names; `articulation.biped_landmarks` reads SkinTokens' unnamed skeleton by shape and gives the 26 landmarks, where D4 used fixed fractions of the bounding box. Rebuilt in Blender from saved requests: **4 of 5 characters pass the gate** (goblin 20/21, knight, elf and mage 21/21; the old rig 0 of 5), and all 5 have every counted joint enclosed by the surface (the dwarf fails the surrounded test on a torso thicker than its 0.15-height radius; `compare_rigs` now reports both). A rigger that fails falls back to the proportions with the reason recorded | **built, gate met on rebuilt rigs**; live in E4 | 0 |
 | **E6** | **The trained model in the product**: `make --motion-model RUN` (and `[workers.motion]` in this machine's `config.local.toml`). Checked on CPU on the elf: idle, walk and punch came from the model on the first try, each passing its rule. Not yet used in a live make. Open: two-handed weapons (one hand moves, the axe is welded to two); a captured crawl that dips through the floor; D10 judge rollbacks that eat the time budget | built; live next | 0.3 h |
 
+**Paused 17 December, 23:05 (owner).** The elf (`w6c-elf`) ran the whole chain: concept, InstantMesh geometry upright, the first live rig on
+**measured joints** (SkinTokens), unarmed motion with the request "Sneak forward, then jump", paint from the mesh's own colours, sprites, D10.
+**Start here next:** the bundle's `asset.glb` is the D3 geometry (manifest `quality: geometry_only`, no rig, no animation). The run holds the rigged
+GLB with all five actions (`D7_D10_chain/retarget/quaternius_retargeted_candidate.glb`, unpainted) and the painted master
+(`surface/text2model_surface_master.blend`) separately; nothing assembles one painted, rigged, animated GLB for the bundle. That is the
+next order, before more makes. Not run: the dwarf and the knight (TRELLIS.2) makes, the resumes (`w6c_queue.py`, `after_w6c.py`;
+`m4-queue/PAUSE` is in place).
+
 **Faults the w6c makes found (17 December, night), each fixed and checked on the live files:**
 
 | Fault | Seen | Fix |
