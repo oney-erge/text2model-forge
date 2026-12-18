@@ -19,6 +19,7 @@ import surface_edit_ops as edit_ops  # noqa: E402
 
 
 ATTRIBUTE = "Text2ModelPaint"
+SOURCE_ATTRIBUTE = "Text2ModelSourceColor"          # prepare_semantic_surface_baseline.SOURCE_ATTRIBUTE
 
 
 def _arguments() -> argparse.Namespace:
@@ -264,12 +265,23 @@ def _project_object(obj, views, edits: dict | None = None) -> dict[str, float | 
     covered = confidence > 0
     fill = [*colors[covered, :3].mean(axis=0), 1.0] if covered.any() else [0.5, 0.5, 0.5, 1.0]
     colors[~covered] = np.asarray(fill, dtype=np.float32)
+    # A vertex no camera saw (a sole, under a cloak's hem) keeps the colour the generated geometry gave it, where it has one
+    # (prepare_semantic_surface_baseline: alpha 1 marks a real source colour). Only a vertex with neither is uncovered.
+    sourced = np.zeros(count, dtype=bool)
+    source = obj.data.color_attributes.get(SOURCE_ATTRIBUTE)
+    if source is not None and source.domain == "POINT" and len(source.data) == count:
+        stored = np.empty(count * 4, dtype=np.float32)
+        source.data.foreach_get("color_srgb", stored)
+        stored = stored.reshape(-1, 4)
+        sourced = ~covered & (stored[:, 3] > 0.5)
+        colors[sourced, :3] = stored[sourced, :3]
+        colors[sourced, 3] = 1.0
     applied: dict[str, object] = {}
     if edits:
         # The coverage gate counts the vertices no camera saw before any fill: a fill never relaxes it.
         if edits["fill_hidden"] != "mean":
             centre = 0.5 * (positions[:, 0].min() + positions[:, 0].max())
-            colors = edit_ops.fill_hidden(colors, covered, edits["fill_hidden"],
+            colors = edit_ops.fill_hidden(colors, covered | sourced, edits["fill_hidden"],
                                           positions=positions - np.array([centre, 0.0, 0.0]), edges=edges).astype(np.float32)
         recolored = {}
         for item in edits["recolor"]:
@@ -303,7 +315,8 @@ def _project_object(obj, views, edits: dict | None = None) -> dict[str, float | 
         "reference_vertices": reference_vertices,
         "loops": len(obj.data.loops),
         "mean_confidence": float(confidence.mean()) if count else 0.0,
-        "uncovered_vertices": int(count - covered.sum()),
+        "uncovered_vertices": int(count - covered.sum() - sourced.sum()),
+        "unseen_vertices_with_source_colour": int(sourced.sum()),
         "minimum_luminance": float(luminance.min()) if len(luminance) else 0.0,
         "mean_luminance": float(luminance.mean()) if len(luminance) else 0.0,
         "maximum_luminance": float(luminance.max()) if len(luminance) else 0.0,

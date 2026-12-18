@@ -49,6 +49,8 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--reference-image", type=Path, help="Approved concept cutout for surface appearance.")
+    parser.add_argument("--source-colors", type=Path,
+                        help="The generated geometry (GLB): its vertex colours become the paint's base coat.")
     parser.add_argument("--reference-flatten", choices=["palette", "none"], default="palette")
     parser.add_argument("--reference-edge-px", type=int, choices=range(3, 13), default=3)
     parser.add_argument("--reference-facing", type=float, default=0.35)
@@ -340,9 +342,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if baseline.is_file() and baseline_report.is_file():
         prior_baseline = json.loads(baseline_report.read_text(encoding="utf-8"))
         expected_spec_hash = _sha256(args.asset_spec.resolve()) if args.asset_spec is not None else None
+        expected_colours = _sha256(args.source_colors.resolve()) if getattr(args, "source_colors", None) is not None else None
         regenerate_baseline = (
             prior_baseline.get("source_sha256") != _sha256(master)
             or prior_baseline.get("asset_spec_sha256") != expected_spec_hash
+            or prior_baseline.get("source_colours_sha256") != expected_colours
         )
     if regenerate_baseline:
         baseline_command = [
@@ -363,6 +367,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         ]
         if args.asset_spec is not None:
             baseline_command.extend(["--asset-spec", str(args.asset_spec.resolve())])
+        if getattr(args, "source_colors", None) is not None:
+            baseline_command.extend(["--source-colors", str(args.source_colors.resolve())])
         with trace.span("surface", "semantic_baseline"):
             _run_blender(baseline_command, work=output)
         for stale_anchor in (output / "anchors").glob("text2model_*_surface.anchor*.png"):

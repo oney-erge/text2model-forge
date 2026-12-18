@@ -3761,3 +3761,49 @@ def test_a_paint_too_weak_for_the_surface_gate_is_retried_once_at_the_repaint_st
     assert len(bakes) == 2 and "--force" not in bakes[0]
     assert scripts._argument(bakes[1], "--denoise") == str(REPAINT_DENOISE) and "--force" in bakes[1]
     assert run.stage("D8").state == "approved", run.stage("D8").error
+
+
+def test_a_glb_is_read_for_vertex_colours_without_loading_its_mesh(tmp_path: Path) -> None:
+    import trimesh
+
+    from text2model_forge.studio_pipeline import glb_has_vertex_colours
+
+    plain, coloured = tmp_path / "plain.glb", tmp_path / "coloured.glb"
+    trimesh.creation.icosphere(subdivisions=1).export(plain)
+    sphere = trimesh.creation.icosphere(subdivisions=1)
+    sphere.visual.vertex_colors = [[200, 30, 30, 255]] * len(sphere.vertices)
+    sphere.export(coloured)
+    assert glb_has_vertex_colours(coloured) is True and glb_has_vertex_colours(plain) is False
+    (tmp_path / "broken.glb").write_bytes(b"not a glb")
+    assert glb_has_vertex_colours(tmp_path / "broken.glb") is False and glb_has_vertex_colours(tmp_path / "missing.glb") is False
+
+
+@pytest.mark.parametrize(("description_name", "qwen_name", "gates", "passes_colours"),
+                         [("DESCRIPTION", "FakeQwen", ("D1", "D4", "D7", "D8"), True), ("CHAIR_DESCRIPTION", "ChairQwen", ("D1", "D8"), False)])
+def test_a_characters_paint_starts_from_the_generated_meshs_own_colours_and_a_props_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, description_name: str, qwen_name: str, gates: tuple, passes_colours: bool
+) -> None:
+    """Live W6b: cleanup dropped InstantMesh's concept colours and the paint had words alone; a red robe came out purple."""
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    monkeypatch.setattr("text2model_forge.studio_pipeline.glb_has_vertex_colours", lambda path: True)
+    store = StudioStore(tmp_path)
+    scripts = FakeScriptRunner()
+    qwen = globals()[qwen_name]
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: qwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        store.create("colours-v1", globals()[description_name])
+        coordinator.submit("colours-v1")
+        for gate in gates:
+            _approve_gate(store, coordinator, "colours-v1", gate)
+        run = _wait_for_stage_settled(store, "colours-v1", "D10")
+
+    bake = next(cmd for cmd in scripts.commands if any(str(part).endswith("bake_surface.py") for part in cmd))
+    if passes_colours:
+        geometry = Path(scripts._argument(bake, "--source-colors"))
+        assert geometry.suffix == ".glb" and "D2_geometry" in geometry.parts and geometry.is_file()
+    else:
+        assert "--source-colors" not in bake
+    assert run.stage("D8").state == "approved", run.stage("D8").error

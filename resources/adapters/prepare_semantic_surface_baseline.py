@@ -19,7 +19,110 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--asset-spec", type=Path)
+    parser.add_argument("--source-colors", type=Path,
+                        help="the generated geometry (GLB) whose vertex colours came from the approved concept")
     return parser.parse_args(raw)
+
+
+SOURCE_ATTRIBUTE = "Text2ModelSourceColor"
+SOURCE_REACH = 0.02          # of the body's height: farther than this from every coloured vertex, a vertex has no source colour
+SOURCE_SHARE = 0.9           # at least this share of a mesh must find one, or the meshes are not the same body
+
+
+def _source_points(path: Path):
+    """World positions and colours (as stored: the file's sRGB bytes read as plain numbers) of the GLB's coloured vertices."""
+    import numpy as np
+
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=str(path))
+    imported = [obj for obj in bpy.data.objects if obj not in before]
+    points, colours = [], []
+    for obj in imported:
+        if obj.type != "MESH" or not obj.data.color_attributes:
+            continue
+        mesh = obj.data
+        attribute = mesh.color_attributes.active_color or mesh.color_attributes[0]
+        raw = np.empty(len(attribute.data) * 4, dtype=np.float32)
+        attribute.data.foreach_get("color", raw)
+        raw = raw.reshape(-1, 4)
+        if attribute.domain == "CORNER":
+            loops = np.empty(len(mesh.loops), dtype=np.int64)
+            mesh.loops.foreach_get("vertex_index", loops)
+            total = np.zeros((len(mesh.vertices), 4), dtype=np.float64)
+            np.add.at(total, loops, raw)
+            raw = total / np.maximum(np.bincount(loops, minlength=len(mesh.vertices)), 1)[:, None]
+        local = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+        mesh.vertices.foreach_get("co", local)
+        matrix = np.array(obj.matrix_world, dtype=np.float64)
+        points.append(local.reshape(-1, 3).astype(np.float64) @ matrix[:3, :3].T + matrix[:3, 3])
+        colours.append(np.asarray(raw, dtype=np.float64))
+    for obj in imported:
+        bpy.data.objects.remove(obj, do_unlink=True)
+    if not points:
+        return None, None
+    return np.concatenate(points), np.concatenate(colours)
+
+
+def _source_material():
+    material = bpy.data.materials.get("Text2Model Source Colour") or bpy.data.materials.new("Text2Model Source Colour")
+    material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    nodes.clear()
+    output = nodes.new("ShaderNodeOutputMaterial")
+    principled = nodes.new("ShaderNodeBsdfPrincipled")
+    principled.inputs["Roughness"].default_value = 0.8
+    colour = nodes.new("ShaderNodeVertexColor")
+    colour.layer_name = SOURCE_ATTRIBUTE
+    links.new(colour.outputs["Color"], principled.inputs["Base Color"])
+    links.new(principled.outputs["BSDF"], output.inputs["Surface"])
+    return material
+
+
+def _transfer_source_colors(meshes, path: Path) -> dict[str, object]:
+    """Give each body mesh the colour of the nearest vertex of the generated geometry. Image-to-3D writes the approved concept's
+    colours onto its mesh; cleanup drops them, and the paint then started from a height-banded guess and words alone (a mage's
+    red robe came out purple, 16 December). The meshes share coordinates from D2 to here; one that does not match is left alone."""
+    import numpy as np
+    from mathutils import kdtree
+
+    points, colours = _source_points(path)
+    if points is None:
+        return {"status": "no_vertex_colors", "source": str(path)}
+    tree = kdtree.KDTree(len(points))
+    for index, point in enumerate(points):
+        tree.insert(point, index)
+    tree.balance()
+    height = float(points[:, 2].max() - points[:, 2].min()) or 1.0
+    records: dict[str, object] = {}
+    for obj in meshes:
+        if obj.get("text2model_component_id"):          # generated equipment keeps its semantic material
+            continue
+        mesh = obj.data
+        matrix = obj.matrix_world
+        found = np.zeros((len(mesh.vertices), 4), dtype=np.float32)
+        near = np.zeros(len(mesh.vertices), dtype=bool)
+        for vertex in mesh.vertices:
+            _, index, distance = tree.find(matrix @ vertex.co)
+            found[vertex.index] = colours[index]
+            near[vertex.index] = distance <= SOURCE_REACH * height
+        share = float(near.mean()) if len(near) else 0.0
+        records[obj.name] = {"vertices": int(len(near)), "with_source_colour": int(near.sum()), "share": round(share, 4)}
+        if share < SOURCE_SHARE:
+            continue
+        existing = mesh.color_attributes.get(SOURCE_ATTRIBUTE)
+        if existing is not None:
+            mesh.color_attributes.remove(existing)
+        attribute = mesh.color_attributes.new(name=SOURCE_ATTRIBUTE, type="BYTE_COLOR", domain="POINT")
+        found[:, 3] = np.where(near, 1.0, 0.0)          # alpha marks the vertices that really have a source colour
+        attribute.data.foreach_set("color_srgb", found.ravel())
+        mesh.materials.clear()
+        mesh.materials.append(_source_material())
+        for polygon in mesh.polygons:
+            polygon.material_index = 0
+        obj["text2model_source_colours"] = str(path.name)
+    used = [name for name, record in records.items() if record["share"] >= SOURCE_SHARE]
+    return {"status": "transferred" if used else "not_the_same_body", "source": str(path), "source_sha256": _sha256(path),
+            "meshes": records, "used": used, "reach_of_height": SOURCE_REACH}
 
 
 def _sha256(path: Path) -> str:
@@ -228,6 +331,8 @@ def main() -> int:
     }
     for obj in meshes:
         obj["text2model_surface_semantics"] = ",".join(materials)
+    source_colours = (_transfer_source_colors(meshes, args.source_colors.resolve())
+                      if args.source_colors is not None else {"status": "not_requested"})
     output.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(output))
     report = {
@@ -243,6 +348,8 @@ def main() -> int:
         "meshes": [obj.name for obj in meshes],
         "material_face_counts": assignments,
         "palette": {key: record["description"] for key, record in materials.items()},
+        "source_colours": source_colours,
+        "source_colours_sha256": source_colours.get("source_sha256"),
         "automatic_gate_passed": all(sum(values.values()) > 0 for values in assignments.values()),
     }
     report_path.parent.mkdir(parents=True, exist_ok=True)

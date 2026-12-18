@@ -1036,6 +1036,22 @@ def _stronger_paint(command: list[str]) -> list[str] | None:
     return out
 
 
+def glb_has_vertex_colours(path: Path) -> bool:
+    """A GLB whose every mesh primitive has COLOR_0 (read from the JSON chunk; no mesh is loaded)."""
+    import struct
+
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(20)
+            if len(header) < 20 or header[:4] != b"glTF" or header[16:20] != b"JSON":
+                return False
+            document = json.loads(stream.read(struct.unpack("<I", header[12:16])[0]))
+    except (OSError, ValueError, struct.error):
+        return False
+    primitives = [primitive for mesh in document.get("meshes", []) for primitive in mesh.get("primitives", [])]
+    return bool(primitives) and all("COLOR_0" in primitive.get("attributes", {}) for primitive in primitives)
+
+
 def _retire_chain_of_another_rig(chain_root: Path, target: Path) -> Path | None:
     """The motion chain resumes its own folder from stage to stage (D7, D8, D9) and refuses a rig it did not start with. A
     revision that goes back to D1 and rebuilds the mesh gives a new rig: the old chain is set aside, its evidence kept, and the
@@ -3703,6 +3719,18 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         section = resolved.values.get("stages", {}).get(stage_id)
         return {**(section if isinstance(section, dict) else {}), **run.stage_parameters.get(stage_id, {})}
 
+    def _geometry_with_colours(self, run: StudioRun) -> Path | None:
+        """A character's generated geometry, when its vertices carry colour (InstantMesh writes the concept's colours there).
+        D8 uses them as the paint's base coat: cleanup drops them, and the concept image itself rarely lines up with such a
+        mesh (overlap 0.68 and 0.69 against the 0.80 needed, live W6b), so the paint had words alone to go on."""
+        if run.spec is None or run.spec.asset_kind not in {"character", "creature"}:
+            return None
+        try:
+            path = self._latest_evidence_path(run, "D2", media_type="model/gltf-binary")
+        except (RuntimeError, LookupError, ValueError):
+            return None
+        return path if path.is_file() and glb_has_vertex_colours(path) else None
+
     def _run_script(self, command: list[str], *, timeout: float):
         """Run one resources/adapters/ helper script. Goes through the injected
         script_runner when there is one, so a test can substitute the
@@ -5183,6 +5211,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             "--timeout-seconds",
             "1200",
         ]
+        source_colours = self._geometry_with_colours(run)
+        if source_colours is not None:
+            command += ["--source-colors", str(source_colours)]
         if surface_reference is not None:
             command += ["--reference-image", str(surface_reference)]
             for key, default in (("reference_flatten", "palette"), ("reference_edge_px", 3), ("reference_facing", 0.35)):

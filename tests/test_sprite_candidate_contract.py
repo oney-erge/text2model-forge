@@ -135,3 +135,22 @@ def test_the_retarget_gate_accepts_the_users_extra_actions_and_an_unarmed_charac
     assert "the striking hand (the character carries no weapon)" in review and "if not grip_front or not grip_side:" in review
     reviewer = (ROOT / "src/text2model_forge/retarget_review.py").read_text(encoding="utf-8")
     assert reviewer.count("_UNARMED if _unarmed(numeric_history)") == 2
+
+
+def test_the_paint_baseline_takes_the_generated_meshs_colours_and_unseen_vertices_keep_them() -> None:
+    """Checked in Blender on the live elf (17 December): every vertex found its colour on the D2 mesh cleanup had used, and
+    another D2 attempt (60% in reach) was refused as not the same body."""
+    baseline = (ROOT / "resources/adapters/prepare_semantic_surface_baseline.py").read_text(encoding="utf-8")
+    assert 'parser.add_argument("--source-colors", type=Path' in baseline
+    assert "if share < SOURCE_SHARE:\n            continue" in baseline                       # a different body is left alone
+    assert 'attribute.data.foreach_set("color_srgb", found.ravel())' in baseline            # the file's bytes are sRGB
+    assert 'if obj.get("text2model_component_id"):' in baseline                              # generated equipment keeps its material
+    projection = (ROOT / "resources/adapters/project_painted_vertex_surface.py").read_text(encoding="utf-8")
+    assert "sourced = ~covered & (stored[:, 3] > 0.5)" in projection
+    assert '"uncovered_vertices": int(count - covered.sum() - sourced.sum()),' in projection   # only a vertex with no colour at all
+    assert "covered | sourced, edits[\"fill_hidden\"]" in projection
+    names = {line.split("=")[1].split("#")[0].strip() for text in (baseline, projection) for line in text.splitlines()
+             if line.startswith("SOURCE_ATTRIBUTE =")}
+    assert names == {'"Text2ModelSourceColor"'}                                               # both scripts name the same attribute
+    bake = (ROOT / "resources/adapters/bake_surface.py").read_text(encoding="utf-8")
+    assert 'or prior_baseline.get("source_colours_sha256") != expected_colours' in bake      # a baseline made without them is rebuilt
