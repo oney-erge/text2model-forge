@@ -78,13 +78,13 @@ def test_a_robed_body_with_one_bone_legs_a_low_root_and_centre_collars_is_read()
     pelvis = add((0, 0, 1.0), hem); chest = add((0, 0, 1.45), pelvis)
     neck = add((0, 0, 1.6), chest); add((0, 0, 1.75), neck)
     for s in (1, -1):
-        collar = add((0, 0, 1.6), chest)                       # at the centre, the same place for both arms
-        shoulder = add((0.2 * s, 0, 1.5), collar); elbow = add((0.55 * s, 0, 1.2), shoulder); add((0.75 * s, 0, 0.9), elbow)
+        collar = add((0, 0, 1.6), chest)                       # at the centre, the same place for both arms, and a long bone:
+        shoulder = add((0.3 * s, 0, 1.5), collar); elbow = add((0.55 * s, 0, 1.2), shoulder); add((0.7 * s, 0, 1.0), elbow)   # longer than the forearm
         top = add((0, 0, 1.0), hem); add((0.13 * s, 0, 0.08), top)
     marks = {name: np.array(place) for name, place in landmarks_from_skeleton(np.array(joints, float), parents, _body())["landmarks"].items()}
     assert np.allclose(marks["hips"], (0, 0, 1.0))                                           # where the legs attach, not the hem
     for s, x in (("l", -1), ("r", 1)):
-        assert np.allclose(marks[f"shoulder_{s}"], (0.2 * x, 0, 1.5)) and np.allclose(marks[f"wrist_{s}"], (0.75 * x, 0, 0.9))
+        assert np.allclose(marks[f"shoulder_{s}"], (0.3 * x, 0, 1.5)) and np.allclose(marks[f"wrist_{s}"], (0.7 * x, 0, 1.0))
         assert np.allclose(marks[f"ankle_{s}"], (0.13 * x, 0, 0.08))
         assert np.isclose(marks[f"hip_{s}"][0], 0.6 * 0.13 * x) and np.isclose(marks[f"hip_{s}"][2], 1.0)   # spread toward the ankle
         assert np.allclose(marks[f"knee_{s}"], (marks[f"hip_{s}"] + marks[f"ankle_{s}"]) / 2)              # halfway
