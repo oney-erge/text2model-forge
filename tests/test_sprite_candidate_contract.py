@@ -216,3 +216,17 @@ def test_an_animated_character_is_framed_for_painting_in_the_pose_it_is_painted_
     assert 'low, high = posed_bounds(scene) if block.get("view_fit") == "posed" else mesh_bounds(scene)' in blender
     assert "evaluated = obj.evaluated_get(depsgraph)" in blender[blender.index("def posed_bounds("):blender.index("def fitted_scale(")]
     print(json.dumps(fit))
+
+
+def test_a_dark_saturated_character_is_not_a_black_frame() -> None:
+    namespace = runpy.run_path(str(ROOT / "resources/adapters/package_motion_sprites.py"))
+    brightness = namespace["_brightness"]
+
+    def frame(colour):
+        image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        image.paste((*colour, 255), (16, 12, 48, 56))
+        return image
+
+    assert brightness(frame((37, 16, 20))) == 37.0            # the mage's back, live: a third of that by the channel mean
+    assert brightness(frame((8, 10, 12))) == 12.0 < 28.0      # an unlit frame is still refused
+    assert brightness(frame((0, 0, 60))) == 60.0

@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 
 ACTIONS = {"idle": (8, True), "walk": (8, True), "attack": (10, False), "death": (10, False)}
@@ -66,6 +66,15 @@ def _review_sheet(output: Path) -> Path:
     return path
 
 
+def _brightness(frame: Image.Image) -> float:
+    """How bright the visible pixels are: the mean of each pixel's strongest channel. The mean of the three channels reads a
+    saturated colour as a third of what it is: a mage's dark red robe (37, 16, 20 from behind) scored 24 and failed as a black
+    frame, which this check exists to catch (8, 10, 12 scores 12 either way)."""
+    red, green, blue, alpha = frame.convert("RGBA").split()
+    strongest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    return float(ImageStat.Stat(strongest, alpha).mean[0])
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _arguments(argv)
     frames_root = args.frames_root.resolve() / args.source_id
@@ -97,8 +106,7 @@ def main(argv: list[str] | None = None) -> int:
                         failures.append(f"{action}/{direction}:{path.name}:empty_alpha")
                     else:
                         visible_bounds.append(bounds)
-                        channel_means = ImageStat.Stat(frame.convert("RGB"), frame.getchannel("A")).mean
-                        visible_luminance.append(sum(channel_means) / len(channel_means))
+                        visible_luminance.append(_brightness(frame))
                         if (
                             bounds[0] <= 1
                             or bounds[1] <= 1
