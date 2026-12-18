@@ -1223,3 +1223,18 @@ library also covers slither, both landings, trot and the quadruped walk on the f
 family's glide dived). Delivery turns a forward walk's path to the body's facing before planting the feet
 (`deliver.align_travel`, `finish_for_delivery`): on run 9's saved clips the walk then passes 3 of 3 seeds on all four
 humanoid bodies (sampled: 1, 0, 2 and 1), runs stay 3 of 3, and the picture shows a walk going where it faces.
+
+## Long run `m4-t2-any-long1`, exam at step 40,000 (17 December, 18:31)
+
+The in-run exam draws one seed per case. To compare with W2 on the same footing I rescored seed 1 of each with the current rules
+(`m4-queue/rescore_seed.py`), the 52 frozen cases:
+
+| Model | Pass | People (36) | Animals (16) |
+| --- | ---: | ---: | ---: |
+| W2 seed 0 (best) | 30 | 18 | 12 |
+| W2 seed 1 (best) | 32 | 21 | 11 |
+| **Long run, step 40,000 of 240,000** | **43** | **32** | **11** |
+
+People rose by 11-14 cases; animals did not move. The misses at 40,000: forge-l1-01 turn and walk, the mannequin's strike and jump, the bird's glide and
+land, the quadruped's bite, sit and trot. This is one seed, not the two-of-three rule the release gate uses, and no new-sentence exam yet. Validation loss
+0.168, 0.138, 0.125, 0.117 at steps 10,000 to 40,000, still falling. The plan's decision table is read at 80,000 steps.
