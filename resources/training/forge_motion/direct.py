@@ -111,7 +111,9 @@ def read_request(text: str, family: str, *, holding: tuple[str, ...] = (), ask: 
     system = ("You direct an animator. Turn the request into the actions to animate, in the order they happen. Choose only from this list:\n"
               + "\n".join(f"- {name}: {MEANS[name]}" for name in known)
               + "\nOne movement is one step; a request with several movements has several steps, and one movement described in several words is "
-                "one step. Add nothing that was not asked for. 'manner' is how a step is done in one or two words when the request says so "
+                "one step. Add nothing that was not asked for. After turning around, 'walk back', 'go back' or 'come back' is walking "
+                "forward again (the character already faces the way back); walk_backward is stepping backwards without turning. "
+                "'manner' is how a step is done in one or two words when the request says so "
                 "(sneakily, angrily, tired, drunk, like a zombie, proudly), else empty. 'holding' lists the items the character has in hand. "
                 "Answer with JSON.")
     answer = ask(system, f"Body: {family}. Request: {text}", schema)

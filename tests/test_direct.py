@@ -42,6 +42,7 @@ def test_a_request_is_read_in_order_with_its_counts_items_and_manner():
     assert [(s.action, s.times, s.style) for s in steps] == [("walk_forward", 1, "sneaky"), ("attack_strike", 2, "neutral"), ("block", 1, "neutral")]
     assert steps[0].holding == ("sword", "shield")
     assert all(f"- {name}: " in seen["system"] for name in seen["enum"])       # the reader sees the list it must choose from
+    assert "walk_backward is stepping backwards without turning" in seen["system"]     # "turn around and walk back" (checked on the 9B)
     assert "trot" not in seen["enum"] and "trot" in D.actions_for("quadruped")
     with pytest.raises(ValueError, match="no action"):
         D.read_request("xyz", "humanoid", ask=lambda *a: {"holding": [], "steps": []})
