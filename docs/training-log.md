@@ -1284,3 +1284,15 @@ passes 0 of 12 on the model alone, "A person turns around" 3 of 3 on the warrior
 
 The 9B reads 62 of 75 exactly and 72 of 75 with the action held. Walking on the spot had no action to be read as; it has one now (`direct.FORMS`).
 What caps this number is the model's eight known misses, not the wording.
+
+### The eight known misses, by the rule's own numbers (three seeds each)
+
+| Case | What the samples do | Reading |
+| --- | --- | --- |
+| forge-l1-00 and -01, turn | turn 112-204 degrees (five of six over 135), feet never lift in five of six | the body pivots without stepping: a sliding turn, and the rule is right to refuse it |
+| mannequin, jump | the root rises 0.00 on all three seeds | no jump at all on the held-out 65-joint body (the control-bone decoding is in place; the motion is missing) |
+| mannequin, strike / wave / fall | hand speed 0.47, 1.34, 2.28 h/s (needs 1.5); one swing where two are needed; falls on one seed of three | weak execution on the same body |
+| warrior, fall | hips drop 0.25, 0.33, 0.29 h (needs 0.30) | a near miss on a chunky body |
+| dragon, land | travels 2.1-2.4 h, falls 1.7-2.1 h | the landing never settles (the exam fault recorded on 16 December stands) |
+
+None of these moved with more steps. Four are one body the model never saw; they need dense-skeleton bodies in training, not time.
