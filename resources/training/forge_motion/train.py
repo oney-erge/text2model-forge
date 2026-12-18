@@ -226,6 +226,13 @@ class PowerHold:
         return self.pause_ms
 
 
+def power_note(mean_w: float | None, hold_ms: float) -> str:
+    """The log line's power part. There is no reading in the first seconds after a start: a resume that logged within
+    36 steps formatted ``None`` and ended the run (17 December)."""
+    watts = "no reading yet" if mean_w is None else f"{mean_w:.0f} W"
+    return f" power {watts}, hold {hold_ms:.0f} ms"
+
+
 def keep_awake(enable: bool = True) -> None:
     """Stop Windows from sleeping while training runs (sleep killed a run on 5 October)."""
     if sys.platform == "win32":
@@ -672,7 +679,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             if step % log_every == 0 or step >= steps:
                 batch_loss = loss.item()
                 seconds_per_step = (time.monotonic() - started) / (step - initial_step)
-                power = f" power {gpu_power_mean():.0f} W, hold {hold.pause_ms:.0f} ms" if hold is not None else ""
+                power = power_note(gpu_power_mean(), hold.pause_ms) if hold is not None else ""
                 log(f"step {step} loss {batch_loss:.4f} lr {current_lr:.2e} "
                     f"{seconds_per_step:.3f} s/step mem {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB{power}")
             if validation is not None and (step % eval_every == 0 or step >= steps):

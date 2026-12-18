@@ -112,3 +112,11 @@ def test_cells_are_drawn_by_their_variety_and_people_get_their_share():
     assert share(people, "eat") == pytest.approx(0.4) and people.sum() == pytest.approx(1.0)
     with pytest.raises(ValueError):
         balanced_probabilities(clips, cell_power=2.0)
+
+
+def test_the_power_note_survives_the_seconds_before_the_first_reading():
+    """A resume logged 36 steps in, before any power sample existed, formatted None and ended the run (17 December)."""
+    from forge_motion.train import power_note
+
+    assert power_note(None, 0.0) == " power no reading yet, hold 0 ms"
+    assert power_note(456.4, 30.0) == " power 456 W, hold 30 ms"
