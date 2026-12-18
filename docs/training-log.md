@@ -1268,3 +1268,19 @@ held-out mannequin's strike, fall, jump and wave; the warrior's fall; both L1 bo
 New sentences by action, where the long run is under half: **turn 0 of 12 (W2 also 0 of 12)**, fall 4 of 12, walk in place 4 of 12, jump 5 of 12; glides,
 dives and landings of bird and dragon. Up against W2: walk forward 10 of 12 (5), run 7 (4), idle 10 (7), walk in place 4 (0). Down: strike 8 of 12 (12).
 Turn alone is 12 sentences and 2 known cases: a score of zero from every model points at the rule or the data, not at how long it trained.
+
+### New sentences as the product meets them: read by the 9B, then asked in the known sentence (17 December, 22:20)
+
+The exam above gives the user's raw words to the model's own text encoder. The product does not: the director's reader (qwen3.5:9b) turns the words
+into an action and the model is asked in the sentence it was trained on. Turn shows the difference: "Somebody does a 180 and faces the other way"
+passes 0 of 12 on the model alone, "A person turns around" 3 of 3 on the warrior. Each of the 75 new sentences was read once
+(`exam/wording-dev-read-by-9b.json`); a sentence passes on a body when it is read right and that body's known case passes two of three seeds:
+
+| How the sentence reaches the model | New sentences passing |
+| --- | ---: |
+| Raw, to the model's text encoder (the exam as defined, gate 60%) | 83 of 156 (53%) |
+| Read by the 9B as exactly the one action | **112 of 156 (72%)** |
+| Read by the 9B with the action among at most two steps ("is hit and drops": hit, then fall) | 126 of 156 (81%) |
+
+The 9B reads 62 of 75 exactly and 72 of 75 with the action held. Walking on the spot had no action to be read as; it has one now (`direct.FORMS`).
+What caps this number is the model's eight known misses, not the wording.
