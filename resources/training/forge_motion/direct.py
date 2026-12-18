@@ -24,7 +24,7 @@ from text2model_forge.articulation.contracts import ArticulationSpec
 from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, clip_world, quat_multiply, quat_to_matrix
 from text2model_forge.learn.curation import taxonomy as T
 from text2model_forge.learn.synth import v3
-from text2model_forge.learn.synth.judge import judge
+from text2model_forge.learn.synth.judge import JudgeLimits, judge
 from text2model_forge.learn.synth.rigs import body_scale
 
 from .animate import animate, library_recipes, library_references
@@ -345,11 +345,24 @@ def rough(spec: ArticulationSpec, clip: MotionClip, action: str, *, jerk: bool =
     return not (checks.get("no_glitch", True) and (not jerk or checks.get("smooth", True)))
 
 
+def fastest_turn(spec: ArticulationSpec, clip: MotionClip, action: str) -> float:
+    """The fastest any joint turns in the clip, radians a second."""
+    return float(judge(spec, clip, action=action, in_place=False).numbers.get("angular_speed_max", 0.0))
+
+
+SEAM_FASTER = 1.25    # a join that turns a joint this much faster than either side does has added a glitch
+
+
 def seam_rough(spec: ArticulationSpec, before: MotionClip, part: MotionClip, action: str) -> bool:
-    """The join of ``before`` into ``part`` glitches or jerks where neither side does on its own."""
+    """The join of ``before`` into ``part`` glitches or jerks where neither side does on its own, or turns a joint clearly
+    faster than either side (a gallop's own feet pass the glitch limit every stride, so the limit alone cannot see its joins)."""
     k = round(SEAM_S * part.fps)
     tail, head = cut(before, max(0, before.frames - k), before.frames), cut(part, 0, min(part.frames, k))
-    return rough(spec, join(spec, [tail, head]), action) and not (rough(spec, tail, action) or rough(spec, head, action))
+    joined = join(spec, [tail, head])
+    if rough(spec, joined, action) and not (rough(spec, tail, action) or rough(spec, head, action)):
+        return True
+    turn = fastest_turn(spec, joined, action)
+    return turn > JudgeLimits().angular_speed and turn > SEAM_FASTER * max(fastest_turn(spec, tail, action), fastest_turn(spec, head, action))
 
 
 def roughness(spec: ArticulationSpec, before: MotionClip | None, part: MotionClip, action: str, *, own: bool = True) -> float:
@@ -392,10 +405,13 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
         cost, best = min(scored, key=lambda item: item[0])
         pieces = shaped(step, best.clip, spec)
         own_smooth = best.how.get("source") == "library" or not rough(spec, pieces[0], step.action)
+        # A library gait was accepted with its own fast feet (a 9-frame gallop turns a foot over a radian a frame, every stride):
+        # that is the gait, not a glitch. Anything else that passes the limit on its own frames is one.
+        own_clean = (best.how.get("source") == "library" and step.action in LOOPS) or not rough(spec, pieces[0], step.action, jerk=False)
         joins = ([(before, pieces[0])] if before is not None else []) + list(zip(pieces, pieces[1:]))
         record.append({"action": step.action, "times": step.times, "style": step.style, "made": True,
                        "seconds": round(sum(p.frames for p in pieces) / best.clip.fps, 2), "choices": len(options), "cost": round(cost, 3),
-                       "smooth_alone": bool(own_smooth),
+                       "smooth_alone": bool(own_smooth), "glitch_free_alone": bool(own_clean),
                        "joins_smooth": not any(seam_rough(spec, x, y, step.action) for x, y in joins), **best.how})
         parts += pieces
     if not parts:
@@ -407,6 +423,7 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
     # it is (a library clip was held to its own reference) and no join adds jerk that neither side has.
     made = [r for r in record if r.get("made")]
     checks["smooth"] = checks["smooth"] or all(r["smooth_alone"] and r["joins_smooth"] for r in made)
+    checks["no_glitch"] = checks["no_glitch"] or all(r["glitch_free_alone"] and r["joins_smooth"] for r in made)
     credits = sorted({r["credit"] for r in record if r.get("made") and r.get("credit")})
     return {"clip": clip, "steps": record, "complete": all(r["made"] for r in record), "checks": checks, "credits": credits}
 

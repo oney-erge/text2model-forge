@@ -120,3 +120,37 @@ def test_one_movement_read_as_repeated_steps_is_one_step_with_a_count_and_stand_
     sneaky = lambda *a: {"holding": [], "steps": [{"action": "walk_forward", "manner": "sneakily"}, {"action": "walk_forward", "manner": ""}]}  # noqa: E731
     assert len(D.read_request("x", "humanoid", ask=sneaky)) == 2                                                                  # another manner: kept
     assert D.STAND_IN["stand_up"] == "get_up"
+
+
+@pytest.mark.parametrize(("action", "source", "seam", "clean"),
+                         [("gallop", "library", False, True), ("gallop", "library", True, False), ("gallop", "capture", False, False),
+                          ("attack_strike", "library", False, False)])
+def test_a_library_gaits_own_fast_feet_are_not_a_glitch_but_a_fast_join_or_any_other_fast_part_is(monkeypatch, action, source, seam, clean):
+    """17 December: 'trot, then break into a gallop' failed on a gallop whose feet pass the glitch limit every stride."""
+    from types import SimpleNamespace
+
+    spec = make_rig("humanoid", "L2", seed=1)
+    monkeypatch.setattr(D, "candidates", lambda spec_, step, **_: [D.Candidate(_clip(spec, arm=(10, 30)), {"source": source})])
+    monkeypatch.setattr(D, "judge", lambda *a, **k: SimpleNamespace(checks={"no_glitch": False, "smooth": True, "no_penetration": True},
+                                                                    numbers={"angular_speed_max": 40.0}))
+    monkeypatch.setattr(D, "seam_rough", lambda *a: seam)
+    got = D.direct(spec, [D.Step("idle"), D.Step(action)], references={})
+    assert got["checks"]["no_glitch"] is (clean and True)
+
+
+def test_a_join_that_turns_a_joint_faster_than_either_side_is_rough_even_between_fast_parts(monkeypatch):
+    from types import SimpleNamespace
+
+    spec = make_rig("humanoid", "L2", seed=1)
+    tail, head = _clip(spec, frames=40), _clip(spec, frames=41)
+    speeds = {40: 35.0, 41: 36.0}                              # both sides already pass the limit (30) on their own
+
+    def judged(spec_, clip, **_):
+        return SimpleNamespace(checks={"no_glitch": False, "smooth": True}, numbers={"angular_speed_max": speeds.get(clip.frames, joined)})
+
+    monkeypatch.setattr(D, "judge", judged)
+    monkeypatch.setattr(D, "cut", lambda clip, a, b: clip)
+    joined = 40.0
+    assert D.seam_rough(spec, tail, head, "gallop") is False   # 40 is not 1.25 times 36
+    joined = 50.0
+    assert D.seam_rough(spec, tail, head, "gallop") is True
