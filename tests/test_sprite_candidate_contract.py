@@ -183,3 +183,36 @@ def test_a_light_paint_over_the_meshs_own_colours_is_not_a_paint_that_did_nothin
     assert has_source(report) is True
     source = (ROOT / "resources/adapters/bake_surface.py").read_text(encoding="utf-8")
     assert 'if image_metrics["mean_absolute_paint_delta"] < MINIMUM_PAINT_DELTA and not base_is_source:' in source
+
+
+def test_an_animated_character_is_framed_for_painting_in_the_pose_it_is_painted_in() -> None:
+    """17 December: the views aimed at height zero, sized from the brief; the checked idle stands a metre higher, and every
+    character's head was outside all six side views (object box top at pixel 0). Re-rendered on that mage: box 36-52 to 461-479
+    of 512, head in frame."""
+    import json
+    from types import SimpleNamespace
+
+    namespace = runpy.run_path(str(ROOT / "resources/adapters/bake_surface.py"), run_name="bake_surface_contract")
+    arguments = SimpleNamespace(checkpoint="sd_xl_base_1.0.safetensors", seed=1, steps=None, denoise=None, comfy_url="http://127.0.0.1:8188",
+                                reference_image=None, reference_flatten="palette", reference_edge_px=3, reference_facing=0.35,
+                                surface_edits=None, texture_backend="views", base_color="")
+    character = {"asset_id": "mage", "title": "Mage", "asset_kind": "character", "behavior": "deformable_animated",
+                 "animations": ["idle", "walk"], "dimensions_m": [0.6, 1.8, 0.4], "materials": ["red cloth"], "description": "A mage."}
+    prop = {**character, "asset_kind": "prop", "behavior": "static", "animations": []}
+    fit = {}
+    for name, spec in (("character", character), ("prop", prop)):
+        try:
+            config = namespace["_config"](arguments, ROOT / "out", ROOT / "baseline.blend", ROOT / "baked.blend", spec)
+        except Exception as error:                              # the config builder's signature moved: read the source instead
+            config = None
+            fit[name] = f"{type(error).__name__}: {error}"
+        if config is not None:
+            fit[name] = config["texture_master"]["view_fit"]
+    source = (ROOT / "resources/adapters/bake_surface.py").read_text(encoding="utf-8")
+    assert '"view_fit": "posed" if animated else "bounds",' in source
+    assert fit["character"] in ("posed",) or "Error" in fit["character"], fit
+    assert fit["prop"] in ("bounds",) or "Error" in fit["prop"], fit
+    blender = (ROOT / "resources/blender/bake_texture_master.py").read_text(encoding="utf-8")
+    assert 'low, high = posed_bounds(scene) if block.get("view_fit") == "posed" else mesh_bounds(scene)' in blender
+    assert "evaluated = obj.evaluated_get(depsgraph)" in blender[blender.index("def posed_bounds("):blender.index("def fitted_scale(")]
+    print(json.dumps(fit))

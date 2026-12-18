@@ -237,6 +237,27 @@ def mesh_bounds(scene):
     return low, high
 
 
+def posed_bounds(scene):
+    """World-space bounds of every mesh that renders, as it stands in the current pose (``mesh_bounds`` reads the rest pose)."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    low = high = None
+    for obj in scene.objects:
+        if obj.type != "MESH" or obj.hide_render:
+            continue
+        evaluated = obj.evaluated_get(depsgraph)
+        mesh = evaluated.to_mesh()
+        try:
+            for vertex in mesh.vertices:
+                point = evaluated.matrix_world @ vertex.co
+                low = point.copy() if low is None else Vector(tuple(min(low[i], point[i]) for i in range(3)))
+                high = point.copy() if high is None else Vector(tuple(max(high[i], point[i]) for i in range(3)))
+        finally:
+            evaluated.to_mesh_clear()
+    if low is None:
+        raise RuntimeError("the master has no renderable mesh to frame")
+    return low, high
+
+
 def fitted_scale(extents, elevation_deg, margin=1.06):
     """Orthographic width that holds the whole bounding box seen from any yaw at this elevation."""
     horizontal = math.hypot(extents.x, extents.y)
@@ -277,10 +298,13 @@ def render_views(args, config):
                 links.new(emission.outputs["Emission"], output.inputs["Surface"])
     # "bounds" frames every view from the mesh itself. A static asset's mesh is in the generator's units, not the spec's
     # metres, and framing from the spec cut off the seat and feet: a quarter of the vertices were never painted.
-    fit = block.get("view_fit") == "bounds"
+    # "posed" does the same for a character in the pose it is painted in. Its views aimed at height zero, sized from the
+    # brief: right while it was painted near its rest pose, centred on the origin. The checked idle stands on the floor, a
+    # metre higher, and every character's head was out of all six side views (found on a mage, 17 December).
+    fit = block.get("view_fit") in ("bounds", "posed")
     extents = None
     if fit:
-        low, high = mesh_bounds(scene)
+        low, high = posed_bounds(scene) if block.get("view_fit") == "posed" else mesh_bounds(scene)
         extents = high - low
         target = (low + high) / 2
         ortho_scale = fitted_scale(extents, elevation)
