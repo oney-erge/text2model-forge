@@ -161,7 +161,13 @@ rigid (`articulation/binding.py`) was never connected to the Studio rig, and T1,
 | Elf, cloak (InstantMesh) | 323 | 108 | upper arms against the cloak |
 | Knight, sword and shield (TRELLIS.2, volume weights) | 16,110 (15,307) | 1,910 (2,192) | **could not be rigged at all** (bone heat: no solution); with volume weights the shield bent by **24% of body height**, now 0; the sword 0 |
 
-Pictures: `t2mf-native/train/w6-rigging/arm-pose-before-after-20261218.png`, `weld-leak-map-20261218.png`.
+**In motion, on the delivered file (knight, `w6c-knight`, 18 December 19:26):** D4 to D8 passed with the new rig; D9's `character.glb` holds the paint, 21 joints and six
+actions; in "Swing the sword twice, then raise the shield and block" the sword is straight and the shield whole in every frame.
+Two faults on the way, both fixed: the motion step folded the sword and its cross-guard as two fingers and failed its grip gate (abcc8f5:
+a Studio body's grip is modeled whatever the branch count), and "human knight" became the requirement "made of human" (77ed002).
+
+Pictures: `t2mf-native/train/w6-rigging/arm-pose-before-after-20261218.png`, `knight-sword-shield-action-20261218.png`,
+`weld-leak-map-20261218.png`.
 
 **What the motion model still owes (unchanged from E1, not the cause of bending):** new wording on the model alone 53% (72% read by the 9B
 first, which is how the product reads; gate 60%), root motion collapses on a skeleton it never saw (the mannequin's jump), turns slide.
