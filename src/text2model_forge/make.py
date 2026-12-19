@@ -408,6 +408,21 @@ def prop_brief(description: str, materials: Sequence[str] = ()) -> str:
     return f"{words}, {PROP_ALONE}"
 
 
+def _wrong_shape(glb: Path | None, description: str) -> str:
+    """Why the made prop cannot be its kind, or "" (also when it cannot be measured)."""
+    from .articulation import props
+
+    kind = props.kind_of(description)
+    if glb is None or kind is None or not Path(glb).is_file():
+        return ""
+    try:
+        vertices = props.read(Path(glb))[0]
+        fits, why = props.kind_fit(vertices, kind)
+    except Exception:          # a file that cannot be read as a mesh is not measured here; attaching it reports it
+        return ""
+    return "" if fits else why
+
+
 def make_props_apart(compile_spec: Callable[[str], Any], make_prop: Callable[[str, str], Path | None], brief: str,
                      run_id: str, tell: Callable[[str], None] | None = None) -> list[dict[str, str]]:
     """``make --props apart``, before the character: the brief's weapons and shields, each made on its own as a static
@@ -425,7 +440,16 @@ def make_props_apart(compile_spec: Callable[[str], Any], make_prop: Callable[[st
             continue
         prop_id = f"{run_id}-prop-{item.equipment_id}".replace("_", "-")[:60]
         tell(f"Making {item.description.rstrip('.')} on its own ({prop_id})")
-        glb = make_prop(prop_id, prop_brief(item.description, getattr(spec, "materials", ()) or ()))
+        wanted = prop_brief(item.description, getattr(spec, "materials", ()) or ())
+        glb = make_prop(prop_id, wanted)
+        wrong = _wrong_shape(glb, item.description)
+        if wrong:                                   # made once more; the better of the two is kept, never just the last
+            tell(f"The prop {item.equipment_id} is not right ({wrong}); making it again")
+            again = make_prop(f"{prop_id}-again"[:64], wanted)
+            if again is not None and Path(again).is_file() and not _wrong_shape(again, item.description):
+                glb = again
+            else:
+                tell(f"The prop {item.equipment_id} is still not right; the first one is attached and may look wrong")
         if glb is None or not Path(glb).is_file():
             tell(f"The prop {item.equipment_id} was not made; the character is made without it")
             continue

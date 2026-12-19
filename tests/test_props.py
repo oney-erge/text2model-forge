@@ -1,6 +1,8 @@
 """A prop made on its own: where it is held, which way it points, how big it is."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -186,3 +188,49 @@ def test_a_joined_prop_takes_every_colour_layer_of_the_body_as_the_body_stores_i
     assert "mesh.color_attributes.new(name=layer.name, type=layer.data_type, domain=layer.domain)" in script
     assert 'rgba[corner] if layer.domain == "CORNER" else rgba' in script
     assert 'domain="POINT"' not in script
+
+
+def _box(tmp_path, name, extents):
+    import trimesh
+
+    mesh = trimesh.creation.box(extents=extents)
+    for _ in range(3):
+        mesh = mesh.subdivide()
+    path = tmp_path / f"{name}.glb"
+    mesh.export(path)
+    return path
+
+
+def test_a_made_prop_that_is_plainly_not_its_kind_is_measured_out(tmp_path) -> None:
+    """A longsword was delivered as a flat plate (0.74 as wide as it is long), 19 December."""
+    good = props.read(_box(tmp_path, "sword", (0.05, 0.01, 1.0)))[0]
+    plate = props.read(_box(tmp_path, "plate", (0.74, 0.03, 1.0)))[0]
+    assert props.kind_fit(good, "blade")[0] and not props.kind_fit(plate, "blade")[0]
+    assert props.kind_fit(props.read(_box(tmp_path, "shield", (0.9, 0.1, 1.0)))[0], "shield")[0]
+    assert not props.kind_fit(good, "shield")[0]                                     # a stick is not a shield
+
+
+def test_a_wrong_prop_is_made_once_more_and_the_right_one_is_kept(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from text2model_forge.make import make_props_apart
+
+    sword = SimpleNamespace(equipment_id="longsword", category="weapon", side="right", description="A longsword held in the right hand.")
+    spec = SimpleNamespace(equipment=[sword], materials=["metal"])
+    plate, good = _box(tmp_path, "plate2", (0.74, 0.03, 1.0)), _box(tmp_path, "good2", (0.05, 0.01, 1.0))
+    asked: list = []
+
+    def make(prop_id, brief):
+        asked.append(prop_id)
+        return plate if len(asked) == 1 else good
+
+    made = make_props_apart(lambda brief: spec, make, "A knight", "r1")
+    assert asked == ["r1-prop-longsword", "r1-prop-longsword-again"] and Path(made[0]["glb"]) == good
+    asked.clear()
+    said: list = []
+    made = make_props_apart(lambda brief: spec, lambda prop_id, brief: (asked.append(prop_id), plate)[1], "A knight", "r2",
+                            tell=said.append)
+    assert len(asked) == 2 and Path(made[0]["glb"]) == plate and any("still not right" in line for line in said)
+    asked.clear()
+    made = make_props_apart(lambda brief: spec, lambda prop_id, brief: (asked.append(prop_id), good)[1], "A knight", "r3")
+    assert asked == ["r3-prop-longsword"]                                            # a good one is not made again

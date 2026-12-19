@@ -60,6 +60,30 @@ def kind_of(description: str) -> str | None:
     return None
 
 
+# What a made prop of each kind can be, as its second-longest side over its longest (and third over longest for thickness):
+# loose limits that catch only a thing that is plainly not its kind. Measured on the props made so far: real swords 0.23 to
+# 0.30 wide for their length, a flat plate delivered as a longsword 0.74, shields 0.96 to 0.98, axe 0.42, bows 0.36 to 0.38,
+# a headed staff 0.59 (19 December). (min width, max width, max thickness)
+_SHAPE_LIMITS = {"blade": (0.0, 0.45, 0.20), "hafted": (0.0, 0.75, 0.40), "pole": (0.0, 0.75, 0.40),
+                 "bow": (0.0, 0.60, 0.35), "shield": (0.60, 1.0, 0.65)}
+
+
+def kind_fit(vertices: np.ndarray, kind: str) -> tuple[bool, str]:
+    """Whether a made prop's proportions can be those of its kind, and why not."""
+    centred = vertices - vertices.mean(axis=0)
+    _, _, axes = np.linalg.svd(centred, full_matrices=False)
+    long, wide, thick = sorted(np.ptp(centred @ axes.T, axis=0), reverse=True)
+    low, high, slab = _SHAPE_LIMITS[kind]
+    width, depth = wide / long, thick / long
+    if width > high:
+        return False, f"a {kind} is long and narrow; this one is {width:.2f} as wide as it is long"
+    if width < low:
+        return False, f"a {kind} is broad; this one is {width:.2f} as wide as it is long"
+    if depth > slab:
+        return False, f"a {kind} is flat; this one is {depth:.2f} as thick as it is long"
+    return True, ""
+
+
 def length_of(description: str, kind: str) -> float:
     """The prop's longest side as a share of its owner's height."""
     text = description.lower().replace("-", " ")
