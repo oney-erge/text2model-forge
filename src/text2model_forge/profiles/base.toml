@@ -321,9 +321,12 @@ denoise = 0.8
 # and a similar measured paint change (forge-bench/d8-replay-20261127).
 steps = 10
 
-[stages.D9]                           # WIRED -- delivery render (static/prop path)
+[stages.D9]                           # WIRED -- delivery render; surface for a delivered character
 render_size = 768
 timeout_seconds = 900
+# What a delivered character looks like. "auto": the 3D generator's own textured mesh when it made one (TRELLIS.2), moved
+# by the skeleton of the chain's cleaned copy; otherwise the chain's repaint. "painted": always the repaint.
+surface = "auto"
 
 # -- Adapter CLI defaults ----------------------------------------------------
 # These mirror the argparse defaults of standalone scripts under resources/adapters/,

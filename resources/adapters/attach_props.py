@@ -39,6 +39,12 @@ def main() -> int:
     corners = [body.matrix_world @ Vector(corner) for corner in body.bound_box]
     height = max(point.z for point in corners) - min(point.z for point in corners)
     centre_x = sum(point.x for point in corners) / len(corners)
+    textured_body = any(node.type == "TEX_IMAGE" for material in body.data.materials if material and material.use_nodes
+                        for node in material.node_tree.nodes)
+    if textured_body and not body.data.color_attributes:
+        # The joined mesh shares one colour layer: white on the body so nothing that multiplies by it darkens the texture.
+        layer = body.data.color_attributes.new(name="Color", type="BYTE_COLOR", domain="CORNER")
+        layer.data.foreach_set("color", [1.0] * (len(layer.data) * 4))
     report = []
     for item in items:
         data = np.load(item["npz"])
@@ -67,8 +73,12 @@ def main() -> int:
         _paint(mesh, body.data, data["colours"])
         prop = bpy.data.objects.new(f"prop_{item['bone']}", mesh)
         scene.collection.objects.link(prop)
-        for material in body.data.materials:
-            prop.data.materials.append(material)
+        if textured_body:
+            # The body keeps its texture; the prop keeps its vertex colour. Its mesh has no UVs of the body's image.
+            prop.data.materials.append(_vertex_colour_material(prop.data.color_attributes[0].name))
+        else:
+            for material in body.data.materials:
+                prop.data.materials.append(material)
         prop.vertex_groups.new(name=item["bone"]).add(list(range(len(local))), 1.0, "REPLACE")
         bpy.ops.object.select_all(action="DESELECT")
         prop.select_set(True)
@@ -82,6 +92,15 @@ def main() -> int:
                               export_reset_pose_bones=True, export_anim_slide_to_zero=True, export_rest_position_armature=True)
     print("ATTACHED " + json.dumps(report))
     return 0
+
+
+def _vertex_colour_material(layer: str):
+    material = bpy.data.materials.new("prop paint")
+    material.use_nodes = True
+    colour = material.node_tree.nodes.new("ShaderNodeVertexColor")
+    colour.layer_name = layer
+    material.node_tree.links.new(colour.outputs["Color"], material.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+    return material
 
 
 def _paint(mesh, body, colours) -> None:

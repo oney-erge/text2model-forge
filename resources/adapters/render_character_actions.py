@@ -43,7 +43,20 @@ def main() -> int:
     meshes = [item for item in scene.objects if item.type == "MESH" and len(item.data.vertices) > 100]
     if armature is None or not meshes:
         raise RuntimeError("the file has no armature or no mesh to show")
-    for mesh in meshes:                                     # the paint is a vertex colour: show it
+    def textured(material) -> bool:
+        return bool(material and material.use_nodes and any(node.type == "TEX_IMAGE" for node in material.node_tree.nodes))
+
+    for mesh in meshes:                                     # the paint is a vertex colour, or the generator's own texture
+        if any(textured(material) for material in mesh.data.materials):
+            # Keep the file's materials (a joined prop keeps its vertex colour one). A metallic surface under these two
+            # suns and a dark world renders near black, so the preview reads the colour as matte; the file is not changed.
+            for material in filter(textured, mesh.data.materials):
+                surface = material.node_tree.nodes.get("Principled BSDF")
+                if surface is not None:
+                    for link in list(surface.inputs["Metallic"].links):
+                        material.node_tree.links.remove(link)
+                    surface.inputs["Metallic"].default_value = 0.0
+            continue
         if mesh.data.color_attributes:
             material = bpy.data.materials.new("delivered paint")
             material.use_nodes = True

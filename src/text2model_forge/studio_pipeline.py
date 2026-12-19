@@ -1146,7 +1146,24 @@ def glb_summary(path: Path) -> dict[str, Any]:
     return {"skins": len(document.get("skins", [])), "joints": sum(len(skin.get("joints", [])) for skin in document.get("skins", [])),
             "animations": [animation.get("name", "") for animation in document.get("animations", [])],
             "colours": bool(primitives) and all("COLOR_0" in p.get("attributes", {}) for p in primitives),
+            "textured": bool(document.get("images")),
             "triangles": sum(triangles(p) for p in primitives)}
+
+
+def glb_has_texture(path: Path) -> bool:
+    """A GLB whose material has a base-colour texture (read from the JSON chunk)."""
+    import struct
+
+    try:
+        with Path(path).open("rb") as stream:
+            header = stream.read(20)
+            if len(header) < 20 or header[:4] != b"glTF" or header[16:20] != b"JSON":
+                return False
+            document = json.loads(stream.read(struct.unpack("<I", header[12:16])[0]))
+    except (OSError, ValueError, struct.error):
+        return False
+    return bool(document.get("images")) and any(
+        "baseColorTexture" in (material.get("pbrMetallicRoughness") or {}) for material in document.get("materials", []))
 
 
 def glb_has_vertex_colours(path: Path) -> bool:
@@ -4054,6 +4071,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
              "--python", str(resource_root() / "adapters" / "export_runtime_glb.py"), "--", "--output", str(output),
              "--animated"], timeout=900)
         summary = glb_summary(output) if exported.returncode == 0 and output.is_file() else {}
+        if summary.get("skins") and summary.get("animations"):
+            summary = self._use_generator_surface(run, output) or summary
         if summary.get("skins") and summary.get("animations") and self._made_props(run):
             output, summary = self._attach_props(run, output)
         if not summary.get("skins") or not summary.get("animations"):
@@ -4066,10 +4085,51 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             run, "D9", output, evidence_id=f"d9-i{stage.iteration:02d}-character-glb",
             label="Painted, rigged and animated character", media_type="model/gltf-binary",
             metrics={"iteration": stage.iteration, "selectable": False, "role": "candidate_runtime_glb", "animated": True,
-                     "animations": ",".join(summary["animations"]), "joints": summary["joints"], "painted": summary["colours"],
+                     "animations": ",".join(summary["animations"]), "joints": summary["joints"],
+                     "painted": summary["colours"] or summary.get("textured", False),
                      "triangles": summary["triangles"], "glb_bytes": output.stat().st_size, **budget},
         )
         return output
+
+    def _generator_surface(self, run: StudioRun) -> Path | None:
+        """The generator's own mesh, when it came with a texture and D9 is not told to deliver the repaint instead
+        (``stages.D9.surface``: ``auto`` or ``painted``)."""
+        if run.spec is None or run.spec.asset_kind not in {"character", "creature"}:
+            return None
+        if str(self._stage_settings(run, "D9").get("surface", "auto")).strip().lower() == "painted":
+            return None
+        try:
+            path = self._latest_evidence_path(run, "D2", media_type="model/gltf-binary")
+        except (RuntimeError, LookupError, ValueError):
+            return None
+        return path if path.is_file() and glb_has_texture(path) else None
+
+    def _use_generator_surface(self, run: StudioRun, character: Path) -> dict[str, Any] | None:
+        """Swap the repainted body for the generator's own textured mesh on the same skeleton and actions
+        (``skin_generator_mesh.py``). The repaint drops the generator's texture and draws the character again from words
+        (19 December); the rigged, repainted copy stays beside it as ``character_painted.glb``. A mesh that is not the
+        same shape as the copy, or a failed export, keeps the repaint and records why. Returns the new summary, or None."""
+        source = self._generator_surface(run)
+        if source is None:
+            return None
+        painted = character.with_name("character_painted.glb")
+        shutil.copyfile(character, painted)
+        swapped = character.with_name("character_generator.glb")
+        report = character.with_name("generator_surface.json")
+        done = self._run_script(
+            [str(self._configured_blender()), "--background", "--factory-startup", "--python-exit-code", "1",
+             "--python", str(resource_root() / "adapters" / "skin_generator_mesh.py"), "--",
+             "--rigged", str(painted), "--generator", str(source), "--output", str(swapped), "--report", str(report)],
+            timeout=900)
+        summary = glb_summary(swapped) if done.returncode == 0 and swapped.is_file() else {}
+        if not (summary.get("skins") and summary.get("animations") and summary.get("textured")):
+            self.store.event(run, "generator_surface_not_used", {
+                "stage_id": "D9", "source": source.name, "reason": (done.stdout + done.stderr)[-500:]})
+            return None
+        os.replace(swapped, character)
+        self.store.event(run, "generator_surface_used", {"stage_id": "D9", "source": source.name,
+                                                          "triangles": summary["triangles"]})
+        return summary
 
     def _geometry_with_colours(self, run: StudioRun) -> Path | None:
         """A character's generated geometry, when its vertices carry colour (InstantMesh writes the concept's colours there).
