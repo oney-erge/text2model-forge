@@ -678,3 +678,20 @@ def test_what_a_character_is_does_not_become_what_it_is_made_of():
     materials = {item.value for item in requirements if item.kind == "material"}
     assert "human" not in materials and "steel" in materials
     assert any("a kind of being, not a material" in item for item in dropped)
+
+
+def test_empty_hands_are_the_pose_and_bare_arms_are_uncovered_not_missing():
+    """Live, 19 December: a barbarian 'with bare arms ... empty hands' got 'the barbarian is empty' and 'absent arm'; the
+    final review sent him back to his concept twice because the asset has arms, and he took 20 minutes."""
+    brief = "A muscular barbarian with bare arms, fur boots and a leather belt, empty hands, standing upright."
+    requirements, dropped = build_requirements(brief, [
+        extracted("bare arms", "absent", "arm"),
+        extracted("fur boots", "part", "boot", "fur"),
+    ], figure=True, title="Barbarian")
+    kinds = {(item.kind, item.subject, item.value) for item in requirements}
+    assert not any(item.kind == "absent" and item.subject == "arm" for item in requirements)
+    assert any(kind in {"state", "style"} and subject == "arm" and "bare" in value for kind, subject, value in kinds)
+    assert not any(item.value == "empty" for item in requirements)
+    assert any("uncovered, not missing" in note for note in dropped)
+    empty, _ = build_requirements("An empty wooden crate with a lid.", [], figure=False, title="Crate")
+    assert any(item.value == "empty" for item in empty)                 # an empty crate is still empty

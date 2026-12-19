@@ -39,7 +39,10 @@ _PRESENTATION = re.compile(
     r"\b(presentation|background|lighting|camera|studio|render(?:ed|ing)?|viewpoint|evenly\s+(?:lit|illuminated)"
     # How the figure is posed for the picture: the delivered character walks and swings, and "relaxed A-pose" judged on
     # that sent a finished dwarf back to its concept (17 December).
-    r"|[at]-pose|(?:whole|full)[\s-]+body|stand(?:s|ing)?\s+upright|arms\s+(?:out|away))\b",
+    r"|[at]-pose|(?:whole|full)[\s-]+body|stand(?:s|ing)?\s+upright|arms\s+(?:out|away)"
+    # Empty hands are how the figure is drawn, not a state of the character: "empty hands" became "the barbarian is
+    # empty", which no picture shows, and the final review sent a delivered barbarian back to his concept (19 December).
+    r"|empty[\s-]+hand(?:s|ed)?)\b",
     re.I,
 )
 # What a character is, not what it is made of: "a tall human knight" became "the character is made of human", which no
@@ -371,6 +374,11 @@ def _corrected(item: ExtractedRequirement, notes: list[str]) -> ExtractedRequire
             rf"\b(?:no|without(?:\s+(?:a|an|any))?)\b(?:\s+\w+){{0,2}}?\s+{re.escape(subject[-1])}", _norm(item.source)):
         update["kind"] = "absent"
         notes.append(f"corrected: \"{item.source}\" asks for no {item.subject}")
+    if item.kind == "absent" and subject and re.search(rf"\bbare\s+(?:\w+\s+)?{re.escape(subject[-1])}", _norm(item.source)):
+        # "Bare arms" are arms without sleeves, not no arms: read as "absent arm", it sent a barbarian back to his
+        # concept because "the asset has arms" (19 December).
+        update.update(kind="state", value="bare")
+        notes.append(f"corrected: \"{item.source}\" means the {item.subject} is uncovered, not missing")
     if item.kind == "count" and subject and _number_describes(item.source, subject[-1]):
         update.update(kind="part", count=0)             # "a two-handed axe" is one axe, held with two hands
         notes.append(f"corrected: \"{item.source}\" describes the {item.subject}, it does not count it")
@@ -568,7 +576,7 @@ def build_requirements(
         thing = _singular(match.group(1))
         if thing and thing not in _NOT_A_THING and not any(r.kind == "absent" and r.subject == thing for r in out):
             add(_requirement("absent", thing, source=match.group(0), origin="code", figure=figure))
-    if re.search(r"\bempty\b", text, re.I) and not any(r.value == "empty" for r in out):
+    if re.search(r"\bempty\b(?![\s-]+hand)", text, re.I) and not any(r.value == "empty" for r in out):
         add(_requirement("state", noun or "object", value="empty", source="empty", origin="code", figure=figure))
 
     # A must-have the model did not turn into anything still has to be judged.
