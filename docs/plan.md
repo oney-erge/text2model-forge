@@ -174,6 +174,17 @@ Pictures: `t2mf-native/train/w6-rigging/arm-pose-before-after-20261218.png`, `kn
 first, which is how the product reads; gate 60%), root motion collapses on a skeleton it never saw (the mannequin's jump), turns slide.
 More steps on the same recipe will not move these; the exam was flat from step 40,000.
 
+**Fresh makes on this code (`w6d-*`, 18 December, 19:39-19:57):**
+
+| Make | Result |
+| --- | --- |
+| Dwarf | **Whole chain in 13 minutes, no stage failure.** The bundle's `asset.glb` is the painted, rigged, animated character (21 joints, 5 actions). In "Swing the axe twice" the axe is solid and no web joins hand and belt (`w6-rigging/dwarf-axe-action-20261218.png`). Not a clean pass: the judge shipped "best available" at D4, D7, D8 and D10 (braided beard unmet). |
+| Mage | **Failed at D3 in two minutes.** InstantMesh made the robe and the two shoes as separate pieces (5 components, the robe 97.2% of faces). Cleanup demands exactly one piece for a character: dropping the shoes fails the visual budget, keeping them fails the count. **E14:** a character's real parts stay as their own pieces through D3, D4 and D7, each bound to the bone it sits on. |
+| Knight (resume) | Rig, motion and paint passed; **D9 failed: sprites near black** (brightness 23 to 27.9, limit 28). The check is right. Raising exposure lifted the number and not the picture, so it was reverted. Cause open. |
+
+The stage-by-stage review of the method, with the three gaps and the options, is in [method review](method-review-2026-12-18.md). Its first
+recommendation: a ten-brief exam of the whole chain with measured checks, before more single fixes.
+
 **Also seen 18 December:** the mage's resume failed on a requirement stored before its fix ("has a proportion": a fresh make does not have
 it), and its regenerated mesh then failed D3's locked visual-change budget; W7 (T1 finds parts) stays parked, E8 does its job by shape.
 
