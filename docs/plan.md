@@ -133,7 +133,65 @@ comparison is published.
 Expect a modest audience: hundreds to a few thousand downloads a month, mostly game and tool developers who need animals,
 dragons or a licence they can ship. It is useful, and it is not a state-of-the-art claim.
 
-## Plan revision, 18 December: solid things stay solid
+## The plan, revised 18 December (night): one chain, built on the parts
+
+This section is the plan from here on. The sections below it are the record of how we got here.
+
+**What the owner asked (16 to 18 December), and where this plan answers it:**
+
+| Asked | Answered by |
+| --- | --- |
+| Describe a character, say what it does, get it moving, also with sword and shield, attacks, jumps | The whole chain, measured by P0 |
+| A solid thing stays solid; a weapon cannot bend | P1: a prop is its own piece on one bone |
+| Materials behave like materials (a cape is cloth) | P3 |
+| Humans like humans, animals like animals, dragons like dragons | P4 |
+| Look at it as a whole; a root cause, not patchwork | The finding and the one-chain decision below |
+| Prove every change | P0 is the yardstick for every later phase |
+| What is missing, what is redundant | "What stops" below; [method review](method-review-2026-12-18.md) |
+| Models that work, published on Hugging Face, shown to people | P5, P6 |
+| The 9B judges and fixes every step; use the GPU, do not hurt it | Kept: the judge loop stays; the guard stays at 450 W |
+
+**The finding.** This repository holds two chains, and the product runs the weaker one.
+
+| | The chain `make` runs (the statue chain) | The chain built on 2 and 3 December ([characters and motion](design/characters-and-motion.md), "any asset, any motion") |
+| --- | --- | --- |
+| A character is | one image, one fused mesh | a body plus declared parts (`articulation/behaviour.py`, the Part Behaviour Sheet) |
+| Weapons, shields | drawn into the body, guessed back later | made apart and placed on a socket (`assembly.py`); follow exactly one joint (`compose.py`) |
+| Cloth, hair, chains | skin like everything else | cloth, rod, spring chain, jiggle: simulated |
+| Bodies | one two-legged skeleton | families: humanoid, quadruped, dragon, bird and more (`skeletons.py`) |
+| Is it right? | the 9B looks at pictures and ships after three tries | measured on the frames: rigidity, stretch, area, penetration (`metrics.py`, F3) |
+| State | runs live every day | 24 tests; shown on one warrior on 3 December (sword rigid); **never called by `make`** |
+
+**Every fault of this week sits in the statue chain, and they have four causes:**
+
+| Cause | Faults it produced |
+| --- | --- |
+| **1. The parts are lost.** The brief lists them (D0 already writes weapon, shield, sockets, "rigid"); one concept image and one mesh throw that away, and every later stage guesses it back | bent weapons and shields, webs from hand to belt, sleeves fused to a robe, a shield strip on the thigh, a sword folded as two fingers, a second sword beside the modeled one, a two-handed axe moved by one hand, the one-piece rule that stopped the mage's shoes, T1 itself |
+| **2. Nothing measures the result.** | the bent weapon was found by eye; the judge shipped the dwarf with unmet checks at four stages; a clean exit can be a fail; an exposure patch could have hidden black sprites; stray requirements ("made of human", "has a proportion") cost retries |
+| **3. One fixed body.** | no animal or dragon can be made; a robed skeleton had to be special-cased |
+| **4. The motion model is trained and examined for a job the product does not give it.** It is examined on library skeletons with training captions; the product needs free wording on made rigs, where the library has no clip | 53% on new wording alone; no jump on an unseen skeleton; 3 of 80 product steps came from it. Causes of the first two are still guesses |
+
+**The decision: one chain.** `make` keeps what works (the reader, the concept and its judge, the generators, paint from the mesh's own colours,
+the GLB delivery, the autonomy loop) and takes its middle from the other chain. The Part Behaviour Sheet, written at D0, is the spine every
+stage reads. Today's D4 work (carried pieces, weld cut, volume weights) becomes the net for a piece that still arrives fused, not the road.
+
+| Phase | What | Proof wanted | Size (estimate) |
+| --- | --- | --- | --- |
+| **P0** | **The yardstick.** Ten briefs through `make`, F3 run on each delivered file, one picture sheet a run. First pass on today's chain as the baseline | a table and ten sheets; rerun after every phase | 1 day, 3 h GPU a pass |
+| **P1** | **Armed people through the spine.** D0 writes the sheet; the concept is empty-handed with arms clear; each prop is made apart and placed on its socket; typed binding replaces guessing | knight, dwarf, goblin: every prop's rigid error 0 in every action, and the sheets | 3 to 4 days. Open: the edit model's quality on "same character, empty hands" |
+| **P2** | **One kind of geometry.** Every piece made solid the same way; real separate parts stay (the mage's shoes); the TRELLIS.2 holes | mage and TRELLIS.2 knight finish; no holes | 1 to 2 days |
+| **P3** | **Cloth, hair, beards.** Declared as cloth or chains, simulated, baked to bones a GLB can carry | a cape and a robe that swing and do not tear, measured | 2 to 3 days. Open: the bake route into a GLB |
+| **P4** | **Families.** Quadruped, dragon and bird skeletons fitted to a generated mesh | one wolf and one dragon made, rigged and moving | about a week; unproven |
+| **P5** | **The motion model for its job.** Examine it on made rigs through the reader; then the cheapest fix first (train on paraphrases), and an architecture change only after an experiment isolates the cause | new wording past 60% alone; a jump on a made rig | sized after P0 |
+| **P6** | **Publish.** The model card with honest numbers can go up now; the claim "text to an animated character" when P0 passes 8 of 10 clean | the exam table on the card | owner's call |
+
+**What stops:** single fixes to the statue chain unless they block P0; more training steps on the current recipe; T1 (the parts are known
+by construction) and T3 stay parked; sprites become optional for a GLB delivery.
+
+**Honest limits of this plan:** the second chain has run on one warrior from prepared files, not inside `make`; P1's edit step, P3's bake
+and all of P4 are unproven and may change the sizes. P0 comes first so that each of them is judged by a number and a picture.
+
+## Plan revision, 18 December: solid things stay solid (record)
 
 **The owner's question:** in the stress poses a weapon still bends. Is it the data, the network, or the plan?
 
