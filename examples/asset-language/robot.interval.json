@@ -1,0 +1,10 @@
+{
+  "kind": "interval",
+  "revision": "24793f88b924151f2ad4fb6fae3017e351784a35ed0ac88fd52e0aeb28b1a982",
+  "source_sha256": "2c4e39509185ec84377d7ab7af3729a20a7f589efff482d71163bc3e4a5ae8f5",
+  "phase": "approach",
+  "clip": "request_1",
+  "start_s": 0,
+  "end_s": 2,
+  "joint": "hips"
+}

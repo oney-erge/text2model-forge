@@ -1,0 +1,11 @@
+asset 1 traveller "An armored traveller with a sword, a round shield, a hat and a navy cape"
+part body skin - - "armored biped" bronze
+part head skin body neck "round face and short spikes" tan
+protect head left_eye
+protect head right_eye
+part hat rigid_mounted head crown "pointed felt hat" charcoal
+part cape cloth body shoulders "short wool cape" navy
+part weapon rigid_held body hand_right "straight longsword" steel
+part shield rigid_mounted body forearm_left "round shield" oak
+phase approach walk body 2 1 "Walk forward"
+phase leap jump body 1 1 "then jump"

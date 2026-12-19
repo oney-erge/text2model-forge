@@ -249,8 +249,10 @@ def _parser() -> argparse.ArgumentParser:
     golden_evaluate.add_argument("--corpus", type=Path, default=None)
     golden_evaluate.add_argument("--html", type=Path, default=None, help="write a portable evidence gallery")
     from .cli_make import add_commands
+    from .asset_language.cli import register
 
     add_commands(subparsers)
+    register(subparsers)
     return parser
 
 
@@ -264,6 +266,10 @@ def _studio_workspace(args: argparse.Namespace) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "program":
+        from .asset_language.cli import run
+
+        return run(args)
     from .cli_make import COMMANDS
 
     if args.command in COMMANDS:

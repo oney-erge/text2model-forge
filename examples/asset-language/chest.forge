@@ -1,0 +1,10 @@
+asset 1 chest "A cedar chest with a hinged lid on the back edge and brass trim"
+part base static - - "cedar box" #88452b
+box base 0 0 0   0 0.25 0   1.2 0.5 0.7
+part lid rigid_jointed base hinge "hinged lid" #a0512d
+box lid 0 0.50 -0.35   0 0.05 0.35   1.2 0.10 0.7
+part latch rigid_mounted lid front "brass latch" #d5a447
+box latch 0 0 0.71   0 -0.025 0   0.12 0.19 0.04
+phase lift open lid 1.0 1 "Open the lid"
+phase pause wait lid 0.75 1 "hold it open"
+phase shut close lid 1.0 1 "then close it"
