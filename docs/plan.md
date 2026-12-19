@@ -185,6 +185,25 @@ stage reads. Today's D4 work (carried pieces, weld cut, volume weights) becomes 
 | **P5** | **The motion model for its job.** Examine it on made rigs through the reader; then the cheapest fix first (train on paraphrases), and an architecture change only after an experiment isolates the cause | new wording past 60% alone; a jump on a made rig | sized after P0 |
 | **P6** | **Publish.** The model card with honest numbers can go up now; the claim "text to an animated character" when P0 passes 8 of 10 clean | the exam table on the card | owner's call |
 
+**Progress (18 December, 20:30):**
+
+| Phase | Done | Open |
+| --- | --- | --- |
+| P0 | The delivered file is measured in motion (`articulation/delivered.py`, 47b59a8): posed with numpy at 24 times of every action, equal to Blender's frames to three decimals; reports the worst share of stretched edges and the worst bend of anything an arm carries (limit 0.004). The baseline pass runs since 20:14 (`m4-queue/w6e_queue.py`; table `w6-rigging/ten-brief-exam-v0.md`, sheets beside it). First rows: dwarf whole chain, 3 carried pieces, bend 0.0, 1.35% stretched; knight (InstantMesh) whole chain, bend 0.0047, 5.05% stretched; both shipped with unmet checks | the other ten rows; a prop the rig does not find is not measured until parts come from the sheet |
+| P1 | A prop made alone knows where it is held and how big it is (`articulation/props.py`, 8103c37; synthetic shapes only). Six props queued as static makes behind the baseline (`w6f_props.py`) | see the units below |
+
+**P1 in units.** D0 already writes each weapon and shield with its side, socket, grip and "rigid" (`StudioEquipment`); the motion step already
+hangs a procedural sword and shield on a grip socket when the body is empty-handed (`retarget_humanoid_motion._create_club`). So:
+
+1. a run setting, equipment "apart" (the default once proven) or "drawn" (today);
+2. the concept prompt asks for empty hands and arms clear of the body, and stops demanding the equipment in the picture (`studio_qwen.py`);
+3. an equipment requirement is judged on the prop's own make and on the final file, not on the body's D1 to D3 (`requirements.py`);
+4. each weapon and shield is made as a static asset from its description, inside the character's run;
+5. the motion step takes the made prop, fitted by `props.fitted`, in place of the procedural one;
+6. the exam's knight, dwarf and goblin run with equipment apart.
+
+No edit to the live chain's files while a baseline pass is running on them.
+
 **What stops:** single fixes to the statue chain unless they block P0; more training steps on the current recipe; T1 (the parts are known
 by construction) and T3 stay parked; sprites become optional for a GLB delivery.
 
