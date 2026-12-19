@@ -664,3 +664,17 @@ def test_a_garment_is_judged_where_its_surface_shows_and_a_quality_is_not_a_part
     stages = {item.subject: [s for s in ("D2", "D3", "D8") if item.applies_to(s)] for item in elf if item.kind == "part"}
     assert stages["leather armour"] == ["D8"] and stages["helmet"] == ["D2", "D3"]            # a helmet has a silhouette
     assert [stage for stage in ("D1", "D2", "D3", "D8", "D10") if by["staff"].applies_to(stage)] == ["D1", "D2", "D3", "D10"]   # a held thing has a shape
+
+
+def test_what_a_character_is_does_not_become_what_it_is_made_of():
+    """Live, 18 December: 'A tall human knight in plate armour' gave 'the character is made of human'; the paint stage
+    failed it twice and shipped the knight with the check unmet. Plate is a material and stays."""
+    brief = "A tall human knight in plate armour holding a longsword."
+    requirements, dropped = build_requirements(brief, [
+        extracted("human knight", "material", "character", "human"),
+        extracted("plate armour", "material", "armour", "steel"),
+        extracted("longsword", "part", "longsword"),
+    ], figure=True, title="Knight")
+    materials = {item.value for item in requirements if item.kind == "material"}
+    assert "human" not in materials and "steel" in materials
+    assert any("a kind of being, not a material" in item for item in dropped)

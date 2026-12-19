@@ -42,6 +42,10 @@ _PRESENTATION = re.compile(
     r"|[at]-pose|(?:whole|full)[\s-]+body|stand(?:s|ing)?\s+upright|arms\s+(?:out|away))\b",
     re.I,
 )
+# What a character is, not what it is made of: "a tall human knight" became "the character is made of human", which no
+# stage could show, and a knight's paint was sent back twice for it (18 December).
+_BEINGS = {"human", "humanoid", "man", "woman", "person", "elf", "elven", "dwarf", "dwarven", "orc", "orcish", "goblin", "troll",
+           "halfling", "gnome", "giant", "undead"}
 _QUALITIES = {"proportion", "silhouette", "shape", "size", "scale", "look", "appearance", "style", "build", "posture", "pose"}
 _MOTION = re.compile(r"\banimat(?:ion|ions|ed)\b", re.I)
 
@@ -505,6 +509,9 @@ def build_requirements(
             continue
         if item.kind in {"material", "color", "shape", "state"} and not item.value.strip():
             dropped.append(f"{label}: no value")
+            continue
+        if item.kind == "material" and _norm(item.value) in _BEINGS:
+            dropped.append(f"{label}: a kind of being, not a material")
             continue
         if item.kind == "placement" and item.side == "none":
             dropped.append(f"{label}: no position")
