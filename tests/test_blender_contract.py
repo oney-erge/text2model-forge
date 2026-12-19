@@ -195,3 +195,13 @@ def test_the_rig_gate_counts_the_pieces_cleanup_let_through() -> None:
     source = (Path(__file__).resolve().parents[1] / "resources/adapters/blender_worker.py").read_text(encoding="utf-8")
     assert 'obj["text2model_weld_components"] = int(max(1, components_after))' in source
     assert "1 + components_after - components_before" not in source
+
+
+def test_small_pieces_that_are_part_of_the_picture_are_not_dropped_as_specks() -> None:
+    """A skeleton warrior's small bones were each under the speck size and together a visible share of him. Dropping them
+    failed the visual budget on every try. Small pieces that sum to more than 2% of the faces are kept."""
+    source = (Path(__file__).resolve().parents[1] / "resources/adapters/blender_worker.py").read_text(encoding="utf-8")
+    body = source[source.index("def drop_fragments("):source.index("def ", source.index("def drop_fragments(") + 10)]
+    assert "SPECKS_AT_MOST = 0.02" in source
+    assert "kept_small_pieces = small_faces > SPECKS_AT_MOST * total" in body
+    assert "small = [] if kept_small_pieces else" in body and '"kept_small_pieces": kept_small_pieces' in body

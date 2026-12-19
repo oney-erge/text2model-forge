@@ -2698,22 +2698,39 @@ def _source_renders(
     return outputs
 
 
+SPECKS_AT_MOST = 0.02     # of all faces: small pieces that together are more than this are part of the picture
+
+
 def drop_fragments(*, minimum_fraction: float = 0.01) -> dict[str, object]:
     """Remove floating pieces smaller than a share of all faces, and keep every substantial part.
 
     Isosurface generators leave hundreds of specks around a model. Keeping only the largest component removes them
     but also removes real parts that are not welded to the body; a size threshold removes only the specks.
+
+    Small pieces that together make more than SPECKS_AT_MOST of the faces are not specks: a skeleton warrior's ribs and
+    finger bones were each under the threshold, dropping them failed the visual budget, and he could not be cleaned
+    at all (18 December). They are kept, and the piece count decides.
     """
     before = analyze_scene()
     total = int(before["faces"])
     threshold = max(1, int(total * minimum_fraction))
     removed_components = removed_faces = 0
+    small_faces = 0
     for obj in list(_mesh_objects()):
         bm = bmesh.new()
         try:
             bm.from_mesh(obj.data)
             bm.faces.ensure_lookup_table()
-            small = [component for component in _face_components(bm) if len(component) < threshold]
+            small_faces += sum(len(component) for component in _face_components(bm) if len(component) < threshold)
+        finally:
+            bm.free()
+    kept_small_pieces = small_faces > SPECKS_AT_MOST * total
+    for obj in list(_mesh_objects()):
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(obj.data)
+            bm.faces.ensure_lookup_table()
+            small = [] if kept_small_pieces else [component for component in _face_components(bm) if len(component) < threshold]
             doomed = [face for component in small for face in component]
             if doomed:
                 removed_components += len(small)
@@ -2726,6 +2743,8 @@ def drop_fragments(*, minimum_fraction: float = 0.01) -> dict[str, object]:
     return {
         "operation": "drop_fragments",
         "minimum_fraction": minimum_fraction,
+        "small_piece_faces": small_faces,
+        "kept_small_pieces": kept_small_pieces,
         "removed_components": removed_components,
         "removed_faces": removed_faces,
         "before": before,
