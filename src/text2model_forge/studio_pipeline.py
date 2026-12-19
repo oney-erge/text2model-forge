@@ -103,7 +103,8 @@ from .studio_requirements import RequirementsMixin, composed_concept_plan, conce
 from .requirement_judge import mesh_facts
 from .action_labels import caption, describe
 from .requirements import (EMPTY_HANDS, RequirementResult, base_color_for, body_words, carried_nouns,  # noqa: F401
-                           current_results, names_carried, without_negations)
+                           current_results, names_carried, without_animation_words,
+                           without_negations)
 
 
 
@@ -5726,6 +5727,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                 + " Requested surface correction: "
                 + latest_rejection.comment
             )
+        for field in ("description", "creative_direction"):
+            if isinstance(spec_value.get(field), str):
+                spec_value[field] = without_animation_words(spec_value[field]) or spec_value[field]
         effective_spec = attempt_root / "effective_asset_spec.json"
         _write_json(effective_spec, spec_value)
         blender = self._configured_blender()

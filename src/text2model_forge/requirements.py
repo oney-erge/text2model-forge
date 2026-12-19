@@ -441,6 +441,14 @@ def _merge_shades(requirements: list[Requirement], figure: bool) -> list[Require
     return out
 
 
+def without_animation_words(text: str) -> str:
+    """``text`` without the list of animations to make, which ``make`` adds to the must-haves. It is an instruction for
+    the motion step; a picture or paint model reads it as something to draw (19 December)."""
+    out = re.sub(r"\bAnimation clips required\s*:[^.;\n]*[.;]?[ \t]*,?[ \t]*", "", text, flags=re.I)
+    out = re.sub(r"\bMust[- ]have(?:\s+features)?\s*:\s*(?=$|\n)", "", out, flags=re.I)
+    return re.sub(r"\n{3,}", "\n\n", out).strip(" \n,")
+
+
 def build_requirements(
     brief: str, extracted: list[ExtractedRequirement] | None, *, must_have: str | None = None,
     equipment: list[Any] | None = None, figure: bool = False, title: str = "",
@@ -585,7 +593,7 @@ def build_requirements(
         add(_requirement("state", noun or "object", value="empty", source="empty", origin="code", figure=figure))
 
     # A must-have the model did not turn into anything still has to be judged.
-    visible_must_have = re.sub(r"\bAnimation clips required\s*:[^.;\n]*\.?", "", must_have or "", flags=re.I)
+    visible_must_have = without_animation_words(must_have or "")
     for phrase in [p.strip(" .") for p in re.split(r"[;\n]", visible_must_have) if p.strip(" .")]:
         if not any(_norm(r.source) and (_norm(r.source) in _norm(phrase) or _norm(phrase) in _norm(r.source))
                    for r in out):

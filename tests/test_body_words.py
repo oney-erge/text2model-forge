@@ -86,3 +86,25 @@ def test_the_body_spec_names_no_carried_thing_anywhere_the_painter_reads() -> No
     # A list the contract wants non-empty keeps its entries when all of them are about carried things.
     only = spec.model_copy(update={"silhouette": ["sword", "shield"]})
     assert empty_handed(only).silhouette == ["sword", "shield"]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Animation clips required: idle, walk.", ""),
+    ("A dwarf.\n\nMust-have features: Animation clips required: idle, walk.", "A dwarf."),
+    ("Must-have features: Animation clips required: idle, walk., Grounded and calm.", "Must-have features: Grounded and calm."),
+    ("A red cloak. Animation clips required: idle.", "A red cloak."),
+    ("A red cloak.", "A red cloak."),
+])
+def test_the_animation_list_never_reaches_a_picture_or_paint_prompt(text, expected) -> None:
+    """The animation words reached the concept and paint prompts, which draw what they read (19 December)."""
+    from text2model_forge.requirements import without_animation_words
+
+    assert without_animation_words(text) == expected
+
+
+def test_both_prompts_use_the_same_cleaning() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "src/text2model_forge"
+    assert 'must_have = without_animation_words(run.must_have_features or "")' in (root / "studio_requirements.py").read_text(encoding="utf-8")
+    assert "spec_value[field] = without_animation_words(spec_value[field]) or spec_value[field]" in (root / "studio_pipeline.py").read_text(encoding="utf-8")
