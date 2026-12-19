@@ -3900,6 +3900,43 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         with trace.span("worker", request.operation_id, worker=worker_id, job=request.job_id):
             return self._execute_worker_traced(worker_id, request, timeout_seconds=timeout_seconds)
 
+    def _make_room_for_worker(self, request: ExternalWorkerRequest, manifest) -> None:
+        """An exclusive GPU worker gets the card: ComfyUI and the reviewer unload first when they would not leave it room.
+
+        The worker's own admission refuses it otherwise. A knight made with TRELLIS.2 (24 GiB) failed three D2 attempts
+        in one second each because ComfyUI (the concept model) and the 9B reviewer still held 21.6 GB from D1 (18 Dec).
+        Both reload on their next call, so unloading costs a reload and keeping them costs the stage."""
+        capability = manifest.capability
+        envelope = capability.gpu_memory
+        if not capability.exclusive_gpu or envelope is None or not envelope.peak_vram_gb:
+            return
+        needed = float(envelope.peak_vram_gb) + float(request.gpu_safety_margin_gb or 0.0)
+        free_now = float(((gpu_memory_snapshot() or {}).get("device") or {}).get("free_gb") or 0.0)
+        if free_now >= needed:
+            return
+        run = self.store.load(request.run_id)  # read only: its addresses and timeout
+        released, refused = [], {}
+        for name, release in (
+            ("comfyui", lambda: _VramHandoff._free_comfy(run.comfy_url)),
+            ("reviewer", lambda: _VramHandoff._free_llm(run.localdeploy_url, run.model)),
+        ):
+            try:
+                release()
+                released.append(name)
+            except Exception as exc:
+                if not _VramHandoff._service_is_absent(exc):
+                    refused[name] = f"{type(exc).__name__}: {exc}"
+        try:
+            wait_for_free_vram(float(envelope.peak_vram_gb), safety_margin_gb=float(request.gpu_safety_margin_gb or 0.0),
+                               timeout_seconds=run.gpu_unload_timeout_seconds)
+        except GpuMemoryAdmissionError:
+            pass  # the worker's own admission says what is still holding the card
+        after = float(((gpu_memory_snapshot() or {}).get("device") or {}).get("free_gb") or 0.0)
+        # The trace, not a run event: the stage that called this holds the run, and an event saved through another copy
+        # of it made that stage's own save fail on the revision (the knight's D2, 18 December).
+        trace.record("vram", "release_for_worker", 0.0, worker_id=capability.worker_id, needed_gb=round(needed, 2),
+                     free_before_gb=round(free_now, 2), free_after_gb=round(after, 2), released=released, refused=refused)
+
     def _execute_worker_traced(self, worker_id: str, request: ExternalWorkerRequest, *, timeout_seconds: float):
         if self._worker_executor is not None:
             return self._worker_executor(worker_id, request, timeout_seconds=timeout_seconds)
@@ -3910,6 +3947,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if binding is None:
             raise RuntimeError(f"Text2Model worker has no machine binding: {worker_id}")
         manifest = load_manifests()[worker_id]
+        self._make_room_for_worker(request, manifest)
         # Job folders and logs belong to this Studio workspace, not the machine's default one: two workspaces (a
         # campaign and Studio, or two campaigns) reuse run ids, and their job folders collided ("File exists").
         workspace = self.store.workspace

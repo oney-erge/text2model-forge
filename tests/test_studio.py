@@ -3942,3 +3942,36 @@ def test_an_animated_characters_painted_rigged_glb_is_what_the_bundle_delivers(
         assert stage_id == "D3" and quality == "geometry_only"
         events = [json.loads(line) for line in (store.run_root("character-glb-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
         assert any(e["event_type"] == "character_glb_unavailable" for e in events)
+
+
+@pytest.mark.parametrize("free_gb, unloads", [(10.09, True), (30.0, False)])
+def test_an_exclusive_gpu_worker_gets_the_card_from_comfyui_and_the_reviewer(tmp_path, monkeypatch, free_gb, unloads) -> None:
+    """18 December: a knight made with TRELLIS.2 (24 GiB) failed three D2 attempts in a second each, refused by its own
+    admission, because ComfyUI and the 9B reviewer still held 21.6 GB from D1. They unload first when the worker would
+    not fit, and stay loaded when it would."""
+    from text2model_forge.manifests import load_manifests
+    from text2model_forge.schemas import ExternalWorkerRequest
+
+    store = StudioStore(tmp_path)
+    store.create("room-v1", DESCRIPTION)
+    calls: list[str] = []
+    state = {"free": free_gb}
+
+    def freed(name):
+        def release(*args):
+            calls.append(name)
+            state["free"] += 11.0
+        return release
+
+    monkeypatch.setattr(_VramHandoff, "_free_comfy", staticmethod(freed("comfyui")))
+    monkeypatch.setattr(_VramHandoff, "_free_llm", staticmethod(freed("reviewer")))
+    monkeypatch.setattr("text2model_forge.studio_pipeline.gpu_memory_snapshot", lambda: {"device": {"free_gb": state["free"]}})
+    monkeypatch.setattr("text2model_forge.studio_pipeline.wait_for_free_vram", lambda *a, **k: {})
+    coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+                                    worker_executor=FakeWorkerExecutor(), script_runner=FakeScriptRunner())
+    request = ExternalWorkerRequest.model_construct(run_id="room-v1", gpu_safety_margin_gb=0.75)
+    revision = store.load("room-v1").revision
+    coordinator._make_room_for_worker(request, load_manifests()["trellis2.4b"])
+    assert calls == (["comfyui", "reviewer"] if unloads else [])
+    # The stage that runs the worker holds the run: making room must not save it (a revision conflict failed the knight's D2).
+    assert store.load("room-v1").revision == revision
