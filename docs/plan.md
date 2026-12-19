@@ -192,6 +192,26 @@ stage reads. Today's D4 work (carried pieces, weld cut, volume weights) becomes 
 | P0 | The delivered file is measured in motion (`articulation/delivered.py`, 47b59a8): posed with numpy at 24 times of every action, equal to Blender's frames to three decimals; reports the worst share of stretched edges and the worst bend of anything an arm carries (limit 0.004). The baseline pass runs since 20:14 (`m4-queue/w6e_queue.py`; table `w6-rigging/ten-brief-exam-v0.md`, sheets beside it). First rows: dwarf whole chain, 3 carried pieces, bend 0.0, 1.35% stretched; knight (InstantMesh) whole chain, bend 0.0047, 5.05% stretched; both shipped with unmet checks | the other ten rows; a prop the rig does not find is not measured until parts come from the sheet |
 | P1 | A prop made alone knows where it is held and how big it is (`articulation/props.py`, 8103c37; synthetic shapes only). Six props queued as static makes behind the baseline (`w6f_props.py`) | see the units below |
 
+**The baseline (P0, first pass, 18 December 20:14 to 21:54; `w6-rigging/ten-brief-exam-v0.md`, sheets beside it):**
+**5 of 10 two-legged briefs delivered an animated character; none with every check met; neither creature could be made.**
+
+| Brief | Result | In motion |
+| --- | --- | --- |
+| Dwarf, axe | delivered, 13 min; unmet checks shipped at 5 stages | 3 carried pieces solid (0.0); 1.35% of edges stretched at the worst frame |
+| Knight, sword and shield | delivered, 15 min; unmet at 4 | sword solid; the shield reads 0.0047 at its border (limit 0.004); 5.05% stretched |
+| Wizard, staff | delivered, 12 min; unmet at 4 | **the staff bends 10.8% of its length: two hands hold one object and each hand got part of it** |
+| Farmer, empty hands | delivered, 12 min; unmet at 6 | solid; 3.27% stretched |
+| Robot, empty hands | delivered, 6 min; unmet at 4 | solid; 0.39% stretched |
+| Mage, elf (bow), skeleton (sword, shield) | **stopped at cleanup: the generator made separate real pieces, a character is allowed one** | |
+| Goblin, dagger | reached the final review, was sent back to the concept, and the new mesh failed cleanup's visual-change budget | |
+| Barbarian, empty hands | the punch and the kick were made; **stopped because the unrequested "death" clip could not be made** | |
+| Wolf, dragon | stopped: "does not yet support anatomy family 'quadruped'" | |
+
+What it changes: four of the five stops are rules that stop the wrong thing (one piece only; a budget locked on an earlier mesh; a clip nobody
+asked for). They are a day's work and come first, before P1's larger units: **(a)** a character's real separate parts go through D3, D4 and D7
+(this is P2's first half), **(b)** a standard clip that fails is left out and said so, the requested action decides. Then P1, whose proof now
+includes the wizard: one staff, one owner, the second hand follows it.
+
 **P1 in units.** D0 already writes each weapon and shield with its side, socket, grip and "rigid" (`StudioEquipment`); the motion step already
 hangs a procedural sword and shield on a grip socket when the body is empty-handed (`retarget_humanoid_motion._create_club`). So:
 
