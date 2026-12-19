@@ -12,10 +12,14 @@ The shape says where the hand goes, by the kind of thing it is:
 * a **bow** is held at its middle;
 * a **shield** is strapped at the centre of its back, its face pointing away from the arm.
 
-Pure numpy, vertices only."""
+Numpy only."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
+
+from .biped_landmarks import _open, _to_blender
 
 KINDS = ("blade", "hafted", "pole", "bow", "shield")
 _WORDS = {"blade": ("sword", "dagger", "knife", "sabre", "saber", "rapier", "katana", "scimitar", "blade", "cutlass"),
@@ -51,6 +55,26 @@ def length_of(description: str, kind: str) -> float:
     return float(length)
 
 
+def read(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    """A made prop's vertices (Blender's frame) and triangles, from its GLB."""
+    document, accessor = _open(Path(path))
+    vertices, faces, base = [], [], 0
+    for mesh in document["meshes"]:
+        for primitive in mesh["primitives"]:
+            v = accessor(primitive["attributes"]["POSITION"]).astype(np.float64)
+            vertices.append(v)
+            faces.append(accessor(primitive["indices"]).reshape(-1, 3).astype(np.int64) + base)
+            base += len(v)
+    points, corners = np.concatenate(vertices), np.concatenate(faces)
+    # A delivered file writes a vertex once per face corner (a sword came as 12,700 vertices in groups of four): corners at
+    # one place are one vertex, or nothing is connected to anything.
+    size = float(np.ptp(points, axis=0).max()) or 1.0
+    _, first, inverse = np.unique(np.round(points / (size * 1e-6)).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    corners = inverse.ravel()[corners]
+    corners = corners[(corners[:, 0] != corners[:, 1]) & (corners[:, 1] != corners[:, 2]) & (corners[:, 2] != corners[:, 0])]
+    return _to_blender(points[first]), corners
+
+
 def _axes(vertices: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     centre = vertices.mean(axis=0)
     _, _, directions = np.linalg.svd(vertices - centre, full_matrices=False)
@@ -67,13 +91,40 @@ def _profile(vertices: np.ndarray, centre: np.ndarray, axis: np.ndarray) -> tupl
     return along, radius, low, high
 
 
-def grip(vertices: np.ndarray, kind: str) -> dict:
+def main_piece(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """The vertices of the largest connected piece. A generated prop can carry a stray fragment (a staff's, a body length
+    away, made the finder point it the wrong way, 18 December); it is not what is held."""
+    parent = np.arange(len(vertices))
+
+    def find(v: int) -> int:
+        while parent[v] != v:
+            parent[v] = parent[parent[v]]
+            v = parent[v]
+        return v
+
+    for face in np.asarray(faces, dtype=np.int64):
+        root = find(int(face[0]))
+        for v in face[1:]:
+            other = find(int(v))
+            if other != root:
+                parent[other] = root
+    roots = np.array([find(v) for v in range(len(vertices))])
+    used = np.zeros(len(vertices), dtype=bool)
+    used[np.asarray(faces, dtype=np.int64).ravel()] = True
+    names, counts = np.unique(roots[used], return_counts=True)
+    return np.flatnonzero(used & (roots == names[counts.argmax()]))
+
+
+def grip(vertices: np.ndarray, kind: str, faces: np.ndarray | None = None) -> dict:
     """Where a prop is held: {point, axis, across, length}. ``point`` is on the prop, ``axis`` is the unit direction the prop
     runs from the hand (toward the blade, the head, the top, or out of a shield's face), ``across`` a unit direction square
-    to it (a shield's long side, for its strap), ``length`` the prop's longest side."""
+    to it (a shield's long side, for its strap), ``length`` the prop's longest side. With ``faces``, only the largest
+    connected piece is read."""
     if kind not in KINDS:
         raise ValueError(f"unknown kind of prop {kind!r}; one of {KINDS}")
     vertices = np.asarray(vertices, dtype=np.float64)
+    if faces is not None and len(faces):
+        vertices = vertices[main_piece(vertices, faces)]
     centre, (longest, middle, thinnest) = _axes(vertices)
     along, radius, low, high = _profile(vertices, centre, longest)
     length = high - low
@@ -92,7 +143,10 @@ def grip(vertices: np.ndarray, kind: str) -> dict:
     share = (widest + 0.5) / BINS                                    # where the guard or the head sits along the prop
     toward_high = share < 0.5                                        # the long side is the one beyond the widest slice
     if kind == "blade":
-        if 0.3 < share < 0.7:                                        # no clear guard: the handle is the thinner end
+        # A guard stands out from the blade and sits off the middle: a dagger's is a third of the way along (the first
+        # rule here asked for the outer 30% and held a dagger by its tip, 18 December).
+        guard = radius[widest] >= 1.5 * np.median(radius[radius > 0]) and abs(share - 0.5) > 0.08
+        if not guard:                                                # no guard: the handle is the thinner end
             ends = radius[: BINS // 5].mean(), radius[-(BINS // 5):].mean()
             toward_high = ends[0] <= ends[1]
             point = at(0.08 if toward_high else 0.92)
@@ -108,11 +162,12 @@ def grip(vertices: np.ndarray, kind: str) -> dict:
     return {"point": point, "axis": longest if toward_high else -longest, "across": middle, "length": float(length)}
 
 
-def fitted(vertices: np.ndarray, kind: str, description: str, body_height: float) -> tuple[np.ndarray, dict]:
+def fitted(vertices: np.ndarray, kind: str, description: str, body_height: float,
+           faces: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
     """The prop sized for its owner and moved so its grip is the origin and it runs along +Y, as the motion step's grip
     socket expects (``retarget_humanoid_motion._create_club``): (vertices, {scale, length_h, kind})."""
     vertices = np.asarray(vertices, dtype=np.float64)
-    held = grip(vertices, kind)
+    held = grip(vertices, kind, faces)
     scale = length_of(description, kind) * body_height / max(held["length"], 1e-9)
     y = held["axis"]
     x = held["across"] - (held["across"] @ y) * y

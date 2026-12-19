@@ -96,3 +96,39 @@ def test_the_words_of_the_brief_say_what_kind_of_thing_it_is_and_how_long() -> N
     assert props.length_of("a two-handed axe", "hafted") == pytest.approx(0.45 * 1.3)
     assert props.length_of("a small dagger", "blade") == pytest.approx(0.22 * 0.8)
     assert props.length_of("a curved scimitar", "blade") == 0.55
+
+
+def dagger():
+    """Along x: pommel at 0, a handle a third of the whole, a cross-guard at 0.32, a blade to 1.0."""
+    pommel = box((0.0, -0.035, -0.035), (0.05, 0.035, 0.035), n=200, seed=11)
+    handle = box((0.05, -0.02, -0.02), (0.30, 0.02, 0.02), seed=12)
+    guard = box((0.30, -0.14, -0.02), (0.34, 0.14, 0.02), seed=13)
+    blade = box((0.34, -1.0, -0.006), (1.0, 1.0, 0.006), n=1200, seed=14)
+    blade[:, 1] *= 0.04 * (1.0 - 0.9 * (blade[:, 0] - 0.34) / 0.66)
+    return np.concatenate([pommel, handle, guard, blade])
+
+
+def test_a_dagger_whose_guard_sits_a_third_of_the_way_along_is_held_by_its_handle() -> None:
+    """18 December, on the first dagger made alone: the rule wanted the guard in the outer 30%, found none, took the thin
+    tip for the handle and held the dagger by its point."""
+    points, q, shift = turned(dagger(), 6)
+    held = props.grip(points, "blade")
+    place = (held["point"] - shift) @ q
+    assert 0.08 < place[0] < 0.26 and held["axis"] @ (np.array([1.0, 0, 0]) @ q.T) > 0.99
+
+
+def test_a_stray_fragment_is_not_what_is_held() -> None:
+    """The first staff made alone came with a speck a body length away; it widened the slice at one end and the staff was
+    held upside down. With the faces, only the largest connected piece is read."""
+    points = staff()
+    order = np.argsort(points[:, 0])
+    points = points[order]
+    faces = np.array([[i, i + 1, i + 2] for i in range(len(points) - 2)])              # one connected strip
+    speck = np.array([[-0.6, -1.1, 0.0], [-0.6, -1.08, 0.0], [-0.58, -1.1, 0.0]])
+    both = np.concatenate([points, speck])
+    all_faces = np.concatenate([faces, [[len(points), len(points) + 1, len(points) + 2]]])
+    assert len(props.main_piece(both, all_faces)) == len(points)
+    alone = props.grip(points, "pole")
+    cleaned = props.grip(both, "pole", all_faces)
+    assert np.allclose(cleaned["point"], alone["point"], atol=1e-9) and cleaned["axis"] @ np.array([1.0, 0, 0]) > 0.99
+    assert abs(cleaned["length"] - 1.5) < 0.02 and props.grip(both, "pole")["length"] > 1.9   # without the faces the speck counts
