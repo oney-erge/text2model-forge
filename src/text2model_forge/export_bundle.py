@@ -91,10 +91,52 @@ def _count_triangles(path: Path) -> int | None:
         return None
 
 
+def _generator_surface_receipt(store: StudioStore, run: StudioRun, glb: StudioEvidence) -> dict[str, Any] | None:
+    """Identify the generator's body surface on this GLB, independent of any attached prop materials."""
+    candidate = next((e for e in reversed(run.stage("D9").evidence)
+                      if e.metrics.get("role") == "candidate_runtime_glb" and e.relative_path == glb.relative_path
+                      and e.sha256 == glb.sha256), None)
+    metrics = (candidate or glb).metrics
+    surface = metrics.get("surface")
+    if not surface and candidate and run.spec and run.spec.behavior == "deformable_animated":
+        # Before the candidate recorded its surface, only a D9 event said which route succeeded. A basename
+        # in that event may be shared by many D2 attempts. It cannot identify a specific input.
+        iteration = evidence_iteration(candidate.evidence_id)
+        for event in store.read_events(run.run_id):
+            payload = event["payload"]
+            if payload.get("stage_id") != "D9":
+                continue
+            if event["event_type"] == "stage_started":
+                surface = "pending" if iteration is not None and payload.get("iteration") == iteration else None
+            elif surface == "pending" and event["event_type"] == "generator_surface_used":
+                surface = "generator"
+    if surface != "generator":
+        return None
+    source_id = metrics.get("surface_source_evidence_id")
+    digest = metrics.get("surface_source_sha256")
+    details = {}
+    if source_id or digest:
+        source = next((e for e in run.stage("D2").evidence
+                       if e.evidence_id == source_id and e.media_type == "model/gltf-binary"), None)
+        if source is None or source.sha256 != digest or _sha256(store.artifact_path(run.run_id, source.relative_path)) != digest:
+            raise ValueError("D2 surface no longer matches the generator input hash recorded at delivery")
+        details = source.metrics
+    # A worker may report a local model cache directory instead of a public model ID. Never export that path.
+    diagnostics = {}
+    for key in ("backend", "source_revision", "weights", "model_revision", "seed", "texture_size", "decimation_target", "remesh"):
+        value = details.get(key)
+        public_id = isinstance(value, str) and re.fullmatch(r"[\w.-]+(?:/[\w.-]+)?", value)
+        diagnostics[key] = value if public_id or isinstance(value, (int, float)) else "unknown"
+    return {"source_stage": "D2", "source_evidence_id": source_id, "source_sha256": digest,
+            "selected_iteration": evidence_iteration(source_id) if source_id else None,
+            "license_status": "not_evaluated", "scope": "character_body", "diagnostics": diagnostics}
+
+
 def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_name: str = "asset.glb") -> dict[str, Any]:
     """Write the bundle to ``destination`` (created, or replaced if it holds a previous bundle) and return its manifest."""
     run = store.load(run_id)
     deliverable, source_stage, quality = find_deliverable(run)
+    generated = _generator_surface_receipt(store, run, deliverable) if source_stage in ("D9", "D10") else None
     destination = Path(destination)
     if destination.exists() and any(destination.iterdir()):
         if not (destination / "manifest.json").is_file():
@@ -113,6 +155,8 @@ def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_nam
         return entry
 
     glb_entry = add(store.artifact_path(run_id, deliverable.relative_path), glb_name)
+    if glb_entry["sha256"] != deliverable.sha256:
+        raise ValueError("Exported GLB no longer matches its recorded hash")
     triangles = _count_triangles(destination / glb_name)
     concept_entry = None
     concept = approved_concept(run)
@@ -120,9 +164,16 @@ def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_nam
         suffix = Path(concept.relative_path).suffix or ".png"
         concept_entry = add(store.artifact_path(run_id, concept.relative_path), f"concept{suffix}")
 
-    # Keep the selected texture worker's actual model and encoder provenance with
-    # the asset. Later retries may belong to a discarded surface candidate.
+    def receipt_file(name: str, receipt: dict[str, Any]) -> str:
+        portable = _without_local_paths(json.dumps(receipt, indent=2, sort_keys=True), store.workspace)
+        path = destination / name
+        path.write_text(portable, encoding="utf-8")
+        files.append({"path": name, "sha256": _sha256(path), "bytes": path.stat().st_size})
+        return name
+
+    # D8 still supplied the rigged carrier when D9 replaced its paint. Keep that receipt separately.
     surface_provenance = None
+    intermediate_repaint = None
     surface = run.stage("D8")
     selected = next((decision.selected_evidence_id for decision in reversed(surface.human_decisions)
                      if decision.decision == "approve" and decision.selected_evidence_id), None)
@@ -139,15 +190,14 @@ def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_nam
             # A third-party worker may include local paths: retain the original
             # receipt's identity while removing local paths from the portable copy.
             receipt = json.loads(source.read_text(encoding="utf-8"))
-            portable = _without_local_paths(json.dumps(receipt, indent=2, sort_keys=True), store.workspace)
-            provenance_path = destination / "surface-provenance.json"
-            provenance_path.write_text(portable, encoding="utf-8")
-            entry = {"path": provenance_path.name, "sha256": _sha256(provenance_path),
-                     "bytes": provenance_path.stat().st_size}
-            files.append(entry)
-            surface_provenance = {"file": entry["path"], "source_sha256": item.sha256,
+            name = "intermediate-repaint.json" if generated else "surface-provenance.json"
+            surface_provenance = {"file": receipt_file(name, receipt), "source_stage": "D8", "source_sha256": item.sha256,
                                   "selected_iteration": selected_iteration or evidence_iteration(item.evidence_id),
                                   "license_status": "not_evaluated"}
+    if generated:
+        intermediate_repaint = surface_provenance
+        surface_provenance = {k: v for k, v in generated.items() if k != "diagnostics"}
+        surface_provenance["file"] = receipt_file("surface-provenance.json", generated)
 
     # Evidence images the report shows, copied beside it so the report works offline.
     copied: dict[str, str] = {}
@@ -208,6 +258,7 @@ def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_nam
             "autonomy_level": run.autonomy.level,
             "optimizer_enabled": run.optimizer.enabled,
             "surface_provenance": surface_provenance,
+            **({"intermediate_repaint": intermediate_repaint} if intermediate_repaint else {}),
         },
         "files": sorted(files, key=lambda item: item["path"]),
     }

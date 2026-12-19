@@ -201,8 +201,8 @@ class RequirementsMixin:
         cutout: Path | None = None, values: Any = None, surface_views: dict[str, Path] | None = None,
     ) -> list[RequirementResult]:
         """This attempt's verdict on every requirement the stage can show. What a measurement or an earlier check
-        already answered is reused; the rest go to the visual judge with the numbers and the pictures. Colors and
-        materials use the painted views (``surface_views``) so D8 and D10 judge them under the same light."""
+        already answered is reused; the rest go to the visual judge with the numbers and the pictures. Use views
+        of the actual delivered surface for colors and materials when D9 changes the character."""
         applicable = [item for item in run.requirements if item.applies_to(stage_id)]
         judge = getattr(qwen, "judge_requirements", None)
         if not applicable or not callable(judge) or run.spec is None:
@@ -498,8 +498,11 @@ class RequirementsMixin:
         by_check = {f"count_{item.subject}": item for item in run.requirements if item.kind == "count"}
         resolved = [by_id.get(check) or by_check.get(check) for check in failed]
         words: dict[str, dict[str, list[str]]] = {}
-        known = [item for item in resolved if item is not None]
+        known = [item for item in resolved if item is not None and not item.made_apart]
         for check, requirement in zip(failed, resolved):
+            # Keep a prop failure out of the repair of a different, body-owned failure too.
+            if requirement is not None and requirement.made_apart:
+                continue
             if requirement is None and not known:
                 continue
             # A check that is not a requirement ("parts match the concept") is repaired with the failed requirements'
@@ -530,10 +533,17 @@ class RequirementsMixin:
         among these; it cannot send a defect somewhere that cannot change it."""
         upstream = self._upstream_requirements(run, "D10", failed)
         by_id = {item.id: item for item in run.requirements}
+        by_id.update({f"count_{item.subject}": item for item in run.requirements if item.kind == "count"})
+        delivered = next((item for item in reversed(run.stage("D9").evidence)
+                          if item.metrics.get("role") == "candidate_runtime_glb"), None)
+        if delivered is not None and delivered.metrics.get("surface") == "generator":
+            available = [op for op in available if op != "route.surface"]
         concept = ("route.concept", "redraw the concept")
         options: list[dict[str, str]] = []
         for check in failed:
             requirement, seen = by_id.get(check), upstream.get(check, {})
+            if requirement is not None and requirement.made_apart:
+                continue
             if requirement is None and check in {"material", "palette", "texture"}:
                 choices = [("route.surface", "the paint did not carry it"), concept]
             elif requirement is None:

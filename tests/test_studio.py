@@ -415,6 +415,16 @@ class FakeScriptRunner:
     def _argument(command, flag: str) -> str:
         return str(command[command.index(flag) + 1])
 
+    def _character_views(self, command):
+        folder = Path(self._argument(command, "--views-directory"))
+        folder.mkdir(parents=True, exist_ok=True)
+        views = {}
+        for name in ("front", "quarter", "right", "back"):
+            view = folder / f"{name}.png"
+            Image.new("RGB", (32, 32), (90, 90, 120)).save(view)
+            views[name] = str(view)
+        return views
+
     def _script_bake_surface(self, command):
         surface = Path(self._argument(command, "--output-directory"))
         surface.mkdir(parents=True, exist_ok=True)
@@ -4022,7 +4032,8 @@ def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_spr
                 index[action] = [f"{action}_{k:02d}.png" for k in range(3)]
                 for name in index[action]:
                     Image.new("RGB", (64, 64), (90, 120, 90)).save(frames / name)
-            (frames / "index.json").write_text(json.dumps({"actions": index, "size": 64}), encoding="utf-8")
+            (frames / "index.json").write_text(
+                json.dumps({"actions": index, "size": 64, "views": self._character_views(command)}), encoding="utf-8")
 
     store = StudioStore(tmp_path)
     scripts = Painted()
@@ -4149,7 +4160,9 @@ def test_props_made_apart_are_joined_to_the_character_at_delivery(tmp_path, monk
             frames = Path(self._argument(command, "--output-directory"))
             frames.mkdir(parents=True, exist_ok=True)
             Image.new("RGB", (32, 32), (90, 120, 90)).save(frames / "idle_00.png")
-            (frames / "index.json").write_text(json.dumps({"actions": {"idle": ["idle_00.png"]}, "size": 32}), encoding="utf-8")
+            (frames / "index.json").write_text(
+                json.dumps({"actions": {"idle": ["idle_00.png"]}, "size": 32, "views": self._character_views(command)}),
+                encoding="utf-8")
 
     if not attach_works:
         real = "text2model_forge.studio_pipeline.glb_summary"
@@ -4221,6 +4234,11 @@ def test_with_props_made_apart_the_concept_is_drawn_empty_handed_and_the_weapon_
     full_spec = footman_spec()
     carried = [item for item in run.requirements if is_carried(item, full_spec) and not item.body_only]
     assert carried and len(carried) < len(run.requirements)          # the sword and shield checks, not the rest
+    failed = [item.id for item in carried]
+    assert not coordinator._final_route_options(run, failed, ["route.concept", "route.geometry", "route.surface"])
+    assert not coordinator._requirement_wording(run, failed)
+    body = next(item.id for item in run.requirements if item.body_only)
+    assert coordinator._requirement_wording(run, failed + [body]) == coordinator._requirement_wording(run, [body])
     assert not any(item.made_apart for item in run.requirements if item not in carried)
     for item in carried:
         if True:

@@ -49,12 +49,13 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
                       help='an animation in everyday words, e.g. "swing the sword twice, then raise the shield and block" '
                            "(repeat for more; each becomes its own action in the GLB)")
     make.add_argument("--geometry", choices=GEOMETRY_BACKENDS, help="image-to-3D backend for this run (default: the machine's)")
+    make.add_argument("--prop-geometry", choices=GEOMETRY_BACKENDS, help="worker for separate equipment only")
     make.add_argument("--rig", choices=("proportions", "skintokens"), help="where a character's joints are placed: fixed "
                       "proportions of its bounding box, or measured on the body by SkinTokens (needs it installed in WSL; "
                       "resources/adapters/skintokens_shim/SETUP.md)")
-    make.add_argument("--props", choices=("drawn", "apart"), default="drawn",
+    make.add_argument("--props", choices=("auto", "drawn", "apart"), default="auto",
                       help="apart: each weapon and shield is made on its own and joined to its hand or forearm bone, and the "
-                           "character is drawn empty-handed (a drawn weapon is fused to the body); drawn: as the concept shows")
+                           "character is drawn empty-handed; drawn: as the concept shows; auto: use the configured text policy")
     make.add_argument("--sprites", action="store_true", help="also deliver a character as directional sprite sheets "
                                                              "(slow; without it a character is delivered as its GLB)")
     make.add_argument("--motion-model", type=Path, metavar="RUN", help="a trained motion model's run folder: its samples are "
@@ -304,9 +305,14 @@ def run_command(args: argparse.Namespace) -> int:
             extra={"budgets": {"max_run_minutes": args.max_minutes}} if args.max_minutes else None,
         )
     coordinator = StudioCoordinator(store)
-    if args.props == "apart" and not args.resume and brief:
-        overrides = _with_props_apart(store, coordinator, brief, args, overrides)
     try:
+        from .settings import resolve_settings
+        auto_separate = (args.props == "auto" and not args.image and not args.resume
+                         and resolve_settings(profile=args.profile).get("stages.D1.separate_equipment") is True)
+        if (args.props == "apart" or auto_separate) and not args.resume and brief and len(brief.strip()) >= 20:
+            if missing := coordinator.missing_services(overrides):
+                raise ValueError("Local services unavailable. " + " ".join(item["remedy"] for item in missing))
+            overrides = _with_props_apart(store, coordinator, brief, args, overrides)
         result = make_asset(
             store=store,
             coordinator=coordinator,
@@ -334,23 +340,29 @@ def _with_props_apart(store: StudioStore, coordinator: StudioCoordinator, brief:
     """``--props apart``: compile the brief, make each weapon and shield on its own (a static make each), and give the
     character's run the list (D9 ``props``) and an empty-handed concept (D1 ``equipment = apart``)."""
     from .studio_models import new_studio_run
-    from .studio_qwen import StudioQwen
+    from .settings import resolve_settings
 
     args.run_id = args.run_id or new_run_id()
     probe = new_studio_run(args.run_id, brief, overrides)
-    qwen = StudioQwen(base_url=probe.localdeploy_url, model=probe.model, spec_strategy=probe.spec_strategy,
-                      timeout_seconds=probe.llm_timeout_seconds)
+    separate = args.prop_geometry or resolve_settings(profile=args.profile).get("stages.D2.prop_backend") or args.geometry
+    full_spec = coordinator.prepare_assembly(probe, args.image)
+    if args.props == "auto":
+        from .articulation.sides import PROP_BONES
+        carried = [e for e in full_spec.equipment if e.category in {"weapon", "shield"}]
+        if (full_spec.behavior != "deformable_animated" or full_spec.anatomy_family not in {"humanoid", "short_biped"}
+                or not carried or any(not e.rigid or (e.category, e.side) not in PROP_BONES for e in carried)):
+            return overrides
 
     def make_prop(prop_id: str, prop_brief: str):
         prop_overrides = build_overrides(profile=args.profile, autonomy=args.autonomy, optimizer=None, animate=None,
-                                         intended_use=args.intended_use, must_have=None, geometry=args.geometry,
-                                         extra={"budgets": {"max_run_minutes": 12}})
+                                         intended_use=args.intended_use, must_have=None, geometry=separate,
+                                         extra={"budgets": {"max_run_minutes": 12}, "delivery_mode": "static"})
         target = prop_folder(args.out, store.workspace, prop_id)
         made = make_asset(store=store, coordinator=coordinator, description=prop_brief, run_id=prop_id,
                           overrides=prop_overrides, out=target, interactive=False)
         return made.glb if made.exit_code == EXIT_OK else None
 
-    props = make_props_apart(qwen.compile_spec, make_prop, brief, args.run_id, tell=lambda text: print(text, file=sys.stderr))
+    props = make_props_apart(lambda _: full_spec, make_prop, brief, args.run_id, tell=lambda text: print(text, file=sys.stderr))
     parameters = {stage: dict(values) for stage, values in (overrides.get("stage_parameters") or {}).items()}
     parameters["D1"] = {**parameters.get("D1", {}), "equipment": "apart"}
     parameters["D9"] = {**parameters.get("D9", {}), "props": json.dumps(props)}

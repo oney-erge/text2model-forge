@@ -167,6 +167,9 @@ sprite_views = 8
 # to be pipeline configuration.
 
 [stages.D1]                           # WIRED -- concept requirement checks
+# WIRED. With make --props auto, build supported equipment separately on a text-only
+# animated character. Off on machines without a qualified prop worker.
+separate_equipment = false
 # When the brief asks for counted parts ("three-legged"), the vision model checks every concept, and D1 keeps
 # generating until one passes, up to this many (Z-Image Turbo takes about 1.5 s each once loaded).
 requirement_max_candidates = 6
@@ -187,6 +190,12 @@ requirement_max_candidates = 6
 # "canonical.short_biped") to route through the typed subprocess worker
 # protocol instead, on a machine with the VRAM for it.
 backend = "hunyuan3d"
+# WIRED. An empty string inherits backend. A machine can select a textured worker
+# for animated bodies without sending thin equipment through that worker.
+character_backend = ""
+# WIRED. "make --props apart" can choose a different worker for its child builds.
+# Empty inherits --geometry or the machine backend. --prop-geometry wins.
+prop_backend = ""
 checkpoint = "hunyuan3d-dit-v2_fp16.safetensors"   # the file Comfy-Org/hunyuan3D_2.0_repackaged ships
 steps = 20
 cfg = 8.0

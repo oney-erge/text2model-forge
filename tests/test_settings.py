@@ -9,6 +9,36 @@ from text2model_forge.settings import quality_overrides, resolve_settings, studi
 from text2model_forge.studio_models import new_studio_run
 
 
+def test_geometry_choice_is_specific_to_the_body_and_respects_explicit_overrides(monkeypatch, tmp_path):
+    from text2model_forge.studio_pipeline import StudioCoordinator
+    from types import SimpleNamespace
+
+    machine = tmp_path / "machine.toml"
+    machine.write_text('[stage_defaults.D2]\nbackend="instantmesh.large"\nworker_id="instantmesh.large"\n'
+                       'character_backend="trellis2.4b"\nprop_backend="instantmesh.large"\n')
+    monkeypatch.setattr("text2model_forge.settings._default_machine_path", lambda: machine)
+    settings = resolve_settings(profile="simple")
+    assert settings.get("stages.D2.prop_backend") == "instantmesh.large"
+    assert resolve_settings(profile="base", machine_path=tmp_path / "absent").get("stages.D2.character_backend") == ""
+
+    run = SimpleNamespace(profile="simple", spec=SimpleNamespace(behavior="deformable_animated", asset_kind="character"),
+                          stage_parameters={})
+    def selected():
+        values = StudioCoordinator._stage_settings(None, run, "D2")
+        return values["backend"], values["worker_id"]
+
+    assert selected() == ("trellis2.4b",) * 2
+    run.spec.behavior = "static"
+    run.spec.asset_kind = "prop"
+    assert selected() == ("instantmesh.large",) * 2
+    run.spec.behavior = "deformable_animated"
+    run.spec.asset_kind = "creature"
+    run.stage_parameters["D2"] = {"backend": "hunyuan3d", "worker_id": "hunyuan3d"}
+    assert selected() == ("hunyuan3d",) * 2
+    run.stage_parameters["D2"] = {"seed": 123}
+    assert selected() == ("trellis2.4b",) * 2
+
+
 def test_base_profile_matches_documented_studio_defaults():
     resolved = resolve_settings(profile="base")
     assert resolved.get("studio.checkpoint") == "dreamshaper_xl_v2_turbo.safetensors"

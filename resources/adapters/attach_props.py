@@ -16,14 +16,29 @@ import math
 import sys
 from pathlib import Path
 
-import bpy
 import numpy as np
-from mathutils import Matrix, Vector
 
 STANDOFF = 0.035      # of the body's height: a shield sits this far out from the forearm's axis
 
 
+def _socket_frame(across, forward):
+    """Local +X lies across the grip, +Y follows the blade or shield normal."""
+    up = np.cross(across, forward)
+    norm = np.linalg.norm(up)
+    if norm < 1e-8:
+        raise ValueError("Degenerate prop socket frame")
+    up /= norm
+    across = np.cross(forward, up)
+    frame = np.column_stack((across, forward, up))
+    if not math.isclose(np.linalg.det(frame), 1.0, abs_tol=1e-5):
+        raise ValueError("Degenerate or reflected prop socket frame")
+    return frame
+
+
 def main() -> int:
+    import bpy
+    from mathutils import Vector
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--props", type=Path, required=True)
@@ -62,11 +77,9 @@ def main() -> int:
             across = (along - outward * along.dot(outward)).normalized()
             forward = outward
             origin = middle + outward * (STANDOFF * height)
-        up = forward.cross(across).normalized()
-        across = up.cross(forward).normalized()
-        frame = Matrix((across, forward, up)).transposed()             # local x, y, z to world
+        frame = _socket_frame(np.array(across), np.array(forward))
         local = data["vertices"].astype(np.float64)
-        world = local @ np.array(frame).T + np.array(origin)
+        world = local @ frame.T + np.array(origin)
         mesh = bpy.data.meshes.new(f"prop_{item['bone']}")
         mesh.from_pydata(world.tolist(), [], data["faces"].astype(int).tolist())
         mesh.update()
@@ -95,6 +108,8 @@ def main() -> int:
 
 
 def _vertex_colour_material(layer: str):
+    import bpy
+
     material = bpy.data.materials.new("prop paint")
     material.use_nodes = True
     colour = material.node_tree.nodes.new("ShaderNodeVertexColor")

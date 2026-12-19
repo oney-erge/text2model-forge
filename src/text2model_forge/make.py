@@ -406,7 +406,10 @@ def make_props_apart(compile_spec: Callable[[str], Any], make_prop: Callable[[st
     and has a bone for its side. The character is then made with ``equipment = apart`` and this list."""
     tell = tell or (lambda text: None)
     spec = compile_spec(brief)
+    from .hashing import sha256_file
+
     made: list[dict[str, str]] = []
+    ids: set[str] = set()
     for item in getattr(spec, "equipment", []) or []:
         socket = PROP_BONES.get((item.category, item.side))
         if socket is None:
@@ -414,11 +417,19 @@ def make_props_apart(compile_spec: Callable[[str], Any], make_prop: Callable[[st
                 tell(f"Not made apart: {item.description} (no bone for a {item.category} on the {item.side} side)")
             continue
         prop_id = f"{run_id}-prop-{item.equipment_id}".replace("_", "-")[:60]
+        if prop_id in ids:
+            raise ValueError(f"Duplicate or truncated equipment run ID {prop_id}")
+        ids.add(prop_id)
         tell(f"Making {item.description.rstrip('.')} on its own ({prop_id})")
-        glb = make_prop(prop_id, prop_brief(item.description))
+        words = prop_brief(item.description)
+        appearance = [*getattr(item, "visual_requirements", []), *getattr(spec, "materials", [])]
+        if appearance:
+            words += " Materials and finish from the design include " + ", ".join(dict.fromkeys(appearance)) + "."
+        glb = make_prop(prop_id, words)
         if glb is None or not Path(glb).is_file():
             tell(f"The prop {item.equipment_id} was not made; the character is made without it")
             continue
-        made.append({"glb": str(glb), "description": item.description, "bone": socket[0], "mode": socket[1]})
+        made.append({"glb": str(glb), "description": item.description, "bone": socket[0], "mode": socket[1],
+                     "equipment_id": item.equipment_id, "sha256": sha256_file(Path(glb))})
     return made
 

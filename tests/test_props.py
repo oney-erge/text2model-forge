@@ -1,10 +1,26 @@
 """A prop made on its own: where it is held, which way it points, how big it is."""
 from __future__ import annotations
 
+from pathlib import Path
+import runpy
+
 import numpy as np
 import pytest
 
 from text2model_forge.articulation import props
+
+
+def test_socket_frame_preserves_prop_winding_and_direction():
+    frame_for = runpy.run_path(str(Path(__file__).resolve().parents[1] / "resources/adapters/attach_props.py"))["_socket_frame"]
+    for across, forward in (((1., 0., 0.), (0., -0.8, 0.6)), ((0., 0., -1.), (1., 0., 0.)),
+                            ((0., 0., -1.), (-1., 0., 0.))):
+        frame = frame_for(across, forward)
+        assert np.linalg.det(frame) == pytest.approx(1.0)
+        np.testing.assert_allclose(frame[:, 0], across)
+        np.testing.assert_allclose(frame[:, 1], forward)
+        np.testing.assert_allclose(frame.T @ frame, np.eye(3), atol=1e-7)
+    with pytest.raises(ValueError, match="Degenerate"):
+        frame_for((1., 0., 0.), (1., 0., 0.))
 
 
 def box(low, high, n=400, seed=0):
