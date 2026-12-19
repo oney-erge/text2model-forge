@@ -3643,7 +3643,7 @@ def test_motion_takes_no_weapon_or_one_and_stops_at_two_with_a_plain_reason(
     if weapons == 0:
         assert chain_ran and "weapon" not in (d7.error or "")
     else:
-        assert d7.state == "failed" and "one weapon in its right hand" in (d7.error or "") and "has 2" in d7.error
+        assert d7.state == "failed" and "no weapon or one weapon" in (d7.error or "") and "has 2" in d7.error
         assert not chain_ran
 
 
@@ -4005,7 +4005,7 @@ def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_spr
         "skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death", "request_1"], "colours": True, "triangles": 5120})
     measured = {"actions": {"idle": {"stretch": 0.001, "pieces": [0.0]}, "attack": {"stretch": 0.013, "pieces": [0.02]}},
                 "pieces": [{"bone": "hand_l", "kind": "held", "vertices": 900}], "worst_stretch": 0.013, "worst_piece": 0.02}
-    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path: measured)
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured)
 
     class Painted(FakeScriptRunner):
         def _script_run_motion_candidate_pipeline(self, command):
@@ -4115,7 +4115,7 @@ def test_props_made_apart_are_joined_to_the_character_at_delivery(tmp_path, monk
         "skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death"], "colours": True, "triangles": 5120})
     measured = {"actions": {"idle": {"stretch": 0.001, "pieces": [0.0]}}, "pieces": [{"bone": "hand_l", "kind": "held", "vertices": 900}],
                 "worst_stretch": 0.001, "worst_piece": 0.0}
-    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path: measured)
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured)
     monkeypatch.setattr("text2model_forge.articulation.delivered.Delivered",
                         lambda path: type("Rest", (), {"rest": np.array([[0, 0, 0], [0, 1.8, 0]])})())
     placed = []
@@ -4188,7 +4188,7 @@ def test_with_props_made_apart_the_concept_is_drawn_empty_handed_and_the_weapon_
     without them (a drawn weapon is fused to the hand by image-to-3D), every later stage keeps them in the spec, and the
     checks on them wait for the final review, which sees the character with its props."""
     from text2model_forge.requirements import Requirement, is_carried
-    from text2model_forge.studio_pipeline import EMPTY_HANDS, empty_handed
+    from text2model_forge.studio_pipeline import EMPTY_HANDS, carries, empty_handed
 
     seen: list = []
 
@@ -4214,17 +4214,21 @@ def test_with_props_made_apart_the_concept_is_drawn_empty_handed_and_the_weapon_
 
     assert seen and all(not [i for i in spec.equipment if i.category in {"weapon", "shield"}] for spec in seen)
     assert all(EMPTY_HANDS in spec.description for spec in seen)
-    assert {i.category for i in run.spec.equipment} >= {"weapon", "shield"} and EMPTY_HANDS not in run.spec.description
-    carried = [item for item in run.requirements if is_carried(item, run.spec)]
+    # The run makes the body from D0 on; the full spec, with the weapon motion swings, stays in D0's own file.
+    assert not carries(run.spec) and EMPTY_HANDS in run.spec.description
+    full = json.loads((store.run_root("apart-v1") / "D0_brief" / "asset_spec.json").read_text(encoding="utf-8"))
+    assert {item["category"] for item in full["equipment"]} >= {"weapon", "shield"}
+    full_spec = footman_spec()
+    carried = [item for item in run.requirements if is_carried(item, full_spec)]
     assert carried and len(carried) < len(run.requirements)          # the sword and shield checks, not the rest
     assert not any(item.made_apart for item in run.requirements if item not in carried)
     for item in carried:
         if True:
             assert item.made_apart and item.applies_to("D10") and not any(item.applies_to(s) for s in ("D1", "D2", "D3", "D8"))
     sword = Requirement(id="req_part_sword", kind="part", text="has a sword", subject="arming sword")
-    assert is_carried(sword, run.spec) and not is_carried(Requirement(id="req_part_helm", kind="part", text="has a helmet",
-                                                                     subject="helmet"), run.spec)
-    assert empty_handed(run.spec).title == run.spec.title
+    assert is_carried(sword, full_spec) and not is_carried(Requirement(id="req_part_helm", kind="part", text="has a helmet",
+                                                                      subject="helmet"), full_spec)
+    assert empty_handed(full_spec).title == full_spec.title
 
 
 def test_without_props_made_apart_the_concept_is_drawn_with_its_weapons_as_before(tmp_path) -> None:
@@ -4244,3 +4248,25 @@ def test_without_props_made_apart_the_concept_is_drawn_with_its_weapons_as_befor
         run = wait_for(store, "drawn-v1", "awaiting_review")
     assert seen and all({i.category for i in spec.equipment} >= {"weapon", "shield"} for spec in seen)
     assert not any(item.made_apart for item in run.requirements)
+
+
+@pytest.mark.parametrize("stage_parameters, expected", [({}, True), ({"D1": {"equipment": "apart"}}, False)])
+def test_carried_pieces_are_looked_for_only_on_a_body_that_holds_something(tmp_path, stage_parameters, expected) -> None:
+    """On an empty-handed farmer the piece finder took part of her dress, where her hand touches it, as something held;
+    tied to the hand, the dress tore when the arm moved (19 December). D4 looks for carried pieces only when the character
+    carries a weapon or shield that was drawn into its body; props made apart are joined later, on their own."""
+    from text2model_forge.studio_pipeline import carries, carries_drawn
+
+    worker = FakeWorkerExecutor()
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+                                        worker_executor=worker, executor=executor)
+        store.create("carried-v1", DESCRIPTION, {"stage_parameters": stage_parameters} if stage_parameters else None)
+        coordinator.submit("carried-v1")
+        _approve_gate(store, coordinator, "carried-v1", "D1")
+        _wait_for_stage_settled(store, "carried-v1", "D4")
+    rig = [item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig"]
+    assert rig and rig[-1].parameters["find_carried"] is expected
+    unarmed = footman_spec().model_copy(update={"equipment": []})
+    assert carries(footman_spec()) and not carries(unarmed) and not carries_drawn(unarmed, False)

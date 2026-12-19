@@ -466,6 +466,16 @@ def _voxel_fraction_for(target_faces: int) -> float:
 # The most connected pieces a character's cleaned mesh may have. The count is there to stop fragment soup (a generator once
 # gave 33,904 pieces), not to count bones: a skeleton warrior came as 10 pieces one time and 24 the next.
 CHARACTER_PIECES = 64
+def carries(spec) -> bool:
+    """Whether the character carries a weapon or a shield."""
+    return any(item.category in {"weapon", "shield"} for item in (getattr(spec, "equipment", None) or []))
+
+
+def carries_drawn(spec, apart: bool) -> bool:
+    """Whether the mesh D4 rigs holds a carried thing: the character carries one, and it was drawn, not made apart."""
+    return carries(spec) and not apart
+
+
 EMPTY_HANDS = ("with empty open hands held a little away from the body, carrying no weapon, shield or tool "
                "(they are made separately)")
 
@@ -2765,27 +2775,17 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if unsupported:
             stage.message = f"{unsupported} {stage.message}"
             self.store.event(run, "capability_warning", {"stage_id": "D0", "warning": unsupported})
+        if self._equipment_apart(run) and carries(run.spec):
+            # Weapons and shields made apart: from here the run makes the body, drawn empty-handed, so every equipment rule
+            # of the concept takes its unarmed branch (a drawn weapon is fused to the hand by image-to-3D). The full spec
+            # stays in D0's asset_spec.json, which motion reads for the weapon hand, and the checks on carried items were
+            # set from it above (made_apart, D10 only). Done once here, never swapped back: a swap during D1 showed the
+            # body's spec to anything that read the run while D1 waited at its gate.
+            run.spec = empty_handed(run.spec)
+            stage.metrics["equipment"] = "apart"
         self.store.event(run, "automatic_gate_passed", {"stage_id": "D0", "metrics": stage.metrics})
 
     def _run_d1(self, run: StudioRun) -> None:
-        """D1. With weapons and shields made apart (``_equipment_apart``), the concept is the character without them: during
-        D1 it sees a spec whose equipment is empty and whose description asks for empty hands held a little away from the
-        body, so every equipment rule of the concept takes its unarmed branch. The full spec is restored and saved after:
-        D0's ``asset_spec.json`` (what motion reads) and every later stage keep the weapon."""
-        if run.spec is None or not self._equipment_apart(run) or not run.spec.equipment:
-            return self._run_d1_drawn(run)
-        full = run.spec
-        run.spec = empty_handed(full)
-        try:
-            self._run_d1_drawn(run)
-        finally:
-            run.spec = full
-            try:
-                self.store.save(run)
-            except Exception:  # noqa: BLE001  (a newer save by the stage itself already holds the full spec)
-                pass
-
-    def _run_d1_drawn(self, run: StudioRun) -> None:
         if run.source_image and not any(
             item.metrics.get("operation_id") == "source_image" for item in run.stage("D1").evidence
         ):
@@ -3937,7 +3937,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         attempt_root = self.store.run_root(run.run_id) / "D9_delivery" / f"iteration-{stage.iteration:02d}"
         self._progress(run, "D9", 0.3, "Measuring the delivered character in motion.")
         with trace.span("measure", "delivered_character"):
-            measured = measure_delivered(character)
+            measured = measure_delivered(character, carried=carries(run.spec))
         bending = [piece for action in measured["actions"].values() for piece in action["pieces"] if piece > RIGID_LIMIT]
         measurement = attempt_root / "delivery_measurement.json"
         _write_json(measurement, {"schema_version": 1, "rigid_limit": RIGID_LIMIT, **measured})
@@ -4815,6 +4815,10 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                 input_paths={artifact_id: str(source)},
                 parameters={
                     **({"landmarks": measured} if measured is not None else {}),
+                    # Only a character that carries something has a piece to find: on an empty-handed farmer the finder
+                    # took part of her dress, where her hand touches it, and the dress tore when the arm moved (19 December).
+                    # Props made apart are joined at delivery, so their body carries nothing here either.
+                    "find_carried": carries_drawn(run.spec, self._equipment_apart(run)),
                     "render_size": stage_overrides.get("render_size", d4_settings.get("render_size", 512)),
                     "maximum_material_change_fraction": stage_overrides.get(
                         "maximum_material_change_fraction",
