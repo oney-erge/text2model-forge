@@ -141,6 +141,32 @@ dragons or a licence they can ship. It is useful, and it is not a state-of-the-a
 **Builder (Sonnet): start here.** Your orders are the S rows at the end of this section; the R rows are the reviewer's (Opus). The text
 above the table is the reason for each. Pictures: `t2mf-native/train/w6-rigging/detail-20261219/` and the artifact "Forge exam pictures".
 
+**The root cause of the look, found 19 December (evening): the chain throws the good surface away.** The installed TRELLIS.2 was run
+on four of today's concepts with the chain's own settings (`w6-rigging/trellis-check-20261219/`). Its raw files are close to the
+concept: the dwarf keeps eyes, mustache, helm and belt; the wizard keeps face, beard, hat and staff; the empty-handed knight keeps its
+plate and helm (the mail between the plates comes out as lace). About 150 s a character, 3 to 6 GiB of GPU memory in torch (not the
+24 GiB assumed). The chain never showed this: it used InstantMesh (320-pixel views, a 128 grid), and when TRELLIS.2 was used
+once (18 December) cleanup dropped the texture and D8 repainted the copy from words into blotches. So paint tuning on the repaint is
+the wrong place to spend.
+
+**Done the same evening, on the earlier TRELLIS.2 knight's real files** (`ad91575`, `64a85e1`): the delivered body is now the
+generator's own textured mesh, unedited, moved by the skeleton and weights of the cleaned copy (fit 0.1% of height; another
+character's file is refused; 0.8 to 3.5% of edges stretch in motion, like the chain's deliveries); joined props keep their own
+colour; the final review judges the delivered file, and a prop's failure never goes back to the body. **Not yet run end to end
+through `make`.**
+
+| Order | Who | What | Done when |
+| --- | --- | --- | --- |
+| S0a | Sonnet | `make --geometry trellis2.4b` end to end on the dwarf, the wizard and the knight | three delivered files, by the picture and by the exam's numbers |
+| S0b | owner | TRELLIS.2 as the default generator for characters. Evidence above; its image encoder (DINOv3) is under Meta's own licence, not MIT, and its qualification record says "partial" | decided |
+| S0c | Sonnet | Skip the D8 repaint when the generator's surface ships (it costs minutes and judge calls and is not delivered) | a make is shorter by that; test |
+| S0d | Sonnet | A game triangle budget: the generator mesh is 287,000 triangles and 29 MB. Ask TRELLIS.2 for a smaller `decimation_target` for delivery | the budget in the setting is met, pictures unchanged |
+| S0e | Opus | Thin things: the longsword's post-processing ran 8 minutes, took 24 GB of system RAM and was stopped. A time and memory limit on the worker, and whether thin props should use InstantMesh or a procedural shape | a prop either finishes in bounds or falls back, said in the record |
+| S0f | Opus | Holes in thin parts (chain mail) | by the picture |
+
+**S2, S4, S5 and S6 below improve only the repaint of the InstantMesh route: do them after S0b, or not at all.** S1, S3, S7 to S12
+stand.
+
 **The owner's review of the pictures (19 December).** The detail drops badly from the concept to the 3D shape to the paint. The paint
 has no eyes. The page did not say what each animation was. Props made on their own look better.
 
