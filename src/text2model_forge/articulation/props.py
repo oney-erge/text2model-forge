@@ -55,15 +55,25 @@ def length_of(description: str, kind: str) -> float:
     return float(length)
 
 
-def read(path: Path) -> tuple[np.ndarray, np.ndarray]:
-    """A made prop's vertices (Blender's frame) and triangles, from its GLB."""
+def read(path: Path, *, colours: bool = False):
+    """A made prop's vertices (Blender's frame) and triangles, from its GLB; with ``colours``, also each vertex's paint
+    (RGB, 0 to 1, from ``COLOR_0``; grey where the file has none)."""
     document, accessor = _open(Path(path))
-    vertices, faces, base = [], [], 0
+    vertices, faces, paint, base = [], [], [], 0
     for mesh in document["meshes"]:
         for primitive in mesh["primitives"]:
-            v = accessor(primitive["attributes"]["POSITION"]).astype(np.float64)
+            attributes = primitive["attributes"]
+            v = accessor(attributes["POSITION"]).astype(np.float64)
             vertices.append(v)
             faces.append(accessor(primitive["indices"]).reshape(-1, 3).astype(np.int64) + base)
+            if "COLOR_0" in attributes:
+                spec = document["accessors"][attributes["COLOR_0"]]
+                values = accessor(attributes["COLOR_0"]).astype(np.float64)[:, :3]
+                if spec["componentType"] != 5126:                     # a normalized integer type
+                    values /= {5121: 255.0, 5123: 65535.0}[spec["componentType"]]
+                paint.append(values)
+            else:
+                paint.append(np.full((len(v), 3), 0.5))
             base += len(v)
     points, corners = np.concatenate(vertices), np.concatenate(faces)
     # A delivered file writes a vertex once per face corner (a sword came as 12,700 vertices in groups of four): corners at
@@ -72,6 +82,8 @@ def read(path: Path) -> tuple[np.ndarray, np.ndarray]:
     _, first, inverse = np.unique(np.round(points / (size * 1e-6)).astype(np.int64), axis=0, return_index=True, return_inverse=True)
     corners = inverse.ravel()[corners]
     corners = corners[(corners[:, 0] != corners[:, 1]) & (corners[:, 1] != corners[:, 2]) & (corners[:, 2] != corners[:, 0])]
+    if colours:
+        return _to_blender(points[first]), corners, np.concatenate(paint)[first]
     return _to_blender(points[first]), corners
 
 
@@ -175,3 +187,25 @@ def fitted(vertices: np.ndarray, kind: str, description: str, body_height: float
     z = np.cross(x, y)
     local = (vertices - held["point"]) @ np.stack([x, y, z], axis=1) * scale
     return local, {"scale": float(scale), "length_h": length_of(description, kind), "kind": kind}
+
+
+def placement(path: Path, description: str, body_height: float, target: Path) -> dict:
+    """A made prop, ready for a character's grip socket: its largest piece, sized for its owner, the grip at the origin
+    and the prop along +Y (as the motion step authors its own sword, ``retarget_humanoid_motion._create_club``), with its
+    paint. Written to ``target`` (.npz: vertices, faces, colours) and returned as {kind, length_h, scale, vertices, faces}.
+    Raises ValueError when the description names no kind of prop this knows."""
+    kind = kind_of(description)
+    if kind is None:
+        raise ValueError(f"no kind of prop is named in {description!r}")
+    vertices, faces, paint = read(path, colours=True)
+    keep = main_piece(vertices, faces)
+    index = np.full(len(vertices), -1, dtype=np.int64)
+    index[keep] = np.arange(len(keep))
+    faces = index[faces]
+    faces = faces[(faces >= 0).all(axis=1)]
+    local, report = fitted(vertices[keep], kind, description, body_height)
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(target, vertices=local.astype(np.float32), faces=faces.astype(np.int32), colours=paint[keep].astype(np.float32))
+    return {**report, "vertices": int(len(keep)), "faces": int(len(faces)), "path": str(target)}
+

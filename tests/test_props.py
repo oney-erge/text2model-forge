@@ -132,3 +132,33 @@ def test_a_stray_fragment_is_not_what_is_held() -> None:
     cleaned = props.grip(both, "pole", all_faces)
     assert np.allclose(cleaned["point"], alone["point"], atol=1e-9) and cleaned["axis"] @ np.array([1.0, 0, 0]) > 0.99
     assert abs(cleaned["length"] - 1.5) < 0.02 and props.grip(both, "pole")["length"] > 1.9   # without the faces the speck counts
+
+
+def test_a_made_prop_is_placed_for_the_grip_socket_with_its_paint(tmp_path) -> None:
+    """The motion step hangs its own sword on the hand's grip socket, grip at the origin and blade along +Y. A prop made on
+    its own goes there in its place: its largest piece, sized for its owner, its paint kept, a stray fragment dropped."""
+    import trimesh
+
+    # One connected surface shaped as a sword along x: a box from 0 to 1, subdivided, its width set by where along it is.
+    body = trimesh.creation.box(extents=(1.0, 1.0, 1.0), transform=trimesh.transformations.translation_matrix((0.5, 0, 0)))
+    for _ in range(5):
+        body = body.subdivide()
+    x = body.vertices[:, 0]
+    width = np.where(x < 0.2, 0.04, np.where(x < 0.23, 0.26, 0.07 * (1.0 - 0.7 * (x - 0.23) / 0.77)))
+    depth = np.where(x < 0.23, 0.04, 0.012)
+    body.vertices[:, 1] *= width
+    body.vertices[:, 2] *= depth
+    speck = trimesh.creation.icosphere(subdivisions=1, radius=0.01)
+    speck.apply_translation((0.5, 0.6, 0))
+    sword_mesh = trimesh.util.concatenate([body, speck])
+    sword_mesh.visual.vertex_colors = np.tile([180, 30, 30, 255], (len(sword_mesh.vertices), 1))
+    glb = tmp_path / "sword.glb"
+    sword_mesh.export(glb)
+
+    record = props.placement(glb, "A steel longsword", body_height=1.8, target=tmp_path / "placed.npz")
+    data = np.load(tmp_path / "placed.npz")
+    assert record["kind"] == "blade" and abs(np.ptp(data["vertices"][:, 1]) - props.LENGTH["longsword"] * 1.8) < 0.03
+    assert data["vertices"][:, 1].max() > 0.8 and data["vertices"][:, 1].min() < 0           # the blade ahead of the hand
+    assert np.abs(data["colours"] - np.array([180, 30, 30]) / 255).max() < 0.02            # the paint kept
+    assert len(data["faces"]) and data["faces"].max() < len(data["vertices"])
+    assert np.linalg.norm(data["vertices"], axis=1).max() < 1.2                            # the speck is not part of it
