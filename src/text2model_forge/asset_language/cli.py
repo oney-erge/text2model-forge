@@ -17,7 +17,9 @@ def register(subparsers) -> None:
     source.add_argument("--out", type=Path, required=True)
     draft = verbs.add_parser("draft", help="request an initial program from the configured local model")
     draft.add_argument("request")
-    draft.add_argument("--blockout", action="store_true", help="request executable boxes and optional X hinges")
+    kit = draft.add_mutually_exclusive_group()
+    kit.add_argument("--blockout", action="store_true", help="request executable boxes and optional X hinges")
+    kit.add_argument("--armour", action="store_true", help="draft a plate-armoured biped")
     draft.add_argument("--out", type=Path, required=True)
     for verb, description in (
         ("compile", "compile intent and optional bound rig"),
@@ -36,6 +38,7 @@ def register(subparsers) -> None:
             command.add_argument("--out", type=Path, help="write a new JSON program")
         if verb == "ask":
             command.add_argument("request")
+            command.add_argument("--armour", action="store_true", help="limit the model to executable kit operations")
             command.add_argument("--out", type=Path, help="write the proposed patch")
         if verb == "check":
             command.add_argument("motion", type=Path)
@@ -46,6 +49,8 @@ def register(subparsers) -> None:
             choose = command.add_mutually_exclusive_group(required=True)
             choose.add_argument("--patch", type=Path)
             choose.add_argument("--speed", type=float, help="target mean +Z joint speed, m/s")
+        if verb == "preview":
+            command.add_argument("--armour", action="store_true", help="build with the armoured biped kit")
         if verb in ("preview", "execute"):
             command.add_argument("--out", type=Path, required=True, help="new GLB preview")
 
@@ -101,9 +106,13 @@ def _run(args):
             "Every other part must have a parent ID and socket name. Use ordered phases with original words. "
             "Use null for unspecified box geometry. Never invent evidence."
         )
+        from .armour_design import RULES, ArmourDesign
+
+        if args.armour:
+            rules = RULES
         doc = client.request(
             model=model,
-            response_model=BoxDesign if args.blockout else Draft,
+            response_model=ArmourDesign if args.armour else BoxDesign if args.blockout else Draft,
             messages=[
                 {
                     "role": "system",
@@ -114,7 +123,7 @@ def _run(args):
             temperature=0,
             max_tokens=4096,
         )
-        doc = doc.program(args.request) if args.blockout else Program.model_validate(doc.model_dump())
+        doc = doc.program(args.request) if args.blockout or args.armour else Program.model_validate(doc.model_dump())
         if args.blockout:
             preview(doc)
         _write(args.out, doc.model_dump_json(indent=2).encode())
@@ -134,7 +143,12 @@ def _run(args):
         return result
     if args.verb in ("edit", "ask"):
         if args.verb == "ask":
-            patch = ask(program, args.request, *_model())
+            if args.armour:
+                from .armour_design import ask_kit
+
+                patch = ask_kit(program, args.request, *_model())
+            else:
+                patch = ask(program, args.request, *_model())
         else:
             patch = parse_patch(args.patch.read_text(encoding="utf-8-sig"))
         child = apply(program, patch)
@@ -152,7 +166,10 @@ def _run(args):
     if args.out.suffix.lower() != ".glb":
         raise ValueError("name a new GLB preview")
     if args.verb == "preview":
-        from .blockout import preview
+        if args.armour:
+            from .biped import preview
+        else:
+            from .blockout import preview
 
         data, report = preview(program)
     else:

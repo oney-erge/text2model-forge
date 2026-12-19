@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vanguard · Forge</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#eeeae2;background:#10171d;font:15px/1.45 "Segoe UI",Arial,sans-serif;--line:#314049;--gold:#f0c77f;--mute:#a5b3ba}
+main{max-width:1680px;margin:auto;min-height:100svh;display:flex;flex-direction:column}
+header,.bar,.line,.tools,.time,.row,.actions{display:flex;align-items:center;gap:12px}
+header{height:76px;padding:0 3%;border-bottom:1px solid var(--line);justify-content:space-between}
+.brand{font-weight:650;letter-spacing:.23em;font-size:15px;display:flex;gap:13px;align-items:center}.brand svg{width:31px;color:var(--gold)}
+small,.meta{font:11px/1.4 ui-monospace,Consolas,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+button{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:7px;cursor:pointer;padding:9px 14px}
+button:hover,button:focus-visible{border-color:var(--gold);color:var(--gold)}button:disabled{opacity:.38;cursor:default}
+#save{background:var(--gold);color:#17212a;border-color:var(--gold);font-weight:650}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(345px,28%);flex:1}
+.stage{display:flex;flex-direction:column;min-width:0}.view{position:relative;flex:1;min-height:485px;overflow:hidden;background:radial-gradient(ellipse at 50% 53%,#46606c 0%,#243640 44%,#121e27 81%)}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+.tools{position:absolute;top:23px;left:4%;gap:6px}.tools button{font-size:13px;background:#111b22c9;border-color:#4e5a60}
+#status{position:absolute;bottom:17px;left:4%;color:#c7d1d4;text-shadow:0 1px 3px #0c161f;font-size:13px}
+.bar{padding:19px 4% 23px;gap:20px;border-top:1px solid var(--line)}.bar>div{flex:1}
+input[type=range]{width:100%;accent-color:var(--gold);margin:8px 0 0;cursor:pointer}.time,.line{justify-content:space-between}
+#toggle{min-width:82px}#clock{font:13px monospace}.time strong{font-size:14px;font-weight:500}
+aside{border-left:1px solid var(--line);padding:30px clamp(20px,2.2vw,40px);background:#121b22}
+h1{font:normal clamp(36px,3.4vw,58px)/1.18 Georgia,serif;margin:5px 0 8px;letter-spacing:-.035em}
+p{font-size:14px;color:var(--mute);margin:0 0 28px}h2{font-size:14px;font-weight:550;margin:0}
+.line{margin-bottom:14px}.line button{padding:5px 9px;font-size:13px}
+#steps{display:flex;flex-direction:column;gap:4px;margin-bottom:24px}
+#steps button{display:flex;text-align:left;align-items:center;gap:12px;padding:11px 10px;color:#c2d0d7;border-color:transparent;width:100%}
+#steps .active{background:#2c302d;border-color:#78643d;color:var(--gold)}
+#steps button:hover{border-color:#60737a}
+#steps span{font:12px Consolas,monospace;color:var(--mute)}#steps b{font-weight:500;flex:1}
+#steps i{display:block;border-radius:50%;width:13px;height:13px;border:1px solid #fffa}
+.details{border-top:1px solid var(--line);padding-top:19px}.details .row{justify-content:space-between;margin-bottom:10px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0c1319;padding:12px 14px;color:#d8ebe3;font:13px/1.55 Consolas,monospace;border-radius:7px;margin:13px 0}
+#facts{font-size:13px;color:var(--mute)}#id{letter-spacing:.06em;text-transform:none}
+#source{padding:0;border:0;color:var(--gold);font-size:13px}
+dialog{background:#121b22;color:inherit;margin:auto;max-width:min(90vw,740px);border:1px solid #506165;padding:22px;border-radius:14px}dialog::backdrop{background:#040911bb}
+dialog pre{max-height:60vh;overflow:auto}dialog .line{gap:50px}#full{font-size:14px}
+@media(max-width:820px){.layout{display:block}.view{min-height:57svh}.brand small,header small{display:none}aside{padding:20px 5%;border:0;border-top:1px solid var(--line)}header{height:63px}.bar{gap:11px}#steps{display:grid;grid-template-columns:1fr 1fr;gap:4px}#steps button{font-size:14px;padding:9px 5px;gap:7px}h1{font-size:36px}p{margin-bottom:15px}.tools{top:12px}.tools button{padding:6px 10px}#status{bottom:8px}}
+@media(min-width:821px){.layout{height:calc(100svh - 76px);flex:none}.stage{height:100%;min-height:0}.view{min-height:300px}aside{height:100%;overflow:auto}.tools{top:12px}}
+@media(min-width:821px) and (max-height:850px){header{height:54px}.layout{height:calc(100svh - 54px)}aside{padding:16px 22px}h1{font-size:35px}p{font-size:13px;margin:0 0 12px}#steps{gap:2px;margin:0 0 12px}#steps button{padding:7px 9px}.line{margin-bottom:8px}.details{padding-top:12px}pre{max-height:110px;overflow:auto;margin:8px 0}.bar{padding:10px 4%}.tools button{padding:6px 10px}#save{padding:6px 12px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand"><svg viewBox="0 0 36 38" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 2 32 10 32 27 18 36 4 27 4 10Z M4 10 18 19 32 10 M18 19V36 M11 6 25 15V23L18 27"/></svg>FORGE <small> / &nbsp; Character study</small></div>
+<div class="actions"><small>Local preview</small><button id="save">Download GLB ↓</button></div>
+</header>
+<div class="layout">
+<section class="stage">
+<div class="view" id="view"><canvas id="model" aria-label="Animated 3D model of an armoured dwarf"></canvas>
+<div class="tools"><button id="front">Front</button><button id="back">Back</button><button id="spin">Orbit</button><button id="wire">Wireframe</button></div>
+<div id="status" role="status">Loading the local model…</div>
+</div>
+<div class="bar"><button id="toggle">Pause</button><div><div class="time"><strong id="phase">Walk</strong><span id="clock"></span></div>
+<input aria-label="Animation time" id="scrub" type="range" min="0" max="1" step="0.001" value="0"></div></div>
+</section>
+<aside>
+<small>01 &nbsp; / &nbsp; Armoured biped</small><h1>Vanguard</h1><p>A dwarf guard in teal plate with a copper beard, a round shield and a travelling cape.</p>
+<div class="line"><h2>Revision history</h2><div class="row"><button id="undo">← Undo</button><button id="redo">Redo →</button></div></div>
+<div id="steps"></div>
+<div class="details">
+<div class="row"><small id="id"></small><button id="source">View program ↗</button></div>
+<pre id="change"></pre><div id="facts"></div></div>
+</aside>
+</div>
+<dialog id="info"><div class="line"><h2>Current Forge program</h2><button id="close">Close</button></div><pre id="full"></pre><button id="download">Save program</button></dialog>
+</main><script id="payload" type="application/json">__DATA__</script><script>__PLAYER__</script>
+</body></html>

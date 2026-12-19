@@ -1,0 +1,4 @@
+from fcf9a4a45d26636ed3a6e757ae9c9a5416d78ca58a82dde48e6e7ff1f21b7246
+sequence
+phase walk_1 walk body 2 0.75 "walk"
+phase jump_2 jump body 1 1 "After the walk, add a jump lasting one second."

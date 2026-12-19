@@ -1,0 +1,10 @@
+asset 1 sentry "A violet sentry in a plain helmet and visor with a flamberge. Jump, pause for half a second, then walk forward."
+part body skin - - plate #592454
+part head skin body neck visor #595773
+protect head left_eye
+protect head right_eye
+part helmet rigid_mounted head crown plain #512A5F
+part weapon rigid_held body hand_right flamberge #D7E6EF
+phase vault jump body 1 1 "jump"
+phase rest wait body 0.5 1 "pause"
+phase approach walk body 2 1 "walk forward"
