@@ -135,6 +135,19 @@ dragons or a licence they can ship. It is useful, and it is not a state-of-the-a
 
 ## The plan, revised 18 December (night): one chain, built on the parts
 
+**Paused 19 December, 01:10 (owner).** Nothing is running; `m4-queue/PAUSE` is set (delete it before any queue is started). **Start here:**
+
+1. **Run the new delivery live** (committed, tests pass, never run on the GPU): one make with sprites off, e.g. the robot, and look at
+   `D9_delivery/iteration-NN/action_board.png` and `delivery_measurement.json`. `make` now leaves sprites off unless `--sprites`.
+2. **A clip that fails is left out and said so** (the barbarian's walk loop): `forge_motion.studio_motion` passes when idle and the
+   requested actions are made; `retarget_humanoid_motion._bake_checked_clips` skips a clip that is not there; the gate at
+   "retarget_gate_passed" and the clip list follow what was baked. Attack and death stay required (other gates read them).
+3. **Retry only when a measured check failed and an input changed** (the largest waste of time in a make).
+4. **Third exam pass** (`w6p2_queue.py` is the pattern: holds the PC awake, pausable), then P1 inside `make`.
+
+State of the count: baseline 5 of 10 two-legged delivered; second pass 7; the skeleton now gets through (8) but his legs are loose pieces
+and I fail him by the picture. None clean. Every queue must call `keep_awake.hold()` (the PC slept mid-make at 23:26 on System Idle).
+
 This section is the plan from here on. The sections below it are the record of how we got here.
 
 **What the owner asked (16 to 18 December), and where this plan answers it:**
