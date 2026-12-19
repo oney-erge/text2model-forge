@@ -49,7 +49,7 @@ from .gpu import (
 from .hardware import reviewer_vram_requirement
 from .hashing import sha256_file
 from .manifests import load_manifests
-from .mesh_metrics import face_component_sizes
+from .mesh_metrics import face_component_sizes, piece_gaps
 from . import trace
 from .reviewer_provider import cloud_provider, reviewer_models
 from .env_snapshot import record_environment
@@ -466,6 +466,18 @@ def _voxel_fraction_for(target_faces: int) -> float:
 # The most connected pieces a character's cleaned mesh may have. The count is there to stop fragment soup (a generator once
 # gave 33,904 pieces), not to count bones: a skeleton warrior came as 10 pieces one time and 24 the next.
 CHARACTER_PIECES = 64
+FLOATING_SHARE = 0.02     # of a character's mesh, at most, more than 3% of its height away from the body
+
+
+def floating_parts_failure(metrics: dict[str, Any]) -> str | None:
+    """A character whose parts float apart is the generator's failure, and cleanup cannot join it: a robot came as 13
+    pieces with its head and feet 5 to 12% of its height away, a skeleton warrior with his legs loose (19 December). Real
+    pieces touch (a robe and its shoes, a body and its bow, a knight's 2.4% gap) and pass."""
+    share = float(metrics.get("floating_share") or 0.0)
+    if share <= FLOATING_SHARE:
+        return None
+    return (f"parts float apart: {share:.0%} of the mesh is more than 3% of the height away from the body "
+            f"(widest gap {float(metrics.get('piece_gap_h') or 0.0):.0%} of the height); generate it again")
 WHOLE_BODY_SHARE = 0.985  # of the faces in the largest piece: above it, the rest is specks
 
 
@@ -4341,6 +4353,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             "hard_gate_passed": hard_gate_passed,
             "seed": geometry_seed,
         }
+        if run.spec.behavior == "deformable_animated":
+            gaps = piece_gaps(mesh)
+            metrics.update({"piece_gap_h": gaps["worst_gap"], "floating_share": gaps["far_share"]})
         if self._real_qwen:
             # A number for the real reviewer and the optimizer to argue with: how closely the mesh outline
             # matches the concept. It costs a second mesh load and sample, so injected test reviewers skip it.
@@ -4368,6 +4383,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         )
         measured = self._measure_stage(run, "D2", geometry_output, attempt_root)
         metrics.update(measured.metrics)
+        floating = floating_parts_failure(metrics)
+        if floating:
+            measured.failures.append(floating)
         checklist = None
         judged_by_row = self._checklist_decides(run, self._qwen_factory(run)) and str(
             settings.get("review", "checklist")) == "checklist"

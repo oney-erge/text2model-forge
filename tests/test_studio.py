@@ -4060,3 +4060,44 @@ def test_make_delivers_a_character_as_its_glb_unless_sprites_are_asked_for() -> 
     asked = build_overrides(profile="simple", autonomy=3, optimizer=None, animate=["idle"], intended_use=None, must_have=None,
                             sprites=True, rig="skintokens")
     assert asked["stage_parameters"]["D9"]["sprites"] == "on" and asked["stage_parameters"]["D4"]["landmarks"] == "skintokens"
+
+
+def test_a_character_whose_parts_float_apart_does_not_pass_geometry(tmp_path: Path) -> None:
+    """19 December: a robot came from image-to-3D as floating pieces (head and feet 5 to 12% of its height away) and the
+    geometry stage passed it; the delivered robot stood in parts. A character whose mesh floats apart fails D2's measured
+    checks, so the generator is asked again; it never reaches cleanup as it is."""
+    import trimesh
+
+    def dense_box(centre, size):
+        box = trimesh.creation.box(extents=size, transform=trimesh.transformations.translation_matrix(centre))
+        for _ in range(4):
+            box = box.subdivide()
+        return box
+
+    class Floating(FakeComfy):
+        def generate(self, *, workflow, destination: Path, timeout_seconds=900):
+            if any(node["class_type"] == "SaveGLB" for node in workflow.values()):
+                destination.mkdir(parents=True, exist_ok=True)
+                path = destination / "hunyuan3d_mesh.glb"
+                trimesh.util.concatenate([dense_box((0, 0, 0.9), (0.4, 0.3, 1.0)), dense_box((0, 0, 1.65), (0.3, 0.3, 0.3)),
+                                          dense_box((0, 0, 0.1), (0.3, 0.2, 0.1))]).export(path)
+                return [path]
+            return super().generate(workflow=workflow, destination=destination, timeout_seconds=timeout_seconds)
+
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: Floating(),
+                                        worker_executor=FakeWorkerExecutor(), executor=executor)
+        store.create("floating-v1", DESCRIPTION)
+        coordinator.submit("floating-v1")
+        first = wait_for(store, "floating-v1", "awaiting_review")
+        candidate = next(item for item in first.stage("D1").evidence if item.metrics.get("selectable") is True)
+        store.decide("floating-v1", "D1", "approve", "Looks good.", candidate.evidence_id)
+        coordinator.submit("floating-v1")
+        run = _wait_for_stage_settled(store, "floating-v1", "D2")
+
+    d2 = run.stage("D2")
+    assert d2.metrics["floating_share"] > 0.02 and d2.metrics["piece_gap_h"] > 0.03
+    assert d2.state != "approved" or run.stage("D3").state == "pending"
+    reviews = " ".join(json.dumps(review.model_dump(mode="json")) for review in d2.qwen_reviews)
+    assert "parts float apart" in reviews

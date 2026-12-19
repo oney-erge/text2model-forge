@@ -190,3 +190,35 @@ def test_a_surface_with_holes_still_gets_weights_on_every_vertex() -> None:
     assert np.isfinite(weights).all() and np.allclose(weights.sum(axis=1), 1.0)
     assert report["vertices_without_path"] == 0 and report["bones_seeded_inside"] == 2
     assert (weights[section < 16, 0] > 0.6).all() and (weights[section > 24, 1] > 0.6).all()   # each half follows its bone
+
+
+def _box(centre, size):
+    """A box dense enough to measure by its vertices, as a generated mesh is."""
+    import trimesh
+    box = trimesh.creation.box(extents=size, transform=trimesh.transformations.translation_matrix(centre))
+    for _ in range(4):
+        box = box.subdivide()
+    return box
+
+
+def test_pieces_that_touch_pass_and_parts_that_float_apart_fail_geometry() -> None:
+    """19 December: a robot came out of image-to-3D as 13 pieces, its head and feet 5 to 12% of its height away from the
+    body, and cleanup (which now keeps real pieces) let it through: the delivered robot stood in floating parts. Real
+    pieces touch: a robe and the shoes under its hem, a body and the bow in its hand."""
+    import trimesh
+
+    from text2model_forge.mesh_metrics import piece_gaps
+    from text2model_forge.studio_pipeline import FLOATING_SHARE, floating_parts_failure
+
+    body = _box((0, 0, 0.9), (0.4, 0.3, 1.0))
+    head = _box((0, 0, 1.6), (0.25, 0.25, 0.25))                 # 0.075 above the body: 4% of the 1.86 height
+    shoes = [_box((x, 0, 0.36), (0.12, 0.2, 0.08)) for x in (-0.1, 0.1)]   # just under the hem
+    whole = trimesh.util.concatenate([body, _box((0, 0, 1.475), (0.25, 0.25, 0.25)), *shoes])  # head on the body
+    floating = trimesh.util.concatenate([body, head, *shoes])
+    touching = piece_gaps(whole)
+    apart = piece_gaps(floating)
+    assert touching["pieces"] == 4 and touching["worst_gap"] < 0.03 and touching["far_share"] == 0.0
+    assert apart["worst_gap"] > 0.03 and apart["far_share"] > FLOATING_SHARE
+    assert floating_parts_failure({"floating_share": touching["far_share"], "piece_gap_h": touching["worst_gap"]}) is None
+    reason = floating_parts_failure({"floating_share": apart["far_share"], "piece_gap_h": apart["worst_gap"]})
+    assert reason and reason.startswith("parts float apart")
