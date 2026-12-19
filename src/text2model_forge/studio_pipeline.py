@@ -462,7 +462,19 @@ def _voxel_fraction_for(target_faces: int) -> float:
     return min(0.008, round((4.6 / (4 * target_faces)) ** 0.5, 4))
 
 
-CHARACTER_PIECES = 8      # the most connected pieces a character's cleaned mesh may have
+CHARACTER_PIECES = 12     # the most connected pieces a character's cleaned mesh may have
+WHOLE_BODY_SHARE = 0.985  # of the faces in the largest piece: above it, the rest is specks
+
+
+def cleanup_component_policy(deformable: bool, isosurface: bool, largest_fraction: float) -> str:
+    """What cleanup does with a mesh's loose pieces, when nothing has asked for a policy.
+
+    A character keeps only its largest piece when that is nearly all of it. When it is not, the other pieces are real (a
+    robe's shoes, a held bow, a skeleton's own bones: its largest piece was a third of its faces), and only specks are
+    dropped: asking for the largest alone first failed the visual budget and cost a try every time (18 December)."""
+    if deformable:
+        return "keep_largest" if largest_fraction >= WHOLE_BODY_SHARE else "drop_fragments"
+    return "drop_fragments" if isosurface else "none"
 
 
 @dataclass
@@ -4320,7 +4332,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         isosurface = str(run.stage("D2").metrics.get("backend") or "") in _ISOSURFACE_BACKENDS
         component_policy = str(settings.get("component_policy", "auto"))
         if component_policy == "auto":
-            component_policy = "keep_largest" if deformable else ("drop_fragments" if isosurface else "none")
+            component_policy = cleanup_component_policy(
+                deformable, isosurface, float(run.stage("D2").metrics.get("largest_component_fraction") or 1.0))
         if component_policy not in {"none", "drop_fragments", "keep_largest"}:
             raise ValueError("D3 component_policy must be auto, none, drop_fragments, or keep_largest")
         manifold_policy = str(settings.get("manifold_policy", "auto"))

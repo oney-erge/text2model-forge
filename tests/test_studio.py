@@ -3979,3 +3979,16 @@ def test_an_exclusive_gpu_worker_gets_the_card_from_comfyui_and_the_reviewer(tmp
     assert calls == (["comfyui", "reviewer"] if unloads else [])
     # The stage that runs the worker holds the run: making room must not save it (a revision conflict failed the knight's D2).
     assert store.load("room-v1").revision == revision
+
+
+def test_a_character_in_real_pieces_keeps_them_from_the_first_try() -> None:
+    """Baseline, 18 December: a skeleton warrior came as ten pieces, the largest a third of its faces. Cleanup first asked
+    for the largest alone, which failed the visual budget, and on a resume it never got to its second policy."""
+    from text2model_forge.studio_pipeline import CHARACTER_PIECES, cleanup_component_policy
+
+    assert cleanup_component_policy(True, True, 1.0) == "keep_largest"          # one body and nothing else
+    assert cleanup_component_policy(True, True, 0.9995) == "keep_largest"       # one body and specks
+    assert cleanup_component_policy(True, True, 0.972) == "drop_fragments"      # a robe and two shoes
+    assert cleanup_component_policy(True, True, 0.338) == "drop_fragments"      # a skeleton's own bones
+    assert cleanup_component_policy(False, True, 0.338) == "drop_fragments" and cleanup_component_policy(False, False, 1.0) == "none"
+    assert CHARACTER_PIECES >= 10
