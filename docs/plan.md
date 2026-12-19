@@ -1,6 +1,6 @@
 # Text2Model Forge plan
 
-Updated 16 December 2026 · **the only plan for this repository.** It says what we want, where we are and what comes next.
+Updated 18 December 2026 · **the only plan for this repository.** It says what we want, where we are and what comes next.
 It stays short: evidence, designs and run logs live in the files below, and this file links to them. Change this file
 instead of starting another plan, date every number, and move what is finished to the log.
 
@@ -131,6 +131,44 @@ comparison is published.
 
 Expect a modest audience: hundreds to a few thousand downloads a month, mostly game and tool developers who need animals,
 dragons or a licence they can ship. It is useful, and it is not a state-of-the-art claim.
+
+## Plan revision, 18 December: solid things stay solid
+
+**The owner's question:** in the stress poses a weapon still bends. Is it the data, the network, or the plan?
+
+**The answer, measured:** none of the three. The motion model moves bones, and bones do not bend a sword. The fault is between D2 and D4.
+Image-to-3D draws everything that touches as **one surface** (a hand on the belt, an axe handle against the hip, a shield rim on the thigh, a
+sleeve on the robe), and skin weights then blend that surface between parts that move apart. On four characters, **93 to 100% of the edges a
+D4 stress pose stretched past twice their length lay on such blends** (a vertex holding 0.33 hand and 0.33 hip). The code that keeps a part
+rigid (`articulation/binding.py`) was never connected to the Studio rig, and T1, which was to find the parts, fails on generated meshes.
+
+| Order | What | State |
+| --- | --- | --- |
+| **E7** | **The bundle delivers the painted, rigged, animated GLB** (D9 exports the surface master with `--animated`, D10 promotes it). The elf: 9.4 MB, paint, 21 joints, five actions. | **Done**, 2fe830e |
+| **E8** | **D4: what an arm carries moves as one piece; welds are cut; a surface with holes still gets weights** (`articulation/welds.py`, `articulation/volume_weights.py`, `blender_worker._cut_welds`). A piece is what sticks out of the body's envelope and is weighted to a forearm or hand: it goes whole to the palm (held) or the forearm (mounted). A forearm or upper arm joined to the body anywhere but its own joint is torn there and the holes are capped. Legs stay whole (cloth between the knees moves better blended than slit). When bone heat finds no solution, weights come from distances through the body's volume. Numbers below. | **Done**, 298d980; 16 tests, 10 mutations caught |
+| **E9** | **An exclusive GPU worker gets the card**: ComfyUI and the 9B unload before TRELLIS.2 when it would not fit (it was refused three times in a second each with 21.6 GB held). | **Done**, c83b5d3 |
+| **E10** | **Props made on their own and attached to a socket.** The concept draws the character empty-handed with the arms clear of the body; each weapon or shield in the brief is made as a static asset (that path takes under a minute) and parented to the palm or forearm bone with a grip point. Rigid by construction, swappable, and the body has no welds from what it holds. E8 stays as the net for what is still fused. **Why:** a shield pressed against the thigh cannot be told from the thigh by distance alone; E8 leaves a strip of it on the leg. **Proof wanted:** knight, goblin and dwarf with prop residual 0 in every action, and the picture. | Next; about a day, GPU only for the makes |
+| **E11** | **TRELLIS.2 cleanup leaves a shell with holes** (the knight: 33,904 components from D2, D3's voxel remesh of an open shell). Make the solid from the volume (the voxel fill `volume_weights.voxelize` already builds) before remeshing. | Next, CPU |
+| **E12** | **Cloth.** A cape or robe follows the trunk and the legs by blend today, which does not tear but does not swing. Two or three follow-through bones baked into each action (no physics in a GLB). | After E10 |
+| **E13** | **A rigidity gate in D4.** The judge said "held equipment; ownership is not established" on every rig. The weld report now says what is carried by which bone: give it to the judge, and fail a rig whose carried piece bends or whose arm pose stretches more than a set length. | After E10 |
+
+**E8, measured (the D4 arm pose: shoulders 50 degrees, elbows 55; edges past twice their rest length):**
+
+| Character | Before | After | What was wrong |
+| --- | --- | --- | --- |
+| Dwarf, two-handed axe (InstantMesh, bone heat) | 3,453 (Blender's report 2,977) | 482 (480) | both hands welded to the belt by bars; webs when the arms lift |
+| Mage, robe (InstantMesh) | 1,541 | 371 | sleeves fused to the robe |
+| Elf, cloak (InstantMesh) | 323 | 108 | upper arms against the cloak |
+| Knight, sword and shield (TRELLIS.2, volume weights) | 16,110 (15,307) | 1,910 (2,192) | **could not be rigged at all** (bone heat: no solution); with volume weights the shield bent by **24% of body height**, now 0; the sword 0 |
+
+Pictures: `t2mf-native/train/w6-rigging/arm-pose-before-after-20261218.png`, `weld-leak-map-20261218.png`.
+
+**What the motion model still owes (unchanged from E1, not the cause of bending):** new wording on the model alone 53% (72% read by the 9B
+first, which is how the product reads; gate 60%), root motion collapses on a skeleton it never saw (the mannequin's jump), turns slide.
+More steps on the same recipe will not move these; the exam was flat from step 40,000.
+
+**Also seen 18 December:** the mage's resume failed on a requirement stored before its fix ("has a proportion": a fresh make does not have
+it), and its regenerated mesh then failed D3's locked visual-change budget; W7 (T1 finds parts) stays parked, E8 does its job by shape.
 
 ## Plan revision, 17 December, evening: finish the model, then deliver a character
 
