@@ -101,6 +101,7 @@ from .studio_autonomy import AutonomyMixin, evidence_iteration
 from .studio_character import CharacterCardMixin
 from .studio_requirements import RequirementsMixin, composed_concept_plan, concept_retry_emphasis
 from .requirement_judge import mesh_facts
+from .action_labels import caption, describe
 from .requirements import (EMPTY_HANDS, RequirementResult, base_color_for, body_words, carried_nouns,  # noqa: F401
                            current_results, names_carried, without_negations)
 
@@ -1102,25 +1103,58 @@ def _stronger_paint(command: list[str]) -> list[str] | None:
     return out
 
 
-def action_board(frames: Path, index: dict[str, Any], target: Path) -> Path:
-    """One picture of a delivered character: a row of frames for each action, its name at the left."""
+_BOARD_FRAMES = 5     # moments of each action on the board; the moving pictures use every frame rendered
+
+
+def _sampled(files: list[str], count: int = _BOARD_FRAMES) -> list[str]:
+    """``count`` evenly spaced frames (all of them when there are no more than that)."""
+    if len(files) <= count:
+        return files
+    return [files[round(k * (len(files) - 1) / (count - 1))] for k in range(count)]
+
+
+def action_board(frames: Path, index: dict[str, Any], target: Path, labels: dict[str, dict[str, Any]] | None = None) -> Path:
+    """One picture of a delivered character: a row of frames for each action, and at its left what the action is."""
+    import textwrap
+
     from PIL import Image, ImageDraw
 
     size = int(index.get("size", 384))
-    actions = {name: files for name, files in index.get("actions", {}).items() if files}
+    actions = {name: _sampled(files) for name, files in index.get("actions", {}).items() if files}
     if not actions:
         raise RuntimeError("the delivered character has no action to show")
     columns = max(len(files) for files in actions.values())
-    label = 150
+    label = 300 if labels else 150
     board = Image.new("RGB", (label + columns * size, len(actions) * size), (23, 26, 31))
     draw = ImageDraw.Draw(board)
     for row, (name, files) in enumerate(sorted(actions.items())):
-        draw.text((12, row * size + size // 2 - 6), name, fill=(235, 235, 235))
+        entry = (labels or {}).get(name)
+        lines = [part for text in caption(entry) for part in textwrap.wrap(text, 40)] if entry else [name]
+        for number, text in enumerate(lines[: max(1, size // 16 - 1)]):
+            draw.text((12, row * size + 14 + number * 15), text, fill=(235, 235, 235))
         for column, file in enumerate(files):
             board.paste(Image.open(frames / file).convert("RGB").resize((size, size)), (label + column * size, row * size))
     target.parent.mkdir(parents=True, exist_ok=True)
     board.save(target)
     return target
+
+
+def _moving_pictures(frames: Path, index: dict[str, Any], labels: dict[str, dict[str, Any]], folder: Path) -> dict[str, Path]:
+    """One moving picture (WebP) for each action, at the clip's own speed where its length is known."""
+    from PIL import Image
+
+    made: dict[str, Path] = {}
+    for name, files in sorted(index.get("actions", {}).items()):
+        if not files:
+            continue
+        images = [Image.open(frames / file).convert("RGB") for file in files]
+        seconds = (labels.get(name) or {}).get("seconds") or 3.0
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"{name}.webp"
+        images[0].save(target, format="WEBP", save_all=True, append_images=images[1:],
+                       duration=max(40, int(seconds * 1000 / len(images))), loop=0, quality=70)
+        made[name] = target
+    return made
 
 
 def glb_summary(path: Path) -> dict[str, Any]:
@@ -3978,14 +4012,17 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         rendered = self._run_script(
             [str(self._configured_blender()), "--background", "--factory-startup", "--python-exit-code", "1",
              "--python", str(resource_root() / "adapters" / "render_character_actions.py"), "--",
-             "--input", str(character), "--output-directory", str(frames), "--views-directory", str(attempt_root / "views")],
+             "--input", str(character), "--output-directory", str(frames), "--views-directory", str(attempt_root / "views"),
+             "--frames", "16"],
             timeout=900)
         index = frames / "index.json"
         if rendered.returncode != 0 or not index.is_file():
             raise RuntimeError(f"D9 could not render the delivered character's actions: {(rendered.stdout + rendered.stderr)[-800:]}")
         board = attempt_root / "action_board.png"
         drawn = json.loads(index.read_text(encoding="utf-8"))
-        action_board(frames, drawn, board)
+        labels = self._action_labels(run, sorted(drawn.get("actions") or {}))
+        action_board(frames, drawn, board, labels)
+        moving = _moving_pictures(frames, drawn, labels, attempt_root / "animations")
         # The final review judges the delivered file, not the paint stage's pictures of the body: those show no prop
         # joined at delivery, and none of the generator's own texture (19 December).
         for name, view in (drawn.get("views") or {}).items():
@@ -3999,6 +4036,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             "schema_version": 1, "delivery": "character_glb", "sprites": False,
             "candidate_glb": str(character), "candidate_glb_sha256": sha256_file(character),
             "actions": sorted(measured["actions"]), "worst_stretch": measured["worst_stretch"],
+            "action_labels": [labels[name] for name in sorted(labels)],
+            "animation_files": {name: path.name for name, path in moving.items()},
             "worst_piece": measured["worst_piece"], "carried_pieces": measured["pieces"], "rigid_limit": RIGID_LIMIT,
             "automatic_gate_passed": True,
         })
@@ -4019,6 +4058,23 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             "worst_piece_bend": -1.0 if measured["worst_piece"] is None else measured["worst_piece"],
             "pieces_past_rigid_limit": len(bending),
         }
+
+    def _action_labels(self, run: StudioRun, names: list[str]) -> dict[str, dict[str, Any]]:
+        """What each delivered action is (``action_labels``), from the motion step's own record."""
+        checked = self.store.run_root(run.run_id) / "D7_D10_chain" / "checked_motion"
+        record = checked / "motion.json"
+        motion = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
+        labels = {}
+        for name in names:
+            seconds = None
+            clip = checked / f"{name}.npz"
+            if clip.is_file():
+                import numpy as np
+
+                with np.load(clip, allow_pickle=False) as data:
+                    seconds = data["world"].shape[0] / float(data["fps"])
+            labels[name] = describe(name, motion, seconds)
+        return labels
 
     def _made_props(self, run: StudioRun) -> list[dict[str, str]]:
         """Props made on their own for this character (D9 setting ``props``, a JSON list of {glb, description, bone, mode};

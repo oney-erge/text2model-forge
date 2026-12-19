@@ -7,6 +7,7 @@ machine-local paths; this is the form meant to leave the machine.)
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import re
 import shutil
@@ -14,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .action_labels import caption
 from .autonomy import release_status
 from .run_policy import budget_report
 from .run_report import build_run_report
@@ -91,6 +93,36 @@ def _count_triangles(path: Path) -> int | None:
         return None
 
 
+def _with_animations(store: StudioStore, run: StudioRun, destination: Path, files: list[dict[str, Any]], report: str) -> str:
+    """A delivered character's animations, moving and labelled, copied beside the report and shown in it."""
+    item = next((e for e in reversed(run.stage("D9").evidence) if e.metrics.get("role") == "delivery_manifest"), None)
+    if item is None:
+        return report
+    manifest_path = store.artifact_path(run.run_id, item.relative_path)
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return report
+    named = {entry["name"]: entry for entry in manifest.get("action_labels") or []}
+    figures = []
+    for name, filename in sorted((manifest.get("animation_files") or {}).items(), key=lambda pair: (pair[0] != "request_1", pair[0])):
+        source = manifest_path.parent / "animations" / Path(filename).name
+        if not source.is_file():
+            continue
+        target = destination / "animations" / source.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        files.append({"path": f"animations/{source.name}", "sha256": _sha256(target), "bytes": target.stat().st_size})
+        lines = "<br>".join(html.escape(line) for line in caption(named.get(name) or {"title": name}))
+        figures.append(f'<figure style="margin:0;max-width:300px"><img src="animations/{source.name}" '
+                       f'alt="{html.escape(name)}" width="288" height="288"><figcaption>{lines}</figcaption></figure>')
+    if not figures:
+        return report
+    section = ('<section><h2>Animations</h2><div style="display:flex;flex-wrap:wrap;gap:16px">'
+               + "".join(figures) + "</div></section>")
+    return report.replace("</body>", section + "</body>", 1) if "</body>" in report else report + section
+
+
 def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_name: str = "asset.glb") -> dict[str, Any]:
     """Write the bundle to ``destination`` (created, or replaced if it holds a previous bundle) and return its manifest."""
     run = store.load(run_id)
@@ -162,6 +194,7 @@ def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_nam
                 continue
             copied[item.relative_path] = relative
     report = build_run_report(run, lambda relative: copied.get(relative, ""))
+    report = _with_animations(store, run, destination, files, report)
     (destination / "report.html").write_text(_without_local_paths(report, store.workspace), encoding="utf-8")
     report_entry = {"path": "report.html", "sha256": _sha256(destination / "report.html"), "bytes": (destination / "report.html").stat().st_size}
     files.append(report_entry)
