@@ -213,6 +213,18 @@ asked for). They are a day's work and come first, before P1's larger units: **(a
 (this is P2's first half), **(b)** a standard clip that fails is left out and said so, the requested action decides. Then P1, whose proof now
 includes the wizard: one staff, one owner, the second hand follows it.
 
+**Why the motion does not look smooth (owner's question, 18 December, measured on the five delivered files):**
+
+| Finding | Number | Cause | Where it goes |
+| --- | --- | --- | --- |
+| **Feet slide while they should be planted** | 0.4 to 1.0 body heights of slide per clip (the knight slides a whole body height during a sword swing in which his hips travel 0.01) | a clip made for another body is copied onto ours joint by joint; legs of another length do not land where the source's did, and nothing pins the feet afterwards (the retarget has no foot lock) | **new, with P1: pin the planted foot after retargeting; the exam prints the slide** |
+| The surface tears or stretches while the bones move well | 1.4 to 7% of edges stretched at the worst frame; the mage's sleeves | fused pieces, cloth skinned as flesh | P1, P3 |
+| Walk clips stay on the spot | hips travel 0.00 | made in place for a game engine; in a viewer it reads as a treadmill | say so in the bundle; offer the travelling version |
+| The trained model's motion: slides in turns, no jump on a new skeleton, 53% on new wording | E1 | about 30 hours of motion spread over nine kinds of body with machine-written captions, where a human-only model uses that much for one skeleton; no notion of ground contact in what it predicts; a text encoder made for pictures. **Which of these weighs most is not proven.** The data's faults were fixed; its coverage is still a limit (corrects "the data is not the problem") | P5 |
+
+Also seen in the resumes: the elf passed cleanup and the rig, and stopped at motion: "only implemented for a character with no weapon or one
+weapon in its right hand" (her bow is in the left). With props apart (P1) the side is the socket's, not the motion step's.
+
 **Speed (owner, 18 December: fast, mostly on the GPU, fix bottlenecks alongside the planned work).** Where the five delivered baseline makes
 spent their 57.8 minutes, from each run's `trace.jsonl`:
 
