@@ -167,6 +167,13 @@ through `make`.**
 **S2, S4, S5 and S6 below improve only the repaint of the InstantMesh route: do them after S0b, or not at all.** S1, S3, S7 to S12
 stand.
 
+**Built 19 December, evening, each with a test that fails without it** (not yet run on the GPU): **S1** every animation says what it is (board,
+delivery record, bundle report with moving pictures); **S2** the animation words no longer reach the concept or paint prompt; **S9**
+figures are checked for a head; **S10** (above, with the final review); **S11** a prop takes its owner's hard material, "alone" is not a
+style, a subject 30% or more the backdrop's colour is refused (the green shield was 59%, all others 0.0%), props use the default
+generator; **S12** a prop plainly not its kind is made once more (limits from the meshes made so far, a first proposal for review);
+**S8** in part: the bundle records unconfirmed requirements. Open in S8: planted-foot pinning, parallel judge calls, warm rigger.
+
 **The owner's review of the pictures (19 December).** The detail drops badly from the concept to the 3D shape to the paint. The paint
 has no eyes. The page did not say what each animation was. Props made on their own look better.
 
