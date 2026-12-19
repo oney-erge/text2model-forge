@@ -3991,4 +3991,4 @@ def test_a_character_in_real_pieces_keeps_them_from_the_first_try() -> None:
     assert cleanup_component_policy(True, True, 0.972) == "drop_fragments"      # a robe and two shoes
     assert cleanup_component_policy(True, True, 0.338) == "drop_fragments"      # a skeleton's own bones
     assert cleanup_component_policy(False, True, 0.338) == "drop_fragments" and cleanup_component_policy(False, False, 1.0) == "none"
-    assert CHARACTER_PIECES >= 10
+    assert 24 <= CHARACTER_PIECES < 1000          # a skeleton's 24 bones pass; fragment soup (thousands) does not

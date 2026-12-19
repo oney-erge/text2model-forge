@@ -462,7 +462,9 @@ def _voxel_fraction_for(target_faces: int) -> float:
     return min(0.008, round((4.6 / (4 * target_faces)) ** 0.5, 4))
 
 
-CHARACTER_PIECES = 12     # the most connected pieces a character's cleaned mesh may have
+# The most connected pieces a character's cleaned mesh may have. The count is there to stop fragment soup (a generator once
+# gave 33,904 pieces), not to count bones: a skeleton warrior came as 10 pieces one time and 24 the next.
+CHARACTER_PIECES = 64
 WHOLE_BODY_SHARE = 0.985  # of the faces in the largest piece: above it, the rest is specks
 
 
