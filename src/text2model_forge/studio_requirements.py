@@ -18,12 +18,15 @@ from .requirement_judge import JudgeContext, color_shares, mesh_facts, missing_p
 from .requirements import (
     Requirement,
     RequirementResult,
+    body_words,
     build_requirements,
     current_results,
+    drawn_without,
     emphasis,
     has_hands,
     is_carried,
     object_noun,
+    without_carried,
 )
 from .studio_models import RepairRecord, StudioQwenReview, StudioRun, StudioStageState
 from .studio_qwen import ConceptPlan, _is_figure
@@ -51,13 +54,19 @@ def composed_concept_plan(run: StudioRun, stage: StudioStageState) -> ConceptPla
     missed = {item.requirement_id for item in current_results(stage) if item.result == "fail"}
     wanted = [item for item in run.requirements if item.id in missed]
     wanted += [item for item in run.requirements
-               if item not in wanted and item.kind == "placement" and item.side in {"left", "right"}]
+               if item not in wanted and item.kind == "placement" and item.side in {"left", "right"} and not item.made_apart]
     shows = [emphasis(item, figure=figure) for item in wanted]
     style = next((item for item in run.requirements if item.kind == "style"), None)
     parts = [item.rstrip(". ") + "." for item, _ in shows if item][:4]
-    parts.append(run.description.strip().rstrip(".") + ".")
-    if run.must_have_features:
-        parts.append(f"Must have: {run.must_have_features.strip().rstrip('.')}.")
+    # Weapons and shields made on their own (D0 recorded what they are called): the picture is of the body, so the
+    # user's words go in without them. A model draws what it reads, whichever side of "holding" or "no" it is on.
+    carried = [noun.strip() for noun in str(run.stage("D0").metrics.get("carried") or "").split(",") if noun.strip()]
+    must_have = (run.must_have_features or "").strip()
+    if carried and without_carried(must_have, carried) != without_carried(must_have, []):
+        must_have = ""                                              # it is about the prop, which has its own make
+    parts.append((body_words(run.description, carried) if carried else run.description).strip().rstrip(".") + ".")
+    if must_have:
+        parts.append(f"Must have: {must_have.rstrip('.')}.")
     parts.append(emphasis(style)[0] if style else "Stylized hand-painted 3D game asset with readable shapes and details.")
     parts.append("One single object, whole and centred in frame, three-quarter front view, soft even studio light, "
                  "nothing cropped, no text.")
@@ -164,6 +173,8 @@ class RequirementsMixin:
         if self._equipment_apart(run):
             requirements = [item.model_copy(update={"made_apart": True}) if is_carried(item, run.spec) else item
                             for item in requirements]
+            known = {item.id for item in requirements}
+            requirements += [item for item in drawn_without(run.spec) if item.id not in known]
         run.requirements = requirements
         corrections = [item for item in dropped if item.startswith("corrected:")]
         unverifiable = [item.text for item in requirements if item.verifier == "none"]

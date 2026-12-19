@@ -4219,7 +4219,7 @@ def test_with_props_made_apart_the_concept_is_drawn_empty_handed_and_the_weapon_
     full = json.loads((store.run_root("apart-v1") / "D0_brief" / "asset_spec.json").read_text(encoding="utf-8"))
     assert {item["category"] for item in full["equipment"]} >= {"weapon", "shield"}
     full_spec = footman_spec()
-    carried = [item for item in run.requirements if is_carried(item, full_spec)]
+    carried = [item for item in run.requirements if is_carried(item, full_spec) and not item.body_only]
     assert carried and len(carried) < len(run.requirements)          # the sword and shield checks, not the rest
     assert not any(item.made_apart for item in run.requirements if item not in carried)
     for item in carried:
@@ -4229,6 +4229,22 @@ def test_with_props_made_apart_the_concept_is_drawn_empty_handed_and_the_weapon_
     assert is_carried(sword, full_spec) and not is_carried(Requirement(id="req_part_helm", kind="part", text="has a helmet",
                                                                       subject="helmet"), full_spec)
     assert empty_handed(full_spec).title == full_spec.title
+    # The first live knight was still drawn with a sword (19 December): the picture's own prompt, written by code from
+    # the user's sentence, kept "with one arming sword ... and one broad shield". It is now of the body, and the
+    # concept is checked for each carried thing, on the body only.
+    from text2model_forge.requirements import names_carried
+    from text2model_forge.studio_requirements import composed_concept_plan
+
+    assert set(run.stage("D0").metrics["carried"].split(", ")) == {"sword", "shield"}
+    plan = composed_concept_plan(run, run.stage("D1"))
+    assert "footman" in plan.positive_prompt and EMPTY_HANDS in plan.positive_prompt
+    assert not names_carried(plan.positive_prompt, ["sword", "shield", "weapon"])
+    assert "side of the picture" not in plan.positive_prompt       # no "holding the sword on the left side"
+    absent = [item for item in run.requirements if item.kind == "absent" and item.body_only]
+    assert {item.subject for item in absent} == {"sword", "shield"}
+    assert all(item.applies_to("D1") and not item.applies_to("D10") for item in absent)
+    pipeline = (Path(__file__).resolve().parents[1] / "src/text2model_forge/studio_pipeline.py").read_text(encoding="utf-8")
+    assert "spec_value = painted_spec(spec_value, run.spec)" in pipeline       # D8 paints from the body's words
 
 
 def test_without_props_made_apart_the_concept_is_drawn_with_its_weapons_as_before(tmp_path) -> None:
@@ -4247,7 +4263,11 @@ def test_without_props_made_apart_the_concept_is_drawn_with_its_weapons_as_befor
         coordinator.submit("drawn-v1")
         run = wait_for(store, "drawn-v1", "awaiting_review")
     assert seen and all({i.category for i in spec.equipment} >= {"weapon", "shield"} for spec in seen)
-    assert not any(item.made_apart for item in run.requirements)
+    assert not any(item.made_apart or item.body_only for item in run.requirements)
+    from text2model_forge.studio_requirements import composed_concept_plan
+
+    assert "carried" not in run.stage("D0").metrics
+    assert "arming sword" in composed_concept_plan(run, run.stage("D1")).positive_prompt
 
 
 @pytest.mark.parametrize("stage_parameters, expected", [({}, True), ({"D1": {"equipment": "apart"}}, False)])

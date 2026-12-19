@@ -39,7 +39,6 @@ def main() -> int:
     corners = [body.matrix_world @ Vector(corner) for corner in body.bound_box]
     height = max(point.z for point in corners) - min(point.z for point in corners)
     centre_x = sum(point.x for point in corners) / len(corners)
-    paint = body.data.color_attributes.active_color or (body.data.color_attributes[0] if body.data.color_attributes else None)
     report = []
     for item in items:
         data = np.load(item["npz"])
@@ -65,10 +64,7 @@ def main() -> int:
         mesh = bpy.data.meshes.new(f"prop_{item['bone']}")
         mesh.from_pydata(world.tolist(), [], data["faces"].astype(int).tolist())
         mesh.update()
-        if paint is not None:
-            colours = mesh.color_attributes.new(name=paint.name, type=paint.data_type, domain="POINT")
-            rgba = np.concatenate([data["colours"].astype(np.float64), np.ones((len(local), 1))], axis=1)
-            colours.data.foreach_set("color", rgba.astype(np.float32).ravel())
+        _paint(mesh, body.data, data["colours"])
         prop = bpy.data.objects.new(f"prop_{item['bone']}", mesh)
         scene.collection.objects.link(prop)
         for material in body.data.materials:
@@ -86,6 +82,18 @@ def main() -> int:
                               export_reset_pose_bones=True, export_anim_slide_to_zero=True, export_rest_position_armature=True)
     print("ATTACHED " + json.dumps(report))
     return 0
+
+
+def _paint(mesh, body, colours) -> None:
+    """The prop's paint in every colour layer the body has, stored as that layer is (per corner or per vertex, bytes or
+    floats). Blender joins layers by name, and a layer stored differently on the two meshes comes out white on the body:
+    the first knight made with props apart was delivered white (19 December)."""
+    rgba = np.concatenate([np.asarray(colours, dtype=np.float32), np.ones((len(colours), 1), dtype=np.float32)], axis=1)
+    corner = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.loops.foreach_get("vertex_index", corner)
+    for layer in body.color_attributes:
+        made = mesh.color_attributes.new(name=layer.name, type=layer.data_type, domain=layer.domain)
+        made.data.foreach_set("color", (rgba[corner] if layer.domain == "CORNER" else rgba).ravel())
 
 
 if __name__ == "__main__":

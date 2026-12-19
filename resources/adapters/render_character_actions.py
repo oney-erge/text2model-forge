@@ -26,6 +26,7 @@ def main() -> int:
     parser.add_argument("--frames", type=int, default=5)
     parser.add_argument("--size", type=int, default=384)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    args.output_directory = args.output_directory.resolve()      # Blender reads a relative render path from the drive's root
     args.output_directory.mkdir(parents=True, exist_ok=True)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)

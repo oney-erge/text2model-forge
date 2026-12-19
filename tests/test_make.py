@@ -319,3 +319,19 @@ def test_props_apart_makes_each_carried_item_on_its_own_and_lists_its_bone(tmp_p
     assert prop_brief("A longsword gripped in his left hand") == f"A longsword, {PROP_ALONE}"
     failed = make_props_apart(lambda brief: SimpleNamespace(equipment=equipment), lambda prop_id, brief: None, "A footman ...", "run-8")
     assert failed == []                                                 # a prop that was not made is left out, not faked
+
+
+def test_a_prop_made_apart_is_bundled_beside_the_characters_bundle_never_inside_it(tmp_path) -> None:
+    """The first knight made with props apart ran to the end and then lost his bundle: his sword and shield had been
+    bundled inside his own bundle folder, and the bundle writer refuses a folder that already holds files (19 December)."""
+    from text2model_forge.make import prop_folder
+
+    out = tmp_path / "bundles" / "knight"
+    folder = prop_folder(out, tmp_path / "workspace", "knight-prop-longsword")
+    folder.mkdir(parents=True)
+    (folder / "asset.glb").write_bytes(b"glb")
+    assert out not in folder.parents and folder.parent == tmp_path / "bundles" / "knight-props"
+    assert not out.exists() or not any(out.iterdir())                  # what export_bundle requires of its folder
+    assert prop_folder(None, tmp_path / "workspace", "p") == tmp_path / "workspace" / "props" / "p"
+    source = (Path(__file__).resolve().parents[1] / "src/text2model_forge/cli_make.py").read_text(encoding="utf-8")
+    assert "target = prop_folder(args.out, store.workspace, prop_id)" in source

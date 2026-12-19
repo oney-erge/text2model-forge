@@ -162,3 +162,27 @@ def test_a_made_prop_is_placed_for_the_grip_socket_with_its_paint(tmp_path) -> N
     assert np.abs(data["colours"] - np.array([180, 30, 30]) / 255).max() < 0.02            # the paint kept
     assert len(data["faces"]) and data["faces"].max() < len(data["vertices"])
     assert np.linalg.norm(data["vertices"], axis=1).max() < 1.2                            # the speck is not part of it
+
+
+def test_a_word_that_only_ends_like_a_prop_is_not_one() -> None:
+    """"elbow" ends with "bow": a requirement about elbow guards was read as a carried thing, and with props made apart
+    it would have been cut from the body's description (19 December). Plurals name their prop."""
+    assert props.prop_word("longswords") == "sword" and props.prop_word("axes") == "axe" and props.prop_word("Shield,") == "shield"
+    assert props.prop_word("elbow") is None and props.prop_word("elbows") is None and props.prop_word("rainbow") is None
+    assert props.prop_word("crossbow") == "bow" and props.prop_word("knight") is None
+    assert props.kind_of("spiked elbow guards") is None and props.kind_of("two rusty swords") == "blade"
+    assert props.kind_of("a sword staff") == "pole" and props.kind_of("a round shield") == "shield"
+
+
+def test_a_joined_prop_takes_every_colour_layer_of_the_body_as_the_body_stores_it() -> None:
+    """The first knight made with props apart was delivered white: his paint is stored per corner and the prop's was
+    made per vertex under the same name, so Blender's join gave the layer to the prop and left the body white (38% of
+    the surface, exactly the body's share; proven on that knight's files, 0.01% white after). The script is Blender's, so
+    this pins what it does."""
+    from pathlib import Path
+
+    script = (Path(__file__).resolve().parents[1] / "resources/adapters/attach_props.py").read_text(encoding="utf-8")
+    assert "for layer in body.color_attributes:" in script
+    assert "mesh.color_attributes.new(name=layer.name, type=layer.data_type, domain=layer.domain)" in script
+    assert 'rgba[corner] if layer.domain == "CORNER" else rgba' in script
+    assert 'domain="POINT"' not in script

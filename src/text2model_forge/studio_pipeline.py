@@ -101,7 +101,8 @@ from .studio_autonomy import AutonomyMixin, evidence_iteration
 from .studio_character import CharacterCardMixin
 from .studio_requirements import RequirementsMixin, composed_concept_plan, concept_retry_emphasis
 from .requirement_judge import mesh_facts
-from .requirements import RequirementResult, base_color_for, current_results, without_negations
+from .requirements import (EMPTY_HANDS, RequirementResult, base_color_for, body_words, carried_nouns,  # noqa: F401
+                           current_results, names_carried, without_negations)
 
 
 
@@ -476,18 +477,31 @@ def carries_drawn(spec, apart: bool) -> bool:
     return carries(spec) and not apart
 
 
-EMPTY_HANDS = ("with empty open hands held a little away from the body, carrying no weapon, shield or tool "
-               "(they are made separately)")
-
-
 def empty_handed(spec):
-    """The character as D1 draws it when its weapons and shields are made on their own: no carried equipment (worn things
-    such as armour and belts stay), and a description that asks for empty hands away from the body. A drawn weapon is
-    fused to the hand by image-to-3D, and a hand against the body is fused to it (18 December)."""
+    """The character as its body is made when its weapons and shields are made on their own: no carried equipment (worn
+    things such as armour and belts stay), and a description that no longer names them and asks for empty hands away from
+    the body. A drawn weapon is fused to the hand by image-to-3D, and a hand against the body is fused to it (18
+    December); a body described with its sword is drawn and painted with one (19 December)."""
     carried = {"weapon", "shield"}
     kept = [item for item in spec.equipment if item.category not in carried]
-    description = spec.description.rstrip(". ") + ", " + EMPTY_HANDS + "."
-    return spec.model_copy(update={"equipment": kept, "description": description})
+    nouns = carried_nouns(spec)
+    update: dict[str, Any] = {"equipment": kept, "description": body_words(spec.description, nouns)}
+    # The spec also lists what must be seen ("longsword", "visible weapon"); the painter reads those lists too. A list
+    # the contract wants non-empty keeps its entries when every one of them is about a carried thing.
+    for field in ("silhouette", "locked_features", "gameplay_readability"):
+        entries = [item for item in getattr(spec, field) if not names_carried(item, [*nouns, "weapon"])]
+        if entries:
+            update[field] = entries
+    return spec.model_copy(update=update)
+
+
+def painted_spec(full: dict[str, Any], body) -> dict[str, Any]:
+    """The spec D8 paints from when the weapons and shields are made on their own: the full spec's record with the
+    body's words. The body is what is painted and the carried things are not on it; the painter draws every thing its
+    prompt names, and a knight's bare body was painted from words about his longsword and shield (19 December)."""
+    fields = ("description", "silhouette", "locked_features", "gameplay_readability")
+    return {**full, **{field: getattr(body, field) for field in fields},
+            "equipment": [item.model_dump(mode="json") for item in body.equipment]}
 FLOATING_SHARE = 0.02     # of a character's mesh, at most, more than 3% of its height away from the body
 
 
@@ -2781,6 +2795,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             # stays in D0's asset_spec.json, which motion reads for the weapon hand, and the checks on carried items were
             # set from it above (made_apart, D10 only). Done once here, never swapped back: a swap during D1 showed the
             # body's spec to anything that read the run while D1 waited at its gate.
+            stage.metrics["carried"] = ", ".join(carried_nouns(run.spec))      # what the body's own words must not name
             run.spec = empty_handed(run.spec)
             stage.metrics["equipment"] = "apart"
         self.store.event(run, "automatic_gate_passed", {"stage_id": "D0", "metrics": stage.metrics})
@@ -5530,6 +5545,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             raise RuntimeError(f"D8 source master is missing: {master}")
         original_spec = self._latest_evidence_path(run, "D0", media_type="application/json")
         spec_value = json.loads(original_spec.read_text(encoding="utf-8"))
+        if run.stage("D0").metrics.get("equipment") == "apart" and run.spec is not None:
+            spec_value = painted_spec(spec_value, run.spec)
         latest_rejection = latest_correction(stage)
         approved_concept = self._selected_evidence(run, "D1")
         cutout = next(

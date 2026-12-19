@@ -244,6 +244,7 @@ def test_a_weapon_in_either_hand_reaches_motion() -> None:
     retarget = (ROOT / "resources/adapters/retarget_humanoid_motion.py").read_text(encoding="utf-8")
     assert '{("right", "hand_right.grip"), ("left", "hand_left.grip")}' in retarget
     assert 'requires the anatomical right-hand grip' not in retarget
+    assert 'dominance >= 1.15' not in retarget          # the margin is the clip chooser's (tests/test_sides.py)
     pipeline = (ROOT / "src/text2model_forge/studio_pipeline.py").read_text(encoding="utf-8")
     check = pipeline[pipeline.index("weapons = [item for item in run.spec.equipment if item.category == \"weapon\"]\n            if len(weapons) > 1"):]
     check = check[:check.index("raise RuntimeError")]

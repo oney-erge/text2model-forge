@@ -10,7 +10,8 @@ from pathlib import Path
 from .config import load_local_config
 from .export_bundle import NothingToExport, export_bundle, verify_bundle
 from .motion_library import DEFAULT_DONOR_MOTION, donor_install_hint
-from .make import DEFAULT_IMAGE_BRIEF, EXIT_OK, EXIT_SETUP, build_overrides, make_asset, make_props_apart, new_run_id
+from .make import (DEFAULT_IMAGE_BRIEF, EXIT_OK, EXIT_SETUP, build_overrides, make_asset, make_props_apart, new_run_id,
+                   prop_folder)
 from .run_report import write_run_report
 from .studio_pipeline import StudioCoordinator
 from .studio_store import StudioStore
@@ -344,7 +345,7 @@ def _with_props_apart(store: StudioStore, coordinator: StudioCoordinator, brief:
         prop_overrides = build_overrides(profile=args.profile, autonomy=args.autonomy, optimizer=None, animate=None,
                                          intended_use=args.intended_use, must_have=None, geometry=args.geometry,
                                          extra={"budgets": {"max_run_minutes": 12}})
-        target = (Path(args.out) / "props" / prop_id) if args.out else store.workspace / "props" / prop_id
+        target = prop_folder(args.out, store.workspace, prop_id)
         made = make_asset(store=store, coordinator=coordinator, description=prop_brief, run_id=prop_id,
                           overrides=prop_overrides, out=target, interactive=False)
         return made.glb if made.exit_code == EXIT_OK else None

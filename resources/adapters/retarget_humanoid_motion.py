@@ -23,6 +23,14 @@ from mathutils import Matrix, Quaternion, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blender_worker as worker
 
+# Which bone holds a weapon on each side: one table for make, delivery and this step (no imports, loaded by path).
+import importlib.util
+
+_sides_path = Path(__file__).resolve().parents[2] / "src" / "text2model_forge" / "articulation" / "sides.py"
+_sides_spec = importlib.util.spec_from_file_location("forge_sides", _sides_path)
+sides = importlib.util.module_from_spec(_sides_spec)
+_sides_spec.loader.exec_module(sides)
+
 
 CLIPS = {
     "idle": {"source": "Idle_Loop", "loop": True},
@@ -135,6 +143,9 @@ def _load_equipment_spec(path: Path | None) -> None:
         raise ValueError("Studio shield contract requires the anatomical left forearm strap")
     EQUIPMENT.update(
         {
+            # The hand the spec puts the weapon in. It stayed the right hand whatever the spec said, so a left-hand bow
+            # was checked against the wrong hand and stopped the motion step (19 December).
+            **sides.weapon_hand((weapon or {}).get("side")),
             "unarmed": weapon is None,         # no grip to build, no weapon hand to resolve, no handle to show (16 December)
             "component_id": str(weapon["equipment_id"]) if weapon is not None else "none",
             "archetype": archetype,
@@ -387,8 +398,9 @@ def _baked_motion_hand_analysis(target: bpy.types.Object, attack: bpy.types.Acti
             points.append(chest.inverted() @ target.pose.bones[name].head)
         scores[name] = sum((points[i] - points[i - 1]).length for i in range(1, len(points)))
     ranked = sorted(scores, key=scores.get, reverse=True)
-    dominance = scores[ranked[0]] / max(scores[ranked[1]], 1e-9)
-    passed = resolve or (ranked[0] == EQUIPMENT["bone"] and dominance >= 1.15)
+    dominance = scores[ranked[0]] / max(scores[ranked[1]], 1e-9)      # reported; the margin is the clip chooser's rule
+    # The clip was chosen for its weapon hand, with its margin, by the step that made it; here only the side is confirmed.
+    passed = resolve or sides.strikes_with(scores, EQUIPMENT["bone"])
     if not passed:
         raise RuntimeError(f"weapon-hand resolution failed on the checked attack: {scores}, weapon bone {EQUIPMENT['bone']}")
     # The attack's source is the clip on this rig, so its weapon hand is the target's (the review prints both).

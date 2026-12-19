@@ -103,6 +103,9 @@ class Requirement(StrictModel):
     # A weapon or shield made on its own and joined at delivery (``make --props apart``): the body is drawn without it,
     # so only the final review, which sees the character with its props, can check it.
     made_apart: bool = False
+    # The other half of that: the body's own concept must not draw what is made apart, and the delivered character has
+    # it again, so this is checked on the body only (never at D9 or D10).
+    body_only: bool = False
 
     @property
     def painted(self) -> bool:
@@ -113,6 +116,8 @@ class Requirement(StrictModel):
     def applies_to(self, stage_id: str) -> bool:
         if self.made_apart:
             return stage_id == "D10"
+        if self.body_only and stage_id in {"D9", "D10"}:
+            return False
         return stage_id in (_SURFACE_STAGES if self.painted else STAGES[self.kind])
 
 
@@ -663,6 +668,105 @@ def summarize(requirements: list[Requirement], stages: list[Any]) -> list[dict[s
             "detail": latest.detail if latest else "",
         })
     return rows
+
+
+def carried_nouns(spec: Any) -> list[str]:
+    """What the character's weapons and shields are called ("sword", "longsword", "shield"), longest first: the prop
+    each item names and the last word of its id."""
+    from .articulation.props import prop_word
+
+    nouns: set[str] = set()
+    for item in getattr(spec, "equipment", None) or []:
+        if item.category not in {"weapon", "shield"}:
+            continue
+        words = re.findall(r"[a-z]+", f"{item.equipment_id.replace('_', ' ')} {item.description}".lower())
+        nouns.update(name for name in map(prop_word, words) if name)
+        nouns.update(re.findall(r"[a-z]+", item.equipment_id.lower())[-1:])
+    return sorted(nouns, key=lambda noun: (-len(noun), noun))
+
+
+_CARRY_LINKS = ("leaning on", "resting on", "armed with", "equipped with", "holding", "wielding", "carrying", "gripping",
+                "brandishing", "bearing", "clutching", "swinging", "raising", "with", "and", "plus")
+_CARRY_LINK = re.compile(r"(?<![-\w])(?:" + "|".join(item.replace(" ", r"\s+") for item in _CARRY_LINKS) + r")\b", re.I)
+
+
+def names_carried(phrase: str, nouns: list[str]) -> bool:
+    """Whether the words name one of these carried things ("two longswords" names "sword"; "elbow" names no bow)."""
+    from .articulation.props import _NOT_PROPS
+
+    for word in re.findall(r"[a-z]+", phrase.lower()):
+        stems = {word, word.removesuffix("s"), word.removesuffix("es")}
+        if not stems & set(_NOT_PROPS) and any(stem.endswith(noun) for stem in stems for noun in nouns):
+            return True
+    return False
+
+
+def without_carried(text: str, nouns: list[str]) -> str:
+    """A description without the things the character carries, for a body whose weapons and shields are made on their
+    own: "A knight in plate armour holding a longsword in the right hand and a round shield on the left arm, whole body
+    visible." becomes "A knight in plate armour, whole body visible." An image or paint model draws every thing it is
+    told of, so a body described with its sword was drawn with one (19 December). Each clause is cut into phrases at
+    its carry words (holding, with, and ...); a phrase that names a carried thing goes, and so does a "with ..." right
+    after it, which describes that thing. The opening phrase is the character itself and only loses the word."""
+    if not nouns:
+        return text.strip()
+    sentences: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        clauses: list[str] = []
+        for number, clause in enumerate(sentence.split(",")):
+            starts = [0] + [match.start() for match in _CARRY_LINK.finditer(clause) if clause[:match.start()].strip()]
+            phrases = [clause[a:b] for a, b in zip(starts, starts[1:] + [len(clause)])]
+            kept: list[str] = []
+            dropped: str | None = None                       # the phrase just dropped, if the last one was
+            for index, phrase in enumerate(phrases):
+                opening = not sentences and number == 0 and index == 0
+                describes_dropped = dropped is not None and re.match(r"\s*with\b", phrase, re.I)
+                if opening:
+                    if names_carried(phrase, nouns):
+                        phrase = " ".join(word for word in phrase.split() if not names_carried(word, nouns)) + " "
+                    kept.append(phrase)
+                elif names_carried(phrase, nouns) or describes_dropped:
+                    dropped = phrase
+                    continue
+                elif dropped is not None and not re.match(r"\s*(?:and|plus)\b", dropped, re.I):
+                    kept.append(re.sub(r"^(\s*)(?:and|plus)\s+", r"\1", phrase, flags=re.I))     # the list's head went
+                else:
+                    kept.append(phrase)
+                dropped = None
+            clause = re.sub(r"\s+", " ", "".join(kept)).strip()
+            if clause:
+                clauses.append(clause)
+        if clauses:
+            sentences.append(", ".join(clauses))
+    out = " ".join(sentences).strip()
+    return out if not out or out[-1] in ".!?" else out + "."
+
+
+# How a body is drawn when its weapons and shields are made on their own. It names no weapon: a model draws what it reads.
+EMPTY_HANDS = "with empty open hands held a little away from the body"
+
+
+def body_words(text: str, nouns: list[str]) -> str:
+    """The words for the body alone: ``text`` without what is carried, its first sentence ending with empty hands."""
+    first, *rest = re.split(r"(?<=[.!?])\s+", without_carried(text, nouns), maxsplit=1)
+    return " ".join([first.rstrip(". ") + ", " + EMPTY_HANDS + ".", *rest]).strip()
+
+
+def drawn_without(spec: Any) -> list[Requirement]:
+    """For a body whose weapons and shields are made apart: its concept must not draw them. One check per carried
+    thing, on the body only; a knight asked for with empty hands was drawn holding a sword, and nothing looked."""
+    from .articulation.props import prop_word
+
+    out: list[Requirement] = []
+    for item in getattr(spec, "equipment", None) or []:
+        if item.category not in {"weapon", "shield"}:
+            continue
+        words = re.findall(r"[a-z]+", f"{item.equipment_id.replace('_', ' ')} {item.description}".lower())
+        noun = next((name for name in map(prop_word, words) if name), None) or (words[-1] if words else "weapon")
+        made = _requirement("absent", noun, origin="system").model_copy(update={"body_only": True})
+        if made.id not in {other.id for other in out}:
+            out.append(made)
+    return out
 
 
 def is_carried(requirement: Requirement, spec: Any) -> bool:

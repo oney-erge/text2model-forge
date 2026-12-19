@@ -377,10 +377,15 @@ def _finish(store: StudioStore, run: StudioRun, out: Path | None, tell: Callable
 
 
 PROP_ALONE = "the object alone on a plain background, whole object visible, no hand and no person."
-# The bone each carried item rides, by the side it is carried on. Forge's ``_l`` bones are the -x side, which is the
-# character's own right (the rig contract's sockets: hand_right is hand_l).
-PROP_BONES = {("weapon", "right"): ("hand_l", "hand"), ("weapon", "left"): ("hand_r", "hand"),
-              ("shield", "left"): ("elbow_r", "forearm"), ("shield", "right"): ("elbow_l", "forearm")}
+# The bone each carried item rides, by the side it is carried on (one table for make, delivery and motion).
+from .articulation.sides import PROP_BONES  # noqa: E402
+
+
+def prop_folder(out: Path | None, workspace: Path, prop_id: str) -> Path:
+    """Where a prop made apart is bundled: beside the character's bundle (``<out>-props/``), never inside it. The bundle
+    writer owns its folder and refuses one that already holds files; the first knight made with props apart was made to
+    the end and then lost his bundle to that (19 December)."""
+    return (Path(out).with_name(Path(out).name + "-props") / prop_id) if out else Path(workspace) / "props" / prop_id
 
 
 def prop_brief(description: str) -> str:

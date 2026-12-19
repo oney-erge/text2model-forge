@@ -35,11 +35,27 @@ _DEFAULT_LENGTH = {"blade": 0.55, "hafted": 0.45, "pole": 0.95, "bow": 0.70, "sh
 BINS = 24
 
 
+_NOT_PROPS = ("elbow", "rainbow")      # words that end like a prop's name and are not one
+
+
+def prop_word(word: str) -> str | None:
+    """The prop a single word names ("longswords" -> "sword", "axes" -> "axe"), or None ("elbow" is not a bow)."""
+    token = word.lower().strip(".,;:!?()'\"")
+    for stem in (token, token.removesuffix("s"), token.removesuffix("es")):
+        if stem in _NOT_PROPS:
+            return None
+        for kind in ("shield", "bow", "pole", "hafted", "blade"):
+            for name in _WORDS[kind]:
+                if stem.endswith(name):
+                    return name
+    return None
+
+
 def kind_of(description: str) -> str | None:
     """The kind of prop a description names ("a rusty longsword" -> blade), or None."""
-    words = description.lower().replace("-", " ").split()
+    names = {prop_word(word) for word in description.lower().replace("-", " ").split()} - {None}
     for kind in ("shield", "bow", "pole", "hafted", "blade"):          # "crossbow" before "bow" is the same kind; a "sword staff" is a pole
-        if any(word.strip(".,;") == name or word.strip(".,;").endswith(name) for word in words for name in _WORDS[kind]):
+        if names & set(_WORDS[kind]):
             return kind
     return None
 
