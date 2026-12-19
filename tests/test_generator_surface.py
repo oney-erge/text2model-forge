@@ -34,7 +34,7 @@ def test_a_texture_is_a_base_colour_image_not_just_any_file(tmp_path) -> None:
 
 
 def _deliver(tmp_path, monkeypatch, *, has_texture: bool, skin_writes: bool, settings: dict | None = None,
-             qwen=FakeQwen, overrides: dict | None = None):
+             qwen=FakeQwen, overrides: dict | None = None, expect: str = "approved"):
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_has_texture", lambda path: has_texture)
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
@@ -86,7 +86,7 @@ def _deliver(tmp_path, monkeypatch, *, has_texture: bool, skin_writes: bool, set
         coordinator.submit("skin-v1")
         for gate in ("D1", "D4", "D7", "D8"):
             _approve_gate(store, coordinator, "skin-v1", gate)
-        run = _wait_for_stage_settled(store, "skin-v1", "D10")
+        run = _wait_for_stage_settled(store, "skin-v1", "D9" if expect == "failed" else "D10")
     events = [json.loads(line)["event_type"] for line in (store.run_root("skin-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     folder = store.run_root("skin-v1") / "D9_delivery" / "iteration-01"
     return run, events, folder, Skinning.skinned
@@ -105,17 +105,34 @@ def test_the_generators_textured_mesh_is_delivered_on_the_chains_rig(tmp_path, m
     assert glb.metrics["painted"] is True
 
 
-@pytest.mark.parametrize("has_texture, skin_writes, settings, used, tried", [
-    (True, False, None, False, True),                       # not the same shape, or the export failed
-    (False, True, None, False, False),                      # InstantMesh: no texture of its own
-    (True, True, {"surface": "painted"}, False, False),     # told to deliver the repaint
+@pytest.mark.parametrize("has_texture, settings", [
+    (False, None),                       # InstantMesh: no texture of its own
+    (True, {"surface": "painted"}),      # told to deliver the repaint
 ])
-def test_the_repaint_stays_when_the_generators_mesh_cannot_or_must_not_be_used(tmp_path, monkeypatch, has_texture,
-                                                                              skin_writes, settings, used, tried) -> None:
-    run, events, folder, skinned = _deliver(tmp_path, monkeypatch, has_texture=has_texture, skin_writes=skin_writes, settings=settings)
-    assert run.stage("D9").state == "approved" and ("generator_surface_used" in events) == used
-    assert bool(skinned) == tried and (folder / "character.glb").read_bytes() == b"repainted body"
-    assert ("generator_surface_not_used" in events) == (tried and not used)
+def test_the_repaint_is_made_and_kept_when_the_generators_mesh_is_not_used(tmp_path, monkeypatch, has_texture, settings) -> None:
+    run, events, folder, skinned = _deliver(tmp_path, monkeypatch, has_texture=has_texture, skin_writes=True, settings=settings)
+    assert run.stage("D9").state == "approved" and "generator_surface_used" not in events and not skinned
+    assert (folder / "character.glb").read_bytes() == b"repainted body"
+    assert run.stage("D8").metrics.get("method") != "generator_surface_v1"
+
+
+def test_when_nothing_was_repainted_a_mesh_that_will_not_skin_stops_delivery(tmp_path, monkeypatch) -> None:
+    """D8 keeps the generator's surface and repaints nothing; a swap that fails must not ship the grey carrier."""
+    run, events, folder, skinned = _deliver(tmp_path, monkeypatch, has_texture=True, skin_writes=False, expect="failed")
+    assert skinned and "generator_surface_not_used" in events and run.stage("D9").state == "failed"
+    assert "no repaint was made" in (run.stage("D9").error or "")
+
+
+def test_nothing_is_repainted_when_the_generators_surface_will_ship(tmp_path, monkeypatch) -> None:
+    """The repaint was never delivered, and a wizard stopped on it: 8.3% of its carrier's points unseen (19 December)."""
+    run, _, _, _ = _deliver(tmp_path, monkeypatch, has_texture=True, skin_writes=True)
+    d8 = run.stage("D8")
+    assert d8.metrics["method"] == "generator_surface_v1" and d8.state == "approved"
+    roles = {item.metrics.get("role") for item in d8.evidence}
+    assert {"surface_master", "surface_validation"} <= roles
+    surface = StudioStore(tmp_path).run_root("skin-v1") / "D7_D10_chain" / "surface"
+    assert (surface / "text2model_surface_master.blend").read_bytes() == b"synthetic-retargeted"
+    assert not (surface / "surface_review.png").exists()                                     # no bake ran
 
 
 def test_the_blender_scripts_keep_the_generators_surface() -> None:
@@ -175,3 +192,9 @@ def test_a_failed_prop_or_a_shipped_generator_surface_never_routes_back(tmp_path
     assert route("req_color_cloak", "D8") is False           # the generator's surface ships: a repaint changes nothing
     assert not any(item.decision == "rollback" for item in run.stage("D10").human_decisions)
     assert route("req_color_cloak", "D1") is True            # the control: an ordinary failure does go back
+
+
+def test_a_sprite_run_still_repaints_because_sprites_are_drawn_from_the_painted_copy(tmp_path, monkeypatch) -> None:
+    run, _, _, _ = _deliver(tmp_path, monkeypatch, has_texture=True, skin_writes=True, settings={"sprites": "on"})
+    d8 = run.stage("D8")
+    assert d8.state == "approved" and d8.metrics.get("method") != "generator_surface_v1"

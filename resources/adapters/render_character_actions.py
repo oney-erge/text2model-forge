@@ -41,7 +41,7 @@ def main() -> int:
     scene = bpy.context.scene
     armature = next((item for item in scene.objects if item.type == "ARMATURE"), None)
     meshes = [item for item in scene.objects if item.type == "MESH" and len(item.data.vertices) > 100]
-    if armature is None or not meshes:
+    if not meshes or (armature is None and args.views_directory is None):
         raise RuntimeError("the file has no armature or no mesh to show")
     def textured(material) -> bool:
         return bool(material and material.use_nodes and any(node.type == "TEX_IMAGE" for node in material.node_tree.nodes))
@@ -100,11 +100,12 @@ def main() -> int:
     scene.collection.objects.link(camera)
     scene.camera = camera
 
-    armature.animation_data_create()
-    for track in list(armature.animation_data.nla_tracks):
-        armature.animation_data.nla_tracks.remove(track)
+    if armature is not None:
+        armature.animation_data_create()
+        for track in list(armature.animation_data.nla_tracks):
+            armature.animation_data.nla_tracks.remove(track)
     index: dict[str, list[str]] = {}
-    for action in sorted(bpy.data.actions, key=lambda item: item.name):
+    for action in sorted(bpy.data.actions, key=lambda item: item.name) if armature is not None else []:     # views only
         armature.animation_data.action = action
         start, end = action.frame_range
         moments = [start + (end - start) * k / max(args.frames - 1, 1) for k in range(args.frames)]
@@ -129,8 +130,8 @@ def main() -> int:
         folder = args.views_directory.resolve()
         folder.mkdir(parents=True, exist_ok=True)
         standing = bpy.data.actions.get("idle") or (sorted(bpy.data.actions, key=lambda item: item.name) or [None])[0]
-        armature.animation_data.action = standing
-        if standing is not None:
+        if armature is not None and standing is not None:
+            armature.animation_data.action = standing
             scene.frame_set(int(standing.frame_range[0]))
         low, high = bounds_now()
         centre, reach = (low + high) / 2, max(high - low) * 1.75

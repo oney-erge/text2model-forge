@@ -4183,6 +4183,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         source = self._generator_surface(run)
         if source is None:
             return None
+        unpainted = (self.store.run_root(run.run_id) / "D7_D10_chain" / "surface" / "generator_surface.json").is_file()
         painted = character.with_name("character_painted.glb")
         shutil.copyfile(character, painted)
         swapped = character.with_name("character_generator.glb")
@@ -4196,6 +4197,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if not (summary.get("skins") and summary.get("animations") and summary.get("textured")):
             self.store.event(run, "generator_surface_not_used", {
                 "stage_id": "D9", "source": source.name, "reason": (done.stdout + done.stderr)[-500:]})
+            if unpainted:                       # D8 kept no repaint to fall back on: say so instead of delivering grey
+                raise RuntimeError("D9 could not put the generator's mesh on the rig and no repaint was made; set "
+                                   "stages.D9.surface = painted and run D8 again: " + (done.stdout + done.stderr)[-400:])
             return None
         os.replace(swapped, character)
         self.store.event(run, "generator_surface_used", {"stage_id": "D9", "source": source.name,
@@ -5628,11 +5632,76 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         except (OSError, ValueError, RuntimeError, KeyError) as exc:
             self.store.event(run, "delivery_observations_unavailable", {"error": str(exc)[:400]})
 
+    def _surface_from_generator(self, run: StudioRun, source: Path) -> None:
+        """D8 for a character whose textured generator mesh is what ships: nothing is repainted. The rigged, unpainted
+        copy is kept as the carrier D9 exports; the board and the colour and material checks read the generator's own
+        mesh. The repaint was never delivered, cost minutes, and stopped a wizard whose carrier had 8.3% of its points
+        unseen by the paint cameras (19 December)."""
+        stage = run.stage("D8")
+        attempt_root = self.store.run_root(run.run_id) / "D8_surface" / f"iteration-{stage.iteration:02d}"
+        surface = self.store.run_root(run.run_id) / "D7_D10_chain" / "surface"
+        retargeted = self.store.run_root(run.run_id) / "D7_D10_chain" / "retarget" / "quaternius_retargeted_candidate.blend"
+        if not retargeted.is_file():
+            raise RuntimeError(f"D8 source master is missing: {retargeted}")
+        surface.mkdir(parents=True, exist_ok=True)
+        master = surface / "text2model_surface_master.blend"
+        shutil.copyfile(retargeted, master)
+        views = attempt_root / "generator_views"
+        frames = attempt_root / "generator_frames"
+        self._progress(run, "D8", 0.3, "Showing the 3D generator's own surface.")
+        rendered = self._run_script(
+            [str(self._configured_blender()), "--background", "--factory-startup", "--python-exit-code", "1",
+             "--python", str(resource_root() / "adapters" / "render_character_actions.py"), "--",
+             "--input", str(source), "--output-directory", str(frames), "--views-directory", str(views)], timeout=900)
+        names = [name for name in ("front", "quarter", "right", "back") if (views / f"{name}.png").is_file()]
+        if rendered.returncode != 0 or not names:
+            raise RuntimeError(f"D8 could not show the generator's surface: {(rendered.stdout + rendered.stderr)[-800:]}")
+        board = attempt_root / "generator_surface_board.png"
+        _image_board([(name, views / f"{name}.png") for name in names], board, columns=4)
+        report = attempt_root / "surface_validation.json"
+        _write_json(report, {"schema_version": 1, "method": "generator_surface_v1", "automatic_gate_passed": True,
+                             "source": source.name, "source_sha256": sha256_file(source),
+                             "surface_master_sha256": sha256_file(master)})
+        _write_json(surface / "generator_surface.json", {"source": source.name, "repainted": False})
+        self.store.evidence(
+            run, "D8", board, evidence_id=f"d8-i{stage.iteration:02d}-surface-board", label="The 3D generator's own surface",
+            media_type="image/png",
+            metrics={"iteration": stage.iteration, "selectable": True, "automatic_gate_passed": True, "method": "generator_surface_v1"})
+        for evidence_id, label, path, media_type, role in (
+                (f"d8-i{stage.iteration:02d}-master", "Rigged carrier of the generator's surface", master,
+                 "application/x-blender", "surface_master"),
+                (f"d8-i{stage.iteration:02d}-validation", "Surface provenance", report, "application/json", "surface_validation")):
+            self.store.evidence(run, "D8", path, evidence_id=evidence_id, label=label, media_type=media_type,
+                                metrics={"iteration": stage.iteration, "selectable": False, "role": role})
+        if any(item.applies_to("D8") for item in run.requirements):
+            self._progress(run, "D8", 0.8, "The reviewer is checking each color and material you asked for.")
+            results = self._judge_requirements(run, self._qwen_factory(run), "D8", {n: views / f"{n}.png" for n in names},
+                                               attempt_root)
+            self._record_requirements(run, "D8", results, attempt_root, artifact=sha256_file(master)[:80])
+        stage.metrics = {"automatic_gate_passed": True, "method": "generator_surface_v1"}
+        stage.progress = 1
+        stage.finished_at = utc_now()
+        if gate_owner(run.autonomy, "D8") == "human":
+            stage.state = "awaiting_review"
+            stage.message = "The generator's own surface is ready for your approval or rejection."
+            run.state = "awaiting_review"
+            self.store.event(run, "human_gate_ready", {"stage_id": "D8", "iteration": stage.iteration})
+            return
+        # Nothing to choose or repaint: the final review judges the delivered file.
+        stage.state = "approved"
+        stage.message = "The 3D generator's own surface is kept; nothing is repainted."
+        self.store.event(run, "automatic_gate_passed", {"stage_id": "D8", "metrics": stage.metrics})
+
     def _run_d8(self, run: StudioRun) -> None:
         if run.spec is None:
             raise RuntimeError("D8 requires the compiled asset specification")
         overrides = self._begin(
             run, "D8", "Preparing semantic materials, painting canonical views, and baking one stable master.")
+        if run.spec.behavior == "deformable_animated" and not self._character_sprites(run):
+            source = self._generator_surface(run)        # sprites are drawn from the painted master, so they still repaint
+            if source is not None:
+                self._surface_from_generator(run, source)
+                return
         # A repair chosen by the optimizer: what to show and avoid for the failed requirement, strength and seed.
         paint_show = [str(item).strip() for item in overrides.get("surface_show") or [] if str(item).strip()][:3]
         paint_avoid = [str(item).strip() for item in overrides.get("surface_avoid") or [] if str(item).strip()][:3]
