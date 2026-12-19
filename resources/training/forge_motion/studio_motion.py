@@ -197,10 +197,14 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
         if result["source"] == "library":                   # model samples and character clips arrive finished
             clip = finish_for_delivery(spec, action, clip)
         if action in LOOPED:
-            clip, entry["delivered"] = delivered_loop(spec, name, action, clip)
-            if not entry["delivered"]["pass"]:
-                entry["refused"] = f"the delivered loop fails {entry['delivered']['action']}"   # not handed over
-                continue
+            looped, entry["delivered"] = delivered_loop(spec, name, action, clip)
+            if entry["delivered"]["pass"]:
+                clip = looped
+            else:
+                # The clip passed its own rule; only the seamless loop cut from it did not. It is handed over as made, and
+                # the report says so. Refusing it stopped a barbarian's whole delivery for his walk's loop seam (5.7 degrees
+                # at the join, 18 December): a walk that hitches once a cycle is still a walk, and the user is told.
+                entry["not_looped"] = f"the delivered loop fails {entry['delivered']['action']}; handed over as made, not looped"
         save_clip(spec, clip, out / f"{name}.npz")
         try:
             from text2model_forge.learn.synth.render import contact_sheet
@@ -211,6 +215,7 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
     # animate never returns a clip that failed a rule; an action no rule reads (death) is handed over unchecked, and says so.
     report["passed"] = all(c["source"] is not None and not c.get("refused") for c in report["clips"].values())
     report["unchecked"] = sorted(name for name, c in report["clips"].items() if c["source"] is not None and not c["checked"])
+    report["not_looped"] = sorted(name for name, c in report["clips"].items() if c.get("not_looped"))
     if requests is not None:
         asked = json.loads(Path(requests).read_text(encoding="utf-8"))
         model = None

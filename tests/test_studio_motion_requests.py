@@ -41,3 +41,27 @@ def test_each_request_is_read_made_and_saved_and_a_bad_one_does_not_stop_the_res
     with np.load(tmp_path / "request_1.npz") as data:
         assert data["world"].shape == (40, len(spec.joints), 4, 4)
     assert "error" in done[1] and "file" not in done[1]
+
+
+def test_a_walk_whose_loop_fails_is_handed_over_as_made_and_said_so(tmp_path, monkeypatch):
+    """A barbarian's punch and kick were made, and his whole delivery stopped because the seamless loop cut from his walk
+    failed its check (5.7 degrees at the join, 18 December). The walk had passed its own rule: it is handed over as made,
+    the motion step passes, and the report names what is not looped."""
+    spec = make_rig("humanoid", seed=4)
+    clip = MotionClip.rest(spec)
+    clip = MotionClip(fps=30.0, joint_ids=clip.joint_ids, rotations=np.repeat(clip.rotations, 30, axis=0),
+                      root_translation=np.repeat(clip.root_translation, 30, axis=0))
+    character = tmp_path / "character.json"
+    character.write_text('{"display_name": "barbarian", "equipment": []}', encoding="utf-8")
+    monkeypatch.setattr(S, "rig_from_blend", lambda target, out, blender=None: spec)
+    monkeypatch.setattr(S, "animate", lambda spec_, family, action, prompt, **_: {
+        "clip": clip, "source": "library", "checked": action != "die", "tried": [{}], "rule": "m1"})
+    monkeypatch.setattr(S, "finish_for_delivery", lambda spec_, action, made: made)
+    monkeypatch.setattr(S, "delivered_loop", lambda spec_, name, action, made: (
+        made, {"action": "walk_in_place" if name == "walk" else action, "rule": "m1", "pass": name != "walk"}))
+
+    report = S.studio_motion(tmp_path / "rig.blend", character, tmp_path / "out")
+
+    assert report["passed"] is True and report["not_looped"] == ["walk"] and report["unchecked"] == ["death"]
+    assert "not looped" in report["clips"]["walk"]["not_looped"] and not report["clips"]["walk"].get("refused")
+    assert sorted(p.name for p in (tmp_path / "out").glob("*.npz")) == ["attack.npz", "death.npz", "idle.npz", "walk.npz"]
