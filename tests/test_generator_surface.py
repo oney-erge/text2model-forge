@@ -34,7 +34,7 @@ def test_a_texture_is_a_base_colour_image_not_just_any_file(tmp_path) -> None:
 
 
 def _deliver(tmp_path, monkeypatch, *, has_texture: bool, skin_writes: bool, settings: dict | None = None,
-             qwen=FakeQwen, overrides: dict | None = None, expect: str = "approved"):
+             qwen=FakeQwen, overrides: dict | None = None, expect: str = "approved", workers=FakeWorkerExecutor):
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_has_texture", lambda path: has_texture)
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
@@ -80,7 +80,7 @@ def _deliver(tmp_path, monkeypatch, *, has_texture: bool, skin_writes: bool, set
     store = StudioStore(tmp_path)
     with ThreadPoolExecutor(max_workers=1) as executor:
         coordinator = StudioCoordinator(store, qwen_factory=lambda run: qwen(), comfy_factory=lambda run: FakeComfy(),
-                                        worker_executor=FakeWorkerExecutor(), script_runner=Skinning(), executor=executor)
+                                        worker_executor=workers(), script_runner=Skinning(), executor=executor)
         stage_parameters = {"D9": {"sprites": "off", **(settings or {})}, **(overrides or {})}
         store.create("skin-v1", DESCRIPTION, {"stage_parameters": stage_parameters})
         coordinator.submit("skin-v1")
@@ -198,3 +198,22 @@ def test_a_sprite_run_still_repaints_because_sprites_are_drawn_from_the_painted_
     run, _, _, _ = _deliver(tmp_path, monkeypatch, has_texture=True, skin_writes=True, settings={"sprites": "on"})
     d8 = run.stage("D8")
     assert d8.state == "approved" and d8.metrics.get("method") != "generator_surface_v1"
+
+
+@pytest.mark.parametrize("has_texture, policy", [(True, "always"), (False, "if_needed")])
+def test_a_carrier_is_voxel_remeshed_from_the_first_cleanup(tmp_path, monkeypatch, has_texture, policy) -> None:
+    """A TRELLIS.2 mesh comes as some 50,000 loose pieces welding cannot join; two end-to-end runs stopped on the hard
+    gate unless a retry chose a voxel remesh (19 December). Only when the generator's mesh is what ships."""
+    asked: list = []
+
+    class Recording(FakeWorkerExecutor):
+        def __call__(self, *args, **kwargs):
+            request = next((item for item in [*args, *kwargs.values()] if hasattr(item, "operation_id")), None)
+            if request is not None and request.operation_id == "blender.repair":
+                asked.append(dict(request.parameters))
+            return super().__call__(*args, **kwargs)
+
+    _deliver(tmp_path, monkeypatch, has_texture=has_texture, skin_writes=True, workers=Recording)
+    assert asked and asked[0]["manifold_policy"] == policy
+    if has_texture:
+        assert asked[0]["voxel_fraction"] == 0.008 and asked[0]["voxel_target_faces"] > 0

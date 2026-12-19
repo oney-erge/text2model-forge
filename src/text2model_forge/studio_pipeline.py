@@ -452,6 +452,11 @@ def _rigid_structure_overlay(source: Path, plan, output: Path) -> Path:
 
 
 _ISOSURFACE_BACKENDS = {"hunyuan3d"}
+# Cleanup of a carrier (the generator's textured mesh is what ships, so the cleaned copy only holds the rig): voxel
+# remesh from the start. A TRELLIS.2 mesh comes as some 50,000 loose pieces that welding cannot join; three runs stopped
+# on it unless a retry happened to choose this repair, which passed at these values (19 December). The same gates apply.
+_CARRIER_VOXEL_FRACTION = 0.008
+_CARRIER_VOXEL_FACES = 150_000
 
 
 def _voxel_fraction_for(target_faces: int) -> float:
@@ -4714,10 +4719,15 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if component_policy not in {"none", "drop_fragments", "keep_largest"}:
             raise ValueError("D3 component_policy must be auto, none, drop_fragments, or keep_largest")
         manifold_policy = str(settings.get("manifold_policy", "auto"))
+        carrier = deformable and not self._character_sprites(run) and self._generator_surface(run) is not None
         if manifold_policy == "auto":
-            manifold_policy = "if_needed" if isosurface else "weld_only"
-        voxel_target_faces = self._budgeted_voxel_faces(run, settings.get("voxel_target_faces", 0))
-        voxel_fraction = float(settings.get("voxel_fraction", 0.006))
+            manifold_policy = "always" if carrier else "if_needed" if isosurface else "weld_only"
+        if carrier and "voxel_fraction" not in attempt_overrides:
+            voxel_target_faces = self._budgeted_voxel_faces(run, _CARRIER_VOXEL_FACES)
+            voxel_fraction = _CARRIER_VOXEL_FRACTION
+        else:
+            voxel_target_faces = self._budgeted_voxel_faces(run, settings.get("voxel_target_faces", 0))
+            voxel_fraction = float(settings.get("voxel_fraction", 0.006))
         if not deformable and "voxel_fraction" not in attempt_overrides and manifold_policy != "weld_only":
             voxel_fraction = max(voxel_fraction, _voxel_fraction_for(voxel_target_faces))
         request = ExternalWorkerRequest(
