@@ -49,6 +49,7 @@ def build_overrides(
     geometry: str | None = None,
     rig: str | None = None,
     motion_model: str | None = None,
+    sprites: bool = False,
 ) -> dict[str, Any]:
     """The settings Studio's New Project form would build, plus the options ``make`` adds on top. ``geometry`` is this
     run's image-to-3D backend (a worker of this machine, e.g. ``trellis2.4b``); the machine's default is not changed."""
@@ -78,6 +79,11 @@ def build_overrides(
         parameters = {stage: dict(values) for stage, values in (overrides.get("stage_parameters") or {}).items()}
         parameters["D7"] = {**parameters.get("D7", {}), "motion_model_run": str(motion_model)}
         overrides["stage_parameters"] = parameters
+    # A character is delivered as its GLB. Directional sprite sheets are a second product and the slowest step of a make
+    # (46 seconds to 6 minutes, 18 December): only on request.
+    parameters = {stage: dict(values) for stage, values in (overrides.get("stage_parameters") or {}).items()}
+    parameters["D9"] = {**parameters.get("D9", {}), "sprites": "on" if sprites else "off"}
+    overrides["stage_parameters"] = parameters
     return overrides
 
 

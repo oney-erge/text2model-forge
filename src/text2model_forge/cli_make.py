@@ -51,6 +51,8 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
     make.add_argument("--rig", choices=("proportions", "skintokens"), help="where a character's joints are placed: fixed "
                       "proportions of its bounding box, or measured on the body by SkinTokens (needs it installed in WSL; "
                       "resources/adapters/skintokens_shim/SETUP.md)")
+    make.add_argument("--sprites", action="store_true", help="also deliver a character as directional sprite sheets "
+                                                             "(slow; without it a character is delivered as its GLB)")
     make.add_argument("--motion-model", type=Path, metavar="RUN", help="a trained motion model's run folder: its samples are "
                       "tried beside the library and captured motion (needs [workers.motion] in config.local.toml)")
     make.add_argument("--use", dest="intended_use", help="intended use, e.g. 'Game-ready asset' (sets output budgets)")
@@ -292,6 +294,7 @@ def run_command(args: argparse.Namespace) -> int:
             geometry=args.geometry,
             rig=args.rig,
             motion_model=str(args.motion_model.resolve()) if args.motion_model else None,
+            sprites=bool(args.sprites),
             intended_use=args.intended_use,
             must_have=args.must_have,
             extra={"budgets": {"max_run_minutes": args.max_minutes}} if args.max_minutes else None,

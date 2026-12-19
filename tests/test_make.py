@@ -273,7 +273,7 @@ def test_make_can_name_this_runs_geometry_backend_without_touching_other_stage_s
     base = dict(profile="simple", autonomy=3, optimizer=None, animate=None, intended_use=None, must_have=None)
     assert "D2" not in (build_overrides(**base).get("stage_parameters") or {})
     chosen = build_overrides(**base, geometry="trellis2.4b", extra={"stage_parameters": {"D2": {"seed": 5}, "D8": {"denoise": 0.5}}})
-    assert chosen["stage_parameters"] == {"D2": {"seed": 5, "backend": "trellis2.4b", "worker_id": "trellis2.4b"}, "D8": {"denoise": 0.5}}
+    assert chosen["stage_parameters"] == {"D2": {"seed": 5, "backend": "trellis2.4b", "worker_id": "trellis2.4b"}, "D8": {"denoise": 0.5}, "D9": {"sprites": "off"}}
     from text2model_forge.cli_make import GEOMETRY_BACKENDS
     from text2model_forge.stage_optimizer import _ALL_BACKENDS
 
@@ -284,11 +284,11 @@ def test_make_can_ask_for_a_learned_rigger_for_this_run() -> None:
     base = dict(profile="simple", autonomy=3, optimizer=None, animate=None, intended_use=None, must_have=None)
     assert "D4" not in (build_overrides(**base).get("stage_parameters") or {})
     both = build_overrides(**base, geometry="trellis2.4b", rig="skintokens")
-    assert both["stage_parameters"] == {"D2": {"backend": "trellis2.4b", "worker_id": "trellis2.4b"}, "D4": {"landmarks": "skintokens"}}
+    assert both["stage_parameters"] == {"D2": {"backend": "trellis2.4b", "worker_id": "trellis2.4b"}, "D4": {"landmarks": "skintokens"}, "D9": {"sprites": "off"}}
 
 
 def test_make_can_name_a_trained_motion_model_for_this_run() -> None:
     base = dict(profile="simple", autonomy=3, optimizer=None, animate=None, intended_use=None, must_have=None)
     got = build_overrides(**base, motion_model="C:/runs/t2", rig="skintokens")
-    assert got["stage_parameters"] == {"D4": {"landmarks": "skintokens"}, "D7": {"motion_model_run": "C:/runs/t2"}}
+    assert got["stage_parameters"] == {"D4": {"landmarks": "skintokens"}, "D7": {"motion_model_run": "C:/runs/t2"}, "D9": {"sprites": "off"}}
     assert "D7" not in (build_overrides(**base).get("stage_parameters") or {})

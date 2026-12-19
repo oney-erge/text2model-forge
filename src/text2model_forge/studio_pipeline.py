@@ -37,6 +37,7 @@ from .asset_judge import (
 )
 from .concept_quality import assess_concept_image
 from .duplicate_detection import patch_already_present_elsewhere
+from .articulation.delivered import RIGID_LIMIT, measure as measure_delivered
 from .external_worker import SubprocessWorkerAdapter
 from .gpu import (
     GpuLease,
@@ -1051,6 +1052,27 @@ def _stronger_paint(command: list[str]) -> list[str] | None:
     if "--force" not in out:
         out.append("--force")
     return out
+
+
+def action_board(frames: Path, index: dict[str, Any], target: Path) -> Path:
+    """One picture of a delivered character: a row of frames for each action, its name at the left."""
+    from PIL import Image, ImageDraw
+
+    size = int(index.get("size", 384))
+    actions = {name: files for name, files in index.get("actions", {}).items() if files}
+    if not actions:
+        raise RuntimeError("the delivered character has no action to show")
+    columns = max(len(files) for files in actions.values())
+    label = 150
+    board = Image.new("RGB", (label + columns * size, len(actions) * size), (23, 26, 31))
+    draw = ImageDraw.Draw(board)
+    for row, (name, files) in enumerate(sorted(actions.items())):
+        draw.text((12, row * size + size // 2 - 6), name, fill=(235, 235, 235))
+        for column, file in enumerate(files):
+            board.paste(Image.open(frames / file).convert("RGB").resize((size, size)), (label + column * size, row * size))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    board.save(target)
+    return target
 
 
 def glb_summary(path: Path) -> dict[str, Any]:
@@ -3807,6 +3829,113 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                                      "rigger_joints": saved.get("joints")})
         return saved["landmarks"]
 
+    def _deliver_sprites(self, run: StudioRun, stage: StudioStageState) -> None:
+        """D9 for a character with sprites: directional sheets rendered and packaged from the surface master, and reviewed."""
+        self._progress(run, "D9", 0.08, "Rendering and packaging directional motion sprites from one surface master.")
+        chain = self._run_motion_chain(run, stop_after="sprite_qwen_review")
+        package = chain / "sprites" / "package"
+        board = package / "sprite_review.png"
+        manifest = package / "candidate_unit_manifest.json"
+        mediator_path = package / "qwen_sprite_mediator.json"
+        for required in (board, manifest, mediator_path):
+            if not required.is_file():
+                raise RuntimeError(f"D9 sprite chain did not publish {required}")
+        manifest_value = json.loads(manifest.read_text(encoding="utf-8"))
+        mediator = json.loads(mediator_path.read_text(encoding="utf-8"))
+        passed = bool(manifest_value.get("automatic_gate_passed")) and mediator.get(
+            "corrected_overall"
+        ) == "ready_for_unity_candidate"
+        self.store.evidence(
+            run,
+            "D9",
+            board,
+            evidence_id=f"d9-i{stage.iteration:02d}-sprite-board",
+            label="Directional motion sprite package",
+            media_type="image/png",
+            metrics={
+                "iteration": stage.iteration,
+                "selectable": False,
+                "role": "delivery_board",
+                "automatic_gate_passed": passed,
+            },
+        )
+        for evidence_id, path, label, role in (
+            (f"d9-i{stage.iteration:02d}-manifest", manifest, "Hash-bound sprite manifest", "delivery_manifest"),
+            (f"d9-i{stage.iteration:02d}-mediator", mediator_path, "Qwen sprite mediator", "delivery_mediator"),
+        ):
+            self.store.evidence(
+                run,
+                "D9",
+                path,
+                evidence_id=evidence_id,
+                label=label,
+                media_type="application/json",
+                metrics={"iteration": stage.iteration, "selectable": False, "role": role},
+            )
+        stage.metrics = {
+            "automatic_gate_passed": passed,
+            "qwen_mediator": mediator.get("corrected_overall", "uncertain"),
+            "source_master_sha256": manifest_value.get("source_master_sha256", ""),
+        }
+
+    def _character_sprites(self, run: StudioRun) -> bool:
+        """Whether a character is also delivered as directional sprite sheets (D9 setting ``sprites``; ``make`` turns it off
+        unless ``--sprites``). Sprites are a second product: the slowest step of a make (46 seconds to 6 minutes of 6 to 15,
+        18 December) and of no use to someone who asked for a GLB."""
+        return str(self._stage_settings(run, "D9").get("sprites", "on")).strip().lower() not in {"off", "false", "no", "0"}
+
+    def _deliver_character(self, run: StudioRun, stage: StudioStageState, character: Path | None) -> None:
+        """D9 for a character without sprites: the delivered GLB is measured in motion and shown action by action.
+
+        Until 18 December nothing looked at the delivered file moving; a bent weapon was found by the owner's eye. The file
+        is posed at 24 times of every action (``articulation.delivered``): the worst share of stretched edges and the worst
+        bend of anything an arm carries are recorded with the board the judge sees."""
+        if character is None:
+            raise RuntimeError("D9 could not export the painted, rigged and animated character; see character_glb_unavailable")
+        attempt_root = self.store.run_root(run.run_id) / "D9_delivery" / f"iteration-{stage.iteration:02d}"
+        self._progress(run, "D9", 0.3, "Measuring the delivered character in motion.")
+        with trace.span("measure", "delivered_character"):
+            measured = measure_delivered(character)
+        bending = [piece for action in measured["actions"].values() for piece in action["pieces"] if piece > RIGID_LIMIT]
+        measurement = attempt_root / "delivery_measurement.json"
+        _write_json(measurement, {"schema_version": 1, "rigid_limit": RIGID_LIMIT, **measured})
+        self._progress(run, "D9", 0.5, "Rendering every action of the delivered character.")
+        frames = attempt_root / "actions"
+        rendered = self._run_script(
+            [str(self._configured_blender()), "--background", "--factory-startup", "--python-exit-code", "1",
+             "--python", str(resource_root() / "adapters" / "render_character_actions.py"), "--",
+             "--input", str(character), "--output-directory", str(frames)], timeout=900)
+        index = frames / "index.json"
+        if rendered.returncode != 0 or not index.is_file():
+            raise RuntimeError(f"D9 could not render the delivered character's actions: {(rendered.stdout + rendered.stderr)[-800:]}")
+        board = attempt_root / "action_board.png"
+        action_board(frames, json.loads(index.read_text(encoding="utf-8")), board)
+        manifest = attempt_root / "delivery_manifest.json"
+        _write_json(manifest, {
+            "schema_version": 1, "delivery": "character_glb", "sprites": False,
+            "candidate_glb": str(character), "candidate_glb_sha256": sha256_file(character),
+            "actions": sorted(measured["actions"]), "worst_stretch": measured["worst_stretch"],
+            "worst_piece": measured["worst_piece"], "carried_pieces": measured["pieces"], "rigid_limit": RIGID_LIMIT,
+            "automatic_gate_passed": True,
+        })
+        self.store.evidence(
+            run, "D9", board, evidence_id=f"d9-i{stage.iteration:02d}-action-board",
+            label="Every action of the delivered character", media_type="image/png",
+            metrics={"iteration": stage.iteration, "selectable": False, "role": "delivery_board", "automatic_gate_passed": True},
+        )
+        for evidence_id, path, label, role in (
+            (f"d9-i{stage.iteration:02d}-manifest", manifest, "Hash-bound delivery manifest", "delivery_manifest"),
+            (f"d9-i{stage.iteration:02d}-measurement", measurement, "The delivered character measured in motion", "delivery_measurement"),
+        ):
+            self.store.evidence(run, "D9", path, evidence_id=evidence_id, label=label, media_type="application/json",
+                                metrics={"iteration": stage.iteration, "selectable": False, "role": role})
+        stage.metrics = {
+            "automatic_gate_passed": True, "delivery": "character_glb",
+            "worst_stretch": measured["worst_stretch"], "carried_pieces": len(measured["pieces"]),
+            "worst_piece_bend": -1.0 if measured["worst_piece"] is None else measured["worst_piece"],
+            "pieces_past_rigid_limit": len(bending),
+        }
+
     def _export_character_glb(self, run: StudioRun, stage: StudioStageState) -> Path | None:
         """The painted master (the rigged, animated file D8 paints) as one GLB with its skin and every action, recorded as
         D9's candidate runtime GLB. A file without a skin or an animation is reported and not recorded."""
@@ -5549,53 +5678,11 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if run.spec.behavior == "deformable_animated":
             # First the character itself: one GLB with its paint, skin and every action. Sprites are a second product; a
             # sprite gate that fails must not cost the model (until 17 December the bundle shipped the bare D3 shape).
-            self._export_character_glb(run, stage)
-            self._progress(run, "D9", 0.08, "Rendering and packaging directional motion sprites from one surface master.")
-            chain = self._run_motion_chain(run, stop_after="sprite_qwen_review")
-            package = chain / "sprites" / "package"
-            board = package / "sprite_review.png"
-            manifest = package / "candidate_unit_manifest.json"
-            mediator_path = package / "qwen_sprite_mediator.json"
-            for required in (board, manifest, mediator_path):
-                if not required.is_file():
-                    raise RuntimeError(f"D9 sprite chain did not publish {required}")
-            manifest_value = json.loads(manifest.read_text(encoding="utf-8"))
-            mediator = json.loads(mediator_path.read_text(encoding="utf-8"))
-            passed = bool(manifest_value.get("automatic_gate_passed")) and mediator.get(
-                "corrected_overall"
-            ) == "ready_for_unity_candidate"
-            self.store.evidence(
-                run,
-                "D9",
-                board,
-                evidence_id=f"d9-i{stage.iteration:02d}-sprite-board",
-                label="Directional motion sprite package",
-                media_type="image/png",
-                metrics={
-                    "iteration": stage.iteration,
-                    "selectable": False,
-                    "role": "delivery_board",
-                    "automatic_gate_passed": passed,
-                },
-            )
-            for evidence_id, path, label, role in (
-                (f"d9-i{stage.iteration:02d}-manifest", manifest, "Hash-bound sprite manifest", "delivery_manifest"),
-                (f"d9-i{stage.iteration:02d}-mediator", mediator_path, "Qwen sprite mediator", "delivery_mediator"),
-            ):
-                self.store.evidence(
-                    run,
-                    "D9",
-                    path,
-                    evidence_id=evidence_id,
-                    label=label,
-                    media_type="application/json",
-                    metrics={"iteration": stage.iteration, "selectable": False, "role": role},
-                )
-            stage.metrics = {
-                "automatic_gate_passed": passed,
-                "qwen_mediator": mediator.get("corrected_overall", "uncertain"),
-                "source_master_sha256": manifest_value.get("source_master_sha256", ""),
-            }
+            character = self._export_character_glb(run, stage)
+            if self._character_sprites(run):
+                self._deliver_sprites(run, stage)
+            else:
+                self._deliver_character(run, stage, character)
         else:
             source = self._latest_evidence_path(
                 run,
@@ -5879,7 +5966,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         stage = run.stage("D10")
         delivery_board = self._latest_evidence_path(run, "D9", role="delivery_board")
         runtime_link: Path | None = None
-        if run.spec.behavior == "deformable_animated":
+        if run.spec.behavior == "deformable_animated" and self._character_sprites(run):
             chain = self._run_motion_chain(run, stop_after="unity_smoke_bundle")
             runtime_link = chain / "unity_smoke_bundle" / "review.html"
             runtime_manifest = chain / "unity_smoke_bundle" / "bundle_manifest.json"
@@ -5907,21 +5994,25 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             if sha256_file(delivery_manifest) != manifest_evidence.sha256:
                 raise RuntimeError("D9 delivery manifest no longer matches its recorded evidence")
             delivery_data = json.loads(delivery_manifest.read_text(encoding="utf-8"))
-            if run.spec.behavior == "static":
+            if run.spec.behavior in {"static", "deformable_animated"}:
                 if not delivery_data.get("candidate_glb_sha256"):
-                    raise RuntimeError("D9 has no static GLB candidate; roll back to D9 to rebuild delivery evidence")
+                    raise RuntimeError("D9 has no GLB candidate; roll back to D9 to rebuild delivery evidence")
                 candidate = self._latest_evidence_path(run, "D9", role="candidate_runtime_glb")
                 candidate_evidence = next(item for item in reversed(run.stage("D9").evidence)
                                           if item.metrics.get("role") == "candidate_runtime_glb")
                 candidate_hash = sha256_file(candidate)
                 if candidate_hash != candidate_evidence.sha256 or candidate_hash != delivery_data["candidate_glb_sha256"]:
                     raise RuntimeError("D9 GLB candidate no longer matches the delivery manifest hash")
+                character = run.spec.behavior == "deformable_animated"
                 self.store.evidence(
                     run, "D10", candidate, evidence_id=f"d10-i{stage.iteration:02d}-runtime-glb",
-                    label="Static GLB candidate", media_type="model/gltf-binary",
-                    metrics={"iteration": stage.iteration, "selectable": False, "role": "final_runtime_glb"},
+                    label="Painted, rigged and animated character" if character else "Static GLB candidate",
+                    media_type="model/gltf-binary",
+                    metrics={**({k: v for k, v in candidate_evidence.metrics.items() if k not in ("role", "iteration")} if character else {}),
+                             "iteration": stage.iteration, "selectable": False, "role": "final_runtime_glb"},
                 )
-                self._capture_delivery_observations(run, candidate)
+                if not character:
+                    self._capture_delivery_observations(run, candidate)
             _write_json(
                 runtime_manifest,
                 {

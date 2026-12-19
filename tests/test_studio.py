@@ -3992,3 +3992,71 @@ def test_a_character_in_real_pieces_keeps_them_from_the_first_try() -> None:
     assert cleanup_component_policy(True, True, 0.338) == "drop_fragments"      # a skeleton's own bones
     assert cleanup_component_policy(False, True, 0.338) == "drop_fragments" and cleanup_component_policy(False, False, 1.0) == "none"
     assert 24 <= CHARACTER_PIECES < 1000          # a skeleton's 24 bones pass; fragment soup (thousands) does not
+
+
+def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_sprite_step_runs(tmp_path, monkeypatch) -> None:
+    """Sprites were required of every character: the slowest step of a make (46 seconds to 6 minutes), and the only
+    pictures delivery showed. With D9 ``sprites`` off the character's own file is measured in motion, shown action by
+    action, and delivered; the sprite and Unity steps do not run."""
+    from text2model_forge.export_bundle import find_deliverable
+
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
+        "skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death", "request_1"], "colours": True, "triangles": 5120})
+    measured = {"actions": {"idle": {"stretch": 0.001, "pieces": [0.0]}, "attack": {"stretch": 0.013, "pieces": [0.02]}},
+                "pieces": [{"bone": "hand_l", "kind": "held", "vertices": 900}], "worst_stretch": 0.013, "worst_piece": 0.02}
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path: measured)
+
+    class Painted(FakeScriptRunner):
+        def _script_run_motion_candidate_pipeline(self, command):
+            super()._script_run_motion_candidate_pipeline(command)
+            master = Path(self._argument(command, "--output-root")) / "surface" / "text2model_surface_master.blend"
+            master.parent.mkdir(parents=True, exist_ok=True)
+            master.write_bytes(b"painted, rigged and animated master")
+
+        def _script_render_character_actions(self, command):
+            frames = Path(self._argument(command, "--output-directory"))
+            frames.mkdir(parents=True, exist_ok=True)
+            index = {}
+            for action in ("idle", "attack"):
+                index[action] = [f"{action}_{k:02d}.png" for k in range(3)]
+                for name in index[action]:
+                    Image.new("RGB", (64, 64), (90, 120, 90)).save(frames / name)
+            (frames / "index.json").write_text(json.dumps({"actions": index, "size": 64}), encoding="utf-8")
+
+    store = StudioStore(tmp_path)
+    scripts = Painted()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        store.create("glb-only-v1", DESCRIPTION, {"stage_parameters": {"D9": {"sprites": "off"}}})
+        coordinator.submit("glb-only-v1")
+        for gate in ("D1", "D4", "D7", "D8"):
+            _approve_gate(store, coordinator, "glb-only-v1", gate)
+        run = _wait_for_stage_settled(store, "glb-only-v1", "D10")
+
+    assert run.stage("D9").state == "approved" and run.stage("D10").error is None
+    stops = [cmd[cmd.index("--stop-after") + 1] for cmd in scripts.commands
+             if any(str(part).endswith("run_motion_candidate_pipeline.py") for part in cmd) and "--stop-after" in cmd]
+    assert not any(stop.startswith(("sprite", "unity")) for stop in stops)                  # no sprite or Unity step ran
+    assert any(str(part).endswith("render_character_actions.py") for cmd in scripts.commands for part in cmd)
+    d9 = run.stage("D9")
+    assert d9.metrics["delivery"] == "character_glb" and d9.metrics["worst_stretch"] == 0.013
+    assert d9.metrics["pieces_past_rigid_limit"] == 1 and d9.metrics["worst_piece_bend"] == 0.02   # the bend is on the record
+    roles = {item.metrics.get("role") for item in d9.evidence}
+    assert {"candidate_runtime_glb", "delivery_board", "delivery_manifest", "delivery_measurement"} <= roles
+    item, stage_id, quality = find_deliverable(run)
+    assert (stage_id, quality) == ("D10", "delivered") and item.metrics["role"] == "final_runtime_glb"
+    assert item.metrics["animations"] == "idle,walk,attack,death,request_1"
+
+
+def test_make_delivers_a_character_as_its_glb_unless_sprites_are_asked_for() -> None:
+    from text2model_forge.make import build_overrides
+
+    plain = build_overrides(profile="simple", autonomy=3, optimizer=None, animate=["idle"], intended_use=None, must_have=None)
+    assert plain["stage_parameters"]["D9"]["sprites"] == "off"
+    asked = build_overrides(profile="simple", autonomy=3, optimizer=None, animate=["idle"], intended_use=None, must_have=None,
+                            sprites=True, rig="skintokens")
+    assert asked["stage_parameters"]["D9"]["sprites"] == "on" and asked["stage_parameters"]["D4"]["landmarks"] == "skintokens"
