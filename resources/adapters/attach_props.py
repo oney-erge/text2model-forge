@@ -1,0 +1,92 @@
+"""Join props made on their own to a delivered character, each moving with one bone.
+
+    blender --background --factory-startup --python attach_props.py -- --input character.glb --props props.json --output out.glb
+
+``props.json`` is a list of {"npz": path, "bone": name, "mode": "hand" | "forearm"}; each npz is a prop placed for its socket
+(``articulation.props.placement``: grip at the origin, the prop along +Y, sized for this character, with its paint). A weapon's
+grip goes to the middle of its hand bone, the weapon pointing forward and a little up as the rig's own grip socket does
+(``retarget_humanoid_motion._bind_socket_grip``); a shield's back goes to the middle of its forearm, its face outward and its
+long side along the forearm. Each prop is joined into the body mesh with every vertex wholly on its bone, so it cannot bend
+and any game engine plays it (a constraint does not survive a glTF file). The character faces -Y, Blender's frame."""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+
+STANDOFF = 0.035      # of the body's height: a shield sits this far out from the forearm's axis
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--props", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    items = json.loads(args.props.read_text(encoding="utf-8"))
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(args.input))
+    scene = bpy.context.scene
+    armature = next(item for item in scene.objects if item.type == "ARMATURE")
+    body = max((item for item in scene.objects if item.type == "MESH"), key=lambda item: len(item.data.vertices))
+    corners = [body.matrix_world @ Vector(corner) for corner in body.bound_box]
+    height = max(point.z for point in corners) - min(point.z for point in corners)
+    centre_x = sum(point.x for point in corners) / len(corners)
+    paint = body.data.color_attributes.active_color or (body.data.color_attributes[0] if body.data.color_attributes else None)
+    report = []
+    for item in items:
+        data = np.load(item["npz"])
+        bone = armature.data.bones[item["bone"]]
+        head = armature.matrix_world @ bone.head_local
+        tail = armature.matrix_world @ bone.tail_local
+        middle = (head + tail) / 2
+        if item["mode"] == "hand":
+            forward = Vector((0.0, -math.cos(math.radians(20.0)), math.sin(math.radians(20.0))))
+            across = Vector((1.0, 0.0, 0.0))
+            origin = middle
+        else:
+            outward = Vector((1.0 if middle.x >= centre_x else -1.0, 0.0, 0.0))
+            along = (tail - head).normalized()
+            across = (along - outward * along.dot(outward)).normalized()
+            forward = outward
+            origin = middle + outward * (STANDOFF * height)
+        up = forward.cross(across).normalized()
+        across = up.cross(forward).normalized()
+        frame = Matrix((across, forward, up)).transposed()             # local x, y, z to world
+        local = data["vertices"].astype(np.float64)
+        world = local @ np.array(frame).T + np.array(origin)
+        mesh = bpy.data.meshes.new(f"prop_{item['bone']}")
+        mesh.from_pydata(world.tolist(), [], data["faces"].astype(int).tolist())
+        mesh.update()
+        if paint is not None:
+            colours = mesh.color_attributes.new(name=paint.name, type=paint.data_type, domain="POINT")
+            rgba = np.concatenate([data["colours"].astype(np.float64), np.ones((len(local), 1))], axis=1)
+            colours.data.foreach_set("color", rgba.astype(np.float32).ravel())
+        prop = bpy.data.objects.new(f"prop_{item['bone']}", mesh)
+        scene.collection.objects.link(prop)
+        for material in body.data.materials:
+            prop.data.materials.append(material)
+        prop.vertex_groups.new(name=item["bone"]).add(list(range(len(local))), 1.0, "REPLACE")
+        bpy.ops.object.select_all(action="DESELECT")
+        prop.select_set(True)
+        body.select_set(True)
+        bpy.context.view_layer.objects.active = body
+        bpy.ops.object.join()
+        report.append({"bone": item["bone"], "mode": item["mode"], "vertices": len(local)})
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.export_scene.gltf(filepath=str(args.output), export_format="GLB", export_materials="EXPORT", export_skins=True,
+                              export_animations=True, export_animation_mode="ACTIONS", export_anim_single_armature=True,
+                              export_reset_pose_bones=True, export_anim_slide_to_zero=True, export_rest_position_armature=True)
+    print("ATTACHED " + json.dumps(report))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

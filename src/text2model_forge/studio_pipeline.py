@@ -3948,6 +3948,52 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             "pieces_past_rigid_limit": len(bending),
         }
 
+    def _made_props(self, run: StudioRun) -> list[dict[str, str]]:
+        """Props made on their own for this character (D9 setting ``props``, a JSON list of {glb, description, bone, mode};
+        ``make --props apart`` fills it): the character itself was drawn empty-handed."""
+        raw = str(self._stage_settings(run, "D9").get("props", "") or "").strip()
+        return json.loads(raw) if raw else []
+
+    def _attach_props(self, run: StudioRun, character: Path) -> tuple[Path, dict[str, Any]]:
+        """The character with its made props joined, each wholly on its hand or forearm bone (``attach_props.py``).
+
+        A weapon drawn into the body comes out fused to it, and every later stage guesses it back (18 December: bent
+        weapons, webs, a sword read as two fingers). Made on its own and joined on one bone, a prop cannot bend. The
+        empty-handed character is kept beside it; a prop that fails to attach leaves the character as it was, recorded."""
+        import numpy as np
+
+        from .articulation.delivered import Delivered
+        from .articulation.props import placement
+
+        folder = character.parent / "props"
+        folder.mkdir(parents=True, exist_ok=True)
+        body = character.with_name("character_empty_handed.glb")
+        shutil.copyfile(character, body)
+        height = float(np.ptp(Delivered(body).rest[:, 1]))
+        placed, problems = [], []
+        for index, item in enumerate(self._made_props(run)):
+            try:
+                record = placement(Path(item["glb"]), str(item["description"]), height, folder / f"prop_{index}.npz")
+                placed.append({"npz": record["path"], "bone": str(item["bone"]), "mode": str(item["mode"])})
+            except (OSError, ValueError, KeyError) as exc:
+                problems.append(f"{item.get('description', '?')}: {type(exc).__name__}: {exc}")
+        if problems:
+            self.store.event(run, "props_not_attached", {"stage_id": "D9", "problems": problems})
+        if not placed:
+            return character, glb_summary(character)
+        (folder / "props.json").write_text(json.dumps(placed, indent=1), encoding="utf-8")
+        attached = self._run_script(
+            [str(self._configured_blender()), "--background", "--factory-startup", "--python-exit-code", "1",
+             "--python", str(resource_root() / "adapters" / "attach_props.py"), "--",
+             "--input", str(body), "--props", str(folder / "props.json"), "--output", str(character)], timeout=900)
+        summary = glb_summary(character) if attached.returncode == 0 else {}
+        if not summary.get("skins") or not summary.get("animations"):
+            shutil.copyfile(body, character)
+            self.store.event(run, "props_not_attached", {"stage_id": "D9", "problems": [(attached.stdout + attached.stderr)[-500:]]})
+            return character, glb_summary(character)
+        self.store.event(run, "props_attached", {"stage_id": "D9", "props": placed})
+        return character, summary
+
     def _export_character_glb(self, run: StudioRun, stage: StudioStageState) -> Path | None:
         """The painted master (the rigged, animated file D8 paints) as one GLB with its skin and every action, recorded as
         D9's candidate runtime GLB. A file without a skin or an animation is reported and not recorded."""
@@ -3963,6 +4009,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
              "--python", str(resource_root() / "adapters" / "export_runtime_glb.py"), "--", "--output", str(output),
              "--animated"], timeout=900)
         summary = glb_summary(output) if exported.returncode == 0 and output.is_file() else {}
+        if summary.get("skins") and summary.get("animations") and self._made_props(run):
+            output, summary = self._attach_props(run, output)
         if not summary.get("skins") or not summary.get("animations"):
             self.store.event(run, "character_glb_unavailable", {
                 "stage_id": "D9", "reason": (exported.stdout + exported.stderr)[-500:] if exported.returncode else

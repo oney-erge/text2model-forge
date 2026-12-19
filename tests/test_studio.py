@@ -4101,3 +4101,83 @@ def test_a_character_whose_parts_float_apart_does_not_pass_geometry(tmp_path: Pa
     assert d2.state != "approved" or run.stage("D3").state == "pending"
     reviews = " ".join(json.dumps(review.model_dump(mode="json")) for review in d2.qwen_reviews)
     assert "parts float apart" in reviews
+
+
+@pytest.mark.parametrize("attach_works", [True, False])
+def test_props_made_apart_are_joined_to_the_character_at_delivery(tmp_path, monkeypatch, attach_works) -> None:
+    """A weapon drawn into the body comes out fused to it and every later stage guesses it back. With props made on their
+    own (D9 ``props``), delivery joins each to its bone before the character is measured and shown; the empty-handed
+    character is kept beside it. A prop that cannot be attached leaves the character as it was, and says so."""
+    import numpy as np
+
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
+        "skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death"], "colours": True, "triangles": 5120})
+    measured = {"actions": {"idle": {"stretch": 0.001, "pieces": [0.0]}}, "pieces": [{"bone": "hand_l", "kind": "held", "vertices": 900}],
+                "worst_stretch": 0.001, "worst_piece": 0.0}
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path: measured)
+    monkeypatch.setattr("text2model_forge.articulation.delivered.Delivered",
+                        lambda path: type("Rest", (), {"rest": np.array([[0, 0, 0], [0, 1.8, 0]])})())
+    placed = []
+
+    def fake_placement(glb, description, height, target):
+        placed.append((Path(glb).name, description, round(height, 2)))
+        np.savez(target, vertices=np.zeros((3, 3)), faces=np.array([[0, 1, 2]]), colours=np.ones((3, 3)))
+        return {"path": str(target), "kind": "blade"}
+
+    monkeypatch.setattr("text2model_forge.articulation.props.placement", fake_placement)
+    sword, shield = _synthetic_mesh(tmp_path / "made" / "sword.glb"), _synthetic_mesh(tmp_path / "made" / "shield.glb")
+
+    class Attaching(FakeScriptRunner):
+        attach_commands: list = []
+
+        def _script_run_motion_candidate_pipeline(self, command):
+            super()._script_run_motion_candidate_pipeline(command)
+            master = Path(self._argument(command, "--output-root")) / "surface" / "text2model_surface_master.blend"
+            master.parent.mkdir(parents=True, exist_ok=True)
+            master.write_bytes(b"painted, rigged and animated master")
+
+        def _script_attach_props(self, command):
+            Attaching.attach_commands.append(command)
+            if not attach_works:
+                raise_failure = Path(self._argument(command, "--output"))
+                raise_failure.write_bytes(b"not a glb")
+                return
+            Path(self._argument(command, "--output")).write_bytes(b"armed character")
+
+        def _script_render_character_actions(self, command):
+            frames = Path(self._argument(command, "--output-directory"))
+            frames.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (32, 32), (90, 120, 90)).save(frames / "idle_00.png")
+            (frames / "index.json").write_text(json.dumps({"actions": {"idle": ["idle_00.png"]}, "size": 32}), encoding="utf-8")
+
+    if not attach_works:
+        real = "text2model_forge.studio_pipeline.glb_summary"
+        monkeypatch.setattr(real, lambda path: {} if Path(path).read_bytes() == b"not a glb" else {
+            "skins": 1, "joints": 21, "animations": ["idle"], "colours": True, "triangles": 5120})
+
+    props = [{"glb": str(sword), "description": "A steel longsword", "bone": "hand_l", "mode": "hand"},
+             {"glb": str(shield), "description": "A round shield", "bone": "elbow_r", "mode": "forearm"}]
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+                                        worker_executor=FakeWorkerExecutor(), script_runner=Attaching(), executor=executor)
+        store.create("props-v1", DESCRIPTION, {"stage_parameters": {"D9": {"sprites": "off", "props": json.dumps(props)}}})
+        coordinator.submit("props-v1")
+        for gate in ("D1", "D4", "D7", "D8"):
+            _approve_gate(store, coordinator, "props-v1", gate)
+        run = _wait_for_stage_settled(store, "props-v1", "D10")
+
+    assert placed == [("sword.glb", "A steel longsword", 1.8), ("shield.glb", "A round shield", 1.8)]
+    command = Attaching.attach_commands[-1]
+    listed = json.loads(Path(command[command.index("--props") + 1]).read_text(encoding="utf-8"))
+    assert [(item["bone"], item["mode"]) for item in listed] == [("hand_l", "hand"), ("elbow_r", "forearm")]
+    folder = Path(command[command.index("--output") + 1]).parent
+    assert (folder / "character_empty_handed.glb").is_file()
+    events = [json.loads(line)["event_type"] for line in (store.run_root("props-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    character = folder / "character.glb"
+    if attach_works:
+        assert "props_attached" in events and character.read_bytes() == b"armed character"
+    else:
+        assert "props_not_attached" in events and character.read_bytes() == (folder / "character_empty_handed.glb").read_bytes()
+    assert run.stage("D9").state == "approved"
