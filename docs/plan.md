@@ -135,18 +135,18 @@ dragons or a licence they can ship. It is useful, and it is not a state-of-the-a
 
 ## The plan, revised 18 December (night): one chain, built on the parts
 
-**Paused 19 December, 01:10 (owner).** Nothing is running; `m4-queue/PAUSE` is set (delete it before any queue is started). **Start here:**
+**19 December, morning (resumed 11:26).** Done, each tested and checked with a mutation:
 
-1. **Run the new delivery live** (committed, tests pass, never run on the GPU): one make with sprites off, e.g. the robot, and look at
-   `D9_delivery/iteration-NN/action_board.png` and `delivery_measurement.json`. `make` now leaves sprites off unless `--sprites`.
-2. **A clip that fails is left out and said so** (the barbarian's walk loop): `forge_motion.studio_motion` passes when idle and the
-   requested actions are made; `retarget_humanoid_motion._bake_checked_clips` skips a clip that is not there; the gate at
-   "retarget_gate_passed" and the clip list follow what was baked. Attack and death stay required (other gates read them).
-3. **Retry only when a measured check failed and an input changed** (the largest waste of time in a make).
-4. **Third exam pass** (`w6p2_queue.py` is the pattern: holds the PC awake, pausable), then P1 inside `make`.
+| Change | Evidence |
+| --- | --- |
+| A character is delivered as its measured GLB; sprites only with `--sprites` (f709bc3) | run live on a robot: delivery took 6 seconds (sprites took 46 s to 6 min); measurement and action board recorded |
+| The action board frames each action on its own motion (ea35e61) | the robot's walk-and-jump stayed in the picture |
+| **A character whose parts float apart is generated again** (b4fb66a) | the live robot came from image-to-3D in 13 floating pieces (head and feet 5 to 12% of its height away) and the board showed it; the gap measure fails it (60% of the mesh floating) and the skeleton warrior with loose legs (40%), passes every one-piece mesh and a knight with a 2.4% gap. Rule: fail when more than 2% of a character's mesh is over 3% of its height from the body |
+| A walk whose loop fails is handed over as made, and said so (ab64bda) | the barbarian's stop |
+| The judge is not asked again when it repeats its complaint word for word (f655c72) | 11 of 20 retries in nine makes repeated it exactly (all six at D7, four of six at D4) |
 
-State of the count: baseline 5 of 10 two-legged delivered; second pass 7; the skeleton now gets through (8) but his legs are loose pieces
-and I fail him by the picture. None clean. Every queue must call `keep_awake.hold()` (the PC slept mid-make at 23:26 on System Idle).
+**Third exam pass running since 11:41** (`m4-queue/w6p4_queue.py`, ten two-legged briefs fresh, pausable, holds the PC awake; table
+`w6-rigging/ten-brief-exam-pass3.md`). Expected: the elf still stops at motion (left-hand bow, P1). Every queue must call `keep_awake.hold()`.
 
 This section is the plan from here on. The sections below it are the record of how we got here.
 
