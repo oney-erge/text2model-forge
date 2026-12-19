@@ -342,8 +342,10 @@ def _with_props_apart(store: StudioStore, coordinator: StudioCoordinator, brief:
                       timeout_seconds=probe.llm_timeout_seconds)
 
     def make_prop(prop_id: str, prop_brief: str):
+        # Props use the machine's default generator, whatever the character uses: TRELLIS.2's post-processing of a thin
+        # longsword ran 8 minutes and 24 GB of system memory before it was stopped (19 December).
         prop_overrides = build_overrides(profile=args.profile, autonomy=args.autonomy, optimizer=None, animate=None,
-                                         intended_use=args.intended_use, must_have=None, geometry=args.geometry,
+                                         intended_use=args.intended_use, must_have=None, geometry=None,
                                          extra={"budgets": {"max_run_minutes": 12}})
         target = prop_folder(args.out, store.workspace, prop_id)
         made = make_asset(store=store, coordinator=coordinator, description=prop_brief, run_id=prop_id,

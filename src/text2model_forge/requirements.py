@@ -42,7 +42,9 @@ _PRESENTATION = re.compile(
     r"|[at]-pose|(?:whole|full)[\s-]+body|stand(?:s|ing)?\s+upright|arms\s+(?:out|away)"
     # Empty hands are how the figure is drawn, not a state of the character: "empty hands" became "the barbarian is
     # empty", which no picture shows, and the final review sent a delivered barbarian back to his concept (19 December).
-    r"|empty[\s-]+hand(?:s|ed)?)\b",
+    r"|empty[\s-]+hand(?:s|ed)?"
+    # How a prop made apart is asked for: "the object alone ... whole object visible" reached a prompt as "alone style".
+    r"|(?:object\s+)?alone|whole\s+object|plain\s+background)\b",
     re.I,
 )
 # What a character is, not what it is made of: "a tall human knight" became "the character is made of human", which no

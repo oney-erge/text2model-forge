@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, TextIO
+from typing import Sequence, Any, Callable, TextIO
 
 from .autonomy import release_status
 from .requirements import summarize
@@ -388,13 +388,23 @@ def prop_folder(out: Path | None, workspace: Path, prop_id: str) -> Path:
     return (Path(out).with_name(Path(out).name + "-props") / prop_id) if out else Path(workspace) / "props" / prop_id
 
 
-def prop_brief(description: str) -> str:
+# What a weapon or shield can plausibly be made of; a character's cloth or leather is not (a wooden bow "of cloth").
+_HARD_MATERIALS = ("steel", "iron", "metal", "bronze", "silver", "gold", "wood", "bone", "stone")
+
+
+def prop_brief(description: str, materials: Sequence[str] = ()) -> str:
     """What to make for a carried item: its own words without how it is carried ("A longsword held in the right hand."
-    -> "A longsword"), then the object alone."""
+    -> "A longsword"), its owner's hard material when it names none, then the object alone. A prop whose own brief said
+    only "a round shield" was drawn green on the green backdrop (19 December)."""
     import re
 
     words = re.split(r"\s+(?:held|carried|strapped|gripped|worn|slung|hanging|in (?:the|his|her|its) (?:right|left)|on (?:the|his|her|its) (?:right|left))\b",
                      description.strip().rstrip("."), maxsplit=1, flags=re.I)[0].strip(" ,")
+    lower = words.lower()
+    if not any(name in lower for name in (*_HARD_MATERIALS, "wooden", "golden")):
+        hard = next((item.strip().lower() for item in materials if item.strip().lower() in _HARD_MATERIALS), None)
+        if hard:
+            words = f"{words} of {hard}"
     return f"{words}, {PROP_ALONE}"
 
 
@@ -415,7 +425,7 @@ def make_props_apart(compile_spec: Callable[[str], Any], make_prop: Callable[[st
             continue
         prop_id = f"{run_id}-prop-{item.equipment_id}".replace("_", "-")[:60]
         tell(f"Making {item.description.rstrip('.')} on its own ({prop_id})")
-        glb = make_prop(prop_id, prop_brief(item.description))
+        glb = make_prop(prop_id, prop_brief(item.description, getattr(spec, "materials", ()) or ()))
         if glb is None or not Path(glb).is_file():
             tell(f"The prop {item.equipment_id} was not made; the character is made without it")
             continue
