@@ -3878,3 +3878,67 @@ def test_a_run_that_did_not_ask_for_a_learned_rigger_never_starts_one(tmp_path: 
     rig = next(item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig")
     assert "landmarks" not in rig.parameters
     assert not any("skintokens_landmarks.py" in " ".join(map(str, cmd)) for cmd in scripts.commands)
+
+
+def test_glb_summary_reads_skins_animations_colours_and_triangles(tmp_path: Path) -> None:
+    import trimesh
+
+    from text2model_forge.studio_pipeline import glb_summary
+
+    sphere = trimesh.creation.icosphere(subdivisions=1)
+    sphere.visual.vertex_colors = [[200, 30, 30, 255]] * len(sphere.vertices)
+    sphere.export(tmp_path / "plain.glb")
+    plain = glb_summary(tmp_path / "plain.glb")
+    assert plain["skins"] == 0 and plain["animations"] == [] and plain["colours"] and plain["triangles"] == len(sphere.faces)
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_biped_landmarks import _skinned_glb
+
+    _skinned_glb(tmp_path / "rig.glb")
+    rigged = glb_summary(tmp_path / "rig.glb")
+    assert rigged["skins"] == 1 and rigged["joints"] == 2 and rigged["triangles"] == 1
+    assert glb_summary(tmp_path / "missing.glb") == {}
+
+
+@pytest.mark.parametrize("animated", [True, False])
+def test_an_animated_characters_painted_rigged_glb_is_what_the_bundle_delivers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, animated: bool
+) -> None:
+    """17 December: an elf ran D1 to D10 and its bundle shipped the bare D3 shape; its paint, rig and five actions were in
+    separate files in the run. D9 now exports the painted master with its skin and actions, and D10 delivers it."""
+    from text2model_forge.export_bundle import find_deliverable
+
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    summary = ({"skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death", "request_1"], "colours": True, "triangles": 5120}
+               if animated else {"skins": 0, "joints": 0, "animations": [], "colours": True, "triangles": 5120})
+    monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: summary)
+
+    class Painted(FakeScriptRunner):
+        def _script_run_motion_candidate_pipeline(self, command):
+            super()._script_run_motion_candidate_pipeline(command)
+            master = Path(self._argument(command, "--output-root")) / "surface" / "text2model_surface_master.blend"
+            master.parent.mkdir(parents=True, exist_ok=True)
+            master.write_bytes(b"painted, rigged and animated master")
+
+    store = StudioStore(tmp_path)
+    scripts = Painted()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        store.create("character-glb-v1", DESCRIPTION)
+        coordinator.submit("character-glb-v1")
+        for gate in ("D1", "D4", "D7", "D8"):
+            _approve_gate(store, coordinator, "character-glb-v1", gate)
+        run = _wait_for_stage_settled(store, "character-glb-v1", "D10")
+
+    exports = [cmd for cmd in scripts.commands if any(str(part).endswith("export_runtime_glb.py") for part in cmd)]
+    assert exports and "--animated" in exports[0] and str(exports[0][2]).endswith("text2model_surface_master.blend")
+    item, stage_id, quality = find_deliverable(run)
+    if animated:
+        assert (stage_id, quality) == ("D10", "delivered")
+        assert item.metrics["role"] == "final_runtime_glb" and item.metrics["animations"] == "idle,walk,attack,death,request_1"
+    else:                                                  # a file without a skin is not passed off as the character
+        assert stage_id == "D3" and quality == "geometry_only"
+        events = [json.loads(line) for line in (store.run_root("character-glb-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert any(e["event_type"] == "character_glb_unavailable" for e in events)

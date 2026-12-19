@@ -59,13 +59,16 @@ def _sha256(path: Path) -> str:
 
 
 def find_deliverable(run: StudioRun) -> tuple[StudioEvidence, str, str]:
-    """(evidence, stage id, "delivered" | "geometry_only") for the best GLB the run has produced."""
+    """(evidence, stage id, "delivered" | "candidate" | "geometry_only") for the best GLB the run has produced. A D9 GLB
+    whose stage did not pass (an animated character whose sprites failed) is a candidate, not a delivery."""
     for stage_id, role, quality in _GLB_SOURCES:
         for item in reversed(run.stage(stage_id).evidence):
             if item.media_type != "model/gltf-binary":
                 continue
             if role is not None and item.metrics.get("role") != role:
                 continue
+            if stage_id == "D9" and run.stage("D9").state != "approved":
+                quality = "candidate"
             return item, stage_id, quality
     raise NothingToExport(f"{run.run_id} has not produced a GLB yet (stage {run.current_stage}, {run.state})")
 
@@ -124,7 +127,7 @@ def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_nam
     selected = next((decision.selected_evidence_id for decision in reversed(surface.human_decisions)
                      if decision.decision == "approve" and decision.selected_evidence_id), None)
     selected_iteration = evidence_iteration(selected) if selected else None
-    if quality == "delivered":
+    if quality in ("delivered", "candidate"):        # a painted model, reviewed or not, keeps its paint provenance
         receipts = [item for item in surface.evidence if item.metrics.get("role") == "texture_worker_receipt"]
         if selected_iteration is not None:
             receipts = [item for item in receipts if evidence_iteration(item.evidence_id) == selected_iteration]

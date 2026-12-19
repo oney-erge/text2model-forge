@@ -1036,6 +1036,32 @@ def _stronger_paint(command: list[str]) -> list[str] | None:
     return out
 
 
+def glb_summary(path: Path) -> dict[str, Any]:
+    """Skins, joints, animation names, vertex colours and triangles of a GLB, read from its JSON chunk."""
+    import struct
+
+    try:
+        with Path(path).open("rb") as stream:
+            header = stream.read(20)
+            if len(header) < 20 or header[:4] != b"glTF" or header[16:20] != b"JSON":
+                return {}
+            document = json.loads(stream.read(struct.unpack("<I", header[12:16])[0]))
+    except (OSError, ValueError, struct.error):
+        return {}
+    primitives = [primitive for mesh in document.get("meshes", []) for primitive in mesh.get("primitives", [])]
+    accessors = document.get("accessors", [])
+
+    def triangles(primitive: dict) -> int:
+        index = primitive.get("indices")
+        count = accessors[index]["count"] if index is not None else accessors[primitive["attributes"]["POSITION"]]["count"]
+        return int(count) // 3
+
+    return {"skins": len(document.get("skins", [])), "joints": sum(len(skin.get("joints", [])) for skin in document.get("skins", [])),
+            "animations": [animation.get("name", "") for animation in document.get("animations", [])],
+            "colours": bool(primitives) and all("COLOR_0" in p.get("attributes", {}) for p in primitives),
+            "triangles": sum(triangles(p) for p in primitives)}
+
+
 def glb_has_vertex_colours(path: Path) -> bool:
     """A GLB whose every mesh primitive has COLOR_0 (read from the JSON chunk; no mesh is loaded)."""
     import struct
@@ -3764,6 +3790,36 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                                      "rigger_joints": saved.get("joints")})
         return saved["landmarks"]
 
+    def _export_character_glb(self, run: StudioRun, stage: StudioStageState) -> Path | None:
+        """The painted master (the rigged, animated file D8 paints) as one GLB with its skin and every action, recorded as
+        D9's candidate runtime GLB. A file without a skin or an animation is reported and not recorded."""
+        master = self.store.run_root(run.run_id) / "D7_D10_chain" / "surface" / "text2model_surface_master.blend"
+        if not master.is_file():
+            self.store.event(run, "character_glb_unavailable", {"stage_id": "D9", "reason": "no painted master"})
+            return None
+        attempt_root = self.store.run_root(run.run_id) / "D9_delivery" / f"iteration-{stage.iteration:02d}"
+        output = attempt_root / "character.glb"
+        self._progress(run, "D9", 0.04, "Exporting the painted, rigged and animated character.")
+        exported = self._run_script(
+            [str(self._configured_blender()), "--background", str(master), "--python-exit-code", "1",
+             "--python", str(resource_root() / "adapters" / "export_runtime_glb.py"), "--", "--output", str(output),
+             "--animated"], timeout=900)
+        summary = glb_summary(output) if exported.returncode == 0 and output.is_file() else {}
+        if not summary.get("skins") or not summary.get("animations"):
+            self.store.event(run, "character_glb_unavailable", {
+                "stage_id": "D9", "reason": (exported.stdout + exported.stderr)[-500:] if exported.returncode else
+                f"exported without a skin or an animation: {summary}"})
+            return None
+        budget = budget_report(run.budgets, run.intended_use, triangles=summary["triangles"], glb_bytes=output.stat().st_size)
+        self.store.evidence(
+            run, "D9", output, evidence_id=f"d9-i{stage.iteration:02d}-character-glb",
+            label="Painted, rigged and animated character", media_type="model/gltf-binary",
+            metrics={"iteration": stage.iteration, "selectable": False, "role": "candidate_runtime_glb", "animated": True,
+                     "animations": ",".join(summary["animations"]), "joints": summary["joints"], "painted": summary["colours"],
+                     "triangles": summary["triangles"], "glb_bytes": output.stat().st_size, **budget},
+        )
+        return output
+
     def _geometry_with_colours(self, run: StudioRun) -> Path | None:
         """A character's generated geometry, when its vertices carry colour (InstantMesh writes the concept's colours there).
         D8 uses them as the paint's base coat: cleanup drops them, and the concept image itself rarely lines up with such a
@@ -5432,6 +5488,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         )
         stage = run.stage("D9")
         if run.spec.behavior == "deformable_animated":
+            # First the character itself: one GLB with its paint, skin and every action. Sprites are a second product; a
+            # sprite gate that fails must not cost the model (until 17 December the bundle shipped the bare D3 shape).
+            self._export_character_glb(run, stage)
             self._progress(run, "D9", 0.08, "Rendering and packaging directional motion sprites from one surface master.")
             chain = self._run_motion_chain(run, stop_after="sprite_qwen_review")
             package = chain / "sprites" / "package"
@@ -5767,6 +5826,18 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             runtime_manifest = chain / "unity_smoke_bundle" / "bundle_manifest.json"
             if not runtime_link.is_file() or not runtime_manifest.is_file():
                 raise RuntimeError("D10 standalone Unity/browser bundle is incomplete")
+            character = next((item for item in reversed(run.stage("D9").evidence)
+                              if item.metrics.get("role") == "candidate_runtime_glb"), None)
+            if character is not None:
+                path = self.store.artifact_path(run.run_id, character.relative_path)
+                if sha256_file(path) != character.sha256:
+                    raise RuntimeError("D9 character GLB no longer matches its recorded evidence")
+                self.store.evidence(
+                    run, "D10", path, evidence_id=f"d10-i{stage.iteration:02d}-runtime-glb",
+                    label="Painted, rigged and animated character", media_type="model/gltf-binary",
+                    metrics={**{k: v for k, v in character.metrics.items() if k not in ("role", "iteration")},
+                             "iteration": stage.iteration, "selectable": False, "role": "final_runtime_glb"},
+                )
         else:
             output = self.store.run_root(run.run_id) / "D10_runtime"
             output.mkdir(parents=True, exist_ok=True)
