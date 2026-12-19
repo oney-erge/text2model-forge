@@ -57,7 +57,8 @@ def carried_pieces(vertices: np.ndarray, faces, weights: np.ndarray, bone_names:
     A vertex is outside the body when it is farther from its nearest bone than the body reaches there (1.6 times the
     quarter of that bone's vertices nearest to it, at most ENVELOPE of the height). Outside vertices joined by edges are
     one piece. An arm carries the piece when CARRIED_SHARE of it is weighted mainly to that forearm or hand; it then
-    moves with the palm (held: most of that weight is the wrist's or hand's) or with the forearm (mounted). With the
+    moves with the hand bone (held: most of that weight is the wrist's or hand's; the bone the motion step grips with,
+    `text2model_grip_bone`) or with the forearm (mounted). With the
     faces' ``owners``, a piece must also touch that forearm or hand: a plate on the upper arm that took some forearm
     weight is not torn off to float beside the elbow."""
     vertices = np.asarray(vertices, dtype=np.float64)
@@ -120,7 +121,7 @@ def carried_pieces(vertices: np.ndarray, faces, weights: np.ndarray, bone_names:
                     break
             if not touches:
                 continue
-        pieces.append({"bone": f"wrist_{side}" if held else f"elbow_{side}", "kind": "held" if held else "mounted", "vertices": members,
+        pieces.append({"bone": f"hand_{side}" if held else f"elbow_{side}", "kind": "held" if held else "mounted", "vertices": members,
                        "reach_h": round(float(reach[members].max()) / height, 3)})
     return pieces
 

@@ -570,12 +570,14 @@ def _build_articulated_grip(
         # The weapon rides a grip socket on the hand bone instead; the equipment binding gate still checks it follows
         # the socket in every action, and the report says the fingers are not curled.
         return _bind_socket_grip(armature, bone_name, hand_matrix, bone.length, body_height)
-    if len(distal_components) > 4 or len(distal_components) == 1:
+    if len(distal_components) > 4 or len(distal_components) == 1 or EQUIPMENT.get("studio_character_spec"):
         # One branch means the fingers are already closed -- welded to each
         # other and, in the Studio path, to the weapon the concept image
         # showed them holding.  More than four means the detector is looking
         # at something that is not a hand.  Neither can be articulated; bind
         # the grip as modeled instead of failing the whole run.
+        # A Studio body holds its equipment whatever the count: a knight's sword and its cross-guard read as two
+        # branches, were folded as two fingers, and the grip gate failed the run (18 December).
         return _bind_modeled_grip(obj, bone_name, group, distal_components)
 
     region = {

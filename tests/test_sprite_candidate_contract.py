@@ -60,6 +60,11 @@ def test_a_studio_body_keeps_its_modeled_weapon_and_gets_no_second_copy() -> Non
     branch = source[start:source.index("return _bind_socket_grip(", start)]
     assert 'if EQUIPMENT.get("studio_character_spec"):' in branch
     assert "return _bind_modeled_grip(obj, bone_name, group, distal_components)" in branch
+    # Two to four branches past the hand are fingers to fold only on the research fixture: a Studio knight's sword and
+    # cross-guard were folded as two fingers and the grip gate failed his run (18 December).
+    folding = source[source.index("    if len(distal_components) > 4"):source.index("    region = {")]
+    assert 'or EQUIPMENT.get("studio_character_spec"):' in folding.splitlines()[0]
+    assert "return _bind_modeled_grip(obj, bone_name, group, distal_components)" in folding
 
 
 def test_public_hand_sockets_are_anatomical_despite_legacy_x_side_bone_suffixes() -> None:
