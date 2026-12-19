@@ -1,0 +1,98 @@
+"""A prop made on its own: where it is held, which way it points, how big it is."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from text2model_forge.articulation import props
+
+
+def box(low, high, n=400, seed=0):
+    return np.random.default_rng(seed).uniform(low, high, size=(n, 3))
+
+
+def sword():
+    """Along x: pommel end at 0, handle to 0.2, a cross-guard at 0.2, a tapering blade to 1.0."""
+    handle = box((0.0, -0.02, -0.02), (0.2, 0.02, 0.02), seed=1)
+    guard = box((0.2, -0.13, -0.02), (0.23, 0.13, 0.02), seed=2)
+    blade = box((0.23, -1.0, -0.006), (1.0, 1.0, 0.006), n=1500, seed=3)
+    blade[:, 1] *= 0.035 * (1.0 - 0.7 * (blade[:, 0] - 0.23) / 0.77)          # tapers toward the tip
+    return np.concatenate([handle, guard, blade])
+
+
+def axe():
+    """Along x: the butt at 0, a haft to 1.0, the head on one side near the far end."""
+    haft = box((0.0, -0.02, -0.02), (1.0, 0.02, 0.02), n=900, seed=4)
+    head = box((0.78, -0.02, -0.015), (0.95, 0.30, 0.015), n=700, seed=5)
+    return np.concatenate([haft, head])
+
+
+def staff():
+    shaft = box((0.0, -0.015, -0.015), (1.5, 0.015, 0.015), n=1200, seed=6)
+    knob = box((1.4, -0.07, -0.07), (1.5, 0.07, 0.07), n=300, seed=7)
+    return np.concatenate([shaft, knob])
+
+
+def shield():
+    """A round shield in the xy plane, its face bulging toward +z."""
+    rng = np.random.default_rng(8)
+    r, a = 0.4 * np.sqrt(rng.uniform(0, 1, 3000)), rng.uniform(0, 2 * np.pi, 3000)
+    bulge = 0.08 * (1 - (r / 0.4) ** 2)
+    z = bulge + rng.uniform(-0.015, 0.015, 3000)
+    return np.column_stack([r * np.cos(a), 0.8 * r * np.sin(a), z])        # a little taller than wide
+
+
+def turned(points, seed):
+    rng = np.random.default_rng(seed)
+    q, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+    q *= np.sign(np.linalg.det(q))
+    shift = rng.normal(size=3)
+    return points @ q.T + shift, q, shift
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_a_sword_is_held_between_its_guard_and_its_pommel_and_points_along_its_blade(seed: int) -> None:
+    points, q, shift = turned(sword(), seed)                                   # a generated prop lies any way round
+    held = props.grip(points, "blade")
+    assert np.allclose(held["point"], np.array([0.1, 0, 0]) @ q.T + shift, atol=0.035)
+    assert held["axis"] @ (np.array([1.0, 0, 0]) @ q.T) > 0.99
+    assert abs(held["length"] - 1.0) < 0.03
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_an_axe_is_held_low_on_its_haft_and_points_at_its_head(seed: int) -> None:
+    points, q, shift = turned(axe(), seed)
+    held = props.grip(points, "hafted")
+    place = (held["point"] - shift) @ q                                         # back in the axe's own frame
+    assert 0.15 < place[0] < 0.35 and held["axis"] @ (np.array([1.0, 0, 0]) @ q.T) > 0.95
+
+
+def test_a_staff_is_held_below_its_middle_with_its_head_up_and_a_shield_at_the_centre_of_its_back() -> None:
+    points, q, shift = turned(staff(), 3)
+    held = props.grip(points, "pole")
+    place = (held["point"] - shift) @ q
+    assert 0.55 < place[0] < 0.80 and held["axis"] @ (np.array([1.0, 0, 0]) @ q.T) > 0.99    # 45% of 1.5 from the foot
+    points, q, shift = turned(shield(), 4)
+    held = props.grip(points, "shield")
+    place = (held["point"] - shift) @ q
+    assert np.linalg.norm(place[:2]) < 0.03 and place[2] < 0.08                # the middle of the disc, behind the bulge
+    assert held["axis"] @ (np.array([0, 0, 1.0]) @ q.T) > 0.99                  # the face points away from the arm
+    assert abs(held["across"] @ (np.array([1.0, 0, 0]) @ q.T)) > 0.99          # its long side, for the strap
+
+
+def test_a_fitted_prop_sits_on_the_grip_socket_at_its_owners_size() -> None:
+    """The motion step's socket holds a mesh whose grip is the origin and which runs along +Y."""
+    points, _, _ = turned(sword(), 5)
+    local, report = props.fitted(points, "blade", "A longsword held in the right hand.", body_height=1.8)
+    assert report["length_h"] == props.LENGTH["longsword"] and abs(np.ptp(local[:, 1]) - 0.62 * 1.8) < 0.04
+    assert local[:, 1].max() > 0.85 and -0.2 < local[:, 1].min() < -0.05       # blade ahead of the hand, pommel just behind it
+    assert np.abs(local[:, [0, 2]]).max() < 0.3                                # and it runs along Y, nothing sticks far sideways
+
+
+def test_the_words_of_the_brief_say_what_kind_of_thing_it_is_and_how_long() -> None:
+    assert [props.kind_of(text) for text in ("A longsword held in the right hand.", "a two-handed axe", "a wooden staff",
+                                             "A round shield strapped to the left arm", "a wooden bow", "a dagger", "a lantern")] == \
+        ["blade", "hafted", "pole", "shield", "bow", "blade", None]
+    assert props.length_of("a two-handed axe", "hafted") == pytest.approx(0.45 * 1.3)
+    assert props.length_of("a small dagger", "blade") == pytest.approx(0.22 * 0.8)
+    assert props.length_of("a curved scimitar", "blade") == 0.55

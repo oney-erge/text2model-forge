@@ -1,0 +1,122 @@
+"""A prop made on its own: where it is held, which way it points, and how big it is beside its owner.
+
+A character drawn with its sword gives one fused surface, and the sword has to be guessed back out of it (plan, 18 December:
+the parts are lost). A prop generated alone is a clean mesh in no particular pose; before it can ride a hand's socket it
+needs a grip point and a grip direction (``assembly.place_prop`` takes them) and a size relative to the body.
+
+The shape says where the hand goes, by the kind of thing it is:
+
+* a **blade** (sword, dagger) is held on the short side of its guard, its widest cross-section;
+* a **hafted** weapon (axe, mace, hammer, club) is held low on the haft, the long side of its head;
+* a **pole** (staff, spear) is held a little below its middle, head up;
+* a **bow** is held at its middle;
+* a **shield** is strapped at the centre of its back, its face pointing away from the arm.
+
+Pure numpy, vertices only."""
+from __future__ import annotations
+
+import numpy as np
+
+KINDS = ("blade", "hafted", "pole", "bow", "shield")
+_WORDS = {"blade": ("sword", "dagger", "knife", "sabre", "saber", "rapier", "katana", "scimitar", "blade", "cutlass"),
+          "hafted": ("axe", "mace", "hammer", "club", "maul", "pick", "flail", "wand", "torch"),
+          "pole": ("staff", "spear", "lance", "halberd", "pike", "trident", "polearm", "scythe"),
+          "bow": ("bow", "crossbow"),
+          "shield": ("shield", "buckler")}
+# The prop's longest side as a share of its owner's height. A word in the brief can override it (two-handed, long, small).
+LENGTH = {"dagger": 0.22, "knife": 0.18, "sword": 0.55, "longsword": 0.62, "greatsword": 0.78, "axe": 0.45, "mace": 0.40, "hammer": 0.45,
+          "club": 0.42, "wand": 0.20, "torch": 0.30, "staff": 0.95, "spear": 1.10, "halberd": 1.15, "bow": 0.70, "crossbow": 0.40,
+          "shield": 0.38, "buckler": 0.24}
+_DEFAULT_LENGTH = {"blade": 0.55, "hafted": 0.45, "pole": 0.95, "bow": 0.70, "shield": 0.38}
+BINS = 24
+
+
+def kind_of(description: str) -> str | None:
+    """The kind of prop a description names ("a rusty longsword" -> blade), or None."""
+    words = description.lower().replace("-", " ").split()
+    for kind in ("shield", "bow", "pole", "hafted", "blade"):          # "crossbow" before "bow" is the same kind; a "sword staff" is a pole
+        if any(word.strip(".,;") == name or word.strip(".,;").endswith(name) for word in words for name in _WORDS[kind]):
+            return kind
+    return None
+
+
+def length_of(description: str, kind: str) -> float:
+    """The prop's longest side as a share of its owner's height."""
+    text = description.lower().replace("-", " ")
+    length = next((value for name, value in sorted(LENGTH.items(), key=lambda item: -len(item[0])) if name in text), _DEFAULT_LENGTH[kind])
+    if "two handed" in text or "great" in text.split():
+        length *= 1.3
+    if any(word in text.split() for word in ("small", "short", "little")):
+        length *= 0.8
+    return float(length)
+
+
+def _axes(vertices: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    centre = vertices.mean(axis=0)
+    _, _, directions = np.linalg.svd(vertices - centre, full_matrices=False)
+    return centre, directions                                       # rows: longest, middle, thinnest
+
+
+def _profile(vertices: np.ndarray, centre: np.ndarray, axis: np.ndarray) -> tuple[np.ndarray, np.ndarray, float, float]:
+    """How thick the prop is along its long axis: the far reach from the axis in each of BINS slices."""
+    along = (vertices - centre) @ axis
+    off = np.linalg.norm((vertices - centre) - np.outer(along, axis), axis=1)
+    low, high = float(along.min()), float(along.max())
+    index = np.clip(((along - low) / max(high - low, 1e-12) * BINS).astype(int), 0, BINS - 1)
+    radius = np.array([np.percentile(off[index == k], 90) if (index == k).any() else 0.0 for k in range(BINS)])
+    return along, radius, low, high
+
+
+def grip(vertices: np.ndarray, kind: str) -> dict:
+    """Where a prop is held: {point, axis, across, length}. ``point`` is on the prop, ``axis`` is the unit direction the prop
+    runs from the hand (toward the blade, the head, the top, or out of a shield's face), ``across`` a unit direction square
+    to it (a shield's long side, for its strap), ``length`` the prop's longest side."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown kind of prop {kind!r}; one of {KINDS}")
+    vertices = np.asarray(vertices, dtype=np.float64)
+    centre, (longest, middle, thinnest) = _axes(vertices)
+    along, radius, low, high = _profile(vertices, centre, longest)
+    length = high - low
+    at = lambda share: centre + (low + share * length) * longest     # noqa: E731  a point on the long axis
+    if kind == "shield":
+        depth = (vertices - centre) @ thinnest
+        reach = np.linalg.norm((vertices - centre) - np.outer(depth, thinnest), axis=1)
+        middle_part = reach < 0.35 * reach.max()
+        # The face bulges toward whoever it is shown to: the middle sits farther out than the rim on that side.
+        outward = thinnest if depth[middle_part].mean() >= depth[~middle_part].mean() else -thinnest
+        back = float(((vertices - centre) @ outward)[middle_part].min())
+        return {"point": centre + back * outward, "axis": outward, "across": longest, "length": float(length)}
+    if kind == "bow":
+        return {"point": at(0.5), "axis": longest, "across": middle, "length": float(length)}
+    widest = int(np.argmax(radius))
+    share = (widest + 0.5) / BINS                                    # where the guard or the head sits along the prop
+    toward_high = share < 0.5                                        # the long side is the one beyond the widest slice
+    if kind == "blade":
+        if 0.3 < share < 0.7:                                        # no clear guard: the handle is the thinner end
+            ends = radius[: BINS // 5].mean(), radius[-(BINS // 5):].mean()
+            toward_high = ends[0] <= ends[1]
+            point = at(0.08 if toward_high else 0.92)
+        else:
+            point = at(share / 2 if toward_high else (1 + share) / 2)   # halfway between the guard and the pommel
+    elif kind == "hafted":
+        # The head is the widest slice; the haft is the long side behind it. Held 30% of the way up the haft from its butt.
+        toward_high = share >= 0.5
+        point = at(0.3 * share if toward_high else 1 - 0.3 * (1 - share))
+    else:                                                           # pole: a little below the middle, the head (widest) up
+        toward_high = share >= 0.5
+        point = at(0.45 if toward_high else 0.55)
+    return {"point": point, "axis": longest if toward_high else -longest, "across": middle, "length": float(length)}
+
+
+def fitted(vertices: np.ndarray, kind: str, description: str, body_height: float) -> tuple[np.ndarray, dict]:
+    """The prop sized for its owner and moved so its grip is the origin and it runs along +Y, as the motion step's grip
+    socket expects (``retarget_humanoid_motion._create_club``): (vertices, {scale, length_h, kind})."""
+    vertices = np.asarray(vertices, dtype=np.float64)
+    held = grip(vertices, kind)
+    scale = length_of(description, kind) * body_height / max(held["length"], 1e-9)
+    y = held["axis"]
+    x = held["across"] - (held["across"] @ y) * y
+    x /= np.linalg.norm(x)
+    z = np.cross(x, y)
+    local = (vertices - held["point"]) @ np.stack([x, y, z], axis=1) * scale
+    return local, {"scale": float(scale), "length_h": length_of(description, kind), "kind": kind}
