@@ -4,7 +4,85 @@ When the color of a shield changes, the part keeps its name and the same attachm
 
 This is an experimental interface to the existing [part and motion contracts](../src/text2model_forge/articulation/contracts.py). Its commands produce proposals and local previews. They have no access to Studio approvals or release confirmation.
 
-## A working example
+## The editable character
+
+The [program](../examples/asset-language/armour/start.forge) describes an armoured dwarf with a sword, shield and blue cape. The [requests](../examples/asset-language/armour/requests.json) change one property or action at a time. The source and all five edits are included. The examples use PowerShell 7 from a checkout with the development environment active.
+
+```powershell
+$work = Join-Path $env:TEMP (New-Guid)
+$kit = Join-Path $work 'guardian'
+python scripts/armour_demo.py --out $kit
+python -m pytest tests/test_armour.py -q
+```
+
+The command writes numbered programs, GLBs, receipts, patches and `history.json`. Revision 0 is the original. Revision 1 has a red cape, 2 has a mace, 3 walks more slowly, 4 jumps after the walk and 5 has a spiked helmet. Selecting an earlier GLB and its program undoes all later changes. The demo rebuilds each parent and compares its bytes to check that undo works.
+
+### Change the character
+
+With the configured local model available, run the full text regression or issue an independent request. The first command tests the exact example. It stops and saves a different answer for inspection. The other commands create a new branch of the history.
+
+```powershell
+python scripts/armour_demo.py --live --out "$work/live"
+python -m text2model_forge program ask --armour "$kit/0.json" "Trade his sword for a flamberge." --out "$work/blade.json"
+python -m text2model_forge program edit "$kit/0.json" "$work/blade.json" --out "$work/new.json"
+python -m text2model_forge program preview --armour "$work/new.json" --out "$work/new.glb"
+```
+
+To start over, use `program draft --armour "An armoured guard with a copper beard and a sword. Walk forward." --out guard.json`. Read the resulting program before previewing it. To work offline, copy `start.forge`, edit the text directly and run the same preview command. A patch requires the exact parent revision on its first line.
+
+The [sentry](../examples/asset-language/armour/sentry.forge) is a second program written by hand. This character carries a flamberge and wears a visor. There is no shield or cape. The sentry jumps first, stands still for half a second and walks forward. Use this example to check that changing the order of the actions changes the motion.
+
+```powershell
+python -m text2model_forge program preview --armour examples/asset-language/armour/sentry.forge --out "$work/sentry.glb"
+```
+
+| Slot | Supported changes |
+| --- | --- |
+| Body and head | One armoured biped with a beard or visor. Eye nodes have their own geometry. |
+| Helmet | Horned, plain, spiked or absent |
+| Weapon and shield | Sword, flamberge or mace in the right hand. Optional round shield on the left forearm. Both can be omitted. |
+| Cape | Optional pleated cloth. Seven joints produce a baked motion. |
+| Color | Hex sRGB on the main finish of each part. Trim has its own material. |
+| Movement | Walk, wait and jump. Effective duration must be 0.4 to 12 seconds and 0.72 to 1.25 seconds for a jump. A rate of 0.75 stretches a two second walk to 2.667 seconds. |
+
+The [compiler](../src/text2model_forge/asset_language/biped.py) generates the mesh and motion from the parameters. Most plates move as rigid objects on a joint hierarchy. During stance, a two segment leg reaches the fixed foot position. The jump uses 9.81 m/s² during flight. Cape joints follow the action. This model has no cloth collision solver. It does not fit an arbitrary image, infer an arbitrary skeleton or generate a flail simulation.
+
+### Inspect the files independently
+
+Use Blender 4.5 with the following check. It samples the imported clips at 60 Hz and checks foot support, grip, scale, eye location, cape stretch and ten pairs of equipment and body surfaces. It compares the shared poses between revisions. The test has fixed expectations for this example.
+
+```powershell
+$blender = "$HOME/Text2ModelForgeRuns/tools/blender-4.5.17-windows-x64/blender.exe"
+& $blender -b --factory-startup --offline-mode --python-exit-code 1 --python scripts/check_armour_blender.py -- $kit "$work/blender.json"
+if ($LASTEXITCODE) { throw 'Check the Blender report' }
+```
+
+The optional HTML viewer embeds the actual files, source and animation tracks. Build it with Node and open the result locally. Drag to rotate. Use the slider to pause at takeoff and the revision list to compare earlier changes. The viewer follows the character. The GLB retains forward travel.
+
+```powershell
+npm install --prefix "$work/web" --no-audit --no-fund three@0.180.0 esbuild
+$env:NODE_PATH = "$work/web/node_modules"
+node examples/asset-language/review/build.cjs $kit "$work/Vanguard.html"
+```
+
+### Import in Unity
+
+Use the [isolated project](../examples/asset-language/unity/) for animated GLBs. The older Unity smoke project tests sprite sheets. The following command requires a licensed Editor and package access for glTFast. It stages files in a new folder, verifies the source hashes and runs the Editor with graphics enabled for the six captures.
+
+```powershell
+$editor = 'C:/Program Files/Unity/Hub/Editor/6000.5.3f1/Editor/Unity.exe'
+$project = "$work/UnityGuardian"
+& ./examples/asset-language/unity/Stage-ForgePreview.ps1 -Kit $kit -Destination $project
+$arguments = '-batchmode -quit -projectPath "' + $project + '" -executeMethod ForgePreview.Import -logFile "' + $work + '/editor.log"'
+$process = Start-Process -FilePath $editor -ArgumentList $arguments -PassThru -Wait -WindowStyle Hidden
+if ($process.ExitCode) { throw "Editor exited with $($process.ExitCode). See $work/editor.log" }
+$report = Get-Content "$project/Evidence/report.json" -Raw | ConvertFrom-Json
+if (!$report.passed -or $report.revisions.Count -ne 6) { throw 'Import checks failed' }
+```
+
+Open `Assets/ForgePreview.unity` and press Play. Arrow keys select versions and Space pauses. Inspect the six screenshots in `Evidence` and check camera angle, shadow, hue and grip visually. A licence error before import leaves this test open. A successful C# compilation alone cannot establish playback.
+
+## The hinged chest
 
 Run the first example from the repository root with the Forge environment active, using a new file name for each output. It runs on the CPU without calling a language model.
 

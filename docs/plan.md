@@ -4,6 +4,10 @@ Updated 19 December 2026. The repository has one plan, with the dated measuremen
 
 | To find | Open |
 | --- | --- |
+| Run the editable character and check the export | [Forge programs and the armoured biped](asset-language.md#the-editable-character) |
+| Worker instructions, assigned files, outputs and stop conditions | [Character integration](design/character-integration.md) |
+| Model sizes, memory, data sources and the 20 GPU hour pilot | [Model comparisons](design/model-comparison.md) |
+| Commands and controls for T1, T2, T3 and Hugging Face | [Training and evaluation](design/training-experiments.md) |
 | Every training run, its numbers and its decision | [training log](training-log.md) |
 | The whole method reviewed stage by stage, what is proven, what is missing, options (18 December) | [method review](method-review-2026-12-18.md) |
 | How we got here: exam passes one and two, the revisions of 16 to 18 December, work orders W1 to W8 | [record of December](plan-record-2026-12.md) |
@@ -27,13 +31,23 @@ The [experimental language](asset-language.md) names parts, their physical behav
 
 ## What works on 19 December 2026
 
+Start with the [armoured biped](asset-language.md#the-editable-character). The local model selected a design from a small set of parts. The new compiler built the geometry, joints, materials and motion directly from the program. The original and five edits produced six GLBs. Repeating the model calls reproduced the six files byte for byte on this machine. Replaying the stored programs also recovered all six versions.
+
+The cape changed color, a mace replaced the sword, the walk slowed down, a jump followed the walk and the helmet gained spikes. Blender replayed 966 samples across those versions. The browser played the actual GLBs. The Unity project and both scripts are ready for the import test. On this machine the Editor returned 198 before import because the licence was inactive.
+
+On ten development requests, the [constrained reader](design/character-integration.md#4-check-the-entire-motion-and-compare-edit-readers) made ten exact edits and the general reader made four. Both used the same model and character. This is one designed example. It uses a common skeleton and known attachment points. It bypasses image reconstruction, automatic skin weights, diffusion painting and learned motion. Keep this path for supported designs and as a source of known answers for the experiments. A supplied picture, different body, two handed grip or arbitrary clothing still needs the general pipeline.
+
 The third [ten-brief test](plan-record-2026-12.md) produced nine animated files, although none passed every recorded requirement. The number includes faulty reviews and cannot stand in for a visual acceptance rate.
 
 The experimental branch (`work/asset-language`) adds a program compiler, scoped edits, a local model interface and GLB previews. The user can request an animated chest, change the lid color and check the resulting motion. Blender reimport preserved the hinge and base at all 73 samples. A separate test on a saved robot changed the forward hip speed from 0.730 to 0.547 m/s for an example target of 0.55. The walk interval was identified manually and the four remaining clips were preserved.
 
-The first textured dwarf in `w6pc-dwarf` retained both embedded images through D9, including the visible eyes. Its axe tore away in the D4 shoulder test and in the exported swing. D10 returned it to geometry and the new candidate failed D3. Keep the earlier surface and fix the attachment before spending another reconstruction.
+The first textured dwarf in `w6pc-dwarf` retained both embedded images through D9, including the visible eyes. Its axe tore away in the D4 shoulder test and in the exported swing. D10 returned it to geometry. The replacement failed D3 on iteration 3 and passed cleanup on iteration 4. Passing cleanup alone says nothing about the grip.
+
+The branch includes the changes through `0ba555e`. D8 can skip repainting a generator surface, D3 remeshes the working copy on the first attempt, animation labels and unmet requirements reach delivery, and the separate equipment path checks materials, background and gross shape. Verify all these changes with a fresh character before closing the work orders.
 
 ## Libraries, measurements and decisions
+
+The [comparison tables](design/model-comparison.md) separate parameter counts, checkpoint sizes, inference memory and training data. The [cleanup comparison](design/character-integration.md#compare-the-working-mesh) found damage to the knight and wizard during voxelization. D2 itself also needs a check before and after export. Keep the working mesh separate from the textured model that ships.
 
 The timings here are observations from saved runs on one RTX 5090. The three raw comparisons used the same cutouts for both generators. The seeds, model settings and output budgets differed from those used for the [earlier measurements](plan-record-2026-12.md).
 
@@ -62,6 +76,8 @@ The highest priority is preserving the right geometry and attachments through a 
 
 ## Training and Hugging Face
 
+Follow the [P5 and P6 instructions](design/training-experiments.md) for the runs, splits and packaging. Use the [20 hour limit](design/model-comparison.md#an-experiment-limited-to-20-gpu-hours) for the separate grip experiment. Its first timed trial counts against the training allowance. The longer T2 and T3 comparisons have separate budgets. Keep a single training or heavy inference job on the GPU at any time.
+
 Use [the release audit](../scripts/motion_release_audit.py) on the actual index, evaluation folders and staged checkpoint. The [training log](training-log.md) records the experiments. Development scores, performance on new rigs and owner preference answer separate questions.
 
 | Track | Current evidence and remaining gap | Next experiment and budget reference |
@@ -80,13 +96,14 @@ The staged T2 submission is still at 50,000 steps with a different training mani
 | Order | Work | Acceptance |
 | --- | --- | --- |
 | S0a, S0b | Finish the textured character test. The experimental checkout selects TRELLIS.2 for animated bodies, InstantMesh for separate equipment and automatic separation on supported text briefs on this machine. | Dwarf, wizard and knight complete with measured grips and visible faces. Preserve explicit overrides and the small card route. |
-| S0c | Separate the rigged master from repainting. Keep the fallback available when skin transfer fails. | No discarded repaint on the native texture route. Record the exact D2 evidence and D8 intermediate separately. |
+| S0c | Test the implemented repaint skip on fresh runs and the painted route when sprites are requested. | Identify the selected D2 input. A failed transfer with no repaint must request the painted path and a new D8. |
+| S0g, S0h | Repeat the dwarf shoulder pose with separate equipment. Compare the saved and fitted carrier on the same input. | Verify an intact weapon, correct hand and forearm, positive winding and no lost body parts in the final clip. |
 | S0d to S0f, P2 | Set a delivery triangle budget, bound thin prop memory and time, compare topology on the geometry copy and inspect chain mail. | D3 accepts a sound asset without hiding a hole. A failed thin part gets a local retry or an identified procedural replacement. |
 | S10 | Review the exact D9 assembly against the full D0 spec. The branch adds source and image hashes and removes impossible routes. | Run the saved knight with present, absent, malformed and stale props. A missing view requests a new render. It never asks for a new body. |
 | S11, S12, S7 | Share one D0 spec, retain equipment IDs and hashes and report missing parts. Add color and backdrop checks, geometric tests and best candidate selection for each type. | For every carried ID, show its material, joint, primitive range, bend and grip trace. A two-handed axe needs a second hand constraint. Missing contact evidence cannot count as a pass. |
 | S1, S8, R5 | Label actions and map times through blending. Check stance, sliding, counts and order, including a left-handed attack. | Each requested phase has a measured interval and a worst frame. A missing second step or wrong hand fails the action. |
 | S3, S9, R1 | Compare the visible face on the approved concept and the final file. Treat a visor, side view or missing observation separately. | Detect wrong or missing eyes despite a matching hat. Preserve intended faceless designs. |
-| S2, S4 to S6, R2, R3 | For repaint only, remove motion text, align reference depth and pose, expose strength and transfer local pixels into UVs. | Compare the unpainted source and repaired region at fixed seed. Keep original detail elsewhere. Test the registration before tuning strength. |
+| S2, S4 to S6, R2, R3 | Verify the motion text filter. For repaint only, align reference depth and pose, expose strength and transfer local pixels into UVs. | Compare the unpainted source and repaired region at fixed seed. Keep original detail elsewhere. Test the registration before tuning strength. |
 | PE | Bind the program to the Studio run and immutable version history. Keep the ID through D3 changes, record triangle correspondence and invalidate dependent recipes only. | Change a cape, swap a weapon, retime a walk into a jump and undo each edit. Reimport in Unity and verify untouched data. |
 | P0 | Use the ten fixed briefs to measure improvement once the focused cases work. | Report false approvals, regressions, runtime, memory and owner judgment. The product claim needs 8/10 clean. |
 | P3, P4 | Simulate pinned cloth, secondary chains and hair. Map fitted wolf and dragon joints by family. | Demonstrate collision and stretch limits, bake to bones and replay the wolf and dragon on unseen motions. |
