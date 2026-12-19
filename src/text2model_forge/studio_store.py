@@ -153,6 +153,8 @@ class StudioStore:
 
     def load(self, run_id: str) -> StudioRun:
         path = self.run_root(run_id) / "run.json"
+        # Looked for under the lock: on Windows run.json can be missing for a moment while save() swaps it in, and a
+        # check made outside the lock reported an existing run as unknown (19 December, under a GPU run's load).
         if not path.is_file():
             raise FileNotFoundError(f"unknown studio run: {run_id}")
         with self._lock:
