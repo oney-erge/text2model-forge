@@ -179,6 +179,7 @@ stage reads. Today's D4 work (carried pieces, weld cut, volume weights) becomes 
 | --- | --- | --- | --- |
 | **P0** | **The yardstick.** Ten briefs through `make`, F3 run on each delivered file, one picture sheet a run. First pass on today's chain as the baseline | a table and ten sheets; rerun after every phase | 1 day, 3 h GPU a pass |
 | **P1** | **Armed people through the spine.** D0 writes the sheet; the concept is empty-handed with arms clear; each prop is made apart and placed on its socket; typed binding replaces guessing | knight, dwarf, goblin: every prop's rigid error 0 in every action, and the sheets | 3 to 4 days. Open: the edit model's quality on "same character, empty hands" |
+| **PE** | **Editing: change one thing, keep the rest** (the block below the progress tables). Paint, equipment and grip edits land with P1; the picture edit with the edit model; motion reshaping after foot pinning | "same elf, blonde" in 2 minutes with the mesh's hash unchanged; a shield swapped with the body's hash unchanged; a swing measurably larger with feet and prop still passing | about 4 days on top of P1. Open: the edit model on this machine; the reshaped swing |
 | **P2** | **One kind of geometry.** Every piece made solid the same way; real separate parts stay (the mage's shoes); the TRELLIS.2 holes | mage and TRELLIS.2 knight finish; no holes | 1 to 2 days |
 | **P3** | **Cloth, hair, beards.** Declared as cloth or chains, simulated, baked to bones a GLB can carry | a cape and a robe that swing and do not tear, measured | 2 to 3 days. Open: the bake route into a GLB |
 | **P4** | **Families.** Quadruped, dragon and bird skeletons fitted to a generated mesh | one wolf and one dragon made, rigged and moving | about a week; unproven |
@@ -212,6 +213,32 @@ What it changes: four of the five stops are rules that stop the wrong thing (one
 asked for). They are a day's work and come first, before P1's larger units: **(a)** a character's real separate parts go through D3, D4 and D7
 (this is P2's first half), **(b)** a standard clip that fails is left out and said so, the requested action decides. Then P1, whose proof now
 includes the wizard: one staff, one owner, the second hand follows it.
+
+**Editing: change one thing, keep the rest (owner, 19 December).** Asked: keep the elf exactly and make her blonde; add or change a shield;
+change how a weapon is held; make an attack heavier or a swing larger. **What exists today is redo, not edit:**
+
+| Edit | Today | Why it is not an edit |
+| --- | --- | --- |
+| The picture ("same elf, blonde") | at a gate you reject or "edit" with a comment and the concept is drawn again from text with new seeds | a new elf, similar by prompt. The image-edit workflow (`studio_comfy.qwen_image_edit_2511_workflow`) and the mode "revise the existing image" are written and **called nowhere**; the edit model is not installed on this machine |
+| Equipment (add, swap, remove) | redo the whole character | the equipment is part of the body's mesh |
+| How it is held | not possible | the same |
+| Motion ("heavier", "larger swing") | ask again in other words; steps carry an action, a count, what is held and a style | no measure of size, weight or speed, and nothing reruns motion alone on a finished character |
+
+**The design: one request, routed to the smallest stage that can do it, everything else kept by its hash.** `make --edit RUN "make her blonde"`
+(and the same box in the Studio): the 9B reads the request against the part list and picks the row.
+
+| Edit | Done by | Kept | Time | Comes with |
+| --- | --- | --- | --- | --- |
+| Colour, material, hair colour | paint again on the same mesh (D8 paints from text) | mesh, rig, every action | 1 to 2 min | first; needs only the edit command |
+| Equipment: add, swap, remove | make that prop alone, attach it | the body untouched | 2 to 8 min | P1 |
+| How it is held: which hand, where on the handle, the angle, one hand or two | the attach numbers, from words | everything | seconds | P1 |
+| The body's shape (a hood, a longer beard) | the edit model changes the approved picture; the judge checks the change is there **and the rest is the same**; geometry, rig again; the same actions reapplied | identity as far as the edit model holds it | about 10 min | the edit model, which P1 also needs for "same character, empty hands" |
+| Motion: another action | the director | the character | about a minute | the edit command |
+| Motion: the same action, heavier, larger, slower | a heavier clip from the library when there is one; else the clip reshaped: turn of the swinging joints scaled about their middle pose, time stretched, a hold before the strike; then the measured checks (feet, prop, no pass-through) | the character | under a minute | after foot pinning |
+
+Every edit is a new version that names its parent; going back is choosing the parent. **Honest limits:** a shape edit makes a new mesh, and
+image-to-3D does not promise the unedited parts come out identical; the reshaped swing is unproven. Size: about four days on top of P1.
+Needs: the edit model (about 20 GB; licence to confirm before the download).
 
 **Why the motion does not look smooth (owner's question, 18 December, measured on the five delivered files):**
 
