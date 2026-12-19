@@ -41,6 +41,13 @@ dialog pre{max-height:60vh;overflow:auto}dialog .line{gap:50px}#full{font-size:1
 @media(max-width:820px){.layout{display:block}.view{min-height:57svh}.brand small,header small{display:none}aside{padding:20px 5%;border:0;border-top:1px solid var(--line)}header{height:63px}.bar{gap:11px}#steps{display:grid;grid-template-columns:1fr 1fr;gap:4px}#steps button{font-size:14px;padding:9px 5px;gap:7px}h1{font-size:36px}p{margin-bottom:15px}.tools{top:12px}.tools button{padding:6px 10px}#status{bottom:8px}}
 @media(min-width:821px){.layout{height:calc(100svh - 76px);flex:none}.stage{height:100%;min-height:0}.view{min-height:300px}aside{height:100%;overflow:auto}.tools{top:12px}}
 @media(min-width:821px) and (max-height:850px){header{height:54px}.layout{height:calc(100svh - 54px)}aside{padding:16px 22px}h1{font-size:35px}p{font-size:13px;margin:0 0 12px}#steps{gap:2px;margin:0 0 12px}#steps button{padding:7px 9px}.line{margin-bottom:8px}.details{padding-top:12px}pre{max-height:110px;overflow:auto;margin:8px 0}.bar{padding:10px 4%}.tools button{padding:6px 10px}#save{padding:6px 12px}}
+#editor{width:min(90vw,740px)}#editor p{margin:10px 0}#editor .row{flex-wrap:wrap;gap:7px}
+#editor button{padding:7px 10px;font-size:13px}
+#code,#ask{width:100%;background:#0c1319;color:#d8ebe3;border:1px solid #44545e;border-radius:7px;padding:12px;font:13px/1.6 Consolas,monospace;margin:9px 0}#code{resize:vertical;height:36vh;min-height:160px}
+#compile,#edit{background:var(--gold);border-color:var(--gold);color:#17212a;font-weight:650}
+#edit{font-size:13px;padding:6px 10px}#editError{color:#ffad90;overflow-wrap:anywhere}#editor label{font-size:13px;color:var(--mute)}
+#tint{vertical-align:middle;padding:0;border:0;background:none;width:32px;cursor:pointer}
+#steps button[aria-pressed=true]{border-color:#8a713d}
 </style>
 </head>
 <body>
@@ -59,7 +66,7 @@ dialog pre{max-height:60vh;overflow:auto}dialog .line{gap:50px}#full{font-size:1
 <input aria-label="Animation time" id="scrub" type="range" min="0" max="1" step="0.001" value="0"></div></div>
 </section>
 <aside>
-<small>01 &nbsp; / &nbsp; Armoured biped</small><h1>Vanguard</h1><p>A dwarf guard in teal plate with a copper beard, a round shield and a travelling cape.</p>
+<div class="line"><small>01 &nbsp; / &nbsp; Armoured biped</small><button id="edit" hidden>Edit character</button></div><h1 id="title">Vanguard</h1><p id="summary">A dwarf guard in teal plate with a copper beard, a round shield and a travelling cape.</p>
 <div class="line"><h2>Revision history</h2><div class="row"><button id="undo">← Undo</button><button id="redo">Redo →</button></div></div>
 <div id="steps"></div>
 <div class="details">
@@ -68,5 +75,13 @@ dialog pre{max-height:60vh;overflow:auto}dialog .line{gap:50px}#full{font-size:1
 </aside>
 </div>
 <dialog id="info"><div class="line"><h2>Current Forge program</h2><button id="close">Close</button></div><pre id="full"></pre><button id="download">Save program</button></dialog>
+<dialog id="editor">
+<div class="line"><h2 id="editing">Edit character</h2><button id="cancel">Cancel</button></div>
+<p>Edit any line or use a shortcut. Each build keeps the parent version.</p>
+<div class="row"><button id="blade">Flamberge</button><button id="visor">Visor</button><button id="spikes">Spiked helmet</button><button id="jump">+ Jump</button><label>Cape <input type="color" id="tint" aria-label="Cape color"></label></div>
+<textarea id="code" aria-label="Forge source" spellcheck="false"></textarea>
+<input type="text" id="ask" maxlength="400" aria-label="Local model edit" placeholder="Optional local model request, e.g. Make the sword a mace." hidden>
+<div class="row"><button id="compile">Build revision</button><button id="reset">Reset draft</button><label>Save your GLB and program before reloading.</label></div>
+<p id="editError" role="alert"></p></dialog>
 </main><script id="payload" type="application/json">__DATA__</script><script>__PLAYER__</script>
 </body></html>
