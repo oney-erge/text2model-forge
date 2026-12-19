@@ -145,8 +145,25 @@ dragons or a licence they can ship. It is useful, and it is not a state-of-the-a
 | A walk whose loop fails is handed over as made, and said so (ab64bda) | the barbarian's stop |
 | The judge is not asked again when it repeats its complaint word for word (f655c72) | 11 of 20 retries in nine makes repeated it exactly (all six at D7, four of six at D4) |
 
-**Third exam pass running since 11:41** (`m4-queue/w6p4_queue.py`, ten two-legged briefs fresh, pausable, holds the PC awake; table
-`w6-rigging/ten-brief-exam-pass3.md`). Expected: the elf still stops at motion (left-hand bow, P1). Every queue must call `keep_awake.hold()`.
+**Third exam pass (19 December, 11:41 to 13:55; `w6-rigging/ten-brief-exam-pass3.md`; pictures in the artifact "Forge exam pictures"):
+9 of 10 two-legged characters delivered** (baseline 5, second pass 7), none with every check met.
+
+| Result | Characters |
+| --- | --- |
+| Delivered, carried things solid in motion | dwarf, knight (6.1 min, was 15), goblin, barbarian |
+| Delivered, a measured fault | wizard (staff 0.0074), skeleton warrior (shield 0.0103); limit 0.004 |
+| Delivered, something wrongly taken for a carried piece and torn | farmer (dress, 0.39), mage (sleeve, 0.21), robot (0.048) |
+| Stopped | elf: bow in the left hand, at motion |
+
+Found during the pass and fixed (the props branch, merged as 70e9a8c): carried pieces are looked for only on a body that holds something
+drawn; one weapon in either hand reaches motion; "empty hands" is the pose and "bare arms" are uncovered, not missing (they cost the
+barbarian two trips back to his concept). Cleanup's before and after views now use one camera (792aad7; an unchanged dwarf read 16% changed).
+
+**P1, props made apart, merged 19 December (cdcdf3d to 70e9a8c), first live test running** (`m4-queue/w6pa_queue.py`, knight and elf with
+`make --props apart`): the brief is compiled once; each weapon and shield is made as a static asset from its own words; the run's spec
+becomes the empty-handed body after D0 (the full spec stays in D0's file, which motion reads); checks on carried items move to D10;
+delivery joins each prop wholly to its hand or forearm bone before the character is measured and shown. Every queue must call
+`keep_awake.hold()`.
 
 This section is the plan from here on. The sections below it are the record of how we got here.
 
