@@ -335,3 +335,28 @@ def test_a_prop_made_apart_is_bundled_beside_the_characters_bundle_never_inside_
     assert prop_folder(None, tmp_path / "workspace", "p") == tmp_path / "workspace" / "props" / "p"
     source = (Path(__file__).resolve().parents[1] / "src/text2model_forge/cli_make.py").read_text(encoding="utf-8")
     assert "target = prop_folder(args.out, store.workspace, prop_id)" in source
+
+
+def test_a_prop_is_asked_for_in_a_hard_material_of_its_owner_and_never_of_cloth() -> None:
+    """"A round shield" alone was drawn green on the green backdrop (19 December)."""
+    from text2model_forge.make import PROP_ALONE, prop_brief
+
+    assert prop_brief("A round shield strapped to the left arm", ["metal", "leather"]) == f"A round shield of metal, {PROP_ALONE}"
+    assert prop_brief("A wooden bow held in the left hand", ["cloth", "metal"]) == f"A wooden bow, {PROP_ALONE}"
+    assert prop_brief("A bow held in the left hand", ["cloth", "leather"]) == f"A bow, {PROP_ALONE}"
+    assert prop_brief("An iron mace", ["steel"]) == f"An iron mace, {PROP_ALONE}"
+
+
+def test_props_use_the_machines_default_generator_whatever_the_character_uses(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from text2model_forge import settings
+    from text2model_forge.cli_make import _prop_backend
+
+    args = SimpleNamespace(profile="advanced", prop_geometry=None, geometry="trellis2.4b")
+    config = {"stages.D2.prop_backend": ""}
+    monkeypatch.setattr(settings, "resolve_settings", lambda profile: config)
+    assert _prop_backend(args) is None
+    config["stages.D2.prop_backend"] = "instantmesh.large"
+    assert _prop_backend(args) == "instantmesh.large"
+    args.prop_geometry = "hunyuan3d"
+    assert _prop_backend(args) == "hunyuan3d"

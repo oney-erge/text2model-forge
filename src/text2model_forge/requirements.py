@@ -42,7 +42,9 @@ _PRESENTATION = re.compile(
     r"|[at]-pose|(?:whole|full)[\s-]+body|stand(?:s|ing)?\s+upright|arms\s+(?:out|away)"
     # Empty hands are how the figure is drawn, not a state of the character: "empty hands" became "the barbarian is
     # empty", which no picture shows, and the final review sent a delivered barbarian back to his concept (19 December).
-    r"|empty[\s-]+hand(?:s|ed)?)\b",
+    r"|empty[\s-]+hand(?:s|ed)?"
+    # How a prop made apart is asked for: "the object alone ... whole object visible" reached a prompt as "alone style".
+    r"|(?:object\s+)?alone|whole\s+object|plain\s+background)\b",
     re.I,
 )
 # What a character is, not what it is made of: "a tall human knight" became "the character is made of human", which no
@@ -441,6 +443,14 @@ def _merge_shades(requirements: list[Requirement], figure: bool) -> list[Require
     return out
 
 
+def without_animation_words(text: str) -> str:
+    """``text`` without the list of animations to make, which ``make`` adds to the must-haves. It is an instruction for
+    the motion step; a picture or paint model reads it as something to draw (19 December)."""
+    out = re.sub(r"\bAnimation clips required\s*:[^.;\n]*[.;]?[ \t]*,?[ \t]*", "", text, flags=re.I)
+    out = re.sub(r"\bMust[- ]have(?:\s+features)?\s*:\s*(?=$|\n)", "", out, flags=re.I)
+    return re.sub(r"\n{3,}", "\n\n", out).strip(" \n,")
+
+
 def build_requirements(
     brief: str, extracted: list[ExtractedRequirement] | None, *, must_have: str | None = None,
     equipment: list[Any] | None = None, figure: bool = False, title: str = "",
@@ -585,7 +595,7 @@ def build_requirements(
         add(_requirement("state", noun or "object", value="empty", source="empty", origin="code", figure=figure))
 
     # A must-have the model did not turn into anything still has to be judged.
-    visible_must_have = re.sub(r"\bAnimation clips required\s*:[^.;\n]*\.?", "", must_have or "", flags=re.I)
+    visible_must_have = without_animation_words(must_have or "")
     for phrase in [p.strip(" .") for p in re.split(r"[;\n]", visible_must_have) if p.strip(" .")]:
         if not any(_norm(r.source) and (_norm(r.source) in _norm(phrase) or _norm(phrase) in _norm(r.source))
                    for r in out):
@@ -603,6 +613,10 @@ def build_requirements(
     if not re.search(r"\b(set|pair|collection|group)\s+of\b", text, re.I):
         out.append(_requirement("single", noun or "object", origin="system"))
     out.append(_requirement("attached", noun or "object", origin="system"))
+    # A figure has a head. A barbarian's concept came without one, the judge passed it and he was delivered headless:
+    # nothing had asked (19 December). A creature of another body plan says so itself and gets no such row.
+    if figure and not any(item.subject == "head" for item in out):
+        out.append(_requirement("part", "head", origin="system", severity="major"))
     return out, dropped
 
 

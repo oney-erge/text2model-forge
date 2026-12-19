@@ -336,15 +336,21 @@ def run_command(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
+def _prop_backend(args) -> str | None:
+    """A body-specific override must never select the worker for a thin prop."""
+    from .settings import resolve_settings
+
+    return args.prop_geometry or resolve_settings(profile=args.profile).get("stages.D2.prop_backend") or None
+
+
 def _with_props_apart(store: StudioStore, coordinator: StudioCoordinator, brief: str, args, overrides: dict) -> dict:
     """``--props apart``: compile the brief, make each weapon and shield on its own (a static make each), and give the
     character's run the list (D9 ``props``) and an empty-handed concept (D1 ``equipment = apart``)."""
     from .studio_models import new_studio_run
-    from .settings import resolve_settings
 
     args.run_id = args.run_id or new_run_id()
     probe = new_studio_run(args.run_id, brief, overrides)
-    separate = args.prop_geometry or resolve_settings(profile=args.profile).get("stages.D2.prop_backend") or args.geometry
+    separate = _prop_backend(args)
     full_spec = coordinator.prepare_assembly(probe, args.image)
     if args.props == "auto":
         from .articulation.sides import PROP_BONES
@@ -354,6 +360,8 @@ def _with_props_apart(store: StudioStore, coordinator: StudioCoordinator, brief:
             return overrides
 
     def make_prop(prop_id: str, prop_brief: str):
+        # Props use the machine's default generator, whatever the character uses: TRELLIS.2's post-processing of a thin
+        # longsword ran 8 minutes and 24 GB of system memory before it was stopped (19 December).
         prop_overrides = build_overrides(profile=args.profile, autonomy=args.autonomy, optimizer=None, animate=None,
                                          intended_use=args.intended_use, must_have=None, geometry=separate,
                                          extra={"budgets": {"max_run_minutes": 12}, "delivery_mode": "static"})

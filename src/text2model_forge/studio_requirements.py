@@ -26,6 +26,7 @@ from .requirements import (
     has_hands,
     is_carried,
     object_noun,
+    without_animation_words,
     without_carried,
 )
 from .studio_models import RepairRecord, StudioQwenReview, StudioRun, StudioStageState
@@ -61,7 +62,7 @@ def composed_concept_plan(run: StudioRun, stage: StudioStageState) -> ConceptPla
     # Weapons and shields made on their own (D0 recorded what they are called): the picture is of the body, so the
     # user's words go in without them. A model draws what it reads, whichever side of "holding" or "no" it is on.
     carried = [noun.strip() for noun in str(run.stage("D0").metrics.get("carried") or "").split(",") if noun.strip()]
-    must_have = (run.must_have_features or "").strip()
+    must_have = without_animation_words(run.must_have_features or "")
     if carried and without_carried(must_have, carried) != without_carried(must_have, []):
         must_have = ""                                              # it is about the prop, which has its own make
     parts.append((body_words(run.description, carried) if carried else run.description).strip().rstrip(".") + ".")

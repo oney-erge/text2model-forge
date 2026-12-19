@@ -194,7 +194,7 @@ backend = "hunyuan3d"
 # for animated bodies without sending thin equipment through that worker.
 character_backend = ""
 # WIRED. "make --props apart" can choose a different worker for its child builds.
-# Empty inherits --geometry or the machine backend. --prop-geometry wins.
+# Empty inherits the machine backend, independent of --geometry. --prop-geometry wins.
 prop_backend = ""
 checkpoint = "hunyuan3d-dit-v2_fp16.safetensors"   # the file Comfy-Org/hunyuan3D_2.0_repackaged ships
 steps = 20
