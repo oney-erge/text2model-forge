@@ -1,12 +1,17 @@
 """Frames of every action of a delivered character, for the delivery board.
 
     blender --background --factory-startup --python render_character_actions.py -- --input character.glb \
-        --output-directory DIR [--frames 5] [--size 384]
+        --output-directory DIR [--frames 5] [--size 384] [--views-directory DIR2]
 
 Sprites were the only pictures the delivery stage showed, and the slowest step of a make (46 seconds to 6 minutes). This
 renders the delivered file itself: each action at evenly spaced times, from a three-quarter view framed on that action's
 whole motion (a robot that walked forward and jumped left a frame fixed on its rest pose, 19 December), with the paint shown. Writes ``DIR/<action>_<k>.png`` and ``DIR/index.json`` ({"actions": {name: [files]}, "size"}).
-The board is put together by the caller (Blender's Python has no PIL)."""
+The board is put together by the caller (Blender's Python has no PIL).
+
+With ``--views-directory`` it also writes the delivered character standing (the first moment of its idle) from the front,
+three-quarter, right side and back, and lists them under "views" in the index: the final review judges these. Until 19
+December it judged the paint stage's pictures of the body, so a knight whose sword and shield were joined at delivery was
+sent back to be redrawn "with the sword and shield"."""
 from __future__ import annotations
 
 import argparse
@@ -25,6 +30,8 @@ def main() -> int:
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--frames", type=int, default=5)
     parser.add_argument("--size", type=int, default=384)
+    parser.add_argument("--views-directory", type=Path)
+    parser.add_argument("--views-size", type=int, default=768)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     args.output_directory = args.output_directory.resolve()      # Blender reads a relative render path from the drive's root
     args.output_directory.mkdir(parents=True, exist_ok=True)
@@ -104,7 +111,28 @@ def main() -> int:
             bpy.ops.render.render(write_still=True)
             files.append(name)
         index[action.name] = files
-    (args.output_directory / "index.json").write_text(json.dumps({"actions": index, "size": args.size}, indent=1), encoding="utf-8")
+    views: dict[str, str] = {}
+    if args.views_directory is not None:
+        folder = args.views_directory.resolve()
+        folder.mkdir(parents=True, exist_ok=True)
+        standing = bpy.data.actions.get("idle") or (sorted(bpy.data.actions, key=lambda item: item.name) or [None])[0]
+        armature.animation_data.action = standing
+        if standing is not None:
+            scene.frame_set(int(standing.frame_range[0]))
+        low, high = bounds_now()
+        centre, reach = (low + high) / 2, max(high - low) * 1.75
+        scene.render.resolution_x = scene.render.resolution_y = args.views_size
+        # The character faces -Y, so the front camera stands at -Y; "right" is the side the static judge views call right.
+        for name, direction in (("front", (0.0, -1.0, 0.08)), ("quarter", (0.55, -1.0, 0.15)), ("right", (1.0, 0.0, 0.08)),
+                                ("back", (0.0, 1.0, 0.08))):
+            look = Vector(direction).normalized()
+            camera.location = centre + look * reach
+            camera.rotation_euler = (look * -1).to_track_quat("-Z", "Y").to_euler()
+            scene.render.filepath = str(folder / f"{name}.png")
+            bpy.ops.render.render(write_still=True)
+            views[name] = str(folder / f"{name}.png")
+    (args.output_directory / "index.json").write_text(
+        json.dumps({"actions": index, "size": args.size, "views": views}, indent=1), encoding="utf-8")
     return 0
 
 

@@ -249,3 +249,16 @@ def test_a_weapon_in_either_hand_reaches_motion() -> None:
     check = pipeline[pipeline.index("weapons = [item for item in run.spec.equipment if item.category == \"weapon\"]\n            if len(weapons) > 1"):]
     check = check[:check.index("raise RuntimeError")]
     assert "left" not in check and "len(weapons) > 1" in check
+
+
+def test_the_action_renderer_can_show_the_delivered_character_standing_from_four_sides() -> None:
+    """The final review judged the paint stage's pictures of the body, never the delivered file: a knight whose sword and
+    shield were joined at delivery was sent back to be redrawn "with the sword and shield" (19 December). The renderer
+    of the delivered file can now write the four standing views that review needs (run live on that knight's file); the
+    pipeline's use of them is plan order S10. A relative output folder is resolved: Blender wrote one to the drive's root."""
+    script = (ROOT / "resources/adapters/render_character_actions.py").read_text(encoding="utf-8")
+    assert 'parser.add_argument("--views-directory", type=Path)' in script
+    assert '("front", (0.0, -1.0, 0.08)), ("quarter", (0.55, -1.0, 0.15)), ("right", (1.0, 0.0, 0.08))' in script
+    assert '"views": views' in script
+    assert "args.output_directory = args.output_directory.resolve()" in script
+    assert "folder = args.views_directory.resolve()" in script
