@@ -158,6 +158,19 @@ def _correction_text(review: Any) -> str:
     return text[:900]
 
 
+def _repeats_itself(stage: Any, review: Any) -> bool:
+    """The judge's complaint is word for word the one it made about the attempt before.
+
+    A correction that changed nothing it could see will not change anything on the next try either: in nine makes of
+    18 and 19 December, 11 of 20 retries got the same complaint again (every one at D7, four of six at D4), and each
+    cost a full attempt before the judge shipped the stage anyway."""
+    earlier = [item for item in stage.qwen_reviews if item.iteration < review.iteration]
+    if not earlier:
+        return False
+    previous = max(earlier, key=lambda item: item.iteration)
+    return _correction_text(previous) == _correction_text(review)
+
+
 def evaluate_gate(policy: AutonomyPolicy, stage: Any) -> GateAction:
     """Decide what to do at a stage that is awaiting review.
 
@@ -202,7 +215,7 @@ def evaluate_gate(policy: AutonomyPolicy, stage: Any) -> GateAction:
     unavailable = review_unavailable(review)
     # A stage that escalated already spent its attempts; see retry_escalated_gates.
     spent = bool((getattr(stage, "metrics", None) or {}).get("escalated")) and not policy.retry_escalated_gates
-    can_correct = stage.stage_id != "D10" and not unavailable and not spent
+    can_correct = stage.stage_id != "D10" and not unavailable and not spent and not _repeats_itself(stage, review)
     if can_correct and rejections < policy.max_ai_rejections and (review.issues or review.recommended_changes or review.summary):
         return GateAction(
             kind="reject",
