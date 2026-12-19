@@ -203,6 +203,14 @@ class AutonomyMixin:
         if len(routed) >= (2 if check else 1) or (check and check in routed):
             return False
         target_check = check or str(route.get("target_check", ""))
+        # A weapon or shield made apart is not in the body's stages: redrawing the body cannot fix it, and did draw
+        # the prop into the body (19 December).
+        if any(item.id == target_check and item.made_apart for item in run.requirements):
+            return False
+        # The generator's own surface is what ships: a repaint would not change the delivered file.
+        if target == "D8" and any(item.metrics.get("role") == "candidate_runtime_glb" and item.metrics.get("surface") == "generator"
+                                  for item in run.stage("D9").evidence):
+            return False
         if target_check in exhausted_targets(run):
             return False
         review = stage.qwen_reviews[-1] if stage.qwen_reviews else None

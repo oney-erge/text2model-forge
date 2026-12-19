@@ -33,7 +33,8 @@ def test_a_texture_is_a_base_colour_image_not_just_any_file(tmp_path) -> None:
     assert not glb_has_texture(tmp_path / "d.glb") and not glb_has_texture(tmp_path / "missing.glb")
 
 
-def _deliver(tmp_path, monkeypatch, *, has_texture: bool, skin_writes: bool, settings: dict | None = None):
+def _deliver(tmp_path, monkeypatch, *, has_texture: bool, skin_writes: bool, settings: dict | None = None,
+             qwen=FakeQwen, overrides: dict | None = None):
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_has_texture", lambda path: has_texture)
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
@@ -65,14 +66,23 @@ def _deliver(tmp_path, monkeypatch, *, has_texture: bool, skin_writes: bool, set
             frames = Path(self._argument(command, "--output-directory"))
             frames.mkdir(parents=True, exist_ok=True)
             Image.new("RGB", (32, 32), (90, 120, 90)).save(frames / "idle_00.png")
-            (frames / "index.json").write_text(json.dumps({"actions": {"idle": ["idle_00.png"]}, "size": 32}), encoding="utf-8")
+            views = {}
+            if "--views-directory" in command:
+                folder = Path(self._argument(command, "--views-directory"))
+                folder.mkdir(parents=True, exist_ok=True)
+                for name in ("front", "quarter", "right", "back"):
+                    Image.new("RGB", (32, 32), (90, 90, 120)).save(folder / f"{name}.png")
+                    views[name] = str(folder / f"{name}.png")
+            (frames / "index.json").write_text(
+                json.dumps({"actions": {"idle": ["idle_00.png"]}, "size": 32, "views": views}), encoding="utf-8")
 
     Skinning.skinned = []
     store = StudioStore(tmp_path)
     with ThreadPoolExecutor(max_workers=1) as executor:
-        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: qwen(), comfy_factory=lambda run: FakeComfy(),
                                         worker_executor=FakeWorkerExecutor(), script_runner=Skinning(), executor=executor)
-        store.create("skin-v1", DESCRIPTION, {"stage_parameters": {"D9": {"sprites": "off", **(settings or {})}}})
+        stage_parameters = {"D9": {"sprites": "off", **(settings or {})}, **(overrides or {})}
+        store.create("skin-v1", DESCRIPTION, {"stage_parameters": stage_parameters})
         coordinator.submit("skin-v1")
         for gate in ("D1", "D4", "D7", "D8"):
             _approve_gate(store, coordinator, "skin-v1", gate)
@@ -115,3 +125,53 @@ def test_the_blender_scripts_keep_the_generators_surface() -> None:
     assert "if textured_body:" in attach and "_vertex_colour_material(" in attach
     render = (ROOT / "resources/adapters/render_character_actions.py").read_text(encoding="utf-8")
     assert "if any(textured(material) for material in mesh.data.materials):" in render
+
+
+def test_the_final_review_judges_the_delivered_file_with_the_whole_specification(tmp_path, monkeypatch) -> None:
+    """The final review judged the paint stage's pictures of the body: a knight with a sword and shield joined at delivery
+    failed "has a sword" and was sent back to be redrawn with them (19 December)."""
+    seen: list = []
+
+    class Watching(FakeQwen):
+        def review_delivery(self, spec, stage, selected_concept, delivery_board, metrics):
+            seen.append((spec, dict(metrics)))
+            return super().review_delivery(spec, stage, selected_concept, delivery_board, metrics)
+
+    run, _, folder, _ = _deliver(tmp_path, monkeypatch, has_texture=True, skin_writes=True, qwen=Watching,
+                                 overrides={"D1": {"equipment": "apart"}})
+    roles = {item.metrics.get("role"): item for item in run.stage("D9").evidence}
+    assert {"judge_view_front", "judge_view_quarter", "judge_view_right", "judge_view_back"} <= set(roles)
+    from text2model_forge.studio_store import StudioStore as Store
+
+    views = StudioCoordinator(Store(tmp_path), qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+                              worker_executor=FakeWorkerExecutor(), script_runner=FakeScriptRunner())._delivery_views(run)
+    assert views["front"].parent == folder / "views"                                        # not the paint stage's views
+    spec, metrics = seen[-1]
+    assert {item.category for item in spec.equipment} >= {"weapon", "shield"}          # D0's file, not the body's
+    assert "shows the body only" in metrics["note"]
+
+
+def test_a_failed_prop_or_a_shipped_generator_surface_never_routes_back(tmp_path, monkeypatch) -> None:
+    from text2model_forge.requirements import Requirement
+    from text2model_forge.studio_autonomy import AutonomyMixin
+
+    run, _, _, _ = _deliver(tmp_path, monkeypatch, has_texture=True, skin_writes=True)
+    store = StudioStore(tmp_path)
+    run = store.load("skin-v1")
+    run.autonomy = run.autonomy.model_copy(update={"level": 3, "human_stages": []})    # the AI owns every gate
+    stage = run.stage("D10")
+    sword = Requirement(id="req_part_sword", kind="part", text="has a sword", subject="sword", made_apart=True)
+    cloak = Requirement(id="req_color_cloak", kind="color", text="the cloak is blue", subject="cloak", value="blue")
+    run.requirements = [sword, cloak]
+    coordinator = AutonomyMixin.__new__(AutonomyMixin)
+    coordinator.store = store
+
+    def route(check: str, target: str):
+        monkeypatch.setattr(AutonomyMixin, "_requested_route", staticmethod(
+            lambda stage: {"overrides": {"route_to": target, "route_check": check}, "route": True}))
+        return AutonomyMixin._route_upstream(coordinator, run, stage)
+
+    assert route("req_part_sword", "D1") is False            # a prop is not in the body's stages
+    assert route("req_color_cloak", "D8") is False           # the generator's surface ships: a repaint changes nothing
+    assert not any(item.decision == "rollback" for item in run.stage("D10").human_decisions)
+    assert route("req_color_cloak", "D1") is True            # the control: an ordinary failure does go back

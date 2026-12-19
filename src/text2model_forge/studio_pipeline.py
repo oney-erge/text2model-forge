@@ -3978,12 +3978,22 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         rendered = self._run_script(
             [str(self._configured_blender()), "--background", "--factory-startup", "--python-exit-code", "1",
              "--python", str(resource_root() / "adapters" / "render_character_actions.py"), "--",
-             "--input", str(character), "--output-directory", str(frames)], timeout=900)
+             "--input", str(character), "--output-directory", str(frames), "--views-directory", str(attempt_root / "views")],
+            timeout=900)
         index = frames / "index.json"
         if rendered.returncode != 0 or not index.is_file():
             raise RuntimeError(f"D9 could not render the delivered character's actions: {(rendered.stdout + rendered.stderr)[-800:]}")
         board = attempt_root / "action_board.png"
-        action_board(frames, json.loads(index.read_text(encoding="utf-8")), board)
+        drawn = json.loads(index.read_text(encoding="utf-8"))
+        action_board(frames, drawn, board)
+        # The final review judges the delivered file, not the paint stage's pictures of the body: those show no prop
+        # joined at delivery, and none of the generator's own texture (19 December).
+        for name, view in (drawn.get("views") or {}).items():
+            if name in ("front", "quarter", "right", "back") and Path(view).is_file():
+                self.store.evidence(
+                    run, "D9", Path(view), evidence_id=f"d9-i{stage.iteration:02d}-view-{name}",
+                    label=f"Delivery {name} view", media_type="image/png",
+                    metrics={"iteration": stage.iteration, "selectable": False, "role": f"judge_view_{name}"})
         manifest = attempt_root / "delivery_manifest.json"
         _write_json(manifest, {
             "schema_version": 1, "delivery": "character_glb", "sprites": False,
@@ -4074,7 +4084,10 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if summary.get("skins") and summary.get("animations"):
             summary = self._use_generator_surface(run, output) or summary
         if summary.get("skins") and summary.get("animations") and self._made_props(run):
+            surface = summary.get("surface")
             output, summary = self._attach_props(run, output)
+            if surface:
+                summary = {**summary, "surface": surface}
         if not summary.get("skins") or not summary.get("animations"):
             self.store.event(run, "character_glb_unavailable", {
                 "stage_id": "D9", "reason": (exported.stdout + exported.stderr)[-500:] if exported.returncode else
@@ -4087,6 +4100,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             metrics={"iteration": stage.iteration, "selectable": False, "role": "candidate_runtime_glb", "animated": True,
                      "animations": ",".join(summary["animations"]), "joints": summary["joints"],
                      "painted": summary["colours"] or summary.get("textured", False),
+                     "surface": summary.get("surface", "repaint"),
                      "triangles": summary["triangles"], "glb_bytes": output.stat().st_size, **budget},
         )
         return output
@@ -4129,7 +4143,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         os.replace(swapped, character)
         self.store.event(run, "generator_surface_used", {"stage_id": "D9", "source": source.name,
                                                           "triangles": summary["triangles"]})
-        return summary
+        return {**summary, "surface": "generator"}
 
     def _geometry_with_colours(self, run: StudioRun) -> Path | None:
         """A character's generated geometry, when its vertices carry colour (InstantMesh writes the concept's colours there).
@@ -6120,8 +6134,15 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             key: value for key, value in run.stage("D9").metrics.items()
             if isinstance(value, (bool, int, float, str))
         }
+        spec = run.spec
+        if self._equipment_apart(run):
+            # The run's spec is the body; the user asked for the whole character, which D0's own file still says.
+            full = self._latest_evidence_path(run, "D0", media_type="application/json")
+            spec = type(run.spec).model_validate_json(full.read_text(encoding="utf-8"))
+            metrics["note"] = ("The approved concept shows the body only: the weapons and shields were made on their own "
+                               "and joined at delivery. Their presence is wanted, not a change from the concept.")
         try:
-            return self._qwen_factory(run).review_delivery(run.spec, run.stage("D10"), concept, delivery_board, metrics)
+            return self._qwen_factory(run).review_delivery(spec, run.stage("D10"), concept, delivery_board, metrics)
         except Exception as exc:
             return StudioQwenReview(
                 review_id=f"d10.qwen.unavailable-{stage.iteration:02d}",
