@@ -2783,6 +2783,9 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
     judge_views = parameters.get("judge_views", False)
     if not isinstance(judge_views, bool) or (judge_views and operation_id != "blender.render_diagnostics"):
         raise ValueError("judge_views is a boolean for delivery diagnostics only")
+    # The camera the source was seen with. Cleanup views use it too: framed on the cleaned mesh, removing a speck that
+    # sat outside the body moved the whole picture, and a dwarf whose shape had not changed read as 16% changed (19 December).
+    source_bounds = _scene_bounds()
     source_renders = _source_renders(
         source_path, output_root, size=render_size, render_materials=render_materials,
         cache_root=parameters.get("source_render_cache"), judge_views=judge_views,
@@ -2953,7 +2956,7 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
                 export_tangents=False,
                 export_shared_accessors=True,
             )
-        candidate_renders = render_diagnostics(output_root, "candidate", size=render_size)
+        candidate_renders = render_diagnostics(output_root, "candidate", size=render_size, bounds_override=source_bounds)
         comparison_threshold = float(parameters.get("maximum_material_change_fraction", 0.02))
         if not 0 <= comparison_threshold <= 1:
             raise ValueError("maximum_material_change_fraction must be between zero and one")
