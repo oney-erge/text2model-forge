@@ -140,6 +140,10 @@ def test_the_blender_scripts_keep_the_generators_surface() -> None:
     assert "if textured_body:" in attach and "_vertex_colour_material(" in attach
     render = (ROOT / "resources/adapters/render_character_actions.py").read_text(encoding="utf-8")
     assert "if any(textured(material) for material in mesh.data.materials):" in render
+    # A texture is lit from all round on the same dark backdrop: under two suns alone a silver breastplate rendered near
+    # black in the pictures the judge reads colours from (19 December; compared on a delivered knight).
+    assert "if generator:" in render and 'path.outputs["Is Camera Ray"]' in render
+    assert "sun.data.energy = 1.5 if generator else 3.0" in render
 
 
 def test_the_final_review_judges_the_delivered_file_with_the_whole_specification(tmp_path, monkeypatch) -> None:

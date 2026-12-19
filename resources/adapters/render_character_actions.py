@@ -91,9 +91,25 @@ def main() -> int:
     world.use_nodes = True
     world.node_tree.nodes["Background"].inputs[0].default_value = (0.09, 0.10, 0.12, 1.0)
     scene.world = world
+    generator = any(textured(material) for mesh in meshes for material in mesh.data.materials)
+    if generator:
+        # Light a texture from all round, on the same dark backdrop. Under two suns alone a silver breastplate rendered
+        # near black, and the judge reads its colour checks from these pictures (19 December). Camera rays see the dark
+        # world; the light the surface gets comes from a white one.
+        nodes, links = world.node_tree.nodes, world.node_tree.links
+        backdrop = nodes["Background"]
+        fill = nodes.new("ShaderNodeBackground")
+        fill.inputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
+        fill.inputs[1].default_value = 0.8
+        path = nodes.new("ShaderNodeLightPath")
+        mix = nodes.new("ShaderNodeMixShader")
+        links.new(path.outputs["Is Camera Ray"], mix.inputs[0])
+        links.new(fill.outputs["Background"], mix.inputs[1])
+        links.new(backdrop.outputs["Background"], mix.inputs[2])
+        links.new(mix.outputs["Shader"], nodes["World Output"].inputs["Surface"])
     for rotation in ((0.9, 0.1, 0.5), (1.1, 0.0, -2.2)):
         sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
-        sun.data.energy = 3.0
+        sun.data.energy = 1.5 if generator else 3.0
         sun.rotation_euler = rotation
         scene.collection.objects.link(sun)
     camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
