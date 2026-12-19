@@ -35,6 +35,7 @@ def palette(parts):
         "copper": ("#B7441E", 0.06, 0.58),
         "strand": ("#DC6725", 0.06, 0.6),
         "cloth_trim": ("#F4B34C", 0.27, 0.47),
+        "brocade": ("#A31E35", 0.03, 0.58),
     }
     for part in parts.values():
         result["cloth" if part.kind == "cloth" else part.id] = (

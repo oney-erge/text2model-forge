@@ -50,7 +50,9 @@ def register(subparsers) -> None:
             choose.add_argument("--patch", type=Path)
             choose.add_argument("--speed", type=float, help="target mean +Z joint speed, m/s")
         if verb == "preview":
-            command.add_argument("--armour", action="store_true", help="build with the armoured biped kit")
+            kits = command.add_mutually_exclusive_group()
+            kits.add_argument("--armour", action="store_true", help="build with the armoured biped kit")
+            kits.add_argument("--robed", type=Path, metavar="HEAD_DATA", help="build a robed adult with a pinned head mesh")
         if verb in ("preview", "execute"):
             command.add_argument("--out", type=Path, required=True, help="new GLB preview")
 
@@ -166,6 +168,12 @@ def _run(args):
     if args.out.suffix.lower() != ".glb":
         raise ValueError("name a new GLB preview")
     if args.verb == "preview":
+        if args.robed:
+            from .robed import build
+
+            data, report = build(program, args.robed)
+            _write(args.out, data)
+            return report
         if args.armour:
             from .biped import preview
         else:

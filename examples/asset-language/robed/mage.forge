@@ -1,0 +1,10 @@
+asset 1 wayfarer "A realistic elderly mage wearing an indigo hood and robe, a teal cape with antique brass trim and dark leather boots. Long silver beard. He holds a walnut staff with a turquoise crystal in his right hand and walks for two seconds."
+part body skin - - split_robe #29263F
+part head skin body neck elder #AF7458
+protect head left_eye
+protect head right_eye
+part beard rigid_mounted head chin long #C4C1BF
+part hood rigid_mounted head crown cowl #242139
+part cape cloth body shoulders mantle #135060
+part staff rigid_held body hand_right crystal #27D5DA
+phase walk_1 walk body 2 1 "walk forward"

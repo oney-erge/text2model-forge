@@ -13,6 +13,9 @@ Color = Annotated[str, Field(pattern=r"^#[A-Fa-f0-9]{6}$")]
 
 RULES = """Extract one stylized, armoured biped. Give all paint colors as sRGB #rrggbb.
 Keep the exact requested hex codes. Select beard for an open face with visible eyes and visor for a face mask.
+Use war_mask for a full armoured faceplate, great_horns for oversized horns, axe for a double-bladed battle axe.
+Only set ram_pauldrons to a paint color when sculpted ram shoulder plates were requested.
+Use heavy_plate for broad, heavy armour. Set braided_beard to a color only for a braid below a visor.
 For an unsupported character, body, weapon or action set supported=false. Default to no weapon,
 no shield and no cape when omitted. Use an empty action list when no movement is requested.
 Keep every action in order. Walking lasts two seconds, jumping one second and waiting one second
@@ -27,12 +30,17 @@ class Beat(StrictModel):
 class ArmourDesign(StrictModel):
     supported: bool
     armour: Color
-    face: Literal["beard", "visor"]
+    face: Literal["beard", "visor", "war_mask"]
     hair_or_mask: Color
-    helmet: Literal["horned", "spiked", "plain", "none"]
+    helmet: Literal["horned", "spiked", "plain", "great_horns", "none"]
+    ram_pauldrons: Color | None = None
+    heavy_plate: bool = False
+    braided_beard: Color | None = None
+    cape_style: Literal["pleated", "flared"] = "pleated"
+    shield_style: Literal["round", "knotwork"] = "round"
     cape: Color | None
     shield: Color | None
-    weapon: Literal["sword", "mace", "flamberge", "none"]
+    weapon: Literal["sword", "mace", "flamberge", "axe", "none"]
     actions: list[Beat] = Field(max_length=8)
 
     def program(self, request):
@@ -43,9 +51,20 @@ class ArmourDesign(StrictModel):
         closed = re.search(r"\bclosed visor\b", request, re.IGNORECASE)
         if open_face and closed:
             raise ValueError("conflicting face requirements")
-        face = "beard" if open_face else "visor" if closed else self.face
+        face = self.face
+        if open_face:
+            face = "beard"
+        elif closed and face == "beard":
+            face = "visor"
+        if self.braided_beard and face == "beard":
+            raise ValueError("the braided beard requires a visor")
         parts = [
-            Piece(id="body", kind="skin", shape="plate", paint=self.armour),
+            Piece(
+                id="body",
+                kind="skin",
+                shape="bulwark" if self.heavy_plate else "plate",
+                paint=self.armour,
+            ),
             Piece(
                 id="head",
                 kind="skin",
@@ -67,6 +86,28 @@ class ArmourDesign(StrictModel):
                     paint=self.armour,
                 )
             )
+        if self.braided_beard:
+            parts.append(
+                Piece(
+                    id="beard",
+                    kind="rigid_mounted",
+                    parent="head",
+                    socket="chin",
+                    shape="braided",
+                    paint=self.braided_beard,
+                )
+            )
+        if self.ram_pauldrons:
+            parts.append(
+                Piece(
+                    id="pauldrons",
+                    kind="rigid_mounted",
+                    parent="body",
+                    socket="shoulders",
+                    shape="ram",
+                    paint=self.ram_pauldrons,
+                )
+            )
         if self.cape:
             parts.append(
                 Piece(
@@ -74,7 +115,7 @@ class ArmourDesign(StrictModel):
                     kind="cloth",
                     parent="body",
                     socket="shoulders",
-                    shape="pleated",
+                    shape=self.cape_style,
                     paint=self.cape,
                 )
             )
@@ -96,7 +137,7 @@ class ArmourDesign(StrictModel):
                     kind="rigid_mounted",
                     parent="body",
                     socket="forearm_left",
-                    shape="round",
+                    shape=self.shield_style,
                     paint=self.shield,
                 )
             )

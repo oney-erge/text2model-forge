@@ -1,0 +1,12 @@
+asset 1 ironwarden "A broad dwarven warrior in heavy gunmetal #2C4057 plate with gold trim, turquoise eyes behind a closed visor, red braided beard, great ivory horned helmet, large crimson #99253A pauldrons with sculpted ram heads, red cape #B31935, a silver double-bladed battle axe with a turquoise gem in his right hand, and a round crimson #99253A shield on his left arm. Walk forward for two seconds."
+part body skin - - bulwark #2C4057
+part head skin body neck war_mask #384C68
+protect head left_eye
+protect head right_eye
+part helmet rigid_mounted head crown great_horns #2C4057
+part beard rigid_mounted head chin braided #AF3B15
+part pauldrons rigid_mounted body shoulders ram #99253A
+part cape cloth body shoulders flared #B31935
+part weapon rigid_held body hand_right axe #C6E4F1
+part shield rigid_mounted body forearm_left knotwork #99253A
+phase walk_1 walk body 2 1 "walk"

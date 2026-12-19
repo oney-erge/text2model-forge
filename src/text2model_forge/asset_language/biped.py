@@ -8,7 +8,7 @@ from math import acos, atan2, ceil, cos, hypot, pi, sin
 
 import numpy as np
 
-from . import armour
+from . import armour, warrior
 from .armour import ANKLE_Y, CAPE_LENGTH, CAPE_TOP, HIP_Y, LEG
 from .kit_mesh import Scene
 from .program import Program
@@ -16,12 +16,24 @@ from .timing import _unpack_glb
 
 # kind, parent, socket and supported shapes. The names are slots in the kit.
 SLOTS = {
-    "body": ("skin", None, None, {"plate"}),
-    "head": ("skin", "body", "neck", {"beard", "visor"}),
-    "helmet": ("rigid_mounted", "head", "crown", {"plain", "spiked", "horned"}),
-    "cape": ("cloth", "body", "shoulders", {"pleated"}),
-    "weapon": ("rigid_held", "body", "hand_right", {"sword", "flamberge", "mace"}),
-    "shield": ("rigid_mounted", "body", "forearm_left", {"round"}),
+    "body": ("skin", None, None, {"plate", "bulwark"}),
+    "head": ("skin", "body", "neck", {"beard", "visor", "war_mask"}),
+    "helmet": (
+        "rigid_mounted",
+        "head",
+        "crown",
+        {"plain", "spiked", "horned", "great_horns"},
+    ),
+    "pauldrons": ("rigid_mounted", "body", "shoulders", {"ram"}),
+    "beard": ("rigid_mounted", "head", "chin", {"braided"}),
+    "cape": ("cloth", "body", "shoulders", {"pleated", "flared"}),
+    "weapon": (
+        "rigid_held",
+        "body",
+        "hand_right",
+        {"sword", "flamberge", "mace", "axe"},
+    ),
+    "shield": ("rigid_mounted", "body", "forearm_left", {"round", "knotwork"}),
 }
 STEP = 0.30
 SIDES = (("right", -1), ("left", 1))
@@ -33,6 +45,8 @@ def _validate(program):
     parts = {p.id: p for p in program.parts}
     if not {"head", "body"} <= parts.keys():
         raise ValueError("requires body and head")
+    if "beard" in parts and parts["head"].shape == "beard":
+        raise ValueError("the open face already includes a beard")
     for p in program.parts:
         if p.id not in SLOTS or p.box:
             raise ValueError(f"unsupported kit part {p.id}")
@@ -58,10 +72,12 @@ def _validate(program):
     return parts
 
 
-def _cape(scene):
+def _cape(scene, flared=False):
     # Bind each row between two joints. Rest coordinates and bind matrices are in world space.
     count = 6
-    length = CAPE_LENGTH / count
+    drop = 1.065 if flared else CAPE_LENGTH
+    flare = 0.411 if flared else 0.18
+    length = drop / count
     parent = "body"
     matrices, joints = [], []
     for i in range(count + 1):
@@ -107,7 +123,7 @@ def _cape(scene):
                     + 0.048 * u * u
                     + (0.01 + 0.012 * v) * cos(u * 5 * pi)
                 )
-                verts.append((u * (0.262 + 0.18 * v), CAPE_TOP - v * CAPE_LENGTH, z))
+                verts.append((u * (0.262 + flare * v), CAPE_TOP - v * drop, z))
                 if j and i:
                     k = len(verts) - 1
                     faces.extend(
@@ -132,35 +148,64 @@ def _cape(scene):
 
 def _geometry(scene, parts):
     new = scene.node
-    armour.torso(new("body", "body", at=(0, HIP_Y, 0)), "body")
+    torso = new("body", "body", at=(0, HIP_Y, 0))
+    armour.torso(torso, "body")
+    heavy = parts["body"].shape == "bulwark"
+    if heavy:
+        warrior.surcoat(torso)
     face = parts["head"].shape
-    armour.face(new("head", "head", "body", (0, 0.598, 0.023)), face, "head")
+    head = new("head", "head", "body", (0, 0.598, 0.023))
+    if face == "war_mask":
+        warrior.mask(head)
+    else:
+        armour.face(head, face, "head")
     for side, s in SIDES:
-        armour.eye(new(side + "_eye", "head", "head"), s, face == "visor")
+        eye = new(side + "_eye", "head", "head")
+        if face == "war_mask":
+            warrior.eye(eye, s)
+        else:
+            armour.eye(eye, s, face == "visor")
         thigh = new("thigh_" + side, "body", "body", (0.139 * s, 0, 0))
         shin = new("shin_" + side, "body", "thigh_" + side, (0, -LEG, 0))
         foot = new("foot_" + side, "body", "shin_" + side, (0, -LEG, 0))
         armour.legs(thigh, shin, foot, "body")
-        arm = new("arm_" + side, "body", "body", (0.38 * s, 0.439, 0))
+        if heavy:
+            warrior.greaves(shin, foot)
+            arm = warrior.shoulder(scene, side, s)
+        else:
+            arm = new("arm_" + side, "body", "body", (0.38 * s, 0.439, 0))
         elbow = new("forearm_" + side, "body", "arm_" + side, (0, -0.257, 0))
         fist = new("hand_" + side, "body", "forearm_" + side, (0, -0.353, 0))
         armour.arms(arm, elbow, fist, "body", s)
     if "helmet" in parts:
-        armour.helm(new("helmet", "helmet", "head"), parts["helmet"].shape, "helmet")
+        helmet = new("helmet", "helmet", "head")
+        armour.helm(helmet, parts["helmet"].shape, "helmet")
+        if parts["helmet"].shape == "great_horns":
+            warrior.horns(helmet)
+    if "pauldrons" in parts:
+        warrior.pauldrons(new("pauldrons", "pauldrons", "body", (0, 0.439, 0)))
+    if "beard" in parts:
+        warrior.braid(new("beard", "beard", "head", (0, -0.06, 0.14)))
     if "weapon" in parts:
-        armour.weapon(
-            new("weapon", "weapon", "hand_right"), parts["weapon"].shape, "weapon"
-        )
+        weapon = new("weapon", "weapon", "hand_right")
+        shape = parts["weapon"].shape
+        if shape == "axe":
+            warrior.axe(weapon)
+        else:
+            armour.weapon(weapon, shape, "weapon")
+        half_angle = 0.356 if shape == "axe" else 0.155
         scene.doc["nodes"][scene.ids["weapon"]]["rotation"] = [
             0,
             0,
-            sin(0.155),
-            cos(0.155),
+            sin(half_angle),
+            cos(half_angle),
         ]
     if "shield" in parts:
         # Parent to the forearm, with a fixed grip at its distal end.
         shield = new("shield", "shield", "forearm_left", (0.081, -0.51, 0.088))
         armour.shield(shield, "shield")
+        if parts["shield"].shape == "knotwork":
+            warrior.knotwork(shield)
         shield.bar(armour.HIDE, (-0.081, -0.102, -0.18), (-0.081, 0.102, -0.18), 0.026)
         for end in (-0.102, 0.102):
             shield.bar(armour.GOLD, (-0.081, end, -0.18), (-0.081, end, 0), 0.018)
@@ -170,7 +215,7 @@ def _geometry(scene, parts):
             0,
             cos(0.53),
         ]
-    return _cape(scene) if "cape" in parts else None
+    return _cape(scene, parts["cape"].shape == "flared") if "cape" in parts else None
 
 
 def _ease(x):
