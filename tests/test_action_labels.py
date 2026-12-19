@@ -114,3 +114,20 @@ def test_the_delivery_record_and_the_bundles_report_say_what_each_animation_is(t
     assert report.index("animations/request_1.webp") < report.index("animations/attack.webp")   # what was asked, first
     assert (bundle / "animations" / "attack.webp").is_file()
     assert any(entry["path"] == "animations/attack.webp" for entry in result["files"])
+
+
+def test_the_bundle_says_which_requirements_were_not_confirmed(tmp_path) -> None:
+    """A character was delivered with its unmet checks named only in the terminal (19 December)."""
+    from types import SimpleNamespace
+
+    from text2model_forge.export_bundle import _requirement_record
+    from text2model_forge.requirements import Requirement, RequirementResult
+
+    sword = Requirement(id="req_part_sword", kind="part", text="has a sword", subject="sword")
+    helm = Requirement(id="req_part_helm", kind="part", text="has a helmet", subject="helmet")
+    stage = SimpleNamespace(requirement_results=[
+        RequirementResult(requirement_id="req_part_sword", stage_id="D10", result="fail"),
+        RequirementResult(requirement_id="req_part_helm", stage_id="D10", result="pass")],
+        human_decisions=[], evidence=[], stage_id="D10", iteration=1, state="approved", metrics={})
+    record = _requirement_record(SimpleNamespace(requirements=[sword, helm], stages=[stage]))
+    assert record["asked"] == 2 and record["confirmed"] == 1 and record["not_confirmed"] == ["has a sword"]

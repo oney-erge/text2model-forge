@@ -17,6 +17,7 @@ from typing import Any
 
 from .action_labels import caption
 from .autonomy import release_status
+from .requirements import summarize
 from .run_policy import budget_report
 from .run_report import build_run_report
 from .studio_models import StudioEvidence, StudioRun
@@ -91,6 +92,13 @@ def _count_triangles(path: Path) -> int | None:
         return int(sum(len(mesh.faces) for mesh in scene.geometry.values() if hasattr(mesh, "faces")))
     except Exception:
         return None
+
+
+def _requirement_record(run: StudioRun) -> dict[str, Any]:
+    """How many of the user's requirements the last check confirmed, and which not: a delivery says so."""
+    asked = summarize(run.requirements, run.stages)
+    unmet = [row["requirement"] for row in asked if row["latest"] != "pass"]
+    return {"asked": len(asked), "confirmed": len(asked) - len(unmet), "not_confirmed": unmet}
 
 
 def _with_animations(store: StudioStore, run: StudioRun, destination: Path, files: list[dict[str, Any]], report: str) -> str:
@@ -224,6 +232,7 @@ def export_bundle(store: StudioStore, run_id: str, destination: Path, *, glb_nam
         },
         "concept": {"file": concept_entry["path"], "sha256": concept_entry["sha256"]} if concept_entry else None,
         "report": "report.html",
+        "requirements": _requirement_record(run),
         "approval": {
             "run_state": run.state,
             "final_approved": status["final_approved"],
