@@ -4,6 +4,8 @@ Updated 19 December 2026. The repository has one plan, with the dated measuremen
 
 | To find | Open |
 | --- | --- |
+| Compare the warrior and mage, then isolate the weapon error | [Two methods and the grip test](design/character-integration.md#warrior-and-mage) |
+| First CPU assignment, required inputs and blockers before any training | [Start the audit](design/training-experiments.md#first-assignment-cpu-only) |
 | Run the editable character and check the export | [Forge programs and the armoured biped](asset-language.md#the-editable-character) |
 | Worker instructions, assigned files, outputs and stop conditions | [Character integration](design/character-integration.md) |
 | Model sizes, memory, data sources and the 20 GPU hour pilot | [Model comparisons](design/model-comparison.md) |
@@ -30,6 +32,10 @@ Keep the approved drawing with the whole outfit as the design reference. Derive 
 The [experimental language](asset-language.md) names parts, their physical behavior, the features to preserve and the actions in order. D0 owns the full spec, D1 the accepted picture and D2 the corresponding 3D surface. D3 prepares a working mesh, D4 through D6 bind its skeleton, D7 makes motion and D8 handles surface work. D9 and D10 must measure the actual assembly. A release still needs the existing human and lineage checks.
 
 ## What works on 19 December 2026
+
+In the [two new trials](design/character-integration.md#warrior-and-mage), Old Forge preserved more of the drawings. Both weapons bent when the walk was applied. The new language kept both weapons rigid using hand-built parts and calculated walks. It takes a program as input and has no image reader.
+
+Next, keep the complete picture for comparison, reconstruct the empty-handed body and attach each weapon as a separate mesh. Run the same walk with the same body and change only the attachment. Compare skeleton fitting separately. Start the CPU audit in parallel. The 20 GPU hour pilot needs a working grip trainer and frozen data before training starts.
 
 Start with the [armoured biped](asset-language.md#the-editable-character). The local model selected a design from a small set of parts. The new compiler built the geometry, joints, materials and motion directly from the program. The original and five edits produced six GLBs. Repeating the model calls reproduced the six files byte for byte on this machine. Replaying the stored programs also recovered all six versions.
 

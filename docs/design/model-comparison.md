@@ -98,18 +98,38 @@ the individual generative transformers on 32 H100s, and [PartCrafter](https://gi
 describes eight H20s for fine tuning TripoSG. The reported hardware gives no basis for promising a comparable
 generator from scratch in 20 hours on one 5090.
 
+Start with [the CPU assignment](training-experiments.md#first-assignment-cpu-only), followed by the
+[known-socket test and pilot specification](training-experiments.md#grip-pilot-to-implement).
+This section and P5.1 describe **one shared grip budget**. The grip trainer and framewise evaluator are
+still missing. Before reserving the GPU, verify that the measurement catches a deliberately displaced grip,
+the source boards are approved, the split is frozen and the training code can checkpoint inside the limit.
+Use the authored assembly for supervision. A generated picture or plausible-looking grip is insufficient
+evidence for a true attachment label.
+
 | Maximum GPU hours | Proposed work | Decision |
 | --- | --- | --- |
-| 3 | Replay the three D2 routes on the frozen cutouts. Start with one seed. | Locate the earliest loss of the grip or face. Stop a route that exceeds the machine limit. |
-| 2 | Evaluate known sockets, simple geometric rules and current T1 on clean and fused copies. Measure pilot throughput and memory. | If the socket itself fails, correct assembly first. |
-| 8 | Train a small classifier and grip regressor on frozen shape features. Compare with and without fusion and occlusion examples at two seeds, up to two hours per run. | Select on development families using weapon recall, false rigid body rate, grip error and coverage together. |
-| 4 | Test the selected model once on reserved families and replay identical swings, including two-handed grips. | Report paired wins, losses, abstentions and worst frames against the existing method. |
-| 3 | Allow for failures, export and independent reimport. | Stop at 20 total. Return unused time. |
+| 2 | Controls and timing. Compare authored sockets, geometry and the existing T1 on the same copies. Use at most one of these two hours to time 500 training steps and a checkpoint. | Fix assembly first if the authored grip fails. Save measured seconds per step, overhead, memory and the feasible common step count. |
+| 3 | D2 diagnosis. Reuse saved outputs with matching inputs and settings. For missing cells start with seed 42 on InstantMesh large, Hunyuan 2.0 at 256 and TRELLIS.2. | Save raw and delivered meshes, effective parameters, times and matched views. Stop on a machine limit. Mark incomplete pairs unmeasured. |
+| 8 | Grip training. Compare clean examples with clean, fused and occluded examples using the same P5.1 point network. Use seeds 0 and 1, at most two hours per run. | Select using validation data only. Keep both seeds and record body errors, grip accuracy, coverage and negative controls. |
+| 4 | Evaluation. Lock settings and thresholds. Evaluate both seeds of the selected recipe once on the reserved families against the same controls and swings. | Apply the P5.1 continuation rule and report paired wins, losses, abstentions and worst frames. Stop on either seed failing. |
+| 3 | Reserve for recovery, export and independent reimport. | Check contacts and rigidity again after import. Return unused time. |
 
-These are spending limits. For example, 8 hours at two settings and two seeds leaves 7,200 seconds per run.
-Measure the time per optimizer step after warmup and reserve evaluation time before setting the step count.
-Include failed attempts in the total and allow additional calendar time for preparation, labeling and owner review.
-The [T2 and T3 experiments](../training-log.md) have separate budgets.
+For each training cell, subtract the measured setup, validation and final save time from 7,200 seconds.
+Divide the remainder by the measured seconds per step and round down. Use the smaller of 4,000 steps and
+the lowest feasible count across the cells. If 4,000 steps will not fit, record the shortened recipe as a
+timing pilot and compare all four cells at that common length. Abort an infeasible cell before starting
+another one. Do not tune on the reserved families.
+
+Use one private `gpu-time.csv` for the study. Each reservation has a unique attempt ID, row of the budget,
+arm, seed, UTC start and end, elapsed seconds on the occupied card, outcome and evidence directory. Include
+warmup, failed attempts and partial runs. Charge each interval once. Reused archive results and CPU work
+consume zero GPU seconds. The timing trial is already included in controls. A recovery attempt comes out of
+the reserve and receives a new ID. Stop at the earlier of the applicable row limit and 72,000 seconds
+overall. The trainer has no automatic study timer. Reserve the measured save time and pause early.
+
+Return the ledger, split and checkpoint hashes, controls, per-frame traces, worst frames and a decision in
+the [training log](../training-log.md). The [T1 anatomy, T2 and T3 comparisons](training-experiments.md#how-much-gpu-time-to-reserve)
+are separate estimates. Completing this pilot does not qualify those models for release.
 
 ## Where the labels would come from
 

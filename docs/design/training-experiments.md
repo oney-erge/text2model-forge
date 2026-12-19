@@ -4,9 +4,27 @@ Suppose the wizard raises his staff and then walks slowly. To see how well this 
 
 In [P5 and P6](../plan.md#training-and-hugging-face), P5 covers measurements and training, and P6 covers the benchmark, packages and release checks. Record results and decisions in the [training log](../training-log.md). The pilot sizes, budgets and continuation rules below are proposals to freeze before collecting results. The first table gives the measurements on saved runs.
 
-## Verification on saved runs
+## First assignment, CPU only
 
-Use PowerShell at the repository root with Python 3.11 or newer. For the saved runs, set `FORGE_TRAIN_ROOT` to the directory containing `train`. The default is shown below. Set `$o` to the archive containing the submission and experiment directories. The [audit](../../scripts/motion_release_audit.py) uses the standard library and reads the files in place.
+Start with the saved-run audit below and the recorded armour example. Return the two audit reports, the demo history,
+the fixture hashes and a short list of missing inputs or conflicting queue entries. End the first assignment there.
+No source conversion, model access, training or publication is needed to check the saved results. A missing archive
+blocks that comparison only. Record its path and continue the independent checks.
+
+| Task | Available today | Needed to proceed |
+| --- | --- | --- |
+| T1 anatomy | One seed-zero D4 baseline and the welded statue check | Forward the training seed, retain validation checkpoints and add degradation fixtures for the paired study. |
+| Grip pilot | Authored rigid attachments, GLB preview and undo | Build the grip dataset, fit, evaluator and timed trainer described under P5.1. No grip training command exists yet. |
+| T2 | CPU release cache, trainer, raw and wording exams | Approved source snapshot, exam fixtures, CLIP and a free GPU slot for the training example. |
+| T3 | Caption swaps and scoring on a saved model | Add seed, pause, resume and power controls to the D3 trainer. The historical comparison is diagnostic. |
+| P6 | Local verification, T2 export and scorer | A clean selected run, rights review, reproducible installation and separate owner release decisions. |
+
+### Verification on saved runs
+
+Use PowerShell at the repository root with Python 3.11 or newer. Start a fresh session for this assignment.
+Set `FORGE_TRAIN_ROOT` to the directory containing `train`, `$o` to the archive containing the submission and
+experiment directories, and `$evidence` to a new private folder. The [audit](../../scripts/motion_release_audit.py)
+uses the standard library and reads the files in place. The demo needs the project dependencies installed.
 
 ```powershell
 if (-not $env:FORGE_TRAIN_ROOT) { $env:FORGE_TRAIN_ROOT = "$HOME/t2mf-native" }
@@ -14,6 +32,10 @@ $t = Join-Path $env:FORGE_TRAIN_ROOT 'train'
 $o = Join-Path (Split-Path -Parent $PWD.Path) 'outputs'
 $data = "$t/release-packages/creature-motion-v1-6eb4ed032ce8"
 $long = "$t/m4-t2-any-long1"
+$evidence = Join-Path $HOME 'forge-p5-audit-01'
+New-Item -ItemType Directory -Path $evidence -ErrorAction Stop | Out-Null
+$env:CUDA_VISIBLE_DEVICES = '-1'
+$env:PYTHONPATH = "$PWD/src$([IO.Path]::PathSeparator)$PWD/resources/training"
 function Invoke-ForgeExperiment {
     python -B @args
     if ($LASTEXITCODE -ne 0) { throw "Experiment stopped with exit code $LASTEXITCODE" }
@@ -21,11 +43,25 @@ function Invoke-ForgeExperiment {
 Invoke-ForgeExperiment scripts/motion_release_audit.py `
     --index "$data/index.jsonl" --t1 "$t/m3-t1-d4b" --t2 $long `
     --staged-model "$o/forge-motion-hf-submission/model" --t3 "$t/r6b-t3-d3-v2" `
-    --matched "$o/forge-motion-experiments/critic-r6b-matched-comparison.json"
-Invoke-ForgeExperiment scripts/motion_release_audit.py --t3 "$o/forge-motion-experiments/t3-balanced"
+    --matched "$o/forge-motion-experiments/critic-r6b-matched-comparison.json" |
+    Set-Content "$evidence/archive.json" -Encoding utf8
+Invoke-ForgeExperiment scripts/motion_release_audit.py --t3 "$o/forge-motion-experiments/t3-balanced" |
+    Set-Content "$evidence/balanced.json" -Encoding utf8
+Invoke-ForgeExperiment "$data/verify.py"
+Invoke-ForgeExperiment scripts/armour_demo.py --out "$evidence/armour"
+$history = Get-Content "$evidence/armour/history.json" -Raw | ConvertFrom-Json
+if ($history.reversible -ne $true) { throw 'Undo check failed' }
+$fixtures = "$HOME/t2mf-native/any-motion-20261202/imports"
+Get-FileHash -LiteralPath "$fixtures/warrior_statue.npz","$fixtures/statue_truth_labels.json" -Algorithm SHA256 -ErrorAction Stop |
+    Export-Csv "$evidence/fixtures.csv" -NoTypeInformation
 ```
 
-Exit zero means the audit could read and compare the selected evidence. Read the counts, failed checks and staging comparisons. Run `Invoke-ForgeExperiment "$data/verify.py"` separately to check the packaged clip hashes and counts.
+If the submission or matched comparison is missing, omit its optional argument and record the missing check.
+The audit also accepts `--t1`, `--t2`, `--t3` and `--index` independently. Exit zero means the selected evidence
+could be read and compared. Inspect the counts, failed checks and staging comparisons. The [demo](../../scripts/armour_demo.py)
+replays saved edits without a model and verifies parent hashes. Inspect the exported hand and weapon in motion.
+Reversible edits alone cannot establish contact. Compare the fixture digests against the approved copy, and keep
+these reports private because they may contain local paths.
 
 | Saved result | What it tells us |
 | --- | --- |
@@ -46,40 +82,88 @@ Compare recipes at equal length with training seeds 0 and 1. Report both runs an
 
 ## Prepare a run
 
-The remaining commands describe future experiments. Use a separate writable snapshot of the approved data, the installed motion training environment, locally cached CLIP ViT-B/32 weights and a clean checkout. Disable network access and check any absolute cache references in metadata. The [recipe driver](../../resources/training/forge_motion/go.py) can rebuild a release when inputs change. Inspect the release and cache hashes before spending GPU time.
+The remaining examples describe separate future jobs. Open a fresh shell with the installed motion environment
+and the machine's normal device policy. Reuse the definitions of `Invoke-ForgeExperiment`, `FORGE_TRAIN_ROOT` and
+`PYTHONPATH` above. Verify that Python resolves this checkout even if a second copy is installed. Work offline.
+Use an independent, writable snapshot of the approved data outside the archive. Set `FORGE_EXPERIMENT_ROOT`
+to the snapshot directory containing `train`. Check for links and absolute paths back to the archive.
+The [recipe driver](../../resources/training/forge_motion/go.py) can replace a release when inputs change.
 
 ```powershell
 if (-not $env:FORGE_EXPERIMENT_ROOT) { throw 'Set a private experiment root first' }
-if ((Resolve-Path $env:FORGE_EXPERIMENT_ROOT).Path -eq (Resolve-Path $env:FORGE_TRAIN_ROOT).Path) {
+$archive = (Resolve-Path -LiteralPath $env:FORGE_TRAIN_ROOT -ErrorAction Stop).Path
+$snapshot = (Resolve-Path -LiteralPath $env:FORGE_EXPERIMENT_ROOT -ErrorAction Stop).Path
+if ($archive -eq $snapshot -or $snapshot.StartsWith($archive + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Use a separate copy of the training data'
 }
-$env:FORGE_TRAIN_ROOT = (Resolve-Path $env:FORGE_EXPERIMENT_ROOT).Path
+$env:FORGE_TRAIN_ROOT = $snapshot
 $t = Join-Path $env:FORGE_TRAIN_ROOT 'train'
+if (-not (Test-Path -LiteralPath $t -PathType Container)) { throw 'Missing train snapshot' }
 $work = Join-Path $t 'p5-pilot-01'
 New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
 $pause = "$work/PAUSE"
+Invoke-ForgeExperiment -c "import sys, forge_motion, text2model_forge as f; print(sys.executable, forge_motion.__file__, f.__file__)"
 Invoke-ForgeExperiment -m forge_motion.go list
 ```
 
-Use one owner-approved GPU job at a time. The queue calls `keep_awake.hold()` and keeps the 450 W safety guard active. Use a 440 W target and pause T1 or T2 via the supplied file. Exit 75 means the trainer saved a checkpoint and paused. Resume the same run with `--resume` once cleared. Stop at a safe point for missing approvals, changed inputs, nonfinite loss, memory errors or a spent budget. Record any change in token budget and repeat its control.
+Use this setup once per study. In a later shell, restore the same paths without recreating the study directory.
+Choose a fresh run ID for every arm and seed. Review the external queue, including any scheduled wording run,
+and reserve one owner-approved GPU slot. The T1 and T2 trainers call `keep_awake(True)` on Windows. Their
+440 W target needs working power telemetry. Neither example starts the machine's external 450 W guard or queue.
+
+To pause T1 or T2, create `$pause` from a second shell using its absolute path. The wrapper reports exit 75 as a
+stop. Verify `latest.pt` and the saved step in the log. Once cleared, move the pause marker aside and append
+`--resume` to the identical training command. Check the run, arguments, seed, inputs and checkpoint hashes first.
+An exam or cache build does not honor this file. Stop for missing approval, changed inputs, nonfinite loss,
+memory errors or budget exhaustion. Reserve enough time to checkpoint. The [T2 trainer](../../resources/training/forge_motion/train.py)
+can halve `max_tokens` after an allocation failure and continue. If the log shows that change, pause the run and
+repeat both arms with the same feasible budget. Do not pool results across budgets.
 
 ## P5.1. T1 on fused geometry and weapon grips
 
 For separate assets, carry the part ID and socket directly into the rig. For imported or fused geometry, reproduce the T1 baseline on D4 v1.2. The warrior check reads `warrior_statue.npz` and `statue_truth_labels.json` from `$HOME/t2mf-native/any-motion-20261202/imports` independently of `FORGE_TRAIN_ROOT`. Verify the two fixture hashes first.
 
+**T1 dispatches before the cache-only branch in [go.py](../../resources/training/forge_motion/go.py).**
+Do not use `--cache-only` to inspect T1. Check `status.json` for `ready_for_training`, the approved `manifest.jsonl`
+and all its referenced files separately. Require both train and validation rows, including validation statues
+with source `B` and labeled body and held points. The next command trains the single historical control.
+
 ```powershell
+if (Test-Path "$work/t1-control-0") { throw 'Choose a fresh run or verify the resume checkpoint' }
 Invoke-ForgeExperiment -m forge_motion.go t1-d4b --dataset "$t/t1-anatomy-data-v1" `
     --run "$work/t1-control-0" --steps 4000 --power-target 440 --pause-file $pause
 Invoke-ForgeExperiment scripts/motion_release_audit.py --t1 "$work/t1-control-0"
 ```
 
-The recipe samples 4,096 points, batch 32, learning rate 0.0004, warmup 200 steps, validation every 500 and warrior checks every 1,000. Inspect `exam/summary.json` and the labeled surfaces for the checkpoint with the lowest validation loss. The runner omits the seed when calling the [trainer](../../resources/training/forge_motion/t1_d4.py). Wire it through and retain the evaluated checkpoints before comparing two seeds. Read the step from the checkpoint itself because the final report can label an earlier checkpoint with the last training step.
+The recipe samples 4,096 points, batch 32, learning rate 0.0004, warmup 200 steps, validation every 500 and warrior checks every 1,000. Inspect `train.log`, `REPORT.md`, `exam/summary.json` and the labeled surfaces for the checkpoint with the lowest validation loss. Read the step from `best.pt` because the final report can label an earlier checkpoint with the last training step.
+
+For the paired study, forward `args.seed` in [run_recipe](../../resources/training/forge_motion/t1_d4.py)
+and save a checkpoint and both validation errors at every selection step. Fix validation subsets and centers
+across seeds. Isolate the warrior check's call to `torch.manual_seed(0)` from training and test pause and resume
+against an uninterrupted run. The current T1 checkpoint saves NumPy state only for randomness.
+The current CLI will silently train seed zero twice if given seeds 0 and 1.
 
 For the next run, keep architecture and sampling fixed and add training copies with fused handles, missing edges and clothing in contact with the weapon. Give the control equal draws of the originals. Among validation checkpoints with body false rigidity at or below 10%, maximize strict held weapon recall and break ties by lower validation loss. Require at least 70% held-out weapon recall, at least 50% warrior sword recall and at most 10% warrior body error. This means the checkpoint at step 2,000 fails because it freezes more than half the body despite finding enough of the sword. The warrior is a development example. Repeat the two warrior limits on unseen fused imports and publish every failure.
 
 ### Grip pilot to implement
 
+This is the [single 20 GPU hour study](model-comparison.md#an-experiment-limited-to-20-gpu-hours).
+First build a CPU fixture with a known socket on the exported armour example. Reopen the GLB, evaluate the
+world transforms of the hand and handle at every key, and save a trace in meters. The hand and handle should
+coincide at the authored contact points after applying their local offsets. In a copy, displace the handle
+by 10 cm and verify a 10 cm increase in separation from a coincident grip. Test a wrong hand and an empty hand.
+Save the asset hash, expected result, observed result, worst frame and a render for each case. Stop here if
+the measurement cannot detect these controls. The existing [attachment test](../../tests/test_armour.py)
+checks parenting and key times. It does not measure those two contact points.
+
 Use 40 body lineages and 40 prop lineages split 32/4/4 on each axis. For each partition, pair each body with four props and include a no-prop control. Save the separate meshes, part IDs, joint transforms, contact vertices, socket origin, signed shaft and palm axes, units, hand, handle length and any rotational symmetry. Render six calibrated views with depth and masks. Produce three copies per assembly, clean, fused and partly occluded with remeshing. Keep the original triangle correspondence or flag it unknown.
+
+That gives 160/20/20 assemblies and 600 copies in total, including the negatives. Use all four prop lineages
+in the small partitions and balance the training assignments. The two training arms get identical assembly
+draws. One always uses the clean copy and the other samples the three copies equally. Keep validation and test
+copies fixed. Report the four held-out body lineages and four prop lineages as a pilot, with counts per lineage.
+Save `assemblies.jsonl`, `split.json`, `contacts.jsonl` and `controls.json` with stable IDs joining every trace to its
+source and version. These are proposed outputs for the missing implementation.
 
 * Compare authored sockets, the nearest handle axis to the palm, T1 with that geometric fit and a small learned fit. Test a cape touching the wrist, a bare hand, swapped hands, a blade offered as the handle and a second prop crossing the first. Include two-handed grips and a chain with independently moving rigid links.
 * Start with a shared point network on 4,096 positions, normals and distances to each palm. Use widths 64, 128 and 256 with pooled context. Predict part labels, contact probability, hand, socket translation, two orthogonal axes and confidence. Use cross entropy for labels, binary cross entropy for contact and confidence, smooth L1 for translation in handle lengths and angular error in radians modulo symmetry. Start with unit weights. Mask unavailable labels and regress poses only on valid grips. Use AdamW, learning rate 0.0003, batch 16, 4,000 steps. Calibrate acceptance on validation only.
@@ -90,29 +174,71 @@ Use 40 body lineages and 40 prop lineages split 32/4/4 on each axis. For each pa
 
 Use the 29.9M model with 120 frames at 30 fps, width 384, depth 6, six heads, world root coordinates and warmup of 1,000 steps. The example trains a 40,000-step control without the compilation used in the archived 130,000-step run. Keep compilation identical across arms and verify Triton locally before enabling it.
 
+Check all the `t2-any` entries in [RECIPES](../../resources/training/forge_motion/go.py). The snapshot needs
+the source manifests, splits, status receipts and files, `train/exam-set-v1` including the frozen rigs and open
+prompts, and `train/exam-wording-v1/wording.json`. The cache builder uses OpenAI CLIP, including its per-token
+outputs. Check the pinned revision in [portable.py](../../resources/training/forge_motion/portable.py), the
+installed `clip` module and the verified local `$HOME/.cache/clip/ViT-B-32.pt` before calling it offline.
+The wheel's motion extras alone do not install that module.
+
+Prepare one cell at a time. Use `$words = $true` and then `$false` for each training seed 0 and 1.
+Both arms keep the source paraphrases. The switch adds [generated wording variants](../../resources/training/forge_motion/recaption.py).
+
 ```powershell
 $seed = 0
-$run = "$work/t2-control-$seed"
+$words = $true
+$arm = if ($words) { 'words' } else { 'original' }
+$run = "$work/t2-$arm-$seed"
+$cache = "$work/cache-$arm"
+if (Test-Path $run) { throw 'Choose a fresh cell or verify the resume checkpoint' }
 $recipe = @('t2-any', '--release', '--relabel', '--balanced-sampling',
-    '--cell-power', '0.5', '--people-share', '0.65', '--wordings', '--contact-loss', '1',
+    '--cell-power', '0.5', '--people-share', '0.65', '--contact-loss', '1',
     '--steps', '40000', '--batch', '24', '--max-tokens', '72000', '--lr', '0.0003',
     '--save-every', '10000', '--validation-windows', '1000', '--seed', $seed,
-    '--no-exam', '--no-deliver', '--run', $run)
+    '--no-exam', '--no-deliver', '--cache', $cache, '--run', $run)
+if ($words) { $recipe += '--wordings' }
 Invoke-ForgeExperiment -m forge_motion.go @recipe --cache-only --device cpu
+$release = "$t/releases/t2-any-relabel"
+$receipt = Get-Content "$release/status.json" -Raw | ConvertFrom-Json
+$manifest = (Get-FileHash "$release/manifest.jsonl" -Algorithm SHA256 -ErrorAction Stop).Hash
+$auditHash = (Get-FileHash "$release/audit.json" -Algorithm SHA256 -ErrorAction Stop).Hash
+if ($receipt.manifest_sha256 -ne $manifest -or $receipt.audit_sha256 -ne $auditHash) {
+    throw 'Release files disagree with their receipt'
+}
+Invoke-ForgeExperiment -c "import json,sys,pathlib; d=json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf8')); print(json.dumps(d['release_cache'], indent=2))" "$cache/index.json"
 ```
 
-Check the resulting cache index and release receipt against the historical manifest starting with `6eb4ed032ce8`. If the manifest changed, record a new baseline and use the approved cache arguments for training.
+Compare the full manifest and audit digests, exam digest and options in `release_cache` to the approved study
+record. Check the historical manifest against `$archive/train/m4-t2-any-long1/meta.json` when available.
+The prefix `6eb4ed032ce8` only identifies the example. A different selection needs a new baseline.
+Keep separate caches by wording arm and share each cache read-only between its two seeds after the build.
+Check for `windows.npy`, `windows.json`, `caption_tokens.npy`, `caption_token_lengths.npy`, normalization statistics
+and the augmented arm's `recaption.json`. Verify the source row IDs and actual draws in the pair. Equal seeds
+alone cannot establish equal draws. Save a draw trace if needed. The next block spends GPU time.
 
 ```powershell
 Invoke-ForgeExperiment -m forge_motion.go @recipe --power-target 440 --pause-file $pause
 if (-not (Test-Path "$run/best.pt")) { throw 'Missing selected checkpoint' }
+if ((Get-Content "$run/meta.json" -Raw | ConvertFrom-Json).manifest_sha256 -ne $manifest) {
+    throw 'Training manifest changed'
+}
+if (Test-Path "$run/exam/wording-dev.json") { throw 'Prior wording results exist' }
+$bestHash = (Get-FileHash "$run/best.pt" -Algorithm SHA256 -ErrorAction Stop).Hash
 Invoke-ForgeExperiment -m forge_motion.exam --run $run --checkpoint best --cfg 3 --seeds '1,2,3'
 Invoke-ForgeExperiment -m forge_motion.exam_wording --run $run --checkpoint best `
     --split dev --seeds 1 2 3 --device cuda
+if ((Get-FileHash "$run/best.pt" -Algorithm SHA256 -ErrorAction Stop).Hash -ne $bestHash) {
+    throw 'Exam weights changed'
+}
 Invoke-ForgeExperiment scripts/motion_release_audit.py --t2 $run
 ```
 
-Use a fresh run directory for every arm and seed. Explicit checkpoint selection matters. The automatic frozen exam uses `best.pt` and the automatic wording exam defaults to the latest moving average. The audit compares their contents. Sampling seeds 1, 2 and 3 determine the two-of-three verdict for each case.
+Retain `go.log`, the training log, `meta.json`, `best.pt`, `exam/best/release-metrics.json`,
+`exam/best/release-exam.html` and `exam/wording-dev.json`. The automatic frozen exam uses `best.pt` and the
+automatic wording exam defaults to the latest moving average. The explicit calls align the two checkpoints.
+The [wording exam](../../resources/training/forge_motion/exam_wording.py) can reuse rows by filename and
+settings without comparing weight hashes. Only continue an interrupted exam after matching the digest,
+prompt and scorer versions. Sampling seeds 1, 2 and 3 determine the two-of-three verdict for each case.
 
 | Comparison | Hold fixed | Continue when both training seeds agree |
 | --- | --- | --- |
@@ -136,23 +262,46 @@ R6b trained for 30,000 steps at width 384 and depth 6. The balanced run used 14,
 ```powershell
 $base = "$t/caches/t3-d3-v1"
 $swap = "$work/t3-swaps"
+if (Test-Path $swap) { throw 'Choose a new comparison index' }
 Invoke-ForgeExperiment -m forge_motion.t3_d3 balance-captions --base $base --out $swap
+Invoke-ForgeExperiment -c "import json,sys,pathlib; d=json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf8')); print(d['feature_cache'], d['caption_swap_seed'], d['caption_swaps'], d['census'])" "$swap/index.json"
 ```
 
-The [T3 CLI](../../resources/training/forge_motion/t3_d3.py) currently uses seed zero and lacks safe pause and power options. Add seed forwarding, checkpoint and resume support and the same GPU guard before launching the comparison. The existing arguments below specify the first control. Repeat with the swap cache and a different run name. The trainer selects checkpoints by aggregate AUROC on the original cache and by the average of physical AUROC and caption accuracy on the balanced cache. Compare the fixed last step of both runs on the same balanced cache. Stage the final weights in a fresh evaluation directory because the scorer reads `best.pt` and writes `t3_eval.json`.
+The new index replaces `text_mismatch` rows and shares the base features. Confirm the resolved `feature_cache`
+is in the snapshot, the swap seed is 42 and all splits have swaps. Compare source, family and rig counts, and
+retain the two index hashes. Check clean real motion in validation and test before calibrating. A rebuild with
+`t3_d3 build` can skip missing clips or captions, so reconcile its census with the selected manifest first.
+
+**Training blocked.** The [T3 CLI](../../resources/training/forge_motion/t3_d3.py) currently uses seed zero and
+lacks the pause and power options. Its `latest.pt` contains only moving average weights, metadata and the step.
+Implement seed forwarding, full optimizer and random state recovery, the power guard and a tested pause path.
+The intended existing arguments are `train --cache $base --run $critic --steps 30000 --dim 384 --depth 6 --heads 6 --device cuda`.
+Repeat with the swap cache and a different run name for both seeds after the controls work.
+
+The trainer selects by aggregate AUROC on the original cache and by the average of physical AUROC and caption
+accuracy on the balanced cache. Compare the fixed last step of both runs on the same balanced cache. Stage
+the final weights in a fresh evaluation directory because the scorer reads `best.pt` and writes `t3_eval.json`.
+For CPU scoring, set `$critic` to a trusted, finished run and `$t2Reference` to one fixed T2 run with all its
+raw samples. Use the same T2 reference for all four cells. Verify the original cache path in the critic's
+`meta.json` because `agree` uses it for normalization.
 
 ```powershell
-$critic = "$work/t3-control-0"
-Invoke-ForgeExperiment -m forge_motion.t3_d3 train --cache $base --run $critic `
-    --steps 30000 --dim 384 --depth 6 --heads 6 --device cuda
-$evaluation = "$critic-final"
+if (-not $critic -or -not $t2Reference) { throw 'Select completed T3 and T2 runs' }
+Invoke-ForgeExperiment -c "import torch,sys; d=torch.load(sys.argv[1], map_location='cpu', weights_only=True); print(d['meta']['cache'], d['meta']['seed'], d['step']); sys.exit(int(d['step'] != 30000))" "$critic/latest.pt"
+$evaluation = Join-Path $work ((Split-Path -Leaf $critic) + '-final')
 New-Item -ItemType Directory -Path $evaluation -ErrorAction Stop | Out-Null
 Copy-Item -LiteralPath "$critic/meta.json" -Destination $evaluation -ErrorAction Stop
 Copy-Item -LiteralPath "$critic/latest.pt" -Destination "$evaluation/best.pt" -ErrorAction Stop
 Invoke-ForgeExperiment -m forge_motion.t3_d3 eval --cache $swap --run $evaluation --device cpu
-Invoke-ForgeExperiment -m forge_motion.t3_d3 agree --run $evaluation --t2-run $run --label best --device cpu
+Invoke-ForgeExperiment -m forge_motion.t3_d3 agree --run $evaluation --t2-run $t2Reference --label best --device cpu
 Invoke-ForgeExperiment scripts/motion_release_audit.py --t3 $evaluation
 ```
+
+Retain `train_summary.json` for the training selection and the separate `t3_eval.json` and `t3_agree_*.json`
+for fixed-step scoring. Check the number of rule-scored samples against the saved T2 exam. The agreement code
+ignores visual-only cases and can skip missing clips. The caption metric gives ties half credit. The present
+evaluator reports global clean false alarms. Per-family calibration checks and the two-output model below
+still require code.
 
 Use batch 32 and AdamW at 0.0003, holding out whole source motions before corruption. Keep the correct clip and caption together as a positive. Pair clips with smooth wrong actions from the same family and source, swapping captions both ways. Add left versus right, fast versus slow and reversed sequences. Separately corrupt foot contact, root jumps, grip and prop rigidity. Mesh errors require geometry and part traces, so mark unavailable signals unknown.
 
@@ -162,26 +311,47 @@ Calibrate at the 95th percentile of clean real validation scores for each model.
 
 | Decision | Budget for two recipes and two seeds | Basis |
 | --- | --- | --- |
-| T1 control and degradation | 24 minutes | About 6 minutes per 4,000 steps previously. Cap the separate grip prototype at one additional hour for its first timing run. |
+| T1 control and degradation | 24 minutes | About 6 minutes per 4,000 steps previously. The baseline above counts as one of the four runs if its settings and data match. |
+| Grip pilot including its timing run | [20 hours total](model-comparison.md#an-experiment-limited-to-20-gpu-hours) | Up to one hour of timing comes out of the two hours for controls. Reuse matching T1 results and count only new GPU time. |
 | T2 control and one variant | About 6.2 hours at 40,000 steps, then about 20 hours if both advance to 130,000 from scratch | About 5 active hours per long run. The shorter schedule includes its own decay. |
 | T3 original and balanced | About 4.6 hours | About 69 minutes per 30,000 steps. |
 
-Time the first 500 steps to update the estimate and budget data review, caching, exams and rendering separately. Stop after the first comparison if its continuation rule fails.
+The T1, short T2 and T3 training estimates add to about 11.2 hours, separate from the 20 hour grip cap.
+The longer T2 comparison would add about 20 more. These estimates exclude GPU exams and rendering outside
+the grip pilot. Time the first 500 steps during a scheduled run and update the estimate. Stop after the first
+comparison if its continuation rule fails. A single 20 hour allocation for grips gives no additional GPU time
+for these studies.
 
 ## P6. Reproduce the benchmark and stage the release
 
-Stage the cleared data and exam independently of model quality. Use a clean revision and new output folders to keep the old 50,000-step submission with manifest `9f117ebaf9cc` separate. The example below stages the selected T2 run in `$run` for inspection.
+Stage the cleared data and exam independently of model quality. Use a clean disposable build checkout and new
+output folders to keep the old 50,000-step submission with manifest `9f117ebaf9cc` separate. Explicitly assign
+`$selectedT2` from the selection record. Never assume the last arm trained was the one selected. The example
+below stages a combined candidate for inspection.
 
 ```powershell
+$run = (Resolve-Path -LiteralPath $selectedT2 -ErrorAction Stop).Path
 $stage = "$work/p6"
+if (Test-Path $stage) { throw 'Choose a new staging directory' }
 $revision = git rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Missing scorer revision' }
+$runManifest = (Get-Content "$run/meta.json" -Raw | ConvertFrom-Json).manifest_sha256
+if ((Get-FileHash "$t/releases/t2-any-relabel/manifest.jsonl" -ErrorAction Stop).Hash -ne $runManifest) {
+    throw 'Selection and release differ'
+}
 Invoke-ForgeExperiment -m forge_motion.package_dataset --root $env:FORGE_TRAIN_ROOT `
     --release "$t/releases/t2-any-relabel" --out "$stage/data"
 Invoke-ForgeExperiment "$stage/data/verify.py"
 Invoke-ForgeExperiment scripts/motion_release_audit.py --index "$stage/data/index.jsonl"
 Invoke-ForgeExperiment -m forge_motion.package_exam --out "$stage/exam" --commit $revision
 Invoke-ForgeExperiment -m forge_motion.portable export --run $run --out "$stage/model"
-Invoke-ForgeExperiment scripts/motion_release_audit.py --t2 $run --staged-model "$stage/model"
+Invoke-ForgeExperiment scripts/motion_release_audit.py --t2 $run --staged-model "$stage/model" |
+    Set-Content "$stage/model-audit.json" -Encoding utf8
+$staged = (Get-Content "$stage/model-audit.json" -Raw | ConvertFrom-Json).t2.staging
+if ($staged.manifest_matches -ne $true -or $staged.step_matches -ne $true -or
+    (Get-Content "$stage/data/summary.json" -Raw | ConvertFrom-Json).release_manifest_sha256 -ne $runManifest) {
+    throw 'Staged data, model and exam disagree'
+}
 Invoke-ForgeExperiment -m forge_motion.portable sample --model "$stage/model" `
     --rig "$stage/exam/rigs/warrior.json" --prompt 'A person turns around.' `
     --seed 1 --raw --device cpu --out "$stage/turn.glb"
@@ -212,6 +382,21 @@ foreach ($body in $exam.rigs) {
 }
 if (@(Get-ChildItem "$stage/clips" -Recurse -File).Count -ne 156) { throw 'Incomplete set' }
 Invoke-ForgeExperiment -m forge_motion.exam_rules --exam-set "$stage/exam" --clips "$stage/clips"
+$score = Get-Content "$stage/clips/exam_rules.json" -Raw | ConvertFrom-Json
+if ($score.refused_rigs.Count -ne 0 -or $score.samples.Count -ne 156 -or
+    @($score.ruled_cells_passing.PSObject.Properties).Count -ne 52) { throw 'Incomplete scoring' }
+foreach ($cell in $cases) {
+    $key = "$($cell.rig)/$($cell.action)"
+    if ($cell.scored -ne 3 -or $score.ruled_cells_passing.$key -ne ($cell.verdict -ceq 'pass')) {
+        throw "Rescore differs for $key"
+    }
+    foreach ($sample in $cell.samples) {
+        $row = @($score.samples | Where-Object {
+            $_.rig -ceq $cell.rig -and $_.action -ceq $cell.action -and $_.seed -eq $sample.seed
+        })
+        if ($row.Count -ne 1 -or $row[0].pass -ne $sample.pass) { throw "Seed differs for $key" }
+    }
+}
 ```
 
 1. Require zero refused rigs, three scored samples per case and no unreviewed rows. Remove one seed in a scratch copy to test coverage. Compare every verdict with the original run and keep fresh wording results separate.

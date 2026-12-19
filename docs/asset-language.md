@@ -4,6 +4,22 @@ When the color of a shield changes, the part keeps its name and the same attachm
 
 This is an experimental interface to the existing [part and motion contracts](../src/text2model_forge/articulation/contracts.py). Its commands produce proposals and local previews. They have no access to Studio approvals or release confirmation.
 
+## Warrior and mage
+
+The [warrior](../examples/asset-language/armour/warrior.forge) and [mage](../examples/asset-language/robed/mage.forge) are hand-written programs for two sets of parts. The brief in quotes records the intended design. The parts and phases below it determine the preview. Editing the quoted words alone will leave the geometry unchanged. Neither command reads a concept image.
+
+Run these commands from the repository in an active development environment. The preparation script downloads two pinned CC0 data files from MakeHuman and checks their hashes. The mage uses the head and an age adjustment. The hood, beard, robe, cape, staff and walk come from code in this repository.
+
+```powershell
+$work = Join-Path $env:TEMP (New-Guid)
+python scripts/prepare_robed_head.py "$work/head"
+python -m text2model_forge program preview --armour examples/asset-language/armour/warrior.forge --out "$work/warrior.glb"
+python -m text2model_forge program preview --robed "$work/head" examples/asset-language/robed/mage.forge --out "$work/mage.glb"
+python -m pytest tests/test_armour_warrior.py tests/test_robed.py tests/test_delivered.py -q
+```
+
+Try changing the last color on the mage's `part cape` line to `#B31935` in a copy. Preview it under a new filename. The staff must stay attached to the right hand. The robed preview supports walk and wait, requires the body, head and hood and accepts an optional beard, cape and staff. Its cape moves on animated joints. See the [comparison](design/character-integration.md#warrior-and-mage) for what Blender playback established.
+
 ## The editable character
 
 The [program](../examples/asset-language/armour/start.forge) describes an armoured dwarf with a sword, shield and blue cape. The [requests](../examples/asset-language/armour/requests.json) change one property or action at a time. The source and all five edits are included. The examples use PowerShell 7 from a checkout with the development environment active.

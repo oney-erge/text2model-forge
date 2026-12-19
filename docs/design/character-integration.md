@@ -10,6 +10,36 @@ The [project plan](../plan.md) gives the priorities. These instructions cover S0
 4. Write one result directory per attempt with the program, parent revision, hashes of every input, settings, actual worker request, outputs, per-frame measurements and renders. Include wall time, device and host memory, exit status, and the first failure. Use the actual GLB in every final check. Keep failed attempts in the comparison.
 5. At handoff, update the corresponding row in the plan. Include the code revision, input and result directory, command, numerator and denominator, worst frame and unresolved decision. Never change a measurement threshold to make the example pass.
 
+## Warrior and mage
+
+On 19 December the two methods used the same design briefs. The inputs, amount of manual work and walks differed. Use these examples to diagnose failures. They cannot rank two automatic generators.
+
+| Method | Where the model came from | Where the walk came from |
+| --- | --- | --- |
+| Old Forge method | A fresh transparent drawing for each character went through the TRELLIS.2 4B worker. Seed 42, reduction target 300,000 triangles, texture size 2,048. The warrior took 170.25 s and the mage 192.45 s at D2. | Forge fitted its 21 bone skeleton by proportions on a voxel copy. Blender estimated how much each bone moves each vertex. Forge mapped [Mesh2Motion](https://github.com/Mesh2Motion/mesh2motion-assets) `Walk_Relaxed` (Scott Petrovic and contributors, CC0) to that skeleton and transferred weights back to the textured surface. The walk plays in place. |
+| New language method | [Two hand-written programs](../asset-language.md#warrior-and-mage) and purpose-built parts. The mage uses a MakeHuman head. Both grips and skeletons are known at construction. | Code places the feet and solves the leg angles from their lengths. The weapon follows the hand. The cape has its own motion. Blender replayed 121 poses at 60 Hz per character. The warrior advanced 0.900 m and the mage 0.792 m. Measured grip drift was zero on both. |
+
+The old models resemble the drawings more closely. The mage's hood hides the eyes, the beard has gaps and the raw file has seven invalid normals. During the walk both shafts bend and the mage's free hand tears. The new mage remains stylized. Its staff clears the ground by 33 to 54 mm and touches only the grip among the tested surfaces. This is a carried staff. A planted staff needs a different contact rule.
+
+The four animated GLBs had zero Khronos validation errors. Each old export had one warning about the parent of a skinned mesh. The comparison exercised workers and Blender directly. It did not exercise all Studio approvals, D10 or Unity. Neither route used a new trained motion model.
+
+### Change only the weights on the old exports
+
+On copies of the two old files, mark the weapon by hand. Fit one rigid transform to nearby grip points at each of the 36 exported key times. Give the marked vertices full weight on that new joint. Keep the original geometry, materials and body tracks. On a narrower shaft mask, fit the best rigid transform from rest to each pose. The values below are the largest RMS errors across poses, divided by the rest shaft's bounding box diagonal.
+
+| Old export | Shaft vertices | Automatic weights | Manual rigid grip | Remaining failure |
+| --- | ---: | ---: | ---: | --- |
+| Warrior | 6,090 | 9.57% | <0.001% | The 95th percentile length of edges crossing the mask rises from 1.12% to 3.27% of body height. |
+| Mage | 3,644 | 4.91% | <0.001% | The free hand and cape are still damaged. |
+
+This isolates the effect of weights on shaft bending. The hand and weapon still share triangles. A straight shaft can therefore make the join worse. The hand masks belong to these two examples only. Exclude them from any held-out test. The delivery reader now checks an explicit grip joint separately and keeps the remaining body checks.
+
+### Which component to replace first
+
+1. Give the character an empty hand before fitting bones. Generate the weapon separately and place its handle at a named point in the palm. Move the whole weapon with the hand. Give the cape separate joints. Check the hand, shaft, cape, other arm and ground over every frame after export. Retain the complete concept as the visual target.
+2. On a single empty-handed body compare the current placement and Blender weights with [UniRig](https://github.com/VAST-AI-Research/UniRig), which predicts bones and weights. Record bone names, map the same walk, freeze the same grip and compare joint movement, hand damage, foot sliding and worst frame. A previous 34 bone result with unnamed joints barely moved. Count an unmapped rig as a failure. [Puppeteer](https://github.com/Seed3D/Puppeteer) is a further candidate. Neither has earned a default change.
+3. If a known grip fails, repair the assembly or export before training. If only the inferred grip fails, run the [grip study](training-experiments.md). If a missing hand or shaft is already visible on the raw mesh, rerun the [matched D2 comparison](model-comparison.md). Retain the original failures.
+
 ## Which implementation to use
 
 | Requirement | Current result | Next decision |
