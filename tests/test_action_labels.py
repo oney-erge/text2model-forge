@@ -87,7 +87,8 @@ def test_the_delivery_record_and_the_bundles_report_say_what_each_animation_is(t
                 index[action] = [f"{action}_{k:02d}.png" for k in range(16)]
                 for k, name in enumerate(index[action]):
                     Image.new("RGB", (32, 32), (k * 12, 120, 90)).save(frames / name)
-            (frames / "index.json").write_text(json.dumps({"actions": index, "size": 32}), encoding="utf-8")
+            (frames / "index.json").write_text(
+                json.dumps({"actions": index, "size": 32, "views": self._character_views(command)}), encoding="utf-8")
 
     store = StudioStore(tmp_path / "studio")
     with ThreadPoolExecutor(max_workers=1) as executor:
