@@ -33,9 +33,11 @@ The [experimental language](asset-language.md) names parts, their physical behav
 
 Start with the [armoured biped](asset-language.md#the-editable-character). The local model selected a design from a small set of parts. The new compiler built the geometry, joints, materials and motion directly from the program. The original and five edits produced six GLBs. Repeating the model calls reproduced the six files byte for byte on this machine. Replaying the stored programs also recovered all six versions.
 
-The cape changed color, a mace replaced the sword, the walk slowed down, a jump followed the walk and the helmet gained spikes. Blender replayed 966 samples across those versions. The browser played the actual GLBs. The Unity project and both scripts are ready for the import test. On this machine the Editor returned 198 before import because the licence was inactive.
+The cape changed color, a mace replaced the sword, the walk slowed down, a jump followed the walk and the helmet gained spikes. Blender replayed 966 samples across the same six GLBs that played in the browser. The Unity project and both scripts are ready for the import test. On this machine the Editor returned 198 before import because the licence was inactive.
 
-On ten development requests, the [constrained reader](design/character-integration.md#4-check-the-entire-motion-and-compare-edit-readers) made ten exact edits and the general reader made four. Both used the same model and character. This is one designed example. It uses a common skeleton and known attachment points. It bypasses image reconstruction, automatic skin weights, diffusion painting and learned motion. Keep this path for supported designs and as a source of known answers for the experiments. A supplied picture, different body, two handed grip or arbitrary clothing still needs the general pipeline.
+On ten development requests, the [constrained reader](design/character-integration.md#4-check-the-entire-motion-and-compare-edit-readers) made ten exact edits and the general reader made four. Both readers used the same model on one character designed for this example. It uses a common skeleton and known attachment points. It bypasses image reconstruction, automatic skin weights, diffusion painting and learned motion. Keep this path for supported designs and as a source of known answers for the experiments. A supplied picture, different body, two handed grip or arbitrary clothing still needs the general pipeline.
+
+In the [local browser editor](asset-language.md#edit-in-the-browser), a new branch from the original character combined a flamberge, a visor and a jump. Undo returned to the original and Redo recovered the new version. The editor refused a flail because the kit has no chain simulation.
 
 The third [ten-brief test](plan-record-2026-12.md) produced nine animated files, although none passed every recorded requirement. The number includes faulty reviews and cannot stand in for a visual acceptance rate.
 
@@ -43,7 +45,7 @@ The experimental branch (`work/asset-language`) adds a program compiler, scoped 
 
 The first textured dwarf in `w6pc-dwarf` retained both embedded images through D9, including the visible eyes. Its axe tore away in the D4 shoulder test and in the exported swing. D10 returned it to geometry. The replacement failed D3 on iteration 3 and passed cleanup on iteration 4. Passing cleanup alone says nothing about the grip.
 
-The branch includes the changes through `0ba555e`. D8 can skip repainting a generator surface, D3 remeshes the working copy on the first attempt, animation labels and unmet requirements reach delivery, and the separate equipment path checks materials, background and gross shape. Verify all these changes with a fresh character before closing the work orders.
+The branch includes changes through `6604f28`, including the new lighting for judging a textured surface. D8 can skip repainting a generator surface, D3 remeshes the working copy on the first attempt, animation labels and unmet requirements reach delivery, and the separate equipment path checks materials, background and gross shape. Verify all these changes with a fresh character before closing the work orders.
 
 ## Libraries, measurements and decisions
 
@@ -76,7 +78,7 @@ The highest priority is preserving the right geometry and attachments through a 
 
 ## Training and Hugging Face
 
-Follow the [P5 and P6 instructions](design/training-experiments.md) for the runs, splits and packaging. Use the [20 hour limit](design/model-comparison.md#an-experiment-limited-to-20-gpu-hours) for the separate grip experiment. Its first timed trial counts against the training allowance. The longer T2 and T3 comparisons have separate budgets. Keep a single training or heavy inference job on the GPU at any time.
+Follow the [P5 and P6 instructions](design/training-experiments.md) for the runs, splits and packaging. Use the [20 hour limit](design/model-comparison.md#an-experiment-limited-to-20-gpu-hours) for the separate grip experiment. Count the first timed trial against that allowance and budget the longer T2 and T3 comparisons separately. Keep a single training or heavy inference job on the GPU at any time.
 
 Use [the release audit](../scripts/motion_release_audit.py) on the actual index, evaluation folders and staged checkpoint. The [training log](training-log.md) records the experiments. Development scores, performance on new rigs and owner preference answer separate questions.
 

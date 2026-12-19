@@ -19,7 +19,7 @@ The command writes numbered programs, GLBs, receipts, patches and `history.json`
 
 ### Change the character
 
-With the configured local model available, run the full text regression or issue an independent request. The first command tests the exact example. It stops and saves a different answer for inspection. The other commands create a new branch of the history.
+With the configured local model available, run the full text regression or issue an independent request. The first command runs the exact example and stops to save any different answer for inspection. The other commands create a new branch of the history.
 
 ```powershell
 python scripts/armour_demo.py --live --out "$work/live"
@@ -28,9 +28,9 @@ python -m text2model_forge program edit "$kit/0.json" "$work/blade.json" --out "
 python -m text2model_forge program preview --armour "$work/new.json" --out "$work/new.glb"
 ```
 
-To start over, use `program draft --armour "An armoured guard with a copper beard and a sword. Walk forward." --out guard.json`. Read the resulting program before previewing it. To work offline, copy `start.forge`, edit the text directly and run the same preview command. A patch requires the exact parent revision on its first line.
+To start over, use `program draft --armour "An armoured guard with a copper beard and a sword. Walk forward." --out guard.json` and read the resulting program before previewing it. To work offline, copy `start.forge`, edit the text directly and run the same preview command. A patch requires the exact parent revision on its first line.
 
-The [sentry](../examples/asset-language/armour/sentry.forge) is a second program written by hand. This character carries a flamberge and wears a visor. There is no shield or cape. The sentry jumps first, stands still for half a second and walks forward. Use this example to check that changing the order of the actions changes the motion.
+The [sentry](../examples/asset-language/armour/sentry.forge) is a second program written by hand for a character with a flamberge and visor and no shield or cape. The sentry jumps first, stands still for half a second and walks forward. Use this example to check that changing the order of the actions changes the motion.
 
 ```powershell
 python -m text2model_forge program preview --armour examples/asset-language/armour/sentry.forge --out "$work/sentry.glb"
@@ -45,11 +45,11 @@ python -m text2model_forge program preview --armour examples/asset-language/armo
 | Color | Hex sRGB on the main finish of each part. Trim has its own material. |
 | Movement | Walk, wait and jump. Effective duration must be 0.4 to 12 seconds and 0.72 to 1.25 seconds for a jump. A rate of 0.75 stretches a two second walk to 2.667 seconds. |
 
-The [compiler](../src/text2model_forge/asset_language/biped.py) generates the mesh and motion from the parameters. Most plates move as rigid objects on a joint hierarchy. During stance, a two segment leg reaches the fixed foot position. The jump uses 9.81 m/s² during flight. Cape joints follow the action. This model has no cloth collision solver. It does not fit an arbitrary image, infer an arbitrary skeleton or generate a flail simulation.
+The [compiler](../src/text2model_forge/asset_language/biped.py) generates the mesh and motion from the parameters. Most plates move as rigid objects on a joint hierarchy. During stance, a two segment leg reaches the fixed foot position. The jump uses 9.81 m/s² during flight. The cape joints follow the action without a cloth collision solver. It does not fit an arbitrary image, infer an arbitrary skeleton or generate a flail simulation.
 
 ### Inspect the files independently
 
-Use Blender 4.5 with the following check. It samples the imported clips at 60 Hz and checks foot support, grip, scale, eye location, cape stretch and ten pairs of equipment and body surfaces. It compares the shared poses between revisions. The test has fixed expectations for this example.
+Use Blender 4.5 with the following check. It samples the imported clips at 60 Hz and checks foot support, grip, scale, eye location, cape stretch and ten pairs of equipment and body surfaces. It compares the shared poses between revisions using fixed expectations for this example.
 
 ```powershell
 $blender = "$HOME/Text2ModelForgeRuns/tools/blender-4.5.17-windows-x64/blender.exe"
@@ -57,7 +57,7 @@ $blender = "$HOME/Text2ModelForgeRuns/tools/blender-4.5.17-windows-x64/blender.e
 if ($LASTEXITCODE) { throw 'Check the Blender report' }
 ```
 
-The optional HTML viewer embeds the actual files, source and animation tracks. Build it with Node and open the result locally. Drag to rotate. Use the slider to pause at takeoff and the revision list to compare earlier changes. The viewer follows the character. The GLB retains forward travel.
+The optional HTML viewer embeds the actual files, source and animation tracks. Build it with Node and open the result locally. Drag to rotate, use the slider to pause at takeoff and select a revision to compare earlier changes. The viewer follows the character while the GLB retains forward travel.
 
 ```powershell
 npm install --prefix "$work/web" --no-audit --no-fund three@0.180.0 esbuild
@@ -65,9 +65,21 @@ $env:NODE_PATH = "$work/web/node_modules"
 node examples/asset-language/review/build.cjs $kit "$work/Vanguard.html"
 ```
 
+### Edit in the browser
+
+To build new versions, start the [local editor](../scripts/armour_editor.py) with the HTML file from the previous step. Open [the editor](http://127.0.0.1:8767/) on this computer to make changes, or open the file directly to play the recorded versions.
+
+```powershell
+python scripts/armour_editor.py "$work/Vanguard.html"
+```
+
+Select **Original sword**, open **Edit character** and choose **Flamberge**, **Visor** and **+ Jump** before clicking **Build revision**. This produces a new branch with 18,852 triangles and three seconds of motion. Undo returns to the original, and Redo selects the new branch. To change other parts or actions, edit the program in the same window. Try replacing its contents with the [sentry](../examples/asset-language/armour/sentry.forge). The lines after the brief define the parts and motion.
+
+The default editor runs the CPU compiler. To enable one natural language instruction per build, stop the server with Ctrl+C and restart it with `--live` when the local model is available. The preview reads the supplied program and keeps up to 20 additional versions in the tab. Since the editor writes nothing to Studio, save the GLB and the program before reloading.
+
 ### Import in Unity
 
-Use the [isolated project](../examples/asset-language/unity/) for animated GLBs. The older Unity smoke project tests sprite sheets. The following command requires a licensed Editor and package access for glTFast. It stages files in a new folder, verifies the source hashes and runs the Editor with graphics enabled for the six captures.
+Use the [isolated project](../examples/asset-language/unity/) for animated GLBs and the older Unity smoke project for sprite sheets. The following command requires a licensed Editor and package access for glTFast. It stages files in a new folder, verifies the source hashes and runs the Editor with graphics enabled for the six captures.
 
 ```powershell
 $editor = 'C:/Program Files/Unity/Hub/Editor/6000.5.3f1/Editor/Unity.exe'
@@ -80,7 +92,7 @@ $report = Get-Content "$project/Evidence/report.json" -Raw | ConvertFrom-Json
 if (!$report.passed -or $report.revisions.Count -ne 6) { throw 'Import checks failed' }
 ```
 
-Open `Assets/ForgePreview.unity` and press Play. Arrow keys select versions and Space pauses. Inspect the six screenshots in `Evidence` and check camera angle, shadow, hue and grip visually. A licence error before import leaves this test open. A successful C# compilation alone cannot establish playback.
+Open `Assets/ForgePreview.unity` and press Play, then use the arrow keys to select versions and Space to pause playback. Inspect the six screenshots in `Evidence` and check camera angle, shadow, hue and grip visually. If the Editor stops before import with a licence error, playback remains unverified even when the C# scripts compile.
 
 ## The hinged chest
 
