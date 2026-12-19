@@ -7,7 +7,32 @@ from pathlib import Path
 
 import numpy as np
 
-from text2model_forge.articulation.delivered import Delivered, measure, rigid_residual
+from text2model_forge.articulation.delivered import (
+    Delivered,
+    _carried_masks,
+    measure,
+    rigid_residual,
+)
+
+
+def test_grip_socket_is_measured_without_becoming_a_limb(monkeypatch):
+    from types import SimpleNamespace
+
+    names = ["elbow_l", "wrist_l", "hand_l", "grip_socket", "elbow_r", "wrist_r", "hand_r"]
+    weights = np.eye(7)[[6, 6, 6, 3, 3, 3, 6]]
+    weights[-1, [3, 6]] = [0.2, 0.8]
+    sample = SimpleNamespace(names=names, weights=weights, rest=np.zeros((7, 3)),
+                             triangles=np.array([[0, 1, 2], [3, 4, 5]]), segments=dict)
+
+    def detect(vertices, faces, body_weights, bones, segments):
+        assert "grip_socket" not in bones and np.all(body_weights[:3, bones.index("hand_r")] == 1)
+        assert faces.tolist() == [[0, 1, 2]]
+        return []
+
+    monkeypatch.setattr("text2model_forge.articulation.delivered.welds.carried_pieces", detect)
+    piece, = _carried_masks(sample)
+    assert piece["vertices"].tolist() == [3, 4, 5, 6]
+    assert piece["kind"] == "held"
 
 
 def write_glb(path: Path, vertices, triangles, joints, weights, heads, turn_degrees: float = 90.0) -> None:

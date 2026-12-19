@@ -174,6 +174,30 @@ def rigid_residual(rest: np.ndarray, posed: np.ndarray) -> float:
     return float(np.sqrt((error ** 2).sum(axis=1).mean()) / (np.linalg.norm(np.ptp(rest, axis=0)) or 1.0))
 
 
+def _carried_masks(asset: Delivered) -> list[dict]:
+    """Measure explicit grip joints separately from body-based equipment guesses."""
+    names = list(asset.names)
+    pieces = []
+    body = []
+    for column, name in enumerate(names):
+        if name == "grip_socket" or name.startswith("grip_socket_"):
+            # Include even partially weighted vertices so a blended shaft still fails the bend test.
+            vertices = np.flatnonzero(asset.weights[:, column] > 0)
+            if len(vertices) >= 3:
+                pieces.append({"bone": name, "kind": "held", "vertices": vertices})
+        else:
+            body.append(column)
+    if {"elbow_l", "wrist_l", "hand_l", "elbow_r", "wrist_r", "hand_r"} <= set(names):
+        # An attachment has no anatomical envelope. Its vertices remain in the full stretch test.
+        weights = asset.weights if len(body) == len(names) else asset.weights[:, body]
+        faces = asset.triangles
+        if len(body) != len(names):
+            faces = faces[(weights.sum(axis=1)[faces] > 0).all(axis=1)]
+        pieces.extend(welds.carried_pieces(_to_blender(asset.rest), faces, weights,
+                                          [names[i] for i in body], asset.segments()))
+    return pieces
+
+
 def measure(path: Path, frames: int = 24, *, carried: bool = True) -> dict:
     """The delivered file's actions measured: {actions: {name: {stretch, pieces}}, pieces, worst_stretch, worst_piece}."""
     asset = Delivered(path)
@@ -181,10 +205,8 @@ def measure(path: Path, frames: int = 24, *, carried: bool = True) -> dict:
     edges = np.unique(np.sort(edges, axis=1), axis=0)
     rest_length = np.linalg.norm(asset.rest[edges[:, 0]] - asset.rest[edges[:, 1]], axis=1)
     edges, rest_length = edges[rest_length > 1e-6], rest_length[rest_length > 1e-6]
-    pieces = []
-    if carried and {"elbow_l", "wrist_l", "hand_l", "elbow_r", "wrist_r", "hand_r"} <= set(asset.names):
-        pieces = welds.carried_pieces(_to_blender(asset.rest), asset.triangles, asset.weights, asset.names, asset.segments())
-    report = {"actions": {}, "pieces": [{"bone": p["bone"], "kind": p["kind"], "vertices": int(len(p["vertices"]))} for p in pieces]}
+    pieces = _carried_masks(asset) if carried else []
+    report = {"actions": {}, "pieces": [{"bone": p["bone"], "kind": p["kind"], "vertices": len(p["vertices"])} for p in pieces]}
     for action in asset.actions:
         posed = asset.frames(action, frames)
         length = np.linalg.norm(posed[:, edges[:, 0]] - posed[:, edges[:, 1]], axis=2)
