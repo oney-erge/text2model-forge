@@ -117,8 +117,10 @@ def _load_equipment_spec(path: Path | None) -> None:
     if len(weapons) > 1:
         raise ValueError("Studio humanoid retarget supports at most one weapon")
     weapon = weapons[0] if weapons else None
-    if weapon is not None and (weapon.get("side") != "right" or weapon.get("socket") != "hand_right.grip"):
-        raise ValueError("Studio weapon contract requires the anatomical right-hand grip")
+    # A Studio body holds its weapon in its mesh, or gets it joined at delivery: the hand that strikes is read from the
+    # baked attack, so either hand will do. Only the research fixture's own sword needs the right-hand socket.
+    if weapon is not None and (weapon.get("side"), weapon.get("socket")) not in {("right", "hand_right.grip"), ("left", "hand_left.grip")}:
+        raise ValueError("Studio weapon contract requires an anatomical hand grip (hand_right.grip or hand_left.grip)")
     description = str((weapon or {}).get("description", "")).lower()
     archetype = "one_handed_sword" if "sword" in description or "sword" in str((weapon or {}).get("equipment_id")) else "one_handed_club"
     shields = [item for item in equipment if item.get("category") == "shield"]

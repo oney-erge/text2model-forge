@@ -5187,12 +5187,13 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             stage.qwen_reviews.append(review)
             stage.metrics = dict(run.stage("D5").metrics)
         else:
-            # The retargeter, its grip close-ups and the motion reviewer are all built around one right-hand weapon. A
-            # first live character without one failed deep in Blender with a traceback.
+            # The retargeter, its grip close-ups and the motion reviewer are built around one weapon. A first live
+            # character with two failed deep in Blender with a traceback. Either hand: the hand that strikes is read
+            # from the baked attack (an elf with her bow in the left hand stopped here, 18 and 19 December).
             weapons = [item for item in run.spec.equipment if item.category == "weapon"]
-            if len(weapons) > 1 or any(item.side == "left" for item in weapons):
+            if len(weapons) > 1:
                 raise RuntimeError(
-                    "motion is only implemented for a character with no weapon or one weapon in its right hand (this one "
+                    "motion is only implemented for a character with no weapon or one weapon (this one "
                     f"has {len(weapons)}). The mesh and rig up to D6 are kept."
                 )
             self._progress(run, "D7", 0.08, "Retargeting qualified CC0 humanoid motions onto the Text2Model rig.")

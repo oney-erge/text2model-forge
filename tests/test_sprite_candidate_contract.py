@@ -235,3 +235,16 @@ def test_a_dark_saturated_character_is_not_a_black_frame() -> None:
     assert brightness(frame((37, 16, 20))) == 37.0            # the mage's back, live: a third of that by the channel mean
     assert brightness(frame((8, 10, 12))) == 12.0 < 28.0      # an unlit frame is still refused
     assert brightness(frame((0, 0, 60))) == 60.0
+
+
+def test_a_weapon_in_either_hand_reaches_motion() -> None:
+    """An elf with her bow in the left hand stopped at D7 in three exam passes (18 and 19 December): delivery and the
+    retarget contract allowed only the right hand. The hand that strikes is read from the baked attack, so a Studio body
+    may hold its one weapon in either hand; two weapons are still refused."""
+    retarget = (ROOT / "resources/adapters/retarget_humanoid_motion.py").read_text(encoding="utf-8")
+    assert '{("right", "hand_right.grip"), ("left", "hand_left.grip")}' in retarget
+    assert 'requires the anatomical right-hand grip' not in retarget
+    pipeline = (ROOT / "src/text2model_forge/studio_pipeline.py").read_text(encoding="utf-8")
+    check = pipeline[pipeline.index("weapons = [item for item in run.spec.equipment if item.category == \"weapon\"]\n            if len(weapons) > 1"):]
+    check = check[:check.index("raise RuntimeError")]
+    assert "left" not in check and "len(weapons) > 1" in check
