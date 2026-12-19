@@ -7,6 +7,7 @@ instead of starting another plan, date every number, and move what is finished t
 | To find | Open |
 | --- | --- |
 | Every training run, its numbers and its decision | [training log](training-log.md) |
+| The whole method reviewed stage by stage, what is proven, what is missing, options (18 December) | [method review](method-review-2026-12-18.md) |
 | How characters, rigs and motion are designed (old §4) | [characters and motion](design/characters-and-motion.md) |
 | How props, paint, the judge and the repair loop are designed (old §N.0–N.7, §1–3, §5–8) | [static pipeline](design/static-pipeline.md) |
 | Training data: sources, rights, rulings, runbooks | [data plan](data-curation-plan.md) |
