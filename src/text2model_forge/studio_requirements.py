@@ -22,6 +22,7 @@ from .requirements import (
     current_results,
     emphasis,
     has_hands,
+    is_carried,
     object_noun,
 )
 from .studio_models import RepairRecord, StudioQwenReview, StudioRun, StudioStageState
@@ -137,6 +138,12 @@ class RequirementsMixin:
             self.store.event(run, "repair_verified", {  # type: ignore[attr-defined]
                 "stage_id": stage_id, "target": record.target, "operation": record.operation, "outcome": record.outcome})
 
+    def _equipment_apart(self, run: StudioRun) -> bool:
+        """Whether this character's weapons and shields are made on their own and joined at delivery (D1 setting
+        ``equipment = "apart"``; ``make --props apart`` sets it): the concept is drawn empty-handed."""
+        settings = self._stage_settings(run, "D1")  # type: ignore[attr-defined]
+        return str(settings.get("equipment", "drawn")).strip().lower() == "apart"
+
     def _extract_requirements(self, run: StudioRun, qwen: Any) -> None:
         """D0: the run's checklist, kept as evidence with what was dropped or corrected and why."""
         run.requirements = []
@@ -154,6 +161,9 @@ class RequirementsMixin:
             run.description, extracted, must_have=run.must_have_features, equipment=list(run.spec.equipment),
             figure=self._is_posed(run), title=run.spec.title,
         )
+        if self._equipment_apart(run):
+            requirements = [item.model_copy(update={"made_apart": True}) if is_carried(item, run.spec) else item
+                            for item in requirements]
         run.requirements = requirements
         corrections = [item for item in dropped if item.startswith("corrected:")]
         unverifiable = [item.text for item in requirements if item.verifier == "none"]

@@ -97,6 +97,9 @@ class Requirement(StrictModel):
     # How it can be checked. "none": nothing can verify it, so it is reported and never repaired.
     verifier: Literal["judge", "measured", "none"] = "judge"
     unverifiable: str = Field(default="", max_length=160)
+    # A weapon or shield made on its own and joined at delivery (``make --props apart``): the body is drawn without it,
+    # so only the final review, which sees the character with its props, can check it.
+    made_apart: bool = False
 
     @property
     def painted(self) -> bool:
@@ -105,6 +108,8 @@ class Requirement(StrictModel):
             words[-1] in _PAINTED or (self.kind == "part" and words[-1] in _WORN))
 
     def applies_to(self, stage_id: str) -> bool:
+        if self.made_apart:
+            return stage_id == "D10"
         return stage_id in (_SURFACE_STAGES if self.painted else STAGES[self.kind])
 
 
@@ -650,3 +655,16 @@ def summarize(requirements: list[Requirement], stages: list[Any]) -> list[dict[s
             "detail": latest.detail if latest else "",
         })
     return rows
+
+
+def is_carried(requirement: Requirement, spec: Any) -> bool:
+    """Whether a requirement is about a weapon or shield the character carries: its subject names a kind of prop, or one
+    of the spec's weapon and shield items."""
+    from .articulation.props import kind_of
+
+    subject = requirement.subject.replace("_", " ").lower()
+    if kind_of(subject) is not None:
+        return True
+    carried = [item for item in (getattr(spec, "equipment", None) or []) if item.category in {"weapon", "shield"}]
+    return any(subject in f"{item.equipment_id.replace('_', ' ')} {item.description.lower()}" for item in carried)
+

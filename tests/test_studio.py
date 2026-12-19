@@ -4181,3 +4181,66 @@ def test_props_made_apart_are_joined_to_the_character_at_delivery(tmp_path, monk
     else:
         assert "props_not_attached" in events and character.read_bytes() == (folder / "character_empty_handed.glb").read_bytes()
     assert run.stage("D9").state == "approved"
+
+
+def test_with_props_made_apart_the_concept_is_drawn_empty_handed_and_the_weapon_is_checked_at_the_end(tmp_path) -> None:
+    """``make --props apart``: the footman's sword and shield are made on their own and joined at delivery. D1 draws him
+    without them (a drawn weapon is fused to the hand by image-to-3D), every later stage keeps them in the spec, and the
+    checks on them wait for the final review, which sees the character with its props."""
+    from text2model_forge.requirements import Requirement, is_carried
+    from text2model_forge.studio_pipeline import EMPTY_HANDS, empty_handed
+
+    seen: list = []
+
+    from text2model_forge.requirements import ExtractedRequirement
+
+    class Watching(FakeQwen):
+        def concept_plan(self, spec, stage):
+            seen.append(spec)
+            return super().concept_plan(spec, stage)
+
+        def extract_requirements(self, brief, asset_kind=None):
+            return [ExtractedRequirement(source="one arming sword", kind="part", subject="arming sword", value="", count=0, side="right"),
+                    ExtractedRequirement(source="one broad shield", kind="part", subject="shield", value="", count=0, side="left"),
+                    ExtractedRequirement(source="dark-fantasy footman", kind="part", subject="helmet", value="", count=0, side="none")]
+
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: Watching(), comfy_factory=lambda run: FakeComfy(),
+                                        worker_executor=FakeWorkerExecutor(), executor=executor)
+        store.create("apart-v1", DESCRIPTION, {"stage_parameters": {"D1": {"equipment": "apart"}}})
+        coordinator.submit("apart-v1")
+        run = wait_for(store, "apart-v1", "awaiting_review")
+
+    assert seen and all(not [i for i in spec.equipment if i.category in {"weapon", "shield"}] for spec in seen)
+    assert all(EMPTY_HANDS in spec.description for spec in seen)
+    assert {i.category for i in run.spec.equipment} >= {"weapon", "shield"} and EMPTY_HANDS not in run.spec.description
+    carried = [item for item in run.requirements if is_carried(item, run.spec)]
+    assert carried and len(carried) < len(run.requirements)          # the sword and shield checks, not the rest
+    assert not any(item.made_apart for item in run.requirements if item not in carried)
+    for item in carried:
+        if True:
+            assert item.made_apart and item.applies_to("D10") and not any(item.applies_to(s) for s in ("D1", "D2", "D3", "D8"))
+    sword = Requirement(id="req_part_sword", kind="part", text="has a sword", subject="arming sword")
+    assert is_carried(sword, run.spec) and not is_carried(Requirement(id="req_part_helm", kind="part", text="has a helmet",
+                                                                     subject="helmet"), run.spec)
+    assert empty_handed(run.spec).title == run.spec.title
+
+
+def test_without_props_made_apart_the_concept_is_drawn_with_its_weapons_as_before(tmp_path) -> None:
+    seen: list = []
+
+    class Watching(FakeQwen):
+        def concept_plan(self, spec, stage):
+            seen.append(spec)
+            return super().concept_plan(spec, stage)
+
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: Watching(), comfy_factory=lambda run: FakeComfy(),
+                                        worker_executor=FakeWorkerExecutor(), executor=executor)
+        store.create("drawn-v1", DESCRIPTION)
+        coordinator.submit("drawn-v1")
+        run = wait_for(store, "drawn-v1", "awaiting_review")
+    assert seen and all({i.category for i in spec.equipment} >= {"weapon", "shield"} for spec in seen)
+    assert not any(item.made_apart for item in run.requirements)

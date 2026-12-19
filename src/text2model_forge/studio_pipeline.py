@@ -466,6 +466,18 @@ def _voxel_fraction_for(target_faces: int) -> float:
 # The most connected pieces a character's cleaned mesh may have. The count is there to stop fragment soup (a generator once
 # gave 33,904 pieces), not to count bones: a skeleton warrior came as 10 pieces one time and 24 the next.
 CHARACTER_PIECES = 64
+EMPTY_HANDS = ("with empty open hands held a little away from the body, carrying no weapon, shield or tool "
+               "(they are made separately)")
+
+
+def empty_handed(spec):
+    """The character as D1 draws it when its weapons and shields are made on their own: no carried equipment (worn things
+    such as armour and belts stay), and a description that asks for empty hands away from the body. A drawn weapon is
+    fused to the hand by image-to-3D, and a hand against the body is fused to it (18 December)."""
+    carried = {"weapon", "shield"}
+    kept = [item for item in spec.equipment if item.category not in carried]
+    description = spec.description.rstrip(". ") + ", " + EMPTY_HANDS + "."
+    return spec.model_copy(update={"equipment": kept, "description": description})
 FLOATING_SHARE = 0.02     # of a character's mesh, at most, more than 3% of its height away from the body
 
 
@@ -2756,6 +2768,24 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         self.store.event(run, "automatic_gate_passed", {"stage_id": "D0", "metrics": stage.metrics})
 
     def _run_d1(self, run: StudioRun) -> None:
+        """D1. With weapons and shields made apart (``_equipment_apart``), the concept is the character without them: during
+        D1 it sees a spec whose equipment is empty and whose description asks for empty hands held a little away from the
+        body, so every equipment rule of the concept takes its unarmed branch. The full spec is restored and saved after:
+        D0's ``asset_spec.json`` (what motion reads) and every later stage keep the weapon."""
+        if run.spec is None or not self._equipment_apart(run) or not run.spec.equipment:
+            return self._run_d1_drawn(run)
+        full = run.spec
+        run.spec = empty_handed(full)
+        try:
+            self._run_d1_drawn(run)
+        finally:
+            run.spec = full
+            try:
+                self.store.save(run)
+            except Exception:  # noqa: BLE001  (a newer save by the stage itself already holds the full spec)
+                pass
+
+    def _run_d1_drawn(self, run: StudioRun) -> None:
         if run.source_image and not any(
             item.metrics.get("operation_id") == "source_image" for item in run.stage("D1").evidence
         ):
