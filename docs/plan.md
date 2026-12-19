@@ -159,8 +159,10 @@ through `make`.**
 | --- | --- | --- | --- |
 | S0a | Sonnet | `make --geometry trellis2.4b` end to end on the dwarf, the wizard and the knight | three delivered files, by the picture and by the exam's numbers |
 | S0b | owner | TRELLIS.2 as the default generator for characters. Evidence above; its image encoder (DINOv3) is under Meta's own licence, not MIT, and its qualification record says "partial" | decided |
-| S0c | Sonnet | Skip the D8 repaint when the generator's surface ships (it costs minutes and judge calls and is not delivered) | a make is shorter by that; test |
+| S0c | done 19 December | The D8 repaint is skipped when the generator's surface ships. It had stopped the first TRELLIS.2 wizard: 8.3% of its carrier's points unseen by the paint cameras (limit 8%) | built and tested; not yet run on the GPU |
 | S0d | Sonnet | A game triangle budget: the generator mesh is 287,000 triangles and 29 MB. Ask TRELLIS.2 for a smaller `decimation_target` for delivery | the budget in the setting is met, pictures unchanged |
+| S0g | Opus | **A drawn-in weapon on a TRELLIS.2 body breaks at the rig.** On the dwarf's watertight remesh, D4 cut 374 arm edges and recognised no carried piece (4 on InstantMesh meshes), so the freed axe parts got blended weights: a shredded arm and a lost axe head, in the carrier and so in the delivery. Either the piece finder works on this mesh or TRELLIS.2 characters are made with props apart | the dwarf's arm and axe whole, by the picture |
+| S0h | Opus | Cleanup on TRELLIS.2 meshes is unreliable: 32,000 loose pieces fail the hard gate; a voxel remesh repairs it on a later attempt, or the run stops (the dwarf's second shape) | three characters pass cleanup first try |
 | S0e | Opus | Thin things: the longsword's post-processing ran 8 minutes, took 24 GB of system RAM and was stopped. A time and memory limit on the worker, and whether thin props should use InstantMesh or a procedural shape | a prop either finishes in bounds or falls back, said in the record |
 | S0f | Opus | Holes in thin parts (chain mail) | by the picture |
 
