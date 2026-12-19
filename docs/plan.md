@@ -209,6 +209,24 @@ stage reads. Today's D4 work (carried pieces, weld cut, volume weights) becomes 
 | Barbarian, empty hands | the punch and the kick were made; **stopped because the unrequested "death" clip could not be made** | |
 | Wolf, dragon | stopped: "does not yet support anatomy family 'quadruped'" | |
 
+**Second pass (19 December, 23:16 to 00:43; `ten-brief-exam-pass2.md`): 7 of 10 two-legged briefs delivered** (baseline 5), none clean,
+no creature. The seven that stopped were made again on the cleanup fixes (real pieces kept, d2e5961, ff60ba6, d39b639).
+
+| Brief | Second pass | What it needs |
+| --- | --- | --- |
+| Mage | **delivered** (2.47% stretched at the worst frame) | her sleeves are cloth (P3) |
+| Goblin, dagger | **delivered** (dagger solid, 0.60% stretched) | |
+| Elf, bow | cleanup and rig pass; stops at motion: "only a weapon in the right hand" | P1 |
+| Barbarian | stops at motion: **his walk loop fails its check** (0.6 s loop, 5.7 degrees at the seam). Corrects the baseline note: it was the walk he was asked for, not an unrequested clip; "death" was only unchecked | a clip that fails is left out and said so, the rest delivered; why the loop fails on this body |
+| Skeleton | cleanup: 24 pieces this time (10 in the baseline), limit 12 | limit is 64 since da39e5c; remade 00:48 |
+| Wolf, dragon | not supported | P4 |
+
+**P4, first evidence (19 December, 00:45):** the rigger (SkinTokens) was run on the generated wolf and dragon meshes, 53 seconds each on the
+GPU. Wolf: 35 joints, a spine from the pelvis to the chest, neck and head, four legs that reach the ground, a tail; every vertex weighted.
+Dragon (made sitting upright, not on four legs as asked): 39 joints, spine, neck and head, two wing chains that reach half the wing, four
+limbs, a tail; every vertex weighted. So a skeleton and weights exist for a generated creature. Open: naming the chains by family, the
+pose the concept is drawn in, and motion on that skeleton. Pictures: `w6-rigging/p4-wolf-skeleton-20261219.png`, `p4-dragon-skeleton-20261219.png`.
+
 What it changes: four of the five stops are rules that stop the wrong thing (one piece only; a budget locked on an earlier mesh; a clip nobody
 asked for). They are a day's work and come first, before P1's larger units: **(a)** a character's real separate parts go through D3, D4 and D7
 (this is P2's first half), **(b)** a standard clip that fails is left out and said so, the requested action decides. Then P1, whose proof now
