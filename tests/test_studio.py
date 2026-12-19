@@ -2152,9 +2152,13 @@ def test_d3_cleanup_runs_end_to_end_through_the_same_fake_worker(tmp_path: Path)
     assert run.stage("D2").state == "approved"
     repair_requests = [item for item in worker.requests if item.operation_id == "blender.repair"]
     assert len(repair_requests) == 1
-    # A deformable character must ask Blender for a single connected component.
+    # A character first asks for its largest piece alone; when that fails the visual budget, the next try keeps its real
+    # pieces, and the limit must let them through. One piece only stopped a mage (a robe and two shoes), an elf (a body
+    # and a bow) and a skeleton of the baseline: dropping the pieces failed the budget, keeping them failed the count.
+    from text2model_forge.studio_pipeline import CHARACTER_PIECES
+
     assert repair_requests[0].parameters["component_policy"] == "keep_largest"
-    assert repair_requests[0].parameters["maximum_connected_components"] == 1
+    assert repair_requests[0].parameters["maximum_connected_components"] == CHARACTER_PIECES and CHARACTER_PIECES >= 4
     # D3 must carry forward a usable cleaned mesh for D4.
     assert any(
         item.media_type == "model/gltf-binary" and item.metrics.get("role") == "candidate_geometry"

@@ -1530,7 +1530,7 @@ def _cut_welds(obj: bpy.types.Object, landmark_report: dict[str, object]) -> dic
     obj["text2model_weld_open_edges"] = int(open_edges)
     # A piece the cut frees entirely (a sword held to the body only by its welds) is its own component, by intent.
     components_after = welds.components([tuple(polygon.vertices) for polygon in mesh.polygons], len(mesh.vertices)) if len(cuts) else components_before
-    obj["text2model_weld_components"] = int(max(1, 1 + components_after - components_before))
+    obj["text2model_weld_components"] = int(max(1, components_after))   # the pieces cleanup let through, and any the cut freed
     report["components"] = int(obj["text2model_weld_components"])
     report.update({"cut_edges": int(len(cuts)), "copied_vertices": int(len(mesh.vertices) - count),
                    "capped_holes": len(loops), "open_edges": int(open_edges), "restricted_vertices": int(len(changed))})

@@ -462,6 +462,9 @@ def _voxel_fraction_for(target_faces: int) -> float:
     return min(0.008, round((4.6 / (4 * target_faces)) ** 0.5, 4))
 
 
+CHARACTER_PIECES = 8      # the most connected pieces a character's cleaned mesh may have
+
+
 @dataclass
 class _Measured:
     """A stage's measured checks: failures reject without asking the model."""
@@ -4306,7 +4309,10 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         artifact_id = f"{run.spec.asset_id}.d3.input.i{stage.iteration:02d}"
         artifact = self._artifact_for_path(run, source, artifact_id=artifact_id)
         deformable = run.spec.behavior == "deformable_animated"
-        maximum_components = 1 if deformable else max(1, len(run.spec.components) * 4, 32)
+        # A character may come in a few real pieces: a robe and the two shoes under its hem, a body and the bow it holds.
+        # Demanding one stopped the mage, the elf and the skeleton of the baseline (18 December): dropping the pieces
+        # failed the visual budget and keeping them failed the count. Specks are still dropped (under 1% of the faces).
+        maximum_components = CHARACTER_PIECES if deformable else max(1, len(run.spec.components) * 4, 32)
         settings = self._stage_settings(run, "D3")
         settings.update(attempt_overrides)
         # An isosurface generator emits non-manifold surfaces and specks. Starting with the settings that handle them

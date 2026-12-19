@@ -187,3 +187,11 @@ def test_a_failed_topology_gate_says_which_checks_failed() -> None:
         "121 connected components (allowed 1 to 32)", "84 open boundary edges (allowed 0)",
     ]
 
+
+
+def test_the_rig_gate_counts_the_pieces_cleanup_let_through() -> None:
+    """The rig's export gate allowed one piece plus those the weld cut freed, so a character that cleanup passed in three
+    real pieces would have failed it. It allows the pieces there are after the cut, and no fewer than one."""
+    source = (Path(__file__).resolve().parents[1] / "resources/adapters/blender_worker.py").read_text(encoding="utf-8")
+    assert 'obj["text2model_weld_components"] = int(max(1, components_after))' in source
+    assert "1 + components_after - components_before" not in source
