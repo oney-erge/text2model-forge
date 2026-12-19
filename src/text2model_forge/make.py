@@ -374,3 +374,46 @@ def _finish(store: StudioStore, run: StudioRun, out: Path | None, tell: Callable
         reason = str(status["reason"])
         message += f"\n  {reason[:1].upper()}{reason[1:]}: text2model-forge confirm-release {run.run_id} --by \"Your Name\""
     return MakeResult(run.run_id, EXIT_OK, run.state, run.current_stage, message, bundle=bundle, glb=glb)
+
+
+PROP_ALONE = "the object alone on a plain background, whole object visible, no hand and no person."
+# The bone each carried item rides, by the side it is carried on. Forge's ``_l`` bones are the -x side, which is the
+# character's own right (the rig contract's sockets: hand_right is hand_l).
+PROP_BONES = {("weapon", "right"): ("hand_l", "hand"), ("weapon", "left"): ("hand_r", "hand"),
+              ("shield", "left"): ("elbow_r", "forearm"), ("shield", "right"): ("elbow_l", "forearm")}
+
+
+def prop_brief(description: str) -> str:
+    """What to make for a carried item: its own words without how it is carried ("A longsword held in the right hand."
+    -> "A longsword"), then the object alone."""
+    import re
+
+    words = re.split(r"\s+(?:held|carried|strapped|gripped|worn|slung|hanging|in (?:the|his|her|its) (?:right|left)|on (?:the|his|her|its) (?:right|left))\b",
+                     description.strip().rstrip("."), maxsplit=1, flags=re.I)[0].strip(" ,")
+    return f"{words}, {PROP_ALONE}"
+
+
+def make_props_apart(compile_spec: Callable[[str], Any], make_prop: Callable[[str, str], Path | None], brief: str,
+                     run_id: str, tell: Callable[[str], None] | None = None) -> list[dict[str, str]]:
+    """``make --props apart``, before the character: the brief's weapons and shields, each made on its own as a static
+    asset. ``compile_spec(brief)`` gives the spec (D0's own compiler); ``make_prop(run_id, brief)`` makes one prop and
+    returns its GLB, or None. Returns the D9 ``props`` list: {glb, description, bone, mode} for each prop that was made
+    and has a bone for its side. The character is then made with ``equipment = apart`` and this list."""
+    tell = tell or (lambda text: None)
+    spec = compile_spec(brief)
+    made: list[dict[str, str]] = []
+    for item in getattr(spec, "equipment", []) or []:
+        socket = PROP_BONES.get((item.category, item.side))
+        if socket is None:
+            if item.category in {"weapon", "shield"}:
+                tell(f"Not made apart: {item.description} (no bone for a {item.category} on the {item.side} side)")
+            continue
+        prop_id = f"{run_id}-prop-{item.equipment_id}".replace("_", "-")[:60]
+        tell(f"Making {item.description.rstrip('.')} on its own ({prop_id})")
+        glb = make_prop(prop_id, prop_brief(item.description))
+        if glb is None or not Path(glb).is_file():
+            tell(f"The prop {item.equipment_id} was not made; the character is made without it")
+            continue
+        made.append({"glb": str(glb), "description": item.description, "bone": socket[0], "mode": socket[1]})
+    return made
+

@@ -292,3 +292,30 @@ def test_make_can_name_a_trained_motion_model_for_this_run() -> None:
     got = build_overrides(**base, motion_model="C:/runs/t2", rig="skintokens")
     assert got["stage_parameters"] == {"D4": {"landmarks": "skintokens"}, "D7": {"motion_model_run": "C:/runs/t2"}, "D9": {"sprites": "off"}}
     assert "D7" not in (build_overrides(**base).get("stage_parameters") or {})
+
+
+def test_props_apart_makes_each_carried_item_on_its_own_and_lists_its_bone(tmp_path) -> None:
+    """``make --props apart``: the footman's sword and shield are each made as a static asset before he is, and his run
+    gets the list with the bone each rides (Forge's hand_l is the character's right hand)."""
+    from types import SimpleNamespace
+
+    from text2model_forge.make import PROP_ALONE, make_props_apart, prop_brief
+
+    equipment = [SimpleNamespace(equipment_id="arming_sword", category="weapon", side="right", description="An arming sword held in the right hand."),
+                 SimpleNamespace(equipment_id="broad_shield", category="shield", side="left", description="A broad shield strapped to the left forearm."),
+                 SimpleNamespace(equipment_id="steel_helm", category="armor", side="center", description="A steel helm.")]
+    asked = []
+
+    def make_prop(prop_id, brief):
+        asked.append((prop_id, brief))
+        path = tmp_path / f"{prop_id}.glb"
+        path.write_bytes(b"glb")
+        return path
+
+    made = make_props_apart(lambda brief: SimpleNamespace(equipment=equipment), make_prop, "A footman ...", "run-7")
+    assert asked == [("run-7-prop-arming-sword", f"An arming sword, {PROP_ALONE}"), ("run-7-prop-broad-shield", f"A broad shield, {PROP_ALONE}")]
+    assert [(item["bone"], item["mode"]) for item in made] == [("hand_l", "hand"), ("elbow_r", "forearm")]
+    assert made[0]["description"] == "An arming sword held in the right hand."
+    assert prop_brief("A longsword gripped in his left hand") == f"A longsword, {PROP_ALONE}"
+    failed = make_props_apart(lambda brief: SimpleNamespace(equipment=equipment), lambda prop_id, brief: None, "A footman ...", "run-8")
+    assert failed == []                                                 # a prop that was not made is left out, not faked

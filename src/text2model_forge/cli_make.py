@@ -10,7 +10,7 @@ from pathlib import Path
 from .config import load_local_config
 from .export_bundle import NothingToExport, export_bundle, verify_bundle
 from .motion_library import DEFAULT_DONOR_MOTION, donor_install_hint
-from .make import DEFAULT_IMAGE_BRIEF, EXIT_OK, EXIT_SETUP, build_overrides, make_asset
+from .make import DEFAULT_IMAGE_BRIEF, EXIT_OK, EXIT_SETUP, build_overrides, make_asset, make_props_apart, new_run_id
 from .run_report import write_run_report
 from .studio_pipeline import StudioCoordinator
 from .studio_store import StudioStore
@@ -51,6 +51,9 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
     make.add_argument("--rig", choices=("proportions", "skintokens"), help="where a character's joints are placed: fixed "
                       "proportions of its bounding box, or measured on the body by SkinTokens (needs it installed in WSL; "
                       "resources/adapters/skintokens_shim/SETUP.md)")
+    make.add_argument("--props", choices=("drawn", "apart"), default="drawn",
+                      help="apart: each weapon and shield is made on its own and joined to its hand or forearm bone, and the "
+                           "character is drawn empty-handed (a drawn weapon is fused to the body); drawn: as the concept shows")
     make.add_argument("--sprites", action="store_true", help="also deliver a character as directional sprite sheets "
                                                              "(slow; without it a character is delivered as its GLB)")
     make.add_argument("--motion-model", type=Path, metavar="RUN", help="a trained motion model's run folder: its samples are "
@@ -300,6 +303,8 @@ def run_command(args: argparse.Namespace) -> int:
             extra={"budgets": {"max_run_minutes": args.max_minutes}} if args.max_minutes else None,
         )
     coordinator = StudioCoordinator(store)
+    if args.props == "apart" and not args.resume and brief:
+        overrides = _with_props_apart(store, coordinator, brief, args, overrides)
     try:
         result = make_asset(
             store=store,
@@ -322,3 +327,31 @@ def run_command(args: argparse.Namespace) -> int:
     if result.glb is not None:
         print(result.glb)
     return result.exit_code
+
+
+def _with_props_apart(store: StudioStore, coordinator: StudioCoordinator, brief: str, args, overrides: dict) -> dict:
+    """``--props apart``: compile the brief, make each weapon and shield on its own (a static make each), and give the
+    character's run the list (D9 ``props``) and an empty-handed concept (D1 ``equipment = apart``)."""
+    from .studio_models import new_studio_run
+    from .studio_qwen import StudioQwen
+
+    args.run_id = args.run_id or new_run_id()
+    probe = new_studio_run(args.run_id, brief, overrides)
+    qwen = StudioQwen(base_url=probe.localdeploy_url, model=probe.model, spec_strategy=probe.spec_strategy,
+                      timeout_seconds=probe.llm_timeout_seconds)
+
+    def make_prop(prop_id: str, prop_brief: str):
+        prop_overrides = build_overrides(profile=args.profile, autonomy=args.autonomy, optimizer=None, animate=None,
+                                         intended_use=args.intended_use, must_have=None, geometry=args.geometry,
+                                         extra={"budgets": {"max_run_minutes": 12}})
+        target = (Path(args.out) / "props" / prop_id) if args.out else store.workspace / "props" / prop_id
+        made = make_asset(store=store, coordinator=coordinator, description=prop_brief, run_id=prop_id,
+                          overrides=prop_overrides, out=target, interactive=False)
+        return made.glb if made.exit_code == EXIT_OK else None
+
+    props = make_props_apart(qwen.compile_spec, make_prop, brief, args.run_id, tell=lambda text: print(text, file=sys.stderr))
+    parameters = {stage: dict(values) for stage, values in (overrides.get("stage_parameters") or {}).items()}
+    parameters["D1"] = {**parameters.get("D1", {}), "equipment": "apart"}
+    parameters["D9"] = {**parameters.get("D9", {}), "props": json.dumps(props)}
+    return {**overrides, "stage_parameters": parameters}
+
