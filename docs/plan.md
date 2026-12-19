@@ -212,6 +212,20 @@ asked for). They are a day's work and come first, before P1's larger units: **(a
 (this is P2's first half), **(b)** a standard clip that fails is left out and said so, the requested action decides. Then P1, whose proof now
 includes the wizard: one staff, one owner, the second hand follows it.
 
+**Speed (owner, 18 December: fast, mostly on the GPU, fix bottlenecks alongside the planned work).** Where the five delivered baseline makes
+spent their 57.8 minutes, from each run's `trace.jsonl`:
+
+| Share | What | Why it is slow | What to do | Belongs to |
+| --- | --- | --- | --- | --- |
+| largest | **Stages run 3 to 4 times and are shipped anyway**: 18 rig proposals for 5 characters, D7 and D8 the same | the judge repeats a comment no retry can fix | retry only when a measured check failed and an input changed | the judge work (cause 2) |
+| 31% | the motion and delivery script (retarget, evidence, sprites) | sprites: 46 s to 6 minutes a character, required for all | sprites optional for a GLB; then profile the rest | P0/P6 |
+| 13% | geometry, 42 s a try, 11 tries | retried by the loop above | same as the first row | |
+| 12% | SkinTokens, 54 s a call, 8 calls | started cold in WSL every time | once per mesh, or kept warm | P4 (it becomes the rigger for every family) |
+| 32% | the 9B: 139 inventory answers and 300 more small calls, one after another | sequential | ask them in parallel on the GPU | the judge work |
+| small | volume weights (30 s, numpy, when bone heat fails); weld cut (2 to 3 s) | CPU | the volume field is a stencil: move it to the GPU when it is used often | P2 |
+
+Rule from here: every pass of the exam also prints this table, so a phase that makes the chain slower is seen.
+
 **P1 in units.** D0 already writes each weapon and shield with its side, socket, grip and "rigid" (`StudioEquipment`); the motion step already
 hangs a procedural sword and shield on a grip socket when the body is empty-handed (`retarget_humanoid_motion._create_club`). So:
 
