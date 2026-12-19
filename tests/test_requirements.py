@@ -695,3 +695,14 @@ def test_empty_hands_are_the_pose_and_bare_arms_are_uncovered_not_missing():
     assert any("uncovered, not missing" in note for note in dropped)
     empty, _ = build_requirements("An empty wooden crate with a lid.", [], figure=False, title="Crate")
     assert any(item.value == "empty" for item in empty)                 # an empty crate is still empty
+
+
+def test_every_figure_is_checked_for_a_head_and_an_object_is_not() -> None:
+    """The barbarian of the third exam pass had no head; the judge approved his concept and he was delivered."""
+    from text2model_forge.requirements import build_requirements
+
+    figure, _ = build_requirements("A barbarian with a long beard.", [], figure=True)
+    head = next(item for item in figure if item.subject == "head")
+    assert head.origin == "system" and head.kind == "part" and head.applies_to("D1") and head.applies_to("D10")
+    barrel, _ = build_requirements("A wooden barrel with three iron bands.", [], figure=False)
+    assert not any(item.subject == "head" for item in barrel)

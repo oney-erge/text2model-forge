@@ -611,6 +611,10 @@ def build_requirements(
     if not re.search(r"\b(set|pair|collection|group)\s+of\b", text, re.I):
         out.append(_requirement("single", noun or "object", origin="system"))
     out.append(_requirement("attached", noun or "object", origin="system"))
+    # A figure has a head. A barbarian's concept came without one, the judge passed it and he was delivered headless:
+    # nothing had asked (19 December). A creature of another body plan says so itself and gets no such row.
+    if figure and not any(item.subject == "head" for item in out):
+        out.append(_requirement("part", "head", origin="system", severity="major"))
     return out, dropped
 
 
