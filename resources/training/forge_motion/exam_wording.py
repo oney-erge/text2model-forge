@@ -61,9 +61,13 @@ def summarise(rows: list[dict], seeds: int) -> dict:
 
 
 def read_sentences(cases: list[dict], ask=None) -> dict[tuple[str, str], dict]:
-    """The product's route for a sentence (``direct``): the local 9B names the action, and the motion model gets the
-    sentence it learned for it. The reader sees only the sentence and the body's family, never the case's action. An
-    unreadable sentence goes to the model as it is."""
+    """The product's route for a sentence (``direct``): the local 9B names the actions, and the motion model gets the
+    sentence it learned for each. The reader sees only the sentence and the body's family, never the case's action. An
+    unreadable sentence goes to the model as it is.
+
+    The product animates every step it reads. So when the case's action is one of the steps, that step is the one
+    examined: "crouches a little and then leaps straight up" read as a crouch and a jump is a jump made, where taking
+    the first step alone called it a miss (20 December). Otherwise the first step is examined."""
     from .direct import ask_ollama, known_sentence, read_request
 
     ask = ask or ask_ollama
@@ -73,8 +77,10 @@ def read_sentences(cases: list[dict], ask=None) -> dict[tuple[str, str], dict]:
         if key in out:
             continue
         try:
-            step = read_request(case["prompt"], case["family"], ask=ask)[0]
-            out[key] = {"read_as": step.action, "sentence": known_sentence(case["family"], step.action, step.style)}
+            steps = read_request(case["prompt"], case["family"], ask=ask)
+            step = next((s for s in steps if s.action == case["action"]), steps[0])
+            out[key] = {"read_as": step.action, "sentence": known_sentence(case["family"], step.action, step.style),
+                        "steps": [s.action for s in steps]}
         except (ValueError, KeyError) as error:
             out[key] = {"read_as": None, "sentence": case["prompt"], "reader_error": str(error)[:200]}
     return out
@@ -112,10 +118,10 @@ def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = 
     text_cache: dict = {}
     started = time.monotonic()
     partial = "" if not only and len(seeds) == 3 else f"-{'+'.join(only or ['all'])}-seeds{''.join(map(str, seeds))}"
-    out = run / "exam" / f"wording-{split}{partial}{'-reader' if reader else ''}.json"
+    out = run / "exam" / f"wording-{split}{partial}{'-reader2' if reader else ''}.json"
     settings = {"run": run.name, "checkpoint": path.name, "split": split, "wording_version": wording["version"],
                 "seeds": list(seeds), "rigs": only, "device": device, "distinct_training_sentences": len(seen),
-                **({"reader": True} if reader else {})}
+                **({"reader": "any-step-v2"} if reader else {})}
     readings: dict = {}
     if reader:
         readings = read_sentences(cases, ask)
@@ -141,7 +147,8 @@ def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = 
                 spec, features[n * len(seeds) + k], name=case["prompt"], source=f"forge-t2:{path.name}",
                 licence=meta["licence"]["use"]))["pass"]) for k in range(len(seeds))]
             rows.append({**case, "passes": sum(got), "by_seed": got,
-                         **({"read_as": said[n]["read_as"], "sent": said[n]["sentence"]} if reader else {})})
+                         **({"read_as": said[n]["read_as"], "sent": said[n]["sentence"],
+                             "steps": said[n].get("steps")} if reader else {})})
         result = {**settings, "summary": summarise(rows, len(seeds)), "rows": rows, "seconds": round(time.monotonic() - started, 1)}
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(result, indent=1), encoding="utf-8")

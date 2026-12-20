@@ -32,7 +32,8 @@ def test_the_reader_names_the_action_and_the_model_gets_the_sentence_it_learned(
         return _answer("not an action")
 
     got = W.read_sentences(cases, ask)
-    assert got[("humanoid", "A person pivots.")] == {"read_as": "turn", "sentence": known_sentence("humanoid", "turn")}
+    assert got[("humanoid", "A person pivots.")] == {"read_as": "turn", "sentence": known_sentence("humanoid", "turn"),
+                                                    "steps": ["turn"]}
     failed = got[("humanoid", "Leave the ground.")]
     assert failed["read_as"] is None and failed["sentence"] == "Leave the ground."       # unreadable: sent as it is
     assert all("jump" not in user.lower() for user in seen)                              # the reader is never told the case
@@ -60,5 +61,15 @@ def test_with_the_reader_the_exam_sends_its_sentence_and_keeps_its_own_file(tmp_
     monkeypatch.setattr(W, "score", lambda spec, family, action, clip: {"pass": True})
     result = W.run_wording_exam(tmp_path / "run", seeds=(1,), reader=True, ask=lambda *a: _answer("turn"), log=lambda _: None)
     assert set(sent) == {known_sentence("humanoid", "turn")}
-    assert (tmp_path / "run/exam/wording-dev-all-seeds1-reader.json").is_file()
+    assert (tmp_path / "run/exam/wording-dev-all-seeds1-reader2.json").is_file()
     assert [row["read_as"] for row in result["rows"]] == ["turn", "turn"]
+
+
+def test_when_the_asked_action_is_one_of_the_steps_read_that_step_is_examined() -> None:
+    # The product animates every step: "crouches a little and then leaps" read as a crouch and a jump makes a jump.
+    two = {"holding": [], "steps": [{"action": "crouch", "times": 1, "manner": ""}, {"action": "jump", "times": 1, "manner": ""}]}
+    leap = {"family": "humanoid", "action": "jump", "prompt": "Somebody crouches a little and then leaps straight up.", "kind": "fresh"}
+    wave = {"family": "humanoid", "action": "wave", "prompt": "Somebody greets a friend.", "kind": "fresh"}
+    got = W.read_sentences([leap, wave], lambda *a: two)
+    assert got[("humanoid", leap["prompt"])]["read_as"] == "jump" and got[("humanoid", leap["prompt"])]["steps"] == ["crouch", "jump"]
+    assert got[("humanoid", wave["prompt"])]["read_as"] == "crouch"          # not among the steps: the first is examined
