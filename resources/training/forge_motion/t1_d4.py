@@ -21,6 +21,7 @@ import copy
 import json
 import math
 import queue
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -39,6 +40,7 @@ FIELDS = ("points", "normals", "part", "behaviour", "joints", "parents", "joint_
 WARRIOR = Path.home() / "t2mf-native/any-motion-20261202/imports"
 GATE = {"sword_recall": 0.5, "body_false_rigid": 0.1, "held_out_recall": 0.7}
 WEIGHTS = 4                                            # skin influences a point keeps (anatomy_data.convert_record)
+VALIDATION_SEED = 1                                    # validation points and patch centres: the same for every training seed
 MAX_PARTS, MIN_PART_POINTS = 32, 8                     # parts the discriminative loss separates in one item
 
 
@@ -291,8 +293,11 @@ def warrior_gate(model: AnatomyModel, device: str, *, statue_dir: Path = WARRIOR
     low, high = vertices.min(0), vertices.max(0)
     centre, scale = (low + high) / 2, float((high - low).max())
     model.eval()
-    torch.manual_seed(0)
-    with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
+    # The patch centres of this check start at random: a fixed seed makes the check repeatable, and the fork keeps it from
+    # resetting the training run's own random state.
+    cuda = [torch.cuda.current_device()] if device.startswith("cuda") else []
+    with torch.random.fork_rng(devices=cuda), torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=bool(cuda)):
+        torch.manual_seed(0)
         output = model(torch.as_tensor(((sampled - centre) / scale)[None], device=device).float(),
                        torch.as_tensor(normals[None], device=device).float())
     model.train()
@@ -302,6 +307,21 @@ def warrior_gate(model: AnatomyModel, device: str, *, statue_dir: Path = WARRIOR
     result["passes"] = bool(result["sword_recall"] is not None and result["sword_recall"] >= GATE["sword_recall"]
                             and result["body_false_rigid"] <= GATE["body_false_rigid"])
     return result
+
+
+# ---------------------------------------------------------------- selection
+
+def select_checkpoint(entries: list[dict]) -> dict | None:
+    """The paired study's rule (plan P5.1): among validation checkpoints that call at most ``GATE["body_false_rigid"]`` of
+    the fused statues' body points rigid, the most held weapon points found, then the lower validation loss. None when no
+    checkpoint qualifies; the warrior never takes part."""
+    allowed = []
+    for entry in entries:
+        statues = entry["val"].get("statues", {})
+        body, held = statues.get("body_false_rigid"), statues.get("held_recall")
+        if body is not None and held is not None and body <= GATE["body_false_rigid"]:
+            allowed.append(entry)
+    return max(allowed, key=lambda e: (e["val"]["statues"]["held_recall"], -e["val"]["loss"]), default=None)
 
 
 # ---------------------------------------------------------------- training
@@ -325,9 +345,11 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
     patches = model.encoder.patches
     started = time.monotonic()
     train_set = D4Dataset(data, "train", points=points, seed=seed, free=options["free_joints"], limit=limit)
-    val_set = D4Dataset(data, "val", points=points, seed=seed + 1, free=options["free_joints"], subsets=1, limit=limit)
-    for dataset in (train_set, val_set):
-        dataset.prepare_centres(patches, device, seed=seed)
+    val_set = D4Dataset(data, "val", points=points, seed=VALIDATION_SEED, free=options["free_joints"], subsets=1,
+                        limit=limit)
+    train_set.prepare_centres(patches, device, seed=seed)
+    val_set.prepare_centres(patches, device, seed=0)
+    torch.manual_seed(seed)
     log(f"T1: {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M parameters; {len(train_set)} train and "
         f"{len(val_set)} val records, patch centres ready in {time.monotonic() - started:.0f} s")
     fused = device.startswith("cuda") and torch.cuda.is_available()
@@ -352,14 +374,21 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
         optimizer.load_state_dict(state["optimizer"])
         step, best = state["step"], state["best"]
         rng.bit_generator.state = state["numpy_rng"]
+        if "torch_rng" in state:
+            torch.set_rng_state(state["torch_rng"].cpu())
+        if "cuda_rng" in state and fused:
+            torch.cuda.set_rng_state(state["cuda_rng"].cpu(), device=device)
         log(f"resumed at step {step}")
     rng_state = copy.deepcopy(rng.bit_generator.state)
     summary_path = run / "exam" / "summary.json"
     summary = json.loads(summary_path.read_text(encoding="utf-8")) if resume and summary_path.exists() else []
 
     def save(reason: str = "") -> None:
-        torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(), "step": step, "best": best,
-                    "numpy_rng": rng_state, "meta": meta}, run / "latest.tmp")
+        state = {"model": model.state_dict(), "optimizer": optimizer.state_dict(), "step": step, "best": best,
+                 "numpy_rng": rng_state, "torch_rng": torch.get_rng_state(), "meta": meta}
+        if fused:
+            state["cuda_rng"] = torch.cuda.get_rng_state(device=device)
+        torch.save(state, run / "latest.tmp")
         (run / "latest.tmp").replace(latest)
         log(f"saved step {step}{' (' + reason + ')' if reason else ''}")
 
@@ -376,6 +405,24 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
             f"warrior sword {entry['warrior'] and entry['warrior']['sword_recall']}, body called rigid "
             f"{entry['warrior'] and entry['warrior']['body_false_rigid']}; gate {'passes' if entry['passes'] else 'not yet'}")
         return entry
+
+    selection_path = run / "selection.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8")) if resume and selection_path.exists() else []
+
+    def keep_for_selection(result: dict) -> None:
+        """Every validation step leaves its weights and both validation errors, so the rule can be applied afterwards."""
+        nonlocal selection
+        (run / "select").mkdir(exist_ok=True)
+        name = f"step_{step:07d}.pt"
+        torch.save({"model": model.state_dict(), "step": step, "meta": meta, "val": result}, run / "select" / name)
+        selection = [e for e in selection if e["step"] != step] + [{"step": step, "file": f"select/{name}", "val": result}]
+        selection_path.write_text(json.dumps(selection, indent=1), encoding="utf-8")
+        chosen = select_checkpoint(selection)
+        if chosen is not None:
+            shutil.copyfile(run / chosen["file"], run / "selected.pt")
+        statues = result.get("statues", {})
+        log(f"step {step} held-out weapons {statues.get('held_recall')}, body called rigid {statues.get('body_false_rigid')}; "
+            f"selected {chosen['step'] if chosen else 'none qualifies'}")
 
     pin = fused
     prefetcher = Prefetcher(train_set, batch_size, rng, pin=pin)
@@ -423,6 +470,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
                     best = result["loss"]
                     torch.save({"model": model.state_dict(), "step": step, "meta": meta, "val": result}, run / "best.pt")
                 log(f"step {step} validation loss {result['loss']}{' (best)' if best == result['loss'] else ''}")
+                keep_for_selection(result)
                 save()
             if step % exam_every == 0 or step == steps:
                 exam(f"step_{step:07d}")
@@ -435,8 +483,18 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
         model.load_state_dict(final)
     else:
         best_exam = None
+    selected = select_checkpoint(selection)
+    selected_exam = None
+    if selected is not None:
+        final = copy.deepcopy(model.state_dict())
+        model.load_state_dict(torch.load(run / "selected.pt", map_location=device, weights_only=False)["model"])
+        step, last = selected["step"], step
+        selected_exam = exam("selected")
+        step = last
+        model.load_state_dict(final)
     keep_awake(False)
-    return {"paused": False, "steps": step, "best_loss": best, "best_exam": best_exam, "summary": summary}
+    return {"paused": False, "steps": step, "best_loss": best, "best_exam": best_exam, "summary": summary,
+            "selected_step": selected["step"] if selected else None, "selected_exam": selected_exam}
 
 
 def write_report(run: Path, result: dict, spec: dict) -> Path:
@@ -479,6 +537,7 @@ def run_recipe(spec: dict, args, root: Path) -> int:
     log(f"{spec['milestone']} {args.recipe}: {spec['what']}; data {data}; run {run}")
     result = train(data, run, steps=t["steps"], batch_size=t["batch"], lr=t["lr"], warmup_steps=t["warmup"],
                    schedule=t["schedule"], points=t.get("points", 4096), device=args.device, resume=args.resume,
+                   seed=getattr(args, "seed", 0),
                    log_every=t.get("log_every", 100), val_every=t.get("val_every", 2000), exam_every=t.get("exam_every", 5000),
                    pause_file=args.pause_file, power_target_w=args.power_target, limit=t.get("limit"),
                    compile_model=bool(t.get("compile")) or bool(getattr(args, "compile", False)),

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import types
 
 import numpy as np
 import pytest
@@ -138,3 +139,77 @@ def test_parts_are_capped_and_scraps_skipped_by_the_part_loss(tmp_path) -> None:
     noisy[:, :10] = -1
     kept = T.discriminative_loss(embedding[:, 10:], part[:, 10:])
     assert torch.allclose(T.discriminative_loss(embedding, noisy), kept, atol=1e-5)    # skipped points change nothing
+
+
+def _setup(tmp_path):
+    (tmp_path / "d4").mkdir()
+    (tmp_path / "statue").mkdir()
+    return _dataset(tmp_path / "d4"), _statue(tmp_path / "statue")
+
+
+def test_a_paused_run_ends_with_the_same_weights_as_one_that_never_stopped(tmp_path) -> None:
+    # Plan P5.1 (19 December): pause and resume are checked against an uninterrupted run before two seeds are compared.
+    data, statue = _setup(tmp_path)
+    pause = tmp_path / "PAUSE"
+    options = dict(steps=8, batch_size=2, points=32, device="cpu", warmup_steps=2, log_every=2, val_every=4, exam_every=8,
+                   model_options=SMALL, statue_dir=statue, seed=1)
+    T.train(data, tmp_path / "whole", log=lambda _: None, **options)
+
+    def stop_after_three(message: str) -> None:
+        if message.startswith("step 2 loss"):
+            pause.write_text("", encoding="utf-8")
+
+    assert T.train(data, tmp_path / "parts", log=stop_after_three, pause_file=pause, **options)["paused"]
+    pause.unlink()
+    T.train(data, tmp_path / "parts", log=lambda _: None, pause_file=pause, resume=True, **options)
+    whole, parts = (torch.load(tmp_path / n / "latest.pt", weights_only=False) for n in ("whole", "parts"))
+    assert whole["step"] == parts["step"] == 8
+    for key, value in whole["model"].items():
+        assert torch.equal(value, parts["model"][key]), key
+    assert json.loads((tmp_path / "whole/selection.json").read_text()) == json.loads((tmp_path / "parts/selection.json").read_text())
+
+
+def test_every_selection_step_is_kept_and_validation_is_the_same_for_every_seed(tmp_path, monkeypatch) -> None:
+    data, statue = _setup(tmp_path)
+    seen = []
+    real = T.evaluate
+    monkeypatch.setattr(T, "evaluate", lambda model, dataset, device, **kw: (
+        seen.append((dataset.subsets[0].tolist(), dataset.centres[0].tolist())), real(model, dataset, device, **kw))[1])
+    options = dict(steps=4, batch_size=2, points=32, device="cpu", warmup_steps=1, log_every=2, val_every=2, exam_every=4,
+                   model_options=SMALL, statue_dir=statue, log=lambda _: None)
+    for seed in (0, 1):
+        T.train(data, tmp_path / f"run{seed}", seed=seed, **options)
+    assert all(entry == seen[0] for entry in seen)
+    assert sorted(p.name for p in (tmp_path / "run1/select").iterdir()) == ["step_0000002.pt", "step_0000004.pt"]
+    assert json.loads((tmp_path / "run1/meta.json").read_text())["seed"] == 1
+
+
+def test_the_warrior_check_leaves_the_training_random_state_alone(tmp_path) -> None:
+    _, statue = _setup(tmp_path)
+    model = T.AnatomyModel(len(T.VOCABULARY), **SMALL)
+    torch.manual_seed(5)
+    expected = torch.rand(3)
+    torch.manual_seed(5)
+    assert T.warrior_gate(model, "cpu", statue_dir=statue, points=64) is not None
+    assert torch.equal(torch.rand(3), expected)
+
+
+def test_selection_takes_the_most_weapon_found_among_checkpoints_that_leave_the_body_alone() -> None:
+    entry = lambda step, held, body, loss: {"step": step, "val": {"loss": loss, "statues": {"held_recall": held,
+                                                                                          "body_false_rigid": body}}}
+    frozen_body = entry(1, 0.99, 0.54, 0.1)                                  # finds the sword, freezes the wearer
+    assert T.select_checkpoint([frozen_body]) is None
+    assert T.select_checkpoint([frozen_body, entry(2, 0.6, 0.05, 0.2), entry(3, 0.8, 0.10, 0.4),
+                                entry(4, 0.8, 0.02, 0.3)])["step"] == 4      # ties go to the lower validation loss
+
+
+def test_the_recipe_passes_its_seed_to_the_trainer(tmp_path, monkeypatch) -> None:
+    data, _ = _setup(tmp_path)
+    got = {}
+    monkeypatch.setattr(T, "train", lambda data, run, **kw: (got.update(kw), {"paused": True})[1])
+    args = types.SimpleNamespace(dataset=data, run=tmp_path / "run", smoke=False, steps=None, device="cpu", resume=False,
+                                 pause_file=None, power_target=None, recipe="t1-d4b", seed=1, compile=False)
+    spec = {"milestone": "M3", "what": "test", "dataset": "d4", "run": "r",
+            "train": {"steps": 4, "batch": 2, "lr": 1e-4, "warmup": 1, "schedule": "wsd"}}
+    assert T.run_recipe(spec, args, tmp_path) == 75
+    assert got["seed"] == 1
