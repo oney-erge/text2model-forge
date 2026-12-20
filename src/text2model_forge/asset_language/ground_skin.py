@@ -47,6 +47,7 @@ def skin_primitives(data, rig):
 
 
 def measure_floor(data, rig, clip):
+    """Exact frame minima on every primitive, including each foot's weighted region."""
     lookup = {j.joint_id: i for i, j in enumerate(rig.joints)}
     matrices = clip_world(rig, clip) @ np.linalg.inv(rest_world(rig))
     minimum = np.full(clip.frames, np.inf)
@@ -60,17 +61,29 @@ def measure_floor(data, rig, clip):
             name: (weights * (joints == lookup[name])).sum(axis=1) > 0.35
             for name in feet
         }
-        for start in range(0, clip.frames, 8):
-            section = slice(start, start + 8)
-            z = np.einsum(
-                "tnkj,nk,nj->tn", matrices[section][:, joints, 2, :], weights, points
-            )
-            minimum[section] = np.minimum(minimum[section], z.min(axis=1))
-            for name, mask in foot_vertices.items():
-                if mask.any():
-                    feet[name][section] = np.minimum(
-                        feet[name][section], z[:, mask].min(axis=1)
-                    )
+        # Vertices with the same four joint indices use identical transform rows.
+        # Fold each influence into the homogeneous point once, then one matrix
+        # product evaluates all heights without expanding transforms per vertex.
+        order = np.lexsort(joints.T)
+        changes = np.any(np.diff(joints[order], axis=0), axis=1)
+        boundaries = np.r_[0, np.flatnonzero(changes) + 1, len(order)]
+        for left, right in zip(boundaries[:-1], boundaries[1:]):
+            bones = joints[order[left]]
+            for start in range(0, clip.frames, 256):
+                section = slice(start, start + 256)
+                rows = matrices[section][:, bones, 2, :].reshape(-1, 16)
+                # Bound the temporary height matrix to 8 MiB, even for long clips.
+                for first in range(left, right, 4096):
+                    ids = order[first : min(first + 4096, right)]
+                    weighted = points[ids, None, :] * weights[ids, :, None]
+                    z = weighted.reshape(-1, 16) @ rows.T
+                    minimum[section] = np.minimum(minimum[section], z.min(axis=0))
+                    for name, mask in foot_vertices.items():
+                        selected = mask[ids]
+                        if selected.any():
+                            feet[name][section] = np.minimum(
+                                feet[name][section], z[selected].min(axis=0)
+                            )
     if not np.isfinite(minimum).all() or any(
         not np.isfinite(v).all() for v in feet.values()
     ):

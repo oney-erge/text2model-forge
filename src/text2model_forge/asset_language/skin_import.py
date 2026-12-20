@@ -14,37 +14,66 @@ from .texture_regions import _array
 from .timing import _pack_glb, _unpack_glb
 
 
+def _diffuse_numpy(values, starts, columns, coefficients, totals, iterations):
+    """Batch equal-degree rows so the dense gather only spans actual neighbours."""
+    degree = np.diff(starts)
+    groups = []
+    for count in np.unique(degree):
+        if count:
+            ids = np.flatnonzero(degree == count)
+            edges = starts[ids, None] + np.arange(count)
+            groups.append((ids, columns[edges], coefficients[edges], totals[ids, None]))
+    # Both buffers start with the original weights for rows without neighbours.
+    target = values.copy()
+    for _ in range(iterations):
+        for ids, neighbours, scales, sums in groups:
+            averages = np.einsum("ij,ijk->ik", scales, values[neighbours])
+            target[ids] = 0.5 * (values[ids] + averages / sums)
+        values, target = target, values
+    return values
+
+
 def smooth_weights(vertices, faces, weights, iterations=32):
     """Diffuse voxel-cell discontinuities on the welded surface, including UV seams."""
     welded, first, remap = np.unique(
         np.round(vertices, 6), axis=0, return_index=True, return_inverse=True
     )
+    n = len(welded)
+    values = weights[first].astype(np.float64, copy=False)
+    if not iterations or not len(faces):
+        return values[remap].astype(weights.dtype, copy=False)
     triangles = remap[faces]
-    edges = np.unique(
-        np.sort(
-            np.concatenate(
-                [triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]
-            ),
-            axis=1,
-        ),
-        axis=0,
-    )
-    edges = edges[edges[:, 0] != edges[:, 1]]
-    rows = np.concatenate([edges[:, 0], edges[:, 1]])
-    cols = np.concatenate([edges[:, 1], edges[:, 0]])
+    # Sort packed vertex pairs once, with the same ordering as unique (low, high).
+    a, b = triangles.ravel(), triangles[:, [1, 2, 0]].ravel()
+    low, high = np.divmod(np.unique(np.minimum(a, b) * n + np.maximum(a, b)), n)
+    distinct = low != high
+    low, high = low[distinct], high[distinct]
     edge_weights = 1.0 / np.maximum(
-        np.linalg.norm(welded[rows] - welded[cols], axis=1), 0.001
+        np.linalg.norm(welded[low] - welded[high], axis=1), 0.001
     )
-    totals = np.bincount(rows, weights=edge_weights, minlength=len(welded))
-    values = weights[first].copy()
-    connected = totals > 0
-    for _ in range(iterations):
-        averages = np.zeros_like(values)
-        np.add.at(averages, rows, values[cols] * edge_weights[:, None])
-        values[connected] = 0.5 * (
-            values[connected] + averages[connected] / totals[connected, None]
-        )
-    return values[remap]
+    rows = np.concatenate((low, high))
+    # Reuse a compressed row graph for every step. Stable row ordering retains
+    # the previous scatter's summation order even at near-ties in the top bones.
+    order = np.argsort(rows, kind="stable")
+    columns = np.concatenate((high, low))[order]
+    coefficients = np.tile(edge_weights, 2)[order]
+    starts = np.r_[0, np.cumsum(np.bincount(rows, minlength=n))]
+    totals = np.bincount(rows[order], weights=coefficients, minlength=n)
+    try:
+        from scipy.sparse import csr_matrix
+    except ImportError:
+        values = _diffuse_numpy(values, starts, columns, coefficients, totals, iterations)
+    else:
+        graph = csr_matrix((coefficients, columns, starts), shape=(n, n))
+        isolated = np.flatnonzero(totals == 0)
+        totals[isolated] = 1.0
+        for _ in range(iterations):
+            averages = graph @ values
+            averages[isolated] = values[isolated]
+            averages /= totals[:, None]
+            values += averages
+            values *= 0.5
+    return values[remap].astype(weights.dtype, copy=False)
 
 
 def taper_weights(weights, limit=4):
