@@ -101,7 +101,7 @@ def unload_reader(url: str = "http://127.0.0.1:11434") -> None:
 
 def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = (1, 2, 3), device: str = "cpu",
                      wording_file: Path | None = None, checkpoint: str | None = None, only: list[str] | None = None,
-                     reader: bool = False, ask=None, log=print) -> dict:
+                     reader: bool = False, ask=None, cfg: float = 3.0, log=print) -> dict:
     from .train import generate_batch, load_generator
 
     root = data_root() / "train"
@@ -118,10 +118,11 @@ def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = 
     text_cache: dict = {}
     started = time.monotonic()
     partial = "" if not only and len(seeds) == 3 else f"-{'+'.join(only or ['all'])}-seeds{''.join(map(str, seeds))}"
-    out = run / "exam" / f"wording-{split}{partial}{'-reader2' if reader else ''}.json"
+    guided = "" if cfg == 3.0 else f"-cfg{cfg:g}"                # the usual guidance keeps the usual file name
+    out = run / "exam" / f"wording-{split}{partial}{'-reader2' if reader else ''}{guided}.json"
     settings = {"run": run.name, "checkpoint": path.name, "split": split, "wording_version": wording["version"],
                 "seeds": list(seeds), "rigs": only, "device": device, "distinct_training_sentences": len(seen),
-                **({"reader": "any-step-v2"} if reader else {})}
+                **({"reader": "any-step-v2"} if reader else {}), **({"cfg": cfg} if cfg != 3.0 else {})}
     readings: dict = {}
     if reader:
         readings = read_sentences(cases, ask)
@@ -141,7 +142,8 @@ def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = 
         spec = specs[rig]
         said = [readings.get((case["family"], case["prompt"]), {"sentence": case["prompt"]}) for case in mine]
         requests = [dict(spec=spec, prompt=read["sentence"], seed=seed) for read in said for seed in seeds]
-        features = generate_batch(model, meta, stats, requests, frames=int(index["window"]), device=device, text_cache=text_cache)
+        features = generate_batch(model, meta, stats, requests, frames=int(index["window"]), device=device, text_cache=text_cache,
+                                  cfg=cfg)
         for n, case in enumerate(mine):
             got = [bool(score(spec, case["family"], action, features_to_clip(
                 spec, features[n * len(seeds) + k], name=case["prompt"], source=f"forge-t2:{path.name}",
@@ -166,11 +168,12 @@ def main() -> None:
     parser.add_argument("--checkpoint")
     parser.add_argument("--rigs", nargs="+")
     parser.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3])
+    parser.add_argument("--cfg", type=float, default=3.0, help="guidance strength of the sampler (3 is the usual)")
     parser.add_argument("--reader", action="store_true",
                         help="send each sentence through the local 9B reader first, as the product does")
     args = parser.parse_args()
     run_wording_exam(args.run, split=args.split, device=args.device, checkpoint=args.checkpoint, only=args.rigs,
-                     seeds=tuple(args.seeds), reader=args.reader)
+                     seeds=tuple(args.seeds), reader=args.reader, cfg=args.cfg)
 
 
 if __name__ == "__main__":

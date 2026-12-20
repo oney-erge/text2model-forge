@@ -54,8 +54,9 @@ def test_with_the_reader_the_exam_sends_its_sentence_and_keeps_its_own_file(tmp_
     monkeypatch.setattr(W, "ArticulationSpec", SimpleNamespace(model_validate_json=lambda _: SimpleNamespace()))
     monkeypatch.setattr("forge_motion.train.load_generator", lambda run, checkpoint, device: (
         None, {"cache": str(tmp_path / "cache"), "licence": {"use": "test"}}, None, Path("latest.pt")))
+    guidance: list[float] = []
     monkeypatch.setattr("forge_motion.train.generate_batch", lambda model, meta, stats, requests, **kw: (
-        sent.extend(r["prompt"] for r in requests), np.zeros((len(requests), 4, 1, 12)))[1])
+        sent.extend(r["prompt"] for r in requests), guidance.append(kw["cfg"]), np.zeros((len(requests), 4, 1, 12)))[2])
     monkeypatch.setattr("forge_motion.train.features_to_clip", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(W, "features_to_clip", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(W, "score", lambda spec, family, action, clip: {"pass": True})
@@ -63,6 +64,9 @@ def test_with_the_reader_the_exam_sends_its_sentence_and_keeps_its_own_file(tmp_
     assert set(sent) == {known_sentence("humanoid", "turn")}
     assert (tmp_path / "run/exam/wording-dev-all-seeds1-reader2.json").is_file()
     assert [row["read_as"] for row in result["rows"]] == ["turn", "turn"]
+    assert set(guidance) == {3.0}
+    W.run_wording_exam(tmp_path / "run", seeds=(1,), reader=True, ask=lambda *a: _answer("turn"), cfg=4.5, log=lambda _: None)
+    assert guidance[-1] == 4.5 and (tmp_path / "run/exam/wording-dev-all-seeds1-reader2-cfg4.5.json").is_file()
 
 
 def test_when_the_asked_action_is_one_of_the_steps_read_that_step_is_examined() -> None:
