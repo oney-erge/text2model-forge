@@ -7,6 +7,31 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**19 December, night: what the T1 pilot showed, T1 v3, a two-output T3, T2's weak cells. Runs queued, results to follow.**
+The owner left these calls to the reviewer on 19 December.
+
+- **T1: the mounted class cannot be read from a fused shape.** Control seed 1 at step 4,000 on 96 validation statues: held
+  weapon points 93% found, cloth 90%, mounted 30% (69% called skin). Body points called mounted 4.3%, held 1.5%, cloth
+  1.7%. On the warrior each seed paints a different share of the armour mounted (`p5-pilot-01/t1-warrior-labels.png`).
+- **Decision, recipe `t1-d4c` (T1 v3):** mounted parts are taught as body, in training and validation. The skin weights
+  still say which joint such a point follows; a consumer that needs the class can read it from weights of 0.98 or more on
+  one joint, the rule that made the labels. **The gate keeps its limits and still counts every class but skin against the
+  body.** The warrior is read on five point samples counted together, and checkpoint selection needs 70% of the held
+  weapons found. Queued: v3 and v3 with damaged copies, seeds 0 and 1.
+- **T3: one output could not do two jobs.** Trained on swapped captions it chose 127 of 142 and its physical AUROC fell
+  from 0.94 to 0.86, because a clean motion with a swapped caption had to be called bad on the same output.
+  `t3_d3 train --two-outputs` scores physical damage and caption agreement apart, reads 15% of items without their
+  caption, and calls a clip bad when either output does. Queued as a third arm beside the original and the swapped cache
+  (30,000 steps, 384 wide, 6 deep, seeds 0 and 1). Scoring adds the physical output with no caption as a leakage control.
+- **T2, the long run by cell, new sentences (83 of 156):** a person's turn 0 of 12, fall 4, walk in place 4, jump 5, wave 6;
+  dragon glide 0 of 3, landing 0, dive 1; bird glide 1; trot 1. Training windows behind them: **a person's fall has 3
+  windows from 2 performances**; dragon glide, dragon dive and bird glide one performance each; wave 25 performances, run 23;
+  turn 295 performances. So falls and glides lack data, and turns have data but slide. More steps fix neither: after the
+  wording comparison the next T2 work is falls and glides from cleared sources, and a planted-turn check.
+- **Power.** The first T2 cell held 453-468 W for 38 minutes with its hold at the old 30 ms limit; the GPU guard's pause
+  only stopped new processes. Stopped at step 19,440 and resumed on the same weights with a hold of up to 80 ms and the
+  guard's pause as the trainers' hold file (`FORGE_HOLD_FILE`). Sampling and optimisation are unchanged. Later jobs hold 425 W.
+
 **19 December, evening: P5.1, T1 with damaged training copies. No run passes, and the copies did not help the warrior.**
 Recipe `t1-d4b` (4,000 steps, seeds 0 and 1) on a private copy of D4 v1.2. Validation points are now the same for every
 seed. The damaged copies (`forge_motion.t1_degrade`: fused handle, holes in the weapon, cloth on the weapon) have sizes
