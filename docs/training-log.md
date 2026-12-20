@@ -7,6 +7,36 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**20 December, 17:10: first short runs of the plan: T1 version 6, the movement band, the stand-alone reader.**
+
+- **T1 version 6** (recipe of v5 on dataset v2, which adds 1,866 statues holding 61 generated weapons; 8,000 steps, two
+  seeds; read as always, two seeds and eight turns; pass = weapon at least 50%, body at most 10%). Against v5 at 8,000 steps:
+
+| Set | v5 (8,000 steps) passes · mean weapon found | v6 passes · mean weapon found |
+| --- | --- | --- |
+| dev, 3 characters | 3 of 3 · 73% | 3 of 3 · 81% |
+| held-out, 8 characters | 5 of 8 · 45% | **5 of 8 · 57%** |
+| fresh, 6 characters | 6 of 6 · 86% | 6 of 6 · 89% |
+
+  Body taken wrongly stays at most 3.5%. The thin sword of w6pc-knight rose from 21% to 44% and the staff of w6pc-wizard
+  from 19% to 27%, so the generated weapons help; neither reaches 50%. The go rule of the plan ("two more held-out
+  characters") is **not met**: the passes did not move. With the rig-and-brief rule added (`region.py --axis --shape
+  --lumps`): held-out 6 of 8 (the same as with v5's predecessor), weapon found 62%. The skeleton's broken mesh stays at 0%.
+  The decision: v6 replaces v5 as the T1 to carry; thin weapons need more than weapons in the data, so the plan's picture
+  teacher is next, and a test set of 30 characters nobody tuned on, before any more T1 training.
+- **Movement band** (`forge_motion.movement`, ca67555): foot slide, jerk and jitter against what real clips do. Checked on
+  T3's validation clips of people (150 clean and 150 damaged per kind): with the limit at 1.5 times the highest source's
+  95th percentile, 8% of clean clips fall outside and **every clip damaged by foot skate or jitter does**; pops are caught
+  16%, frozen limbs 15%, crushed amplitude 41%. Band built on `cache-falls` (people from 2,499 real windows; creatures
+  from their training clips, which the band says). It is scored on each coverage exam from tonight.
+- **A stand-alone reader** (no 9B), tried on the 75 development sentences, never trained on: a small classifier on CLIP's
+  sentence vector names the action of 60%; on a frozen MiniLM vector (Apache-2.0) 77% (top three 69); MiniLM fine-tuned on
+  the training captions 68%, 69% and 73% over three epochs. The plan's go is 85%, the 9B reads 93%. **A classifier trained
+  on our template captions cannot read free wording.** The L1 now running: the 9B writes 44 ways to ask for each of the
+  113 offered actions (never shown the exam's sentences) and the classifier trains on them as well.
+- Not in the code yet, found while building: a fused test character costs 8 to 16 minutes in the full make, so the 30
+  test characters need a lean run that stops after the cleaned geometry.
+
 **20 December, 16:15: the plan for useful models; a sampling job ran over the power limit.**
 
 - **Plan.** [Making T1, T2 and T3 useful](design/useful-models.md) is the training plan from today. Three findings set
