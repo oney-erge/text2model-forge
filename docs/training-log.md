@@ -7,6 +7,24 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**20 December, 15:30: T2 meets the practical line on development sentences; T1's new statues are built.**
+
+- **T2, falls recipe, 40,000 steps, through the reader with the asked step examined** (`wording-dev-reader2.json`): 146 of
+  156 new sentences give a passing clip within three tries (94%; the line is 90%), 125 pass on two of three. The reader
+  named the action on 145; of those 142 deliver. Still read otherwise: a jog for a run (4), a thrust for a downward
+  strike (4), a flap for a dive and a take-off, a gallop for a trot. The 50 reserved sentences have not been run.
+- **T1 v5 (arms lowered, weapon turned and thinned), read as always (two seeds, eight turns):** dev 3 of 3, held-out 5 of 8,
+  fresh 5 of 6 at 4,000 steps and 6 of 6 at 8,000. The held-out three it misses are the same for every recipe: a thin
+  sword and a staff on TRELLIS.2 characters, and a skeleton whose mesh came in pieces. Re-posing did not reach them.
+- **T1 step 2, data built.** 74 weapons asked of the product's generators (Z-Image Turbo picture, chroma cut-out,
+  InstantMesh): 72 made in 33 minutes, 2 refused at the cut-out, 11 set aside by eye (three came as a figure, one mesh
+  lost, one pair, grips on the blade), **61 kept** (15 swords, 10 staffs, 8 shields, 6 spears, 6 axes, 5 daggers, 4
+  hammers, 3 clubs, 3 wands, 1 katana). Grips by kind (a sword's handle is the short side of its crossguard), checked on
+  two sheets. 1,866 statues of D4's characters holding them (348 refused for joints outside, as in D4), built in 7
+  minutes. Eleven weapons are kept out of training by name, so validation now holds 40 sword, 31 staff and 14 dagger
+  statues where D4 had none. Dataset `t2mf-p5/train/t1-anatomy-data-v2` (pilot; the owner has not seen its sheet,
+  `t2mf-p5/step2/statues_sheet.png`). Scripts in `t2mf-p5/step2/`. T1 v6 = v5's recipe on it, 8,000 steps, queued.
+
 **20 December, 14:30: review for practical use (owner: a model that is not useful in practice is not worth keeping).**
 
 What "useful" means for each, fixed today, measured the way the product uses it:
