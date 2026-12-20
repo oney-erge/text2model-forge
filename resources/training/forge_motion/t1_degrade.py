@@ -17,6 +17,7 @@ confirm:
 from __future__ import annotations
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 KINDS = ("clean", "fused", "missing", "clothed")
 WELD_RADIUS = 0.06
@@ -28,8 +29,7 @@ ARRAYS = ("points", "normals", "behaviour", "part", "weight_slot", "weight_value
 def grip_of(points: np.ndarray, held: np.ndarray, body: np.ndarray) -> np.ndarray:
     """The weapon point closest to the body: where the hand holds it."""
     weapon, skin = points[held], points[body]
-    weapon, skin = weapon[:: max(1, len(weapon) // 512)], skin[:: max(1, len(skin) // 512)]     # enough to find the hand
-    distance = ((weapon[:, None, :] - skin[None, :, :]) ** 2).sum(-1).min(1)
+    distance, _ = cKDTree(skin[:: max(1, len(skin) // 1024)]).query(weapon)     # enough of the body to find the hand
     return weapon[int(np.argmin(distance))]
 
 
@@ -46,7 +46,7 @@ def _fuse(item: dict, held: np.ndarray, body: np.ndarray, rng: np.random.Generat
     pull = float(rng.uniform(0.6, 0.95)) / 2                 # each side moves half the way: they meet in the middle
     old_points, old_normals = points.copy(), normals.copy()
     for mine, other in ((weapon, skin), (skin, weapon)):
-        partner = other[((old_points[mine][:, None, :] - old_points[other][None, :, :]) ** 2).sum(-1).argmin(1)]
+        partner = other[cKDTree(old_points[other]).query(old_points[mine])[1]]
         points[mine] = old_points[mine] + pull * (old_points[partner] - old_points[mine])
         normals[mine] = _unit(old_normals[mine] + pull * old_normals[partner])
 
