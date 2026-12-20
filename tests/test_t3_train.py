@@ -86,3 +86,97 @@ def test_the_critic_seed_changes_the_run_and_a_resume_refuses_other_settings(tmp
     assert any(not torch.equal(value, one["model"][key]) for key, value in zero["model"].items())
     with pytest.raises(ValueError, match="other settings"):
         t3_d3.train(cache, tmp_path / "zero", seed=1, resume=True, **OPTIONS)
+
+
+def _swap_cache(root: Path) -> Path:
+    """The tiny cache with one caption swap in each split, as ``balance_captions`` writes them."""
+    cache = _cache(root)
+    index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
+    for split in ("train", "val", "test"):
+        clean = next(i for i in index["items"] if i["split"] == split and i["kind"] == "clean")
+        index["items"].append({**clean, "kind": "text_mismatch", "row_id": clean["row_id"] + "__caption_swap",
+                               "match_file": clean["file"]})
+    (cache / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    return cache
+
+
+def test_a_wrong_caption_is_a_clean_motion_for_the_physical_output_and_damage_says_nothing_about_the_caption(tmp_path) -> None:
+    data = t3_d3.D3Dataset(_swap_cache(tmp_path), "train")
+    by_kind = {item["kind"]: data[n] for n, item in enumerate(data.items)}
+    swap, pop, clean = by_kind["text_mismatch"], by_kind["pop"], by_kind["clean"]
+    assert swap["bad"].all() and not swap["bad_physical"].any()                    # one output: bad everywhere; two: clean motion
+    assert (swap["physical_bad"], swap["caption_bad"], swap["caption_known"]) == (0.0, 1.0, 1.0)
+    assert (pop["physical_bad"], pop["caption_known"]) == (1.0, 0.0) and pop["bad_physical"].any()
+    assert (clean["physical_bad"], clean["caption_bad"], clean["caption_known"]) == (0.0, 0.0, 1.0)
+    batch = t3_d3.collate([swap, pop, clean])
+    assert batch["bad_physical"].shape == batch["bad"].shape and batch["caption_known"].tolist() == [1.0, 0.0, 1.0]
+
+
+def test_the_two_output_critic_scores_each_reason_apart_and_calls_a_clip_bad_for_either(tmp_path) -> None:
+    from forge_motion.model import Critic
+    from forge_motion.train import _to_device
+
+    data = t3_d3.D3Dataset(_swap_cache(tmp_path), "train")
+    batch = _to_device(t3_d3.collate([data[0], data[1]]), "cpu")
+    torch.manual_seed(0)
+    two = Critic(dim=32, depth=1, heads=2, use_text=True, two_outputs=True)
+    torch.nn.init.normal_(two.net.output.weight, std=1.0)
+    dense, physical, caption = two.parts(batch)
+    assert dense.shape == batch["bad"].shape and not torch.allclose(physical, caption)
+    _, clip = two(batch)
+    either = 1 - (1 - torch.sigmoid(physical)) * (1 - torch.sigmoid(caption))
+    assert torch.allclose(torch.sigmoid(clip), either, atol=1e-5)
+    one = Critic(dim=32, depth=1, heads=2, use_text=True)
+    _, physical, caption = one.parts(batch)
+    assert torch.equal(physical, caption) and torch.equal(one(batch)[1], physical)       # one output: unchanged
+
+
+def test_a_two_output_run_trains_resumes_exactly_and_is_scored_on_both_outputs(tmp_path, monkeypatch) -> None:
+    (tmp_path / "cache").mkdir()
+    cache, pause = _swap_cache(tmp_path / "cache"), tmp_path / "PAUSE"
+    t3_d3.train(cache, tmp_path / "whole", seed=1, two_outputs=True, **OPTIONS)
+    real, calls = t3_d3.Batches.next, []
+
+    def next_then_pause(self):
+        calls.append(1)
+        if len(calls) == 3:
+            pause.write_text("", encoding="utf-8")
+        return real(self)
+
+    monkeypatch.setattr(t3_d3.Batches, "next", next_then_pause)
+    assert t3_d3.train(cache, tmp_path / "parts", seed=1, two_outputs=True, pause_file=pause, **OPTIONS)["paused"]
+    pause.unlink()
+    monkeypatch.setattr(t3_d3.Batches, "next", real)
+    t3_d3.train(cache, tmp_path / "parts", seed=1, two_outputs=True, pause_file=pause, resume=True, **OPTIONS)
+    whole, parts = _weights(tmp_path / "whole"), _weights(tmp_path / "parts")
+    for key, value in whole["model"].items():                                # the caption dropout draws resume too
+        assert torch.equal(value, parts["model"][key]), key
+    assert whole["model"]["net.output.weight"].shape[0] == 2
+    monkeypatch.setattr(t3_d3, "REAL_MOCAP", {None})                         # the tiny cache names no source
+    result = t3_d3.evaluate(cache, tmp_path / "whole", device="cpu")
+    assert result["outputs"] == 2 and result["caption_pairs"]["clips"] == 1
+    assert 0.0 <= result["physical_auroc"] <= 1.0 and "physical_auroc_without_caption" in result
+    with pytest.raises(ValueError, match="other settings"):                  # a one-output resume of this run is refused
+        t3_d3.train(cache, tmp_path / "whole", seed=1, resume=True, **OPTIONS)
+
+
+def test_two_output_training_reads_some_items_without_their_caption_and_skips_their_caption_loss(tmp_path, monkeypatch) -> None:
+    from forge_motion.model import Critic
+
+    (tmp_path / "cache").mkdir()
+    cache = _swap_cache(tmp_path / "cache")
+    seen, real = [], Critic.parts
+
+    def spy(self, batch):
+        if self.training:
+            seen.append((batch["has_text"].clone(), batch["caption_known"].clone()))
+        return real(self, batch)
+
+    monkeypatch.setattr(Critic, "parts", spy)
+    monkeypatch.setattr(t3_d3, "TEXT_DROPOUT", 1.0)
+    t3_d3.train(cache, tmp_path / "blind", two_outputs=True, **{**OPTIONS, "steps": 2, "eval_every": 2})
+    assert all(not text.any() and not known.any() for text, known in seen)
+    seen.clear()
+    monkeypatch.setattr(t3_d3, "TEXT_DROPOUT", 0.0)
+    t3_d3.train(cache, tmp_path / "read", two_outputs=True, **{**OPTIONS, "steps": 2, "eval_every": 2})
+    assert all(text.all() for text, _ in seen) and any(known.any() for _, known in seen)

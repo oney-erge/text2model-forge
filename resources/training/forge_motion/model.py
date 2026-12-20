@@ -430,22 +430,41 @@ class FlowT2(nn.Module):
 class Critic(nn.Module):
     """T3: per-frame, per-joint plausibility logits and a clip logit (bad = positive)."""
 
-    def __init__(self, dim: int = 256, heads: int = 4, depth: int = 4, use_text: bool = False):
+    def __init__(self, dim: int = 256, heads: int = 4, depth: int = 4, use_text: bool = False,
+                 two_outputs: bool = False):
         super().__init__()
         # ``use_text`` (T3 v2, plan R6): the caption's pooled embedding conditions the critic, so a clip that does not
         # do what its caption says scores as bad.
-        self.net = MotionTransformer(dim=dim, heads=heads, depth=depth, out_channels=1, use_text=use_text)
+        # ``two_outputs`` (plan P5.3, 19 December): one output for physical damage and one for a caption the motion does
+        # not show. A single output had to call a clean motion bad when its caption was swapped: trained that way it
+        # chose 127 of 142 captions and its physical AUROC fell from 0.94 to 0.86.
+        self.two_outputs = two_outputs
+        self.net = MotionTransformer(dim=dim, heads=heads, depth=depth, out_channels=2 if two_outputs else 1,
+                                     use_text=use_text)
         nn.init.normal_(self.net.output.weight, std=1e-3)
 
-    def forward(self, batch: dict) -> tuple[torch.Tensor, torch.Tensor]:
+    def parts(self, batch: dict) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Physical logits per frame and joint (B, T, J), the physical clip logit and the caption clip logit. A critic
+        with one output gives it for both."""
         x = batch["x"]
         t = torch.ones(x.shape[0], device=x.device)
         text = dict(text=batch["text"], has_text=batch["has_text"]) if self.net.use_text else {}
         logits = self.net(x, t, skeleton=batch["skeleton"], names=batch["names"], graph=batch["graph"],
-                          joint_mask=batch["joint_mask"], frame_mask=batch["frame_mask"], **text).squeeze(-1)  # (B, T, J)
+                          joint_mask=batch["joint_mask"], frame_mask=batch["frame_mask"], **text)            # (B, T, J, C)
         weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]
-        pooled = (logits * weight).sum(dim=(1, 2)) / weight.sum(dim=(1, 2)).clamp(min=1)
-        return logits, pooled
+
+        def pool(values: torch.Tensor) -> torch.Tensor:
+            return (values * weight).sum(dim=(1, 2)) / weight.sum(dim=(1, 2)).clamp(min=1)
+
+        return logits[..., 0], pool(logits[..., 0]), pool(logits[..., -1])
+
+    def forward(self, batch: dict) -> tuple[torch.Tensor, torch.Tensor]:
+        logits, physical, caption = self.parts(batch)
+        if not self.two_outputs:
+            return logits, physical
+        # Bad when either output says so: the logit of 1 - (1 - p_physical)(1 - p_caption).
+        fine = (F.logsigmoid(-physical.float()) + F.logsigmoid(-caption.float())).clamp(max=-1e-6)
+        return logits, torch.log(-torch.expm1(fine)) - fine
 
 
 def count_parameters(module: nn.Module) -> int:
