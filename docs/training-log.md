@@ -24,6 +24,9 @@ Damaged seed 1 at its selected step, read once: sword 48%, body 8.0%. The histor
 
 - **The warrior's body is called `rigid_mounted`, hardly ever `rigid_held`** (held: 0.1-5%). Training labels 17% of the
   points of source A and 12% of source B `rigid_mounted` (parts that follow one joint). The warrior is in plate armour.
+- **For the decision, not a result:** had only `rigid_held` counted against the body, the two warrior limits (sword at
+  least 50%, body at most 10%) would hold in 9, 6, 10 and 10 of the ten readings (control 0 and 1, damaged 0 and 1). The
+  gate counts every class but skin, and by that rule all forty readings fail.
 - **One reading of the warrior is noise.** The same checkpoint reads 19% to 82% wrongly rigid across point samples.
 - **The selection rule can take an untrained model:** when every later step misses 10% by a little, step 500 qualifies.
 
