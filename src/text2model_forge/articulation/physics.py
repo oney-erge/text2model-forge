@@ -225,11 +225,14 @@ def simulate_soft_bodies(bodies: list[SoftBody], world: np.ndarray, rest_world: 
                          settle_seconds: float = 0.3, pin_targets: dict[str, np.ndarray] | None = None,
                          tether_slack: float = 0.02,
                          excluded_capsule_joints: dict[str, set[int]] | None = None,
+                         external_acceleration: dict[str, np.ndarray] | None = None,
                          surface_projectors: dict[str, Callable[[np.ndarray, np.ndarray, int, float], np.ndarray]] | None = None) -> dict[str, np.ndarray]:
     """Simulate each soft body through the clip; returns part_id -> (T, n, 3) positions.
 
     ``pin_targets[part_id]`` is (T, pinned, 3), normally the skinned positions of the pinned
     vertices; without it pins follow their nearest pin joint rigidly.
+    Each external acceleration is a world-space vector in m/s² at every substep boundary,
+    shaped ((T - 1) * substeps + 1, 3). During initial settling the first value is held.
     Optional surface projectors constrain free positions against the moving geometry at each substep.
     """
     frames = world.shape[0]
@@ -239,6 +242,11 @@ def simulate_soft_bodies(bodies: list[SoftBody], world: np.ndarray, rest_world: 
     for body in bodies:
         pinned = body.pinned
         free = ~pinned
+        acceleration = (external_acceleration or {}).get(body.part_id)
+        if acceleration is not None:
+            acceleration = np.asarray(acceleration, dtype=float)
+            if acceleration.shape != ((frames - 1) * substeps + 1, 3) or not np.isfinite(acceleration).all():
+                raise ValueError(f"invalid external acceleration for {body.part_id}")
         if pin_targets and body.part_id in pin_targets:
             track = np.asarray(pin_targets[body.part_id], dtype=np.float64)
         else:
@@ -283,7 +291,11 @@ def simulate_soft_bodies(bodies: list[SoftBody], world: np.ndarray, rest_world: 
         def step(x: np.ndarray, v: np.ndarray, target: np.ndarray, a: np.ndarray | None, b: np.ndarray | None,
                  frame: int, fraction: float, projector=projector):
             previous = x.copy()
-            v[free] += GRAVITY * dt
+            force = GRAVITY
+            if acceleration is not None:
+                i = frame * substeps + round(fraction * substeps)
+                force = GRAVITY + .5 * (acceleration[max(i - 1, 0)] + acceleration[i])
+            v[free] += force * dt
             x[free] += v[free] * dt
             x[pinned] = target
             for _ in range(iterations):

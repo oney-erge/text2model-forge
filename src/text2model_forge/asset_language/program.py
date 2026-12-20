@@ -15,6 +15,7 @@ from pydantic import Field, StrictFloat, TypeAdapter, model_serializer, model_va
 from ..articulation.behaviour import BEHAVIOUR_PART_KIND, Behaviour, behaviour_owner
 from ..articulation.contracts import AuthoredAction, MotionPhase, MotionProgram, Part, PhaseIntent
 from ..schemas import StrictModel
+from .controls import Track, check_backend, validate_tracks
 
 Id = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_.-]{0,47}$")]
 Hash = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -160,6 +161,7 @@ class Program(StrictModel):
     parts: list[Piece] = Field(min_length=1, max_length=64)
     phases: list[Phase] = Field(default_factory=list, max_length=16)
     motion: WeaponMotion | None = None
+    tracks: list[Track] = Field(default_factory=list, max_length=128)
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -167,6 +169,8 @@ class Program(StrictModel):
         data = handler(self)
         if self.motion is None:
             data.pop("motion", None)
+        if not self.tracks:
+            data.pop("tracks", None)
         return data
 
     @model_validator(mode="after")
@@ -212,13 +216,16 @@ class Program(StrictModel):
             for beat in self.motion.beats:
                 if beat.phase not in phase_ids:
                     raise ValueError(f"unknown beat phase {beat.phase}")
+        if self.tracks:
+            validate_tracks(self)
         return self
 
     @property
     def revision(self) -> str:
         return key(self.model_dump(mode="json"))
 
-    def require_unscored(self) -> None:
+    def require_unscored(self, backend="transfer") -> None:
+        check_backend(self, backend)
         if self.motion is not None:
             raise ValueError("weapon motion requires program build-reference with a measured humanoid")
 
@@ -243,6 +250,7 @@ class Program(StrictModel):
         return phases, ends[-1]
 
     def performance(self, rig_sha256: str) -> MotionProgram:
+        """The base clip contract. Check backend support before dispatching it."""
         phases, duration = self.motion_phases()
         return MotionProgram(
             rig_sha256=rig_sha256,
@@ -294,12 +302,24 @@ class SetBeat(StrictModel):
     beat: Beat
 
 
+class SetTrack(StrictModel):
+    op: Literal["track"]
+    track: Track
+
+
+class DeleteTrack(StrictModel):
+    op: Literal["untrack"]
+    phase: Id
+    part: Id
+    channel: str
+
+
 class Sequence(StrictModel):
     op: Literal["sequence"]
     phases: list[Phase] = Field(max_length=16)
 
 
-Operation = Annotated[SetPart | Put | Remove | Retime | SetBeat | Sequence, Field(discriminator="op")]
+Operation = Annotated[SetPart | Put | Remove | Retime | SetBeat | SetTrack | DeleteTrack | Sequence, Field(discriminator="op")]
 
 
 class Patch(StrictModel):
@@ -308,6 +328,9 @@ class Patch(StrictModel):
 
     def require_reusable_motion(self, program: Program) -> None:
         """A bound preview can change clocks or materials but cannot solve a new path."""
+        if program.tracks or any(isinstance(e, (SetTrack, DeleteTrack)) for e in self.edits):
+            if any(not isinstance(e, SetPart) or e.op != "paint" for e in self.edits):
+                raise ValueError("physical tracks changed or retimed, rebuild the performance")
         if program.motion is None:
             return
         for edit in self.edits:
@@ -347,6 +370,19 @@ def apply(program: Program, patch: Patch) -> Program:
             if phase is None:
                 raise ValueError("unknown phase")
             phase["rate"] = edit.value
+        elif isinstance(edit, (SetTrack, DeleteTrack)):
+            address = edit.track.address if isinstance(edit, SetTrack) else (edit.phase, edit.part, edit.channel)
+            tracks = data.setdefault("tracks", [])
+            which = next((i for i, t in enumerate(tracks)
+                          if (t["phase"], t["part"], t["channel"]) == address), None)
+            if isinstance(edit, DeleteTrack):
+                if which is None:
+                    raise ValueError(f"unknown track {address}")
+                del tracks[which]
+            elif which is None:
+                tracks.append(edit.track.model_dump())
+            else:
+                tracks[which] = edit.track.model_dump()
         elif isinstance(edit, SetBeat):
             if program.motion is None:
                 raise ValueError("a beat edit requires a motion declaration")
@@ -413,15 +449,22 @@ def recipes(program: Program) -> dict[str, str]:
 
     mounts = {p.id: bind(p) for p in program.parts}
     actions = []
+    from .controls import CHANNELS, backend
+    physical = [t for t in program.tracks if CHANNELS[t.channel]["target"] != "cloth"]
     for phase in program.phases:
         inputs = [rig, mounts[phase.target], phase.action, phase.words]
         if program.motion is not None:
             # The carry pose also depends on the held shape and socket during locomotion.
+            from .motion_score import defaults
             motion = program.motion
             inputs.extend([
+                defaults(motion.resolve_profile(pieces[motion.part].shape)),
                 mounts[motion.part], motion.profile, motion.resolve_profile(pieces[motion.part].shape),
                 [b.model_dump(mode="json") for b in motion.beats if b.phase == phase.id],
             ])
+        curves = [t for t in physical if t.phase == phase.id or backend(t.channel) != "reference"]
+        if curves:
+            inputs.append([(t.line(), mounts[t.part], CHANNELS[t.channel]) for t in curves])
         action = emit("motion/" + phase.id, *inputs)
         actions.append(emit("timing/" + phase.id, action, phase.seconds, phase.rate))
     if actions:
@@ -429,13 +472,15 @@ def recipes(program: Program) -> dict[str, str]:
         contact = emit("contacts", sequence, mounts)
         for p in program.parts:
             if p.kind in {"cloth", "rod"}:
-                emit("simulate/" + p.id, contact, mounts[p.id])
+                forces = [t.line() for t in program.tracks if t.part == p.id]
+                emit("simulate/" + p.id, contact, mounts[p.id], *forces)
     emit("export", dict(jobs))
     emit("inspect", jobs["export"])
     return jobs
 
 
 def compile_program(program: Program, parent: Program | None = None) -> dict:
+    from .controls import CHANNELS
     before = recipes(parent) if parent else {}
     after = recipes(program)
     return {
@@ -443,6 +488,7 @@ def compile_program(program: Program, parent: Program | None = None) -> dict:
         "parent": parent.revision if parent else None,
         "program": program.model_dump(mode="json"),
         "motion_phases": [phase.model_dump(mode="json") for phase in program.motion_phases()[0]] if program.phases else [],
+        **({"controls": {t.channel: CHANNELS[t.channel] for t in program.tracks}} if program.tracks else {}),
         "recipes": after,
         "build": [k for k in after if before.get(k) != after[k]],
         "reuse": [k for k in after if before.get(k) == after[k]],

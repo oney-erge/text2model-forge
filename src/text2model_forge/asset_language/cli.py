@@ -114,13 +114,21 @@ def register(subparsers) -> None:
     strain.add_argument("--rig", type=Path, required=True)
     strain.add_argument("--motion", type=Path, required=True)
     strain.add_argument("--out", type=Path, required=True)
+    curves = verbs.add_parser("curves", help="inspect physical targets or solve for a cruise distance or flap count")
+    curves.add_argument("program", type=Path)
+    curves.add_argument("--samples", type=int, default=9)
+    curves.add_argument("--total", nargs=4, metavar=("PHASE", "PART", "CHANNEL", "TOTAL"))
+    curves.add_argument("--emit", type=Path, help="save editable source in a new file")
     score = verbs.add_parser("score-motion", help="expand beats, rehearse edits or measure a GLB against a score")
     score.add_argument("program", type=Path)
     evidence = score.add_mutually_exclusive_group()
     evidence.add_argument("--against", type=Path, help="read the actual hand and weapon from this GLB")
     evidence.add_argument("--rehearse", type=Path, help="reuse a scored build's base pose for rapid beat edits")
     score.add_argument("--emit", type=Path, help="write the complete editable beat lines into a new file")
-    score.add_argument("--fit-pitch", nargs=3, metavar=("PHASE", "BEAT", "DEGREES"),
+    fit = score.add_mutually_exclusive_group()
+    fit.add_argument("--sweep", nargs="+", metavar="ARG",
+                     help="rank PHASE CHANNEL FRACTION[,FRACTION] VALUE [VALUE ...] on the cached arm")
+    fit.add_argument("--fit-pitch", nargs=3, metavar=("PHASE", "BEAT", "DEGREES"),
                        help="rehearse a one-number edit to reach an elevation above horizontal")
     reference = verbs.add_parser("build-reference", help="build a measured humanoid from a construction image and its reconstruction")
     reference.add_argument("program", type=Path)
@@ -277,6 +285,14 @@ def draft_program(request: str, backend: str = "generic"):
 
     if backend == "armour":
         rules = RULES
+    if backend in ("generic", "flight"):
+        from .controls import CHANNELS, backend as track_backend
+        target = "flight" if backend == "flight" else "reference"
+        spec = {name: data for name, data in CHANNELS.items() if track_backend(name) == target}
+        rules += (" Use tracks only for requested physical controls. Each has phase ID, part ID, channel, unit "
+                  "and keys [[fraction,value],...] from 0 to 1. Use equal values for constant, zero endpoints "
+                  "for zero and matching adjacent endpoints (otherwise zero) for match. For weapon controls "
+                  "declare motion with the held part and auto profile. Supported channels " + json.dumps(spec))
     if backend == "flight":
         rules += (" The supported dragon constructor requires part body skin - - drake and "
                   "part wings skin body shoulders membrane, both with hex colors. "
@@ -306,11 +322,34 @@ def _run(args):
     from .runtime import BINDING, execute
     from .syntax import ask, parse_patch, read
 
+    if args.verb == "curves":
+        from .curves import describe_curves, fit_total
+        from .syntax import expanded_source
+
+        program = read(args.program)
+        fit = None
+        if args.total:
+            program, fit = fit_total(program, args.total[:3], float(args.total[3]))
+        result = describe_curves(program, args.samples)
+        if fit:
+            result["fit"] = fit
+        if args.emit:
+            _write(args.emit, expanded_source(program).encode("utf-8"))
+        return result
+
     if args.verb == "score-motion":
         from .weapon_trace import describe, read_path, rehearse
 
         program = read(args.program)
-        if args.fit_pitch:
+        if args.sweep:
+            from .weapon_tuning import sweep
+
+            if not args.rehearse or len(args.sweep) < 4:
+                raise ValueError("--sweep requires --rehearse and PHASE CHANNEL FRACTIONS VALUE [VALUE ...]")
+            phase, channel, times, *values = args.sweep
+            program, result = sweep(program, args.rehearse, phase, channel,
+                                    list(map(float, times.split(","))), list(map(float, values)))
+        elif args.fit_pitch:
             from .weapon_tuning import fit_pitch
 
             if not args.rehearse:
@@ -540,7 +579,9 @@ def _run(args):
         return project.export(args.out, args.generation)
 
     if args.verb == "schema":
+        from .controls import CHANNELS
         return {
+            "channels": CHANNELS,
             "program": Program.model_json_schema(),
             "proposal": Proposal.model_json_schema(),
             "patch": Patch.model_json_schema(),
@@ -562,6 +603,8 @@ def _run(args):
     if args.verb == "compile":
         result = compile_program(program)
         if args.rig:
+            if program.tracks:
+                raise ValueError("compile without --rig for physical tracks, then use build-reference or preview")
             from ..articulation.contracts import ArticulationSpec
             from ..hashing import sha256_file
 
@@ -596,7 +639,9 @@ def _run(args):
     if args.out.suffix.lower() != ".glb":
         raise ValueError("name a new GLB preview")
     if args.verb == "preview":
-        program.require_unscored()
+        backend = ("flight" if args.flight or args.flight_base else "robed" if args.robed
+                   else "armour" if args.armour else "blockout")
+        program.require_unscored(backend)
         if args.robed:
             from .robed import build
 

@@ -196,15 +196,16 @@ def _level_stance(rig, clip, names, intervals):
 
 def _strike_stances(feet, rig, clip, program, phases, duration, times):
     """Measure the planted portion of each strike after IK in world metres."""
-    weapon = next(p for p in program.parts if p.id == program.motion.part)
-    lead = 1 if weapon.socket == "hand_r" else 0
-    rear = 1 - lead
-    knee = clip.joint_ids.index(rig.joint(feet[lead].name).parent_id)
+    from .action_support import _stance
+
     _, soles, _ = _observe(feet, rig, clip)
     records = []
     for phase in phases:
         if phase.intent.action != "swing":
             continue
+        _, weapon_side, lead, gap = _stance(program, phase)
+        rear = 1 - lead
+        knee = clip.joint_ids.index(rig.joint(feet[lead].name).parent_id)
         active = (times >= phase.start_fraction * duration - 1e-6) & (
             times <= phase.end_fraction * duration + 1e-6
         )
@@ -230,6 +231,12 @@ def _strike_stances(feet, rig, clip, program, phases, duration, times):
                 ),
             }
         )
+        if gap is not None:
+            sign = 1 if lead == weapon_side else -1
+            records[-1].update(
+                requested_stagger_legs=gap,
+                weapon_foot_ahead_m=sign * records[-1]["lead_ahead_m"],
+            )
     return records
 
 

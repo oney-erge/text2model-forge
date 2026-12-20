@@ -126,6 +126,10 @@ def build_reference(
         raise ValueError(
             f"unsupported reference-build components: {other or 'equipment layout'}"
         )
+    from .controls import check_backend, orient_joints
+    check_backend(program, "reference")
+    if program.tracks and not plant_walk:
+        raise ValueError("physical tracks require foot support")
     if program.motion is not None:
         from .motion_score import resolve_beats
 
@@ -253,6 +257,7 @@ def build_reference(
             skinned, weights = refine_weapon_weights(skinned, rig, prop.socket)
             _save(output / "weapon-weights.json", weights)
 
+    clip = orient_joints(program, rig, clip)
     from .shell import inspect_shell
 
     try:

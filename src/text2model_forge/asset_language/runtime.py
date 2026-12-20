@@ -79,13 +79,15 @@ def execute(
     program: Program, binding: Binding, data: bytes, *, patch: Patch | None = None, target_m_s: float | None = None
 ) -> tuple[bytes, dict]:
     """Publish a standalone edit with the same phase metadata as a complete project edit."""
-    if program.motion is None:
-        return _execute_binding(program, binding, data, patch=patch, target_m_s=target_m_s)
-
     from .bindings import annotate_program, discover, refresh, verify_weapon_motion
     from .timing import _unpack_glb
 
-    verify_weapon_motion(program, _unpack_glb(data)[0])
+    if program.tracks and target_m_s is not None:
+        raise ValueError("speed changes with physical tracks require a new bake")
+    if program.motion is None and not program.tracks:
+        if isinstance(data, bytes) and data.startswith(b"glTF"):
+            verify_weapon_motion(program, _unpack_glb(data)[0])
+        return _execute_binding(program, binding, data, patch=patch, target_m_s=target_m_s)
     found, details = discover(program, data)
     intervals = [b for b in found if isinstance(b, Interval)]
     if details["unbound_phases"] or isinstance(binding, Interval) and not any(
@@ -93,7 +95,8 @@ def execute(
         and abs(b.start_s - binding.start_s) <= 1e-5 and abs(b.end_s - binding.end_s) <= 1e-5
         for b in intervals
     ):
-        raise ValueError("weapon motion requires exact authored phase bindings")
+        label = "weapon motion" if program.motion else "physical track metadata"
+        raise ValueError(f"{label} requires exact authored phase bindings")
     result, report = _execute_binding(program, binding, data, patch=patch, target_m_s=target_m_s)
     if report["status"] == "unchanged":
         return result, report

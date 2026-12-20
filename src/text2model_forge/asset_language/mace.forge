@@ -1,0 +1,10 @@
+# Local poses by action. The ready pose supplies both endpoints of every phase.
+beat ready start 0.0 grip 0.64 0.14 -0.91 aim 0.4 0.9 -0.15 turn 0.0 sink 0.0 lean 0.0
+beat walk stride1 0.125 grip 0.64 0.25 -0.885 aim 0.4 0.9 -0.065 turn 0.0 sink 0.0 lean 0.0
+beat walk stride2 0.375 grip 0.64 0.03 -0.935 aim 0.4 0.9 -0.235 turn 0.0 sink 0.0 lean 0.0
+beat walk stride3 0.625 grip 0.64 0.25 -0.885 aim 0.4 0.9 -0.065 turn 0.0 sink 0.0 lean 0.0
+beat walk stride4 0.875 grip 0.64 0.03 -0.935 aim 0.4 0.9 -0.235 turn 0.0 sink 0.0 lean 0.0
+beat swing load 0.36 grip 0.94 0.26 0.23 aim 0.32 -0.24 0.91 turn -21.0 sink 0.055 lean 3.0
+beat swing drive 0.49 grip 0.79 0.74 0.36 aim 0.38 0.22 0.9 turn -4.0 sink 0.069 lean 7.0
+beat swing cut 0.6 grip 0.39 1.03 -0.07 aim 0.06 0.96 0.23 turn 19.0 sink 0.11 lean 14.0
+beat swing follow 0.72 grip 0.06 0.86 -0.59 aim -0.39 0.76 -0.48 turn 25.0 sink 0.12 lean 16.0

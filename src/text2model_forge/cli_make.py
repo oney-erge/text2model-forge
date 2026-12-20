@@ -295,6 +295,7 @@ def run_command(args: argparse.Namespace) -> int:
             from .asset_language.syntax import read
 
             authored_program = read(args.motion_program)
+            authored_program.require_unscored("studio")
             if not authored_program.phases:
                 raise ValueError("motion program requires at least one phase")
             if not brief:

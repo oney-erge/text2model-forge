@@ -1,0 +1,223 @@
+# Units and bounds are part of the authoring contract. All times are phase fractions.
+
+["jump.height"]
+solver = "ballistic"
+unit = "height"
+range = [0.06, 0.23]
+actions = ["jump"]
+target = "body"
+rule = "constant"
+meaning = "Root rise above takeoff in actor heights."
+
+["jump.tuck"]
+solver = "ballistic"
+unit = "height"
+range = [0, 0.075]
+actions = ["jump"]
+target = "body"
+rule = "constant"
+meaning = "Extra foot lift at apex in actor heights, without changing the pelvis arc."
+
+["head.pitch"]
+solver = "joint"
+unit = "deg"
+range = [-15, 15]
+actions = ["walk","swing","wait","stop","jump","raise"]
+target = "body"
+rule = "match"
+joint = "head"
+axis = [-1,0,0]
+meaning = "Tilt the head up from its current pose, around anatomical right."
+
+["head.yaw"]
+solver = "joint"
+unit = "deg"
+range = [-40, 40]
+actions = ["walk","swing","wait","stop","jump","raise"]
+target = "body"
+rule = "match"
+joint = "head"
+axis = [0,0,1]
+meaning = "Turn the head toward actor left, around local up."
+
+["stance.stagger"]
+solver = "support"
+unit = "leg"
+range = [-0.6, 0.6]
+actions = ["swing"]
+target = "body"
+rule = "constant"
+meaning = "Foot separation along the heading. Positive leads with the weapon foot."
+
+["drive.forward"]
+solver = "support"
+unit = "leg"
+range = [-0.18, 0.18]
+actions = ["swing"]
+target = "body"
+rule = "zero"
+meaning = "Forward pelvis displacement relative to the base clip."
+
+["drive.side"]
+solver = "support"
+unit = "leg"
+range = [-0.18, 0.18]
+actions = ["swing"]
+target = "body"
+rule = "zero"
+meaning = "Pelvis displacement toward the weapon side."
+
+["flight.altitude"]
+solver = "flight"
+unit = "m"
+range = [3.5, 12]
+actions = ["fly"]
+target = "body"
+rule = "flight"
+meaning = "Flight height above the standing root before wing heave."
+
+["flight.speed"]
+solver = "flight"
+unit = "m/s"
+total = "m"
+range = [3, 12]
+actions = ["fly"]
+target = "body"
+rule = "flight"
+meaning = "Forward speed per authored second."
+
+["flight.bank"]
+solver = "flight"
+unit = "deg"
+range = [-25, 25]
+actions = ["fly"]
+target = "body"
+rule = "flight"
+meaning = "Roll to the left in flight."
+
+["wing.flap"]
+solver = "flight"
+unit = "Hz"
+total = "cycles"
+range = [0.5, 2]
+actions = ["fly"]
+target = "wing"
+rule = "flight"
+meaning = "Wing cycles per authored second."
+
+["hinge.angle"]
+solver = "hinge"
+unit = "deg"
+range = [0, 135]
+actions = ["open","close"]
+target = "hinge"
+rule = "hinge"
+meaning = "Opening angle about the local negative X axis."
+
+["cloth.back"]
+solver = "cloth"
+unit = "m/s2"
+range = [-12, 12]
+actions = ["walk","swing","wait","stop","jump"]
+target = "cloth"
+rule = "match"
+meaning = "Force per unit mass toward the back."
+
+["cloth.left"]
+solver = "cloth"
+unit = "m/s2"
+range = [-12, 12]
+actions = ["walk","swing","wait","stop","jump"]
+target = "cloth"
+rule = "match"
+meaning = "Force per unit mass toward the left."
+
+["grip.out"]
+solver = "pose"
+unit = "arm"
+range = [-0.45, 0.45]
+actions = ["walk","swing","wait","stop","jump"]
+target = "weapon"
+rule = "match"
+meaning = "Add a grip displacement in arm lengths outward on the holding side."
+
+["grip.forward"]
+solver = "pose"
+unit = "arm"
+range = [-0.45, 0.45]
+actions = ["walk","swing","wait","stop","jump"]
+target = "weapon"
+rule = "match"
+meaning = "Add a grip displacement in arm lengths forward."
+
+["grip.up"]
+solver = "pose"
+unit = "arm"
+range = [-0.45, 0.45]
+actions = ["walk","swing","wait","stop","jump"]
+target = "weapon"
+rule = "match"
+meaning = "Add a grip displacement in arm lengths upward."
+
+["aim.pitch"]
+solver = "pose"
+unit = "deg"
+range = [-60, 60]
+actions = ["walk","swing","wait","stop","jump"]
+target = "weapon"
+rule = "match"
+meaning = "Rotate forward toward up about the outward axis before yaw."
+
+["aim.yaw"]
+solver = "pose"
+unit = "deg"
+range = [-90, 90]
+actions = ["walk","swing","wait","stop","jump"]
+target = "weapon"
+rule = "match"
+meaning = "Rotate aim toward the holding side about the vertical axis."
+
+["body.turn"]
+solver = "pose"
+unit = "deg"
+range = [-35, 35]
+actions = ["walk","swing","wait","stop","jump"]
+target = "body"
+rule = "match"
+meaning = "Additional rotation driving the weapon shoulder forward."
+
+["body.lean"]
+solver = "pose"
+unit = "deg"
+range = [-15, 25]
+actions = ["walk","swing","wait","stop","jump"]
+target = "body"
+rule = "match"
+meaning = "Additional forward bend."
+
+["body.drop"]
+solver = "support"
+unit = "leg"
+range = [-0.1, 0.1]
+actions = ["walk","swing","wait","stop"]
+target = "body"
+rule = "match"
+meaning = "Additional drop in leg lengths."
+
+["guard.flex"]
+solver = "pose"
+unit = "deg"
+range = [10, 125]
+actions = ["swing"]
+target = "body"
+rule = "entry"
+meaning = "Free elbow bend during the stroke, blended into the source at the ends."
+
+["guard.retract"]
+solver = "pose"
+unit = "deg"
+range = [-45, 25]
+actions = ["swing"]
+target = "body"
+rule = "entry"
+meaning = "Free upper arm pitch during the stroke, negative pulls back."

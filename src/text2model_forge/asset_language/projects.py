@@ -65,7 +65,7 @@ class Head(StrictModel):
 
 
 def _build(program: Program, backend: Backend):
-    program.require_unscored()
+    program.require_unscored(backend)
     if backend == "armour":
         from .biped import preview
     elif backend == "flight":
@@ -79,9 +79,10 @@ def _build(program: Program, backend: Backend):
 
 def _builder_hash():
     directory = Path(__file__).parent
-    files = sorted(directory.glob("*.py"))
+    files = sorted(p for p in directory.iterdir() if p.suffix in {".py", ".toml", ".forge"})
     files += [directory.parent / "articulation" / "contracts.py", directory.parent / "schemas.py"]
-    return key({p.name: digest(p.read_bytes()) for p in files})
+    from .controls import PERFORMANCE
+    return key({"performance": PERFORMANCE, **{p.name: digest(p.read_bytes()) for p in files}})
 
 
 def _observe(data: bytes) -> dict:
@@ -316,11 +317,11 @@ class ProgramProject:
                 raise ValueError("material binding needs a matching part ID")
 
     def import_bound(self, program: Program, source: bytes, binding: Binding | list[Binding], *, studio_run=None, discovery=None):
-        bindings = binding if isinstance(binding, list) else [binding]
-        if program.motion is not None:
-            from .bindings import verify_weapon_motion
+        from .bindings import verify_weapon_motion
 
-            verify_weapon_motion(program, _unpack_glb(source)[0])
+        bindings = binding if isinstance(binding, list) else [binding]
+        verify_weapon_motion(program, _unpack_glb(source)[0])
+        if program.motion is not None or program.tracks:
             phases, duration = program.motion_phases()
             by_name = {b.phase: b for b in bindings if isinstance(b, Interval)}
             for phase in phases:
@@ -328,7 +329,8 @@ class ProgramProject:
                 if (b is None or b.clip != program.asset
                         or abs(b.start_s - phase.start_fraction * duration) > 1e-5
                         or abs(b.end_s - phase.end_fraction * duration) > 1e-5):
-                    raise ValueError("weapon motion requires the complete authored phase bindings")
+                    label = "weapon motion" if program.motion else "physical track metadata"
+                    raise ValueError(f"{label} requires the complete authored phase bindings")
         if not bindings:
             raise ValueError("no editable bindings were discovered")
         for item in bindings:
@@ -351,7 +353,7 @@ class ProgramProject:
                 raise ValueError("Studio run needs a matching compiled specification")
             if not any(e.sha256 == digest(source) for stage in run.stages if stage.stage_id in {"D9", "D10"} for e in stage.evidence):
                 raise ValueError("GLB must be an exact delivery artifact from the Studio run")
-        legacy = not isinstance(binding, list) and program.motion is None
+        legacy = not isinstance(binding, list) and program.motion is None and not program.tracks
         serialized = [item.model_dump(mode="json") for item in bindings]
         revision = Revision(parent=None, program=program, patch=None, backend="bound",
                             source_revision=source_revision(), builder_sha256=_builder_hash(),
@@ -451,7 +453,7 @@ class ProgramProject:
         if program.revision != expected.revision:
             raise ValueError("sequential edit differs from the requested atomic revision")
         data = annotate_program(data, program, bindings)
-        if program.motion is not None:
+        if program.motion is not None or program.tracks:
             verify_weapon_motion(program, _unpack_glb(data)[0])
         bindings = refresh(bindings, program.revision, data)
         for binding in bindings:
@@ -478,6 +480,8 @@ class ProgramProject:
             head = self._read_head()
             self._expect(head, generation)
             parent, source = self._read_revision(head.selected)
+        if parent.program.tracks:
+            raise ValueError("speed changes with physical tracks require a new bake")
         choices = [b for b in parent.active_bindings() if isinstance(b, Interval) and b.joint
                    and (phase_id is None or b.phase == phase_id)]
         if len(choices) != 1:
@@ -553,7 +557,7 @@ class ProgramProject:
         exact = exact_edit(current.program, request)
         if exact is not None:
             return self.edit(exact, generation)
-        clauses = re.split(r"\s*;\s*|\s+and\s+(?=(?:make|paint|rate|set|change|replace|slow|speed)\b)", request, flags=re.I)
+        clauses = re.split(r"\s*;\s*|\s+and\s+(?=(?:make|paint|rate|set|change|replace|slow|speed|track|untrack)\b)", request, flags=re.I)
         if len(clauses) > 1:
             edits = []
             program = current.program
@@ -591,7 +595,7 @@ class ProgramProject:
                 from .props import rigid_node
 
                 doc, _ = _unpack_glb(data)
-                if revision.bindings is not None and doc.get("skins"):
+                if revision.bindings is not None and doc.get("skins") and not revision.program.tracks:
                     for part in revision.program.parts:
                         if part.kind == "rigid_held":
                             if revision.program.motion and part.id == revision.program.motion.part:

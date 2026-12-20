@@ -336,6 +336,7 @@ def _motion(scene, program):
 
 
 def preview(program: Program):
+    program.require_unscored("armour")
     parts = _validate(program)
     scene = Scene(program, armour.palette(parts))
     skin = _geometry(scene, parts)

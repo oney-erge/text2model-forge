@@ -6,7 +6,7 @@ import json
 import numpy as np
 
 from ..articulation.motion import ArticulationSpec, MotionClip, clip_world, quat_to_matrix
-from .motion_score import profile, resolve_beats, sample_program
+from .motion_score import PERFORMANCE, profile, resolve_beats, sample_program
 from .program import Program
 
 
@@ -20,7 +20,13 @@ def describe(program):
             line = " ".join(map(str, ("beat", b.phase, b.name, b.t, "grip", *b.grip,
                                       "aim", *b.aim, "turn", b.turn, "sink", b.sink, "lean", b.lean)))
             rows.append(dict(**b.model_dump(mode="json"), time_s=t*duration, line=line))
-    return {"profile": profile(program), "part": program.motion.part, "revision": program.revision,
+    extra = {}
+    if program.tracks:
+        extra["tracks"] = [t.line() for t in program.tracks]
+        targets = sample_program(program, [row["time_s"] for row in rows])
+        for i, row in enumerate(rows):
+            row["composed_target"] = {k: v[i].tolist() for k, v in targets.items()}
+    return {**extra, "profile": profile(program), "part": program.motion.part, "revision": program.revision,
             "seconds": duration, "beats": rows, "axes": ["out", "forward", "up"]}
 
 
@@ -35,9 +41,9 @@ def cutting_edge(program, wrist, root, times, offset, shaft, length):
     samples = np.zeros(len(times), bool)
     for p in phases:
         if p.intent.action == "swing":
-            centre = next(b.t for b in beats[p.name] if b.name == "cut")
+            centre = next(b.t for b in beats[p.name] if b.name == PERFORMANCE["contact"]["event"])
             t = (times/duration - p.start_fraction)/(p.end_fraction-p.start_fraction)
-            samples |= abs(t-centre) <= .055
+            samples |= abs(t-centre) <= PERFORMANCE["contact"]["half_width"]
     if not samples.any() or np.linalg.norm(plane[samples]) < 1e-6:
         # No cut. Align to a vertical cut plane in the carry pose.
         up = basis[0].T @ [0., 0., 1.]
@@ -107,6 +113,9 @@ def read_path(program, source, *, dense=False):
     profile(program)
     part = next(p for p in program.parts if p.id == program.motion.part)
     rig, _, world, times, doc = _animation(program, source)
+    if program.tracks:
+        from .bindings import verify_weapon_motion
+        verify_weapon_motion(program, doc)
     _, node = rigid_node(doc, part.id, part.socket)
     _, blob = _unpack_glb(source)
     boxes = _component_boxes(doc, blob, node)
@@ -123,10 +132,18 @@ def rehearse(program, folder):
 
     profile(program)
     previous = Program.model_validate_json((folder/"program.json").read_bytes())
+    from .controls import CHANNELS
+
+    def fixed(p):
+        return {t.address: t for t in p.tracks if CHANNELS[t.channel]["solver"] != "pose"}
+
+    if fixed(previous) != fixed(program):
+        raise ValueError("support, head or cloth controls changed, rebuild before rehearsal")
     if (previous.motion is None or previous.phases != program.phases or previous.parts != program.parts
+            or previous.reference_sha256 != program.reference_sha256
             or previous.asset != program.asset or previous.motion.part != program.motion.part
             or profile(previous) != profile(program)):
-        raise ValueError("rehearsal accepts beat edits only, rebuild the changed performance")
+        raise ValueError("rehearsal accepts beat and upper-body edits only, rebuild the changed performance")
     rig = ArticulationSpec.model_validate_json((folder/"rig.json").read_bytes())
     clip = MotionClip.load(folder/"score-base.npz")
     frame = json.loads((folder/"grip-hand.json").read_bytes())["grip_frame"]

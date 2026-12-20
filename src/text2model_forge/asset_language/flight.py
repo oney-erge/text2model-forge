@@ -128,7 +128,7 @@ def _rotations(matrices):
     return q
 
 
-def _animate(scene, motion_phases):
+def _animate(scene, motion_phases, path):
     from .flight_motion import pose
 
     phases = [(p.intent.action, p.intent.seconds, p.intent.rate) for p in motion_phases]
@@ -145,7 +145,7 @@ def _animate(scene, motion_phases):
             np.linspace(duration, end, math.ceil((end - duration) * frequency - 1e-8) + 1)[1:]
         )
         duration = end
-    frames = [pose(t, phases) for t in times]
+    frames = [pose(t, phases, trajectory=path) for t in times]
     world = {name: np.stack([frame[name] for frame in frames]) for name in rest()}
     tracks = {}
     for name, parent in parents().items():
@@ -166,7 +166,7 @@ def _animate(scene, motion_phases):
     intent = [phase.model_dump(mode="json") for phase in motion_phases]
     scene.doc["animations"][0]["extras"] = {"intervals": intervals, "motion_phases": intent,
                                             "program_revision": scene.program.revision}
-    return {
+    report = {
         "intervals": intervals,
         "motion_phases": intent,
         "sample_rate": frequency,
@@ -175,16 +175,30 @@ def _animate(scene, motion_phases):
         "forward_m": float(np.ptp(world["body"][:, 2, 3])),
         "root_rise_m": float(world["body"][:, 1, 3].max() - world["body"][0, 1, 3]),
     }
+    if path is not None:
+        # Travel is signed displacement for a turn. A complete circle can
+        # cover a long distance yet return to its starting forward coordinate.
+        root = world["body"][:, [0, 2], 3]
+        curves = [t.model_dump(mode="json") for t in scene.program.tracks]
+        scene.doc["animations"][0]["extras"]["tracks"] = curves
+        report.update(
+            tracks=curves, forward_m=float(root[-1, 1] - root[0, 1]),
+            lateral_m=float(root[-1, 0] - root[0, 0]),
+            horizontal_path_m=float(np.linalg.norm(np.diff(root, axis=0), axis=1).sum()),
+            final_heading_deg=float(np.degrees(path.values[-1, 2])),
+        )
+    return report
 
 
 def preview(program: Program, source: bytes | None = None):
+    from .flight_motion import trajectory, validate
+
     parts = _parts(program)
     motion_phases = program.motion_phases()[0] if program.phases else []
     phases = [(beat.intent.action, beat.intent.seconds, beat.intent.rate) for beat in motion_phases]
     if phases:
-        from .flight_motion import validate
-
         validate(phases)
+    path = trajectory(program)
     scene = Scene(program, _palette(parts))
     if source is None:
         if program.reference_sha256:
@@ -203,6 +217,6 @@ def preview(program: Program, source: bytes | None = None):
         "triangles": scene.doc["asset"]["extras"]["triangles"],
     }
     if phases:
-        report.update(_animate(scene, motion_phases))
+        report.update(_animate(scene, motion_phases, path))
     data = scene.pack()
     return data, {**report, "sha256": hashlib.sha256(data).hexdigest()}

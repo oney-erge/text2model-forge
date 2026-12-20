@@ -74,7 +74,7 @@ where = ["src", "resources/training"]
 include = ["text2model_forge*", "forge_motion*"]
 
 [tool.setuptools.package-data]
-text2model_forge = ["profiles/*.toml", "repair_playbook.toml", "repair_outcomes.json", "skills/*/*.md", "skills/*/*.toml"]
+text2model_forge = ["profiles/*.toml", "asset_language/*.toml", "asset_language/*.forge", "repair_playbook.toml", "repair_outcomes.json", "skills/*/*.md", "skills/*/*.toml"]
 
 # The live compiler invokes these files through typed subprocess contracts.
 # Source checkouts use the repository copies; wheels install the identical

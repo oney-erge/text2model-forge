@@ -44,6 +44,7 @@ def verify(path, program=None):
     (anim,) = doc["animations"]
     require(anim["extras"]["intervals"] == receipt["intervals"], "stale intervals")
     require(anim["extras"].get("motion_phases") == receipt.get("motion_phases"), "stale motion intent")
+    require(anim["extras"].get("tracks") == receipt.get("tracks"), "stale flight controls")
     binary = 28 + length
     surface = data[binary : binary + receipt["surface_bytes"]]
     require(
@@ -65,6 +66,7 @@ def verify(path, program=None):
         digest = hashlib.sha256(json.dumps(program, sort_keys=True, separators=(",", ":"),
                                            allow_nan=False).encode()).hexdigest()
         require(digest == receipt["revision"], "wrong authored revision")
+        require(program.get("tracks") == receipt.get("tracks"), "wrong authored controls")
         require(len(program["phases"]) == len(receipt["intervals"]), "missing authored phase")
         clock = 0.0
         for phase, item in zip(program["phases"], receipt["intervals"]):
@@ -169,6 +171,22 @@ def measure(path, program=None):
         default=None,
     )
     problems = []
+    measured = {}
+    if report.get("tracks"):
+        # glTF +X remains Blender +X. Measure the evaluated root, independently
+        # of the curve integrator, and compare the final direction modulo 360°.
+        world = rig.matrix_world @ rig.pose.bones["body"].matrix
+        bind = arm.matrix_world @ arm.data.bones["body"].matrix_local
+        rotation = world @ bind.inverted()
+        measured = dict(
+            lateral_m=float(roots[-1, 0] - roots[0, 0]),
+            horizontal_path_m=float(np.linalg.norm(np.diff(roots[:, :2], axis=0), axis=1).sum()),
+            final_heading_deg=math.degrees(math.atan2(-rotation[0][1], rotation[1][1])),
+        )
+        if any(abs(measured[key] - report[key]) > .001 for key in ("lateral_m", "horizontal_path_m")):
+            problems.append("horizontal flight path differs from export")
+        if abs(math.remainder(measured["final_heading_deg"] - report["final_heading_deg"], 360)) > .001:
+            problems.append("final heading differs from export")
     if (
         abs(forward[-1] - report["forward_m"]) > 1e-4
         or abs(rise.max() - report["root_rise_m"]) > 1e-4
@@ -254,6 +272,7 @@ def measure(path, program=None):
     )
     return {
         "file": path.name,
+        **measured,
         "sha256": report["sha256"],
         "surface_sha256": report["surface_sha256"],
         "blender": bpy.app.version_string,

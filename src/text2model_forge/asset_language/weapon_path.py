@@ -8,7 +8,7 @@ from ..articulation.motion import (
     axis_angle_to_quat, clip_world, quat_multiply, quat_slerp, quat_to_matrix, swing_twist,
 )
 from .jump_pose import smooth_rotations
-from .motion_score import sample_program
+from .motion_score import PERFORMANCE, sample_program
 from .strike import _ease, _unit, windows
 
 
@@ -108,11 +108,11 @@ def _ik(chain, frame, target, aim):
 def _body(rig, clip, score, strikes, sign):
     q = clip.rotations.copy()
     envelope = np.zeros(clip.frames)
+    enter, leave = PERFORMANCE["guard"]["blend"]
     for _, section in strikes:
         t = np.linspace(0, 1, len(q[section]))
-        envelope[section] = _ease(t, 0, .18)*(1-_ease(t, .79, 1))
-    for name, weight in (("pelvis", .30), ("spine_01", .25), ("spine_02", .2), ("chest", .25),
-                         ("neck", -.35), ("head", -.42), ("clavicle_l", 0), ("clavicle_r", 0)):
+        envelope[section] = _ease(t, 0, enter)*(1-_ease(t, leave, 1))
+    for name, weight in PERFORMANCE["spine"].items():
         if name not in clip.joint_ids:
             continue
         i = clip.joint_ids.index(name)
@@ -127,8 +127,8 @@ def _body(rig, clip, score, strikes, sign):
     arm, fore = "upper_arm_" + free, "lower_arm_" + free
     if arm in clip.joint_ids and fore in clip.joint_ids:
         for name, axis, degrees in (
-            (arm, [1, 0, 0], -17 - .40*score["turn"]),
-            (fore, rig.joint(fore).axis, 66 - .30*score["turn"]),
+            (arm, [1, 0, 0], score["guard.retract"]),
+            (fore, rig.joint(fore).axis, score["guard.flex"]),
         ):
             i = clip.joint_ids.index(name)
             target = axis_angle_to_quat(axis, np.radians(degrees))
@@ -154,6 +154,10 @@ def solve_path(rig, clip, program, part, frame):
     times = np.arange(clip.frames)/clip.fps
     score = sample_program(program, times)
     strikes = list(windows(program, part, times))
+    if any(t.channel.startswith("guard.") for t in program.tracks):
+        free = "l" if side == "r" else "r"
+        if any(name + free not in clip.joint_ids for name in ("upper_arm_", "lower_arm_")):
+            raise ValueError("guard tracks require an articulated free arm")
     posed = _body(rig, clip, score, strikes, sign)
     world = clip_world(rig, posed)
     parent = world[:, ids.index(chain[0].parent_id), :3, :3].transpose(0, 2, 1)

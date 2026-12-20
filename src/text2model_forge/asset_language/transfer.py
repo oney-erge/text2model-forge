@@ -548,6 +548,8 @@ def _append_animation(program, doc, original, rig, joints, clip, times, imported
     anim = {"name": program.asset, "channels": [], "samplers": [],
             "extras": {"program_revision": program.revision,
                        "motion_phases": [p.model_dump(mode="json") for p in program.motion_phases()[0]]}}
+    if program.tracks:
+        anim["extras"]["tracks"] = [t.model_dump(mode="json") for t in program.tracks]
     if program.motion is not None:
         anim["extras"]["weapon_motion"] = program.motion.model_dump(mode="json")
 
@@ -576,6 +578,9 @@ def append_motion(program: Program, source: bytes, rig: ArticulationSpec, clip: 
     """Pin the original D2 input for reference builds and the supplied skin for direct transfers."""
     if reconstruction is None:
         program.require_unscored()
+    else:
+        from .controls import check_backend
+        check_backend(program, "reference")
     reference = source if reconstruction is None else reconstruction
     if program.reference_sha256 and program.reference_sha256 != digest(reference):
         raise ValueError("program references a different surface")

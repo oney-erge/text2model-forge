@@ -7,6 +7,10 @@ from dataclasses import replace
 import numpy as np
 
 from ..articulation.motion import clip_world, matrix_to_quat, rest_world
+from .controls import CHANNELS, PERFORMANCE, control
+
+STANCE = PERFORMANCE["stance"]
+JUMP = PERFORMANCE["jump"]
 
 
 def _smooth(x):
@@ -14,7 +18,7 @@ def _smooth(x):
     return u * u * (3 - 2 * u)
 
 
-def _jump(times, heights, roots, height):
+def _jump(times, heights, roots, height, *, requested_height=None, tuck=None):
     """Use the source's strongest two-foot lift for timing, then solve a ballistic arc."""
     if len(times) < 5 or height <= 0:
         raise ValueError("jump needs a measured body and at least five sampled poses")
@@ -30,15 +34,30 @@ def _jump(times, heights, roots, height):
         raise ValueError("jump needs both a takeoff and a landing")
     middle = (times[start[-1]] + times[peak + end[0]]) / 2
     gravity = 9.81
-    rise = np.percentile(roots, 95) - np.percentile(roots, 20)
-    half = np.sqrt(2 * np.clip(rise, 0.06 * height, 0.23 * height) / gravity)
-    half = min(half, (times[-1] - times[0]) * 0.28)
+    half_fraction = JUMP["max_air_fraction"] / 2
+    budget = (times[-1] - times[0]) * half_fraction
+    if requested_height is None:
+        rise = np.percentile(roots, 95) - np.percentile(roots, 20)
+        half = min(np.sqrt(2 * np.clip(rise, *(bound * height for bound in CHANNELS["jump.height"]["range"])) / gravity), budget)
+    else:
+        half = np.sqrt(2 * requested_height * height / gravity)
+        if half > budget:
+            raise ValueError(
+                f"jump.height {requested_height:g} needs at least {half / half_fraction:.3f}s "
+                "including load and recovery, phase too short"
+            )
     if half < 0.13:
         raise ValueError("jump phase too short for a supported takeoff and landing")
     middle = np.clip(middle, times[0] + 1.6 * half, times[-1] - 1.6 * half)
-    takeoff, landing = [
-        times[np.argmin(abs(times - t))] for t in (middle - half, middle + half)
-    ]
+    if requested_height is None:
+        takeoff, landing = [
+            times[np.argmin(abs(times - t))] for t in (middle - half, middle + half)
+        ]
+    else:
+        # Put the apex on a sample. Rounding both flight boundaries instead
+        # would change the requested rise or the gravitational acceleration.
+        apex = times[np.argmin(abs(times - middle))]
+        takeoff, landing = apex - half, apex + half
     duration = landing - takeoff
     if not times[0] < takeoff < landing < times[-1]:
         raise ValueError(
@@ -50,7 +69,7 @@ def _jump(times, heights, roots, height):
     # touchdown. A smooth recovery returns to the standing height.
     outside = np.maximum(takeoff - times, times - landing)
     margin = min(takeoff - times[0], times[-1] - landing)
-    load = min(0.08, 0.38 * margin)
+    load = min(JUMP["max_load_s"], 0.38 * margin)
     depth = 0.25 * gravity * duration * load
     compression = np.where(
         outside <= load,
@@ -59,23 +78,25 @@ def _jump(times, heights, roots, height):
     )
     # Knees tuck a little beyond the pelvis arc. Use zero relative speed
     # at takeoff and landing so the ankle does not snap on either boundary.
-    feet = arc + 0.035 * height * np.sin(np.pi * t / duration) ** 2
+    tuck_height = JUMP["tuck_height"] if tuck is None else tuck
+    feet = arc + tuck_height * height * np.sin(np.pi * t / duration) ** 2
     # Retain some knee flexion when force peaks. Preserve the whole airborne
     # parabola by applying the same offset from lift-off through touchdown.
-    reserve = min(0.018 * height, 0.2 * float(arc.max()))
+    reserve = min(JUMP["flexion_reserve_height"] * height, 0.2 * float(arc.max()))
     ramp = min(margin - load, 0.3)
     ready = _smooth(np.minimum(times - times[0], times[-1] - times) / ramp)
-    return (
-        arc - compression - reserve * ready,
-        feet,
-        {
-            "takeoff_s": float(takeoff),
-            "landing_s": float(landing),
-            "root_rise_m": float(arc.max()),
-            "compression_m": float(depth),
-            "knee_flexion_reserve_m": float(reserve),
-        },
-    )
+    record = {
+        "takeoff_s": float(takeoff),
+        "landing_s": float(landing),
+        "root_rise_m": float(arc.max()),
+        "compression_m": float(depth),
+        "knee_flexion_reserve_m": float(reserve),
+    }
+    if requested_height is not None:
+        record.update(requested_height=float(requested_height), actor_height_m=height)
+    if tuck is not None:
+        record.update(tuck_m=float(tuck * height))
+    return arc - compression - reserve * ready, feet, record
 
 
 def _neutral_legs(rig, clip, feet):
@@ -111,7 +132,7 @@ def _smooth_approach(xy, times, phases, duration):
     """Decelerate through a walk stop and remove high-frequency donor lurches."""
     if len(times) < 3:
         return
-    radius = 0.15
+    radius = STANCE["smoothing_s"]
     weight = np.zeros(len(times))
     for i, phase in enumerate(phases):
         if phase.intent.action != "swing":
@@ -130,24 +151,31 @@ def _smooth_approach(xy, times, phases, duration):
     xy += weight[:, None] * (windows @ (kernel / kernel.sum()) - xy)
 
 
-def _brace(program, times, phases, duration, leg, contacts, roots):
+def _stance(program, phase):
+    weapon = next(p for p in program.parts if p.id == program.motion.part)
+    weapon_side = 1 if weapon.socket == "hand_r" else 0
+    body = next(p.id for p in program.parts if p.parent is None)
+    gap = control(program, phase.name, body, "stance.stagger", 0.0)
+    lead = 1 - weapon_side if gap is not None and gap < 0 else weapon_side
+    return body, weapon_side, lead, gap
+
+
+def _brace(program, times, phases, duration, leg, contacts, roots, boot_centres):
     """Place one staggered stance per contact and transfer weight with the cut."""
     from .motion_score import sample_program
 
     score = sample_program(program, times)
-    part = next(p for p in program.parts if p.id == program.motion.part)
-    lead = 1 if part.socket == "hand_r" else 0
-    # World axes are left, back, up. The score is weapon-relative for both hands.
-    drive = np.array([(1 - 2 * lead) * 0.105, -0.15]) * leg
     _smooth_approach(roots[:, :2], times, phases, duration)
     roots[:, 2] -= leg * score["sink"]
-    stagger = np.zeros(contacts.shape)
+    # Zero is a valid parallel stance. NaN marks frames outside a brace.
+    stagger = np.full(contacts.shape, np.nan)
     for i, phase in enumerate(phases):
         if phase.intent.action != "swing":
             continue
         start = phase.start_fraction * duration
         end = phase.end_fraction * duration
         active = (times >= start - 1e-6) & (times <= end + 1e-6)
+        body, weapon_side, lead, gap = _stance(program, phase)
         # Continue the final unloaded step into guard. If the other foot
         # finished the walk, let it take the load before advancing the lead.
         first = np.searchsorted(times, start - 1e-6)
@@ -157,17 +185,34 @@ def _brace(program, times, phases, duration, leg, contacts, roots):
             and first
             and contacts[first - 1, lead]
         ):
-            plant = start + min(0.26, 0.25 * (end - start))
+            plant = start + min(STANCE["plant_s"], 0.25 * (end - start))
             step = (times > start + 1e-6) & (times < plant - 1e-6)
             contacts[step, lead] = False
             active &= times >= plant - 1e-6
-        stagger[active, lead] = -0.215 * leg
-        stagger[active, 1 - lead] = 0.215 * leg
+        half = 0.5 * STANCE["gap_leg"] * leg if gap is None else 0.5 * abs(gap) * leg
+        stagger[active, lead] = -half
+        stagger[active, 1 - lead] = half
+        if gap is not None:
+            # Remove bind-pose asymmetry so the measured sole separation
+            # matches the requested signed gap even with unequal boot shapes.
+            stagger[active] += boot_centres.mean() - boot_centres
         # Ease the transfer to zero at phase boundaries so authored travel
         # and the jump's takeoff and landing coordinates remain unchanged.
-        fade = min(0.16, 0.25 * (end - start))
+        fade = min(STANCE["transfer_s"], 0.25 * (end - start))
         weight = _smooth(np.minimum(times - start, end - times) / fade)
-        roots[:, :2] += (weight * np.sin(np.deg2rad(score["turn"])))[:, None] * drive
+        drive = np.array([(1 - 2 * lead) * STANCE["lateral_leg"], -STANCE["advance_leg"]]) * leg
+        shift = (weight * np.sin(np.deg2rad(score["turn"])))[:, None] * drive
+        # A track replaces just one axis of the automatic transfer. +X in
+        # world space is left, so weapon-side drive mirrors with the socket.
+        t = (times - start) / (end - start)
+        for axis, channel, sign in (
+            (0, "drive.side", 1 - 2 * weapon_side),
+            (1, "drive.forward", -1),
+        ):
+            values = control(program, phase.name, body, channel, t)
+            if values is not None:
+                shift[:, axis] = np.where((t > 0) & (t < 1), sign * leg * values, 0)
+        roots[:, :2] += shift
     return stagger
 
 
@@ -198,8 +243,12 @@ def plan(
             times <= phase.end_fraction * duration + 1e-6
         )
         if phase.intent.action == "jump":
+            actor = next(p.id for p in program.parts if p.parent is None)
+            requested = control(program, phase.name, actor, "jump.height", 0.0)
             root, lift, record = _jump(
-                times[active], heights[active], clip.root_translation[active, 2], height
+                times[active], heights[active], clip.root_translation[active, 2], height,
+                requested_height=requested,
+                tuck=control(program, phase.name, phase.intent.target, "jump.tuck", 0.),
             )
             jumps.append({"phase": phase.name, **record})
             jump_lift[active] = lift
@@ -212,29 +261,39 @@ def plan(
     contacts = (near & walking[:, None]) | stance[:, None]
     roots = clip.root_translation.copy()
     roots[:, 2] = clearance - 0.015 * height + body
-    stagger = None
-    if program.motion is not None:
-        stagger = _brace(program, times, phases, duration, leg, contacts, roots)
-    if not np.all(contacts.any(axis=1) | (jump_lift > 1e-9)):
-        raise ValueError("missing ground support outside the jump")
-    desired = observed.copy()
-    desired[:, :, 2] = clearance + jump_lift[:, None]
     bind = rest_world(rig)
     lookup = {joint.joint_id: i for i, joint in enumerate(rig.joints)}
-    for side, foot in enumerate(feet):
+    paths = []
+    for foot in feet:
         rest = foot.points[foot.sole, :2].mean(axis=0)
         knee = rig.joint(foot.name).parent_id
         hip = rig.joint(knee).parent_id
         offset = bind[lookup[hip], :2, 3] - bind[lookup[foot.name], :2, 3]
-        neutral = clip.root_translation[:, :2] + rest + [0, offset[1]]
+        paths.append(clip.root_translation[:, :2] + rest + [0, offset[1]])
+    stagger = None
+    if program.motion is not None:
+        stagger = _brace(
+            program, times, phases, duration, leg, contacts, roots,
+            np.array([path[0, 1] for path in paths]),
+        )
+    if not np.all(contacts.any(axis=1) | (jump_lift > 1e-9)):
+        raise ValueError("missing ground support outside the jump")
+    desired = observed.copy()
+    desired[:, :, 2] = clearance + jump_lift[:, None]
+    for side, neutral in enumerate(paths):
         for interval in _intervals(contacts[:, side]):
             # When a walk ends on a loaded boot its plant survives the
             # transition. Center the anchor between both reach extremes.
             path = neutral[interval]
             anchor = (path.min(axis=0) + path.max(axis=0)) * 0.5
             if stagger is not None:
-                brace = interval[stagger[interval, side] != 0]
+                brace = interval[np.isfinite(stagger[interval, side])]
                 if len(brace):
+                    if np.ptp(stagger[brace, side]) > 1e-8:
+                        raise ValueError(
+                            "cannot change stance.stagger on a planted boot, "
+                            "add a step or jump between strikes"
+                        )
                     anchor = np.median(neutral[brace], axis=0)
                     anchor[1] += stagger[brace[0], side]
             desired[interval, side, :2] = anchor
@@ -251,7 +310,7 @@ def plan(
                     u = (1 + u) / 2
                 if interval[-1] == clip.frames - 1:
                     u = u / 2
-                desired[interval, side, 2] += 0.045 * height * np.sin(np.pi * u) ** 2
+                desired[interval, side, 2] += STANCE["step_height"] * height * np.sin(np.pi * u) ** 2
 
     candidate = _neutral_legs(rig, replace(clip, root_translation=roots), feet)
     return candidate, desired, contacts, jumps

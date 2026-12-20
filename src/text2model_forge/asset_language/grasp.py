@@ -198,12 +198,12 @@ def close_grip_hand(source, rig, clip, part, program):
         return source, clip, report
     thumb_release = 1.
     if program.motion is not None:
-        from .motion_score import profile
+        from .motion_score import PERFORMANCE, profile
         from ..articulation.motion import axis_angle_to_quat
 
         # Curl around an oblique handle, across the base of the fingers.
         # The hand surface and the fixed socket must use the very same line.
-        target = {"sword": 70, "mace": 78, "staff": 90}[profile(program)]
+        target = PERFORMANCE["closure_deg"][profile(program)]
         angle = np.arccos(np.clip(shaft @ palm.direction, -1, 1))
         tilt = np.clip(angle - np.radians(target), *np.radians([-32, 32]))
         rotation = axis_angle_to_quat(np.cross(shaft, palm.direction), tilt)

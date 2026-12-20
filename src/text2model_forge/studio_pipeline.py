@@ -5466,6 +5466,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                 from hashlib import sha256
 
                 program = run.authored_program
+                program.require_unscored("studio")
                 motion = program.performance(sha256(target.read_bytes()).hexdigest())
                 entries.append({"name": "forge_performance", "text": program.brief,
                                 "program": program.model_dump(mode="json"), "motion": motion.model_dump(mode="json")})

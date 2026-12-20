@@ -13,13 +13,10 @@ from .timing import _pack_glb, _read
 
 def split(program: Program, source: bytes, *, clip: str, root: str | None = None,
           horizontal_axes: str = "xz", in_place: bool = False):
-    original = _read(source, clip)
-    if program.motion is not None:
-        from .bindings import verify_weapon_motion
+    from .bindings import verify_weapon_motion
 
-        verify_weapon_motion(program, original.doc)
-        if clip != program.asset:
-            raise ValueError("weapon motion requires the authored clip")
+    original = _read(source, clip)
+    verify_weapon_motion(program, original.doc, clip=clip)
     phases, duration = program.motion_phases()
     if abs(original.grid[-1] - duration) > 1e-5 or abs(original.grid[0]) > 1e-6:
         raise ValueError("animation clock does not match the authored program")
@@ -92,6 +89,9 @@ def split(program: Program, source: bytes, *, clip: str, root: str | None = None
                                      "interpolation": "LINEAR"})
         anim["extras"] = {"source_program_revision": program.revision, "phase": phase.model_dump(mode="json"),
                           "root_policy": receipt["root_policy"]}
+        if program.tracks:
+            # Preserve full context since travel and hinge state can depend on earlier phases.
+            anim["extras"]["source_tracks"] = metadata["tracks"]
         doc["animations"].append(anim)
         receipts.append(receipt)
     doc["buffers"][0]["byteLength"] = len(blob)

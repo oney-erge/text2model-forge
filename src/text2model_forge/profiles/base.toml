@@ -354,3 +354,66 @@ atlas_size = 2048
 
 [adapter_defaults.unity]              # resources/unity_smoke_template/ProjectSettings
 unity_version = "6000.5.1f1"
+
+# Forge physical motion defaults (bundled profile). A .forge program supplies
+# asset-specific overrides through named beats and unit-checked tracks.
+# Ratios of the torso turn and bend applied to individual local joints.
+[performance.spine]
+pelvis = 0.30
+spine_01 = 0.25
+spine_02 = 0.20
+chest = 0.25
+neck = -0.35
+head = -0.42
+clavicle_l = 0
+clavicle_r = 0
+
+[performance.guard]
+# Start and end of full guard as fractions of the swing.
+blend = [0.18, 0.79]
+# Intercept (degrees) and change per degree of turn when no guard track is supplied.
+flex = [66, -0.30]
+retract = [-17, -0.40]
+
+[performance.contact]
+# Fit the cutting edge around this beat within half_width of a phase.
+event = "cut"
+half_width = 0.055
+
+# Handle angle across the palm for each grip family in degrees.
+[performance.closure_deg]
+sword = 70
+mace = 78
+staff = 90
+
+
+# Stance and automatic weight shift in leg lengths, followed by maximum
+# smoothing, plant and transfer times in seconds and boot lift in actor heights.
+[performance.stance]
+gap_leg = 0.43
+advance_leg = 0.15
+lateral_leg = 0.105
+smoothing_s = 0.15
+plant_s = 0.26
+transfer_s = 0.16
+step_height = 0.045
+
+# Extra boot lift and flexion reserve in actor heights. Limit time in the
+# air to a fraction of the phase, and compress for at most max_load_s seconds.
+[performance.jump]
+tuck_height = 0.035
+max_air_fraction = 0.56
+max_load_s = 0.08
+flexion_reserve_height = 0.018
+
+# Ground stride, cruise speed, root rise and wing cycles per authored second.
+[performance.flight]
+stride_m = 1.26
+speed_m_s = 5.8
+height_m = 3.5
+wing_hz = 1.12
+
+# Untracked rigid lid endpoints in degrees about the pivot.
+[performance.hinge]
+open = 90
+close = 0

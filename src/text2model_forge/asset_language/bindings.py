@@ -5,24 +5,72 @@ from __future__ import annotations
 import hashlib
 
 from .runtime import Interval, Region, Selection
-from .timing import _pack_glb, _read, _unpack_glb
+from .timing import _item, _pack_glb, _read, _unpack_glb
 
 
-def verify_weapon_motion(program, doc):
-    """A matching phase clock alone cannot identify a particular weapon trajectory."""
+def _check_track_outputs(program, doc, animation):
+    """The reference body's intermediate clip can already describe an unbaked cape."""
+    animated = {}
+    for channel in animation["channels"]:
+        target = channel["target"]
+        node = _item(doc["nodes"], target.get("node"))
+        animated.setdefault(target["path"], []).append(node)
+    for part, channel in {(t.part, t.channel) for t in program.tracks}:
+        if channel.startswith("cloth."):
+            nodes = [n for n in animated.get("weights", ()) if n.get("name") == part]
+            if len(nodes) != 1 or "mesh" not in nodes[0]:
+                raise ValueError(f"cloth tracks require baked morph weights for {part}")
+            mesh = _item(doc["meshes"], nodes[0]["mesh"])
+            if not mesh["primitives"] or not all(p.get("targets") for p in mesh["primitives"]):
+                raise ValueError(f"missing cloth morph targets for {part}")
+        elif channel == "hinge.angle":
+            if not any(n.get("name") == part for n in animated.get("rotation", ())):
+                raise ValueError(f"missing hinge rotation for {part}")
+        elif channel.startswith("flight."):
+            path = "rotation" if channel == "flight.bank" else "translation"
+            if not any(n.get("name") == part for n in animated.get(path, ())):
+                raise ValueError(f"missing flight {path} for {part}")
+        elif channel == "wing.flap":
+            if not any(n.get("extras", {}).get("part_id") == part for n in animated.get("rotation", ())):
+                raise ValueError(f"missing wing rotation for {part}")
+        elif channel == "jump.height" and not animated.get("translation"):
+            raise ValueError("jump height requires a root translation track")
+
+
+def verify_weapon_motion(program, doc, *, clip=None):
+    """Check the requested animation before accepting any binding, including legacy ones."""
     from .props import rigid_node
 
     motion = program.motion
-    if motion is None:
+    # A stripped source must not make a baked performance eligible for legacy retiming.
+    for animation in doc.get("animations", []):
+        extras = animation.get("extras", {})
+        if not isinstance(extras, dict) or not any(
+            k in extras for k in ("program_revision", "source_program_revision", "motion_phases")
+        ):
+            continue
+        if not program.tracks and (extras.get("tracks") or extras.get("source_tracks")):
+            raise ValueError("the GLB declares physical tracks missing from the supplied program")
+        if motion is None and extras.get("weapon_motion"):
+            raise ValueError("the GLB declares weapon motion missing from the supplied program")
+    if motion is None and not program.tracks:
         return
+    label = "weapon motion" if motion else "physical track metadata"
+    if clip is not None and clip != program.asset:
+        raise ValueError(f"{label} requires the authored clip")
     animations = [a for a in doc.get("animations", []) if a.get("name") == program.asset]
     if len(animations) != 1:
-        raise ValueError("weapon motion requires a unique authored animation")
+        raise ValueError(f"{label} requires a unique authored animation")
     extras = animations[0].get("extras", {})
     if (extras.get("program_revision") != program.revision
-            or extras.get("weapon_motion") != motion.model_dump(mode="json")
+            or extras.get("tracks", []) != [t.model_dump(mode="json") for t in program.tracks]
+            or extras.get("weapon_motion") != (motion.model_dump(mode="json") if motion else None)
             or extras.get("motion_phases") != [p.model_dump(mode="json") for p in program.motion_phases()[0]]):
-        raise ValueError("weapon motion does not match the clip, rebuild with program build-reference")
+        raise ValueError(f"{label} does not match the clip. Rebuild the performance.")
+    if program.tracks:
+        _check_track_outputs(program, doc, animations[0])
+    if motion is None:
+        return
     part = next(p for p in program.parts if p.id == motion.part)
     index, node = rigid_node(doc, part.id, part.socket)
     joints = {j for skin in doc.get("skins", []) for j in skin["joints"]}
@@ -37,6 +85,7 @@ def verify_weapon_motion(program, doc):
 def discover(program, data):
     """Trust exact part IDs and authored phase receipts; report unresolved intent."""
     doc, _ = _unpack_glb(data)
+    verify_weapon_motion(program, doc)
     source = {
         "revision": program.revision,
         "source_sha256": hashlib.sha256(data).hexdigest(),
@@ -110,9 +159,7 @@ def discover(program, data):
         extras = animation.get("extras", {})
         if not name or not expected:
             continue
-        if program.motion is not None and (
-            name != program.asset or extras.get("weapon_motion") != program.motion.model_dump(mode="json")
-        ):
+        if (program.motion is not None or program.tracks) and name != program.asset:
             continue
         # Proprietary or malformed tracks remain unresolved, independently of other clips.
         try:
@@ -134,7 +181,7 @@ def discover(program, data):
                 for p in expected
             ]
         else:
-            if program.motion is not None:
+            if program.motion is not None or program.tracks:
                 continue
             # An independently named standalone clip can be matched to a unique
             # explicitly named phase with the same clock. Its action remains unreviewed.

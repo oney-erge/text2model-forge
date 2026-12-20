@@ -2,38 +2,33 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+from pathlib import Path
+
 import numpy as np
+
+from .controls import PERFORMANCE, combined_range, evaluate, tangents
 
 from .program import Beat, Program
 
-# name, phase fraction, grip in arm lengths, aim, turn degrees, sink in legs, lean degrees.
-_READY = {
-    "sword": ((.72, .12, -.90), (.32, .90, -.32)),
-    "mace": ((.64, .14, -.91), (.40, .90, -.15)),
-    "staff": ((.64, .35, -.79), (.16, .25, .95)),
-}
-_SWING = {
-    "sword": [
-        ("draw", .14, (.87, .21, -.58), (.45, .76, .45), -10, .025, 3),
-        ("load", .29, (.93, .37, .18), (.30, -.36, .91), -22, .05, 4),
-        ("drive", .41, (.79, .84, .21), (.41, .07, .91), -6, .075, 8),
-        ("cut", .51, (.29, 1.17, -.15), (.12, .86, .49), 18, .10, 13),
-        ("follow", .65, (-.14, .87, -.66), (-.90, .41, -.04), 29, .105, 14),
-        ("release", .79, (.28, .73, -.78), (-.10, .93, -.34), 16, .065, 8),
-        ("clear", .89, (.68, .49, -.77), (.25, .91, -.31), 6, .028, 4),
-    ],
-    "mace": [
-        ("load", .36, (.94, .26, .23), (.32, -.24, .91), -21, .055, 3),
-        ("drive", .49, (.79, .74, .36), (.38, .22, .90), -4, .069, 7),
-        ("cut", .60, (.39, 1.03, -.07), (.06, .96, .23), 19, .11, 14),
-        ("follow", .72, (.06, .86, -.59), (-.39, .76, -.48), 25, .12, 16),
-    ],
-    "staff": [
-        ("load", .28, (.95, .21, -.16), (.56, -.20, .79), -19, .05, 3),
-        ("cut", .54, (.50, .97, -.05), (.34, .80, .48), 16, .09, 10),
-        ("follow", .70, (.21, .87, -.31), (-.46, .82, .31), 24, .10, 12),
-    ],
-}
+COLUMNS = {"grip.out": 0, "grip.forward": 1, "grip.up": 2,
+           "body.turn": 6, "body.drop": 7, "body.lean": 8}
+
+
+@lru_cache
+def _library(kind):
+    from .syntax import _beat, _rows
+    source = Path(__file__).with_name(f"{kind}.forge").read_text(encoding="utf-8")
+    poses = []
+    for _, op, args in _rows(source):
+        if op != "beat":
+            raise ValueError("the motion library accepts beats only")
+        poses.append(_beat(args))
+    return tuple(poses)
+
+
+def defaults(kind):
+    return [PERFORMANCE, [b.model_dump(mode="json") for b in _library(kind)]]
 
 
 def profile(program: Program) -> str:
@@ -54,20 +49,16 @@ def _values(b):
 def resolve_beats(program: Program) -> dict[str, list[Beat]]:
     """Fill sparse edits by name. Adjacent phases share their boundary poses."""
     kind = profile(program)
-    grip, aim = _READY[kind]
+    poses = _library(kind)
+    ready, = (b for b in poses if b.phase == "ready")
     result = {}
     previous = None
     for phase in program.phases:
-        rows = [("start", 0, grip, aim, 0, 0, 0), ("end", 1, grip, aim, 0, 0, 0)]
-        if phase.action == "swing":
-            rows.extend(_SWING[kind])
-        if phase.action == "walk" and kind != "staff":
-            for i, sign in enumerate((1, -1, 1, -1)):
-                rows.append((f"stride{i+1}", .125 + .25*i,
-                             (grip[0], round(grip[1]+.11*sign, 6), round(grip[2]+.025*sign, 6)),
-                             (aim[0], aim[1], round(aim[2]+.085*sign, 6)), 0, 0, 0))
-        by_name = {n: Beat(phase=phase.id, name=n, t=t, grip=g, aim=d, turn=y, sink=s, lean=l)
-                   for n, t, g, d, y, s, l in rows}
+        by_name = {n: ready.model_copy(update={"phase": phase.id, "name": n, "t": t})
+                   for n, t in (("start", 0.), ("end", 1.))}
+        for pose in poses:
+            if pose.phase == phase.action:
+                by_name[pose.name] = pose.model_copy(update={"phase": phase.id})
         by_name.update({b.name: b for b in program.motion.beats if b.phase == phase.id})
         beats = sorted(by_name.values(), key=lambda b: b.t)
         if by_name["start"].t != 0 or by_name["end"].t != 1:
@@ -89,11 +80,7 @@ def _curve(beats, t):
     x = np.array([b.t for b in beats])
     y = np.stack([_values(b) for b in beats])
     h = np.diff(x)[:, None]
-    v = np.diff(y, axis=0) / h
-    slope = np.zeros_like(y)
-    a, b = v[:-1], v[1:]
-    w1, w2 = 2*h[1:]+h[:-1], h[1:]+2*h[:-1]
-    np.divide((w1+w2)*a*b, w1*b+w2*a, out=slope[1:-1], where=a*b > 0)
+    slope = tangents(x, y)
     i = np.clip(np.searchsorted(x, t) - 1, 0, len(h)-1)
     u = ((t-x[i])[:, None] / h[i]).clip(0, 1)
     return (y[i] + u*u*(3-2*u)*(y[i+1]-y[i])
@@ -107,13 +94,52 @@ def sample_program(program: Program, times):
     if times.ndim != 1 or not np.isfinite(times).all():
         raise ValueError("expected finite playback times")
     data = np.empty((len(times), 9))
+    overrides = {k: np.full(len(times), np.nan) for k in ("guard.flex", "guard.retract")}
     times = times.clip(0, duration)
     for phase in phases:
         lo, hi = phase.start_fraction*duration, phase.end_fraction*duration
         mask = (times >= lo) & (times <= hi)
-        data[mask] = _curve(beats[phase.name], (times[mask]-lo)/(hi-lo))
+        t = (times[mask]-lo)/(hi-lo)
+        pose = _curve(beats[phase.name], t)
+        for track in program.tracks:
+            if track.phase != phase.name:
+                continue
+            name = track.channel
+            if name in COLUMNS:
+                pose[:, COLUMNS[name]] += evaluate(track, t)
+            elif name in overrides:
+                overrides[name][mask] = evaluate(track, t)
+        # Rotate about fixed actor axes, first out (pitch), then up (yaw).
+        # This stays well-defined even if the blade passes through vertical.
+        for name, i, j in (("aim.pitch", 4, 5), ("aim.yaw", 4, 3)):
+            track = next((a for a in program.tracks if a.phase == phase.name and a.channel == name), None)
+            if track is not None:
+                theta = np.radians(evaluate(track, t))
+                c, s = np.cos(theta), np.sin(theta)
+                x, y = pose[:, i].copy(), pose[:, j].copy()
+                pose[:, i], pose[:, j] = c*x-s*y, s*x+c*y
+        data[mask] = pose
+    for name, values in overrides.items():
+        offset, scale = PERFORMANCE["guard"][name.split(".")[1]]
+        overrides[name] = np.where(np.isnan(values), offset+scale*data[:, 6], values)
     norms = np.linalg.norm(data[:, 3:6], axis=1, keepdims=True)
     if np.any(norms < .05):
         raise ValueError("aim curve passes through zero")
     return dict(grip=data[:, :3], aim=data[:, 3:6]/norms, turn=data[:, 6],
-                sink=data[:, 7], lean=data[:, 8])
+                sink=data[:, 7], lean=data[:, 8], **overrides)
+
+
+def validate_composition(program):
+    """Check additive channels between keys before a model proposal can reach a build."""
+    beats = resolve_beats(program)
+    fields = Beat.model_json_schema()["properties"]
+    for track in program.tracks:
+        if track.channel not in COLUMNS:
+            continue
+        column = COLUMNS[track.channel]
+        field = (fields["grip"]["prefixItems"][column] if column < 3
+                 else fields[{6: "turn", 7: "sink", 8: "lean"}[column]])
+        keys = tuple((b.t, float(_values(b)[column])) for b in beats[track.phase])
+        lo, hi = combined_range(keys, track)
+        if lo < field["minimum"]-1e-9 or hi > field["maximum"]+1e-9:
+            raise ValueError(f"combined {track.channel} exceeds absolute beat limits in {track.phase}")

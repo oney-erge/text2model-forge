@@ -10,6 +10,7 @@ from ..articulation.behaviour import ClothBehaviour
 from ..articulation.capsules import fit_capsules, penetration
 from ..articulation.motion import clip_world, rest_world
 from ..articulation.physics import build_soft_body, simulate_soft_bodies
+from .controls import Track, check_backend, control
 from .material import linear_rgb
 from .rig_import import BASIS
 from .texture_regions import _array
@@ -72,8 +73,45 @@ def _normals(vertices, faces):
     return result / np.maximum(np.linalg.norm(result, axis=1, keepdims=True), 1e-12)
 
 
+def _cloth_acceleration(program, part_id, frames, substeps):
+    """Sample the authored forces at the solver clock, including the first settling pose."""
+    phases, duration = program.motion_phases()
+    times = np.linspace(0, duration, (frames - 1) * substeps + 1)
+    acceleration = np.zeros((len(times), 3))
+    for phase in phases:
+        start, end = phase.start_fraction * duration, phase.end_fraction * duration
+        active = (times >= start) & (times <= end)
+        t = (times[active] - start) / (end - start)
+        # The normalized rig faces -Y, with +X on the actor's left.
+        for axis, channel in enumerate(("cloth.left", "cloth.back")):
+            acceleration[active, axis] = control(program, phase.name, part_id, channel, t, default=0.)
+    return acceleration
+
+
+def _check_source(program, part_id, extras):
+    """Allow only this cape's forces to differ from the previously animated body."""
+    def other_tracks(tracks):
+        return [t for t in tracks if t.part != part_id or not t.channel.startswith("cloth.")]
+
+    if not program.tracks and not extras.get("tracks"):
+        return
+    body = other_tracks(program.tracks)
+    if "tracks" in extras:
+        previous = [Track.model_validate(t) for t in extras["tracks"]]
+        valid = other_tracks(previous) == body and extras.get("program_revision") == program.model_copy(
+            update={"tracks": previous}
+        ).revision
+    else:
+        # Older GLBs carry the revision and phase intent without embedding the source tracks.
+        valid = extras.get("program_revision") in {program.revision, program.model_copy(update={"tracks": body}).revision}
+    phases = [p.model_dump(mode="json") for p in program.motion_phases()[0]]
+    if not valid or extras.get("motion_phases") != phases:
+        raise ValueError("cloth input has a different body or motion revision")
+
+
 def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
     """Use the existing particle solver, pinning a new cloth mesh to the shoulder joints."""
+    check_backend(program, "reference")
     part = next((p for p in program.parts if p.id == part_id), None)
     if part is None or part.kind != "cloth":
         raise ValueError("program needs a cloth part")
@@ -82,6 +120,8 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
         raise ValueError("cloth clock differs from the authored performance")
     doc, original = _unpack_glb(source)
     animation = _read(source, program.asset)
+    tracks = [t for t in program.tracks if t.part == part_id and t.channel.startswith("cloth.")]
+    _check_source(program, part_id, doc["animations"][animation.index].get("extras", {}))
     if any(n.get("name") == part_id for n in doc["nodes"]):
         raise ValueError("cloth already exists in the asset")
     if clip.joint_ids != [j.joint_id for j in rig.joints]:
@@ -98,7 +138,7 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
     rest = rest_world(rig)
     index = {j.joint_id: i for i, j in enumerate(rig.joints)}
     shoulders_ids = ["clavicle_l", "clavicle_r"]
-    if any(p not in index for p in [*shoulders_ids, "chest"]):
+    if any(p not in index for p in [*shoulders_ids, "chest", "upper_arm_l", "upper_arm_r"]):
         raise ValueError("cape needs measured left and right shoulder pins")
     shoulders = rest[[index[p] for p in shoulders_ids], :3, 3]
     # Shoulder width is measured at the actual upper arms, not the inner collar joints.
@@ -124,6 +164,10 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
     # The fixed 30 Hz simulation is sampled independently of the 60 Hz body.
     motion = clip.resampled(30.0)
     world = clip_world(rig, motion)
+    substeps = 24
+    forces = None
+    if tracks:
+        forces = {part_id: _cloth_acceleration(program, part_id, motion.frames, substeps)}
     capsules = fit_capsules(rig, rest, body)
     excluded = {index[p] for p in pins} | {index[rig.joint(p).parent_id] for p in pins}
     simulated = simulate_soft_bodies(
@@ -132,7 +176,8 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
         rest,
         motion.fps,
         capsules=capsules,
-        substeps=24,
+        substeps=substeps,
+        external_acceleration=forces,
         iterations=8,
         tether_slack=0.005,
         excluded_capsule_joints={part_id: excluded},
@@ -183,7 +228,8 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
                 world,
                 rest,
                 motion.fps,
-                substeps=24,
+                substeps=substeps,
+                external_acceleration=forces,
                 iterations=12,
                 tether_slack=0.005,
                 pin_targets={part_id: seam_targets},
@@ -313,6 +359,13 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
         }
     )
     anim = doc["animations"][animation.index]
+    if program.tracks or anim.get("extras", {}).get("tracks"):
+        anim["extras"]["program_revision"] = program.revision
+        if program.tracks:
+            anim["extras"]["tracks"] = [t.model_dump(mode="json") for t in program.tracks]
+        else:
+            anim["extras"].pop("tracks", None)
+        doc["asset"].setdefault("extras", {})["revision"] = program.revision
     clock = store(np.linspace(0, duration, len(targets)), "SCALAR", "<f4", 5126, True)
     output = store(
         np.eye(len(targets), dtype=np.float32).reshape(-1), "SCALAR", "<f4", 5126
@@ -365,4 +418,17 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
         "surface_collision": surface_report,
         "original_geometry_preserved": True,
     }
+    if tracks:
+        # Compare the delivered hem with the same row carried rigidly by the seam.
+        # This subtracts whole-character motion while retaining gravity and cloth lag.
+        hem = vertices[-int(pinned.sum()):]
+        chest = skin[:, index["chest"]]
+        rigid = chest[:, :3, :3] @ hem.mean(axis=0) + chest[:, :3, 3]
+        offset = simulated[:, -len(hem):].mean(axis=1) - rigid
+        report["cloth_controls"] = {
+            "tracks": [t.model_dump(mode="json") for t in tracks],
+            "peak_acceleration_m_s2": float(np.linalg.norm(forces[part_id], axis=1).max()),
+            "hem_left_range_m": [float(offset[:, 0].min()), float(offset[:, 0].max())],
+            "hem_back_range_m": [float(offset[:, 1].min()), float(offset[:, 1].max())],
+        }
     return result, report

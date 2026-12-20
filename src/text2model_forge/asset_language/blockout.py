@@ -11,6 +11,7 @@ from pydantic import Field, StrictFloat
 from trimesh.creation import box
 
 from ..schemas import StrictModel
+from .controls import PERFORMANCE, control
 from .material import linear_rgb
 from .program import Box, Id, Phase, Piece, Program, Text
 from .timing import _pack_glb, _unpack_glb
@@ -88,10 +89,42 @@ def _geometry(piece):
     return concatenate(boards)
 
 
+def validate_hinges(program: Program):
+    """Each joint starts closed. Other actions and waits preserve its last angle."""
+    curves = {t.phase: t for t in program.tracks if t.channel == "hinge.angle"}
+    state = {}
+    for phase in program.phases:
+        if phase.action == "wait":
+            continue
+        if phase.action not in ("open", "close"):
+            raise ValueError("unsupported blockout action")
+        start = state.get(phase.target, 0.)
+        opening = phase.action == "open"
+        curve = curves.get(phase.id)
+        if curve is None:
+            if bool(start) == opening:
+                raise ValueError("hinge already at requested limit")
+            end = float(PERFORMANCE["hinge"][phase.action])
+        else:
+            values = [v for _, v in curve.keys]
+            if abs(values[0] - start) > 1e-8:
+                raise ValueError(f"hinge {phase.target} must start {phase.id} at {start:g} degrees")
+            direction = 1 if opening else -1
+            end = values[-1]
+            if (end - start) * direction <= 0 or any(
+                (b - a) * direction < 0 for a, b in zip(values, values[1:])
+            ):
+                raise ValueError(f"hinge must {phase.action} monotonically during {phase.id}")
+        state[phase.target] = end
+    return curves
+
+
 def preview(program: Program) -> tuple[bytes, dict]:
     """Each mesh is in its pivot frame. Positive Z points toward the viewer, positive Y up."""
+    program.require_unscored("blockout")
     if any(p.kind not in ("static", "rigid_jointed", "rigid_mounted") or p.box is None for p in program.parts):
         raise ValueError("blockout supports explicit box geometry on rigid objects only")
+    curves = validate_hinges(program)
     nodes = []
     meshes = []
     materials = []
@@ -164,18 +197,25 @@ def preview(program: Program) -> tuple[bytes, dict]:
         if not tracks:
             raise ValueError("this preview needs a hinge action")
         for phase in program.phases:
-            if phase.action not in ("open", "close", "wait"):
-                raise ValueError("unsupported blockout action")
-            if phase.action != "wait" and bool(tracks[phase.target][-1]) == (phase.action == "open"):
-                raise ValueError("hinge already at requested limit")
-            times.append(times[-1] + phase.seconds / phase.rate)
-            intervals.append({"phase": phase.id, "start_s": times[-2], "end_s": times[-1]})
+            start, duration = times[-1], phase.seconds / phase.rate
+            curve = curves.get(phase.id)
+            if curve:
+                # Subdivide every cubic separately so even off-grid waypoints survive GLB slerp.
+                knots = [t for t, _ in curve.keys]
+                u = np.concatenate([np.linspace(a, b, 65)[1:] for a, b in zip(knots, knots[1:])])
+                angles = control(program, phase.id, phase.target, "hinge.angle", u)
+                times.extend((start + u * duration).tolist())
+            else:
+                angles = [PERFORMANCE["hinge"].get(phase.action, 0)]
+                times.append(start + duration)
+            intervals.append({"phase": phase.id, "start_s": start, "end_s": times[-1]})
             for target, keys in tracks.items():
-                keys.append(
-                    (-math.pi / 2 if phase.action == "open" else 0)
-                    if target == phase.target and phase.action != "wait"
-                    else keys[-1]
-                )
+                if target == phase.target and phase.action != "wait":
+                    keys.extend(math.radians(-a) if a else 0 for a in angles)
+                else:
+                    keys.extend([keys[-1]] * len(angles))
+        if curves and np.any(np.diff(np.asarray(times, dtype="<f4")) <= 0):
+            raise ValueError("hinge times cannot be resolved by the GLB clock")
         samplers = []
         channels = []
         clock = store(times, "SCALAR")
@@ -186,6 +226,8 @@ def preview(program: Program) -> tuple[bytes, dict]:
         doc["animations"] = [{"name": program.asset, "samplers": samplers, "channels": channels,
                               "extras": {"program_revision": program.revision,
                                          "motion_phases": [phase.model_dump(mode="json") for phase in program.motion_phases()[0]]}}]
+        if curves:
+            doc["animations"][0]["extras"]["tracks"] = [t.model_dump(mode="json") for t in program.tracks]
     doc["buffers"] = [{"byteLength": len(buf)}]
     result = _pack_glb(doc, buf)
     decoded, binary = _unpack_glb(result)

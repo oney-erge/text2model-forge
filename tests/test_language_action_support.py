@@ -137,6 +137,140 @@ def test_no_jump_is_invented_from_a_single_raised_boot():
         _jump(times, np.column_stack((up, up * 0)), up, 1.8)
 
 
+def test_driven_apex_keeps_gravity_and_requires_time_for_load_and_landing():
+    times = np.linspace(0, 1.6, 97)
+    lift = np.sin(np.pi * times / times[-1]) ** 2 * 0.16
+    soles = np.column_stack((lift, lift))
+    body, feet, record = _jump(times, soles, lift, 1.75, requested_height=0.14)
+    air = (times > record["takeoff_s"]) & (times < record["landing_s"])
+    assert record["root_rise_m"] == pytest.approx(0.14 * 1.75)
+    np.testing.assert_allclose(np.diff(body[air], n=2) * 60**2, -9.81, atol=1e-9)
+    assert feet.max() == pytest.approx((0.14 + 0.035) * 1.75)
+    with pytest.raises(ValueError, match="jump.height.*too short"):
+        _jump(times / 4, soles, lift, 1.75, requested_height=0.14)
+    with pytest.raises(ValueError, match="two-foot lift"):
+        _jump(times, soles * 0, lift, 1.75, requested_height=0.14)
+
+
+@pytest.mark.parametrize("hand", ["l", "r"])
+def test_body_tracks_reverse_stance_and_mirror_the_drive_without_boot_slide(
+    monkeypatch, hand
+):
+    rig, clip, program = _performance(
+        monkeypatch,
+        hand,
+        "motion blade auto\n"
+        "track strike body stance.stagger leg 0 -0.35 1 -0.35\n"
+        "track strike body drive.forward leg 0 0 0.25 -0.04 0.5 0.08 1 0\n"
+        "track strike body drive.side leg 0 0 0.25 -0.03 0.5 0.05 1 0\n"
+        "track leap body jump.height height 0 0.14 1 0.14\n",
+    )
+    # Isolate scored movement from lateral drift in the source performance.
+    clip.root_translation[60:121, 0] = clip.root_translation[60, 0]
+    base, _ = walk_contact.plant_walk(
+        b"", rig, clip, program.model_copy(update={"tracks": []})
+    )
+    solved, report = walk_contact.plant_walk(b"", rig, clip, program)
+    stance = report["strike_stances"][0]
+    assert stance["support_foot"] == "foot_" + hand
+    assert stance["support_planted"]
+    leg = sum(np.linalg.norm(rig.joint(name).translation) for name in ("calf_r", "foot_r"))
+    assert stance["lead_ahead_m"] == pytest.approx(0.35 * leg)
+    sign = 1 if hand == "l" else -1
+    np.testing.assert_allclose(
+        solved.root_translation[90, :2] - solved.root_translation[75, :2],
+        np.array([0.08 * sign, -0.12]) * leg,
+        atol=1e-9,
+    )
+    np.testing.assert_array_equal(
+        solved.root_translation[[0, 60, 120, 240], :2],
+        base.root_translation[[0, 60, 120, 240], :2],
+    )
+    assert report["jumps"][0]["root_rise_m"] == pytest.approx(1.8 * 0.14)
+    delivered, ground = ground_skin.ground_skin(b"", rig, solved, program)
+    assert ground["jumps"][0]["landed"]
+    assert ground["jumps"][0]["peak_lower_sole_clearance_m"] == pytest.approx(
+        (0.14 + 0.035) * 1.8, abs=0.001
+    )
+    measured = walk_contact.measure_walk_contacts(
+        b"", rig, delivered.resampled(240), report["windows"]
+    )
+    assert measured["max_slip_m"] < 0.001
+    assert measured["max_clearance_error_m"] < 0.001
+
+
+def test_can_lower_a_jump_without_a_weapon_score(monkeypatch):
+    rig, clip, program = _performance(
+        monkeypatch, score="track leap body jump.height height 0 0.065 1 0.065\n"
+    )
+    solved, report = walk_contact.plant_walk(b"", rig, clip, program)
+    assert report["jumps"][0]["root_rise_m"] == pytest.approx(1.8 * 0.065)
+    assert "strike_stances" not in report
+    np.testing.assert_array_equal(
+        solved.root_translation[:, :2], clip.root_translation[:, :2]
+    )
+
+
+def test_body_drop_reaches_walk_strike_and_wait_without_bending_the_jump(monkeypatch):
+    rig, clip, program = _performance(
+        monkeypatch,
+        score="motion blade auto\n" + "".join(
+            f"track {phase} body body.drop leg 0 0 0.5 0.04 1 0\n"
+            for phase in ("approach", "strike", "settle")
+        ),
+    )
+    base, _ = walk_contact.plant_walk(
+        b"", rig, clip, program.model_copy(update={"tracks": []})
+    )
+    solved, report = walk_contact.plant_walk(b"", rig, clip, program)
+    leg = sum(np.linalg.norm(rig.joint(name).translation) for name in ("calf_r", "foot_r"))
+    down = (base.root_translation[:, 2] - solved.root_translation[:, 2]) / leg
+    # At mid-walk IK may already be lowering the hip to reach the sole.
+    np.testing.assert_allclose(down[[30, 90, 225]], 0.04, atol=0.003)
+    np.testing.assert_array_equal(down[120:211], 0)
+    assert report["after_ik"]["max_slip_m"] < 0.001
+    with pytest.raises(ValueError, match="incompatible action"):
+        _performance(
+            monkeypatch,
+            score="motion blade auto\ntrack leap body body.drop leg 0 0 0.5 0.04 1 0\n",
+        )
+
+
+def test_parallel_stance_and_zero_drive_are_distinct_from_automatic(monkeypatch):
+    rig, clip, program = _performance(
+        monkeypatch,
+        score=(
+            "motion blade auto\n"
+            "track strike body stance.stagger leg 0 0 1 0\n"
+            "track strike body drive.forward leg 0 0 1 0\n"
+        ),
+    )
+    auto, _ = walk_contact.plant_walk(
+        b"", rig, clip, program.model_copy(update={"tracks": []})
+    )
+    solved, report = walk_contact.plant_walk(b"", rig, clip, program)
+    assert abs(report["strike_stances"][0]["weapon_foot_ahead_m"]) < 1e-9
+    np.testing.assert_array_equal(solved.root_translation[:, 0], auto.root_translation[:, 0])
+    assert np.ptp(solved.root_translation[75:106, 1]) < 1e-9
+    assert np.ptp(auto.root_translation[75:106, 1]) > 0.05
+
+
+def test_stagger_cannot_change_during_one_continuous_plant(monkeypatch):
+    rig, clip, _ = _performance(monkeypatch)
+    program = parse(
+        'asset 1 guard "Cut twice"\n'
+        "part torso skin - - guard reference\n"
+        "part blade rigid_held torso hand_r sword steel\n"
+        "phase first swing blade 2 1 cut\n"
+        "phase second swing blade 2 1 cut\n"
+        "motion blade auto\n"
+        "track first torso stance.stagger leg 0 0.35 1 0.35\n"
+        "track second torso stance.stagger leg 0 -0.35 1 -0.35\n"
+    )
+    with pytest.raises(ValueError, match="stance.stagger on a planted boot"):
+        walk_contact.plant_walk(b"", rig, clip, program)
+
+
 def test_strike_filters_a_one_frame_donor_lurch_without_losing_authored_travel(
     monkeypatch,
 ):

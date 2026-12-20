@@ -145,6 +145,26 @@ def test_rehearsal_predicts_delivery_clock_and_refuses_stale_trace(tmp_path):
     result = rehearse(program, tmp_path)
     assert result["keyframes"] == delivered.frames
     assert result["beats"] == trace["beats"]
+
+    from text2model_forge.asset_language.program import Patch, apply
+    from text2model_forge.asset_language.syntax import parse_patch
+    from text2model_forge.asset_language.weapon_tuning import sweep
+
+    edited = apply(program, parse_patch(
+        f"from {program.revision}\ntrack cut weapon grip.forward arm 0 0 .4 .4 .65 .4 1 0"
+    ))
+    chosen, trial = sweep(edited, tmp_path, "cut", "grip.forward", [.4, .65], [0, .03, 150])
+    scores = trial["tuning"]["trials"]
+    assert scores[-1]["reasons"] and trial["tuning"]["patch"]
+    assert chosen == apply(edited, Patch.model_validate(trial["tuning"]["patch"]))
+    assert trial["mean_loss"] == min(t["mean_loss"] for t in scores if not t["reasons"])
+    assert "composed_target" in trial["beats"][0]
+    assert chosen.parts == edited.parts and chosen.motion == edited.motion
+    with pytest.raises(ValueError, match="interior"):
+        sweep(edited, tmp_path, "cut", "grip.forward", [0.], [0])
+    with pytest.raises(ValueError, match="support"):
+        rehearse(apply(edited, parse_patch(f"from {edited.revision}\ntrack cut body stance.stagger leg 0 .4 1 .4")),
+                 tmp_path)
     trace["revision"] = "0"*64
     path.write_text(json.dumps(trace))
     with pytest.raises(ValueError, match="different builds"):
