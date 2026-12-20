@@ -493,6 +493,74 @@ python -m text2model_forge program project --workspace $workspace --id mage repa
 
 For Unity, stage each of the action packages with `examples/asset-language/unity/Stage-ForgeActions.ps1`. Run `ForgeActions.Import` as described in the [engine playback design](design/editable-assets.md#engine-playback). The generated scene provides an action selector and an authored ordered sequence on a single body, including root-motion or controller-supplied travel. The importer verifies duration, bones, actual skin movement, rigid socket transform, cloth morph movement, root displacement and the phase boundary. Keep the independent Blender 120 Hz surface check alongside the native report. An active Editor licence and its pinned glTFast package are required.
 
+## One score on several actors
+
+The [cast](../examples/asset-language/transfer/duet.cast) is a short program for compiling and checking a movement on more than one character. The score supplies the phases, timing, rates, weapon beats and physical tracks. Each actor file supplies the body, equipment, sockets and materials. Use a separate file for each of the three.
+
+```text
+cast 1
+perform wayfarer
+perform sentinel
+limit all grip.rms 0.05 arm
+limit all blade.rms 3 deg
+limit all mount.drift 1 mm
+limit all sole.slip 3 mm
+limit sentinel cloth.strain 15 percent
+```
+
+`perform x` reads `x.forge` beside the cast. The asset ID must be `x`. Give it a single skin, one rigid weapon on either hand and at most one chest cape. Omit the phases. The actor and score must agree on the weapon profile. Changing the actor's socket changes the striking arm, the guarding arm and the stance. A cape without a track responds to the simulated motion. A score that addresses a missing garment fails.
+
+In `limit WHO METRIC MAX UNIT`, WHO is an earlier actor or `all`. Every applicable limit must pass. All values are upper bounds. A missing measurement fails. The physical checks in the builder, Blender and Unity still apply if a cast specifies a more generous bound.
+
+| Metric | Quantity |
+| --- | --- |
+| `grip.rms` | Root mean square distance from the scored grip path divided by shoulder-to-elbow plus elbow-to-wrist length |
+| `blade.rms` | Root mean square angular error of the shaft in degrees |
+| `mount.drift` | Largest change of the weapon position relative to its socket during Blender replay, in mm |
+| `sole.slip` | Largest planted-foot displacement in either Unity delivery or Blender, in mm |
+| `cloth.strain` | Worst absolute change of an edge length as a percentage of its rest length, including compression inside a morph interval |
+
+### Coordinate system
+
+Measure the shoulder midpoint S, pelvis P and arm length L at bind. Set C = S − 0.10(S − P) using the anatomical profile in `base.toml`. Carry C in the chest's local frame during animation. In Forge coordinates, +X points to the character's left, −Y points forward and +Z points up. For left and right hands use h = +1 and h = −1 respectively. Let D = diag(h, −1, 1).
+
+At time t the grip target is C(t) + L D g(t) and the blade direction is D a(t). The solver fits a ball shoulder, hinged elbow and ball wrist. The blade tip follows the rigid grip plus the measured distance along the shaft. The verifier reads the actual transforms in the exported GLB, subtracts C(t), divides translation by L and applies D again. This gives the observed grip and direction in the units of the original score. The measurements distinguish a sword that stays attached from a sword that follows the intended path.
+
+The source retains the donor's exact words. Only `bound-program.json` resolves an explicit hand in a swing instruction to the actual socket. Use that file for the action compiler and for an agent explaining which arm acts. The SHA-256 movement fingerprint covers role-relative phases, expanded beats, authored keys and sampled values, including midpoints. It identifies the movement prescription. Each output file has its own hash.
+
+### Run the transfer
+
+Use the source checkout with the local motion library, Blender and the configured Unity editor. Supply one unanimated GLB per actor in `$inputs`. Each input must have one skin, named humanoid joints in the original palms-down T pose, metres, Y up, +Z forward, identity mesh transforms and up to four weights per vertex. The review renderer needs opaque embedded materials. Omit the weapon and cape from the body. The builder adds both separately.
+
+```powershell
+$cast = "examples/asset-language/transfer/duet.cast"
+$score = "examples/asset-language/armour/plate-tracks.forge"
+python -m text2model_forge program cast $cast --score $score --out compiled
+if ($LASTEXITCODE) { throw "Cast did not compile" }
+foreach ($id in "wayfarer", "sentinel") {
+    python -m text2model_forge program build-rigged "compiled/$id.forge" --source "$inputs/$id.glb" --out "$id-build"
+    if ($LASTEXITCODE) { throw "Inspect $id-build/checkpoint.json" }
+    python -m text2model_forge program review-build "$id-build" --dense --blender $blender --out "$id-review"
+    if ($LASTEXITCODE) { throw "Inspect $id-review/review.json" }
+    & ./examples/asset-language/unity/Test-ForgeActions.ps1 -Build "$id-build" -Destination "$id-unity" -Editor $editor
+}
+python -m text2model_forge program cast $cast --score $score --out checked `
+    --take wayfarer wayfarer-build wayfarer-review wayfarer-unity `
+    --take sentinel sentinel-build sentinel-review sentinel-unity
+```
+
+Use fresh output directories. With no takes the cast only compiles. With takes, provide exactly one build, dense review and Unity directory per actor. The command checks the source revisions, GLB hashes and both engine packages. It writes the editable actor programs and `cast.json`. Exit 1 means a measured limit failed. Exit 2 means an invalid input or missing evidence. A passing measurement leaves visual approval open. Inspect the grip, both boots at landing and the cape from behind.
+
+For one actor, use `program retarget SCORE ACTOR --out NEW.forge`. For a body reconstructed from a registered image, run `program build-reference` on the compiled file and keep its original appearance checks. Imported GLBs receive a front and rear bind comparison. They supply no evidence of fidelity to a 2D concept.
+
+### Fast iteration
+
+For cheap checks, stop the build with `--stop-after motion`. For later upper-body edits use `program score-motion compiled/wayfarer.forge --rehearse wayfarer-build`. Test proportions with `python -m scripts.rehearse_reach wayfarer-build --ratio 1 1 --ratio 0.8 1.2`. Each pair scales upper arm and forearm. This tests the arm solver on a frozen base performance. Rebuild to check foot support, skinning, equipment and cloth.
+
+For an optimizer, read each actor's `checks`, `excess` and `worst` in `cast.json`. Use `weapon-path.json` for errors by beat and `grip-hand.json` for hand contact. Change one shared track in the score and rerun the whole cast. Preserve the current score if a different actor or a previously clean check regresses. A low grip error cannot clear a missing hand, a bad source surface or an unverified delivery.
+
+To compare two recorded takes, run `python -m scripts.compare_retargets BUILD_A FRAMES_A BUILD_B FRAMES_B pair.mp4 --labels Ranger Wayfarer --ffmpeg PATH`. Both movie directories must contain continuous frames and playback records from the same camera view, rate and movement. The movie replays the strike at half speed. Use `python -m scripts.inspect_motion_tracks BUILD FRAMES inspection.html --ffmpeg PATH` for frame stepping and path plots.
+
 ## Limits
 
 The box preview supports rigid geometry with X hinges and is intended for checking proportions and motion. The reference builder currently requires a registered humanoid construction view and has limited prop and cloth constructors. Arbitrary fused-part segmentation, multi-view reconstruction, finger articulation, complete cloth collision, further physical behaviors and native Unreal playback require more work. Plain material and explicit UV triangle edits are supported; ambiguous, overlapping or unbound regions require correspondence evidence before editing. The timing code accepts embedded GLBs with dense floating point pose and supported morph tracks. It cannot prove ground contact or grip quality from a description. The normal evidence, lineage and human review rules still apply.

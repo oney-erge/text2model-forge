@@ -157,6 +157,31 @@ For a proposed edit the local model selects a legal address, then supplies only 
 
 Keep the construction and rig assumptions visible. The flight kit still expects its own body and wing layout. The humanoid path assumes joint semantics, a usable grip and a separate prop. Unscored movement, procedural body construction, reach limits, collision margins and solver tolerances still live in their respective implementations. The Studio checked worker currently compiles base actions. Reject physical tracks on that route until it can reproduce the same motion and receipts. Never count a successful parse or engine import as visual approval.
 
+### A left-handed traveler and a ranger with a cape
+
+The [two-actor test](../asset-language.md#one-score-on-several-actors) uses the same four phases, 13 tracks and sword profile as the knight. The 5.6 seconds of animation were compiled from the movement with hash `628914b8ca4e69c9d0606535964d5a6bec6887a06fd7f178dfde8d156c86ac95`. The walk, strike and jump start from Mesh2Motion's Walk_Relaxed, One_Hand_Slash_Combo and Jump_2. The score and the measured skeleton determine the weapon arm. The last phase holds the landing.
+
+| Measurement | Wayfarer | Sentinel |
+| --- | ---: | ---: |
+| Sword hand | Left | Right |
+| Skin vertices | 13,233 | 29,338 |
+| Arm length | 491.5 mm | 489.6 mm |
+| Grip path error, RMS | 7.51 mm | 8.98 mm |
+| Largest grip path error | 28.40 mm | 49.32 mm |
+| Blade angle error, RMS | 1.19° | 1.14° |
+| Largest change in grip attachment | 0.00088 mm | 0.00101 mm |
+| Largest planted-foot slip across both engines | 0.916 mm | 0.202 mm |
+| Blender samples | 1,364 | 1,362 |
+| CPU build after import selection | 15.9 s | 75.3 s |
+
+The generic action producer rejected every right-handed strike for the left socket. Reflecting the reference and the corresponding idle before retargeting kept the original hand check. The ranger's chest joint placed the old grip target too low. Measuring the sternum from the shoulders and pelvis reduced the arm rehearsal's RMS error from about 50 mm to 9 mm. The final hand aperture also needs its own finger lengths after the shaft turns. The thumb is turned towards the handle and the free fingers are bent from the measured knuckles. The shape of each hand is then fixed for the duration of the clip.
+
+The first surface pass left 49.1% peak strain in the cape. After correction the decoded mesh measured 14.34%. The 2,011 samples include every key and the 240 Hz clock. No sample showed a cape crossing the body or a nonadjacent part of the cape. Blender found no sword intersections with the cape or the body outside the holding hand. Unity 6000.5.3f1 played the sequence with root motion and in place for each character. When the cast was recompiled, the same GLBs were obtained. The check rejected the ranger's Unity receipt when it was supplied for the traveler. The traveler alone failed when the slip limit was reduced to 0.3 mm.
+
+The bodies were assembled from Quaternius Universal Base Characters and Modular Character Outfits Fantasy, Standard editions. The traveler wears the male peasant outfit and the ranger wears the female ranger outfit. The original 65 joints were reduced to 20 in each case. The two input SHA-256 values are `d82588ef5fedd26918a88a4c277c51ce61c4168b4eecf105d81deb50d296e1b2` and `d05d896c1d59c4bd25799a896190fae28f22ece43742b94b1ac4d6f6c376485a`, respectively. Supply the original assembled GLBs separately.
+
+The bodies share a skeleton family and have almost equal arm lengths. A separate arm rehearsal tried upper and lower limb multipliers of (1, 1), (.8, .8), (1.2, 1.2), (.8, 1.2), (1.2, .8), (.5, .5) and (1.6, 1.6). The arm paths passed in all 14 cases, but the mesh and engine checks were run only on the unscaled bodies. The source reconstruction, rear texture fidelity and unseen rig tests remain open. The free arm still looks stiff during recovery and the cape has few folds.
+
 ### Four-action replay
 
 The [plate sequence](../../examples/asset-language/armour/plate-sequence.forge) reuses the verified local Z-Image Turbo and TRELLIS.2 pair above. The local Mesh2Motion library supplies `Walk_Relaxed`, `One_Hand_Slash_Combo` and `Jump_2`. The last phase holds the recovery pose. The performance lasts 5.6 s on one fitted 20-joint humanoid. The [commands](../asset-language.md#repeat-the-armed-humanoid-test) replay it without another generation job.
