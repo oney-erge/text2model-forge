@@ -1,7 +1,7 @@
 """T3 v2: the motion critic trained on D3 (docs/plan.md, "Next: trained models on Hugging Face", R6; 11 December).
 
     python -m forge_motion.t3_d3 build --d3 train/t3-critic-data-v1 --release train/releases/t2-any-relabel --cache CACHE
-    python -m forge_motion.t3_d3 train --cache CACHE --run RUN [--steps 20000]
+    python -m forge_motion.t3_d3 train --cache CACHE --run RUN [--steps 20000] [--seed 0] [--pause-file F] [--resume]
     python -m forge_motion.t3_d3 eval --cache CACHE --run RUN
 
 D3 (data plan 9.7) holds every window of the M4 selection clean, by reference, and 71,357 damaged copies in eight
@@ -20,8 +20,11 @@ the validation split sets for 95% specificity; agreement with the exam's rules o
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
+import queue
+import threading
 import time
 from concurrent.futures import ProcessPoolExecutor
 from collections import defaultdict
@@ -357,18 +360,61 @@ def scores(model, dataset: D3Dataset, device: str) -> np.ndarray:
     return out
 
 
-def train(cache: Path, run: Path, *, steps: int = 20_000, batch_size: int = 32, lr: float = 3e-4, dim: int = 256,
-          depth: int = 4, heads: int = 4, eval_every: int = 2000, device: str = "cuda", seed: int = 0, log=print) -> dict:
-    import copy
+class Batches:
+    """Training batches built on a background thread while the GPU trains, with the draw state after each one, so a
+    paused run draws on from the last batch it trained on."""
 
+    def __init__(self, dataset: D3Dataset, batch_size: int, rng: np.random.Generator, depth: int = 4):
+        self.queue: queue.Queue = queue.Queue(maxsize=depth)
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, args=(dataset, batch_size, rng), name="t3-batches", daemon=True)
+        self.thread.start()
+
+    def _run(self, dataset: D3Dataset, batch_size: int, rng: np.random.Generator) -> None:
+        try:
+            while not self.stop.is_set():
+                picks = _budget_batch(dataset, rng, batch_size)
+                entry = (collate([dataset[int(i)] for i in picks]), copy.deepcopy(rng.bit_generator.state), None)
+                while not self.stop.is_set():
+                    try:
+                        self.queue.put(entry, timeout=0.5)
+                        break
+                    except queue.Full:
+                        continue
+        except BaseException as error:                                     # surfaced in the training loop
+            self.queue.put((None, None, error))
+
+    def next(self):
+        batch, state, error = self.queue.get()
+        if error is not None:
+            raise error
+        return batch, state
+
+    def close(self) -> None:
+        self.stop.set()
+        while self.thread.is_alive():
+            try:
+                self.queue.get(timeout=0.1)
+            except queue.Empty:
+                pass
+
+
+def train(cache: Path, run: Path, *, steps: int = 20_000, batch_size: int = 32, lr: float = 3e-4, dim: int = 256,
+          depth: int = 4, heads: int = 4, eval_every: int = 2000, device: str = "cuda", seed: int = 0,
+          resume: bool = False, pause_file: Path | None = None, power_target_w: float | None = None, log=print) -> dict:
+    """Train the critic. ``latest.pt`` and ``best.pt`` hold the moving average (what scoring reads); ``state.pt`` holds
+    everything a resume needs. A pause saves and returns ``{"paused": True}`` (the caller exits 75)."""
     import torch
 
     from .eval_t3 import auc
     from .model import Critic
-    from .train import _to_device
+    from .train import PowerHold, _to_device, _wait_if_paused, cap_memory, gpu_power_mean, keep_awake
 
     torch.manual_seed(seed)
     run.mkdir(parents=True, exist_ok=True)
+    fused = device.startswith("cuda") and torch.cuda.is_available()
+    cap_memory(20.0, device)
+    keep_awake(True)
     train_set, val_set = D3Dataset(cache, "train"), D3Dataset(cache, "val")
     val_labels = np.array([i["kind"] != "clean" for i in val_set.items], float)
     model = Critic(dim=dim, depth=depth, heads=heads, use_text=True).to(device)
@@ -379,40 +425,86 @@ def train(cache: Path, run: Path, *, steps: int = 20_000, batch_size: int = 32, 
             "root_mode": "heading", "steps": steps, "batch_size": batch_size, "lr": lr, "seed": seed}
     (run / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     best = {"auc": -1.0, "step": 0}
-    started = time.time()
-    for step in range(1, steps + 1):
-        warm = min(1.0, step / 500)
-        for group in optimizer.param_groups:
-            group["lr"] = lr * warm * 0.5 * (1 + np.cos(np.pi * step / steps))
-        picks = _budget_batch(train_set, rng, batch_size)
-        batch = _to_device(collate([train_set.__getitem__(int(i), rng) for i in picks]), device)
-        with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
-            logits, pooled = model(batch)
-        weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]
-        weight = weight * batch["dense_supervision"][:, None, None]
-        dense = torch.nn.functional.binary_cross_entropy_with_logits(logits.float(), batch["bad"], reduction="none")
-        loss = (dense * weight).sum() / weight.sum().clamp(min=1) + \
-            torch.nn.functional.binary_cross_entropy_with_logits(pooled.float(), batch["clip_bad"])
-        optimizer.zero_grad(set_to_none=True)
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        optimizer.step()
-        with torch.no_grad():
-            for e, p in zip(ema.parameters(), model.parameters()):
-                e.mul_(0.999).add_(p.detach(), alpha=0.001)
-        if step % 200 == 0:
-            log(f"step {step} loss {loss.item():.4f} {(time.time() - started) / step * 1000:.0f} ms/step")
-        if step % eval_every == 0 or step == steps:
-            val_scores = scores(ema, val_set, device)
-            paired = caption_pair_metrics(val_set.items, val_scores)
-            physical = np.array([i["kind"] != "text_mismatch" for i in val_set.items])
-            value = auc(val_scores[physical], val_labels[physical]) if paired else auc(val_scores, val_labels)
-            combined = (value + paired["accuracy"]) / 2 if paired else value
-            log(f"step {step} validation AUROC {value:.4f}, caption pairs {paired}")
-            torch.save({"ema": ema.state_dict(), "meta": meta, "step": step}, run / "latest.pt")
-            if combined > best.get("selection_score", -1.0):
-                best = {"auc": value, "selection_score": combined, "caption_pairs": paired, "step": step}
-                torch.save({"ema": ema.state_dict(), "meta": meta, "step": step}, run / "best.pt")
+    done = 0
+    state_path = run / "state.pt"
+    if resume and state_path.exists():
+        state = torch.load(state_path, map_location=device, weights_only=False)
+        if state["meta"] != meta:
+            raise ValueError(f"{state_path} was trained with other settings")
+        model.load_state_dict(state["model"])
+        ema.load_state_dict(state["ema"])
+        optimizer.load_state_dict(state["optimizer"])
+        rng.bit_generator.state = state["numpy_rng"]
+        torch.set_rng_state(state["torch_rng"].cpu())
+        if "cuda_rng" in state and fused:
+            torch.cuda.set_rng_state(state["cuda_rng"].cpu(), device=device)
+        done, best = state["step"], state["best"]
+        log(f"resumed at step {done}")
+    rng_state = copy.deepcopy(rng.bit_generator.state)
+
+    def save() -> None:
+        state = {"model": model.state_dict(), "ema": ema.state_dict(), "optimizer": optimizer.state_dict(), "step": done,
+                 "best": best, "numpy_rng": rng_state, "torch_rng": torch.get_rng_state(), "meta": meta}
+        if fused:
+            state["cuda_rng"] = torch.cuda.get_rng_state(device=device)
+        torch.save(state, run / "state.tmp")
+        (run / "state.tmp").replace(state_path)
+
+    batches = Batches(train_set, batch_size, rng)
+    hold = PowerHold(power_target_w) if power_target_w and fused else None
+    pause_ms = 0.0
+    started, first = time.time(), done
+    try:
+        while done < steps:
+            if pause_file is not None and Path(pause_file).exists():
+                save()
+                log(f"paused at step {done} ({pause_file}); resume continues from here")
+                return {"paused": True, "step": done}
+            if done % 50 == 0:
+                _wait_if_paused(run, log, min_free_gib=8.0 if fused else 0.0, device=device)
+            host, rng_state = batches.next()
+            batch = _to_device(host, device)
+            step = done + 1
+            warm = min(1.0, step / 500)
+            for group in optimizer.param_groups:
+                group["lr"] = lr * warm * 0.5 * (1 + np.cos(np.pi * step / steps))
+            with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
+                logits, pooled = model(batch)
+            weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]
+            weight = weight * batch["dense_supervision"][:, None, None]
+            dense = torch.nn.functional.binary_cross_entropy_with_logits(logits.float(), batch["bad"], reduction="none")
+            loss = (dense * weight).sum() / weight.sum().clamp(min=1) + \
+                torch.nn.functional.binary_cross_entropy_with_logits(pooled.float(), batch["clip_bad"])
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            with torch.no_grad():
+                for e, p in zip(ema.parameters(), model.parameters()):
+                    e.mul_(0.999).add_(p.detach(), alpha=0.001)
+            done = step
+            if hold is not None and step % 10 == 0:
+                pause_ms = hold.update(gpu_power_mean(60.0)) if step % 50 == 0 else hold.pause_ms
+                if pause_ms:
+                    torch.cuda.synchronize()
+                    time.sleep(10 * pause_ms / 1000)
+            if step % 200 == 0:
+                log(f"step {step} loss {loss.item():.4f} {(time.time() - started) / (step - first) * 1000:.0f} ms/step")
+            if step % eval_every == 0 or step == steps:
+                val_scores = scores(ema, val_set, device)
+                paired = caption_pair_metrics(val_set.items, val_scores)
+                physical = np.array([i["kind"] != "text_mismatch" for i in val_set.items])
+                value = auc(val_scores[physical], val_labels[physical]) if paired else auc(val_scores, val_labels)
+                combined = (value + paired["accuracy"]) / 2 if paired else value
+                log(f"step {step} validation AUROC {value:.4f}, caption pairs {paired}")
+                torch.save({"ema": ema.state_dict(), "meta": meta, "step": step}, run / "latest.pt")
+                if combined > best.get("selection_score", -1.0):
+                    best = {"auc": value, "selection_score": combined, "caption_pairs": paired, "step": step}
+                    torch.save({"ema": ema.state_dict(), "meta": meta, "step": step}, run / "best.pt")
+                save()
+    finally:
+        batches.close()
+        keep_awake(False)
     (run / "train_summary.json").write_text(json.dumps(best, indent=1), encoding="utf-8")
     return best
 
@@ -582,6 +674,11 @@ def main() -> None:
     t.add_argument("--depth", type=int, default=4)
     t.add_argument("--heads", type=int, default=4)
     t.add_argument("--device", default="cuda")
+    t.add_argument("--seed", type=int, default=0)
+    t.add_argument("--resume", action="store_true")
+    t.add_argument("--pause-file", type=Path, help="save and exit 75 when this file exists")
+    t.add_argument("--power-target", type=float, help="hold the mean power draw near this many watts")
+    t.add_argument("--eval-every", type=int, default=2000)
     g = sub.add_parser("agree")
     g.add_argument("--run", type=Path, required=True)
     g.add_argument("--t2-run", type=Path, required=True)
@@ -606,8 +703,12 @@ def main() -> None:
             log_file.write(stamped + "\n")
             log_file.flush()
 
-        print(json.dumps(train(args.cache, args.run, steps=args.steps, dim=args.dim, depth=args.depth, heads=args.heads,
-                               device=args.device, log=log)))
+        result = train(args.cache, args.run, steps=args.steps, dim=args.dim, depth=args.depth, heads=args.heads,
+                       eval_every=args.eval_every, device=args.device, seed=args.seed, resume=args.resume,
+                       pause_file=args.pause_file, power_target_w=args.power_target, log=log)
+        print(json.dumps(result))
+        if result.get("paused"):
+            raise SystemExit(75)
     elif args.command == "agree":
         print(json.dumps(agree(args.run, args.t2_run, args.label, device=args.device), indent=1))
     else:
