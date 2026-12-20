@@ -7,10 +7,14 @@ import math
 import numpy as np
 import trimesh
 
+PROP_HEIGHT_FRACTIONS = {"staff": 0.8, "mace": 0.43, "sword": 0.55, "flamberge": 0.65}
+
 
 def make_prop(kind: str, length: float):
-    if kind not in {"staff", "mace"} or not 0.3 <= length <= 2.5:
-        raise ValueError("choose a staff or mace and a length between 0.3 and 2.5 m")
+    if kind not in PROP_HEIGHT_FRACTIONS or not 0.3 <= length <= 2.5:
+        raise ValueError(
+            "choose a supported rigid prop and a length between 0.3 and 2.5 m"
+        )
     meshes = []
     wood, brass, gem, steel = (
         [55, 29, 15, 255],
@@ -34,6 +38,45 @@ def make_prop(kind: str, length: float):
         mesh.apply_translation([0.0, y, 0.0])
         mesh.visual.vertex_colors = np.tile(color, (len(mesh.vertices), 1))
         meshes.append(mesh)
+
+    if kind in {"sword", "flamberge"}:
+        grip = min(0.19, length * 0.22)
+        guard_y = grip * 0.5
+        rod(0.019, grip, 0.0, wood)
+        orb([0.036, 0.036, 0.027], -guard_y, brass)
+        guard = trimesh.creation.box(extents=[min(0.23, length * 0.27), 0.024, 0.036])
+        guard.apply_translation([0, guard_y, 0])
+        guard.visual.vertex_colors = np.tile(brass, (len(guard.vertices), 1))
+        meshes.append(guard)
+        blade_start = guard_y + 0.013
+        blade_end = length - guard_y
+        t = np.linspace(0, 0.97, 49 if kind == "flamberge" else 9)
+        width = min(0.034, length * 0.045) * (1 - 0.45 * t)
+        if kind == "flamberge":
+            width *= 1 + 0.30 * np.sin(t * 12 * math.pi)
+        width *= np.minimum(1.0, (1 - t) / 0.16)
+        thickness = 0.006 * (1 - 0.4 * t) * np.minimum(1.0, (1 - t) / 0.16)
+        vertices = []
+        for u, half, depth in zip(t, width, thickness):
+            y = blade_start + u * (blade_end - blade_start)
+            vertices.extend(
+                [[-half, y, 0], [0, y, depth], [half, y, 0], [0, y, -depth]]
+            )
+        faces = [[0, 2, 1], [0, 3, 2]]
+        for row in range(len(t) - 1):
+            for a in range(4):
+                i, j = 4 * row + a, 4 * row + (a + 1) % 4
+                faces.extend([[i, j, j + 4], [i, j + 4, i + 4]])
+        tip = len(vertices)
+        vertices.append([0, blade_end, 0])
+        for a in range(4):
+            faces.append([tip - 4 + a, tip - 4 + (a + 1) % 4, tip])
+        blade = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+        if blade.volume < 0:
+            blade.invert()
+        blade.visual.vertex_colors = np.tile(steel, (len(blade.vertices), 1))
+        meshes.append(blade)
+        return trimesh.util.concatenate(meshes).export(file_type="glb")
 
     top, bottom = (
         (0.6 * length, -0.4 * length)

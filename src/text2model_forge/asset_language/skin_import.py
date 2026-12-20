@@ -47,9 +47,73 @@ def smooth_weights(vertices, faces, weights, iterations=32):
     return values[remap]
 
 
-def bind_skin(source, rig, *, method="volume", resolution=64):
+def taper_weights(weights, limit=4):
+    """Make influence changes continuous when the next bone enters the export budget."""
+    if weights.shape[1] <= limit:
+        return weights.copy()
+    indices = np.argsort(-weights, axis=1, kind="stable")[:, : limit + 1]
+    values = np.take_along_axis(weights, indices, axis=1)
+    tapered = values[:, :limit] - values[:, limit : limit + 1]
+    # An exact tie across the threshold has no preferred influence. Retain the
+    # stable top-k fallback so each vertex still has a nonzero binding.
+    total = tapered.sum(axis=1, keepdims=True)
+    selected = np.where(total > 1e-8, tapered, values[:, :limit])
+    result = np.zeros_like(weights)
+    np.put_along_axis(
+        result,
+        indices[:, :limit],
+        selected / selected.sum(axis=1, keepdims=True),
+        axis=1,
+    )
+    return result
+
+
+def anchor_distal_weights(vertices, rig, weights):
+    """Keep observed foot and hand ends rigid, with a smooth joint transition."""
+    if rig.family != "humanoid":
+        raise ValueError(
+            "distal anchors require a humanoid with observed foot and hand joints"
+        )
+    rest = rest_world(rig)[:, :3, 3]
+    index = {j.joint_id: i for i, j in enumerate(rig.joints)}
+    anchors = np.zeros_like(weights)
+
+    def smoothstep(x):
+        x = np.clip(x, 0, 1)
+        return x * x * (3 - 2 * x)
+
+    for i, joint in enumerate(rig.joints):
+        if joint.semantic not in {"foot_l", "foot_r", "hand_l", "hand_r"}:
+            continue
+        if joint.parent_id is None:
+            raise ValueError("distal joint requires a parent")
+        parent = index[joint.parent_id]
+        segment = rest[i] - rest[parent]
+        length = np.linalg.norm(segment)
+        if length <= 1e-6:
+            raise ValueError("distal joint has a degenerate parent segment")
+        distal = (vertices - rest[i]) @ (segment / length)
+        strength = weights[:, i] + weights[:, parent]
+        mix = smoothstep((distal + length * 0.12) / (length * 0.20))
+        mix *= smoothstep((strength - 0.35) / 0.35)
+        mix *= smoothstep((weights[:, i] - 0.05) / 0.20)
+        anchors[:, i] = mix
+    anchors /= np.maximum(1.0, anchors.sum(axis=1, keepdims=True))
+    return weights * (1.0 - anchors.sum(axis=1, keepdims=True)) + anchors
+
+
+def bind_skin(
+    source, rig, *, method="volume", resolution=64, smoothing_iterations=None
+):
     from .transfer import _binding
 
+    if smoothing_iterations is not None and (
+        method not in {"volume-smooth", "volume-taper"}
+        or not 1 <= smoothing_iterations <= 512
+    ):
+        raise ValueError(
+            "smoothing iterations require a smoothed method and a count from 1 to 512"
+        )
     if hashlib.sha256(source).hexdigest() != rig.source_sha256:
         raise ValueError("rig must identify the exact static surface")
     doc, original = _unpack_glb(source)
@@ -98,7 +162,7 @@ def bind_skin(source, rig, *, method="volume", resolution=64):
     vertices, faces = np.concatenate(vertices), np.concatenate(faces)
     bind = rest_world(rig)
     positions = bind[:, :3, 3]
-    if method in {"volume", "volume-smooth"}:
+    if method in {"volume", "volume-smooth", "volume-taper"}:
         children = rig.children()
         index = {j.joint_id: i for i, j in enumerate(rig.joints)}
         segments = []
@@ -109,9 +173,16 @@ def bind_skin(source, rig, *, method="volume", resolution=64):
         dense, report = segment_weights(
             vertices, faces, np.asarray(segments), resolution=resolution
         )
-        if method == "volume-smooth":
-            dense = smooth_weights(vertices, faces, dense)
-            report["surface_smoothing_iterations"] = 32
+        if method in {"volume-smooth", "volume-taper"}:
+            iterations = smoothing_iterations or (
+                256 if method == "volume-taper" else 32
+            )
+            dense = smooth_weights(vertices, faces, dense, iterations=iterations)
+            report["surface_smoothing_iterations"] = iterations
+        if method == "volume-taper":
+            dense = anchor_distal_weights(vertices, rig, taper_weights(dense))
+            report["continuous_influence_taper"] = True
+            report["distal_anchors"] = True
     elif method == "proximity":
         dense = proximity_weights(rig, bind, vertices)
         report = {}

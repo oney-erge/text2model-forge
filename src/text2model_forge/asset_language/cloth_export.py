@@ -72,7 +72,7 @@ def _normals(vertices, faces):
     return result / np.maximum(np.linalg.norm(result, axis=1, keepdims=True), 1e-12)
 
 
-def bake_cape(program, source, rig, clip, part_id):
+def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
     """Use the existing particle solver, pinning a new cloth mesh to the shoulder joints."""
     part = next((p for p in program.parts if p.id == part_id), None)
     if part is None or part.kind != "cloth":
@@ -149,6 +149,22 @@ def bake_cape(program, source, rig, clip, part_id):
         + inverse[:, None, :3, 3]
     )
     rest_local = vertices - rest[root, :3, 3]
+    surface_report = None
+    if surface_collision:
+        from .cape_collision import repair_cape_surface
+
+        corrected, surface_report = repair_cape_surface(
+            source, rig, clip, local, rest_local, faces, pinned, motion.fps
+        )
+        surface_report["accepted_for_preview"] = (
+            surface_report["max_edge_stretch_fraction"] <= 0.20
+        )
+        if surface_report["accepted_for_preview"]:
+            local = corrected
+            simulated = (
+                np.einsum("tij,tnj->tni", world[:, root, :3, :3], local)
+                + world[:, root, None, :3, 3]
+            )
     rest_normal = _normals(rest_local, faces)
     blob = bytearray(original)
 
@@ -274,6 +290,7 @@ def bake_cape(program, source, rig, clip, part_id):
         "max_morph_displacement_m": float(
             np.linalg.norm(local - rest_local, axis=2).max()
         ),
+        "surface_collision": surface_report,
         "original_geometry_preserved": True,
     }
     return result, report

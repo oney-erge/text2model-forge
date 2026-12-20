@@ -14,7 +14,7 @@ from .cloth_export import bake_cape
 from .pose_fit import fit_pose
 from .props import attach_prop, upright_grip
 from .reference_projection import project_front
-from .rigid_shapes import make_prop
+from .rigid_shapes import PROP_HEIGHT_FRACTIONS, make_prop
 from .skin_import import bind_skin
 from .transfer import append_motion
 
@@ -69,6 +69,10 @@ def build_reference(
     front_axis="+x",
     up_axis="+z",
     weight_method="volume",
+    smoothing_iterations=None,
+    plant_walk=False,
+    floor_subsamples=2,
+    cape_surface_collision=False,
     workspace=None,
     project_id=None,
 ):
@@ -90,7 +94,7 @@ def build_reference(
         or len(props) > 1
         or len(cloth) > 1
         or any(
-            p.shape not in {"staff", "mace"} or p.socket not in {"hand_l", "hand_r"}
+            p.shape not in PROP_HEIGHT_FRACTIONS or p.socket not in {"hand_l", "hand_r"}
             for p in props
         )
     ):
@@ -122,7 +126,9 @@ def build_reference(
         _save(output / "rig.json", rig.model_dump(mode="json"))
         _save(output / "fit.json", fit)
         offsets = {p.id: _grip_offset(points, fit, image, p.socket[-1]) for p in props}
-    skinned, binding = bind_skin(surface, rig, method=weight_method)
+    skinned, binding = bind_skin(
+        surface, rig, method=weight_method, smoothing_iterations=smoothing_iterations
+    )
     _save(output / "skinned.glb", skinned)
     _save(output / "skin.json", binding)
     rig_sha = hashlib.sha256((output / "rig.json").read_bytes()).hexdigest()
@@ -153,15 +159,41 @@ def build_reference(
         )
     from .ground_skin import ground_skin
 
-    clip, ground = ground_skin(skinned, rig, clip, program)
+    contact_report = None
+    if plant_walk:
+        from .walk_contact import plant_walk as solve_walk
+
+        clip, contact_report = solve_walk(skinned, rig, clip, program)
+    clip, ground = ground_skin(skinned, rig, clip, program, subsamples=floor_subsamples)
     _save(output / "ground.json", ground)
+    if contact_report is not None and contact_report["windows"]:
+        from .walk_contact import measure_walk_contacts
+
+        contact_report["delivery"] = measure_walk_contacts(
+            skinned, rig, clip, contact_report["windows"]
+        )
+        contact_report["delivery_subframes"] = measure_walk_contacts(
+            skinned, rig, clip.resampled(clip.fps * 2), contact_report["windows"]
+        )
+        _save(output / "walk-contacts.json", contact_report)
+    from forge_motion.exam_rules import score
+
+    checks = []
+    for phase in result["phases"]:
+        begin = round(phase["start_s"] * clip.fps)
+        end = round(phase["end_s"] * clip.fps)
+        verdict = score(
+            rig, rig.family, phase["action_source"], clip.subset(begin, end + 1)
+        )
+        checks.append({"phase": phase["phase"], **verdict})
+    _save(output / "delivered-motion-checks.json", checks)
     clip.save(output / "motion.npz")
     asset, performance = append_motion(program, skinned, rig, clip)
     _save(output / "animated.glb", asset)
     _save(output / "animation.json", performance)
     attached = []
     for prop in props:
-        donor = make_prop(prop.shape, height * (0.8 if prop.shape == "staff" else 0.43))
+        donor = make_prop(prop.shape, height * PROP_HEIGHT_FRACTIONS[prop.shape])
         _save(output / f"{prop.id}-donor.glb", donor)
         walking = next((s.id for s in program.phases if s.action == "walk"), None)
         rotation = optimization = None
@@ -176,7 +208,14 @@ def build_reference(
     _save(output / "attachments.json", attached)
     cloth_reports = []
     for piece in cloth:
-        asset, report = bake_cape(program, asset, rig, clip, piece.id)
+        asset, report = bake_cape(
+            program,
+            asset,
+            rig,
+            clip,
+            piece.id,
+            surface_collision=cape_surface_collision,
+        )
         cloth_reports.append(report)
     _save(output / "cloth.json", cloth_reports)
     _save(output / "asset.glb", asset)
@@ -215,6 +254,8 @@ def build_reference(
         "bones": len(rig.joints),
         "seconds": performance["duration_seconds"],
         "floor": ground,
+        "walk_contacts": contact_report,
+        "delivered_motion_checks": checks,
         "attachments": attached,
         "cloth": cloth_reports,
         "project_id": project_id if project else None,

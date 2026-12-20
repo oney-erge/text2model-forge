@@ -12,13 +12,42 @@ from .texture_regions import _array
 from .timing import _unpack_glb
 
 
-def measure_floor(data, rig, clip):
+def skin_primitives(data, rig):
+    """Return the aligned skin's homogeneous vertices, rig indices and weights."""
     doc, blob = _unpack_glb(data)
     if len(doc.get("skins", [])) != 1:
         raise ValueError("floor measurement requires one verified skin")
     names = [doc["nodes"][i]["name"] for i in doc["skins"][0]["joints"]]
     lookup = {j.joint_id: i for i, j in enumerate(rig.joints)}
     remap = np.array([lookup[n] for n in names])
+    for n in doc["nodes"]:
+        if n.get("skin") != 0 or "mesh" not in n:
+            continue
+        if any(key in n for key in ("matrix", "translation", "rotation", "scale")):
+            raise ValueError("normalize the skin mesh node before measuring contacts")
+        for p in doc["meshes"][n["mesh"]]["primitives"]:
+            a = p["attributes"]
+            if "JOINTS_1" in a or "WEIGHTS_1" in a:
+                raise ValueError("contact measurement supports four skin influences")
+            xyz = _array(doc, blob, a["POSITION"], 3) @ BASIS.T
+            points = np.column_stack((xyz, np.ones(len(xyz))))
+            slots = _array(doc, blob, a["JOINTS_0"], 4)
+            if np.any(slots < 0) or np.any(slots >= len(remap)):
+                raise ValueError("skin contains an invalid joint index")
+            joints = remap[slots]
+            weights = _array(doc, blob, a["WEIGHTS_0"], 4)
+            if (
+                not np.isfinite(xyz).all()
+                or not np.isfinite(weights).all()
+                or np.any(weights < 0)
+                or not np.allclose(weights.sum(axis=1), 1.0, atol=1e-4)
+            ):
+                raise ValueError("skin weights are not normalized")
+            yield points, joints, weights
+
+
+def measure_floor(data, rig, clip):
+    lookup = {j.joint_id: i for i, j in enumerate(rig.joints)}
     matrices = clip_world(rig, clip) @ np.linalg.inv(rest_world(rig))
     minimum = np.full(clip.frames, np.inf)
     feet = {
@@ -26,35 +55,22 @@ def measure_floor(data, rig, clip):
         for j in rig.joints
         if j.semantic in {"foot_l", "foot_r"}
     }
-    for n in doc["nodes"]:
-        if n.get("skin") != 0 or "mesh" not in n:
-            continue
-        for p in doc["meshes"][n["mesh"]]["primitives"]:
-            a = p["attributes"]
-            xyz = _array(doc, blob, a["POSITION"], 3) @ BASIS.T
-            points = np.column_stack((xyz, np.ones(len(xyz))))
-            joints = remap[_array(doc, blob, a["JOINTS_0"], 4)]
-            weights = _array(doc, blob, a["WEIGHTS_0"], 4)
-            if not np.allclose(weights.sum(axis=1), 1.0, atol=1e-4):
-                raise ValueError("skin weights are not normalized")
-            foot_vertices = {
-                name: (weights * (joints == lookup[name])).sum(axis=1) > 0.35
-                for name in feet
-            }
-            for start in range(0, clip.frames, 8):
-                section = slice(start, start + 8)
-                z = np.einsum(
-                    "tnkj,nk,nj->tn",
-                    matrices[section][:, joints, 2, :],
-                    weights,
-                    points,
-                )
-                minimum[section] = np.minimum(minimum[section], z.min(axis=1))
-                for name, mask in foot_vertices.items():
-                    if mask.any():
-                        feet[name][section] = np.minimum(
-                            feet[name][section], z[:, mask].min(axis=1)
-                        )
+    for points, joints, weights in skin_primitives(data, rig):
+        foot_vertices = {
+            name: (weights * (joints == lookup[name])).sum(axis=1) > 0.35
+            for name in feet
+        }
+        for start in range(0, clip.frames, 8):
+            section = slice(start, start + 8)
+            z = np.einsum(
+                "tnkj,nk,nj->tn", matrices[section][:, joints, 2, :], weights, points
+            )
+            minimum[section] = np.minimum(minimum[section], z.min(axis=1))
+            for name, mask in foot_vertices.items():
+                if mask.any():
+                    feet[name][section] = np.minimum(
+                        feet[name][section], z[:, mask].min(axis=1)
+                    )
     if not np.isfinite(minimum).all() or any(
         not np.isfinite(v).all() for v in feet.values()
     ):
@@ -62,8 +78,14 @@ def measure_floor(data, rig, clip):
     return minimum, feet
 
 
-def ground_skin(data, rig, clip, program, *, clearance=0.001):
-    """Preserve horizontal motion and pose keys; correct the actual body's vertical travel."""
+def ground_skin(data, rig, clip, program, *, clearance=0.001, subsamples=2):
+    """Correct delivered skin clearance at keys and intermediate rotation samples."""
+    if subsamples not in (1, 2, 4):
+        raise ValueError("floor subsamples must be 1, 2 or 4")
+    source_frames = clip.frames
+    source_fps = clip.fps
+    if subsamples > 1:
+        clip = clip.resampled(clip.fps * subsamples)
     floor, _ = measure_floor(data, rig, clip)
     phases, duration = program.motion_phases()
     if abs((clip.frames - 1) / clip.fps - duration) > 1e-5:
@@ -80,13 +102,39 @@ def ground_skin(data, rig, clip, program, *, clearance=0.001):
     roots = clip.root_translation.copy()
     roots[:, 2] += correction
     repaired = replace(clip, root_translation=roots)
-    actual, actual_soles = measure_floor(data, rig, repaired)
+    # Linear root keys do not make the skin's trajectory linear: interpolated
+    # joint rotations can lower a sole between two otherwise valid poses.
+    intermediate = repaired.resampled(clip.fps * 2)
+    sampled_floor, sampled_soles = measure_floor(data, rig, intermediate)
+    needed = np.maximum(0.0, clearance - sampled_floor[1::2])
+    lift = np.zeros(clip.frames)
+    lift[:-1] = needed
+    lift[1:] = np.maximum(lift[1:], needed)
+    roots[:, 2] += lift
+    repaired = replace(clip, root_translation=roots)
+    # A common root translation lifts every vertex uniformly. Interpolation
+    # between the added root keys is linear, even when the joints rotate.
+    sampled_lift = np.empty(intermediate.frames)
+    sampled_lift[::2] = lift
+    sampled_lift[1::2] = (lift[:-1] + lift[1:]) * 0.5
+    final_floor = sampled_floor + sampled_lift
+    actual = final_floor[::2]
+    actual_soles = {name: values[::2] + lift for name, values in sampled_soles.items()}
     return repaired, {
         "status": "unreviewed delivered floor correction",
         "samples": clip.frames,
+        "source_samples": source_frames,
+        "source_fps": source_fps,
+        "verification_samples": intermediate.frames,
+        "verification_fps": intermediate.fps,
         "max_penetration_before_m": float(max(0.0, -floor.min())),
         "max_penetration_after_m": float(max(0.0, -actual.min())),
-        "max_vertical_correction_m": float(abs(correction).max()),
+        "max_interpolated_penetration_before_lift_m": float(
+            max(0.0, -sampled_floor.min())
+        ),
+        "max_interpolated_penetration_after_m": float(max(0.0, -final_floor.min())),
+        "max_interpolated_lift_m": float(lift.max()),
+        "max_vertical_correction_m": float(abs(correction + lift).max()),
         "max_grounded_clearance_m": float(actual[grounded].max())
         if grounded.any()
         else None,

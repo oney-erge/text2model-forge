@@ -11,6 +11,64 @@ from .program import Patch, Program, apply
 from .timing import _pack_glb, _unpack_glb
 
 
+def rigid_node(document, part_id, socket):
+    nodes = document["nodes"]
+    matches = [i for i, node in enumerate(nodes) if node.get("name") == part_id]
+    if len(matches) != 1:
+        raise ValueError("expected a unique separately mounted prop node")
+    i = matches[0]
+    node = nodes[i]
+    parents = [n for n in nodes if i in n.get("children", [])]
+    if (len(parents) != 1 or parents[0].get("name") != socket or "mesh" not in node
+            or "skin" in node or node.get("children") or "matrix" in node or node.get("extensions")):
+        raise ValueError("prop is not a separately mounted rigid mesh")
+    if any(c["target"].get("node") == i for animation in document.get("animations", []) for c in animation["channels"]):
+        raise ValueError("prop has its own animated transform")
+    scale = node.get("scale", [1, 1, 1])
+    if not np.allclose(scale, scale[0]) or not np.isfinite(scale).all() or scale[0] <= 0:
+        raise ValueError("prop scale must be positive and uniform")
+    return i, node
+
+
+def construct_socket_donor(program: Program, source: bytes, part_id: str):
+    """Build a supported rigid shape in the existing measured prop's grip frame."""
+    from .rig_import import _world_matrices
+    from .rigid_shapes import PROP_HEIGHT_FRACTIONS, make_prop
+    from .texture_regions import _array
+
+    part = next((p for p in program.parts if p.id == part_id), None)
+    if part is None or part.kind != "rigid_held" or part.shape not in PROP_HEIGHT_FRACTIONS:
+        raise ValueError("requested shape has no rigid held-prop constructor")
+    doc, blob = _unpack_glb(source)
+    nodes = doc["nodes"]
+    _, old = rigid_node(doc, part_id, part.socket)
+    _, world = _world_matrices(nodes)
+    heights = []
+    for i, node in enumerate(nodes):
+        if "skin" not in node or "mesh" not in node:
+            continue
+        for primitive in doc["meshes"][node["mesh"]]["primitives"]:
+            points = _array(doc, blob, primitive["attributes"]["POSITION"], 3)
+            heights.append(points @ world[i, 1, :3] + world[i, 1, 3])
+    if not heights:
+        raise ValueError("prop sizing requires the measured body surface")
+    height = float(np.ptp(np.concatenate(heights)))
+    length = height * PROP_HEIGHT_FRACTIONS[part.shape]
+    static = make_prop(part.shape, length)
+    donor, binary = _unpack_glb(static)
+    mesh = next(n["mesh"] for n in donor["nodes"] if "mesh" in n)
+    donor["nodes"] = [
+        {"name": part_id, "mesh": mesh, "translation": old.get("translation", [0., 0., 0.]),
+         "rotation": old.get("rotation", [0., 0., 0., 1.]), "scale": [1., 1., 1.],
+         "extras": {"shape": part.shape, "source_sha256": hashlib.sha256(static).hexdigest()}},
+        {"name": part.socket, "children": [0]},
+    ]
+    donor["scenes"] = [{"nodes": [1]}]
+    donor["scene"] = 0
+    donor["asset"].setdefault("extras", {})["revision"] = program.revision
+    return _pack_glb(donor, binary)
+
+
 def replace_prop(program: Program, patch: Patch, source: bytes, donor: bytes, donor_program: Program, part_id: str):
     child = apply(program, patch)
     old_parts = {part.id: part for part in program.parts}
@@ -32,26 +90,8 @@ def replace_prop(program: Program, patch: Patch, source: bytes, donor: bytes, do
     if replacement["asset"].get("extras", {}).get("revision") != donor_program.revision:
         raise ValueError("donor does not carry the offered program revision")
 
-    def selected(document):
-        nodes = document["nodes"]
-        matches = [i for i, node in enumerate(nodes) if node.get("name") == part_id]
-        if len(matches) != 1:
-            raise ValueError("expected a unique separately mounted prop node")
-        i = matches[0]
-        node = nodes[i]
-        parents = [n for n in nodes if i in n.get("children", [])]
-        if (len(parents) != 1 or parents[0].get("name") != old.socket or "mesh" not in node
-                or "skin" in node or node.get("children") or "matrix" in node or node.get("extensions")):
-            raise ValueError("prop is not a separately mounted rigid mesh")
-        if any(c["target"].get("node") == i for animation in document.get("animations", []) for c in animation["channels"]):
-            raise ValueError("prop has its own animated transform")
-        scale = node.get("scale", [1, 1, 1])
-        if not np.allclose(scale, scale[0]) or not np.isfinite(scale).all() or scale[0] <= 0:
-            raise ValueError("prop scale must be positive and uniform")
-        return i, node
-
-    index, original_node = selected(doc)
-    _, donor_node = selected(replacement)
+    index, original_node = rigid_node(doc, part_id, old.socket)
+    _, donor_node = rigid_node(replacement, part_id, old.socket)
     for name, default in (("translation", [0, 0, 0]), ("rotation", [0, 0, 0, 1])):
         if not np.allclose(original_node.get(name, default), donor_node.get(name, default), atol=1e-6):
             raise ValueError("donor and target grip frames differ")

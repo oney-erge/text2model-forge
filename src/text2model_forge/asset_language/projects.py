@@ -393,7 +393,7 @@ class ProgramProject:
         return self._publish(revision, data, generation)
 
     def _edit_bound(self, parent, data, patch, expected):
-        from .bindings import annotate_program, refresh
+        from .bindings import annotate_program, discover, refresh
 
         program = parent.program
         bindings = parent.active_bindings()
@@ -401,12 +401,24 @@ class ProgramProject:
         for operation in patch.edits:
             step = Patch(base=program.revision, edits=[operation])
             child = apply(program, step)
+            if isinstance(operation, SetPart) and operation.op == "shape":
+                from .props import construct_socket_donor, replace_prop
+
+                donor = construct_socket_donor(child, data, operation.part)
+                data, report = replace_prop(program, step, data, donor, child, operation.part)
+                bindings = refresh([b for b in bindings if not isinstance(b, (Selection, Region)) or b.part != operation.part],
+                                   child.revision, data)
+                discovered, _ = discover(child, data)
+                bindings.extend(b for b in discovered if isinstance(b, (Selection, Region)) and b.part == operation.part)
+                receipts.append(report)
+                program = child
+                continue
             if isinstance(operation, Retime):
                 selected = [b for b in bindings if isinstance(b, Interval) and b.phase == operation.phase]
             elif isinstance(operation, SetPart) and operation.op == "paint":
                 selected = [b for b in bindings if isinstance(b, (Selection, Region)) and b.part == operation.part]
             else:
-                raise ValueError("bound edit requires a material or interval binding")
+                raise ValueError("bound edit requires a material, interval or supported rigid prop binding")
             if not selected:
                 raise ValueError("requested edit has no resolved binding")
             changed_interval = None
@@ -557,11 +569,22 @@ class ProgramProject:
             revision, data = self._read_revision(head.selected)
             children = [r for r in head.revisions if self._read_manifest(r).parent == head.selected]
             action_preview = None
-            if revision.backend == "bound" and revision.program.phases:
+            replaceable_parts = []
+            if revision.backend == "bound":
+                from .props import rigid_node
+
+                doc, _ = _unpack_glb(data)
+                if revision.bindings is not None and doc.get("skins"):
+                    for part in revision.program.parts:
+                        if part.kind == "rigid_held":
+                            try:
+                                rigid_node(doc, part.id, part.socket)
+                            except ValueError:
+                                continue
+                            replaceable_parts.append(part.id)
                 intervals = [b for b in revision.active_bindings() if isinstance(b, Interval)]
-                if ({b.phase for b in intervals} == {p.id for p in revision.program.phases}
+                if (revision.program.phases and {b.phase for b in intervals} == {p.id for p in revision.program.phases}
                         and len({b.clip for b in intervals}) == 1 and len({b.joint for b in intervals}) == 1):
-                    doc, _ = _unpack_glb(data)
                     phases, _ = revision.program.motion_phases()
                     animation = next((a for a in doc.get("animations", []) if a.get("name") == intervals[0].clip), {})
                     if animation.get("extras", {}).get("motion_phases") == [p.model_dump(mode="json") for p in phases]:
@@ -573,6 +596,7 @@ class ProgramProject:
                     "parent": revision.parent, "children": children, "receipt": revision.report,
                     "observations": revision.observations, "glb_sha256": revision.glb_sha256,
                     "action_preview": action_preview,
+                    "replaceable_parts": replaceable_parts,
                     "status": "unreviewed_preview"}
 
     def export(self, destination: Path, generation: int):

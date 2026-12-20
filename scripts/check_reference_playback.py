@@ -10,6 +10,19 @@ from pathlib import Path
 import bpy
 import numpy as np
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+
+def inside_surface(tree, point):
+    """Odd ray crossing for a closed evaluated triangle surface."""
+    origin = Vector(point)
+    direction = Vector((1.0, 0.137, 0.071)).normalized()
+    for hits in range(64):
+        hit, _, _, _ = tree.ray_cast(origin, direction)
+        if hit is None:
+            return bool(hits % 2)
+        origin = hit + direction * 1e-5
+    raise ValueError("cloth collision ray did not exit the body surface")
 
 
 def activate(owner, name):
@@ -61,6 +74,8 @@ def run(args):
         raise ValueError("missing rigid prop or socket")
     if cape:
         activate(cape.data.shape_keys, args.clip)
+    if args.cloth_collision and cape is None:
+        raise ValueError("cloth collision check requires a cloth object")
     deps = bpy.context.evaluated_depsgraph_get()
 
     def evaluated(obj):
@@ -77,11 +92,52 @@ def run(args):
         lengths = np.linalg.norm(base[edges[:, 0]] - base[edges[:, 1]], axis=1)
         valid = lengths > 1e-5
         rest_edges.append((edges[valid], lengths[valid]))
+    contact_windows = []
+    foot_sites = {}
+    if args.contacts:
+        windows = json.loads(args.contacts.read_text(encoding="utf-8"))["windows"]
+        for name in sorted({window["foot"] for window in windows}):
+            measured = []
+            for mesh_id, mesh in enumerate(meshes):
+                group = mesh.vertex_groups.get(name)
+                if group is None:
+                    continue
+                for vertex in mesh.data.vertices:
+                    if any(
+                        g.group == group.index and g.weight > 0.35
+                        for g in vertex.groups
+                    ):
+                        # The aligned reference skin imports its bind vertices in
+                        # Blender Z-up coordinates. The armature's animated parent
+                        # transform must not change which rest vertices form a sole.
+                        measured.append((mesh_id, vertex.index, tuple(vertex.co)))
+            if len(measured) < 3:
+                raise ValueError(f"no independent foot surface for {name}")
+            positions = np.array([v[2] for v in measured])
+            _, unique = np.unique(np.round(positions, 6), axis=0, return_index=True)
+            positions = positions[unique]
+            sites = [(measured[i][0], measured[i][1]) for i in unique]
+            sole = positions[:, 2] <= np.quantile(positions[:, 2], 0.15)
+            foot_sites[name] = (sites, sole)
+        contact_windows = [
+            {**window, "positions": [], "heights": []} for window in windows
+        ]
     floor = []
     stretch = []
     grips = []
     angles = []
     cloth = []
+    cloth_collision = []
+    body_faces = (
+        [np.array([tuple(p.vertices) for p in mesh.data.polygons]) for mesh in meshes]
+        if args.cloth_collision
+        else []
+    )
+    cape_faces = (
+        np.array([tuple(p.vertices) for p in cape.data.polygons])
+        if args.cloth_collision
+        else None
+    )
     root_initial = None
     cloth_initial = None
     grip_initial = None
@@ -94,6 +150,12 @@ def run(args):
         if root_initial is None:
             root_initial = root
         coordinates = [evaluated(o) for o in meshes]
+        for window in contact_windows:
+            if window["start_s"] - 1e-6 <= t <= window["end_s"] + 1e-6:
+                sites, sole = foot_sites[window["foot"]]
+                foot = np.array([coordinates[m][v] for m, v in sites])
+                window["positions"].append(foot[sole, :2].mean(axis=0))
+                window["heights"].append(float(foot[:, 2].min()))
         floor.append(min(float(points[:, 2].min()) for points in coordinates))
         deviation = []
         for points, (edges, lengths) in zip(coordinates, rest_edges):
@@ -118,10 +180,28 @@ def run(args):
             )
             angles.append(min(angle, 360.0 - angle))
         if cape:
-            points = evaluated(cape) - root
+            posed_cape = evaluated(cape)
+            points = posed_cape - root
             if cloth_initial is None:
                 cloth_initial = points.copy()
             cloth.append(float(np.linalg.norm(points - cloth_initial, axis=1).max()))
+            if args.cloth_collision:
+                cape_tree = BVHTree.FromPolygons(
+                    posed_cape.tolist(), cape_faces.tolist(), all_triangles=True
+                )
+                depth = 0.0
+                overlaps = 0
+                for coordinates_body, faces in zip(coordinates, body_faces):
+                    tree = BVHTree.FromPolygons(
+                        coordinates_body.tolist(), faces.tolist(), all_triangles=True
+                    )
+                    overlaps += len(tree.overlap(cape_tree))
+                    for point in posed_cape:
+                        if inside_surface(tree, point):
+                            location, _, _, distance = tree.find_nearest(Vector(point))
+                            if location is not None:
+                                depth = max(depth, float(distance))
+                cloth_collision.append((float(t), overlaps, depth))
     report = {
         "source_sha256": hashlib.sha256(args.source.read_bytes()).hexdigest(),
         "samples": count,
@@ -134,6 +214,38 @@ def run(args):
         "max_grip_angle_deg": max(angles, default=None),
         "max_cloth_displacement_m": max(cloth, default=None),
     }
+    if contact_windows:
+        records = []
+        for window in contact_windows:
+            points = np.asarray(window.pop("positions"))
+            heights = np.asarray(window.pop("heights"))
+            if not len(points):
+                raise ValueError("contact window has no playback sample")
+            records.append(
+                {
+                    **window,
+                    "samples": len(points),
+                    "max_slip_m": float(
+                        np.linalg.norm(points - points[0], axis=1).max()
+                    ),
+                    "max_clearance_error_m": float(abs(heights - 0.001).max()),
+                }
+            )
+        report["walk_contacts"] = {
+            "windows": records,
+            "max_slip_m": max(r["max_slip_m"] for r in records),
+            "max_clearance_error_m": max(r["max_clearance_error_m"] for r in records),
+        }
+    if cloth_collision:
+        worst = max(cloth_collision, key=lambda row: row[2])
+        report["cloth_body_collision"] = {
+            "samples": len(cloth_collision),
+            "frames_with_triangle_overlap": sum(row[1] > 0 for row in cloth_collision),
+            "max_overlapping_triangle_pairs": max(row[1] for row in cloth_collision),
+            "frames_with_interior_vertices": sum(row[2] > 0 for row in cloth_collision),
+            "max_vertex_interior_depth_m": worst[2],
+            "worst_depth_time_s": worst[0],
+        }
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "playback.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"
@@ -196,6 +308,8 @@ if __name__ == "__main__":
     parser.add_argument("--prop")
     parser.add_argument("--socket")
     parser.add_argument("--cloth")
+    parser.add_argument("--contacts", type=Path)
+    parser.add_argument("--cloth-collision", action="store_true")
     parser.add_argument("--render-frames", type=int, default=0)
     parser.add_argument("--out", type=Path, required=True)
     run(parser.parse_args(sys.argv[sys.argv.index("--") + 1 :]))

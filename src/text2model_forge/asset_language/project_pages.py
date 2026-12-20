@@ -108,6 +108,7 @@ def detail_page(project, project_id, csrf, phase=""):
     binding_note = ""
     if current["backend"] == "bound":
         items = [html.escape(b["phase"] if b["kind"] == "interval" else b["part"]) for b in current["bindings"]]
+        items += [html.escape(part + " shape") for part in current.get("replaceable_parts", [])]
         binding_note = '<p>Bound import · Editable: ' + ", ".join(dict.fromkeys(items)) + '</p>'
     body = (
         '<section class="card hero"><a href="/programs">Editable assets</a>'

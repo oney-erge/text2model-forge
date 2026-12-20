@@ -64,6 +64,7 @@ def register(subparsers) -> None:
     cape.add_argument("--rig", type=Path, required=True)
     cape.add_argument("--motion", type=Path, required=True)
     cape.add_argument("--part", required=True)
+    cape.add_argument("--surface-collision", action="store_true")
     cape.add_argument("--out", type=Path, required=True)
     reference = verbs.add_parser("build-reference", help="build a measured humanoid from a construction image and its reconstruction")
     reference.add_argument("program", type=Path)
@@ -74,7 +75,11 @@ def register(subparsers) -> None:
     reference.add_argument("--height", type=float, default=1.8)
     reference.add_argument("--front-axis", default="+x")
     reference.add_argument("--up-axis", default="+z")
-    reference.add_argument("--weights", choices=("volume", "volume-smooth", "proximity"), default="volume")
+    reference.add_argument("--weights", choices=("volume", "volume-smooth", "volume-taper", "proximity"), default="volume")
+    reference.add_argument("--skin-smoothing-iterations", type=int, help="surface weight diffusion iterations, from 1 to 512")
+    reference.add_argument("--plant-walk", action="store_true", help="solve observed skinned sole contacts during walks")
+    reference.add_argument("--floor-subsamples", type=int, choices=(1, 2, 4), default=2)
+    reference.add_argument("--cape-surface-collision", action="store_true")
     reference.add_argument("--workspace", type=Path)
     reference.add_argument("--id")
     reference.add_argument("--out", type=Path, required=True)
@@ -346,7 +351,8 @@ def _run(args):
         from .cloth_export import bake_cape
 
         data, receipt = bake_cape(read(args.program), args.source.read_bytes(),
-                                  ArticulationSpec.model_validate_json(args.rig.read_bytes()), MotionClip.load(args.motion), args.part)
+                                  ArticulationSpec.model_validate_json(args.rig.read_bytes()), MotionClip.load(args.motion), args.part,
+                                  surface_collision=args.surface_collision)
         _write(args.out, data)
         return receipt
     if args.verb == "build-reference":
@@ -356,7 +362,10 @@ def _run(args):
             raise ValueError("workspace and project ID must be supplied together")
         return build_reference(read(args.program), args.source.read_bytes(), args.image, args.landmarks, args.out,
                                atlas=args.atlas, height=args.height, front_axis=args.front_axis, up_axis=args.up_axis,
-                               weight_method=args.weights, workspace=args.workspace, project_id=args.id)
+                               weight_method=args.weights, smoothing_iterations=args.skin_smoothing_iterations,
+                               plant_walk=args.plant_walk, floor_subsamples=args.floor_subsamples,
+                               cape_surface_collision=args.cape_surface_collision,
+                               workspace=args.workspace, project_id=args.id)
     if args.verb == "project":
         from .projects import ProgramProject
 

@@ -144,6 +144,7 @@ def parse_patch(text: str) -> Patch:
 def exact_edit(program: Program, request: str) -> Patch | None:
     """Handle direct, quantified edits without spending a model call or dropping clauses."""
     from .program import apply
+    from .rigid_shapes import PROP_HEIGHT_FRACTIONS
 
     colors = {"red":"#bf252c", "blue":"#285ec2", "green":"#297c47", "black":"#202020", "white":"#eeeeee",
               "gold":"#c99939", "silver":"#b5bec6", "purple":"#7436a5", "orange":"#dc6526"}
@@ -151,9 +152,18 @@ def exact_edit(program: Program, request: str) -> Patch | None:
     phases = {p.id for p in program.phases}
     edits = []
     for clause in re.split(r"\s*(?:;|\band\b)\s*", request.strip().lower().rstrip(".")):
+        shape = re.fullmatch(r"(?:replace (?:the )?([a-z][a-z0-9_.-]*) with|make (?:the )?([a-z][a-z0-9_.-]*)) (?:an? |the )?([a-z][a-z0-9_.-]*)", clause)
         paint = re.fullmatch(r"(?:make (?:the )?|paint (?:the )?)([a-z][a-z0-9_.-]*) (#[0-9a-f]{6}|[a-z]+)", clause)
         rate = re.fullmatch(r"(?:rate|set the rate of) ([a-z][a-z0-9_.-]*) (?:to )?([0-9]+(?:\.[0-9]+)?)", clause)
-        if paint:
+        if shape and shape[3] in PROP_HEIGHT_FRACTIONS:
+            name = shape[1] or shape[2]
+            matches = [p for p in program.parts if p.id == name and p.kind == "rigid_held"]
+            if not matches:
+                matches = [p for p in program.parts if p.shape.lower() == name and p.kind == "rigid_held"]
+            if len(matches) != 1 or matches[0].shape == shape[3]:
+                return None
+            edits.append(SetPart(op="shape", part=matches[0].id, value=shape[3]))
+        elif paint:
             part, color = paint.groups()
             if part not in parts or color not in colors and not color.startswith("#"):
                 return None

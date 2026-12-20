@@ -288,7 +288,7 @@ Run the [CPU adapter](../resources/adapters/triposr_cpu.py) using a separate Pyt
 ```powershell
 python resources/adapters/triposr_cpu.py body.png --source-root $triposr --weights $weights --out meshes --resolution 128 192 256 --threads 8
 python resources/adapters/pose_landmarks.py body.png --pose-model $poseModel --face-model $faceModel --out landmarks.json
-python -m text2model_forge program build-reference mage.forge --source meshes/mesh-256.glb --image body.png --landmarks landmarks.json --front-axis +x --up-axis +z --weights volume-smooth --out reference-build --workspace $workspace --id mage
+python -m text2model_forge program build-reference mage.forge --source meshes/mesh-256.glb --image body.png --landmarks landmarks.json --front-axis +x --up-axis +z --weights volume-taper --plant-walk --floor-subsamples 2 --out reference-build --workspace $workspace --id mage
 ```
 
 An example of the program that controls the resulting build follows. It uses the normalized humanoid `hand_r` and `chest` IDs. The cape color is explicit. The body paint comes from the reference image. A new action or different part behavior must be supported by the typed worker and assembly executor.
@@ -304,19 +304,19 @@ phase crossing walk body 2 1 "Walk forward"
 phase leap jump body 1.6 1 "Jump"
 ```
 
-`build-reference` records the projected image, fitted rig, skin weights, authored motion, delivered floor correction, rigid attachment and cloth diagnostics as separate receipts. `asset.glb` holds the continuous animation. `actions.glb` and `in-place.glb` provide the callable phase packages plus their JSON manifests. The workspace and project ID are optional together. The default `volume` preserves the first experiment, while `volume-smooth` reduces measured surface discontinuities on the development mage. The alternate `proximity` method is available for comparison. The receipts are unreviewed, and a native engine import and quality review remain required.
+`build-reference` records the projected image, fitted rig, skin weights, authored motion, delivered floor correction, rigid attachment and cloth diagnostics as separate receipts. `asset.glb` holds the continuous animation. `actions.glb` and `in-place.glb` provide the callable phase packages plus their JSON manifests. The workspace and project ID are optional together. The default `volume` preserves the first binding experiment. `volume-smooth` diffuses voxel discontinuities, and `volume-taper` also removes abrupt influence changes and adds distal hand/foot anchors. Set `--skin-smoothing-iterations` between 1 and 512 to compare the amount of diffusion. The alternate `proximity` method is also available. `--plant-walk` adds the observed support windows and inverse kinematics receipt, and `--floor-subsamples` selects the floor-check resolution multiplier. The optional `--cape-surface-collision` adds a rear triangle-surface correction subject to its stretch check. The receipts are unreviewed, and a native engine import and quality review remain required.
 
 The bound project supports multiple material and motion bindings, and can be imported from an existing GLB using `program project import-auto`. An explicit `Region` binding selects UV triangles and names protected regions; it is appropriate only when the UV correspondence and overlap checks are satisfied. Named plain materials can be changed without repainting the rest of the surface. A texture region edit clones the image and material and checks protected texels. Use `show` to inspect the selected program, bindings and generation before applying a change.
 
 ```powershell
 python -m text2model_forge program project --workspace $workspace --id mage show
-python -m text2model_forge program project --workspace $workspace --id mage ask "make cape blue and rate crossing 0.75" --generation 0
+python -m text2model_forge program project --workspace $workspace --id mage ask "make cape blue and replace staff with mace and rate crossing 0.75" --generation 0
 python -m text2model_forge program project --workspace $workspace --id mage export --generation 1 --out edited.glb
 python -m text2model_forge program project --workspace $workspace --id mage undo --generation 1
 python -m text2model_forge program project --workspace $workspace --id mage redo --generation 2
 ```
 
-For a prepared rigid prop, `program attach` mounts a static donor at the program socket, with an optional measured offset and an upright-phase adjustment based on the rig and motion. `program project replace` takes a patch, donor GLB, donor program and part ID, and checks that the donor's grip frame matches the receiving asset. `program bake-cape` produces pinned cloth morphs from the rig and motion. A timing edit can retime the baked morphs and joints. A physically validated edited cape requires a new simulation at the changed motion speed.
+For a prepared rigid prop, `program attach` mounts a static donor at the program socket, with an optional measured offset and an upright-phase adjustment based on the rig and motion. `program project replace` takes a patch, donor GLB, donor program and part ID, and checks that the donor's grip frame matches the receiving asset. For separately mounted held equipment with a measured body, an ordinary `shape` edit or direct text request can construct a staff, mace, sword or flamberge in the existing socket frame. The scope check preserves unrelated skin and animation bytes. `program bake-cape` produces pinned cloth morphs from the rig and motion, with optional `--surface-collision`. A timing edit can retime the baked morphs and joints. A physically validated edited cape requires a new simulation at the changed motion speed.
 
 The local vision repair command receives a supplied render and an explicit color goal, and only commits an improving bound material edit. Supply a render of the selected revision. The receipt records both the render and asset digests; automatic rendering and binding those two digests is a remaining integration task. The `--endpoint` must be loopback when provided.
 
