@@ -101,9 +101,13 @@ def unload_reader(url: str = "http://127.0.0.1:11434") -> None:
 
 def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = (1, 2, 3), device: str = "cpu",
                      wording_file: Path | None = None, checkpoint: str | None = None, only: list[str] | None = None,
-                     reader: bool = False, ask=None, cfg: float = 3.0, log=print) -> dict:
+                     reader: bool = False, ask=None, cfg: float = 3.0, reader_model: Path | None = None, log=print) -> dict:
     from .train import generate_batch, load_generator
 
+    if reader_model is not None:                  # the stand-alone reader (reader_small) in place of the 9B
+        from .reader_small import SmallReader
+
+        reader, ask = True, SmallReader.load(Path(reader_model)).ask
     root = data_root() / "train"
     wording = json.loads((wording_file or root / "exam-wording-v1/wording.json").read_text(encoding="utf-8"))
     exam, rigs, refused = load_exam_set(root / "exam-set-v1")
@@ -119,14 +123,16 @@ def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = 
     started = time.monotonic()
     partial = "" if not only and len(seeds) == 3 else f"-{'+'.join(only or ['all'])}-seeds{''.join(map(str, seeds))}"
     guided = "" if cfg == 3.0 else f"-cfg{cfg:g}"                # the usual guidance keeps the usual file name
-    out = run / "exam" / f"wording-{split}{partial}{'-reader2' if reader else ''}{guided}.json"
+    kind = "-small" if reader_model is not None else "-reader2" if reader else ""
+    out = run / "exam" / f"wording-{split}{partial}{kind}{guided}.json"
     settings = {"run": run.name, "checkpoint": path.name, "split": split, "wording_version": wording["version"],
                 "seeds": list(seeds), "rigs": only, "device": device, "distinct_training_sentences": len(seen),
-                **({"reader": "any-step-v2"} if reader else {}), **({"cfg": cfg} if cfg != 3.0 else {})}
+                **({"reader": "small:" + Path(reader_model).name if reader_model is not None else "any-step-v2"} if reader else {}),
+                **({"cfg": cfg} if cfg != 3.0 else {})}
     readings: dict = {}
     if reader:
         readings = read_sentences(cases, ask)
-        if ask is None:
+        if ask is None:                           # the 9B was the reader: give its memory back to the motion model
             unload_reader()
     rows = []
     if out.exists():
@@ -169,11 +175,13 @@ def main() -> None:
     parser.add_argument("--rigs", nargs="+")
     parser.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3])
     parser.add_argument("--cfg", type=float, default=3.0, help="guidance strength of the sampler (3 is the usual)")
+    parser.add_argument("--reader-model", type=Path, help="a folder made by reader_small train: read the sentences with it, not the 9B")
     parser.add_argument("--reader", action="store_true",
                         help="send each sentence through the local 9B reader first, as the product does")
     args = parser.parse_args()
     run_wording_exam(args.run, split=args.split, device=args.device, checkpoint=args.checkpoint, only=args.rigs,
-                     seeds=tuple(args.seeds), reader=args.reader, cfg=args.cfg)
+                     seeds=tuple(args.seeds), reader=args.reader, cfg=args.cfg,
+                     reader_model=args.reader_model)
 
 
 if __name__ == "__main__":

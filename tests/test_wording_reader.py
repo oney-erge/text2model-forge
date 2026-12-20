@@ -77,3 +77,34 @@ def test_when_the_asked_action_is_one_of_the_steps_read_that_step_is_examined() 
     got = W.read_sentences([leap, wave], lambda *a: two)
     assert got[("humanoid", leap["prompt"])]["read_as"] == "jump" and got[("humanoid", leap["prompt"])]["steps"] == ["crouch", "jump"]
     assert got[("humanoid", wave["prompt"])]["read_as"] == "crouch"          # not among the steps: the first is examined
+
+
+def test_the_stand_alone_reader_stands_in_for_the_9b_and_keeps_its_own_file(tmp_path, monkeypatch) -> None:
+    from forge_motion import reader_small
+
+    root = tmp_path / "train"
+    (root / "exam-wording-v1").mkdir(parents=True)
+    (root / "exam-wording-v1/wording.json").write_text(json.dumps(
+        {"version": "v1", "dev": {"humanoid": {"turn": ["A person pivots."]}}}), encoding="utf-8")
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache/index.json").write_text(json.dumps({"window": 4, "clips": []}), encoding="utf-8")
+    (tmp_path / "rig.json").write_text("{}", encoding="utf-8")
+    exam = {"rigs": [{"id": "warrior", "family": "humanoid"}], "prompts": {"humanoid": {"turn": "A person turns around."}}}
+    sent: list[str] = []
+    monkeypatch.setattr(W, "data_root", lambda: tmp_path)
+    monkeypatch.setattr(W, "load_exam_set", lambda _: (exam, {"warrior": tmp_path / "rig.json"}, []))
+    monkeypatch.setattr(W, "ArticulationSpec", SimpleNamespace(model_validate_json=lambda _: SimpleNamespace()))
+    monkeypatch.setattr("forge_motion.train.load_generator", lambda run, checkpoint, device: (
+        None, {"cache": str(tmp_path / "cache"), "licence": {"use": "test"}}, None, Path("latest.pt")))
+    monkeypatch.setattr("forge_motion.train.generate_batch", lambda model, meta, stats, requests, **kw: (
+        sent.extend(r["prompt"] for r in requests), np.zeros((len(requests), 4, 1, 12)))[1])
+    monkeypatch.setattr(W, "features_to_clip", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(W, "score", lambda spec, family, action, clip: {"pass": True})
+    asked: list[str] = []
+    monkeypatch.setattr(reader_small.SmallReader, "load", classmethod(lambda cls, folder: SimpleNamespace(
+        ask=lambda system, user, schema: (asked.append(user), _answer("turn"))[1])))
+    monkeypatch.setattr(W, "unload_reader", lambda *a, **k: pytest.fail("there was no 9B to unload"))
+    result = W.run_wording_exam(tmp_path / "run", seeds=(1,), reader_model=tmp_path / "reader", log=lambda _: None)
+    assert set(sent) == {known_sentence("humanoid", "turn")} and all(user.startswith("Body: humanoid. Request: ") for user in asked)
+    assert (tmp_path / "run/exam/wording-dev-all-seeds1-small.json").is_file()
+    assert result["reader"] == "small:reader" and [row["read_as"] for row in result["rows"]] == ["turn", "turn"]
