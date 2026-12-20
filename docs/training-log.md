@@ -7,6 +7,32 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**19 December, 22:00: T1 on two unseen fused characters. The body fault was the warrior's armour; the weapon score
+swings between seeds.** The generator's fused knight (sword and shield) and dwarf (axe) from the `w6p4` runs, never in
+training, weapon and shield points labelled by position with the gripping hand left out (AI labels,
+`t2mf-p5/unseen/`). Five samples of 8,192 points. Screen as for the warrior: weapon at least 50%, body at most 10%.
+
+| Checkpoint | Knight sword, body | Dwarf axe, body |
+| --- | --- | --- |
+| v3 seed 0 | 92%, 0.5% | 48%, 0.0% |
+| v3 seed 1 | 33%, 0.0% | 64%, 0.0% |
+| v2 seed 0, step 4,000 | 83%, 0.3% | 48%, 0.1% |
+| v2 seed 1, step 4,000 | 84%, 0.0% | 77%, 1.0% |
+
+- **No model calls these bodies rigid** (at most 1%), v2 included. v3's gain is real on the armoured warrior and does not
+  show here. The knight's shield is found 88-99% of the time.
+- **One seed can lose a weapon** (33% on the knight's sword). Averaging class probabilities, chosen before looking:
+
+| v3 reading | Warrior sword, body | Knight sword, body | Dwarf axe, body |
+| --- | --- | --- | --- |
+| seed 0 / seed 1 | 86%, 4.9% / 68%, 3.2% | 88%, 0.6% / 32%, 0% | 44%, 0.1% / 72%, 0% |
+| both seeds | 83%, 3.4% | 82%, 0% | 49%, 0% |
+| both seeds, 8 turns about the vertical | **51%, 2.0%** | **80%, 0%** | **55%, 0%** |
+
+The last row is the only v3 reading that passes all three, barely on the warrior's sword. v2 read the same way calls 43% of
+the warrior's body rigid. **Decision: if T1 is used, it is v3, both seeds, eight turns. It finds only 50-80% of a fused
+weapon's points, so it stays a fallback; weapons made on their own do not need it.**
+
 **19 December, 21:54: T1 v3 passes the warrior screen with both control seeds.** Recipe `t1-d4c`, 4,000 steps, warrior
 read on five point samples at each selected checkpoint (weapon recall and body error on validation statues first).
 
