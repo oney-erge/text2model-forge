@@ -220,7 +220,10 @@ class PowerHold:
     def update(self, mean_w: float | None) -> float:
         if mean_w is not None:
             if mean_w > self.target:
-                self.pause_ms = min(self.pause_ms + self.step, self.most)
+                # Far over the target it ramps faster: at one step a reading, a run starting 100 W over averaged more
+                # than the guard's limit for its first minutes (19 December).
+                far = max(1.0, (mean_w - self.target - 40.0) / 8.0)
+                self.pause_ms = min(self.pause_ms + self.step * far, self.most)
             elif mean_w < self.target - 10:
                 self.pause_ms = max(self.pause_ms - self.step, 0.0)
         return self.pause_ms
@@ -252,6 +255,10 @@ def cap_memory(cap_gib: float, device: str = "cuda") -> None:
 def _wait_reason(run: Path, *, min_free_gib: float, max_temp: float, min_disk_gib: float, device: str) -> str | None:
     if (run / "PAUSE").exists():
         return "paused: remove PAUSE to continue"
+    # A file of the machine's that asks running jobs to wait (a power or temperature guard's), named by the caller.
+    held = os.environ.get("FORGE_HOLD_FILE")
+    if held and Path(held).exists():
+        return f"waiting: held by {held}"
     if min_free_gib and torch.cuda.is_available() and gpu_free_gib(device) < min_free_gib:
         return f"waiting: under {min_free_gib:.0f} GiB free on the GPU (another process holds it)"
     if max_temp:
