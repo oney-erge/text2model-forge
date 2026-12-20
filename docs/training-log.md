@@ -28,8 +28,8 @@ The owner left these calls to the reviewer on 19 December.
   windows from 2 performances**; dragon glide, dragon dive and bird glide one performance each; wave 25 performances, run 23;
   turn 295 performances. So falls and glides lack data, and turns have data but slide. More steps fix neither: after the
   wording comparison the next T2 work is falls and glides from cleared sources, and a planted-turn check.
-- **Power.** The first T2 cell held 453-468 W for 38 minutes with its hold at the old 30 ms limit; the GPU guard's pause
-  only stopped new processes. Stopped at step 19,440 and resumed on the same weights with a hold of up to 80 ms and the
+- **Power.** The first T2 cell read 439-471 W with its hold at the old 30 ms limit. The GPU guard asked for a pause for 32
+  of the 38 minutes from 19:56 to 20:34 (5-minute mean at 450-453 W), and its pause only stopped new processes. Stopped at step 19,440 and resumed on the same weights with a hold of up to 80 ms and the
   guard's pause as the trainers' hold file (`FORGE_HOLD_FILE`). Sampling and optimisation are unchanged. Later jobs hold 425 W.
 
 **19 December, evening: P5.1, T1 with damaged training copies. No run passes, and the copies did not help the warrior.**
