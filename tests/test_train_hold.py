@@ -30,3 +30,9 @@ def test_the_power_hold_reaches_a_long_idle_within_a_few_readings_when_far_over(
     near, far = PowerHold(440.0), PowerHold(440.0)
     assert [near.update(470.0) for _ in range(2)] == [0.5, 1.0]
     assert [far.update(540.0) for _ in range(4)][-1] >= 14.0
+
+
+def test_the_power_hold_can_idle_long_enough_to_reach_its_target() -> None:
+    # 19 December: at its old limit of 30 ms a step, a compiled T2 run stayed at 453-468 W against a 440 W target.
+    hold = PowerHold(440.0)
+    assert max(hold.update(470.0) for _ in range(400)) == 80.0

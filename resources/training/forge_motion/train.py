@@ -212,9 +212,10 @@ def gpu_power_mean(window_s: float = 20.0) -> float | None:
 class PowerHold:
     """Keeps the run's power near ``target_w`` with a short GPU idle after a step when it runs over: the GPU safety
     guard pauses a run for a minute when its 5-minute mean passes 450 W, and the M4 step drew about 460 W (benchmark,
-    10 December). A few milliseconds a step cost less than a minute in six."""
+    10 December). A few milliseconds a step cost less than a minute in six. The most was 30 ms until 19 December, when a
+    compiled T2 step held 453-468 W at that limit for half an hour."""
 
-    def __init__(self, target_w: float, step_ms: float = 0.5, most_ms: float = 30.0):
+    def __init__(self, target_w: float, step_ms: float = 0.5, most_ms: float = 80.0):
         self.target, self.step, self.most, self.pause_ms = target_w, step_ms, most_ms, 0.0
 
     def update(self, mean_w: float | None) -> float:
