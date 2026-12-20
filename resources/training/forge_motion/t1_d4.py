@@ -37,6 +37,7 @@ from .t1 import BEHAVIOURS, AnatomyModel, assign_targets, farthest_point_sample
 from .t1_degrade import KINDS, damaged
 
 SKIN, HELD, CLOTH = 0, BEHAVIOUR_CLASSES.index("rigid_held"), BEHAVIOUR_CLASSES.index("cloth")
+MOUNTED = BEHAVIOUR_CLASSES.index("rigid_mounted")
 FIELDS = ("points", "normals", "part", "behaviour", "joints", "parents", "joint_vocab", "weight_index", "weight_value")
 WARRIOR = Path.home() / "t2mf-native/any-motion-20261202/imports"
 GATE = {"sword_recall": 0.5, "body_false_rigid": 0.1, "held_out_recall": 0.7}
@@ -52,7 +53,7 @@ class D4Dataset:
     centres once. ``limit`` keeps that many records spread evenly over the split (smoke runs, tests)."""
 
     def __init__(self, data: Path, split: str, *, points: int = 4096, subsets: int = 4, seed: int = 0, free: int = 64,
-                 limit: int | None = None, degrade: bool = False):
+                 limit: int | None = None, degrade: bool = False, merge_mounted: bool = False):
         self.degrade, self.seed = degrade, seed
         rows = [json.loads(line) for line in (Path(data) / "manifest.jsonl").read_text(encoding="utf-8").splitlines()
                 if line.strip()]
@@ -65,6 +66,12 @@ class D4Dataset:
             with np.load(Path(data) / row["file"], allow_pickle=False) as record:
                 item = {k: record[k] for k in FIELDS}
             item["normals"] = item["normals"].astype(np.float32)
+            if merge_mounted:
+                # A part that follows one joint (armour, a helmet) is taught as body. On a fused surface the class cannot
+                # be read from the shape: on validation statues 30% of its points were found and 69% called skin, while
+                # each seed painted a different share of the warrior's body with it (19 December). The skin weights
+                # still say which joint such a point follows.
+                item["behaviour"] = np.where(item["behaviour"] == MOUNTED, SKIN, item["behaviour"]).astype(item["behaviour"].dtype)
             width = item["weight_index"].shape[1]
             if width < WEIGHTS:                                # rigs of 2-3 joints keep fewer influences: pad, weight 0
                 item["weight_index"] = np.pad(item["weight_index"], ((0, 0), (0, WEIGHTS - width)))
@@ -291,29 +298,42 @@ def evaluate(model: AnatomyModel, dataset: D4Dataset, device: str, *, batch_size
 
 
 @torch.no_grad()
-def warrior_gate(model: AnatomyModel, device: str, *, statue_dir: Path = WARRIOR, points: int = 8192) -> dict | None:
-    """The welded warrior statue (never trained on): its sword and cape found, its body not called rigid."""
+def warrior_gate(model: AnatomyModel, device: str, *, statue_dir: Path = WARRIOR, points: int = 8192,
+                 samples: int = 1) -> dict | None:
+    """The welded warrior statue (never trained on): its sword and cape found, its body not called rigid.
+
+    ``samples`` point samples of its surface are read and their points counted together. One sample moved the same
+    checkpoint between 19% and 82% of the body called rigid (19 December); the limits are unchanged."""
     statue_path, truth_path = statue_dir / "warrior_statue.npz", statue_dir / "statue_truth_labels.json"
     if not statue_path.exists() or not truth_path.exists():
         return None
     with np.load(statue_path, allow_pickle=False) as statue:
         vertices, faces = statue["vertices"].astype(np.float64), statue["faces"].astype(np.int64)
     truth = np.asarray(json.loads(truth_path.read_text(encoding="utf-8")), dtype=np.int64)
-    sampled, normals, corner = sample_surface(vertices, faces, points, np.random.default_rng(0))
     low, high = vertices.min(0), vertices.max(0)
     centre, scale = (low + high) / 2, float((high - low).max())
     model.eval()
     # The patch centres of this check start at random: a fixed seed makes the check repeatable, and the fork keeps it from
     # resetting the training run's own random state.
     cuda = [torch.cuda.current_device()] if device.startswith("cuda") else []
+    totals: dict = {}
+    readings = []
     with torch.random.fork_rng(devices=cuda), torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=bool(cuda)):
-        torch.manual_seed(0)
-        output = model(torch.as_tensor(((sampled - centre) / scale)[None], device=device).float(),
-                       torch.as_tensor(normals[None], device=device).float())
+        for sample in range(samples):
+            sampled, normals, corner = sample_surface(vertices, faces, points, np.random.default_rng(sample))
+            torch.manual_seed(sample)
+            output = model(torch.as_tensor(((sampled - centre) / scale)[None], device=device).float(),
+                           torch.as_tensor(normals[None], device=device).float())
+            counts = behaviour_metrics(output["behaviour"][0].float().argmax(-1).cpu().numpy(), truth[corner])
+            one = summarise(counts)
+            readings.append({"sword_recall": one["held_recall"], "body_false_rigid": one["body_false_rigid"]})
+            for key, value in counts.items():
+                totals[key] = totals.get(key, 0) + value
     model.train()
-    predicted = output["behaviour"][0].float().argmax(-1).cpu().numpy()
-    result = summarise(behaviour_metrics(predicted, truth[corner]))
+    result = summarise(totals)
     result["sword_recall"] = result.pop("held_recall")
+    if samples > 1:
+        result["samples"] = readings
     result["passes"] = bool(result["sword_recall"] is not None and result["sword_recall"] >= GATE["sword_recall"]
                             and result["body_false_rigid"] <= GATE["body_false_rigid"])
     return result
@@ -323,13 +343,15 @@ def warrior_gate(model: AnatomyModel, device: str, *, statue_dir: Path = WARRIOR
 
 def select_checkpoint(entries: list[dict]) -> dict | None:
     """The paired study's rule (plan P5.1): among validation checkpoints that call at most ``GATE["body_false_rigid"]`` of
-    the fused statues' body points rigid, the most held weapon points found, then the lower validation loss. None when no
-    checkpoint qualifies; the warrior never takes part."""
+    the fused statues' body points rigid and find at least ``GATE["held_out_recall"]`` of the held weapons' points, the
+    most weapon points found, then the lower validation loss. None when no checkpoint qualifies; the warrior never
+    takes part. Without the floor the rule took a step-500 model that found 7% of the weapons (19 December)."""
     allowed = []
     for entry in entries:
         statues = entry["val"].get("statues", {})
         body, held = statues.get("body_false_rigid"), statues.get("held_recall")
-        if body is not None and held is not None and body <= GATE["body_false_rigid"]:
+        if (body is not None and held is not None and body <= GATE["body_false_rigid"]
+                and held >= GATE["held_out_recall"]):               # never a model that has not found the weapons yet
             allowed.append(entry)
     return max(allowed, key=lambda e: (e["val"]["statues"]["held_recall"], -e["val"]["loss"]), default=None)
 
@@ -342,7 +364,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
           power_target_w: float | None = None, min_free_gib: float = 8.0, memory_cap_gib: float = 20.0,
           limit: int | None = None, model_options: dict | None = None, statue_dir: Path = WARRIOR,
           compile_model: bool = False, class_power: float = 1.0, class_cap: float = 20.0, degrade: bool = False,
-          log=print) -> dict:
+          merge_mounted: bool = False, warrior_samples: int = 1, log=print) -> dict:
     """Train T1 on D4; returns the summary. A pause saves and returns ``{"paused": True}`` (the caller exits 75)."""
     from .train import PowerHold, _learning_rate, _wait_if_paused, cap_memory, gpu_power_mean, keep_awake
 
@@ -355,9 +377,10 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
     model = AnatomyModel(len(VOCABULARY), **options).to(device)
     patches = model.encoder.patches
     started = time.monotonic()
-    train_set = D4Dataset(data, "train", points=points, seed=seed, free=options["free_joints"], limit=limit, degrade=degrade)
+    train_set = D4Dataset(data, "train", points=points, seed=seed, free=options["free_joints"], limit=limit, degrade=degrade,
+                          merge_mounted=merge_mounted)
     val_set = D4Dataset(data, "val", points=points, seed=VALIDATION_SEED, free=options["free_joints"], subsets=1,
-                        limit=limit)
+                        limit=limit, merge_mounted=merge_mounted)
     train_set.prepare_centres(patches, device, seed=seed)
     val_set.prepare_centres(patches, device, seed=0)
     torch.manual_seed(seed)
@@ -373,6 +396,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
     meta = {"kind": "t1-d4", "vocabulary": len(VOCABULARY), "model": options, "data": str(data), "points": points,
             "compiled": compile_model, "class_power": class_power, "class_cap": class_cap,
             "steps": steps, "batch_size": batch_size, "lr": lr, "schedule": schedule, "seed": seed, "degrade": degrade,
+            "merge_mounted": merge_mounted, "warrior_samples": warrior_samples,
             "licence": {"use": "commercial", "note": "D4 v1: CC BY 4.0 meshes (attribution in the dataset's ATTRIBUTION.md), "
                         "CC0 weapons and Mesh2Motion art, first-party statues"}}
     (run / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
@@ -405,7 +429,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
 
     def exam(label: str) -> dict:
         entry = {"label": label, "step": step, "val": evaluate(model, val_set, device),
-                 "warrior": warrior_gate(model, device, statue_dir=statue_dir)}
+                 "warrior": warrior_gate(model, device, statue_dir=statue_dir, samples=warrior_samples)}
         statues = entry["val"].get("statues", {})
         entry["passes"] = bool(entry["warrior"] and entry["warrior"]["passes"] and statues.get("held_recall") is not None
                                and statues["held_recall"] >= GATE["held_out_recall"])
@@ -549,6 +573,7 @@ def run_recipe(spec: dict, args, root: Path) -> int:
     result = train(data, run, steps=t["steps"], batch_size=t["batch"], lr=t["lr"], warmup_steps=t["warmup"],
                    schedule=t["schedule"], points=t.get("points", 4096), device=args.device, resume=args.resume,
                    seed=getattr(args, "seed", 0), degrade=bool(getattr(args, "degrade", False)),
+                   merge_mounted=bool(t.get("merge_mounted", False)), warrior_samples=int(t.get("warrior_samples", 1)),
                    log_every=t.get("log_every", 100), val_every=t.get("val_every", 2000), exam_every=t.get("exam_every", 5000),
                    pause_file=args.pause_file, power_target_w=args.power_target, limit=t.get("limit"),
                    compile_model=bool(t.get("compile")) or bool(getattr(args, "compile", False)),

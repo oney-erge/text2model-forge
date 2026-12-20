@@ -213,3 +213,52 @@ def test_the_recipe_passes_its_seed_to_the_trainer(tmp_path, monkeypatch) -> Non
             "train": {"steps": 4, "batch": 2, "lr": 1e-4, "warmup": 1, "schedule": "wsd"}}
     assert T.run_recipe(spec, args, tmp_path) == 75
     assert got["seed"] == 1
+
+
+def test_mounted_parts_are_taught_as_body_only_when_asked(tmp_path) -> None:
+    # T1 v3 (19 December): the mounted class could not be read from a fused shape and painted the warrior's body.
+    data = _dataset(tmp_path)
+    record = tmp_path / "r_train_1.npz"
+    with np.load(record) as d:
+        fields = {k: d[k] for k in d.files}
+    fields["behaviour"][:] = 0
+    fields["behaviour"][:30] = T.MOUNTED
+    fields["behaviour"][30:40] = T.HELD
+    np.savez(record, **fields)
+    plain = T.D4Dataset(data, "train", points=96, free=4)
+    merged = T.D4Dataset(data, "train", points=96, free=4, merge_mounted=True)
+    assert (plain.records[1]["behaviour"] == T.MOUNTED).sum() == 30
+    assert (merged.records[1]["behaviour"] == T.MOUNTED).sum() == 0
+    assert (merged.records[1]["behaviour"] == T.HELD).sum() == 10 and (merged.records[1]["behaviour"] == T.SKIN).sum() == 86
+
+
+def test_the_warrior_is_read_on_several_point_samples_counted_together(tmp_path) -> None:
+    _, statue = _setup(tmp_path)
+    torch.manual_seed(0)
+    model = T.AnatomyModel(len(T.VOCABULARY), **SMALL)
+    one = T.warrior_gate(model, "cpu", statue_dir=statue, points=64)
+    three = T.warrior_gate(model, "cpu", statue_dir=statue, points=64, samples=3)
+    assert "samples" not in one and len(three["samples"]) == 3
+    assert three["samples"][0]["body_false_rigid"] == one["body_false_rigid"]            # the first sample is the old reading
+    assert min(r["body_false_rigid"] for r in three["samples"]) <= three["body_false_rigid"] <= max(
+        r["body_false_rigid"] for r in three["samples"])
+
+
+def test_selection_never_takes_a_model_that_has_not_found_the_weapons() -> None:
+    entry = lambda step, held, body: {"step": step, "val": {"loss": 1.0, "statues": {"held_recall": held, "body_false_rigid": body}}}
+    assert T.select_checkpoint([entry(500, 0.067, 0.008)]) is None
+    assert T.select_checkpoint([entry(500, 0.067, 0.008), entry(3000, 0.85, 0.09)])["step"] == 3000
+
+
+def test_the_v3_recipe_merges_mounted_parts_and_reads_the_warrior_five_times(tmp_path, monkeypatch) -> None:
+    from forge_motion.go import RECIPES
+
+    data, _ = _setup(tmp_path)
+    got = {}
+    monkeypatch.setattr(T, "train", lambda data, run, **kw: (got.update(kw), {"paused": True})[1])
+    args = types.SimpleNamespace(dataset=data, run=tmp_path / "run", smoke=False, steps=None, device="cpu", resume=False,
+                                 pause_file=None, power_target=None, recipe="t1-d4c", seed=0, compile=False)
+    assert T.run_recipe(RECIPES["t1-d4c"], args, tmp_path) == 75
+    assert got["merge_mounted"] is True and got["warrior_samples"] == 5
+    T.run_recipe(RECIPES["t1-d4b"], args, tmp_path)
+    assert got["merge_mounted"] is False and got["warrior_samples"] == 1

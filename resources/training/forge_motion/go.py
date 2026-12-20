@@ -130,6 +130,16 @@ RECIPES = {
                   "class_power": 0.5, "class_cap": 5.0},
         "exam_every": 1000,
     },
+    "t1-d4c": {
+        "milestone": "M3",
+        "what": "T1 v3 on D4 v1.2: v2's recipe with mounted parts taught as body (the class could not be read from a fused "
+                "shape) and the warrior read on five point samples",
+        "dataset": "train/t1-anatomy-data-v1", "run": "train/m3-t1-d4c",
+        "train": {"kind": "t1", "steps": 4000, "batch": 32, "lr": 4e-4, "warmup": 200, "schedule": "wsd",
+                  "points": 4096, "val_every": 500, "exam_every": 1000, "log_every": 50,
+                  "class_power": 0.5, "class_cap": 5.0, "merge_mounted": True, "warrior_samples": 5},
+        "exam_every": 1000,
+    },
 }
 
 
