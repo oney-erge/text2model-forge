@@ -25,6 +25,17 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   and resumes with the same tries. The queue's wrappers set both, and the pending exams run this code. Each new test
   failed with its fix removed.
 - The wording exam can be sat at another guidance strength (590c9ad), for the first sampler check.
+- **Built for the plan's first short runs.** The critic can name the action a motion shows, read without its caption
+  (57b718f): clean clips, clips under a swapped caption and tries that passed their rule teach which action; a try that
+  failed teaches "not the action asked for". The coverage exam (8f2a351) asks every action the reader offers on the nine
+  frozen rigs: 113 cells, 559 sentences, 1,677 clips, all kept for a judge. **Of the 113 offered cells, training holds no
+  performance for 27, one for 37 and five or more for 41.** The reader offers a dragon a claw, a trot and a tail swing
+  that the model has never seen.
+- **Queue from 16:30** (short runs, then the night): T1 version 6 twice and its bench; T3 at 8,000 steps three ways
+  (swaps alone, swaps and tries, and with the action output), each with the pick test; T2's reader exam at guidance 2
+  and 4.5, at 20,000 steps, and the coverage exam; then the reference long run (130,000 steps), its two exams, coverage
+  and its 40,000 and 80,000 step checkpoints. The two 30,000-step T3 runs queued before are withdrawn until a short run
+  earns them.
 
 **20 December, 15:30: T2 meets the practical line on development sentences; T1's new statues are built.**
 

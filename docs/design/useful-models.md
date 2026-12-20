@@ -72,7 +72,7 @@ Rules that make a short run tell the truth:
 
 | Work | Kind | Result |
 | --- | --- | --- |
-| **Coverage exam.** Every action the reader offers (53) on two rigs per family, four sentences, three tries, same seeds. About 1,300 tries, 6 minutes. Where the exam has a rule, the rule judges. Where it has none, T3's action output judges once it agrees with the rules on the ruled actions (section 5) | builder, then GPU minutes | A pass rate for every action, with its own interval. The headline score of T2 from now on |
+| **Coverage exam** (`forge_motion.exam_coverage`, built 20 December). Every action the reader offers on the nine frozen rigs: 113 cells, 559 sentences (the product's sentence and the cell's commonest captions), three tries, 1,677 clips, all kept. Where the exam has a rule, the rule judges. Where it has none, T3's action output judges once it agrees with the rules on the ruled actions (section 5) | builder, then GPU minutes | A pass rate for every action, with its own interval. The headline score of T2 from now on |
 | **Movement band.** Foot slide while a foot is planted, jerk, ground contact and drift of in-place actions, measured on the real training clips. A delivered clip is "inside the band" when it is under the real clips' 95th percentile | builder, CPU | One number an exam: the share of delivered clips inside the band |
 | **Chance band.** The control recipe twice | GPU 40 minutes | The band every pilot is read against |
 | **Learning curve.** The 40,000, 80,000 and 130,000 step checkpoints of the long run on both exams | GPU 35 minutes | Whether more steps still pay, with numbers |
@@ -110,6 +110,11 @@ Not planned: a new text encoder inside T2. The reader is where language is under
   with a free licence instead of CLIP (CPU minutes; go at 85% of new sentences). L1: a model under one billion
   parameters tuned on sentences the 9B has read, which also splits a request into steps (go at 88%, the 9B reads 93%).
 - One action list is shared by the reader, T2's tokens, T3's action output and the exam's rules.
+- **The reader offers a body only what the model can do for it.** Today the offer comes from the taxonomy, and it
+  holds actions with no training performance at all: a dragon's claw, trot, sit and tail swing, a bird's bite and run,
+  a serpent's bite, a quadruped's claw and tail swing (counted on 20 December: 113 cells offered on the exam rigs, 27 of
+  them with no performance, 37 with one and 41 with five or more). A cell that fails the coverage exam goes to the library's recipe or is
+  declined with a reason, until data lifts it.
 
 ### 4.5 Delivery
 
