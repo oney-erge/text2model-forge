@@ -338,6 +338,59 @@ The default binder uses `volume-taper`, surface weight smoothing, distal anchors
 
 A complete build writes the continuous `asset.glb`, callable `actions.glb` and `in-place.glb`, plus stage receipts. Supply `--workspace $workspace --id mage` together for an editable preview. In `build-reference`, an optional `reference` hash pins the original reconstruction. Direct motion transfer pins the supplied skin. Each deformation report covers every motion key and lists each phase's worst frame. The build stops if the 99th percentile of absolute edge length change exceeds 45% in any frame.
 
+### Edit a sword swing
+
+Use [plate-vector.forge](../examples/asset-language/armour/plate-vector.forge) for a measured humanoid with a separate weapon. The original [plate-sequence.forge](../examples/asset-language/armour/plate-sequence.forge) reproduces the previous arm motion on the same body. The new file adds one motion declaration and a series of poses (beats). Each beat places the grip and points the blade at a particular time.
+
+```text
+motion weapon auto
+beat strike load 0.29 grip 0.93 0.37 0.18 aim 0.30 -0.36 0.91 turn -22 sink 0.05 lean 4
+beat strike cut 0.51 grip 0.29 1.17 -0.15 aim 0.12 0.86 0.49 turn 18 sink 0.10 lean 13
+beat strike follow 0.65 grip -0.14 0.87 -0.66 aim -0.90 0.41 -0.04 turn 29 sink 0.105 lean 14
+```
+
+At 51% of the strike the grip is 1.17 arm lengths forward of the chest. The positive first coordinate puts it on the weapon side. At 65% the hand has crossed the body. The sword remains rigid in the hand as the elbow extends.
+
+| Field | Meaning |
+| --- | --- |
+| `motion PART auto` | Select the profile from the declared shape. Sword and flamberge share a cut. Mace and staff have separate defaults. Forge needs a rigid part on `hand_l` or `hand_r`. It cannot identify a weapon fused to the character. |
+| `beat PHASE NAME T` | Override a named pose or insert a new one in time order. Time runs from 0 to 1 within this phase. A phase lasts `seconds / rate`. Adjacent phases must agree where they meet. |
+| `grip OUT FORWARD UP` | Position from the chest in arm lengths (shoulder to elbow plus elbow to wrist). Positive OUT changes sides with the weapon hand. |
+| `aim OUT FORWARD UP` | Direction from handle to tip. Components range from -1 to 1. Forge normalizes the vector. A negative UP lowers the point. |
+| `turn` and `lean` | Torso rotation and forward lean in degrees. A positive turn drives the weapon shoulder forward. |
+| `sink` | Requested drop in leg lengths. Floor contact and leg reach constrain the result. |
+
+The declaration alone supplies defaults. Use `--emit` to write all of them into a new editable source. To try a different weapon profile, start with the declaration and the new shape. Explicit beats take precedence over the defaults.
+
+```powershell
+$p = "examples/asset-language/armour/plate-vector.forge"
+python -m text2model_forge program score-motion $p
+python -m text2model_forge program build-reference $p --studio-run $run --landmarks landmarks.json --refine front --reuse-skin binding --out scored
+python -m text2model_forge program score-motion $p --against scored/asset.glb
+python -m text2model_forge program score-motion $p --rehearse scored --fit-pitch strike cut 40 --emit higher.forge
+python -m text2model_forge program build-reference higher.forge --studio-run $run --landmarks landmarks.json --refine front --reuse-skin scored --out higher
+python -m text2model_forge program score-motion higher.forge --against higher/asset.glb
+```
+
+Use the same local inputs as the [four-action test](#repeat-the-armed-humanoid-test) and omit `--reuse-skin binding` if the character has no previous binding. `--rehearse` takes a completed scored build and accepts changes to beats only. It solves the arm on the CPU, without generating an image, reconstructing a body or rendering frames. `--fit-pitch` varies only `aim.up` at the selected interior beat and returns the trials with a revision-bound patch. The fit must meet the path limits and approach the requested elevation within one degree.
+
+A local model can also propose an edit using `program ask $p "Lower the tip at the cut in strike" --out edit.json`. Inspect the patch, then run `program edit $p edit.json --out changed.json` and `program score-motion changed.json --rehearse scored`. After a pose or weapon change, rebuild from the original skin and recheck support, clearance, deformation and engine import.
+
+`score-preview.json` records the early arm check. `weapon-path.json` records the requested poses and the measured grip, direction, tip and speed on the exported clock. Inspect `reasons` and `worst` if the comparison fails with exit code 1. The [solver and measurements](design/editable-assets.md#weapon-path-and-grip) explain which defects still need inspection.
+
+#### Compare two exported performances
+
+Render the previous build in `trial` and the scored build in `scored` with the same camera. The overlay projects the tip of the rigid weapon from Blender into each frame. It reads the beat names from the scored build and checks both asset hashes, camera scales and action schedules.
+
+```powershell
+foreach ($folder in "trial", "scored") {
+    & $blender -b --factory-startup -t 4 --python-exit-code 12 -P scripts/check_reference_playback.py -- "$folder/asset.glb" --clip plate_knight --duration 5.6 --sample-fps 25 --prop weapon --socket hand_r --render-frames 140 --view oblique --movie --lock-camera --camera-height 1.085 --camera-scale 3.35 --out "$folder-frames"
+    if ($LASTEXITCODE -ne 0) { throw "Playback failed for $folder" }
+}
+python -m scripts.compare_weapon_paths trial-frames scored-frames trial scored comparison.mp4 --ffmpeg $ffmpeg --view oblique
+python -m scripts.compare_weapon_paths trial-frames scored-frames trial scored cut.mp4 --ffmpeg $ffmpeg --phase strike --slow 2
+```
+
 ### Repeat the armed humanoid test
 
 Use the [plate sequence](../examples/asset-language/armour/plate-sequence.forge) with the matching empty-hand construction image, local D2 result and pose receipt. Supply fresh output paths. The first command also works without `--reuse-skin binding`. Add the same `--refine front` flag when creating that binding. The second and third commands are independent of each other.

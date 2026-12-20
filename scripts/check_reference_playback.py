@@ -68,6 +68,9 @@ def activate(owner, name):
 
 
 def run(args):
+    start, end = args.movie_range or (0., args.duration)
+    if args.movie_range and (not args.movie or args.quick_review or not 0 <= start < end <= args.duration):
+        raise ValueError("--movie-range requires a valid movie interval")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from playback_events import playback_events
 
@@ -351,8 +354,8 @@ def run(args):
         scene.render.use_persistent_data = True
         scene.cycles.max_bounces = 3
     scene.cycles.use_denoising = True
-    scene.render.resolution_x = 672 if args.movie else 480
-    scene.render.resolution_y = 540
+    scene.render.resolution_x = 672 * args.movie_scale if args.movie else 480
+    scene.render.resolution_y = 540 * args.movie_scale if args.movie else 540
     scene.render.resolution_percentage = 100
     scene.world = bpy.data.worlds.new("World")
     scene.world.use_nodes = True
@@ -414,14 +417,14 @@ def run(args):
 
     extents = np.asarray(extents)
     if not args.quick_review:
-        snapshots = [(args.view, t) for t in np.linspace(0, args.duration, args.render_frames, endpoint=not args.movie)]
+        snapshots = [(args.view, t) for t in np.linspace(start, end, args.render_frames, endpoint=not args.movie)]
     for index, (view, t) in enumerate(snapshots):
         frame = t * 60
         scene.frame_set(int(frame), subframe=frame - int(frame))
         root = arm.matrix_world @ arm.pose.bones[args.root].head
         centre = Vector((root.x, root.y, args.camera_height))
         camera.data.ortho_scale = args.camera_scale
-        if args.quick_review or args.movie:
+        if args.quick_review or (args.movie and not args.lock_camera):
             limits = extents[[np.argmin(abs(times - t))]] if args.quick_review else extents
             shift, camera.data.ortho_scale = framing(view, limits)
             centre = Vector((root.x, root.y, 0)) + shift
@@ -439,9 +442,20 @@ def run(args):
         light.rotation_euler = (
             (focus - light.location).to_track_quat("-Z", "Y").to_euler()
         )
+        if args.movie and weapon:
+            from bpy_extras.object_utils import world_to_camera_view
+            bpy.context.view_layer.update()
+            uv = world_to_camera_view(scene, camera, weapon.matrix_world @ tip)
+            report.setdefault("tip_pixels", []).append([
+                float(uv.x * scene.render.resolution_x), float((1 - uv.y) * scene.render.resolution_y)
+            ])
         name = report["frames"][index]["file"] if args.quick_review else f"pose-{index:03d}.png"
         scene.render.filepath = str((args.out / name).resolve())
         bpy.ops.render.render(write_still=True)
+    if args.movie:
+        report.update(view=args.view, render_fps=args.render_frames / (end-start), movie_range=[start, end],
+                      ortho_scale=camera.data.ortho_scale, lock_camera=args.lock_camera)
+        (args.out / "playback.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":
@@ -462,7 +476,10 @@ if __name__ == "__main__":
     parser.add_argument("--schedule", default="[]")
     parser.add_argument("--dense", action="store_true")
     parser.add_argument("--movie", action="store_true", help="fit a fixed camera and exclude the final endpoint")
+    parser.add_argument("--movie-range", type=float, nargs=2, metavar=("START", "END"))
+    parser.add_argument("--movie-scale", type=int, choices=(1, 2), default=1)
     parser.add_argument("--camera-scale", type=float, default=2.65)
+    parser.add_argument("--lock-camera", action="store_true", help="use identical framing across movie takes")
     parser.add_argument("--camera-height", type=float, default=1.0)
     parser.add_argument("--view", choices=("front", "side", "back", "oblique"), default="front")
     parser.add_argument("--out", type=Path, required=True)

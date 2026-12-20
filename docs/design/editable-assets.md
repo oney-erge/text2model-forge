@@ -100,6 +100,40 @@ The surviving knight used a D2 candidate with SHA-256 `7d1a30063c034dbccd9cda7b6
 
 **Before promotion.** Compare matched local construction images with real rear observations on new subjects. Record hand separation, face and costume agreement, view coverage, stage times, refusals and manual fixes. Check the rendered result after equipment swaps, body corrections, cloth and engine import. A sparse screen can reject obvious defects. It cannot approve appearance or prove all-frame clearance. Keep the separate training queue unchanged.
 
+### Weapon path and grip
+
+The previous carry check rejected a sword pointing down even when the handle was secure in the hand. The [editable score](../asset-language.md#edit-a-sword-swing) specifies the grip position and blade direction independently so the same hand position can give a high guard or a low guard.
+
+Let $C$ be the chest position, $a$ the arm length and $L$ the distance from the grip to the tip. In the aligned rig, $B = \operatorname{diag}(s,-1,1)$ maps the weapon side, forward and up into world axes. $s$ is $-1$ for the right hand and $+1$ for the left hand. For the interpolated grip $g$ and aim $d$ the requested grip $G$, direction $D$ and tip $P$ are
+
+$$
+G=C+aBg,\qquad D=Bd/\lVert d\rVert,\qquad P=G+LD.
+$$
+
+The compiler uses cubic Hermite interpolation with slope limits and zero slope at phase boundaries. It normalizes the aim at each beat and again after interpolation. An intermediate beat resolves a near reversal. During the cut, the pelvis and spine turn together, the lead knee bends and the free arm draws back. The original movement library still supplies the walk, jump and timing.
+
+For a wrist position $w$ and rotation $R$, the actual grip and direction are $w+Ro$ and $Ru$. Both the offset $o$ and shaft axis $u$ come from the same closed hand and stay fixed. The arm solver adjusts three shoulder rotations, elbow flexion and three wrist rotations by damped least squares. For a joint axis $v$ through $p$, the grip derivative is $v\times(G-p)$ and the direction derivative is $v\times D$, evaluated at the current pose. The solver projects the step along active joint limits. A single blade roll fits the cutting edge to the transverse tip velocity near the cut. No separate animation track can move the sword off the hand.
+
+The exported pose error uses grip distance in arm lengths $e_g$ and angular error in degrees $e_d$. The per-key loss is $(e_g/0.05)^2+(e_d/5)^2$. The build stops above 0.08 arm lengths or 6° root mean square error, or 0.18 arm lengths or 12° at any key. The grip, foot, mesh and playback checks run separately. A low loss only indicates how closely the arm followed the requested path.
+
+The development case used the [same body and motion sources](#four-action-replay) for both takes. The two columns come from the delivered joint tracks and the rigid weapon transforms.
+
+| Measurement | Previous motion | Weapon score |
+| --- | ---: | ---: |
+| Blade elevation at the start of the walk | +70.7° | −18.3° |
+| Angle between the most widely separated sampled blade directions | 80.3° | 129.0° |
+| Maximum forward reach of the grip from the chest | 50.0 cm | 62.6 cm |
+| Elbow range during the attack | 51.0° | 93.4° |
+| Peak tip speed relative to the pelvis | 7.85 m/s | 10.27 m/s |
+
+The new stride keeps the point below the hand. During the cut the lead boot is 33.2 cm ahead of the other boot and the pelvis moves 14.7 cm forward. The angle and distance measurements cannot establish whether a cut looks natural. Review the side view for stance and reach, then the oblique view for the cross-body motion.
+
+The exported grip and direction had root mean square errors of 1.48 cm and 1.34°. The largest grip error was 5.03 cm. In a separate edit, the first rehearsal predicted the angle on the source clock and missed the requested 40° by 1.11° after export. Sampling the delivery clock during fitting gave 40.06° in the rebuilt GLB. The edit changed only the vertical aim at the cut from 0.49 to 0.697187.
+
+The arm also pulled vertices below the armpit and on the thigh. On aligned humanoids with descending arms the compiler reduces mixed arm weights on the torso side and smooths the transition over connected edges. A recessed lining covers the opening behind the moving side panel on closed armor. Blender measured 40.9% peak p99 edge strain, 0.16 mm maximum foot slip and less than 0.001 mm of grip drift over 1,362 poses. Both Unity packages were tested on the main take and the 40° edit was checked through GLB export only.
+
+Keep the old clip as a negative control against this score. A requested grip beyond arm reach must fail before export. In the working case, the surface check measured 2.16 cm minimum separation between sampled body vertices and conservative weapon boxes across 673 keys. Intersections between keys, rough detail on the reconstructed gauntlets and the inferred back still require visual inspection. The left and right unit tests use synthetic arms. Repeat on independent characters and weapons before drawing conclusions about other rigs.
+
 ### Four-action replay
 
 The [plate sequence](../../examples/asset-language/armour/plate-sequence.forge) reuses the verified local Z-Image Turbo and TRELLIS.2 pair above. The local Mesh2Motion library supplies `Walk_Relaxed`, `One_Hand_Slash_Combo` and `Jump_2`. The last phase holds the recovery pose. The performance lasts 5.6 s on one fitted 20-joint humanoid. The [commands](../asset-language.md#repeat-the-armed-humanoid-test) replay it without another generation job.

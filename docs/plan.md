@@ -4,6 +4,8 @@ I want to describe a character, change its clothes or equipment and tell it how 
 
 **Next work.** Run the [four-action regression](asset-language.md#repeat-the-armed-humanoid-test) before changing motion, grip, skinning or delivery. Compare with the [measured baseline](design/editable-assets.md#four-action-replay). Keep the rejected mage, orc, surveyor and fox examples as negative controls. Spend no generation time on a defect reproducible from saved inputs. Keep the knight out of the reserved evaluation set.
 
+Run the [editable sword test](asset-language.md#edit-a-sword-swing) on the same input. Change the blade elevation at the cut to 40°, rebuild from the saved skin and measure the angle on the exported animation. Compare the [grip and tip paths](design/editable-assets.md#weapon-path-and-grip) against the previous clip. Check that an unreachable grip fails before export. Repeat with the other hand and a different weapon on a new body before making this the Studio default.
+
 1. Inspect the weapon hand from the side at full reach, both feet at landing, armor at peak strain and the rear surface. Reject new wrist, cloth, sole or silhouette defects even if all automatic checks pass.
 2. Repeat on an unseen human with a left-handed weapon and another with a separate cape. Supply registered rear references. Retain the source hashes, raw and corrected assets, CPU times, Blender boards, dense evidence and both Unity imports. Record unsupported designs as failures. Keep human release review.
 3. Compare the same requests through ordinary Studio D0–D10. D9 now measures separate equipment on the exported character. The reference motion solver remains a separate path. Verify each stage consumes the same body, grip and action revision before changing defaults.
