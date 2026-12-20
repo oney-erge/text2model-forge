@@ -34,6 +34,7 @@ from text2model_forge.learn.anatomy_data import VOCABULARY, sample_surface
 from text2model_forge.learn.autolabel import BEHAVIOUR_CLASSES
 
 from .t1 import BEHAVIOURS, AnatomyModel, assign_targets, farthest_point_sample
+from .t1_degrade import KINDS, damaged
 
 SKIN, HELD, CLOTH = 0, BEHAVIOUR_CLASSES.index("rigid_held"), BEHAVIOUR_CLASSES.index("cloth")
 FIELDS = ("points", "normals", "part", "behaviour", "joints", "parents", "joint_vocab", "weight_index", "weight_value")
@@ -51,7 +52,8 @@ class D4Dataset:
     centres once. ``limit`` keeps that many records spread evenly over the split (smoke runs, tests)."""
 
     def __init__(self, data: Path, split: str, *, points: int = 4096, subsets: int = 4, seed: int = 0, free: int = 64,
-                 limit: int | None = None):
+                 limit: int | None = None, degrade: bool = False):
+        self.degrade, self.seed = degrade, seed
         rows = [json.loads(line) for line in (Path(data) / "manifest.jsonl").read_text(encoding="utf-8").splitlines()
                 if line.strip()]
         self.rows = [r for r in rows if r["split"] == split]
@@ -100,12 +102,20 @@ class D4Dataset:
         c, n = math.cos(angle), math.sin(angle)
         rotation = np.array([[c, -n, 0.0], [n, c, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32)
         slots = record["slots"]
+        chosen = {"points": record["points"][pick].astype(np.float32), "normals": record["normals"][pick],
+                  "behaviour": record["behaviour"][pick].astype(np.int64), "part": record["part"][pick].astype(np.int64),
+                  "weight_slot": slots[record["weight_index"][pick].astype(np.int64)],
+                  "weight_value": record["weight_value"][pick].astype(np.float32)}
+        if self.degrade:
+            # The copy and its damage follow from the draw itself, never from ``rng``: both arms of the study then draw the
+            # same records, subsets and rotations, and a resumed run needs no extra random state.
+            own = np.random.default_rng([self.seed, i, s, int(angle * 1e6)])
+            chosen = damaged(chosen, KINDS[int(own.integers(len(KINDS)))], own, held=HELD, skin=SKIN, cloth=CLOTH)
         parents = record["parents"].astype(np.int64)
         parent_slot = np.where(parents >= 0, slots[np.maximum(parents, 0)] + 1, 0)
         parent_slot[(parents >= 0) & (slots[np.maximum(parents, 0)] < 0)] = -1   # a parent without a slot is ignored
         parent_slot[slots < 0] = -1
-        weight_slot = slots[record["weight_index"][pick].astype(np.int64)]
-        _, part, counts = np.unique(record["part"][pick], return_inverse=True, return_counts=True)
+        _, part, counts = np.unique(chosen["part"], return_inverse=True, return_counts=True)
         # The largest MAX_PARTS parts with MIN_PART_POINTS points or more keep an id; scraps are -1 and the part loss skips
         # them. A mesh of thousands of strands gave 3,301 parts, and the loss compares every part with every other.
         order = np.argsort(-counts, kind="stable")[:MAX_PARTS]
@@ -113,13 +123,13 @@ class D4Dataset:
         remap = np.full(len(counts), -1, dtype=np.int64)
         remap[keep] = np.arange(len(keep))
         part = remap[part.reshape(-1)]
-        return {"points": record["points"][pick].astype(np.float32) @ rotation.T,
-                "normals": record["normals"][pick] @ rotation.T,
-                "behaviour": record["behaviour"][pick].astype(np.int64), "part": part.astype(np.int64),
+        return {"points": chosen["points"] @ rotation.T,
+                "normals": chosen["normals"].astype(np.float32) @ rotation.T,
+                "behaviour": chosen["behaviour"], "part": part.astype(np.int64),
                 "centres": (self.centres[i][s] if self.centres is not None else np.zeros(0, np.int16)).astype(np.int64),
                 "joints": record["joints"].astype(np.float32) @ rotation.T, "slot": slots.astype(np.int64),
-                "parent_slot": parent_slot.astype(np.int64), "weight_slot": weight_slot.astype(np.int64),
-                "weight_value": record["weight_value"][pick].astype(np.float32)}
+                "parent_slot": parent_slot.astype(np.int64), "weight_slot": chosen["weight_slot"].astype(np.int64),
+                "weight_value": chosen["weight_value"]}
 
 
 def collate(items: list[dict]) -> dict[str, np.ndarray]:
@@ -331,7 +341,8 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
           log_every: int = 100, val_every: int = 2000, exam_every: int = 5000, pause_file: Path | None = None,
           power_target_w: float | None = None, min_free_gib: float = 8.0, memory_cap_gib: float = 20.0,
           limit: int | None = None, model_options: dict | None = None, statue_dir: Path = WARRIOR,
-          compile_model: bool = False, class_power: float = 1.0, class_cap: float = 20.0, log=print) -> dict:
+          compile_model: bool = False, class_power: float = 1.0, class_cap: float = 20.0, degrade: bool = False,
+          log=print) -> dict:
     """Train T1 on D4; returns the summary. A pause saves and returns ``{"paused": True}`` (the caller exits 75)."""
     from .train import PowerHold, _learning_rate, _wait_if_paused, cap_memory, gpu_power_mean, keep_awake
 
@@ -344,7 +355,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
     model = AnatomyModel(len(VOCABULARY), **options).to(device)
     patches = model.encoder.patches
     started = time.monotonic()
-    train_set = D4Dataset(data, "train", points=points, seed=seed, free=options["free_joints"], limit=limit)
+    train_set = D4Dataset(data, "train", points=points, seed=seed, free=options["free_joints"], limit=limit, degrade=degrade)
     val_set = D4Dataset(data, "val", points=points, seed=VALIDATION_SEED, free=options["free_joints"], subsets=1,
                         limit=limit)
     train_set.prepare_centres(patches, device, seed=seed)
@@ -361,7 +372,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
     queries = model.queries.shape[0]
     meta = {"kind": "t1-d4", "vocabulary": len(VOCABULARY), "model": options, "data": str(data), "points": points,
             "compiled": compile_model, "class_power": class_power, "class_cap": class_cap,
-            "steps": steps, "batch_size": batch_size, "lr": lr, "schedule": schedule, "seed": seed,
+            "steps": steps, "batch_size": batch_size, "lr": lr, "schedule": schedule, "seed": seed, "degrade": degrade,
             "licence": {"use": "commercial", "note": "D4 v1: CC BY 4.0 meshes (attribution in the dataset's ATTRIBUTION.md), "
                         "CC0 weapons and Mesh2Motion art, first-party statues"}}
     (run / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
@@ -537,7 +548,7 @@ def run_recipe(spec: dict, args, root: Path) -> int:
     log(f"{spec['milestone']} {args.recipe}: {spec['what']}; data {data}; run {run}")
     result = train(data, run, steps=t["steps"], batch_size=t["batch"], lr=t["lr"], warmup_steps=t["warmup"],
                    schedule=t["schedule"], points=t.get("points", 4096), device=args.device, resume=args.resume,
-                   seed=getattr(args, "seed", 0),
+                   seed=getattr(args, "seed", 0), degrade=bool(getattr(args, "degrade", False)),
                    log_every=t.get("log_every", 100), val_every=t.get("val_every", 2000), exam_every=t.get("exam_every", 5000),
                    pause_file=args.pause_file, power_target_w=args.power_target, limit=t.get("limit"),
                    compile_model=bool(t.get("compile")) or bool(getattr(args, "compile", False)),

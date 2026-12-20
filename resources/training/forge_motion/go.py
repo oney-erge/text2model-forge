@@ -336,6 +336,8 @@ def main() -> None:
     parser.add_argument("--lr", type=float, help="override the recipe's learning rate")
     parser.add_argument("--save-every", type=int, help="override the recipe's checkpoint interval")
     parser.add_argument("--cache-only", action="store_true", help="build the cache and stop (with --device cpu it needs no GPU)")
+    parser.add_argument("--degrade", action="store_true",
+                        help="T1: train on damaged copies too (fused handle, missing edges, cloth on the weapon)")
     args = parser.parse_args()
     if args.recipe == "list":
         for name, spec in RECIPES.items():
