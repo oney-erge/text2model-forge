@@ -60,13 +60,14 @@ def measure(program, rig, world, times, offset, shaft, length, *, dense=False):
         raise ValueError("weapon and program clocks differ")
     part = next(p for p in program.parts if p.id == plan["part"])
     ids = [j.joint_id for j in rig.joints]
-    arm = sum(np.linalg.norm(rig.joint(j).translation) for j in ("lower_arm_"+part.socket[-1], part.socket))
+    from .body_frame import BodyFrame
+
+    frame = BodyFrame.measure(rig, world, part.socket)
+    arm = frame.arm
     wrist = world[:, ids.index(part.socket)]
-    origin = world[:, ids.index("chest"), :3, 3]
-    basis = np.array([1 if part.socket == "hand_l" else -1, -1, 1])
     g = wrist[:, :3, 3] + wrist[:, :3, :3] @ offset
     d = wrist[:, :3, :3] @ shaft
-    grip, aim = (g-origin)*basis/arm, d*basis
+    grip, aim = frame.recover(g, d)
     tip = g + length*d
     goal = sample_program(program, times)
     delta = grip-goal["grip"]

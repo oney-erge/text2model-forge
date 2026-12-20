@@ -358,6 +358,18 @@ unity_version = "6000.5.1f1"
 # Forge physical motion defaults (bundled profile). A .forge program supplies
 # asset-specific overrides through named beats and unit-checked tracks.
 # Ratios of the torso turn and bend applied to individual local joints.
+[performance.anatomy]
+# Origin on the line from the pelvis to the midpoint of the shoulders.
+sternum_drop_fraction = 0.10
+rest_arm_from_down_deg = 25.0
+rest_elbow_flex_deg = 16.0
+relaxed_finger_flex_deg = 62.0
+thumb_contact_deg = 40.0
+thumb_pad_radius_fraction = 0.32
+finger_wrap_deg = 166.0
+finger_solve_limit = 160
+finger_convergence_radius_fraction = 0.0005
+
 [performance.spine]
 pelvis = 0.30
 spine_01 = 0.25

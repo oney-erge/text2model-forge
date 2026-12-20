@@ -13,6 +13,7 @@ import numpy as np
 from ..articulation.motion import clip_world, matrix_to_quat, quat_to_matrix, rest_world
 from ..articulation.retarget import _rotation_between
 from .cape_collision import _body_triangles
+from .controls import PERFORMANCE
 from .rig_import import BASIS
 from .timing import _pack_glb, _unpack_glb
 
@@ -63,7 +64,9 @@ def _relax(xyz, moved, edges, centre, mobile, radius):
     lengths = np.linalg.norm(xyz[first[i]] - xyz[first[k]], axis=1)
     counts = np.bincount(np.r_[i, k], minlength=len(first)).clip(1)
     x, weight = moved[first].copy(), mobile[first, None]
-    for _ in range(50):
+    anatomy = PERFORMANCE["anatomy"]
+    for _ in range(anatomy["finger_solve_limit"]):
+        previous = x.copy()
         edge = x[k] - x[i]
         distance = np.linalg.norm(edge, axis=1).clip(1e-7)
         correction = (1 - lengths / distance)[:, None] * edge
@@ -74,6 +77,8 @@ def _relax(xyz, moved, edges, centre, mobile, radius):
         diff = x[:, [0, 2]] - centre[[0, 2]]
         norm = np.linalg.norm(diff, axis=1, keepdims=True).clip(1e-6)
         x[:, [0, 2]] += .5 * weight * np.maximum(0, radius / norm - 1) * diff
+        if np.max(np.abs(previous - x)) < radius*anatomy["finger_convergence_radius_fraction"]:
+            break
     valid = lengths > .0001
     if not valid.any():
         raise ValueError("no measurable finger edges")
@@ -81,7 +86,7 @@ def _relax(xyz, moved, edges, centre, mobile, radius):
     return x[back], float(np.quantile(abs(ratio - 1), .99))
 
 
-def _pose(xyz, strength, edges, palm, tip, width, shaft_sign, radius, *, thumb_release=1.):
+def _pose(xyz, strength, edges, palm, tip, width, shaft_sign, radius, *, thumb_release=1., guides=None):
     # Longitudinal, across the knuckles, palm normal. The thumb extends
     # along the shaft, opposite the fingers that wrap around it.
     s, y, z = xyz.T
@@ -99,9 +104,16 @@ def _pose(xyz, strength, edges, palm, tip, width, shaft_sign, radius, *, thumb_r
     base = z0 + (end_z - z0) * t * t
     r = arc - np.clip((z - base - .15 * (y - y0)) * .73, -.020, .019)
     mix = _smooth((s - s0 + .023) / .042) * _smooth((strength - .45) / .4) * (1 - thumb_release*thumb)
-    target = np.column_stack([s0 + r * np.sin(2.45 * t), y - .1 * (y - y0), centre[2] - r * np.cos(2.45 * t)])
+    if guides:
+        from .digits import ANATOMY, oppose
+        curl = np.radians(ANATOMY["finger_wrap_deg"])
+    else:
+        curl = 2.45
+    target = np.column_stack([s0 + r * np.sin(curl * t), y - .1 * (y - y0), centre[2] - r * np.cos(curl * t)])
     moved = xyz + mix[:, None] * (target - xyz)
     mobile = _smooth((s - s0 + .035) / .03) * _smooth((strength - .25) / .4)
+    if guides:
+        moved, mobile = oppose(xyz, moved, mobile, guides, centre, radius, shaft_sign)
     result, strain = _relax(xyz, moved, edges, centre, mobile, radius)
     return result, centre, strain
 
@@ -198,7 +210,7 @@ def close_grip_hand(source, rig, clip, part, program):
         return source, clip, report
     thumb_release = 1.
     if program.motion is not None:
-        from .motion_score import PERFORMANCE, profile
+        from .motion_score import profile
         from ..articulation.motion import axis_angle_to_quat
 
         # Curl around an oblique handle, across the base of the fingers.
@@ -210,19 +222,34 @@ def close_grip_hand(source, rig, clip, part, program):
         basis = quat_to_matrix(rotation) @ basis
         shaft = basis[:, 1] * shaft_sign
         coords = delta @ basis
+        # Measure the grasp in its final frame. Rotating the aperture
+        # foreshortens the finger axis and changes the thumb span.
+        tip = np.quantile(coords[:, 0], .986)
+        width = np.ptp(np.quantile(coords[:, 1], [.03, .97]))
         xyz = (points[region, :3] - wrist) @ basis
         # As the aperture turns, the original thumb band also includes the
         # index finger. Keep both wrapped instead of leaving a straight tip.
         thumb_release = 1 - .65*min(1., abs(tilt)/np.radians(25))
         report["handle_tilt_deg"] = float(np.degrees(tilt))
     radius = {"staff": .017, "mace": .022}.get(part.shape, .019)
+    from .digits import hand_guides
+
+    doc, _ = _unpack_glb(source)
+    guides = {k: v @ basis for k, v in hand_guides(doc, part.socket).items()}
     moved, centre, strain = _pose(xyz, palm.strength[region], edges, coords, tip, width, shaft_sign,
-                                  radius, thumb_release=thumb_release)
+                                  radius, thumb_release=thumb_release, guides=guides)
     report["finger_edge_strain_p99"] = strain
     if strain > .35:
         return source, clip, report
     vertices = points[:, :3].copy()
     vertices[region] = wrist + moved @ basis.T
+    free = "hand_r" if part.socket == "hand_l" else "hand_l"
+    other = hand_guides(doc, free)
+    if other:
+        from .digits import relax_other
+
+        relax_other(vertices, _palm(rig, free, points, joints, weights), rig, other)
+    report.update(opposed_thumb=bool(guides), relaxed_free_fingers=bool(other))
     changed = np.linalg.norm(vertices - points[:, :3], axis=1) > 1e-7
     frame = {"offset_m": (basis @ centre).tolist(), "shaft": shaft.tolist(),
              "hand_axis": palm.direction.tolist(), "finger_branches": count}

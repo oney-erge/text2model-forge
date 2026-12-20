@@ -9,6 +9,7 @@ import numpy as np
 import trimesh
 
 from ..articulation.skeletons import fit_template, template
+from .body_frame import sternum
 from .rig_import import BASIS
 
 
@@ -126,7 +127,7 @@ def fit_pose(source: bytes, image, points, world_points):
         "pelvis": pelvis,
         "spine_01": pelvis + 0.3 * (shoulders - pelvis),
         "spine_02": pelvis + 0.6 * (shoulders - pelvis),
-        "chest": shoulders - 0.1 * (shoulders - pelvis),
+        "chest": sternum(pelvis, shoulders),
         "neck": shoulders + 0.35 * (head - shoulders),
         "head": head,
     }

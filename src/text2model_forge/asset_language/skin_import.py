@@ -134,8 +134,6 @@ def anchor_distal_weights(vertices, rig, weights):
 def bind_skin(
     source, rig, *, method="volume", resolution=64, smoothing_iterations=None
 ):
-    from .transfer import _binding
-
     if smoothing_iterations is not None and (
         method not in {"volume-smooth", "volume-taper"}
         or not 1 <= smoothing_iterations <= 512
@@ -224,6 +222,26 @@ def bind_skin(
             np.pad(joints, ((0, 0), (0, padding))),
             np.pad(weights, ((0, 0), (0, padding))),
         )
+    result = _write_skin(doc, original, rig, surfaces, joints, weights)
+    return result, {
+        "status": "unreviewed skinned reconstruction",
+        "source_sha256": rig.source_sha256,
+        "sha256": hashlib.sha256(result).hexdigest(),
+        "bones": len(rig.joints),
+        "vertices": len(vertices),
+        "triangles": len(faces),
+        "weight_method": method,
+        "normalized_weights": True,
+        **report,
+    }
+
+
+def _write_skin(doc, original, rig, surfaces, joints, weights, geometry=None, joint_extras=None):
+    """Write one aligned skin and check the actual serialized inverse binds."""
+    from .transfer import _binding
+
+    nodes = doc["nodes"]
+    scene = doc["scenes"][doc.get("scene", 0)]
     binary = bytearray(original)
 
     def store(array, kind, component, dtype):
@@ -244,7 +262,14 @@ def bind_skin(
         )
         return len(doc["accessors"]) - 1
 
-    for primitive, section in surfaces:
+    for index, (primitive, section) in enumerate(surfaces):
+        if geometry is not None:
+            for name, vectors in geometry[index].items():
+                accessor = store(vectors, f"VEC{vectors.shape[1]}", 5126, "<f4")
+                primitive["attributes"][name] = accessor
+                if name == "POSITION":
+                    xyz = vectors.astype("<f4")
+                    doc["accessors"][accessor].update(min=xyz.min(axis=0).tolist(), max=xyz.max(axis=0).tolist())
         primitive["attributes"]["JOINTS_0"] = store(
             joints[section], "VEC4", 5123, "<u2"
         )
@@ -257,6 +282,8 @@ def bind_skin(
         raise ValueError("mesh and joint node names must be distinct")
     for j in rig.joints:
         entry = {"name": j.joint_id, "translation": j.translation}
+        if joint_extras and j.joint_id in joint_extras:
+            entry["extras"] = joint_extras[j.joint_id]
         if children := rig.children()[j.joint_id]:
             entry["children"] = [slots[c] for c in children]
         nodes.append(entry)
@@ -271,7 +298,7 @@ def bind_skin(
     )
     conversion = np.eye(4)
     conversion[:3, :3] = BASIS.T
-    inverse = np.linalg.inv(conversion @ bind).transpose(0, 2, 1).reshape(-1, 16)
+    inverse = np.linalg.inv(conversion @ rest_world(rig)).transpose(0, 2, 1).reshape(-1, 16)
     doc["skins"] = [
         {
             "joints": list(slots.values()),
@@ -279,22 +306,13 @@ def bind_skin(
             "inverseBindMatrices": store(inverse, "MAT4", 5126, "<f4"),
         }
     ]
-    for _, node in meshes:
-        node["skin"] = 0
+    for node in nodes:
+        if "mesh" in node:
+            node["skin"] = 0
     doc["buffers"][0]["byteLength"] = len(binary)
     result = _pack_glb(doc, binary)
     loaded, blob = _unpack_glb(result)
     _binding(loaded, blob, rig)
     if not blob.startswith(original):
         raise ValueError("original surface was altered")
-    return result, {
-        "status": "unreviewed skinned reconstruction",
-        "source_sha256": rig.source_sha256,
-        "sha256": hashlib.sha256(result).hexdigest(),
-        "bones": len(rig.joints),
-        "vertices": len(vertices),
-        "triangles": len(faces),
-        "weight_method": method,
-        "normalized_weights": True,
-        **report,
-    }
+    return result

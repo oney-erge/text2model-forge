@@ -145,8 +145,8 @@ def read(path: Path) -> Program:
     return parse(path.read_text(encoding="utf-8-sig"))
 
 
-def expanded_source(program: Program) -> str:
-    """Write a complete editable score, including after a JSON or model patch."""
+def expanded_source(program: Program, *, sparse: bool = False) -> str:
+    """Write an editable score. Sparse output retains just the original beat overrides."""
     from .weapon_trace import describe
 
     def line(*values):
@@ -164,7 +164,11 @@ def expanded_source(program: Program) -> str:
     if program.motion is not None:
         report = describe(program)
         rows.append(line("motion", program.motion.part, program.motion.profile))
-        rows.extend(b["line"] for b in report["beats"])
+        if sparse:
+            lines = {(b["phase"], b["name"]): b["line"] for b in report["beats"]}
+            rows.extend(lines[b.phase, b.name] for b in program.motion.beats)
+        else:
+            rows.extend(b["line"] for b in report["beats"])
     rows.extend(track.line() for track in program.tracks)
     text = "\n".join(rows)+"\n"
     parse(text)

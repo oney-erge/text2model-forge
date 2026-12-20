@@ -38,6 +38,16 @@ def _reference_source(args):
 def register(subparsers) -> None:
     group = subparsers.add_parser("program", help="author, inspect and preview experimental .forge programs")
     verbs = group.add_subparsers(dest="verb", required=True)
+    cast = verbs.add_parser("cast", help="compile one score for a cast and check recorded takes")
+    cast.add_argument("script", type=Path)
+    cast.add_argument("--score", type=Path, required=True)
+    cast.add_argument("--out", type=Path, required=True)
+    cast.add_argument("--take", action="append", nargs=4, default=[],
+                      metavar=("ACTOR", "BUILD", "REVIEW", "UNITY"))
+    retarget = verbs.add_parser("retarget", help="transfer a weapon score to a different humanoid program")
+    retarget.add_argument("score", type=Path, help="source program with a motion declaration")
+    retarget.add_argument("target", type=Path, help="target actor with compatible held weapon")
+    retarget.add_argument("--out", type=Path, required=True, help="new editable .forge file")
     transfer = verbs.add_parser("transfer", help="append a calculated winged performance to a verified skinned GLB")
     transfer.add_argument("program", type=Path)
     transfer.add_argument("--source", type=Path, required=True)
@@ -130,6 +140,11 @@ def register(subparsers) -> None:
                      help="rank PHASE CHANNEL FRACTION[,FRACTION] VALUE [VALUE ...] on the cached arm")
     fit.add_argument("--fit-pitch", nargs=3, metavar=("PHASE", "BEAT", "DEGREES"),
                        help="rehearse a one-number edit to reach an elevation above horizontal")
+    rigged = verbs.add_parser("build-rigged", help="apply a performance to a skinned humanoid GLB")
+    rigged.add_argument("program", type=Path)
+    rigged.add_argument("--source", type=Path, required=True)
+    rigged.add_argument("--out", type=Path, required=True)
+    rigged.add_argument("--stop-after", choices=("fit", "skin", "motion", "full"), default="full")
     reference = verbs.add_parser("build-reference", help="build a measured humanoid from a construction image and its reconstruction")
     reference.add_argument("program", type=Path)
     _reference_options(reference)
@@ -322,6 +337,28 @@ def _run(args):
     from .runtime import BINDING, execute
     from .syntax import ask, parse_patch, read
 
+    if args.verb == "cast":
+        from .cast import cast
+
+        return cast(args.script, args.score, args.out, args.take)
+    if args.verb == "retarget":
+        from .retarget import fingerprint, retarget, roles
+        from .syntax import expanded_source, parse
+
+        score, target = read(args.score), read(args.target)
+        program = retarget(score, target)
+        text = expanded_source(program, sparse=True)
+        if parse(text) != program:
+            raise ValueError("retargeted source did not round-trip")
+        report = {
+            "status": "retargeted", "evidence": "actor-relative score",
+            "source_revision": score.revision, "target_revision": target.revision,
+            "revision": program.revision, "movement_sha256": fingerprint(program),
+            "roles": {"source": roles(score), "target": roles(target)}, "out": str(args.out),
+        }
+        _write(args.out, text.encode("utf-8"))
+        return report
+
     if args.verb == "curves":
         from .curves import describe_curves, fit_total
         from .syntax import expanded_source
@@ -501,6 +538,11 @@ def _run(args):
                                             MotionClip.load(args.motion), read(args.program))
         _write(args.out, data)
         return receipt
+    if args.verb == "build-rigged":
+        from .reference_run import build_rigged
+
+        return build_rigged(read(args.program), args.source.read_bytes(), args.out,
+                            stop_after=args.stop_after)
     if args.verb == "build-reference":
         from .reference_run import build_reference
 

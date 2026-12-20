@@ -226,8 +226,29 @@ def _animation(program, source):
 
 
 def _component_boxes(doc, blob, node):
+    return _component_bounds(doc, blob, node)[0]
+
+
+# 26 supporting planes per connected component. The diagonal planes rule
+# out empty corners of box bounds while still enclosing every triangle.
+def _directions():
+    from itertools import product
+
+    axes = np.array([v for v in product((-1, 0, 1), repeat=3) if any(v)], dtype=float)
+    return axes / np.linalg.norm(axes, axis=1, keepdims=True)
+
+
+_NORMALS = _directions()
+
+
+def _separation(points, support):
+    """Conservative signed clearance lower bound, in metres."""
+    return (points @ _NORMALS.T - support).max(axis=1)
+
+
+def _component_bounds(doc, blob, node):
     """Bound each connected part (hilt, guard, blade, etc.) in donor axes."""
-    boxes = []
+    boxes, planes = [], []
     for primitive in doc["meshes"][node["mesh"]]["primitives"]:
         points = _array(doc, blob, primitive["attributes"]["POSITION"], 3)
         faces = (_array(doc, blob, primitive["indices"], 1).ravel() if "indices" in primitive
@@ -243,9 +264,10 @@ def _component_boxes(doc, blob, node):
         for group in np.unique(groups):
             vertices = points[groups == group] * node.get("scale", [1, 1, 1])
             boxes.append([vertices.min(axis=0), vertices.max(axis=0)])
+            planes.append((vertices @ _NORMALS.T).max(axis=0))
     if not boxes or len(boxes) > 80:
         raise ValueError("expected connected weapon components")
-    return np.asarray(boxes)
+    return np.asarray(boxes), np.asarray(planes)
 
 
 @dataclass
@@ -261,6 +283,7 @@ class _Samples:
     strikes: list
     motion: tuple
     boxes: np.ndarray
+    planes: np.ndarray
 
 
 def _local_surfaces(points, joints, weights, skin, tracks):
@@ -334,11 +357,11 @@ def _samples(program, source, part, *, donor=None, existing=None):
         meshes = [n for n in document["nodes"] if "mesh" in n]
         if len(meshes) != 1:
             raise ValueError("grip fit requires one normalized donor mesh")
-        boxes = _component_boxes(document, blob, meshes[0])
+        boxes, planes = _component_bounds(document, blob, meshes[0])
         origin = np.asarray(grasp.get("offset_m", palm.center))
         shaft = _unit(np.asarray(grasp.get("shaft", [0, 1, 0])))
     else:
-        boxes, origin, rotation = existing
+        (boxes, planes), origin, rotation = existing
         shaft = rotation[:, 1]
     if origin.shape != (3,) or shaft.shape != (3,) or not np.isfinite(origin).all():
         raise ValueError("invalid grasp transform")
@@ -361,7 +384,7 @@ def _samples(program, source, part, *, donor=None, existing=None):
         body.append(local[(radial2 < radius**2) & ~hand].astype(np.float32))
     return _Samples(palm, wrist, wrist[window, :3, :3], palm.bend(world),
                     hands, remap.reshape(-1, 3), np.concatenate(body), grasp, strikes,
-                    (rig, clip, world, times), boxes)
+                    (rig, clip, world, times), boxes, planes)
 
 
 def _evaluate(samples, part, offset, rotation, program=None):
@@ -402,10 +425,14 @@ def _evaluate(samples, part, offset, rotation, program=None):
     points = (samples.body - np.asarray(offset, dtype=np.float32)) @ rotation.astype(np.float32)
     radial = np.max(np.abs(boxes[:, :, [0, 2]]), axis=(0, 1)) + .05
     close = points[(abs(points[:, 0]) < radial[0]) & (abs(points[:, 2]) < radial[1])]
-    gap = .05
-    for low, high in boxes:
+    box_gap = gap = .05
+    for (low, high), support_planes in zip(boxes, samples.planes):
         if len(close):
-            gap = min(gap, float(np.maximum(low - close, close - high).max(axis=1).min()))
+            rough = np.maximum(low - close, close - high).max(axis=1)
+            box_gap = min(box_gap, float(rough.min()))
+            near = close[rough < gap]
+            for begin in range(0, len(near), 8192):
+                gap = min(gap, float(_separation(near[begin:begin+8192], support_planes).min()))
     reasons = []
     if samples.bend.max() > 45:
         reasons.append("wrist folded toward body; rebuild grip motion")
@@ -443,7 +470,8 @@ def _evaluate(samples, part, offset, rotation, program=None):
         "max_wrist_bend_deg": float(samples.bend.max()), "shaft_crossing_deg": float(crossing),
         "max_carry_angle_from_up_deg": float(angle.max()), "min_floor_margin_m": float(floor.min()),
         "palm_offset_error_m": float(np.linalg.norm(samples.palm.center - offset)),
-        "min_shaft_support_m": min(support), "sampled_body_box_gap_m_capped_at_5cm": gap,
+        "min_shaft_support_m": min(support), "sampled_body_box_gap_m_capped_at_5cm": box_gap,
+        "sampled_body_support_gap_m_capped_at_5cm": gap,
         "finger_branches": samples.grasp.get("finger_branches", 0),
         "finger_closure": "surface curl, review required" if samples.grasp else "unverified",
         "min_contact_sectors_of_12": min(sectors, default=None),
@@ -506,5 +534,5 @@ def audit_grip(program, source, part):
     _, node = rigid_node(doc, part.id, part.socket)
     offset = np.asarray(node.get("translation", [0, 0, 0]))
     rotation = quat_to_matrix(np.asarray(node.get("rotation", [0, 0, 0, 1])))
-    samples = _samples(program, source, part, existing=(_component_boxes(doc, blob, node), offset, rotation))
+    samples = _samples(program, source, part, existing=(_component_bounds(doc, blob, node), offset, rotation))
     return _evaluate(samples, part, offset, rotation, program)

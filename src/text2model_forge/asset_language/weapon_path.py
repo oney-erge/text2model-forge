@@ -161,12 +161,11 @@ def solve_path(rig, clip, program, part, frame):
     posed = _body(rig, clip, score, strikes, sign)
     world = clip_world(rig, posed)
     parent = world[:, ids.index(chain[0].parent_id), :3, :3].transpose(0, 2, 1)
-    arm = sum(np.linalg.norm(b.translation) for b in chain[1:])
-    # Forge canonical heading is -Y. The same score mirrors for a left hand.
-    basis = np.array([sign, -1., 1.])
-    grip = world[:, ids.index("chest"), :3, 3] + score["grip"]*basis*arm
+    from .body_frame import BodyFrame
+
+    grip, aim = BodyFrame.measure(rig, world, part.socket).project(score["grip"], score["aim"])
     reach = grip - world[:, ids.index(names[0]), :3, 3]
-    q = _ik(chain, frame, _apply(parent, reach), _apply(parent, score["aim"]*basis))
+    q = _ik(chain, frame, _apply(parent, reach), _apply(parent, aim))
     q = smooth_rotations(q, clip.fps, sigma=.032)
     for i in (0, 2):
         q[:, i] = _ball(q[:, i], chain[i])

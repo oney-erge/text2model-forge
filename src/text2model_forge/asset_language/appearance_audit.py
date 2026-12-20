@@ -89,7 +89,7 @@ def _texture(doc, blob, info):
         return np.asarray(encoded.convert("RGB")), sampler
 
 
-def _attribute(doc, blob, index, size, count):
+def _attribute(doc, blob, index, size, count, *, tiled=False):
     accessor = _item(doc["accessors"], index)
     if accessor["type"] != f"VEC{size}" or accessor["count"] != count:
         raise ValueError("invalid appearance attribute dimensions")
@@ -98,6 +98,8 @@ def _attribute(doc, blob, index, size, count):
         if not accessor.get("normalized") or values.dtype.itemsize > 2:
             raise ValueError("expected normalized color or UV attributes")
         values = values / np.iinfo(values.dtype).max
+    if tiled and np.isfinite(values).all():
+        return values
     if not np.isfinite(values).all() or values.min() < -1e-6 or values.max() > 1 + 1e-6:
         raise ValueError(
             "appearance audit requires unit colors and UVs within one tile"
@@ -110,6 +112,11 @@ def _load(data):
     doc, blob = _unpack_glb(data)
     if doc.get("skins") or doc.get("animations"):
         raise ValueError("inspect the static surface before rigging")
+    return _surface(doc, blob)
+
+
+def _surface(doc, blob):
+    """Sample mesh coordinates. A skinned input must first be verified at bind."""
     parents, world = _world_matrices(doc["nodes"])
     if len(doc["scenes"]) != 1 or set(doc["scenes"][0]["nodes"]) != set(
         range(len(world))
@@ -170,7 +177,7 @@ def _load(data):
                 ]
             if "baseColorTexture" in pbr:
                 texture = _texture(doc, blob, pbr["baseColorTexture"])
-                uv = _attribute(doc, blob, attrs["TEXCOORD_0"], 2, len(points))
+                uv = _attribute(doc, blob, attrs["TEXCOORD_0"], 2, len(points), tiled=bool(doc.get("skins")))
             materials.append(
                 (offset, offset + len(points), factor, colors, uv, texture)
             )
@@ -193,7 +200,10 @@ def _sample(source, uv):
         mode = sampler.get(key, 10497)
         if mode == 10497:  # repeat
             return index % size
-        if mode in (33071, 33648):  # clamp and mirror agree at the first tile's edges
+        if mode == 33648:
+            folded = index % (2 * size)
+            return np.minimum(folded, 2 * size - 1 - folded)
+        if mode == 33071:
             return index.clip(0, size - 1)
         raise ValueError("unsupported glTF texture wrapping")
 

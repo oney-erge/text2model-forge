@@ -74,13 +74,21 @@ def _support_errors(program, ground, contacts):
     return errors
 
 
+def build_rigged(program, source, output, *, stop_after="full"):
+    """Run the same physical and delivery checks on an already skinned actor."""
+    return build_reference(
+        program, source, None, None, output, from_rig=True, stop_after=stop_after,
+    )
+
+
 def build_reference(
     program,
     source,
-    image_path: Path,
-    landmarks_path: Path,
+    image_path: Path | None,
+    landmarks_path: Path | None,
     output: Path,
     *,
+    from_rig=False,
     height=1.8,
     front_axis=None,
     up_axis=None,
@@ -138,14 +146,26 @@ def build_reference(
             raise ValueError("weapon scores require foot support")
     output.mkdir(parents=True, exist_ok=False)
     _save(output / "program.json", program.model_dump(mode="json"))
-    points = json.loads(landmarks_path.read_text(encoding="utf-8-sig"))
-    if not points.get("image_sha256"):
-        raise ValueError("pose observations must identify the exact construction image")
-    review = inspect_reference(
-        source, image_path, output / "review", points=points,
-        front_axis=front_axis, up_axis=up_axis, provenance=provenance,
-        protected=roots[0].protect, back_image=back_image, refine=refine,
-    )
+    if from_rig:
+        from .bind_review import inspect_bind
+        from .cape_collision import _body_triangles
+        from .humanoid_import import canonicalize
+
+        rig, skinned, binding = canonicalize(source)
+        height = float(np.ptp(_body_triangles(skinned, rig)[0][:, 2]))
+        review = inspect_bind(source, skinned, output / "review")
+        _save(output / "review" / "review.json", review)
+        _save(output / "rig.json", rig.model_dump(mode="json"))
+        _save(output / "fit.json", binding)
+    else:
+        points = json.loads(landmarks_path.read_text(encoding="utf-8-sig"))
+        if not points.get("image_sha256"):
+            raise ValueError("pose observations must identify the exact construction image")
+        review = inspect_reference(
+            source, image_path, output / "review", points=points,
+            front_axis=front_axis, up_axis=up_axis, provenance=provenance,
+            protected=roots[0].protect, back_image=back_image, refine=refine,
+        )
     elapsed = {}
 
     def checkpoint(stage, blockers=()):
@@ -163,28 +183,30 @@ def build_reference(
     checkpoint("appearance", review["blockers"])
     if review["blockers"]:
         return review
-    native = source
-    if review["repairs"]:
-        native = (output / "review" / "refined.glb").read_bytes()
-        if hashlib.sha256(native).hexdigest() != review["projected"]["sha256"]:
-            raise ValueError("refined texture changed after inspection")
-    surface, projection = normalize_native(native, review["front_axis"], review["up_axis"], height)
-    _save(output / "surface.glb", surface)
-    _save(output / "projection.json", projection)
-    image_bytes = image_path.read_bytes()
-    if hashlib.sha256(image_bytes).hexdigest() != review["image_sha256"]:
-        raise ValueError("construction image changed after inspection")
-    with Image.open(io.BytesIO(image_bytes)) as image:
-        rig, fit = fit_pose(surface, image, points["pose"], points["pose_world"])
-        _save(output / "rig.json", rig.model_dump(mode="json"))
-        _save(output / "fit.json", fit)
+    if not from_rig:
+        native = source
+        if review["repairs"]:
+            native = (output / "review" / "refined.glb").read_bytes()
+            if hashlib.sha256(native).hexdigest() != review["projected"]["sha256"]:
+                raise ValueError("refined texture changed after inspection")
+        surface, projection = normalize_native(native, review["front_axis"], review["up_axis"], height)
+        _save(output / "surface.glb", surface)
+        _save(output / "projection.json", projection)
+        image_bytes = image_path.read_bytes()
+        if hashlib.sha256(image_bytes).hexdigest() != review["image_sha256"]:
+            raise ValueError("construction image changed after inspection")
+        with Image.open(io.BytesIO(image_bytes)) as image:
+            rig, fit = fit_pose(surface, image, points["pose"], points["pose_world"])
+            _save(output / "rig.json", rig.model_dump(mode="json"))
+            _save(output / "fit.json", fit)
     state = checkpoint("fit")
     if stop_after == "fit":
         return state
     rig_sha = hashlib.sha256((output / "rig.json").read_bytes()).hexdigest()
-    skinned, binding = _skin_checkpoint(
-        surface, rig, rig_sha, weight_method, smoothing_iterations, reuse_skin
-    )
+    if not from_rig:
+        skinned, binding = _skin_checkpoint(
+            surface, rig, rig_sha, weight_method, smoothing_iterations, reuse_skin
+        )
     _save(output / "skinned.glb", skinned)
     _save(output / "skin.json", binding)
     state = checkpoint("skin")
@@ -204,13 +226,18 @@ def build_reference(
             for p in props
         ]
     }
+    from .retarget import bound_program
+
+    bound = bound_program(program)
+    _save(output / "bound-program.json", bound.model_dump(mode="json"))
     result = compile_performance(
         rig,
         character,
-        program.model_dump(),
-        program.performance(rig_sha).model_dump(),
+        bound.model_dump(),
+        bound.performance(rig_sha).model_dump(),
         rig_sha256=rig_sha,
     )
+    result["source_revision"] = program.revision
     clip = result.pop("clip")
     _save(output / "motion.json", result)
     if clip is None:
@@ -254,8 +281,9 @@ def build_reference(
             _save(output / "score-preview.json", early)
             if early["reasons"]:
                 return checkpoint("weapon-path", early["reasons"])
-            skinned, weights = refine_weapon_weights(skinned, rig, prop.socket)
-            _save(output / "weapon-weights.json", weights)
+            if not from_rig:
+                skinned, weights = refine_weapon_weights(skinned, rig, prop.socket)
+                _save(output / "weapon-weights.json", weights)
 
     clip = orient_joints(program, rig, clip)
     from .shell import inspect_shell
@@ -395,6 +423,7 @@ def build_reference(
         project = ProgramProject(workspace, project_id).import_auto(program, asset)
         _save(output / "project.json", project)
     report = {
+        "input_kind": review.get("input_kind", "reconstruction"),
         "status": "unreviewed reference build",
         "visual_approval": False,
         "comparison": review["comparison"],
@@ -416,5 +445,9 @@ def build_reference(
         "project_id": project_id if project else None,
         "engine_import": "pending",
     }
+    if program.motion is not None:
+        from .retarget import fingerprint
+
+        report["movement_sha256"] = fingerprint(program)
     _save(output / "build.json", report)
     return report

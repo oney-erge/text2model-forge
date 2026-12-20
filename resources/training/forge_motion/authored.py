@@ -120,8 +120,14 @@ def compile_performance(
             origin = "held pose"
         else:
             accept = None
+            options = {}
             if item is not None and action == "attack_strike":
-                accept = swings_with("l" if item.get("side") == "left" else "r")
+                side = "l" if item.get("side") == "left" else "r"
+                accept = swings_with(side)
+                # Preserve existing right-handed recipe choices and custom
+                # producer signatures. The stock one-hand library is right-sided.
+                if produce is animate and side == "l":
+                    options["strike_hand"] = side
             if action == "block" and item is not None:
                 accept = swings_with("l" if item.get("side") == "left" else "r")
             prompt = known_sentence(spec.family, action, style_of(intent.words))
@@ -142,6 +148,7 @@ def compile_performance(
                 sample=model,
                 accept=accept,
                 finish=finish_for_delivery,
+                **options,
             )
             source = made.get("clip")
             record["producer"] = {k: v for k, v in made.items() if k != "clip"}
