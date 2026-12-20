@@ -7,6 +7,33 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**20 December, 14:30: review for practical use (owner: a model that is not useful in practice is not worth keeping).**
+
+What "useful" means for each, fixed today, measured the way the product uses it:
+
+| Model | Useful when | Today |
+| --- | --- | --- |
+| T2 | A new sentence, read into steps by the 9B, gives a clip that passes its rule within three tries: at least 90% of development sentences, confirmed once on the 50 reserved; known cases 46 of 52 | 129-136 of 156 within three tries (83-87%); 124-130 of 132 (94-98%) where the reader named the action; known 44 |
+| T3 | On T2's own tries, on rigs and sentences it never trained on, its pick passes clearly more often than a random try: at least 75% where the tries disagree (chance about 50%), also on actions it had no tries of; and the physical line as before (AUROC 0.95, 5% false alarms) | R6b's pick: 51% on 129 disagreeing cases, random 53%. Not useful |
+| T1 | On real fused generator characters (20 or more, with swords and staffs), using the rig and the brief: 9 in 10 pass, and a miss is reported, never guessed | 6 of 8 with the rig and the brief (rules tuned on these eight) |
+
+- **T2 trains soundly.** Validation loss 0.167 at 10,000 steps, 0.113 at 40,000, 0.087 at 130,000 (the 17 December run), still
+  falling. The reader's "mistakes" are mostly requests read as two steps (a crouch and a jump) of which the exam took the
+  first; the exam now examines the asked action when it is among the steps (`wording-dev-reader2.json`).
+- **Correction: the falls sentences did less than reported at 13:45.** Against the wording arm: 19 new sentences gained, 15
+  lost. That is one seed against another. What the falls themselves did: known falls 3 to 4 of 4, new-sentence falls 1 to
+  4 of 12. The rest of the difference between the two 40,000-step runs is chance.
+- **T3 as trained cannot serve the product.** It learned damaged copies of real clips; T2's failures are another kind
+  (a turn that slides, a jump that does not leave the ground, the wrong action). The best possible pick would lift the
+  delivered pass rate from 69-80% to 84-91%. Fix: `t3_d3 samples` makes T2's own tries on training rows, judged by the
+  exam's rules, as caption-output training; turn, wave, land and trot are held out to see whether it carries over.
+- **T1, published work checked.** PartField: NVIDIA licence, non-commercial. Hunyuan3D-Part: licence not confirmed.
+  SAMPart3D: MIT, minutes per shape. TaskPart (arXiv 2612.11164) splits a carried part with the brief and a 2D model on
+  rendered views, lifted to 3D. So the direction is the brief and pictures around a small model, not a bigger point model.
+- **Queue (GPU, in order):** T1 v5 bench, reader exam again, 74 generated weapons, T3 tries, T3 control (swaps only), T3 on
+  tries, T2 long run (130,000 steps, falls recipe) with exams. Dropped: the wording comparison's control and second seeds,
+  the one-output critic on the original cache, second seeds of T3 (to be added for the arm that wins).
+
 **20 December, 01:16: paused by the owner. T1 step 1, first reading: the rig's hands and the brief add to T1.**
 CPU only, `t2mf-p5/unseen/region.py`, T1 = v4 at 8,000 steps, two seeds, eight turns. Geometry: vertices outside the
 body's reach around each bone (the envelope of `welds.carried_pieces`), kept as a piece when it touches a hand the brief
