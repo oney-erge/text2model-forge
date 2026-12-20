@@ -137,7 +137,12 @@ def prop_from_mesh(name: str, vertices: np.ndarray, faces: np.ndarray, *, source
                 grip_point=point, grip_axis=axis / np.linalg.norm(axis), source=source, licence=licence, kind=kind)
 
 
-PACK_SOURCES = {"quaternius": QUATERNIUS_SOURCE, "kaykit-adventurers": KAYKIT_SOURCE}
+# Weapons the product's own generators made (19 December): the meshes T1 meets on a fused character. Their terms are the
+# generators', not a public-domain pack's, so they carry their own licence line.
+GENERATED_SOURCE = "forge-generated-props"
+GENERATED_LICENCE = "project-generated (concept: Z-Image Turbo; mesh: InstantMesh)"
+PACK_SOURCES = {"quaternius": QUATERNIUS_SOURCE, "kaykit-adventurers": KAYKIT_SOURCE, "forge-generated": GENERATED_SOURCE}
+PACK_LICENCES = {"forge-generated": GENERATED_LICENCE}
 
 
 def load_props(folder: Path | str, *, grips: Path | str | None = None) -> list[Prop]:
@@ -155,7 +160,8 @@ def load_props(folder: Path | str, *, grips: Path | str | None = None) -> list[P
                 raise ValueError(f"props folder {pack!r} is not a registered pack ({sorted(PACK_SOURCES)})")
             name = f"{pack}/{path.stem}" if pack else path.stem
             props.append(prop_from_mesh(name, vertices, faces, source=PACK_SOURCES.get(pack, QUATERNIUS_SOURCE),
-                                        grip=overrides.get(name), kind=(overrides.get(name) or {}).get("kind", "weapon")))
+                                        licence=PACK_LICENCES.get(pack, "CC0-1.0"), grip=overrides.get(name),
+                                        kind=(overrides.get(name) or {}).get("kind", "weapon")))
     return props
 
 
