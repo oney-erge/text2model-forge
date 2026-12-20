@@ -51,15 +51,22 @@ def test_the_board_writes_the_labels_beside_each_row(tmp_path) -> None:
     assert board.size == (300 + 5 * 64, 2 * 64)                                 # five moments a row, a wide label column
     plain = Image.open(action_board(tmp_path, index, tmp_path / "plain.png"))
     assert plain.size == (150 + 5 * 64, 2 * 64)
+    views = {}
+    for number, name in enumerate(("front", "quarter", "right", "back")):
+        views[name] = tmp_path / f"{name}.png"
+        Image.new("RGB", (64, 64), (number, 0, 200)).save(views[name])
+    with Image.open(action_board(tmp_path, index, tmp_path / "review.png", views=views)) as review:
+        assert review.size == (150 + 5 * 64, 3 * 64)
+        assert review.getpixel((150 + 3 * 64 + 32, 32)) == (3, 0, 200)
+        assert review.getpixel((150 + 32, 96)) == (90, 120, 90)
 
 
 def test_the_delivery_record_and_the_bundles_report_say_what_each_animation_is(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
         "skins": 1, "joints": 21, "animations": ["attack", "request_1"], "colours": True, "triangles": 5120})
-    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: {
-        "actions": {"attack": {"stretch": 0.001, "pieces": []}, "request_1": {"stretch": 0.001, "pieces": []}},
-        "pieces": [], "worst_stretch": 0.001, "worst_piece": None})
+    from test_studio import measured_footman
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured_footman("attack", "request_1"))
 
     class Delivering(FakeScriptRunner):
         def _script_run_motion_candidate_pipeline(self, command):
@@ -106,7 +113,7 @@ def test_the_delivery_record_and_the_bundles_report_say_what_each_animation_is(t
     assert labels["request_1"]["asked"].startswith("Swing") and labels["request_1"]["seconds"] == 2.0
     assert manifest["animation_files"] == {"attack": "attack.webp", "request_1": "request_1.webp"}
     assert Image.open(folder / "animations" / "request_1.webp").n_frames > 8
-    assert Image.open(folder / "action_board.png").size == (300 + 5 * 32, 2 * 32)       # the labelled board
+    assert Image.open(folder / "action_board.png").size == (300 + 5 * 32, 3 * 32)       # views and both actions
 
     bundle = tmp_path / "bundle"
     result = export_bundle(store, "labels-v1", bundle)

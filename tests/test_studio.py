@@ -3913,6 +3913,17 @@ def test_glb_summary_reads_skins_animations_colours_and_triangles(tmp_path: Path
     assert glb_summary(tmp_path / "missing.glb") == {}
 
 
+def measured_footman(*actions):
+    return {
+        "actions": {action: {"stretch": 0.013, "pieces": [0.0, 0.0]} for action in actions},
+        "pieces": [
+            {"bone": "hand_l", "kind": "held", "vertices": 900, "equipment_id": "sword"},
+            {"bone": "elbow_r", "kind": "mounted", "vertices": 1200, "equipment_id": "shield"},
+        ],
+        "worst_stretch": 0.013, "worst_piece": 0.0,
+    }
+
+
 @pytest.mark.parametrize("animated", [True, False])
 def test_an_animated_characters_painted_rigged_glb_is_what_the_bundle_delivers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, animated: bool
@@ -3925,6 +3936,7 @@ def test_an_animated_characters_painted_rigged_glb_is_what_the_bundle_delivers(
     summary = ({"skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death", "request_1"], "colours": True, "triangles": 5120}
                if animated else {"skins": 0, "joints": 0, "animations": [], "colours": True, "triangles": 5120})
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: summary)
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured_footman("idle"))
 
     class Painted(FakeScriptRunner):
         def _script_run_motion_candidate_pipeline(self, command):
@@ -4004,7 +4016,8 @@ def test_a_character_in_real_pieces_keeps_them_from_the_first_try() -> None:
     assert 24 <= CHARACTER_PIECES < 1000          # a skeleton's 24 bones pass; fragment soup (thousands) does not
 
 
-def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_sprite_step_runs(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("bending", [False, True])
+def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_sprite_step_runs(tmp_path, monkeypatch, bending) -> None:
     """Sprites were required of every character: the slowest step of a make (46 seconds to 6 minutes), and the only
     pictures delivery showed. With D9 ``sprites`` off the character's own file is measured in motion, shown action by
     action, and delivered; the sprite and Unity steps do not run."""
@@ -4013,8 +4026,9 @@ def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_spr
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
         "skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death", "request_1"], "colours": True, "triangles": 5120})
-    measured = {"actions": {"idle": {"stretch": 0.001, "pieces": [0.0]}, "attack": {"stretch": 0.013, "pieces": [0.02]}},
-                "pieces": [{"bone": "hand_l", "kind": "held", "vertices": 900}], "worst_stretch": 0.013, "worst_piece": 0.02}
+    measured = measured_footman("idle", "attack")
+    if bending:
+        measured["actions"]["attack"]["pieces"][0] = measured["worst_piece"] = 0.02
     monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured)
 
     class Painted(FakeScriptRunner):
@@ -4046,8 +4060,14 @@ def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_spr
         coordinator.submit("glb-only-v1")
         for gate in ("D1", "D4", "D7", "D8"):
             _approve_gate(store, coordinator, "glb-only-v1", gate)
-        run = _wait_for_stage_settled(store, "glb-only-v1", "D10")
+        run = _wait_for_stage_settled(store, "glb-only-v1", "D9" if bending else "D10")
 
+    if bending:
+        assert run.stage("D9").state == "failed" and "bending" in run.stage("D9").error
+        assert any(item.metrics.get("role") == "delivery_measurement" for item in run.stage("D9").evidence)
+        assert not any(str(part).endswith("render_character_actions.py") for cmd in scripts.commands for part in cmd)
+        assert find_deliverable(run)[2] == "candidate"
+        return
     assert run.stage("D9").state == "approved" and run.stage("D10").error is None
     stops = [cmd[cmd.index("--stop-after") + 1] for cmd in scripts.commands
              if any(str(part).endswith("run_motion_candidate_pipeline.py") for part in cmd) and "--stop-after" in cmd]
@@ -4055,7 +4075,7 @@ def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_spr
     assert any(str(part).endswith("render_character_actions.py") for cmd in scripts.commands for part in cmd)
     d9 = run.stage("D9")
     assert d9.metrics["delivery"] == "character_glb" and d9.metrics["worst_stretch"] == 0.013
-    assert d9.metrics["pieces_past_rigid_limit"] == 1 and d9.metrics["worst_piece_bend"] == 0.02   # the bend is on the record
+    assert d9.metrics["pieces_past_rigid_limit"] == 0 and d9.metrics["worst_piece_bend"] == 0.0
     roles = {item.metrics.get("role") for item in d9.evidence}
     assert {"candidate_runtime_glb", "delivery_board", "delivery_manifest", "delivery_measurement"} <= roles
     item, stage_id, quality = find_deliverable(run)
@@ -4124,8 +4144,7 @@ def test_props_made_apart_are_joined_to_the_character_at_delivery(tmp_path, monk
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
         "skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death"], "colours": True, "triangles": 5120})
-    measured = {"actions": {"idle": {"stretch": 0.001, "pieces": [0.0]}}, "pieces": [{"bone": "hand_l", "kind": "held", "vertices": 900}],
-                "worst_stretch": 0.001, "worst_piece": 0.0}
+    measured = measured_footman("idle")
     monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured)
     monkeypatch.setattr("text2model_forge.articulation.delivered.Delivered",
                         lambda path: type("Rest", (), {"rest": np.array([[0, 0, 0], [0, 1.8, 0]])})())
@@ -4179,7 +4198,7 @@ def test_props_made_apart_are_joined_to_the_character_at_delivery(tmp_path, monk
         coordinator.submit("props-v1")
         for gate in ("D1", "D4", "D7", "D8"):
             _approve_gate(store, coordinator, "props-v1", gate)
-        run = _wait_for_stage_settled(store, "props-v1", "D10")
+        run = _wait_for_stage_settled(store, "props-v1", "D10" if attach_works else "D9")
 
     assert placed == [("sword.glb", "A steel longsword", 1.8), ("shield.glb", "A round shield", 1.8)]
     command = Attaching.attach_commands[-1]
@@ -4193,7 +4212,7 @@ def test_props_made_apart_are_joined_to_the_character_at_delivery(tmp_path, monk
         assert "props_attached" in events and character.read_bytes() == b"armed character"
     else:
         assert "props_not_attached" in events and character.read_bytes() == (folder / "character_empty_handed.glb").read_bytes()
-    assert run.stage("D9").state == "approved"
+    assert run.stage("D9").state == ("approved" if attach_works else "failed")
 
 
 def test_with_props_made_apart_the_concept_is_drawn_empty_handed_and_the_weapon_is_checked_at_the_end(tmp_path) -> None:

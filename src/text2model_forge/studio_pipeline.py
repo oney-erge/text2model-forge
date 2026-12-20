@@ -38,7 +38,7 @@ from .asset_judge import (
 )
 from .concept_quality import assess_concept_image
 from .duplicate_detection import patch_already_present_elsewhere
-from .articulation.delivered import RIGID_LIMIT, measure as measure_delivered
+from .articulation.delivered import RIGID_LIMIT, delivery_blockers, measure as measure_delivered
 from .external_worker import SubprocessWorkerAdapter
 from .gpu import (
     GpuLease,
@@ -1121,8 +1121,9 @@ def _sampled(files: list[str], count: int = _BOARD_FRAMES) -> list[str]:
     return [files[round(k * (len(files) - 1) / (count - 1))] for k in range(count)]
 
 
-def action_board(frames: Path, index: dict[str, Any], target: Path, labels: dict[str, dict[str, Any]] | None = None) -> Path:
-    """One picture of a delivered character: a row of frames for each action, and at its left what the action is."""
+def action_board(frames: Path, index: dict[str, Any], target: Path, labels: dict[str, dict[str, Any]] | None = None,
+                 *, views: dict[str, Path] | None = None) -> Path:
+    """Show the verified turnarounds above the motion rows so the final judge sees the back too."""
     import textwrap
 
     from PIL import Image, ImageDraw
@@ -1131,11 +1132,18 @@ def action_board(frames: Path, index: dict[str, Any], target: Path, labels: dict
     actions = {name: _sampled(files) for name, files in index.get("actions", {}).items() if files}
     if not actions:
         raise RuntimeError("the delivered character has no action to show")
-    columns = max(len(files) for files in actions.values())
+    columns = max(len(views or {}), max(len(files) for files in actions.values()))
     label = 300 if labels else 150
-    board = Image.new("RGB", (label + columns * size, len(actions) * size), (23, 26, 31))
+    board = Image.new("RGB", (label + columns * size, (len(actions) + bool(views)) * size), (23, 26, 31))
     draw = ImageDraw.Draw(board)
-    for row, (name, files) in enumerate(sorted(actions.items())):
+    if views:
+        draw.text((12, 14), "Delivered model", fill=(235, 235, 235))
+        for column, (name, path) in enumerate(views.items()):
+            x = label + column * size
+            with Image.open(path) as image:
+                board.paste(image.convert("RGB").resize((size, size)), (x, 0))
+            draw.text((x + 5, 5), name, fill=(235, 235, 235))
+    for row, (name, files) in enumerate(sorted(actions.items()), start=int(bool(views))):
         entry = (labels or {}).get(name)
         lines = [part for text in caption(entry) for part in textwrap.wrap(text, 40)] if entry else [name]
         for number, text in enumerate(lines[: max(1, size // 16 - 1)]):
@@ -4072,6 +4080,38 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         18 December) and of no use to someone who asked for a GLB."""
         return str(self._stage_settings(run, "D9").get("sprites", "on")).strip().lower() not in {"off", "false", "no", "0"}
 
+    def _measure_character(self, run, stage, character):
+        """Measure the final GLB against all requested equipment before spending time on renders."""
+        source = self._find_evidence(stage, f"d9-i{stage.iteration:02d}-character-glb")
+        if source is None or sha256_file(character) != source.sha256:
+            raise RuntimeError("Missing or changed D9 character. Re-export the GLB.")
+        separate = run.stage("D0").metrics.get("equipment") == "apart"
+        spec = self._full_assembly_spec(run) if separate else run.spec
+        self._progress(run, "D9", 0.3, "Measuring the delivered character in motion.")
+        with trace.span("measure", "delivered_character"):
+            measured = measure_delivered(character, carried=carries(spec), attachments=self._made_props(run))
+        blockers = delivery_blockers(measured, spec.equipment, separate=separate)
+        measurement = character.with_name("delivery_measurement.json")
+        binding = {"source_glb_sha256": source.sha256, "automatic_gate_passed": not blockers}
+        _write_json(measurement, {"schema_version": 2, "rigid_limit": RIGID_LIMIT, **measured,
+                                  **binding, "blockers": blockers})
+        self.store.evidence(
+            run, "D9", measurement, evidence_id=f"d9-i{stage.iteration:02d}-measurement",
+            label="The delivered character measured in motion", media_type="application/json",
+            metrics={**binding, "iteration": stage.iteration, "selectable": False, "role": "delivery_measurement"})
+        if blockers:
+            stage.metrics = {**binding, "delivery_blockers": len(blockers), "carried_pieces": len(measured["pieces"])}
+            raise RuntimeError("D9 character motion failed. " + " ".join(blockers[:3]))
+        return measured
+
+    def _require_character_measurement(self, run, digest):
+        stage = run.stage("D9")
+        item = self._find_evidence(stage, f"d9-i{stage.iteration:02d}-measurement")
+        if (not item or item.metrics.get("source_glb_sha256") != digest
+                or item.metrics.get("automatic_gate_passed") is not True
+                or sha256_file(self._evidence_path(run, item)) != item.sha256):
+            raise RuntimeError("Missing, failed or changed character motion evidence. Rebuild D9.")
+
     def _deliver_character(self, run: StudioRun, stage: StudioStageState, character: Path | None) -> None:
         """D9 for a character without sprites: the delivered GLB is measured in motion and shown action by action.
 
@@ -4081,12 +4121,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if character is None:
             raise RuntimeError("D9 could not export the painted, rigged and animated character; see character_glb_unavailable")
         attempt_root = self.store.run_root(run.run_id) / "D9_delivery" / f"iteration-{stage.iteration:02d}"
-        self._progress(run, "D9", 0.3, "Measuring the delivered character in motion.")
-        with trace.span("measure", "delivered_character"):
-            measured = measure_delivered(character, carried=carries(run.spec))
+        measured = self._measure_character(run, stage, character)
         bending = [piece for action in measured["actions"].values() for piece in action["pieces"] if piece > RIGID_LIMIT]
-        measurement = attempt_root / "delivery_measurement.json"
-        _write_json(measurement, {"schema_version": 1, "rigid_limit": RIGID_LIMIT, **measured})
         self._progress(run, "D9", 0.5, "Rendering every action of the delivered character.")
         frames = attempt_root / "actions"
         rendered = self._run_script(
@@ -4100,24 +4136,28 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             raise RuntimeError(f"D9 could not render the delivered character's actions: {(rendered.stdout + rendered.stderr)[-800:]}")
         board = attempt_root / "action_board.png"
         drawn = json.loads(index.read_text(encoding="utf-8"))
-        labels = self._action_labels(run, sorted(drawn.get("actions") or {}))
-        action_board(frames, drawn, board, labels)
-        moving = _moving_pictures(frames, drawn, labels, attempt_root / "animations")
+        if {name for name, files in (drawn.get("actions") or {}).items() if files} != set(measured["actions"]):
+            raise RuntimeError("Rendered actions differ from the measured GLB actions. Rebuild D9.")
+        labels = self._action_labels(run, sorted(drawn["actions"]))
         # The final review judges the delivered file, not the paint stage's pictures of the body: those show no prop
         # joined at delivery, and none of the generator's own texture (19 December).
         source = self._find_evidence(stage, f"d9-i{stage.iteration:02d}-character-glb")
         if source is None or source.sha256 != sha256_file(character):
             raise RuntimeError("D9 character changed while rendering. Rebuild D9.")
         binding = {"iteration": stage.iteration, "selectable": False, "source_glb_sha256": source.sha256}
+        views = {}
         for name in ("front", "quarter", "right", "back"):
             path = attempt_root / "views" / f"{name}.png"
             view = (drawn.get("views") or {}).get(name)
             if not view or not path.is_file() or Path(view).resolve() != path.resolve():
                 raise RuntimeError(f"Missing or misplaced D9 character {name} view. Rebuild D9.")
+            views[name] = path
             self.store.evidence(
                 run, "D9", path, evidence_id=f"d9-i{stage.iteration:02d}-view-{name}",
                 label=f"Delivery {name} view", media_type="image/png",
                 metrics={**binding, "role": f"judge_view_{name}"})
+        action_board(frames, drawn, board, labels, views=views)
+        moving = _moving_pictures(frames, drawn, labels, attempt_root / "animations")
         manifest = attempt_root / "delivery_manifest.json"
         _write_json(manifest, {
             "schema_version": 1, "delivery": "character_glb", "sprites": False,
@@ -4133,12 +4173,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             label="Every action of the delivered character", media_type="image/png",
             metrics={**binding, "role": "delivery_board", "automatic_gate_passed": True},
         )
-        for evidence_id, path, label, role in (
-            (f"d9-i{stage.iteration:02d}-manifest", manifest, "Hash-bound delivery manifest", "delivery_manifest"),
-            (f"d9-i{stage.iteration:02d}-measurement", measurement, "The delivered character measured in motion", "delivery_measurement"),
-        ):
-            self.store.evidence(run, "D9", path, evidence_id=evidence_id, label=label, media_type="application/json",
-                                metrics={"iteration": stage.iteration, "selectable": False, "role": role})
+        self.store.evidence(run, "D9", manifest, evidence_id=f"d9-i{stage.iteration:02d}-manifest",
+                            label="Hash-bound delivery manifest", media_type="application/json",
+                            metrics={"iteration": stage.iteration, "selectable": False, "role": "delivery_manifest"})
         stage.metrics = {
             "automatic_gate_passed": True, "delivery": "character_glb",
             "worst_stretch": measured["worst_stretch"], "carried_pieces": len(measured["pieces"]),
@@ -4250,6 +4287,12 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                                 label="Requested and joined equipment", media_type="application/json",
                                 metrics={"role": "equipment_inventory", "selectable": False, "iteration": stage.iteration,
                                          "source_glb_sha256": sha256_file(output)})
+            unresolved = [item["id"] for item in rows if item["status"] != "joined_unmeasured"]
+            if unresolved:
+                raise RuntimeError(f"D9 could not verify the requested joins for {', '.join(unresolved)}. "
+                                   "Regenerate the missing props and check their socket assignments.")
+        if len(summary.get("equipment_joined", [])) != len(self._made_props(run)):
+            raise RuntimeError("D9 could not attach every prop. Check props_not_attached and rebuild the joins.")
         budget = budget_report(run.budgets, run.intended_use, triangles=summary["triangles"], glb_bytes=output.stat().st_size)
         self.store.evidence(
             run, "D9", output, evidence_id=f"d9-i{stage.iteration:02d}-character-glb",
@@ -6182,6 +6225,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             # sprite gate that fails must not cost the model (until 17 December the bundle shipped the bare D3 shape).
             character = self._export_character_glb(run, stage)
             if self._character_sprites(run):
+                if character is not None:
+                    self._measure_character(run, stage, character)
                 self._deliver_sprites(run, stage)
             else:
                 self._deliver_character(run, stage, character)
@@ -6513,6 +6558,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                 path = self.store.artifact_path(run.run_id, character.relative_path)
                 if sha256_file(path) != character.sha256:
                     raise RuntimeError("D9 character GLB no longer matches its recorded evidence")
+                self._require_character_measurement(run, character.sha256)
                 self.store.evidence(
                     run, "D10", path, evidence_id=f"d10-i{stage.iteration:02d}-runtime-glb",
                     label="Painted, rigged and animated character", media_type="model/gltf-binary",
@@ -6540,6 +6586,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                     raise RuntimeError("D9 GLB candidate no longer matches the delivery manifest hash")
                 character = run.spec.behavior == "deformable_animated"
                 if character:
+                    self._require_character_measurement(run, candidate_hash)
                     delivery_board, character_views = self._character_review_images(run, candidate_hash)
                 self.store.evidence(
                     run, "D10", candidate, evidence_id=f"d10-i{stage.iteration:02d}-runtime-glb",

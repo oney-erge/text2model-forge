@@ -256,6 +256,28 @@ def evaluate_gate(policy: AutonomyPolicy, stage: Any) -> GateAction:
     )
 
 
+def unverified_equipment_motion(run: Any) -> bool:
+    """Older D9 records could approve bent or entirely unmeasured weapons."""
+    spec = getattr(run, "spec", None)
+    if getattr(spec, "behavior", None) != "deformable_animated":
+        return False
+    d9 = run.stage("D9")
+    armed = any(item.category in {"weapon", "shield"} and item.rigid for item in spec.equipment)
+    inventory = any(e.metrics.get("role") == "equipment_inventory" for e in d9.evidence)
+    if not (armed or inventory):
+        return False
+    candidate = next((e for e in reversed(d9.evidence) if e.metrics.get("role") == "candidate_runtime_glb"), None)
+    if candidate is None:
+        return False
+    return not any(
+        e.metrics.get("role") == "delivery_measurement"
+        and e.metrics.get("iteration") == d9.iteration
+        and e.metrics.get("source_glb_sha256") == candidate.sha256
+        and e.metrics.get("automatic_gate_passed") is True
+        for e in d9.evidence
+    )
+
+
 def release_status(run: Any) -> dict[str, Any]:
     """Whether a finished run may be treated as releasable, and why not.
 
@@ -276,15 +298,18 @@ def release_status(run: Any) -> dict[str, Any]:
     final_by_ai = bool(last_approval and getattr(last_approval, "actor", "human") != "human")
     confirmed = bool(getattr(run, "release_confirmed_by", None))
     eligible = bool(last_approval) and (not final_by_ai or confirmed or not run_policy_requires_human(run))
+    unverified = unverified_equipment_motion(run)
     return {
         "final_approved": bool(last_approval),
         "final_approved_by": getattr(last_approval, "actor", None) if last_approval else None,
         "ai_approved_stages": ai_stages,
         "needs_attention_stages": sorted(set(attention)),
         "release_confirmed_by": getattr(run, "release_confirmed_by", None),
-        "release_eligible": eligible,
+        "release_eligible": eligible and not unverified,
         "reason": (
-            ""
+            "Equipment motion is unverified. Rebuild D9 before releasing this character."
+            if unverified
+            else ""
             if eligible
             else "final approval was made by an AI (the judge or an agent); a person must confirm it before releasing"
             if final_by_ai
