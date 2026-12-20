@@ -1,12 +1,14 @@
 # Character integration and acceptance tests
 
-The [project plan](../plan.md) gives the priorities. These instructions cover S0, S7, S8, S10 through S12 and the program editor (PE). The [model comparison](model-comparison.md) covers the generation experiments. Use [the training instructions](training-experiments.md) for P5 and P6.
+Start with [the grounded walk](editable-assets.md#first-assignment) and follow the [work queue](../plan.md#work-queue) for the remaining assignments. Use this file for the original S0, S7, S8, S10 through S12 and program editor (PE) experiments. Use the [model comparison](model-comparison.md) for the generation experiments and [the training instructions](training-experiments.md) for P5 and P6.
 
 ## Start here
 
+For the G1 editor and G3 equipment assignments, keep the original comparison available as a control.
+
 1. Record the current commit, worker versions and resolved profile. Work in a separate checkout with its own output directory. Check for active training and Studio jobs before reserving the GPU. Use copies of the saved inputs. Never change a run under review.
 2. Reproduce [the six character versions](../asset-language.md#the-editable-character). Run the Blender test, then the Unity test on a machine with an active Editor licence. If Unity stops before import, record the error and continue with the isolated geometry comparison.
-3. Complete the equipment test below first. One person can implement this while another checks the saved geometry on the CPU. The third independent task is freezing the evaluation splits. Defer a new training run until the controls and labels exist.
+3. For G3, complete the equipment test while another worker checks the saved geometry on the CPU. Keep the reserved evaluation subjects separate. Defer new grip training until the controls and labels exist.
 4. Write one result directory per attempt with the program, parent revision, hashes of every input, settings, actual worker request, outputs, per-frame measurements and renders. Include wall time, device and host memory, exit status, and the first failure. Use the actual GLB in every final check. Keep failed attempts in the comparison.
 5. At handoff, update the corresponding row in the plan. Include the code revision, input and result directory, command, numerator and denominator, worst frame and unresolved decision. Never change a measurement threshold to make the example pass.
 
@@ -39,6 +41,24 @@ This isolates the effect of weights on shaft bending. The hand and weapon still 
 1. Give the character an empty hand before fitting bones. Generate the weapon separately and place its handle at a named point in the palm. Move the whole weapon with the hand. Give the cape separate joints. Check the hand, shaft, cape, other arm and ground over every frame after export. Retain the complete concept as the visual target.
 2. On a single empty-handed body compare the current placement and Blender weights with [UniRig](https://github.com/VAST-AI-Research/UniRig), which predicts bones and weights. Record bone names, map the same walk, freeze the same grip and compare joint movement, hand damage, foot sliding and worst frame. A previous 34 bone result with unnamed joints barely moved. Count an unmapped rig as a failure. [Puppeteer](https://github.com/Seed3D/Puppeteer) is a further candidate. Neither has earned a default change.
 3. If a known grip fails, repair the assembly or export before training. If only the inferred grip fails, run the [grip study](training-experiments.md). If a missing hand or shaft is already visible on the raw mesh, rerun the [matched D2 comparison](model-comparison.md). Retain the original failures.
+
+## Separate experiments
+
+The December 19 [flight and equipment commands](../asset-language.md#dragon-flight) keep the old demos intact. Use the same part and phase syntax for different ways of making a model. A generator supplies the surface. A separate binding states which triangles and joints belong to which parts. A movement solver supplies a performance. A new body needs its own binding before its motion can be trusted.
+
+| Experiment | What was measured | What remains open |
+| --- | --- | --- |
+| Calculated flight | The same stored 34 joint dragon advanced 29.562 m and rose 3.62 m. A cruise rate edit from 1 to 0.75 reduced cruise speed from 5.80 to 4.35 m/s over 17.4 m. Playback lasted 10 and 11 s. The 9,731,452 bytes containing the rest surface, skin and textures matched. | The animated GLBs were checked at 60 Hz in Blender, with 601 and 661 samples. Each walk retained at least two contacts. Maximum stance slip at those keys was 0.025 mm. Smoothing shifted takeoff and touchdown by a sample relative to the nominal change. This checks the designed rig. The 45 joint archive dragon and 99 joint Mesh2Motion dragon have different rest poses and hierarchies. |
+| Reconstructed bodies with separate equipment | The program swapped the axe and staff in both directions. Each pair retained an identical animated body buffer. Blender reimport checked all 61 keys on each motion and grip alignment was within 0.000001 model units. A short handle fills the hidden section inside the grip. | Original gaps remain on the mage's beard and cape and behind the shield. The shield still travels with an arm region. Neither cape is a cloth simulation. |
+| Surface stretching | Over 24 samples, the worst share of edges over twice rest length went from 2.175% to 0.022% on the warrior and from 4.263% to 0.249% on the mage. | The old denominator includes the weapon and the new one covers the body. Rig, movement and topology all changed, so the improvement cannot be assigned to one change. Keep the fixed-motion diagnostic above. |
+| Grip proposal | On the two development meshes the proposed weapon triangles overlapped the manual selections by 96.8% and 98.4% intersection over union for warrior and mage. The same settings returned no grip on either saved D2 iteration of the wizard, dwarf or knight in w6pc. | Six files represent three extra designs. The wizard has a sleeve reaching the shaft, the dwarf a slanted axe and the knight a sword. Inspect the first missing contour before assigning a cause. A refused proposal still counts against coverage. |
+
+Keep the following comparisons independent.
+
+1. Freeze a new group of complete characters with upright staffs, angled axes, blades, occluded grips and empty hands. Mark hand regions, equipment triangles, grip point and axis. Include both hands and record which hidden surfaces are absent. Keep every view of a design in one split. The eight inspected files are development examples.
+2. Compare separate generation against importing and splitting a fused surface. Give the empty-handed body and the weapon separate IDs from D0. For imports compare the circle detector, three manually placed points along the weapon including the grip, and T1. Score equipment overlap, hand loss, shaft angle, grip offset, abstentions and false attachments. Return uncertain cases to the editor. Apply the [P5.1 rules](training-experiments.md) before spending additional GPU time.
+3. For flight, map the independent rig's shoulders, wrists, hand, toes and wing fingers to roles. Preserve rest angles and link lengths and solve the landing contacts in target space. Compare with the rig's own animation. Record clearance, planted foot motion, joint limits and the worst rendered frames. Reject incomplete mappings and keep the body unchanged. Do not treat a bone rename as a verified transfer.
+4. Keep the textured import, procedural and hybrid methods selectable. Run all three on common briefs before changing defaults. Check the exported files in Unity when a licensed Editor is available. Continue the existing release and lineage checks.
 
 ## Which implementation to use
 

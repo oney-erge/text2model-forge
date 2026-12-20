@@ -24,7 +24,7 @@ Seconds = Annotated[StrictFloat, Field(ge=0.01, le=300, allow_inf_nan=False)]
 Scalar = Annotated[StrictFloat, Field(ge=-1000, le=1000, allow_inf_nan=False)]
 Vector = tuple[Scalar, Scalar, Scalar]
 Kind = Literal["skin", "static", "rigid_held", "rigid_mounted", "rigid_jointed", "cloth", "rod"]
-Action = Literal["walk", "run", "stop", "jump", "raise", "swing", "open", "close", "wait"]
+Action = Literal["walk", "run", "stop", "jump", "raise", "swing", "open", "close", "wait", "takeoff", "fly", "land"]
 BEHAVIOUR = TypeAdapter(Behaviour)
 
 
@@ -244,6 +244,9 @@ def apply(program: Program, patch: Patch) -> Program:
 
 
 CHECKS = {
+    "takeoff": ["launch stance", "feet leave ground", "ascending root"],
+    "fly": ["wing strokes", "forward travel", "ground clearance"],
+    "land": ["descending root", "touchdown", "weight transfer"],
     "walk": ["forward travel", "alternating support", "stance slip"],
     "run": ["speed", "alternating support", "flight"],
     "jump": ["takeoff", "both feet clear", "root rise", "landing", "settle"],

@@ -1,0 +1,5 @@
+asset 1 warrior "A warrior carrying a double-bladed axe and a round shield"
+reference 4f816fd52bd83f393e217a84653b8c5529754755b2ae8bed2eaf39348d835cf7
+part body skin - - "armoured biped with shield" "original armour"
+part weapon rigid_held body hand_right axe "steel and crimson"
+phase march walk body 2 1 "Walk with a steady grip"

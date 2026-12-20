@@ -4,6 +4,8 @@ Build a local 3D asset from a text brief or a reference image. Studio shows the 
 
 **Developer preview.** The static-prop pipeline can deliver a GLB. Visual quality still needs human inspection. Rigging and donor-clip animation are experimental. [Current capabilities](#what-works-today)
 
+The [Forge language examples](docs/asset-language.md) let you change equipment on a character or adjust a dragon's flight. The dragon has its own geometry, skeleton and movement code. The [project plan](docs/plan.md#work-queue) covers using the same instructions on other bodies and editing an asset after import.
+
 ## Try Studio
 
 From a checkout containing this preview, run `./run.sh` on Linux or macOS, or `.\run.bat` on Windows. In Studio, choose **Try sample project** to explore a completed synthetic build and rotate its GLB without downloading any models.
@@ -26,7 +28,7 @@ After [full stack setup](docs/setup.md#first-run-setup-models-and-blender), leav
 
 Open `stool.bundle/report.html` and inspect the result against the brief. For an image, use `make --image reference.png --autonomy 2` to pick the concept and review the final asset. To run the full recorded stool brief with timing and stage evidence, use the [single-repetition campaign](docs/run-data.md#a-campaign).
 
-**Recorded on an RTX 5090 with local Qwen3.5 9B, 27 November.** Five stool runs produced packaged GLBs and passed the campaign’s measured checks. Median pipeline time was **91.5 seconds**. That clock excludes installation and model downloads. Independent visual acceptance is still open. [Campaign results and limitations](docs/plan.md#where-it-stands)
+**Recorded on an RTX 5090 with local Qwen3.5 9B, 27 November.** Five stool runs produced packaged GLBs and passed the campaign’s measured checks. Median pipeline time was **91.5 seconds**. The timing excludes installation and model downloads, and independent visual acceptance is still open. [Campaign results and limitations](docs/design/static-pipeline.md#15-already-fixed-history)
 
 ## How it judges
 
@@ -176,16 +178,16 @@ waits for you; `make --resume ID --max-minutes N` raises it.
 | Area | State |
 |---|---|
 | Typed pipeline, gates, invalidation, lineage, packaging | covered by deterministic tests |
-| AI judge at the final gate | On 22 labelled stools the 9B checklist approved 0/17 defective examples. Of five clean examples it passed one, rejected one and returned uncertain on three. Independent qualification remains open. [Judge evidence](docs/plan.md#where-it-stands) |
+| AI judge at the final gate | On 22 labelled stools the 9B checklist approved 0/17 defective examples. Of five clean examples it passed one, rejected one and returned uncertain on three. Independent qualification remains open. [Judge evidence](docs/design/static-pipeline.md#51-what-the-labels-must-prove) |
 | Autonomy levels, AI-judge decisions, release confirmation | beta; deterministic tests, live Qwen proposals checked |
 | Optimizer loop at D1, D2, D3, D8 and D10 | beta; typed, bounded corrections and routing. A first on/off comparison (9 pairs) showed no measurable benefit. Part-specific surface repair is not yet implemented. |
 | Image-first projects | beta; cutout and pipeline tested, one live description and cutout checked |
 | Installer, Set up page, pinned Blender | beta; clean-machine core install measured; native Windows full install measured once (43 min, about 40 GB); see [docs/setup.md](docs/setup.md#fresh-machine-checks) |
 | `make`, `export`, `report`, MCP server | beta; `make` delivered GLBs on native Windows and in WSL; MCP driven with fakes |
-| Live text-to-final-asset quality | Static props work on one RTX 5090: five of five stools passed the mechanical checks (median 117 s native), and a barrel, chair, crate and sword came out usable. The AI final judge is often uncertain, and no person has reviewed these assets. [Evidence](docs/plan.md#where-it-stands) |
-| Rigging | one fixed template for short, chunky figures; it does not fit most generated characters. A learned rigger is the [next product step](docs/plan.md#w6-rig-a-generated-character-opus) |
-| Motion | experimental. D7 checks each clip against a rule for its action and uses a library clip when the generated one fails. It has run live once, on a library human body and not on a character made from a description |
-| Trained motion model | in development, not released. One model animates people, animals and dragons from a sentence. [Scores and limits](docs/plan.md#the-models) |
+| Live text-to-final-asset quality | Static props work on one RTX 5090. Five of five stools passed the mechanical checks (median 117 s native), and a barrel, chair, crate and sword came out usable. The AI final judge is often uncertain, and no person has reviewed these assets. [Evidence](docs/plan-record-2026-12.md#the-product) |
+| Rigging | The [warrior and mage](docs/design/character-integration.md#warrior-and-mage) illustrate how a fused weapon can bend with the hand. The separate equipment experiment still uses manually identified landmarks. |
+| Motion | Studio can select captured motion and library clips. The [flight example](docs/asset-language.md#dragon-flight) calculates the movement for one skeleton. Transfer to a different skeleton remains open. |
+| Trained motion model | T2 generates candidate motion from text and a rig. Check [scores and limits](docs/plan.md#training-and-hugging-face) separately from playback of scripted examples. |
 | TRELLIS.2 | works in WSL2 with manual setup; no container worker yet |
 
 ## Experimental articulation research
