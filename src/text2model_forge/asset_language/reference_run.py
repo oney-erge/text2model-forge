@@ -73,6 +73,7 @@ def build_reference(
     plant_walk=False,
     floor_subsamples=2,
     cape_surface_collision=False,
+    correct_strain=False,
     workspace=None,
     project_id=None,
 ):
@@ -189,6 +190,12 @@ def build_reference(
     _save(output / "delivered-motion-checks.json", checks)
     clip.save(output / "motion.npz")
     asset, performance = append_motion(program, skinned, rig, clip)
+    strain = None
+    if correct_strain:
+        from .skin_strain import correct_skin_strain
+
+        asset, strain = correct_skin_strain(asset, rig, clip, program)
+        _save(output / "strain.json", strain)
     _save(output / "animated.glb", asset)
     _save(output / "animation.json", performance)
     attached = []
@@ -237,6 +244,8 @@ def build_reference(
             )
         if cloth:
             manifest["cloth_part"] = cloth[0].id
+        if strain and strain["accepted_for_preview"]:
+            manifest["body_corrective_targets"] = strain["morph_targets"]
         _save(output / f"{label}.glb", glb)
         _save(output / f"{label}.json", manifest)
     project = None
@@ -254,6 +263,7 @@ def build_reference(
         "bones": len(rig.joints),
         "seconds": performance["duration_seconds"],
         "floor": ground,
+        "skin_strain": strain,
         "walk_contacts": contact_report,
         "delivered_motion_checks": checks,
         "attachments": attached,

@@ -22,6 +22,7 @@ public static class ForgeActions
         public string attachment_part, attachment_socket;
         public string cloth_part;
         public float attachment_offset_m;
+        public int body_corrective_targets;
         public ExpectedClip[] clips;
     }
 
@@ -32,6 +33,8 @@ public static class ForgeActions
         public float maxGripGapM, maxGripAngleDeg;
         public float gripOffsetM, maxClothMovement;
         public int clothTargets;
+        public int bodyCorrectiveTargets;
+        public float maxBodyMorphWeightChange;
         public float rootDeltaX, rootDeltaZ;
         public int samples, bones, materials;
     }
@@ -119,6 +122,9 @@ public static class ForgeActions
                 var cloth = string.IsNullOrEmpty(manifest.cloth_part) ? null :
                     skin.Single(r => r.name == manifest.cloth_part || r.transform.parent && r.transform.parent.name == manifest.cloth_part);
                 if (cloth) Require(cloth.sharedMesh.blendShapeCount > 0, "Cape deformation targets missing");
+                var corrective = skin.Where(r => r != cloth && r.sharedMesh.blendShapeCount > 0).ToArray();
+                var initialWeights = corrective.Select(r => Enumerable.Range(0, r.sharedMesh.blendShapeCount)
+                    .Select(r.GetBlendShapeWeight).ToArray()).ToArray();
                 for (int iSkin = 0; iSkin < skin.Length; iSkin++)
                 {
                     skin[iSkin].BakeMesh(baked[iSkin]);
@@ -130,9 +136,17 @@ public static class ForgeActions
                     clip = clip.name, bindingRoot = binding.name, duration = clip.length,
                     bones = bones.Length, materials = skin.Sum(r => r.sharedMaterials.Length), samples = 61
                 };
+                reading.bodyCorrectiveTargets = corrective.Select(r => r.sharedMesh.blendShapeCount).DefaultIfEmpty(0).Max();
+                if (manifest.body_corrective_targets > 0)
+                    Require(corrective.Length > 0 && corrective.All(r => r.sharedMesh.blendShapeCount == manifest.body_corrective_targets),
+                        "Body correction targets missing or inconsistent");
                 for (int sample = 0; sample <= 60; sample++)
                 {
                     clip.SampleAnimation(binding.gameObject, clip.length * sample / 60f);
+                    for (int iBody = 0; iBody < corrective.Length; iBody++)
+                        for (int target = 0; target < initialWeights[iBody].Length; target++)
+                            reading.maxBodyMorphWeightChange = Mathf.Max(reading.maxBodyMorphWeightChange,
+                                Mathf.Abs(corrective[iBody].GetBlendShapeWeight(target) - initialWeights[iBody][target]));
                     if (attachment)
                     {
                         reading.maxGripGapM = Mathf.Max(reading.maxGripGapM, Vector3.Distance(attachment.position, socket.TransformPoint(gripOffset)));
@@ -175,7 +189,11 @@ public static class ForgeActions
                     Require(reading.maxClothMovement > .001f, "Cape is frozen: " + clip.name);
                 }
                 if (expected.action != "wait")
+                {
                     Require(reading.maxBoneMovement > .0001f && reading.maxSkinMovement > .0001f, "Frozen skin: " + clip.name);
+                    if (manifest.body_corrective_targets > 0)
+                        Require(reading.maxBodyMorphWeightChange > .001f, "Body corrective animation is frozen: " + clip.name);
+                }
                 foreach (var temporary in baked) Object.DestroyImmediate(temporary);
                 model.SetActive(false);
             }

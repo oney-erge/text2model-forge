@@ -89,6 +89,15 @@ def role_map(spec: ArticulationSpec, *, require_wings: bool = True):
             if len(foot_roles) > 1 or (foot_roles and foot_roles[0] < 2):
                 raise ValueError(f"ambiguous {group}_{side} effector")
             end = foot_roles[0] + 1 if foot_roles else len(chain)
+            # Some anatomies have an explicit upper/lower/ankle chain followed
+            # by a foot, toe and unweighted tip. The ankle is the two-link
+            # effector; the weighted descendants supply its actual sole patch.
+            for i in range(2, end):
+                if [spec.joint(j).semantic for j in chain[i-2:i+1]] == [
+                    f"{group}_upper_{side}", f"{group}_lower_{side}", f"{group}_ankle_{side}"
+                ]:
+                    end = i + 1
+                    break
             selected = chain[end - 3:end]
             for joint, name in zip(selected, source):
                 mapping[joint] = f"{name}_{side}"
@@ -168,12 +177,18 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
             upper = target.joint(middle.parent_id)
             a, b, c = bind[[index[upper.joint_id], index[middle.joint_id], index[foot]], :3, 3]
             axis = np.cross(b - a, c - b)
+            bend = math.atan2(float(np.linalg.norm(axis)), float((b - a) @ (c - b)))
             if np.linalg.norm(axis) < 1e-9:
                 axis = np.array([1., 0., 0.])
             axis /= np.linalg.norm(axis)
             limit = middle.swing_limit or math.pi
+            # The measured bend axis defines the anatomical side of the joint.
+            # Reaching a straight leg is valid; crossing it to the reflected
+            # solution creates a knee flip between otherwise planted poses.
+            lower = max(-limit, -bend)
+            upper_limit = min(limit, math.pi - bend)
             target.joints[index[middle.joint_id]] = middle.model_copy(update={
-                "kind": "revolute", "axis": tuple(axis), "lower": -limit, "upper": limit,
+                "kind": "revolute", "axis": tuple(axis), "lower": lower, "upper": upper_limit,
                 "swing_limit": None, "twist_lower": None, "twist_upper": None,
             })
             inferred[middle.joint_id] = axis.tolist()

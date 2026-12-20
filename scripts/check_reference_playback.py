@@ -13,10 +13,10 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 
-def inside_surface(tree, point):
+def inside_surface(tree, point, ray=(1.0, 0.137, 0.071)):
     """Odd ray crossing for a closed evaluated triangle surface."""
     origin = Vector(point)
-    direction = Vector((1.0, 0.137, 0.071)).normalized()
+    direction = Vector(ray).normalized()
     for hits in range(64):
         hit, _, _, _ = tree.ray_cast(origin, direction)
         if hit is None:
@@ -25,11 +25,37 @@ def inside_surface(tree, point):
     raise ValueError("cloth collision ray did not exit the body surface")
 
 
+def surface_parity_votes(tree, point):
+    # A ray through a seam or almost tangent triangle may disagree with other
+    # directions. Keep that uncertainty visible instead of treating it as a
+    # measured penetration depth on a reconstructed mesh.
+    directions = (
+        (1.0, 0.137, 0.071),
+        (-1.0, 0.317, 0.173),
+        (0.13, 1.0, 0.47),
+        (0.27, -1.0, 0.19),
+        (0.19, 0.23, 1.0),
+    )
+    return sum(inside_surface(tree, point, direction) for direction in directions)
+
+
 def activate(owner, name):
     if owner.animation_data is None:
         return
+    own = []
     for track in owner.animation_data.nla_tracks:
+        for strip in track.strips:
+            if strip.action and (
+                strip.action.name.startswith(name) or track.name == name
+            ):
+                own.append((strip.action, getattr(strip, "action_slot", None)))
         track.mute = True
+    if own:
+        action, slot = own[0]
+        owner.animation_data.action = action
+        if slot is not None:
+            owner.animation_data.action_slot = slot
+        return
     kind = "KEY" if isinstance(owner, bpy.types.Key) else "OBJECT"
     candidates = [
         a for a in bpy.data.actions if a.name.startswith(name) and a.id_root == kind
@@ -56,6 +82,9 @@ def run(args):
     ]
     if not meshes:
         raise ValueError("no imported skin")
+    for mesh in meshes:
+        if mesh.data.shape_keys:
+            activate(mesh.data.shape_keys, args.clip)
     cape = (
         next((o for o in scene.objects if o.name == args.cloth), None)
         if args.cloth
@@ -141,7 +170,7 @@ def run(args):
     root_initial = None
     cloth_initial = None
     grip_initial = None
-    count = math.ceil(args.duration * 120) + 1
+    count = math.ceil(args.duration * args.sample_fps) + 1
     for t in np.linspace(0, args.duration, count):
         frame = t * 60
         scene.frame_set(int(frame), subframe=frame - int(frame))
@@ -191,17 +220,28 @@ def run(args):
                 )
                 depth = 0.0
                 overlaps = 0
+                ambiguous = 0
+                max_ambiguous_distance = 0.0
                 for coordinates_body, faces in zip(coordinates, body_faces):
                     tree = BVHTree.FromPolygons(
                         coordinates_body.tolist(), faces.tolist(), all_triangles=True
                     )
                     overlaps += len(tree.overlap(cape_tree))
                     for point in posed_cape:
-                        if inside_surface(tree, point):
+                        votes = surface_parity_votes(tree, point)
+                        if votes:
                             location, _, _, distance = tree.find_nearest(Vector(point))
                             if location is not None:
-                                depth = max(depth, float(distance))
-                cloth_collision.append((float(t), overlaps, depth))
+                                if votes >= 3:
+                                    depth = max(depth, float(distance))
+                                if votes < 5:
+                                    ambiguous += 1
+                                    max_ambiguous_distance = max(
+                                        max_ambiguous_distance, float(distance)
+                                    )
+                cloth_collision.append(
+                    (float(t), overlaps, depth, ambiguous, max_ambiguous_distance)
+                )
     report = {
         "source_sha256": hashlib.sha256(args.source.read_bytes()).hexdigest(),
         "samples": count,
@@ -245,6 +285,17 @@ def run(args):
             "frames_with_interior_vertices": sum(row[2] > 0 for row in cloth_collision),
             "max_vertex_interior_depth_m": worst[2],
             "worst_depth_time_s": worst[0],
+            "frames_with_ray_parity_disagreement": sum(
+                row[3] > 0 for row in cloth_collision
+            ),
+            "max_vertices_with_ray_parity_disagreement": max(
+                row[3] for row in cloth_collision
+            ),
+            "max_disputed_vertex_surface_distance_m": max(
+                row[4] for row in cloth_collision
+            ),
+            "interior_ray_votes_required": 3,
+            "interior_ray_directions": 5,
         }
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "playback.json").write_text(
@@ -273,7 +324,7 @@ def run(args):
     camera = bpy.context.object
     scene.camera = camera
     camera.data.type = "ORTHO"
-    camera.data.ortho_scale = 2.65
+    camera.data.ortho_scale = args.camera_scale
     bpy.ops.object.light_add(type="AREA")
     light = bpy.context.object
     light.data.energy = 450
@@ -283,11 +334,16 @@ def run(args):
     material = bpy.data.materials.new("Floor")
     material.diffuse_color = (0.07, 0.09, 0.12, 1)
     floor_obj.data.materials.append(material)
+    offset = {"front": (2.8, -5, 1.1), "side": (5, 0, 1.1), "back": (2.8, 5, 1.1)}[
+        args.view
+    ]
     for index, t in enumerate(np.linspace(0, args.duration, args.render_frames)):
         scene.frame_set(round(t * 60))
         root = arm.matrix_world @ arm.pose.bones[args.root].head
-        centre = Vector((root.x, root.y, 1.0 + max(0.0, root.z - 1.0)))
-        camera.location = centre + Vector((2.8, -5, 1.1))
+        centre = Vector(
+            (root.x, root.y, args.camera_height + max(0.0, root.z - args.camera_height))
+        )
+        camera.location = centre + Vector(offset)
         camera.rotation_euler = (
             (centre - camera.location).to_track_quat("-Z", "Y").to_euler()
         )
@@ -304,6 +360,7 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("--clip", required=True)
     parser.add_argument("--duration", type=float, required=True)
+    parser.add_argument("--sample-fps", type=int, default=120)
     parser.add_argument("--root", default="pelvis")
     parser.add_argument("--prop")
     parser.add_argument("--socket")
@@ -311,5 +368,8 @@ if __name__ == "__main__":
     parser.add_argument("--contacts", type=Path)
     parser.add_argument("--cloth-collision", action="store_true")
     parser.add_argument("--render-frames", type=int, default=0)
+    parser.add_argument("--camera-scale", type=float, default=2.65)
+    parser.add_argument("--camera-height", type=float, default=1.0)
+    parser.add_argument("--view", choices=("front", "side", "back"), default="front")
     parser.add_argument("--out", type=Path, required=True)
     run(parser.parse_args(sys.argv[sys.argv.index("--") + 1 :]))

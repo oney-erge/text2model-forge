@@ -61,7 +61,7 @@ def _roles(name):
         ):
             semantic = (
                 f"{limb}_foot_{side}"
-                if re.fullmatch(rf"{limb}_foot_[lr]", core)
+                if re.fullmatch(rf"{limb}_(?:leg_)?foot_[lr]", core)
                 else core
             )
             return semantic, f"{limb}_leg_{side}", side
@@ -181,9 +181,13 @@ def read_rig(doc, blob, source_sha256, read_view):
                 confidence=0.8 if group or semantic else 0.4,
             )
         )
+    groups = {joint.group for joint in joints}
+    quadruped = {f"{limb}_leg_{side}" for limb in ("front", "back") for side in ("l", "r")} <= groups
+    winged = {"wing_l", "wing_r"} <= groups
+    family = "dragon" if quadruped and winged else "quadruped" if quadruped else "discovered"
     spec = ArticulationSpec(
         source_sha256=source_sha256,
-        family="dragon",
+        family=family,
         coordinate_system="right-handed z-up metres, front -y",
         joints=joints,
     )

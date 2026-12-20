@@ -18,7 +18,7 @@ def read_glb(path):
     return json.loads(data[20:20 + length]), data[28 + length:], hashlib.sha256(data).hexdigest()
 
 
-def run(source, result, rig_path):
+def run(source, result, rig_path, sample_fps=60):
     rig = json.loads(rig_path.read_text(encoding="utf-8"))
     receipt = json.loads(result.with_suffix(".json").read_text(encoding="utf-8"))
     a, binary, old_hash = read_glb(source)
@@ -76,7 +76,7 @@ def run(source, result, rig_path):
         assert len(ids) >= 3, "missing imported sole"
         z = rest_vertices[ids, 2]
         pads[name] = ids[z <= np.quantile(z, .15)]
-    times = np.unique(np.r_[np.arange(0, receipt["duration_seconds"], 1 / 60), receipt["duration_seconds"]])
+    times = np.unique(np.r_[np.arange(0, receipt["duration_seconds"], 1 / sample_fps), receipt["duration_seconds"]])
     vertices = np.empty((len(mesh.data.vertices), 3), dtype=np.float32)
     soles, floors, roots, spans = [], [], [], []
     deps = bpy.context.evaluated_depsgraph_get()
@@ -180,8 +180,9 @@ if __name__ == "__main__":
     parser.add_argument("result", type=Path)
     parser.add_argument("rig", type=Path)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--sample-fps", type=int, default=60)
     arguments = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
-    report = run(arguments.source, arguments.result, arguments.rig)
+    report = run(arguments.source, arguments.result, arguments.rig, arguments.sample_fps)
     with arguments.out.open("x", encoding="utf-8") as stream:
         json.dump(report, stream, indent=2, allow_nan=False)
     print(json.dumps(report, indent=2))

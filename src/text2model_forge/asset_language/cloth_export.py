@@ -151,14 +151,86 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
     rest_local = vertices - rest[root, :3, 3]
     surface_report = None
     if surface_collision:
-        from .cape_collision import repair_cape_surface
+        from .cape_exact import repair_exact_cape
 
-        corrected, surface_report = repair_cape_surface(
-            source, rig, clip, local, rest_local, faces, pinned, motion.fps
+        corrected, surface_report = repair_exact_cape(
+            source,
+            rig,
+            clip,
+            local,
+            rest_local,
+            faces,
+            pinned,
+            motion.fps,
+            clip_name=program.asset,
         )
-        surface_report["accepted_for_preview"] = (
-            surface_report["max_edge_stretch_fraction"] <= 0.20
-        )
+        if not surface_report["accepted_for_preview"]:
+            from .cape_rear import rear_surface_projector
+
+            first_report = surface_report
+            projector, seam_targets, simulation_report = rear_surface_projector(
+                source,
+                rig,
+                motion,
+                world,
+                vertices,
+                pinned,
+                soft.pin_joint,
+                program.asset,
+            )
+            resimulated = simulate_soft_bodies(
+                [soft],
+                world,
+                rest,
+                motion.fps,
+                substeps=24,
+                iterations=12,
+                tether_slack=0.005,
+                pin_targets={part_id: seam_targets},
+                surface_projectors={part_id: projector},
+            )[part_id]
+            retry = (
+                np.einsum("tij,tnj->tni", inverse[:, :3, :3], resimulated)
+                + inverse[:, None, :3, 3]
+            )
+            corrected, surface_report = repair_exact_cape(
+                source,
+                rig,
+                clip,
+                retry,
+                rest_local,
+                faces,
+                pinned,
+                motion.fps,
+                clip_name=program.asset,
+            )
+            surface_report.update(
+                initial_projection=first_report, surface_simulation=simulation_report
+            )
+            if not surface_report["accepted_for_preview"]:
+                from .cape_exact import relax_garment_edges
+
+                # Repair isolated edge strain against the accepted posterior
+                # envelope, then independently recheck all triangle constraints.
+                free_report = surface_report
+                relaxed = relax_garment_edges(corrected, rest_local, faces, pinned)
+                corrected, surface_report = repair_exact_cape(
+                    source,
+                    rig,
+                    clip,
+                    relaxed,
+                    rest_local,
+                    faces,
+                    pinned,
+                    motion.fps,
+                    clip_name=program.asset,
+                    seam_translation=True,
+                )
+                surface_report.update(
+                    flexible_simulation=free_report,
+                    surface_simulation=simulation_report,
+                    edge_relaxation=True,
+                )
         if surface_report["accepted_for_preview"]:
             local = corrected
             simulated = (
