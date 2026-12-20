@@ -92,12 +92,12 @@ class _State:
     beat: float = 0
 
 
-def _sample(t: float, phases: list[Phase]) -> _State:
+def _sample(t: float, phases: list[Phase], *, walk_cycles: int | None = None) -> _State:
     z = elapsed = 0.0
     launch_seconds = next((seconds for action, seconds, _ in phases if action == "takeoff"), 0.0)
     for i, (action, seconds, rate) in enumerate(phases):
         duration = seconds / rate
-        cycles = max(1, round(seconds * 1.05))
+        cycles = walk_cycles if walk_cycles is not None else max(1, round(seconds * 1.05))
         if action == "walk":
             travel = _walk_z(cycles + 0.20, cycles)
         else:
@@ -117,11 +117,17 @@ def _sample(t: float, phases: list[Phase]) -> _State:
         if action == "walk":
             step = u * (cycles + 0.20)
             walk = _ease(min(step, cycles + 0.20 - step) / 0.36)
+            # A shorter step needs less body rotation. The transfer scales
+            # translation separately to retain the requested travel.
+            lean = walk
+            if walk_cycles is not None:
+                base = max(1, round(seconds * 1.05))
+                lean *= min(1., _walk_z(base + 0.20, base) / travel)
             return _State(
                 z + _walk_z(step, cycles),
                 height=0.032 * walk * sin(2 * tau * step),
-                pitch=0.028 * walk * cos(2 * tau * step),
-                sway=walk * sin(tau * step),
+                pitch=0.028 * lean * cos(2 * tau * step),
+                sway=lean * sin(tau * step),
                 cycles=cycles, step=step, walk=walk,
             )
 
@@ -183,12 +189,16 @@ def _leg(upper, lower, target, bend):
             plane @ _rx(second - atan2(-lower[2], -lower[1])))
 
 
-def pose(t: float, phases: list[Phase]) -> dict[str, np.ndarray]:
+def pose(t: float, phases: list[Phase], *, walk_cycles: int | None = None) -> dict[str, np.ndarray]:
     """Absolute joint frames at playback time t, holding the endpoints outside the clip."""
     validate(phases)
     if not isfinite(t):
         raise ValueError("nonfinite playback time")
-    p = _sample(t, phases)
+    if walk_cycles is not None and (
+        type(walk_cycles) is not int or walk_cycles < 1 or len(phases) != 1 or phases[0][0] != "walk"
+    ):
+        raise ValueError("cycle override requires one walk and a positive cycle count")
+    p = _sample(t, phases, walk_cycles=walk_cycles)
     body = np.eye(4)
     body[:3, :3] = _rz(-0.031 * p.sway) @ _rx(p.pitch)
     body[:3, 3] = _REST["body"] + (0.041 * p.sway, p.height, p.z)

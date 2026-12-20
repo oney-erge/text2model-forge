@@ -154,6 +154,66 @@ def _project_limits(clip, spec):
     return MotionClip(clip.fps, clip.joint_ids, rotations, clip.root_translation, name=clip.name, source=clip.source)
 
 
+def _assist_walk(clip, rig, bind, index, feet, patches, requested):
+    """Share reach with free shoulders and hocks before solving knees.
+
+    Only use explicit leg roles. Preserve both the paw's world orientation
+    and its requested contact. A hock weighted into the sole must stay fixed.
+    """
+    world = clip_world(rig, clip)
+    children = rig.children()
+    assists = {}
+    for name, (front, left) in feet.items():
+        ankle = rig.joint(name)
+        lower = rig.joint(ankle.parent_id)
+        upper = rig.joint(lower.parent_id)
+        side = "l" if left else "r"
+        i, knee, hip = index[name], index[lower.joint_id], index[upper.joint_id]
+        points = requested[name]
+        if front:
+            if upper.parent_id is None:
+                continue
+            anchor = rig.joint(upper.parent_id)
+            if (anchor.semantic != f"front_leg_shoulder_{side}" or anchor.kind != "ball"
+                    or upper.kind != "ball" or len(children[anchor.joint_id]) != 1):
+                continue
+            j = index[anchor.joint_id]
+            # One damped sagittal rotation toward the bind hip-to-ankle
+            # distance. The derivative vanishes for a straight lever.
+            p = np.asarray(upper.translation)
+            q = np.einsum("tji,tj->ti", world[:, j, :3, :3], points - world[:, j, :3, 3])
+            span = np.linalg.norm(bind[hip, :3, 3] - bind[i, :3, 3])
+            error = np.sum((q - p) ** 2, axis=1) - span ** 2
+            derivative = 2 * (q[:, 2] * p[1] - q[:, 1] * p[2])
+            angle = np.divide(error, derivative, out=np.zeros_like(error),
+                              where=np.abs(derivative) > 0.05 * span**2)
+            angle = np.clip(0.75 * angle, -0.08, 0.08)
+            delta = axis_angle_to_quat(np.array([1., 0., 0.]), angle)
+            clip.rotations[:, j] = quat_multiply(clip.rotations[:, j], delta)
+            clip.rotations[:, hip] = quat_multiply(delta * [-1, -1, -1, 1], clip.rotations[:, hip])
+            assists[anchor.joint_id] = float(abs(angle).max())
+        elif len(children[name]) == 1:
+            foot = rig.joint(children[name][0])
+            patch = patches[name]
+            if (foot.semantic != f"back_foot_{side}" or ankle.kind != "ball" or foot.kind != "ball"
+                    or np.any((patch.joints == i) & (patch.weights > 1e-5))):
+                continue
+            # Let a free hock follow the leg's pitch. Counter-rotate the
+            # paw and move the IK goal by the change of the foot offset.
+            k = index[foot.joint_id]
+            leg = world[:, hip, :3, 3] - points
+            rest_leg = bind[hip, :3, 3] - bind[i, :3, 3]
+            pitch = np.arctan2(-leg[:, 1], leg[:, 2]) - np.arctan2(-rest_leg[1], rest_leg[2])
+            pitch = np.clip(pitch, -0.55, 0.55)
+            old = world[:, i, :3, :3]
+            moved = quat_to_matrix(axis_angle_to_quat(np.array([1., 0., 0.]), pitch)) @ old
+            clip.rotations[:, i] = matrix_to_quat(world[:, knee, :3, :3].transpose(0, 2, 1) @ moved)
+            clip.rotations[:, k] = matrix_to_quat(moved.transpose(0, 2, 1) @ world[:, k, :3, :3])
+            points -= (moved - old) @ np.asarray(foot.translation)
+            assists[name] = float(abs(pitch).max())
+    return assists
+
+
 def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePatch] | None = None):
     if target.coordinate_system != "right-handed z-up metres, front -y":
         raise ValueError("transfer needs a normalized Z-up articulation spec")
@@ -194,9 +254,37 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
             inferred[middle.joint_id] = axis.tolist()
     source = _source_spec()
     names = [j.joint_id for j in source.joints]
+    source_bind = rest_world(source)
+    lengths, scales = [], []
+    for joint, (_, left) in feet.items():
+        side = bind[index[joint], 0, 3]
+        if (side > 0) != left or abs(side) < 1e-6:
+            raise ValueError(f"foot role has the wrong geometric side: {joint}")
+        ids = [joint, target.joint(joint).parent_id]
+        ids.append(target.joint(ids[-1]).parent_id)
+        chain = bind[[index[j] for j in ids], :3, 3]
+        original = source_bind[[names.index(mapping[j]) for j in ids], :3, 3]
+        lengths.append(float(np.linalg.norm(np.diff(chain, axis=0), axis=1).sum()))
+        scales.append(lengths[-1] / np.linalg.norm(np.diff(original, axis=0), axis=1).sum())
+    scale = float(np.median(scales))
+    if min(lengths) <= 1e-8:
+        raise ValueError("cannot transfer onto a zero-length leg")
+    # A long dragon stride can fold the opposite knee to reach one trailing
+    # paw. Fit the cadence to the shortest leg, keeping time and travel fixed.
+    walk_cycles = None
+    walk = None
+    step_scale = 1.
+    if target.family == "quadruped" and patches and len(actions) == 1 and actions[0][0] == "walk":
+        original = _sample(duration, actions)
+        distance = original.z * scale
+        count_limit = math.ceil(actions[0][1] * 2)
+        walk_cycles = max(original.cycles, min(count_limit, math.ceil(distance / (0.5 * min(lengths)))))
+        step_scale = original.z / _sample(duration, actions, walk_cycles=walk_cycles).z
+        walk = {"cycles": walk_cycles, "forward_m": distance, "stance_frames_inclusive": {}}
     count = math.ceil(duration * 60 - 1e-8) + 1
     times = np.linspace(0, duration, count)
-    world = np.array([[frame[name] for name in names] for frame in (pose(t, actions) for t in times)])
+    frames = (pose(t, actions, walk_cycles=walk_cycles) for t in times)
+    world = np.array([[frame[name] for name in names] for frame in frames])
     # The imported wings start from their own bind shape. Apply motion relative to the
     # source's folded pose so the target is not folded twice.
     rotations = world[:, :, :3, :3].copy()
@@ -210,39 +298,40 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
     clip = MotionClip((count - 1) / duration, names, matrix_to_quat(local), travel,
                       name=program.asset, source="calculated flight")
     clip, report = retarget(clip, source, target, mapping=mapping, relative=True, scale_root=False)
-    index = {j.joint_id: i for i, j in enumerate(target.joints)}
-    bind = rest_world(target)
-    for name, (_, left) in feet.items():
-        side = bind[index[name], 0, 3]
-        if (side > 0) != left or abs(side) < 1e-6:
-            raise ValueError(f"foot role has the wrong geometric side: {name}")
-    source_bind = rest_world(source)
-    scales = []
-    for joint in feet:
-        ids = [joint, target.joint(joint).parent_id]
-        ids.append(target.joint(ids[-1]).parent_id)
-        original = [mapping[j] for j in ids]
-        length = lambda points: np.linalg.norm(np.diff(points, axis=0), axis=1).sum()
-        scales.append(length(bind[[index[j] for j in ids], :3, 3]) /
-                      length(source_bind[[names.index(j) for j in original], :3, 3]))
-    scale = float(np.median(scales))
-    clip.root_translation *= scale
-    states = [_sample(t, actions) for t in times]
-    # Allow a crouch on straighter imported legs while preserving the endpoint rest pose.
-    clip.root_translation[:, 2] -= scale * np.array([0.14 * state.walk for state in states])
+    clip.root_translation *= scale * step_scale
+    states = [_sample(t, actions, walk_cycles=walk_cycles) for t in times]
+    if walk is None:
+        clip.root_translation[:, 2] -= scale * np.array([0.14 * state.walk for state in states])
     clip = _project_limits(clip, target)
     requested = {}
     ground = min(float(p.center[2]) for p in patches.values()) if patches else 0.
+    if walk:
+        # A patch center lies above its lowest vertex. Place the bottoms on
+        # the world floor, preserving the original bind and all leg offsets.
+        center_height = max(float(p.center[2] - p.points[:, 2].min()) for p in patches.values())
+        walk["bind_sole_center_m"] = ground
+        walk["ground_shift_m"] = center_height - ground
+        clip.root_translation[:, 2] += center_height - ground
+        ground = center_height
     desired_pads = {}
     for joint, (front, left) in feet.items():
         displacement = np.array([_foot(state, front, left)[:2] for state in states])
         points = np.tile(bind[index[joint], :3, 3], (count, 1))
-        points[:, 1] -= scale * displacement[:, 1]
+        points[:, 1] -= scale * step_scale * displacement[:, 1]
         offset = ground - patches[joint].center[2] if patches else 0.
-        points[:, 2] += scale * displacement[:, 0] + offset
+        lift = scale * displacement[:, 0]
+        if walk:
+            lift *= min(1., 0.045 * min(lengths) / max(float(lift.max()), 1e-9))
+            stance = lift <= 1e-9
+            runs = np.flatnonzero(np.diff(np.r_[False, stance, False])).reshape(-1, 2)
+            walk["stance_frames_inclusive"][joint] = (runs - [0, 1]).tolist()
+        points[:, 2] += lift + offset
         requested[joint] = points
         if patches:
             desired_pads[joint] = points + patches[joint].center - bind[index[joint], :3, 3]
+    if walk:
+        walk["assisted_joints_max_rad"] = _assist_walk(clip, target, bind, index, feet, patches, requested)
+        clip = _project_limits(clip, target)
     # An imported rig can have nearly straight legs or feet at different bind heights.
     # Lower the body only as needed to make the requested foot locations reachable.
     def reach_drop(clip, targets):
@@ -252,7 +341,7 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
             knee = target.joint(joint).parent_id
             hip = target.joint(knee).parent_id
             chain = bind[[index[j] for j in (hip, knee, joint)], :3, 3]
-            reach = np.linalg.norm(np.diff(chain, axis=0), axis=1).sum() * 0.985
+            reach = np.linalg.norm(np.diff(chain, axis=0), axis=1).sum() * (0.995 if walk else 0.985)
             delta = positions[:, index[hip]] - points
             allowed_height = np.sqrt(np.maximum(0, reach**2 - np.sum(delta[:, :2]**2, axis=1)))
             adjustment = np.maximum(adjustment, delta[:, 2] - allowed_height)
@@ -283,8 +372,20 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
                 clip = two_bone_ik(clip, target, joint, points, np.ones(count))
             clip = _project_limits(clip, target)
         skin = clip_world(target, clip) @ inverse
-        pad_error = {joint: float(np.linalg.norm(patch.evaluate(skin) - desired_pads[joint], axis=1).max())
-                     for joint, patch in patches.items()}
+        for joint, patch in patches.items():
+            centers = patch.evaluate(skin)
+            pad_error[joint] = float(np.linalg.norm(centers - desired_pads[joint], axis=1).max())
+            if walk:
+                # Measure the weighted pad, not just the ankle or the
+                # requested target. Interpolated frames still need playback.
+                slip, height = 0., 0.
+                for first, last in walk["stance_frames_inclusive"][joint]:
+                    points = centers[first:last + 1]
+                    slip = max(slip, float(np.linalg.norm(points[:, :2] - points[0, :2], axis=1).max()))
+                    height = max(height, float(abs(points[:, 2] - ground).max()))
+                walk.setdefault("keyframe_stance", {})[joint] = {
+                    "max_slip_m": slip, "max_sole_center_height_error_m": height,
+                }
     measured = clip_world(target, clip)
     residual = {joint: float(np.linalg.norm(measured[:, index[joint], :3, 3] - points, axis=1).max())
                 for joint, points in requested.items()}
@@ -292,6 +393,7 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
                          "ground_from_bind_m": ground if patches else None,
                          "sole_target_error_m": pad_error,
                          "max_reach_adjustment_m": float(drop.max()),
+                         **({"grounded_walk": walk} if walk else {}),
                          "inferred_bend_axes": inferred,
                          "retarget": report}
 
