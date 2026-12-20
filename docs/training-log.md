@@ -7,6 +7,21 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**19 December, 21:54: T1 v3 passes the warrior screen with both control seeds.** Recipe `t1-d4c`, 4,000 steps, warrior
+read on five point samples at each selected checkpoint (weapon recall and body error on validation statues first).
+
+| Run | Validation weapons, body | Warrior sword (range), body called rigid | Screen (sword ≥ 50%, body ≤ 10%) |
+| --- | --- | --- | --- |
+| v3, seed 0 | 91%, 4.4% | 75% (50-84), 4.5% | passes |
+| v3, seed 1 | 89%, 3.6% | 66% (47-92), 2.3% | passes |
+| v3 with damaged copies, seed 0 | 92%, 4.0% | 92% (85-100), 10.5% | fails (body) |
+| v3 with damaged copies, seed 1 | 91%, 3.6% | 16% (0-40), 2.0% | fails (sword) |
+
+Against v2 the body error fell from 45-80% to 2-4.5% with mounted parts taught as body. **Decision: keep v3 without the
+damaged copies.** This is one development statue. Before the model is called working it needs unseen fused imports (two
+or more bodies the trainer never saw, labelled by hand), and the sword's spread between samples (47-92%) says the recall
+is not yet stable on this one.
+
 **19 December, night: what the T1 pilot showed, T1 v3, a two-output T3, T2's weak cells. Runs queued, results to follow.**
 The owner left these calls to the reviewer on 19 December.
 
