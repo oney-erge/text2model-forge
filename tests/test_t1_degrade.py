@@ -99,3 +99,34 @@ def test_both_arms_draw_the_same_records_subsets_and_rotations(tmp_path) -> None
     again = T.D4Dataset(data, "train", points=64, free=4, degrade=True)
     one, two = np.random.default_rng(5), np.random.default_rng(5)
     assert np.array_equal(damaged.item(0, one)["points"], again.item(0, two)["points"])
+
+
+def test_roughened_copies_move_points_and_joints_together_and_keep_every_label(monkeypatch) -> None:
+    item = _item()
+    item["joints"] = item["points"][[0, 10, 2500]].copy()                        # joints that sit on known points
+    monkeypatch.setattr(D, "ROUGH", 0.0)
+    out = D.roughen(item, np.random.default_rng(3))
+    assert np.allclose(out["joints"], out["points"][[0, 10, 2500]], atol=1e-5)     # one stretch and lean for both
+    assert not np.allclose(out["points"], item["points"], atol=1e-3)
+    assert np.array_equal(out["behaviour"], item["behaviour"]) and out["other"] == "kept"
+    assert np.allclose(np.linalg.norm(out["normals"], axis=1), 1.0, atol=1e-5)
+    monkeypatch.setattr(D, "ROUGH", 0.006)
+    rough = D.roughen(item, np.random.default_rng(3))
+    assert 0.0 < np.abs(rough["points"] - out["points"]).max() < 0.05
+    assert np.array_equal(item["points"], _item()["points"])                        # the record is not changed
+
+
+def test_augmented_draws_keep_records_subsets_and_rotations(tmp_path) -> None:
+    from test_t1_d4 import _dataset
+
+    data = _dataset(tmp_path, count=4)
+    plain = T.D4Dataset(data, "train", points=64, free=4)
+    rough = T.D4Dataset(data, "train", points=64, free=4, augment=True)
+    a, b = np.random.default_rng(3), np.random.default_rng(3)
+    for i in range(len(plain)):
+        x, y = plain.item(i, a), rough.item(i, b)
+        assert a.bit_generator.state == b.bit_generator.state
+        assert np.array_equal(x["behaviour"], y["behaviour"]) and np.array_equal(x["slot"], y["slot"])
+        assert not np.allclose(x["points"], y["points"]) and not np.allclose(x["joints"], y["joints"])
+    one, two = np.random.default_rng(5), np.random.default_rng(5)
+    assert np.array_equal(rough.item(0, one)["points"], rough.item(0, two)["points"])

@@ -34,7 +34,7 @@ from text2model_forge.learn.anatomy_data import VOCABULARY, sample_surface
 from text2model_forge.learn.autolabel import BEHAVIOUR_CLASSES
 
 from .t1 import BEHAVIOURS, AnatomyModel, assign_targets, farthest_point_sample
-from .t1_degrade import KINDS, damaged
+from .t1_degrade import KINDS, damaged, roughen
 
 SKIN, HELD, CLOTH = 0, BEHAVIOUR_CLASSES.index("rigid_held"), BEHAVIOUR_CLASSES.index("cloth")
 MOUNTED = BEHAVIOUR_CLASSES.index("rigid_mounted")
@@ -53,8 +53,8 @@ class D4Dataset:
     centres once. ``limit`` keeps that many records spread evenly over the split (smoke runs, tests)."""
 
     def __init__(self, data: Path, split: str, *, points: int = 4096, subsets: int = 4, seed: int = 0, free: int = 64,
-                 limit: int | None = None, degrade: bool = False, merge_mounted: bool = False):
-        self.degrade, self.seed = degrade, seed
+                 limit: int | None = None, degrade: bool = False, merge_mounted: bool = False, augment: bool = False):
+        self.degrade, self.augment, self.seed = degrade, augment, seed
         rows = [json.loads(line) for line in (Path(data) / "manifest.jsonl").read_text(encoding="utf-8").splitlines()
                 if line.strip()]
         self.rows = [r for r in rows if r["split"] == split]
@@ -118,6 +118,12 @@ class D4Dataset:
             # same records, subsets and rotations, and a resumed run needs no extra random state.
             own = np.random.default_rng([self.seed, i, s, int(angle * 1e6)])
             chosen = damaged(chosen, KINDS[int(own.integers(len(KINDS)))], own, held=HELD, skin=SKIN, cloth=CLOTH)
+        joints = record["joints"].astype(np.float32)
+        if self.augment:
+            # Like the damage, from the draw itself: never from ``rng``, so arms stay paired and resumes need no state.
+            own = np.random.default_rng([self.seed, i, s, int(angle * 1e6), 1])
+            chosen = roughen({**chosen, "joints": joints}, own)
+            joints = chosen["joints"]
         parents = record["parents"].astype(np.int64)
         parent_slot = np.where(parents >= 0, slots[np.maximum(parents, 0)] + 1, 0)
         parent_slot[(parents >= 0) & (slots[np.maximum(parents, 0)] < 0)] = -1   # a parent without a slot is ignored
@@ -134,7 +140,7 @@ class D4Dataset:
                 "normals": chosen["normals"].astype(np.float32) @ rotation.T,
                 "behaviour": chosen["behaviour"], "part": part.astype(np.int64),
                 "centres": (self.centres[i][s] if self.centres is not None else np.zeros(0, np.int16)).astype(np.int64),
-                "joints": record["joints"].astype(np.float32) @ rotation.T, "slot": slots.astype(np.int64),
+                "joints": joints @ rotation.T, "slot": slots.astype(np.int64),
                 "parent_slot": parent_slot.astype(np.int64), "weight_slot": chosen["weight_slot"].astype(np.int64),
                 "weight_value": chosen["weight_value"]}
 
@@ -364,7 +370,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
           power_target_w: float | None = None, min_free_gib: float = 8.0, memory_cap_gib: float = 20.0,
           limit: int | None = None, model_options: dict | None = None, statue_dir: Path = WARRIOR,
           compile_model: bool = False, class_power: float = 1.0, class_cap: float = 20.0, degrade: bool = False,
-          merge_mounted: bool = False, warrior_samples: int = 1, log=print) -> dict:
+          merge_mounted: bool = False, warrior_samples: int = 1, augment: bool = False, log=print) -> dict:
     """Train T1 on D4; returns the summary. A pause saves and returns ``{"paused": True}`` (the caller exits 75)."""
     from .train import PowerHold, _learning_rate, _wait_if_paused, cap_memory, gpu_power_mean, keep_awake
 
@@ -378,7 +384,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
     patches = model.encoder.patches
     started = time.monotonic()
     train_set = D4Dataset(data, "train", points=points, seed=seed, free=options["free_joints"], limit=limit, degrade=degrade,
-                          merge_mounted=merge_mounted)
+                          merge_mounted=merge_mounted, augment=augment)
     val_set = D4Dataset(data, "val", points=points, seed=VALIDATION_SEED, free=options["free_joints"], subsets=1,
                         limit=limit, merge_mounted=merge_mounted)
     train_set.prepare_centres(patches, device, seed=seed)
@@ -396,7 +402,7 @@ def train(data: Path, run: Path, *, steps: int, batch_size: int = 8, lr: float =
     meta = {"kind": "t1-d4", "vocabulary": len(VOCABULARY), "model": options, "data": str(data), "points": points,
             "compiled": compile_model, "class_power": class_power, "class_cap": class_cap,
             "steps": steps, "batch_size": batch_size, "lr": lr, "schedule": schedule, "seed": seed, "degrade": degrade,
-            "merge_mounted": merge_mounted, "warrior_samples": warrior_samples,
+            "merge_mounted": merge_mounted, "warrior_samples": warrior_samples, "augment": augment,
             "licence": {"use": "commercial", "note": "D4 v1: CC BY 4.0 meshes (attribution in the dataset's ATTRIBUTION.md), "
                         "CC0 weapons and Mesh2Motion art, first-party statues"}}
     (run / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
@@ -574,6 +580,7 @@ def run_recipe(spec: dict, args, root: Path) -> int:
                    schedule=t["schedule"], points=t.get("points", 4096), device=args.device, resume=args.resume,
                    seed=getattr(args, "seed", 0), degrade=bool(getattr(args, "degrade", False)),
                    merge_mounted=bool(t.get("merge_mounted", False)), warrior_samples=int(t.get("warrior_samples", 1)),
+                   augment=bool(t.get("augment", False)),
                    log_every=t.get("log_every", 100), val_every=t.get("val_every", 2000), exam_every=t.get("exam_every", 5000),
                    pause_file=args.pause_file, power_target_w=args.power_target, limit=t.get("limit"),
                    compile_model=bool(t.get("compile")) or bool(getattr(args, "compile", False)),

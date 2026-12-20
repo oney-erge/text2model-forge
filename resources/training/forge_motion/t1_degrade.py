@@ -94,6 +94,27 @@ def _clothe(item: dict, held: np.ndarray, body: np.ndarray, cloth: int, rng: np.
     item["weight_value"][slots] = item["weight_value"][anchor]
 
 
+ROUGH, TILT_DEG, STRETCH, NORMAL_NOISE = 0.006, 12.0, 0.15, 0.25
+
+
+def roughen(item: dict, rng: np.random.Generator) -> dict:
+    """A copy that looks more like a generator's mesh than a game asset: its surface noisy (up to ``ROUGH`` of its size),
+    its proportions stretched by up to ``STRETCH`` per axis, leaning up to ``TILT_DEG`` degrees. Points, normals and
+    joints move together; labels stay. Sizes are the builder's choice of 19 December, for review."""
+    scale = rng.uniform(1.0 - STRETCH, 1.0 + STRETCH, 3).astype(np.float32)
+    a, b = np.radians(rng.uniform(-TILT_DEG, TILT_DEG, 2))
+    lean = (np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]], np.float32)
+            @ np.array([[np.cos(b), 0, np.sin(b)], [0, 1, 0], [-np.sin(b), 0, np.cos(b)]], np.float32))
+    noise = float(rng.uniform(0.0, ROUGH))
+    out = dict(item)
+    out["points"] = (item["points"] * scale) @ lean.T + rng.normal(0.0, noise, item["points"].shape).astype(np.float32)
+    out["joints"] = (item["joints"] * scale) @ lean.T
+    normals = (item["normals"] / scale) @ lean.T
+    normals = _unit(_unit(normals) + rng.normal(0.0, float(rng.uniform(0.0, NORMAL_NOISE)), normals.shape).astype(np.float32))
+    out["normals"] = normals.astype(np.float32)
+    return out
+
+
 def damaged(item: dict, kind: str, rng: np.random.Generator, *, held: int, skin: int, cloth: int) -> dict:
     """``item``'s point arrays with one kind of damage (a copy; other entries are shared). A record without a held
     weapon, or ``clean``, comes back unchanged."""

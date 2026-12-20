@@ -262,3 +262,17 @@ def test_the_v3_recipe_merges_mounted_parts_and_reads_the_warrior_five_times(tmp
     assert got["merge_mounted"] is True and got["warrior_samples"] == 5
     T.run_recipe(RECIPES["t1-d4b"], args, tmp_path)
     assert got["merge_mounted"] is False and got["warrior_samples"] == 1
+
+
+def test_the_v4_recipe_trains_on_roughened_copies_and_v3_does_not(tmp_path, monkeypatch) -> None:
+    from forge_motion.go import RECIPES
+
+    data, _ = _setup(tmp_path)
+    got = {}
+    monkeypatch.setattr(T, "train", lambda data, run, **kw: (got.update(kw), {"paused": True})[1])
+    args = types.SimpleNamespace(dataset=data, run=tmp_path / "run", smoke=False, steps=None, device="cpu", resume=False,
+                                 pause_file=None, power_target=None, recipe="t1-d4d", seed=0, compile=False)
+    T.run_recipe(RECIPES["t1-d4d"], args, tmp_path)
+    assert got["augment"] is True and got["merge_mounted"] is True
+    T.run_recipe(RECIPES["t1-d4c"], args, tmp_path)
+    assert got["augment"] is False
