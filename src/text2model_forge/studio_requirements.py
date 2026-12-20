@@ -126,6 +126,19 @@ def verify_repairs(run: StudioRun, stage_id: str, verdicts: dict[str, str], iter
     return settled
 
 
+
+def _with_carried(item: Requirement, requirements: list[Requirement]) -> Requirement:
+    """The one-object check of the finished file, when weapons and shields were made on their own and joined to it: it
+    failed a dwarf for "a second, detached axe" that was the one in the dwarf's hand (19 December)."""
+    if item.kind != "single":
+        return item
+    things = list(dict.fromkeys(other.subject for other in requirements
+                                if other.made_apart and other.kind in {"part", "count", "placement"}))
+    if not things:
+        return item
+    named = " and ".join(things)
+    return item.model_copy(update={"text": f"one character and no other object; the {named} it carries is part of it"[:160]})
+
 class RequirementsMixin:
     """Used by StudioCoordinator."""
 
@@ -205,6 +218,8 @@ class RequirementsMixin:
         already answered is reused; the rest go to the visual judge with the numbers and the pictures. Use views
         of the actual delivered surface for colors and materials when D9 changes the character."""
         applicable = [item for item in run.requirements if item.applies_to(stage_id)]
+        if stage_id == "D10":
+            applicable = [_with_carried(item, run.requirements) for item in applicable]
         judge = getattr(qwen, "judge_requirements", None)
         if not applicable or not callable(judge) or run.spec is None:
             return []

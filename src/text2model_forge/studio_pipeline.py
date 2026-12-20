@@ -104,7 +104,7 @@ from .studio_character import CharacterCardMixin
 from .studio_requirements import RequirementsMixin, composed_concept_plan, concept_retry_emphasis
 from .requirement_judge import mesh_facts
 from .action_labels import caption, describe
-from .requirements import (EMPTY_HANDS, RequirementResult, base_color_for, body_words, carried_nouns,  # noqa: F401
+from .requirements import (EMPTY_HANDS, RequirementResult, base_color_for, body_words, carried_nouns, worn,  # noqa: F401
                            current_results, names_carried, without_animation_words,
                            without_negations)
 
@@ -494,7 +494,8 @@ def empty_handed(spec):
     carried = {"weapon", "shield"}
     kept = [item for item in spec.equipment if item.category not in carried]
     nouns = carried_nouns(spec)
-    update: dict[str, Any] = {"equipment": kept, "description": body_words(spec.description, nouns)}
+    wears = worn(spec.description, list(spec.materials)) if spec.anatomy_family in {"humanoid", "short_biped"} else ""
+    update: dict[str, Any] = {"equipment": kept, "description": body_words(spec.description, nouns, wears=wears)}
     # The spec also lists what must be seen ("longsword", "visible weapon"); the painter reads those lists too. A list
     # the contract wants non-empty keeps its entries when every one of them is about a carried thing.
     for field in ("silhouette", "locked_features", "gameplay_readability"):
