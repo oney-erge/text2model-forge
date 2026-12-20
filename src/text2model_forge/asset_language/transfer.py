@@ -9,7 +9,16 @@ import numpy as np
 
 from ..articulation.contracts import ArticulationSpec, Joint
 from ..articulation.ik import two_bone_ik
-from ..articulation.motion import MotionClip, axis_angle_to_quat, clip_world, matrix_to_quat, quat_multiply, quat_to_matrix, rest_world, swing_twist
+from ..articulation.motion import (
+    MotionClip,
+    axis_angle_to_quat,
+    clip_world,
+    matrix_to_quat,
+    quat_multiply,
+    quat_to_matrix,
+    rest_world,
+    swing_twist,
+)
 from ..articulation.retarget import retarget
 from .flight_motion import _foot, _sample, pose, validate
 from .flight_rig import parents, rest
@@ -67,7 +76,8 @@ def _chain(spec: ArticulationSpec, group: str):
 def role_map(spec: ArticulationSpec, *, require_wings: bool = True):
     """Use anatomical groups and hierarchy, including rigs with extra shoulder joints."""
     root = next(j.joint_id for j in spec.joints if j.parent_id is None)
-    mapping = {root: "body"}
+    pelvis = [j.joint_id for j in spec.joints if j.semantic == "pelvis"]
+    mapping = {(pelvis[0] if len(pelvis) == 1 else root): "body"}
     feet = {}
     for side in ("l", "r"):
         for group, source in (("front_leg", ("front", "elbow", "wrist")),
@@ -75,7 +85,11 @@ def role_map(spec: ArticulationSpec, *, require_wings: bool = True):
             chain, branches = _chain(spec, f"{group}_{side}")
             if len(chain) < 3 or branches:
                 raise ValueError(f"{group}_{side} needs an unambiguous two-link leg and foot")
-            selected = chain[-3:]
+            foot_roles = [i for i, name in enumerate(chain) if spec.joint(name).semantic == f"{group.removesuffix('_leg')}_foot_{side}"]
+            if len(foot_roles) > 1 or (foot_roles and foot_roles[0] < 2):
+                raise ValueError(f"ambiguous {group}_{side} effector")
+            end = foot_roles[0] + 1 if foot_roles else len(chain)
+            selected = chain[end - 3:end]
             for joint, name in zip(selected, source):
                 mapping[joint] = f"{name}_{side}"
             feet[selected[-1]] = (group == "front_leg", side == "l")
@@ -216,16 +230,20 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
             desired_pads[joint] = points + patches[joint].center - bind[index[joint], :3, 3]
     # An imported rig can have nearly straight legs or feet at different bind heights.
     # Lower the body only as needed to make the requested foot locations reachable.
-    positions = clip_world(target, clip)[:, :, :3, 3]
-    drop = np.zeros(count)
-    for joint, points in requested.items():
-        knee = target.joint(joint).parent_id
-        hip = target.joint(knee).parent_id
-        chain = bind[[index[j] for j in (hip, knee, joint)], :3, 3]
-        reach = np.linalg.norm(np.diff(chain, axis=0), axis=1).sum() * 0.985
-        delta = positions[:, index[hip]] - points
-        allowed_height = np.sqrt(np.maximum(0, reach**2 - np.sum(delta[:, :2]**2, axis=1)))
-        drop = np.maximum(drop, delta[:, 2] - allowed_height)
+    def reach_drop(clip, targets):
+        positions = clip_world(target, clip)[:, :, :3, 3]
+        adjustment = np.zeros(count)
+        for joint, points in targets.items():
+            knee = target.joint(joint).parent_id
+            hip = target.joint(knee).parent_id
+            chain = bind[[index[j] for j in (hip, knee, joint)], :3, 3]
+            reach = np.linalg.norm(np.diff(chain, axis=0), axis=1).sum() * 0.985
+            delta = positions[:, index[hip]] - points
+            allowed_height = np.sqrt(np.maximum(0, reach**2 - np.sum(delta[:, :2]**2, axis=1)))
+            adjustment = np.maximum(adjustment, delta[:, 2] - allowed_height)
+        return adjustment
+
+    drop = reach_drop(clip, requested)
     clip.root_translation[:, 2] -= drop
     for joint, points in requested.items():
         clip = two_bone_ik(clip, target, joint, points, np.ones(count))
@@ -235,13 +253,19 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
         inverse = np.linalg.inv(bind)
         # Correct the position of the actual skinned sole, which is offset from the joint.
         # Repeat because bending changes orientation and therefore the patch offset.
-        for _ in range(3):
+        for _ in range(5):
             skin = clip_world(target, clip) @ inverse
+            corrected = {}
             for joint, patch in patches.items():
                 current = patch.evaluate(skin)
                 adjustment = desired_pads[joint] - current
                 positions = clip_world(target, clip)[:, index[joint], :3, 3]
-                clip = two_bone_ik(clip, target, joint, positions + adjustment, np.ones(count))
+                corrected[joint] = positions + adjustment
+            extra_drop = reach_drop(clip, corrected)
+            clip.root_translation[:, 2] -= extra_drop
+            drop += extra_drop
+            for joint, points in corrected.items():
+                clip = two_bone_ik(clip, target, joint, points, np.ones(count))
             clip = _project_limits(clip, target)
         skin = clip_world(target, clip) @ inverse
         pad_error = {joint: float(np.linalg.norm(patch.evaluate(skin) - desired_pads[joint], axis=1).max())
@@ -270,7 +294,7 @@ def _read_view(doc, blob, accessor_id, width, component=5126):
     return np.frombuffer(blob, dtype=dtype, count=acc["count"] * width, offset=start).reshape(-1, width)
 
 
-def _sole_sites(doc, blob, rig):
+def _sole_sites(doc, blob, rig, *, with_surface=False):
     """Estimate a foot patch from the bottom of the vertices primarily bound to that joint."""
     _, feet = role_map(rig, require_wings=False)
     skin = doc["skins"][0]
@@ -281,6 +305,13 @@ def _sole_sites(doc, blob, rig):
     if not surfaces:
         raise ValueError("skin has no surface")
     candidates = {name: [] for name in feet}
+    surface_patches = []
+    children = rig.children()
+
+    def subtree(name):
+        return [name, *(child for direct in children[name] for child in subtree(direct))]
+
+    foot_slots = {name: [slots[child] for child in subtree(name)] for name in feet}
     for node in surfaces:
         if "matrix" in node or any(k in node for k in ("translation", "rotation", "scale")):
             raise ValueError("normalize mesh nodes before estimating sole contact")
@@ -294,8 +325,10 @@ def _sole_sites(doc, blob, rig):
             if (not np.isfinite(weights).all() or np.any(weights < 0) or np.any(joints >= len(remap))
                     or not np.allclose(weights.sum(axis=1), 1., atol=1e-4)):
                 raise ValueError("invalid skin weights")
+            if with_surface:
+                surface_patches.append(SolePatch(xyz, remap[joints], weights))
             for name in feet:
-                strength = (weights * (joints == slots[name])).sum(axis=1)
+                strength = (weights * np.isin(joints, foot_slots[name])).sum(axis=1)
                 mask = strength > 0.3
                 candidates[name].append((xyz[mask], remap[joints[mask]], weights[mask]))
     sites = {}
@@ -306,7 +339,38 @@ def _sole_sites(doc, blob, rig):
         height = np.quantile(points[:, 2], 0.15)
         mask = points[:, 2] <= height
         sites[name] = SolePatch(points[mask], joints[mask], weights[mask])
-    return sites
+    return (sites, surface_patches) if with_surface else sites
+
+
+def _airborne_clearance(program, rig, clip, times, surfaces, ground, scale):
+    """Check the complete skinned surface and raise airborne poses as a unit."""
+    phases = [(p.action, p.seconds, p.rate) for p in program.phases]
+    states = [_sample(float(t), phases) for t in times]
+    airborne = np.array([min(_foot(s, f, l)[0] for f in (True, False) for l in (True, False)) * scale > .025
+                         and not s.cycles for s in states])
+    if not airborne.any():
+        return 0.0
+    skin = clip_world(rig, clip) @ np.linalg.inv(rest_world(rig))
+    minimum = np.full(len(times), np.inf)
+    for surface in surfaces:
+        coordinates = np.column_stack((surface.points, np.ones(len(surface.points))))
+        # Avoid allocating a frame-by-vertex matrix for a detailed reconstructed body.
+        for start in range(0, len(times), 8):
+            section = slice(start, start + 8)
+            transformed = np.einsum("tnkj,nk,nj->tn", skin[section][:, surface.joints, 2, :],
+                                    surface.weights, coordinates)
+            minimum[section] = np.minimum(minimum[section], transformed.min(axis=1))
+    needed = np.where(airborne, np.maximum(0.0, ground + .01 - minimum), 0.0)
+    # Extend the lift smoothly to adjacent already-airborne frames. A correction
+    # is forbidden during intended ground contacts.
+    lift = needed.copy()
+    for offset in range(1, min(16, len(times))):
+        weight = .5 * (1 + math.cos(math.pi * offset / 16))
+        lift[offset:] = np.maximum(lift[offset:], needed[:-offset] * weight)
+        lift[:-offset] = np.maximum(lift[:-offset], needed[offset:] * weight)
+    lift *= airborne
+    clip.root_translation[:, 2] += lift
+    return float(lift.max())
 
 
 def _binding(doc, blob, spec):
@@ -346,15 +410,9 @@ def _binding(doc, blob, spec):
     return joint_nodes
 
 
-def preview(program: Program, source: bytes, rig: ArticulationSpec):
-    if program.reference_sha256 and program.reference_sha256 != digest(source):
-        raise ValueError("program references a different surface")
-    doc, original = _unpack_glb(source)
-    joints = _binding(doc, original, rig)
+def _append_animation(program, doc, original, rig, joints, clip, times, imported=None):
     if any(a.get("name") == program.asset for a in doc.get("animations", [])):
         raise ValueError("choose a distinct performance name")
-    sites = _sole_sites(doc, original, rig)
-    clip, times, report = solve(program, rig, sites)
     blob = bytearray(original)
 
     def store(values, kind):
@@ -377,16 +435,70 @@ def preview(program: Program, source: bytes, rig: ArticulationSpec):
         anim["channels"].append({"sampler": len(anim["samplers"]), "target": {"node": joints[name], "path": path}})
         anim["samplers"].append({"input": clock, "output": accessor, "interpolation": "LINEAR"})
 
-    for i, joint in enumerate(rig.joints):
-        q = clip.rotations[:, i].copy()
+    if imported is not None:
+        tracks = imported.tracks(clip)
+    else:
+        tracks = ((j.joint_id, clip.rotations[:, i], clip.root_translation + j.translation if j.parent_id is None else None)
+                  for i, j in enumerate(rig.joints))
+    for name, rotation, translation in tracks:
+        q = rotation.copy()
         signs = np.where((q[1:] * q[:-1]).sum(axis=1) < 0, -1., 1.)
         q[1:] *= np.cumprod(signs)[:, None]
-        channel(joint.joint_id, "rotation", store(q, "VEC4"))
-        if joint.parent_id is None:
-            channel(joint.joint_id, "translation", store(clip.root_translation + joint.translation, "VEC3"))
+        channel(name, "rotation", store(q, "VEC4"))
+        if translation is not None:
+            channel(name, "translation", store(translation, "VEC3"))
     doc.setdefault("animations", []).append(anim)
     doc["buffers"][0]["byteLength"] = len(blob)
-    result = _pack_glb(doc, blob)
+    return _pack_glb(doc, blob)
+
+
+def append_motion(program: Program, source: bytes, rig: ArticulationSpec, clip: MotionClip):
+    """Attach a solved or sampled motion to a verified aligned skin, keeping its prior clips."""
+    if program.reference_sha256 and program.reference_sha256 != digest(source):
+        raise ValueError("program references a different surface")
+    if clip.joint_ids != [j.joint_id for j in rig.joints] or clip.translations is not None:
+        raise ValueError("motion requires matching joint order and rotation-only local tracks")
+    phases, duration = program.motion_phases()
+    if clip.frames != round(duration * clip.fps) + 1:
+        raise ValueError("motion clock differs from authored duration")
+    times = []
+    last = 0
+    for phase in phases:
+        end = round(phase.end_fraction * duration * clip.fps)
+        if end <= last:
+            raise ValueError("phase is shorter than one sample")
+        times.extend(np.linspace(phase.start_fraction * duration, phase.end_fraction * duration, end - last + 1)[:-1])
+        last = end
+    times.append(duration)
+    times = np.asarray(times)
+    doc, original = _unpack_glb(source)
+    joints = _binding(doc, original, rig)
+    result = _append_animation(program, doc, original, rig, joints, clip, times)
+    return result, {"revision": program.revision, "source_sha256": digest(source), "sha256": digest(result),
+                    "duration_seconds": duration, "samples": clip.frames, "status": "unreviewed authored motion",
+                    "max_clock_adjustment_s": float(np.max(abs(times - np.arange(clip.frames) / clip.fps)))}
+
+
+def preview(program: Program, source: bytes, rig: ArticulationSpec | None = None):
+    if program.reference_sha256 and program.reference_sha256 != digest(source):
+        raise ValueError("program references a different surface")
+    doc, original = _unpack_glb(source)
+    imported = None
+    if rig is None:
+        from .rig_import import read_rig
+
+        imported = read_rig(doc, original, digest(source), _read_view)
+        rig, joints = imported.spec, imported.nodes
+    else:
+        joints = _binding(doc, original, rig)
+    sites, surfaces = _sole_sites(doc, original, rig, with_surface=True)
+    clip, times, report = solve(program, rig, sites)
+    if imported:
+        report["airborne_clearance_lift_m"] = _airborne_clearance(
+            program, rig, clip, times, surfaces, report["ground_from_bind_m"], report["rest_scale"])
+    result = _append_animation(program, doc, original, rig, joints, clip, times, imported)
     return result, {**report, "status": "unreviewed_transfer", "source_sha256": digest(source),
                     "sha256": digest(result), "revision": program.revision, "duration_seconds": float(times[-1]),
-                    "samples": len(times), "sole_sites": {name: patch.center.tolist() for name, patch in sites.items()}}
+                    "samples": len(times), "sole_sites": {name: patch.center.tolist() for name, patch in sites.items()},
+                    "inferred_rig": rig.model_dump(mode="json") if imported else None,
+                    "bind_error": imported.bind_error if imported else None}

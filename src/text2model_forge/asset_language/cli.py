@@ -14,8 +14,70 @@ def register(subparsers) -> None:
     transfer = verbs.add_parser("transfer", help="append a calculated winged performance to a verified skinned GLB")
     transfer.add_argument("program", type=Path)
     transfer.add_argument("--source", type=Path, required=True)
-    transfer.add_argument("--rig", type=Path, required=True)
+    transfer.add_argument("--rig", type=Path, help="optional aligned rig specification; otherwise infer named roles from GLB")
     transfer.add_argument("--out", type=Path, required=True)
+    append = verbs.add_parser("append-motion", help="attach a verified-clock motion to an aligned existing skin")
+    append.add_argument("program", type=Path)
+    append.add_argument("--source", type=Path, required=True)
+    append.add_argument("--rig", type=Path, required=True)
+    append.add_argument("--motion", type=Path, required=True, help="MotionClip NPZ")
+    append.add_argument("--out", type=Path, required=True)
+    projection = verbs.add_parser("project-reference", help="restore the visible color detail of a calibrated concept")
+    projection.add_argument("source", type=Path)
+    projection.add_argument("image", type=Path)
+    projection.add_argument("--front-axis", default="+x")
+    projection.add_argument("--up-axis", default="+z")
+    projection.add_argument("--height", type=float, default=1.8)
+    projection.add_argument("--landmarks", type=Path, help="named pixel coordinates from the reference image")
+    projection.add_argument("--atlas", type=int, choices=(512,1024,2048,4096), help="bake one UV atlas with xatlas installed")
+    projection.add_argument("--before", type=Path)
+    projection.add_argument("--after", type=Path)
+    projection.add_argument("--out", type=Path, required=True)
+    fit = verbs.add_parser("fit-pose", help="fit an aligned humanoid rig from registered 2D and 3D pose landmarks")
+    fit.add_argument("source", type=Path)
+    fit.add_argument("image", type=Path)
+    fit.add_argument("landmarks", type=Path, help="JSON with pose and pose_world landmark arrays")
+    fit.add_argument("--out", type=Path, required=True)
+    skin = verbs.add_parser("bind-skin", help="bind an existing static GLB to a fitted aligned rig")
+    skin.add_argument("source", type=Path)
+    skin.add_argument("rig", type=Path)
+    skin.add_argument("--method", choices=("volume", "proximity"), default="volume")
+    skin.add_argument("--out", type=Path, required=True)
+    attach = verbs.add_parser("attach-prop", help="attach a normalized rigid donor to an authored joint socket")
+    attach.add_argument("program", type=Path)
+    attach.add_argument("--source", type=Path, required=True)
+    attach.add_argument("--donor", type=Path, required=True)
+    attach.add_argument("--part", required=True)
+    attach.add_argument("--offset", nargs=3, type=float, default=(0., 0., 0.))
+    attach.add_argument("--scale", type=float, default=1.)
+    attach.add_argument("--upright-phase", help="optimize the prop's shaft direction during a named phase")
+    attach.add_argument("--rig", type=Path)
+    attach.add_argument("--motion", type=Path)
+    attach.add_argument("--out", type=Path, required=True)
+    rigid = verbs.add_parser("rigid-prop", help="build a parameterized static rigid prop with a grip origin")
+    rigid.add_argument("kind", choices=("staff", "mace"))
+    rigid.add_argument("--length", type=float, required=True)
+    rigid.add_argument("--out", type=Path, required=True)
+    cape = verbs.add_parser("bake-cape", help="simulate and bake a separate cloth cape onto an authored animation")
+    cape.add_argument("program", type=Path)
+    cape.add_argument("--source", type=Path, required=True)
+    cape.add_argument("--rig", type=Path, required=True)
+    cape.add_argument("--motion", type=Path, required=True)
+    cape.add_argument("--part", required=True)
+    cape.add_argument("--out", type=Path, required=True)
+    reference = verbs.add_parser("build-reference", help="build a measured humanoid from a construction image and its reconstruction")
+    reference.add_argument("program", type=Path)
+    reference.add_argument("--source", type=Path, required=True)
+    reference.add_argument("--image", type=Path, required=True)
+    reference.add_argument("--landmarks", type=Path, required=True)
+    reference.add_argument("--atlas", type=int, choices=(512,1024,2048,4096), default=2048)
+    reference.add_argument("--height", type=float, default=1.8)
+    reference.add_argument("--front-axis", default="+x")
+    reference.add_argument("--up-axis", default="+z")
+    reference.add_argument("--weights", choices=("volume", "volume-smooth", "proximity"), default="volume")
+    reference.add_argument("--workspace", type=Path)
+    reference.add_argument("--id")
+    reference.add_argument("--out", type=Path, required=True)
     clips = verbs.add_parser("clips", help="append separate callable phases to an authored animation")
     clips.add_argument("program", type=Path)
     clips.add_argument("--source", type=Path, required=True)
@@ -36,6 +98,10 @@ def register(subparsers) -> None:
     imported.add_argument("program", type=Path)
     imported.add_argument("source", type=Path)
     imported.add_argument("binding", type=Path)
+    automatic = operations.add_parser("import-auto", help="discover editable parts and intervals on an existing GLB")
+    automatic.add_argument("program", type=Path)
+    automatic.add_argument("source", type=Path)
+    automatic.add_argument("--studio-run", help="retain D0 and verify the GLB is a D9/D10 artifact of this run")
     operations.add_parser("show")
     edit = operations.add_parser("edit")
     edit.add_argument("patch", type=Path)
@@ -49,12 +115,19 @@ def register(subparsers) -> None:
     export.add_argument("--out", type=Path, required=True)
     speed = operations.add_parser("speed", help="optimize a bound walking interval against a target speed")
     speed.add_argument("target", type=float)
+    speed.add_argument("--phase", help="phase ID if more than one interval is bound")
+    repair = operations.add_parser("repair-color", help="ask the local vision model to repair an identified material color")
+    repair.add_argument("part")
+    repair.add_argument("color")
+    repair.add_argument("--render", type=Path, required=True)
+    repair.add_argument("--endpoint", help="optional loopback structured-model endpoint")
+    repair.add_argument("--model")
     replace = operations.add_parser("replace", help="replace a bound rigid prop with a socket-ready donor asset")
     replace.add_argument("patch", type=Path)
     replace.add_argument("--part", required=True)
     replace.add_argument("--donor", type=Path, required=True)
     replace.add_argument("--donor-program", type=Path, required=True)
-    for command in (edit, ask_project, select, undo, redo, export, speed, replace):
+    for command in (edit, ask_project, select, undo, redo, export, speed, replace, repair):
         command.add_argument("--generation", type=int, required=True)
     verbs.add_parser("schema", help="show the program, agent, patch and binding schemas")
     source = verbs.add_parser("from-spec", help="import the body and rigid equipment from a complete D0 spec")
@@ -186,10 +259,104 @@ def _run(args):
 
         if args.out.suffix.lower() != ".glb":
             raise ValueError("name a new GLB")
-        data, receipt = preview(read(args.program), args.source.read_bytes(),
-                                ArticulationSpec.model_validate_json(args.rig.read_bytes()))
+        rig = ArticulationSpec.model_validate_json(args.rig.read_bytes()) if args.rig else None
+        data, receipt = preview(read(args.program), args.source.read_bytes(), rig)
         _write(args.out, data)
         return receipt
+    if args.verb == "append-motion":
+        from ..articulation.contracts import ArticulationSpec
+        from ..articulation.motion import MotionClip
+        from .transfer import append_motion
+
+        if args.out.suffix.lower() != ".glb":
+            raise ValueError("name a new GLB")
+        data, receipt = append_motion(read(args.program), args.source.read_bytes(),
+                                      ArticulationSpec.model_validate_json(args.rig.read_bytes()), MotionClip.load(args.motion))
+        _write(args.out, data)
+        return receipt
+    if args.verb == "project-reference":
+        from PIL import Image
+
+        from .reference_projection import project_front
+
+        if args.out.suffix.lower() != ".glb":
+            raise ValueError("name a new GLB")
+        landmarks = json.loads(args.landmarks.read_text(encoding="utf-8-sig")) if args.landmarks else None
+        with Image.open(args.image) as image:
+            data, receipt, before, after = project_front(args.source.read_bytes(), image, front_axis=args.front_axis,
+                                                          up_axis=args.up_axis, height_m=args.height, landmarks=landmarks,
+                                                          atlas_size=args.atlas)
+        _write(args.out, data)
+        for path, preview_image in ((args.before, before), (args.after, after)):
+            if path:
+                with path.open("xb") as stream:
+                    preview_image.save(stream, format="PNG")
+        return receipt
+    if args.verb == "fit-pose":
+        from PIL import Image
+
+        from .pose_fit import fit_pose
+
+        points = json.loads(args.landmarks.read_text(encoding="utf-8-sig"))
+        with Image.open(args.image) as image:
+            rig, report = fit_pose(args.source.read_bytes(), image, points["pose"], points["pose_world"])
+        _write(args.out, rig.model_dump_json(indent=2).encode())
+        return report
+    if args.verb == "bind-skin":
+        from ..articulation.contracts import ArticulationSpec
+        from .skin_import import bind_skin
+
+        if args.out.suffix.lower() != ".glb":
+            raise ValueError("name a new GLB")
+        data, receipt = bind_skin(args.source.read_bytes(), ArticulationSpec.model_validate_json(args.rig.read_bytes()), method=args.method)
+        _write(args.out, data)
+        return receipt
+    if args.verb == "attach-prop":
+        from .props import attach_prop, upright_grip
+
+        if args.out.suffix.lower() != ".glb":
+            raise ValueError("name a new GLB")
+        program = read(args.program)
+        rotation = optimization = None
+        if args.upright_phase:
+            from ..articulation.contracts import ArticulationSpec
+            from ..articulation.motion import MotionClip
+
+            if not args.rig or not args.motion:
+                raise ValueError("upright grip requires matching rig and motion files")
+            rotation, optimization = upright_grip(program, ArticulationSpec.model_validate_json(args.rig.read_bytes()),
+                                                   MotionClip.load(args.motion), args.part, args.upright_phase)
+        data, receipt = attach_prop(program, args.source.read_bytes(), args.donor.read_bytes(), args.part,
+                                    offset=args.offset, scale=args.scale, rotation=rotation)
+        _write(args.out, data)
+        if optimization:
+            receipt["orientation_optimization"] = optimization
+        return receipt
+    if args.verb == "rigid-prop":
+        import hashlib
+
+        from .rigid_shapes import make_prop
+
+        data = make_prop(args.kind, args.length)
+        _write(args.out, data)
+        return {"shape":args.kind,"length_m":args.length,"sha256":hashlib.sha256(data).hexdigest(),"status":"unreviewed rigid prop"}
+    if args.verb == "bake-cape":
+        from ..articulation.contracts import ArticulationSpec
+        from ..articulation.motion import MotionClip
+        from .cloth_export import bake_cape
+
+        data, receipt = bake_cape(read(args.program), args.source.read_bytes(),
+                                  ArticulationSpec.model_validate_json(args.rig.read_bytes()), MotionClip.load(args.motion), args.part)
+        _write(args.out, data)
+        return receipt
+    if args.verb == "build-reference":
+        from .reference_run import build_reference
+
+        if bool(args.workspace) != bool(args.id):
+            raise ValueError("workspace and project ID must be supplied together")
+        return build_reference(read(args.program), args.source.read_bytes(), args.image, args.landmarks, args.out,
+                               atlas=args.atlas, height=args.height, front_axis=args.front_axis, up_axis=args.up_axis,
+                               weight_method=args.weights, workspace=args.workspace, project_id=args.id)
     if args.verb == "project":
         from .projects import ProgramProject
 
@@ -197,7 +364,15 @@ def _run(args):
         if args.operation == "create":
             return project.create(read(args.program), args.backend, args.studio_run)
         if args.operation == "import":
-            return project.import_bound(read(args.program), args.source.read_bytes(), BINDING.validate_json(args.binding.read_bytes()))
+            from pydantic import TypeAdapter
+
+            from .runtime import Binding
+
+            raw = json.loads(args.binding.read_text(encoding="utf-8-sig"))
+            binding = TypeAdapter(list[Binding]).validate_python(raw) if isinstance(raw, list) else BINDING.validate_python(raw)
+            return project.import_bound(read(args.program), args.source.read_bytes(), binding)
+        if args.operation == "import-auto":
+            return project.import_auto(read(args.program), args.source.read_bytes(), args.studio_run)
         if args.operation == "show":
             return project.show()
         if args.operation == "edit":
@@ -205,7 +380,20 @@ def _run(args):
         if args.operation == "ask":
             return project.ask(args.request, args.generation)
         if args.operation == "speed":
-            return project.optimize_speed(args.target, args.generation)
+            return project.optimize_speed(args.target, args.generation, args.phase)
+        if args.operation == "repair-color":
+            from urllib.parse import urlsplit
+
+            from ..localdeploy import LocalDeployStructuredClient
+            from .color_repair import observe, repair
+
+            if args.endpoint:
+                if urlsplit(args.endpoint).hostname not in {"127.0.0.1", "localhost", "::1"} or not args.model:
+                    raise ValueError("supply a loopback model endpoint and model name")
+                client, model = LocalDeployStructuredClient(base_url=args.endpoint), args.model
+            else:
+                client, model = _model()
+            return repair(project,args.part,args.color,args.render,args.generation,lambda im,part,target: observe(client,model,im,part,target))
         if args.operation == "replace":
             return project.replace_prop(parse_patch(args.patch.read_text(encoding="utf-8-sig")), args.donor.read_bytes(),
                                         read(args.donor_program), args.part, args.generation)

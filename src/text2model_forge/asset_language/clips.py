@@ -70,11 +70,19 @@ def split(program: Program, source: bytes, *, clip: str, root: str | None = None
                 offsets = values[:, axes] - values[0, axes]
                 receipt["horizontal_axes"] = horizontal_axes
                 receipt["root_motion_local"] = np.column_stack((local, offsets)).tolist()
+                vectors = np.zeros((len(local), 3))
+                vectors[:, axes] = offsets
+                receipt["root_motion_samples"] = [{"time": float(t), "x": float(v[0]), "y": float(v[1]), "z": float(v[2])}
+                                                  for t, v in zip(local, vectors)]
                 receipt["root_delta_horizontal_m"] = float(np.linalg.norm(offsets[-1]))
                 base = np.array(doc["nodes"][node].get("translation", [0., 0., 0.]))[axes]
                 values[:, axes] = base if in_place else base + offsets
             anim["channels"].append({"sampler": len(anim["samplers"]), "target": {"node": node, "path": path}})
-            anim["samplers"].append({"input": clock, "output": store(values, "VEC4" if path == "rotation" else "VEC3"),
+            if path == "weights":
+                output = store(values.reshape(-1), "SCALAR")
+            else:
+                output = store(values, "VEC4" if path == "rotation" else "VEC3")
+            anim["samplers"].append({"input": clock, "output": output,
                                      "interpolation": "LINEAR"})
         anim["extras"] = {"source_program_revision": program.revision, "phase": phase.model_dump(mode="json"),
                           "root_policy": receipt["root_policy"]}

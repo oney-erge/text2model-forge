@@ -59,6 +59,34 @@ def replace_prop(program: Program, patch: Patch, source: bytes, donor: bytes, do
         raise ValueError("donor node has a different shape")
     updated = copy.deepcopy(doc)
     blob = bytearray(original)
+    mesh_index = _copy_mesh(updated, blob, replacement, donor_blob, donor_node["mesh"])
+    node = updated["nodes"][index]
+    node["mesh"] = mesh_index
+    node["scale"] = donor_node.get("scale", [1, 1, 1])
+    node.setdefault("extras", {}).update(donor_node.get("extras", {}))
+    node["extras"]["part_id"] = part_id
+    updated["asset"].setdefault("extras", {})["revision"] = child.revision
+    blob.extend(b"\0" * (-len(blob) % 4))
+    updated["buffers"][0]["byteLength"] = len(blob)
+    result = _pack_glb(updated, blob)
+    reread, binary = _unpack_glb(result)
+    if not binary.startswith(original):
+        raise ValueError("replacement changed original surface or animation data")
+    restored = copy.deepcopy(reread)
+    restored["asset"] = doc["asset"]
+    restored["nodes"][index] = original_node
+    restored["buffers"] = doc["buffers"]
+    _restore_resources(restored, doc)
+    if restored != doc:
+        raise ValueError("replacement changed unrelated data")
+    digest = lambda data: hashlib.sha256(data).hexdigest()
+    return result, {"revision": child.revision, "part": part_id, "socket": old.socket,
+                    "source_sha256": digest(source), "donor_sha256": digest(donor), "sha256": digest(result),
+                    "original_binary_preserved": True, "original_animation_preserved": True,
+                    "new_mesh": node["mesh"], "status": "unreviewed rigid replacement"}
+
+
+def _copy_mesh(updated, blob, replacement, donor_blob, mesh_index):
     mapped = {}
 
     def append(section, old_index):
@@ -110,31 +138,79 @@ def replace_prop(program: Program, patch: Patch, source: bytes, donor: bytes, do
         values.append(item)
         return mapped[token]
 
-    node = updated["nodes"][index]
-    node["mesh"] = append("meshes", donor_node["mesh"])
-    node["scale"] = donor_node.get("scale", [1, 1, 1])
-    node.setdefault("extras", {}).update(donor_node.get("extras", {}))
-    node["extras"]["part_id"] = part_id
-    updated["asset"].setdefault("extras", {})["revision"] = child.revision
-    blob.extend(b"\0" * (-len(blob) % 4))
-    updated["buffers"][0]["byteLength"] = len(blob)
-    result = _pack_glb(updated, blob)
-    reread, binary = _unpack_glb(result)
-    if not binary.startswith(original):
-        raise ValueError("replacement changed original surface or animation data")
-    restored = copy.deepcopy(reread)
-    restored["asset"] = doc["asset"]
-    restored["nodes"][index] = original_node
-    restored["buffers"] = doc["buffers"]
+    return append("meshes", mesh_index)
+
+
+def _restore_resources(restored, doc):
     for section in ("meshes", "materials", "textures", "images", "samplers", "accessors", "bufferViews"):
         if section in doc:
             restored[section] = restored[section][:len(doc[section])]
         else:
             restored.pop(section, None)
-    if restored != doc:
-        raise ValueError("replacement changed unrelated data")
-    digest = lambda data: hashlib.sha256(data).hexdigest()
-    return result, {"revision": child.revision, "part": part_id, "socket": old.socket,
-                    "source_sha256": digest(source), "donor_sha256": digest(donor), "sha256": digest(result),
-                    "original_binary_preserved": True, "original_animation_preserved": True,
-                    "new_mesh": node["mesh"], "status": "unreviewed rigid replacement"}
+
+
+def upright_grip(program, rig, clip, part_id, phase_id):
+    """Find the constant local shaft direction most aligned with world up during a phase."""
+    from ..articulation.motion import clip_world, matrix_to_quat
+    from ..articulation.retarget import _rotation_between
+
+    part = next(p for p in program.parts if p.id == part_id)
+    phases, duration = program.motion_phases()
+    phase = next(p for p in phases if p.name == phase_id)
+    if part.socket not in clip.joint_ids or abs((clip.frames-1)/clip.fps-duration) > 1e-5:
+        raise ValueError("grip optimization needs matching socket motion and phase clock")
+    index = [j.joint_id for j in rig.joints].index(part.socket)
+    times = np.arange(clip.frames)/clip.fps
+    window = (times >= phase.start_fraction*duration - 1e-6) & (times <= phase.end_fraction*duration + 1e-6)
+    rotations = clip_world(rig,clip)[window,index,:3,:3]
+    axis = rotations[:,2,:].mean(axis=0)
+    if np.linalg.norm(axis) < .2:
+        raise ValueError("no stable upright grip direction during the phase")
+    axis /= np.linalg.norm(axis)
+    quaternion = matrix_to_quat(_rotation_between(np.array([0.,1.,0.]),axis))
+    angles = np.degrees(np.arccos(np.clip(rotations[:,2,:] @ axis,-1.,1.)))
+    return quaternion, {"phase":phase_id,"mean_angle_from_up_deg":float(angles.mean()),"max_angle_from_up_deg":float(angles.max())}
+
+
+def attach_prop(program, source, donor, part_id, *, offset=(0., 0., 0.), scale=1.0, rotation=None):
+    """Attach a static Y-up donor to a named aligned solver joint at a supplied grip offset."""
+    part = next((p for p in program.parts if p.id == part_id), None)
+    if part is None or part.kind not in {"rigid_held", "rigid_mounted"}:
+        raise ValueError("program needs an explicit rigid part and socket")
+    doc, original = _unpack_glb(source)
+    replacement, donor_blob = _unpack_glb(donor)
+    meshes = [n for n in replacement["nodes"] if "mesh" in n]
+    if (replacement.get("skins") or replacement.get("animations") or len(meshes) != 1
+            or any(k in meshes[0] for k in ("matrix", "translation", "rotation", "scale"))):
+        raise ValueError("donor needs one normalized static mesh at its grip origin")
+    nodes = doc["nodes"]
+    if any(n.get("name") == part_id for n in nodes):
+        raise ValueError("this part already has a node")
+    sockets = {i for skin in doc.get("skins", []) for i in skin["joints"] if nodes[i].get("name") == part.socket}
+    rotation = np.asarray([2**-.5,0.,0.,2**-.5] if rotation is None else rotation, dtype=float)
+    if (len(sockets) != 1 or np.shape(offset) != (3,) or not np.isfinite(offset).all() or not np.isfinite(scale) or scale <= 0
+            or rotation.shape != (4,) or not np.isfinite(rotation).all() or not np.isclose(np.linalg.norm(rotation),1.,atol=1e-5)):
+        raise ValueError("expected one existing socket and a finite grip transform")
+    socket = sockets.pop()
+    updated = copy.deepcopy(doc)
+    blob = bytearray(original)
+    mesh_index = _copy_mesh(updated, blob, replacement, donor_blob, meshes[0]["mesh"])
+    index = len(nodes)
+    updated["nodes"][socket].setdefault("children", []).append(index)
+    updated["nodes"].append({"name": part.id, "mesh": mesh_index, "translation": list(offset),
+                             "rotation": rotation.tolist(), "scale": [scale]*3,
+                             "extras": {"part_id": part.id, "shape": part.shape, "source_sha256": hashlib.sha256(donor).hexdigest()}})
+    updated["asset"].setdefault("extras", {})["revision"] = program.revision
+    updated["buffers"][0]["byteLength"] = len(blob)
+    result = _pack_glb(updated, blob)
+    restored, binary = _unpack_glb(result)
+    restored["asset"] = doc["asset"]
+    restored["nodes"].pop()
+    restored["nodes"][socket] = doc["nodes"][socket]
+    restored["buffers"] = doc["buffers"]
+    _restore_resources(restored, doc)
+    if restored != doc or not binary.startswith(original):
+        raise ValueError("attachment changed the original skin, materials or animation")
+    return result, {"revision": program.revision, "part": part.id, "socket": part.socket,
+                    "source_sha256": hashlib.sha256(source).hexdigest(), "sha256": hashlib.sha256(result).hexdigest(),
+                    "offset_m": list(offset), "rotation_xyzw":rotation.tolist(), "scale": scale, "status": "unreviewed rigid attachment"}

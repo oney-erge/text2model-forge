@@ -5349,13 +5349,15 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             raise RuntimeError(f"donor motion source is missing: {motion_source}")
         return motion_source
 
-    def _checked_motion_arguments(self, run: StudioRun, config) -> list[str]:
+    def _checked_motion_arguments(self, run: StudioRun, config, target: Path | None = None) -> list[str]:
         """The chain's checked-motion arguments from [stages.D7] (base.toml): none for "donor"; for "checked", the Python
         that runs forge_motion.studio_motion (this one, or [workers.motion] when a trained model is sampled) and the
         model run. A model run without the motion environment fails here with the remedy, not deep in the chain."""
         settings = self._stage_settings(run, "D7")
         source = str(settings.get("motion_source", "checked"))
         if source == "donor":
+            if run.authored_program is not None:
+                raise ValueError("authored phases require the checked motion worker")
             return []
         if source != "checked":
             raise RuntimeError(f'[stages.D7] motion_source must be "checked" or "donor", not {source!r}')
@@ -5372,11 +5374,20 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                      "--checked-motion-device", str(settings.get("motion_device", "cuda"))]
         if model_run:
             arguments += ["--checked-motion-run", model_run]
-        if run.motion_requests:
+        if run.motion_requests or run.authored_program:
             requests = self.store.run_root(run.run_id) / "D7_D10_chain" / "motion_requests.json"
             requests.parent.mkdir(parents=True, exist_ok=True)
-            requests.write_text(json.dumps([{"name": f"request_{n}", "text": text} for n, text in enumerate(run.motion_requests, 1)],
-                                           indent=1), encoding="utf-8")
+            entries = [{"name": f"request_{n}", "text": text} for n, text in enumerate(run.motion_requests, 1)]
+            if run.authored_program:
+                if target is None or not target.is_file():
+                    raise ValueError("authored motion requires the D5 rig artifact")
+                from hashlib import sha256
+
+                program = run.authored_program
+                motion = program.performance(sha256(target.read_bytes()).hexdigest())
+                entries.append({"name": "forge_performance", "text": program.brief,
+                                "program": program.model_dump(mode="json"), "motion": motion.model_dump(mode="json")})
+            requests.write_text(json.dumps(entries, indent=1), encoding="utf-8")
             arguments += ["--checked-motion-requests", str(requests),
                           "--checked-motion-reader", str(run.localdeploy_url).removesuffix("/v1"), "--checked-motion-reader-model", run.model]
         return arguments
@@ -5432,7 +5443,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             "--stop-after",
             stop_after,
         ]
-        command += self._checked_motion_arguments(run, config)
+        command += self._checked_motion_arguments(run, config, target)
         completed = self._run_script(command, timeout=timeout_seconds)
         if completed.returncode != 0:
             raise RuntimeError(

@@ -4,11 +4,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
 import time
-
+from pathlib import Path
 
 STAGES = (
     "retarget",
@@ -323,6 +322,10 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         "human_approved": False,
     }
     existing = _status_path(root)
+    authored_requests = False
+    if args.checked_motion_requests is not None:
+        status["motion_requests_sha256"] = hashlib.sha256(args.checked_motion_requests.read_bytes()).hexdigest()
+        authored_requests = any("program" in item for item in json.loads(args.checked_motion_requests.read_text(encoding="utf-8")))
     if existing.is_file():
         prior = json.loads(existing.read_text(encoding="utf-8"))
         if prior.get("target_sha256") != status["target_sha256"] or prior.get(
@@ -331,6 +334,9 @@ def run(args: argparse.Namespace) -> dict[str, object]:
             raise RuntimeError("resume refused: target or motion-source hash changed")
         if prior.get("character_spec_sha256") != status["character_spec_sha256"]:
             raise RuntimeError("resume refused: character specification hash changed")
+        if (prior.get("motion_requests_sha256") != status.get("motion_requests_sha256")
+                and ("motion_requests_sha256" in prior or authored_requests)):
+            raise RuntimeError("resume refused: authored motion requests changed")
         status = prior
         status["pipeline"] = "text2model_motion_surface_candidate_v2"
         stages = status.setdefault("stages", {})
@@ -343,6 +349,10 @@ def run(args: argparse.Namespace) -> dict[str, object]:
     retarget_glb = retarget / "quaternius_retargeted_candidate.glb"
     retarget_error = retarget / "retarget_error.txt"
     checked = root / "checked_motion"
+    if args.checked_motion_python is not None and not retarget_glb.is_file() and (checked / "motion.json").is_file():
+        checked_report = json.loads((checked / "motion.json").read_text(encoding="utf-8"))
+        if not checked_report.get("passed"):
+            _archive_partial(checked)
     if args.checked_motion_python is not None and not retarget_glb.is_file() and not (checked / "motion.json").is_file():
         # The checked hand-over: every clip passes its action's rule (the character, the trained model, the library).
         _record(status, root, "retarget", "running", "Making checked idle, walk, attack and death clips for this rig.")
@@ -360,6 +370,10 @@ def run(args: argparse.Namespace) -> dict[str, object]:
             motion_command += ["--requests", str(args.checked_motion_requests), "--reader", args.checked_motion_reader,
                                "--reader-model", args.checked_motion_reader_model]
         _run(motion_command, cwd=repo / "training", timeout=args.timeout_seconds)
+    if args.checked_motion_python is not None and (checked / "motion.json").is_file():
+        checked_report = json.loads((checked / "motion.json").read_text(encoding="utf-8"))
+        if not checked_report.get("passed"):
+            raise RuntimeError("checked motion report contains a failed requested performance")
     if not retarget_glb.is_file():
         blender = _require_executable(blender, "retarget")
         _archive_partial(retarget)

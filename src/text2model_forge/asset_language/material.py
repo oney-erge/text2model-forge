@@ -47,7 +47,7 @@ def paint(data: bytes, *, source_sha256: str, mesh: int, primitive: int, color: 
             not selected.get("extensions") and "KHR_animation_pointer" not in doc.get("extensionsUsed", []),
             "extended primitives or animated materials are unsupported",
         )
-        part_id = _part_id(selected) or _part_id(geometry)
+        part_id = _part_id(selected) or _part_id(geometry) or _part_id(instances[0])
         old = _item(doc["materials"], selected["material"]) if "material" in selected else {}
         new = copy.deepcopy(old)
         pbr = new.setdefault("pbrMetallicRoughness", {})

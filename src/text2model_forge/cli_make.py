@@ -48,6 +48,7 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
     make.add_argument("--motion", action="append", default=[], metavar="REQUEST",
                       help='an animation in everyday words, e.g. "swing the sword twice, then raise the shield and block" '
                            "(repeat for more; each becomes its own action in the GLB)")
+    make.add_argument("--motion-program", type=Path, help="a Forge program with typed actions, targets and phase durations")
     make.add_argument("--geometry", choices=GEOMETRY_BACKENDS, help="image-to-3D backend for this run (default: the machine's)")
     make.add_argument("--prop-geometry", choices=GEOMETRY_BACKENDS, help="worker for separate equipment only")
     make.add_argument("--rig", choices=("proportions", "skintokens"), help="where a character's joints are placed: fixed "
@@ -283,10 +284,21 @@ def run_command(args: argparse.Namespace) -> int:
 
     # make
     brief = args.brief
+    if args.resume and args.motion_program:
+        raise ValueError("resume uses the original authored motion program")
     if args.image and not brief and not args.resume:
         brief = DEFAULT_IMAGE_BRIEF
     overrides = None
     if not args.resume:
+        authored_program = None
+        if args.motion_program:
+            from .asset_language.syntax import read
+
+            authored_program = read(args.motion_program)
+            if not authored_program.phases:
+                raise ValueError("motion program requires at least one phase")
+            if not brief:
+                brief = authored_program.brief
         animate = [item.strip() for item in (args.animate or "").split(",") if item.strip()] or None
         if animate:
             _warn_if_no_donor_motion()
@@ -304,6 +316,8 @@ def run_command(args: argparse.Namespace) -> int:
             must_have=args.must_have,
             extra={"budgets": {"max_run_minutes": args.max_minutes}} if args.max_minutes else None,
         )
+        if authored_program:
+            overrides["authored_program"] = authored_program.model_dump(mode="json")
     coordinator = StudioCoordinator(store)
     try:
         from .settings import resolve_settings

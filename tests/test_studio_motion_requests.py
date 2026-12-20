@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
 
@@ -65,3 +66,23 @@ def test_a_walk_whose_loop_fails_is_handed_over_as_made_and_said_so(tmp_path, mo
     assert report["passed"] is True and report["not_looped"] == ["walk"] and report["unchecked"] == ["death"]
     assert "not looped" in report["clips"]["walk"]["not_looped"] and not report["clips"]["walk"].get("refused")
     assert sorted(p.name for p in (tmp_path / "out").glob("*.npz")) == ["attack.npz", "death.npz", "idle.npz", "walk.npz"]
+
+
+def test_typed_request_reaches_worker_without_language_reinterpretation(tmp_path,monkeypatch):
+    from forge_motion import authored
+    from text2model_forge.asset_language.program import Program, Piece, Phase
+
+    rig=make_rig("humanoid","L1",seed=6)
+    program=Program(version=1,asset="person",brief="A person pauses for two seconds",parts=[Piece(id="body",kind="skin",shape="person",paint="neutral")],
+                    phases=[Phase(id="crossing",action="wait",target="body",seconds=2.,rate=1.25,words="take a pause")])
+    motion=program.performance("0"*64)
+    monkeypatch.setattr(D,"read_request",lambda *args,**kwargs: pytest.fail("typed intent was sent to the text reader"))
+    result=authored.compile_performance(rig,{"equipment":[]},program.model_dump(),motion.model_dump(),rig_sha256="0"*64)
+    assert result["complete"] and result["seconds"]==pytest.approx(1.6)
+    assert result["phases"][0]["phase"]=="crossing" and result["phases"][0]["action"]=="wait"
+    with pytest.raises(ValueError,match="stale"):
+        authored.compile_performance(rig,{"equipment":[]},program.model_dump(),motion.model_dump(),rig_sha256="1"*64)
+    done=S.directed(rig,{"equipment":[]},[{"name":"performance","text":"walk", "program":program.model_dump(),"motion":motion.model_dump()}],
+                    tmp_path,reader="http://invalid",reader_model="fixture",rig_sha256="0"*64)
+    assert done[0]["complete"] and done[0]["seconds"]==pytest.approx(1.6)
+    assert (tmp_path/"performance.npz").exists()

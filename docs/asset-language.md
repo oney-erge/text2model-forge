@@ -266,6 +266,7 @@ The red cape changes three recipes, its paint, export and inspection. The flail 
 
 ## Studio and motion
 
+- `make --motion-program design.forge` carries the typed phase sequence through the normal Studio run. At D7 it writes the program and the target-rig-bound performance with the declared timing. The checked worker selects and adapts motion sources for the typed actions and refuses a failed requested performance. An existing run resumes with its original program.
 - `program from-spec asset_spec.json --out draft.json` reads a complete D0 spec. It imports the body and rigid equipment. Keep the original spec for components, appearance constraints and animation requests. A list of clip names has no timing information.
 - `program compile draft.json --rig rig.json` checks the joint names against an ArticulationSpec. It emits the MotionProgram when phases exist. Semantic sockets need mapping to the actual rig. The unbound parts have zero measured confidence.
 - `program check wizard.forge motion.json --request request_1` compares the intended phases with the D7 reader and director output. Use the [wizard program](../examples/asset-language/wizard.forge). A mismatch or missing evidence returns exit code 1. A matching record still needs geometric evaluation. Invalid input returns 2.
@@ -278,6 +279,53 @@ python -m text2model_forge program execute "$e/robot.forge" $robot "$e/robot.int
 
 The [binding](../examples/asset-language/robot.interval.json) refers to a specific archived file and a manually identified interval. Supply new bindings for other assets. The output includes the child program and updated binding for that operation. After changing the timing, remeasure the other intervals and keep the parent program, binding and GLB in case the change needs to be reversed.
 
+## Build a reconstructed reference character
+
+The optional reference builder works with an isolated front construction image and a matching unskinned, unanimated reconstruction. Keep the full concept for visual review. The construction image should show the body without the independently attached cape and held weapon. Use an aligned upright mesh and supply its front and up axes. TripoSR is one local CPU source, and the builder can accept a compatible reconstruction from another model. The source image and landmarks must hash-match.
+
+Run the [CPU adapter](../resources/adapters/triposr_cpu.py) using a separate Python environment with CPU PyTorch and the pinned TripoSR source and its requirements. Apply `triposr_cpu_compat.patch` in that source checkout. Download its `config.yaml` and `model.ckpt` from the official model card, in one folder. For landmarks the isolated environment needs `mediapipe`, NumPy, Pillow and the Pose Landmarker and Face Landmarker task models. The Forge environment needs `xatlas` for the UV atlas. Versions and source digests are recorded in [the development results](design/editable-assets.md#reference-driven-character). Use separate output folders for each experiment.
+
+```powershell
+python resources/adapters/triposr_cpu.py body.png --source-root $triposr --weights $weights --out meshes --resolution 128 192 256 --threads 8
+python resources/adapters/pose_landmarks.py body.png --pose-model $poseModel --face-model $faceModel --out landmarks.json
+python -m text2model_forge program build-reference mage.forge --source meshes/mesh-256.glb --image body.png --landmarks landmarks.json --front-axis +x --up-axis +z --weights volume-smooth --out reference-build --workspace $workspace --id mage
+```
+
+An example of the program that controls the resulting build follows. It uses the normalized humanoid `hand_r` and `chest` IDs. The cape color is explicit. The body paint comes from the reference image. A new action or different part behavior must be supported by the typed worker and assembly executor.
+
+```text
+asset 1 arcane_mage "A realistic gray-haired mage in slate robes with cape and staff"
+part body skin - - "slate embroidered mage robes" reference
+protect body left_eye
+protect body right_eye
+part cape cloth body chest "long shoulder-pinned pleated cape" #781f37
+part weapon rigid_held body hand_r staff "dark wood brass and turquoise"
+phase crossing walk body 2 1 "Walk forward"
+phase leap jump body 1.6 1 "Jump"
+```
+
+`build-reference` records the projected image, fitted rig, skin weights, authored motion, delivered floor correction, rigid attachment and cloth diagnostics as separate receipts. `asset.glb` holds the continuous animation. `actions.glb` and `in-place.glb` provide the callable phase packages plus their JSON manifests. The workspace and project ID are optional together. The default `volume` preserves the first experiment, while `volume-smooth` reduces measured surface discontinuities on the development mage. The alternate `proximity` method is available for comparison. The receipts are unreviewed, and a native engine import and quality review remain required.
+
+The bound project supports multiple material and motion bindings, and can be imported from an existing GLB using `program project import-auto`. An explicit `Region` binding selects UV triangles and names protected regions; it is appropriate only when the UV correspondence and overlap checks are satisfied. Named plain materials can be changed without repainting the rest of the surface. A texture region edit clones the image and material and checks protected texels. Use `show` to inspect the selected program, bindings and generation before applying a change.
+
+```powershell
+python -m text2model_forge program project --workspace $workspace --id mage show
+python -m text2model_forge program project --workspace $workspace --id mage ask "make cape blue and rate crossing 0.75" --generation 0
+python -m text2model_forge program project --workspace $workspace --id mage export --generation 1 --out edited.glb
+python -m text2model_forge program project --workspace $workspace --id mage undo --generation 1
+python -m text2model_forge program project --workspace $workspace --id mage redo --generation 2
+```
+
+For a prepared rigid prop, `program attach` mounts a static donor at the program socket, with an optional measured offset and an upright-phase adjustment based on the rig and motion. `program project replace` takes a patch, donor GLB, donor program and part ID, and checks that the donor's grip frame matches the receiving asset. `program bake-cape` produces pinned cloth morphs from the rig and motion. A timing edit can retime the baked morphs and joints. A physically validated edited cape requires a new simulation at the changed motion speed.
+
+The local vision repair command receives a supplied render and an explicit color goal, and only commits an improving bound material edit. Supply a render of the selected revision. The receipt records both the render and asset digests; automatic rendering and binding those two digests is a remaining integration task. The `--endpoint` must be loopback when provided.
+
+```powershell
+python -m text2model_forge program project --workspace $workspace --id mage repair-color cape '#244dc2' --render mage-render.png --endpoint http://127.0.0.1:11434 --model qwen3.5:9b --generation 3
+```
+
+For Unity, stage each of the action packages with `examples/asset-language/unity/Stage-ForgeActions.ps1`. Run `ForgeActions.Import` as described in the [engine playback design](design/editable-assets.md#engine-playback). The generated scene provides an action selector and an authored ordered sequence on a single body, including root-motion or controller-supplied travel. The importer verifies duration, bones, actual skin movement, rigid socket transform, cloth morph movement, root displacement and the phase boundary. Keep the independent Blender 120 Hz surface check alongside the native report. An active Editor licence and its pinned glTFast package are required.
+
 ## Limits
 
-The box preview supports rigid geometry with X hinges and is intended for checking proportions and motion. Generating the traveller from the description still requires the character pipeline. Material edits require an individually identified primitive with a plain base color. Textures, vertex colors, instancing and protected regions require another edit path. The timing code accepts embedded GLBs with dense floating point translation, rotation and scale tracks. The language cannot prove ground contact or grip quality from a description. The normal evidence, lineage and human review rules still apply.
+The box preview supports rigid geometry with X hinges and is intended for checking proportions and motion. The reference builder currently requires a registered humanoid construction view and has limited prop and cloth constructors. Arbitrary fused-part segmentation, multi-view reconstruction, finger articulation, complete cloth collision, further physical behaviors and native Unreal playback require more work. Plain material and explicit UV triangle edits are supported; ambiguous, overlapping or unbound regions require correspondence evidence before editing. The timing code accepts embedded GLBs with dense floating point pose and supported morph tracks. It cannot prove ground contact or grip quality from a description. The normal evidence, lineage and human review rules still apply.

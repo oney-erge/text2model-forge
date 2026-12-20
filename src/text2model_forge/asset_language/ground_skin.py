@@ -1,0 +1,99 @@
+"""Measure and correct foot clearance on the delivered skin rather than the joint heads."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+
+from ..articulation.motion import clip_world, rest_world
+from .rig_import import BASIS
+from .texture_regions import _array
+from .timing import _unpack_glb
+
+
+def measure_floor(data, rig, clip):
+    doc, blob = _unpack_glb(data)
+    if len(doc.get("skins", [])) != 1:
+        raise ValueError("floor measurement requires one verified skin")
+    names = [doc["nodes"][i]["name"] for i in doc["skins"][0]["joints"]]
+    lookup = {j.joint_id: i for i, j in enumerate(rig.joints)}
+    remap = np.array([lookup[n] for n in names])
+    matrices = clip_world(rig, clip) @ np.linalg.inv(rest_world(rig))
+    minimum = np.full(clip.frames, np.inf)
+    feet = {
+        j.joint_id: np.full(clip.frames, np.inf)
+        for j in rig.joints
+        if j.semantic in {"foot_l", "foot_r"}
+    }
+    for n in doc["nodes"]:
+        if n.get("skin") != 0 or "mesh" not in n:
+            continue
+        for p in doc["meshes"][n["mesh"]]["primitives"]:
+            a = p["attributes"]
+            xyz = _array(doc, blob, a["POSITION"], 3) @ BASIS.T
+            points = np.column_stack((xyz, np.ones(len(xyz))))
+            joints = remap[_array(doc, blob, a["JOINTS_0"], 4)]
+            weights = _array(doc, blob, a["WEIGHTS_0"], 4)
+            if not np.allclose(weights.sum(axis=1), 1.0, atol=1e-4):
+                raise ValueError("skin weights are not normalized")
+            foot_vertices = {
+                name: (weights * (joints == lookup[name])).sum(axis=1) > 0.35
+                for name in feet
+            }
+            for start in range(0, clip.frames, 8):
+                section = slice(start, start + 8)
+                z = np.einsum(
+                    "tnkj,nk,nj->tn",
+                    matrices[section][:, joints, 2, :],
+                    weights,
+                    points,
+                )
+                minimum[section] = np.minimum(minimum[section], z.min(axis=1))
+                for name, mask in foot_vertices.items():
+                    if mask.any():
+                        feet[name][section] = np.minimum(
+                            feet[name][section], z[:, mask].min(axis=1)
+                        )
+    if not np.isfinite(minimum).all() or any(
+        not np.isfinite(v).all() for v in feet.values()
+    ):
+        raise ValueError("unmeasured delivered skin or foot")
+    return minimum, feet
+
+
+def ground_skin(data, rig, clip, program, *, clearance=0.001):
+    """Preserve horizontal motion and pose keys; correct the actual body's vertical travel."""
+    floor, _ = measure_floor(data, rig, clip)
+    phases, duration = program.motion_phases()
+    if abs((clip.frames - 1) / clip.fps - duration) > 1e-5:
+        raise ValueError("floor correction requires the authored motion clock")
+    times = np.arange(clip.frames) / clip.fps
+    grounded = np.zeros(clip.frames, dtype=bool)
+    for phase in phases:
+        if phase.intent.action in {"walk", "run", "wait", "stop"}:
+            grounded |= (times >= phase.start_fraction * duration - 1e-6) & (
+                times <= phase.end_fraction * duration + 1e-6
+            )
+    correction = np.maximum(0.0, clearance - floor)
+    correction[grounded] = clearance - floor[grounded]
+    roots = clip.root_translation.copy()
+    roots[:, 2] += correction
+    repaired = replace(clip, root_translation=roots)
+    actual, actual_soles = measure_floor(data, rig, repaired)
+    return repaired, {
+        "status": "unreviewed delivered floor correction",
+        "samples": clip.frames,
+        "max_penetration_before_m": float(max(0.0, -floor.min())),
+        "max_penetration_after_m": float(max(0.0, -actual.min())),
+        "max_vertical_correction_m": float(abs(correction).max()),
+        "max_grounded_clearance_m": float(actual[grounded].max())
+        if grounded.any()
+        else None,
+        "min_foot_clearance_m": {
+            name: float(v.min()) for name, v in actual_soles.items()
+        },
+        "horizontal_root_preserved": bool(
+            np.array_equal(clip.root_translation[:, :2], roots[:, :2])
+        ),
+    }

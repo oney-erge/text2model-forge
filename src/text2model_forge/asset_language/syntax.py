@@ -141,6 +141,32 @@ def parse_patch(text: str) -> Patch:
     return Patch(base=base, edits=edits)
 
 
+def exact_edit(program: Program, request: str) -> Patch | None:
+    """Handle direct, quantified edits without spending a model call or dropping clauses."""
+    from .program import apply
+
+    colors = {"red":"#bf252c", "blue":"#285ec2", "green":"#297c47", "black":"#202020", "white":"#eeeeee",
+              "gold":"#c99939", "silver":"#b5bec6", "purple":"#7436a5", "orange":"#dc6526"}
+    parts = {p.id for p in program.parts}
+    phases = {p.id for p in program.phases}
+    edits = []
+    for clause in re.split(r"\s*(?:;|\band\b)\s*", request.strip().lower().rstrip(".")):
+        paint = re.fullmatch(r"(?:make (?:the )?|paint (?:the )?)([a-z][a-z0-9_.-]*) (#[0-9a-f]{6}|[a-z]+)", clause)
+        rate = re.fullmatch(r"(?:rate|set the rate of) ([a-z][a-z0-9_.-]*) (?:to )?([0-9]+(?:\.[0-9]+)?)", clause)
+        if paint:
+            part, color = paint.groups()
+            if part not in parts or color not in colors and not color.startswith("#"):
+                return None
+            edits.append(SetPart(op="paint", part=part, value=colors.get(color,color)))
+        elif rate and rate[1] in phases:
+            edits.append(Retime(op="rate", phase=rate[1], value=float(rate[2])))
+        else:
+            return None
+    patch = Patch(base=program.revision, edits=edits)
+    apply(program, patch)
+    return patch
+
+
 def ask(program: Program, request: str, client, model: str) -> Patch:
     """Propose edits against the exact program given to the structured model."""
     from typing import Literal

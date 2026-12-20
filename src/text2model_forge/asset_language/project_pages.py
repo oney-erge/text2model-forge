@@ -71,23 +71,31 @@ def detail_page(project, project_id, csrf, phase=""):
     program = html.escape(json.dumps(current["program"], indent=2))
     revision = current["receipt"]["revision"]
     phases = current["program"]["phases"]
+    bound_action = current.get("action_preview")
+    can_extract = bool(phases and (current["backend"] != "bound" or bound_action))
+    can_in_place = current["backend"] in {"armour", "flight"} or bool(bound_action and bound_action["root"])
     animation_attr = ""
     viewer_asset = artifact
+    full_sequence = phase == "__full__"
+    if full_sequence:
+        phase = ""
+    elif not phase and bound_action and can_in_place:
+        phase = phases[0]["id"]
     if phase:
-        if phase not in {p["id"] for p in phases}:
+        if not can_extract or phase not in {p["id"] for p in phases}:
             raise ValueError("unknown animation phase")
         viewer_asset = f'{prefix}/clips/{current["selected"]}'
-        if current["backend"] != "blockout":
+        if can_in_place:
             viewer_asset += "?in_place=1"
-        name = current["program"]["asset"] + "." + phase
+        name = (bound_action["clip"] if bound_action else current["program"]["asset"]) + "." + phase
         animation_attr = f' animation-name="{html.escape(name, quote=True)}"'
     clip_controls = ""
-    if phases and current["backend"] != "bound":
-        links = [f'<a class="button secondary" href="{prefix}">Full sequence</a>']
+    if can_extract:
+        links = [f'<a class="button secondary" href="{prefix}?phase=__full__">Full sequence</a>']
         links += [f'<a class="button secondary" href="{prefix}?phase={quote(p["id"])}">{html.escape(p["id"])}</a>'
                   for p in phases]
         links.append(f'<a class="button secondary" href="{prefix}/actions/{current["selected"]}" download="actions.zip">Download action clips</a>')
-        if current["backend"] != "blockout":
+        if can_in_place:
             links.append(f'<a class="button secondary" href="{prefix}/actions/{current["selected"]}?in_place=1" download="in-place.zip">Download in-place clips</a>')
         clip_controls = "<p>" + " ".join(links) + "</p>"
     controls = []
@@ -97,13 +105,15 @@ def detail_page(project, project_id, csrf, phase=""):
         controls.append(f'<button name="revision" value="{child}">Redo {child[:8]}</button>')
     options = "".join(f'<option value="{item}"{" selected" if item == current["selected"] else ""}>{item[:12]}</option>'
                       for item in current["revisions"])
-    binding_note = (f'<p>Bound import · {html.escape(current["binding"]["kind"])} edit available</p>'
-                    if current["backend"] == "bound" else "")
+    binding_note = ""
+    if current["backend"] == "bound":
+        items = [html.escape(b["phase"] if b["kind"] == "interval" else b["part"]) for b in current["bindings"]]
+        binding_note = '<p>Bound import · Editable: ' + ", ".join(dict.fromkeys(items)) + '</p>'
     body = (
         '<section class="card hero"><a href="/programs">Editable assets</a>'
         f'<h1>{html.escape(project_id)}</h1><p>Revision {current["selected"][:12]} · Preview</p>'
         f'<model-viewer class="glb-preview" src="{viewer_asset}"{animation_attr} camera-controls autoplay '
-        'camera-orbit="40deg 70deg 85%" '
+        f'camera-orbit="40deg 70deg {"180%" if full_sequence and bound_action else "110%" if bound_action else "85%"}" '
         'shadow-intensity="0.7" aria-label="Animated asset preview"></model-viewer>'
         f'<p><a class="button" href="{artifact}" download="{html.escape(project_id, quote=True)}.glb">Download GLB</a></p>'
         f'{clip_controls}{binding_note}'

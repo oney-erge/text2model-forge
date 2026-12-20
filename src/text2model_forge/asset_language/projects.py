@@ -18,7 +18,7 @@ from ..schemas import StrictModel
 from ..studio_models import StudioAssetSpec
 from ..studio_store import StudioConflictError, StudioStore, _workspace_mutex
 from .program import Hash, Patch, Program, Retime, SetPart, apply, compile_program, key
-from .runtime import Binding, Interval, Selection, execute
+from .runtime import Binding, Interval, Region, Selection, execute
 from .timing import _unpack_glb
 
 Backend = Literal["blockout", "armour", "flight", "bound"]
@@ -39,13 +39,19 @@ class Revision(StrictModel):
     report: dict
     observations: dict
     binding: Binding | None = None
+    bindings: list[Binding] | None = None
 
     @property
     def id(self) -> str:
         data = self.model_dump(mode="json")
         if self.binding is None:
             data.pop("binding")
+        if self.bindings is None:
+            data.pop("bindings")
         return key(data)
+
+    def active_bindings(self):
+        return self.bindings if self.bindings is not None else ([self.binding] if self.binding else [])
 
 
 class Head(StrictModel):
@@ -272,7 +278,8 @@ class ProgramProject:
                                   source_spec=spec, source_run=studio_run, source_run_revision=run_revision))
             return self.show()
 
-    def import_bound(self, program: Program, source: bytes, binding: Binding):
+    @staticmethod
+    def _validate_binding(program: Program, source: bytes, binding: Binding):
         from .timing import _read
 
         if binding.revision != program.revision or binding.source_sha256 != digest(source):
@@ -288,20 +295,71 @@ class ProgramProject:
 
             mesh = _item(doc["meshes"], binding.mesh)
             primitive = _item(mesh["primitives"], binding.primitive)
-            owner = primitive.get("extras", {}).get("part_id") or mesh.get("extras", {}).get("part_id")
-            if owner != binding.part or not any(p.id == owner for p in program.parts):
+            instances = [n for n in doc["nodes"] if n.get("mesh") == binding.mesh]
+            owner = (primitive.get("extras", {}).get("part_id") or mesh.get("extras", {}).get("part_id")
+                     or (instances[0].get("extras", {}).get("part_id") if len(instances) == 1 else None))
+            if isinstance(binding, Region):
+                from .texture_regions import inspect
+
+                image_hash, count = inspect(source, binding.mesh, binding.primitive)
+                if image_hash != binding.image_sha256 or not any(p.id == binding.part for p in program.parts):
+                    raise ValueError("texture region needs a matching part and image")
+                piece = next(p for p in program.parts if p.id == binding.part)
+                if set(piece.protect) - set(binding.protected):
+                    raise ValueError("texture region lacks protected surface references")
+                if binding.triangles is None and owner != binding.part:
+                    raise ValueError("whole texture binding needs a matching part ID")
+                if any(i >= count for i in [*(binding.triangles or []), *(f for faces in binding.protected.values() for f in faces)]):
+                    raise ValueError("texture triangle lies outside the primitive")
+            elif owner != binding.part or not any(p.id == owner for p in program.parts):
                 raise ValueError("material binding needs a matching part ID")
+
+    def import_bound(self, program: Program, source: bytes, binding: Binding | list[Binding], *, studio_run=None, discovery=None):
+        bindings = binding if isinstance(binding, list) else [binding]
+        if not bindings:
+            raise ValueError("no editable bindings were discovered")
+        for item in bindings:
+            self._validate_binding(program, source, item)
+        intervals = [item for item in bindings if isinstance(item, Interval)]
+        if len({item.phase for item in intervals}) != len(intervals):
+            raise ValueError("duplicate phase binding")
+        for item in intervals:
+            if any(other is not item and other.clip == item.clip and min(item.end_s, other.end_s) - max(item.start_s, other.start_s) > 1e-6
+                   for other in intervals):
+                raise ValueError("overlapping motion bindings")
+        material_keys = [(item.mesh, item.primitive) for item in bindings if isinstance(item, Selection)]
+        if len(set(material_keys)) != len(material_keys):
+            raise ValueError("duplicate material binding")
+        spec = run_revision = None
+        if studio_run:
+            run = self.store.load(studio_run)
+            spec, run_revision = run.spec, run.revision
+            if spec is None or program.asset != spec.asset_id:
+                raise ValueError("Studio run needs a matching compiled specification")
+            if not any(e.sha256 == digest(source) for stage in run.stages if stage.stage_id in {"D9", "D10"} for e in stage.evidence):
+                raise ValueError("GLB must be an exact delivery artifact from the Studio run")
+        legacy = not isinstance(binding, list)
+        serialized = [item.model_dump(mode="json") for item in bindings]
         revision = Revision(parent=None, program=program, patch=None, backend="bound",
                             source_revision=source_revision(), builder_sha256=_builder_hash(),
-                            glb_sha256=digest(source), report={"revision": program.revision, "status": "unreviewed bound import"},
-                            observations={"binding": binding.model_dump(mode="json")}, binding=binding)
+                            glb_sha256=digest(source), report={"revision": program.revision, "status": "unreviewed bound import"}
+                            | ({"discovery": discovery} if discovery is not None else {}),
+                            observations={"binding": serialized[0]} if legacy else {"bindings": serialized},
+                            binding=bindings[0] if legacy else None, bindings=None if legacy else bindings)
         with self.lock:
             if (self.root / "head.json").exists():
                 raise FileExistsError("program project already exists")
             self.root.mkdir(parents=True, exist_ok=True)
             self._write_revision(revision, source)
-            self._write_head(Head(generation=0, selected=revision.id, revisions=[revision.id]))
+            self._write_head(Head(generation=0, selected=revision.id, revisions=[revision.id], source_run=studio_run,
+                                  source_run_revision=run_revision, source_spec=spec))
             return self.show()
+
+    def import_auto(self, program, source, studio_run=None):
+        from .bindings import discover
+
+        bindings, report = discover(program, source)
+        return self.import_bound(program, source, bindings, studio_run=studio_run, discovery=report)
 
     @staticmethod
     def _expect(head: Head, generation: int):
@@ -315,6 +373,9 @@ class ProgramProject:
             parent, parent_data = self._read_revision(head.selected)
         program = apply(parent.program, patch)
         if parent.backend == "bound":
+            if parent.bindings is not None:
+                revision, data = self._edit_bound(parent, parent_data, patch, program)
+                return self._publish(revision, data, generation)
             if parent.binding is None:
                 raise ValueError("missing import binding")
             operation = patch.edits[0]
@@ -331,6 +392,48 @@ class ProgramProject:
             revision, data = self._compile(program, parent.backend, parent, patch)
         return self._publish(revision, data, generation)
 
+    def _edit_bound(self, parent, data, patch, expected):
+        from .bindings import annotate_program, refresh
+
+        program = parent.program
+        bindings = parent.active_bindings()
+        receipts = []
+        for operation in patch.edits:
+            step = Patch(base=program.revision, edits=[operation])
+            child = apply(program, step)
+            if isinstance(operation, Retime):
+                selected = [b for b in bindings if isinstance(b, Interval) and b.phase == operation.phase]
+            elif isinstance(operation, SetPart) and operation.op == "paint":
+                selected = [b for b in bindings if isinstance(b, (Selection, Region)) and b.part == operation.part]
+            else:
+                raise ValueError("bound edit requires a material or interval binding")
+            if not selected:
+                raise ValueError("requested edit has no resolved binding")
+            changed_interval = None
+            for binding in selected:
+                if isinstance(binding, Region):
+                    from .texture_regions import inspect
+
+                    binding = binding.model_copy(update={"image_sha256": inspect(data, binding.mesh, binding.primitive)[0]})
+                data, report = execute(program, binding.model_copy(update={"source_sha256": digest(data)}), data, patch=step)
+                receipts.append(report["receipt"])
+                if isinstance(binding, Interval):
+                    changed_interval = binding, Interval.model_validate(report["binding"])
+            bindings = refresh(bindings, child.revision, data, changed_interval=changed_interval)
+            program = child
+        if program.revision != expected.revision:
+            raise ValueError("sequential edit differs from the requested atomic revision")
+        data = annotate_program(data, program, bindings)
+        bindings = refresh(bindings, program.revision, data)
+        for binding in bindings:
+            self._validate_binding(program, data, binding)
+        serialized = [b.model_dump(mode="json") for b in bindings]
+        report = {**compile_program(program, parent.program), "status": "unreviewed_preview", "receipts": receipts}
+        revision = Revision(parent=parent.id, program=program, patch=patch, backend="bound",
+                            source_revision=source_revision(), builder_sha256=_builder_hash(), glb_sha256=digest(data),
+                            report=report, observations={"bindings": serialized}, bindings=bindings)
+        return revision, data
+
     def _publish(self, revision, data, generation):
         with self.lock:
             head = self._read_head()
@@ -341,14 +444,17 @@ class ProgramProject:
                                                      "selected": revision.id, "revisions": revisions}))
             return self.show()
 
-    def optimize_speed(self, target_m_s: float, generation: int):
+    def optimize_speed(self, target_m_s: float, generation: int, phase_id: str | None = None):
         with self.lock:
             head = self._read_head()
             self._expect(head, generation)
             parent, source = self._read_revision(head.selected)
-        if not isinstance(parent.binding, Interval):
+        choices = [b for b in parent.active_bindings() if isinstance(b, Interval) and b.joint
+                   and (phase_id is None or b.phase == phase_id)]
+        if len(choices) != 1:
             raise ValueError("speed optimization requires a bound interval and named joint")
-        data, report = execute(parent.program, parent.binding, source, target_m_s=target_m_s)
+        previous_binding = choices[0]
+        data, report = execute(parent.program, previous_binding, source, target_m_s=target_m_s)
         if report["status"] == "unchanged":
             with self.lock:
                 self._expect(self._read_head(), generation)
@@ -357,6 +463,18 @@ class ProgramProject:
         binding = Interval.model_validate(report["binding"])
         phase = next(p for p in program.phases if p.id == binding.phase)
         patch = Patch(base=parent.program.revision, edits=[Retime(op="rate", phase=phase.id, value=phase.rate)])
+        if parent.bindings is not None:
+            from .bindings import annotate_program, refresh
+
+            bindings = refresh(parent.bindings, program.revision, data, changed_interval=(previous_binding,binding))
+            data = annotate_program(data, program, bindings)
+            bindings = refresh(bindings, program.revision, data)
+            for resolved in bindings:
+                self._validate_binding(program, data, resolved)
+            revision = Revision(parent=parent.id, program=program, patch=patch, backend="bound",
+                                source_revision=source_revision(), builder_sha256=_builder_hash(), glb_sha256=digest(data),
+                                report=report, observations={"bindings":[b.model_dump(mode="json") for b in bindings]}, bindings=bindings)
+            return self._publish(revision, data, generation)
         revision = Revision(parent=parent.id, program=program, patch=patch, backend="bound",
                             source_revision=source_revision(), builder_sha256=_builder_hash(),
                             glb_sha256=digest(data), report=report,
@@ -370,10 +488,24 @@ class ProgramProject:
             head = self._read_head()
             self._expect(head, generation)
             parent, source = self._read_revision(head.selected)
-        if parent.backend != "bound" or not isinstance(parent.binding, Interval):
-            raise ValueError("replacement requires a bound imported body with an interval binding")
+        if parent.backend != "bound" or not parent.active_bindings():
+            raise ValueError("replacement requires a bound imported body")
         program = apply(parent.program, patch)
         data, report = replace_prop(parent.program, patch, source, donor, donor_program, part_id)
+        if parent.bindings is not None:
+            from .bindings import annotate_program, discover, refresh
+
+            bindings = refresh([b for b in parent.bindings if not isinstance(b,(Selection,Region)) or b.part != part_id], program.revision, data)
+            discovered,_ = discover(program, data)
+            bindings.extend(b for b in discovered if isinstance(b,(Selection,Region)) and b.part == part_id)
+            data = annotate_program(data, program, bindings)
+            bindings = refresh(bindings, program.revision, data)
+            revision = Revision(parent=parent.id, program=program, patch=patch, backend="bound",
+                                source_revision=source_revision(), builder_sha256=_builder_hash(), glb_sha256=digest(data),
+                                report=report, observations={"bindings":[b.model_dump(mode="json") for b in bindings]}, bindings=bindings)
+            return self._publish(revision, data, generation)
+        if not isinstance(parent.binding, Interval):
+            raise ValueError("legacy prop replacement requires an interval binding")
         binding = parent.binding.model_copy(update={"revision": program.revision, "source_sha256": digest(data)})
         revision = Revision(parent=parent.id, program=program, patch=patch, backend="bound",
                             source_revision=source_revision(), builder_sha256=_builder_hash(),
@@ -383,12 +515,24 @@ class ProgramProject:
 
     def ask(self, request: str, generation: int):
         from .cli import _model
-        from .syntax import ask
+        from .syntax import ask, exact_edit
 
         with self.lock:
             head = self._read_head()
             self._expect(head, generation)
             current, _ = self._read_revision(head.selected)
+        exact = exact_edit(current.program, request)
+        if exact is not None:
+            return self.edit(exact, generation)
+        clauses = re.split(r"\s*;\s*|\s+and\s+(?=(?:make|paint|rate|set|change|replace|slow|speed)\b)", request, flags=re.I)
+        if len(clauses) > 1:
+            edits = []
+            program = current.program
+            for clause in clauses:
+                proposal = exact_edit(program, clause) or ask(program, clause, *_model())
+                edits.extend(proposal.edits)
+                program = apply(program, proposal)
+            return self.edit(Patch(base=current.program.revision, edits=edits), generation)
         if current.backend == "armour":
             from .armour_design import ask_kit
 
@@ -410,13 +554,25 @@ class ProgramProject:
     def show(self):
         with self.lock:
             head = self._read_head()
-            revision, _ = self._read_revision(head.selected)
+            revision, data = self._read_revision(head.selected)
             children = [r for r in head.revisions if self._read_manifest(r).parent == head.selected]
+            action_preview = None
+            if revision.backend == "bound" and revision.program.phases:
+                intervals = [b for b in revision.active_bindings() if isinstance(b, Interval)]
+                if ({b.phase for b in intervals} == {p.id for p in revision.program.phases}
+                        and len({b.clip for b in intervals}) == 1 and len({b.joint for b in intervals}) == 1):
+                    doc, _ = _unpack_glb(data)
+                    phases, _ = revision.program.motion_phases()
+                    animation = next((a for a in doc.get("animations", []) if a.get("name") == intervals[0].clip), {})
+                    if animation.get("extras", {}).get("motion_phases") == [p.model_dump(mode="json") for p in phases]:
+                        action_preview = {"clip": intervals[0].clip, "root": intervals[0].joint}
             return {**head.model_dump(mode="json"), "program": revision.program.model_dump(mode="json"),
                     "backend": revision.backend,
                     "binding": revision.binding.model_dump(mode="json") if revision.binding else None,
+                    "bindings": [b.model_dump(mode="json") for b in revision.active_bindings()],
                     "parent": revision.parent, "children": children, "receipt": revision.report,
                     "observations": revision.observations, "glb_sha256": revision.glb_sha256,
+                    "action_preview": action_preview,
                     "status": "unreviewed_preview"}
 
     def export(self, destination: Path, generation: int):
@@ -446,6 +602,32 @@ class ProgramProject:
                 raise ValueError("unknown project revision")
             revision, data = self._read_revision(revision_id)
         root = "body" if revision.backend in ("armour", "flight") else None
+        clip = revision.program.asset
+        horizontal_axes = "xz"
         if revision.backend == "bound":
-            raise ValueError("imported clips need authored phase metadata before extraction")
-        return split(revision.program, data, clip=revision.program.asset, root=root, in_place=in_place)
+            import numpy as np
+
+            from .rig_import import _world_matrices
+
+            intervals = [b for b in revision.active_bindings() if isinstance(b, Interval)]
+            if (not intervals or {b.phase for b in intervals} != {p.id for p in revision.program.phases}
+                    or len({b.clip for b in intervals}) != 1 or len({b.joint for b in intervals}) != 1):
+                raise ValueError("imported clips need complete authored phase bindings before extraction")
+            clip, root = intervals[0].clip, intervals[0].joint
+            if root:
+                doc, _ = _unpack_glb(data)
+                parents, world = _world_matrices(doc["nodes"])
+                matches = [i for i, n in enumerate(doc["nodes"]) if n.get("name") == root]
+                if len(matches) != 1:
+                    raise ValueError("root needs a unique node")
+                node = matches[0]
+                if node in parents:
+                    # Translation keys use the parent's local axes. Only normalize
+                    # travel when its vertical axis is unambiguous in glTF space.
+                    vertical = world[parents[node]][1, :3]
+                    vertical /= np.linalg.norm(vertical)
+                    if np.allclose(abs(vertical), [0, 0, 1], atol=1e-5):
+                        horizontal_axes = "xy"
+                    elif not np.allclose(abs(vertical), [0, 1, 0], atol=1e-5):
+                        raise ValueError("unsupported root translation basis")
+        return split(revision.program, data, clip=clip, root=root, horizontal_axes=horizontal_axes, in_place=in_place)

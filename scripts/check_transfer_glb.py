@@ -9,6 +9,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
+from mathutils import Quaternion
 
 
 def read_glb(path):
@@ -59,14 +60,19 @@ def run(source, result, rig_path):
     # then reject an incompatible position, scale or reflected bind.
     u, _, vt = np.linalg.svd(local.T @ target)
     rest_basis = u @ vt
-    assert np.linalg.det(rest_basis) > 0 and np.max(np.abs(local @ rest_basis - target)) < 1e-5
+    rest_error = float(np.max(np.abs(local @ rest_basis - target)))
+    # The automatic importer retains tiny Blender bind scales; the reader must
+    # measure their numerical residual separately from the aligned control.
+    tolerance = 1e-4 if receipt.get("inferred_rig") else 1e-5
+    assert np.linalg.det(rest_basis) > 0 and rest_error < tolerance
     rest_vertices = np.array([mesh.matrix_world @ v.co for v in mesh.data.vertices]) @ rest_basis
     feet = list(receipt["sole_sites"])
     pads = {}
     for name in feet:
-        group = mesh.vertex_groups[name]
+        descendants = [arm.data.bones[name], *arm.data.bones[name].children_recursive]
+        groups = {mesh.vertex_groups[bone.name].index for bone in descendants if bone.name in mesh.vertex_groups}
         ids = np.array([v.index for v in mesh.data.vertices
-                        if any(g.group == group.index and g.weight > .3 for g in v.groups)])
+                        if sum(g.weight for g in v.groups if g.group in groups) > .3])
         assert len(ids) >= 3, "missing imported sole"
         z = rest_vertices[ids, 2]
         pads[name] = ids[z <= np.quantile(z, .15)]
@@ -97,6 +103,22 @@ def run(source, result, rig_path):
     clock = read_accessor(sampler["input"], 1).ravel()
     track = read_accessor(sampler["output"], 3)
     expected = np.column_stack([np.interp(times, clock, track[:, i]) for i in range(3)])
+    # The root channel is local to its static parent, which may use a different
+    # basis from the solver. Compute the accumulated transform from the GLB.
+    parents = {child: i for i, n in enumerate(b["nodes"]) for child in n.get("children", [])}
+    parent = parents.get(channel["target"]["node"])
+    while parent is not None:
+        node = b["nodes"][parent]
+        if "matrix" in node:
+            matrix = np.array(node["matrix"]).reshape(4, 4).T
+        else:
+            q = node.get("rotation", [0, 0, 0, 1])
+            matrix = np.eye(4)
+            matrix[:3, :3] = np.array(Quaternion((q[3], *q[:3])).to_matrix()) * node.get("scale", [1, 1, 1])
+            matrix[:3, 3] = node.get("translation", [0, 0, 0])
+        expected = expected @ matrix[:3, :3].T + matrix[:3, 3]
+        parent = parents.get(parent)
+    expected = expected[:, [0, 2, 1]] * [1, -1, 1]
     indices = [0, len(times) // 2, len(times) - 1]
     calibration = np.array([seek(times[i]) for i in indices])
     compatible = [basis for basis in (np.eye(3), rest_basis)
@@ -145,7 +167,7 @@ def run(source, result, rig_path):
             row["expected_stance"] = slip
         measurements.append(row)
     return {"source_preserved": True, "imported_actions": [a.name for a in bpy.data.actions],
-            "imported_bones": len(arm.data.bones), "basis_to_solver": basis.tolist(),
+            "imported_bones": len(arm.data.bones), "rest_position_error_m": rest_error, "basis_to_solver": basis.tolist(),
             "rest_basis_to_solver": rest_basis.tolist(),
             "samples": len(times), "ground_m": ground, "intervals": measurements,
             "max_floor_penetration_m": float(max(0, ground - floors.min())),

@@ -49,7 +49,28 @@ class Selection(Source):
     primitive: StrictInt = Field(ge=0)
 
 
-Binding = Annotated[Interval | Selection, Field(discriminator="kind")]
+class Region(Source):
+    kind: Literal["texture"]
+    part: Id
+    mesh: StrictInt = Field(ge=0)
+    primitive: StrictInt = Field(ge=0)
+    image_sha256: Hash
+    triangles: list[StrictInt] | None = None
+    protected: dict[Id, list[StrictInt]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def isolated(self):
+        if self.triangles is None and self.protected:
+            raise ValueError("protected detail needs an explicit region")
+        selected = set(self.triangles or [])
+        if self.triangles is not None and (not selected or min(selected) < 0 or len(selected) != len(self.triangles)):
+            raise ValueError("invalid selected triangles")
+        if any(not faces or min(faces) < 0 or selected.intersection(faces) for faces in self.protected.values()):
+            raise ValueError("selected region overlaps protected triangles")
+        return self
+
+
+Binding = Annotated[Interval | Selection | Region, Field(discriminator="kind")]
 BINDING = TypeAdapter(Binding)
 
 
@@ -67,17 +88,26 @@ def execute(
         edit = patch.edits[0]
     else:
         edit = None
-    if isinstance(binding, Selection):
+    if isinstance(binding, (Selection, Region)):
         if not isinstance(edit, SetPart) or edit.op != "paint" or edit.part != binding.part:
             raise ValueError("expected paint on the bound part")
         piece = next(p for p in program.parts if p.id == binding.part)
-        if piece.protect:
-            raise ValueError("protected detail requires a region mask")
-        result, receipt = paint(
-            data, source_sha256=binding.source_sha256, mesh=binding.mesh, primitive=binding.primitive, color=edit.value
-        )
-        if receipt["part_id"] != binding.part:
-            raise ValueError("the GLB does not identify this part")
+        if isinstance(binding, Region):
+            from .texture_regions import paint_region
+
+            if set(piece.protect) - set(binding.protected):
+                raise ValueError("region needs all declared protected surfaces")
+            result, receipt = paint_region(data, source_sha256=binding.source_sha256, mesh=binding.mesh,
+                                           primitive=binding.primitive, image_sha256=binding.image_sha256,
+                                           triangles=binding.triangles, color=edit.value)
+        else:
+            if piece.protect:
+                raise ValueError("protected detail requires a region mask")
+            result, receipt = paint(
+                data, source_sha256=binding.source_sha256, mesh=binding.mesh, primitive=binding.primitive, color=edit.value
+            )
+            if receipt["part_id"] != binding.part:
+                raise ValueError("the GLB does not identify this part")
     else:
         s = next((s for s in program.phases if s.id == binding.phase), None)
         if s is None:
@@ -105,6 +135,8 @@ def execute(
     update = {"revision": child.revision, "source_sha256": receipt["result_sha256"]}
     if isinstance(binding, Interval):
         update["end_s"] = binding.start_s + (binding.end_s - binding.start_s) / receipt["selected_rate"]
+    elif isinstance(binding, Region):
+        update["image_sha256"] = receipt["image_sha256"]
     return result, {
         **compile_program(child, program),
         "status": "unreviewed_preview",

@@ -6,6 +6,7 @@ public sealed class ForgeActionPlayer : MonoBehaviour
     public GameObject[] models, bindings;
     public AnimationClip[] clips;
     public Camera view;
+    public ForgeRuntimePlayer runtime;
     int selected;
     float time;
     bool paused;
@@ -14,6 +15,7 @@ public sealed class ForgeActionPlayer : MonoBehaviour
 
     public void Select(int index)
     {
+        if (runtime) runtime.gameObject.SetActive(false);
         selected = index;
         for (int i = 0; i < models.Length; i++) models[i].SetActive(i == index);
         time = 0;
@@ -34,6 +36,7 @@ public sealed class ForgeActionPlayer : MonoBehaviour
 
     void Update()
     {
+        if (runtime && runtime.gameObject.activeSelf) return;
         if (!paused)
         {
             time = Mathf.Min(time + Time.deltaTime, clips[selected].length);
@@ -48,6 +51,18 @@ public sealed class ForgeActionPlayer : MonoBehaviour
         {
             int index = System.Array.IndexOf(clips, clip);
             if (GUILayout.Button(clip.name)) Select(index);
+        }
+        if (runtime && GUILayout.Button("Play authored sequence"))
+        {
+            foreach (var model in models) model.SetActive(false);
+            runtime.gameObject.SetActive(true);
+            runtime.ResetSequence();
+        }
+        if (runtime && runtime.gameObject.activeSelf)
+        {
+            if (GUILayout.Button(runtime.Playing ? "Pause sequence" : "Resume sequence")) runtime.Playing = !runtime.Playing;
+            GUILayout.EndArea();
+            return;
         }
         if (GUILayout.Button(paused ? "Play" : "Pause")) paused = !paused;
         if (GUILayout.Button("Restart")) Select(selected);

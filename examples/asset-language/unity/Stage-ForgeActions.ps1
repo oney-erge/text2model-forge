@@ -12,7 +12,7 @@ if ((Get-FileHash -Algorithm SHA256 -LiteralPath $Glb).Hash -ne $receipt.sha256)
 $project = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 if (Test-Path -LiteralPath $project) { throw 'Choose a new project directory' }
 New-Item -ItemType Directory -Path $project | Out-Null
-foreach ($relative in 'Assets/ForgeActionPlayer.cs', 'Assets/Editor/ForgeActions.cs',
+foreach ($relative in 'Assets/ForgeActionPlayer.cs', 'Assets/ForgeRuntimePlayer.cs', 'Assets/Editor/ForgeActions.cs',
                        'Packages/manifest.json', 'ProjectSettings/ProjectVersion.txt') {
     $target = Join-Path $project $relative
     New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null

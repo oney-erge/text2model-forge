@@ -29,7 +29,14 @@ import numpy as np
 from text2model_forge.articulation.motion import clip_world
 
 from .animate import animate
-from .deliver import LOOPED, best_loop, cycle_travel, finish_for_delivery, in_place, repeat
+from .deliver import (
+    LOOPED,
+    best_loop,
+    cycle_travel,
+    finish_for_delivery,
+    in_place,
+    repeat,
+)
 from .exam_rules import score
 
 CLIPS = {"idle": "idle", "walk": "walk_forward", "attack": "attack_strike", "death": "die"}
@@ -93,29 +100,41 @@ def held_items(spec: dict) -> tuple[str, ...]:
     return tuple(held)
 
 
-def save_clip(spec, clip, path: Path) -> None:
+def save_clip(spec, clip, path: Path, *, fps=None) -> None:
     """Every bone's world transform per frame, as the chain's bake reads it."""
+    if fps is not None and clip.fps != fps:
+        clip = clip.resampled(fps)
     order = [clip.joint_ids.index(j.joint_id) for j in spec.joints]
     world = clip_world(spec, clip)[:, order] if order != list(range(len(order))) else clip_world(spec, clip)
     np.savez_compressed(path, joint_names=np.array([j.joint_id for j in spec.joints]), world=world.astype(np.float64),
                         fps=np.float64(clip.fps))
 
 
-def directed(spec, character: dict, requests: list[dict], out: Path, *, reader: str, reader_model: str, sample=None) -> list[dict]:
+def directed(spec, character: dict, requests: list[dict], out: Path, *, reader: str, reader_model: str, sample=None,
+             rig_sha256=None, authored_sample=None, bake_fps=None) -> list[dict]:
     """Each request in everyday words made by the director (``direct``) and saved as ``<name>.npz``: what was read, where every step
     came from and what it was checked against. A request the director cannot make whole is still saved with its gaps reported."""
     from . import direct as D
 
-    references = D.library_references("humanoid")
+    references = None
     holding = held_items(character)
     done = []
     for request in requests:
         entry = {"name": request["name"], "text": request["text"]}
         try:
-            steps = D.read_request(request["text"], "humanoid", holding=holding,
-                                   ask=lambda system, user, schema: D.ask_ollama(system, user, schema, model=reader_model, url=reader))
-            entry["read"] = [{"action": s.action, "times": s.times, "style": s.style} for s in steps]
-            made = D.direct(spec, steps, references=references, sample=sample)
+            if "program" in request or "motion" in request:
+                from .authored import compile_performance
+
+                entry["authored"] = True
+                made = compile_performance(spec, character, request["program"], request["motion"],
+                                           rig_sha256=rig_sha256, sample=authored_sample)
+            else:
+                if references is None:
+                    references = D.library_references("humanoid")
+                steps = D.read_request(request["text"], "humanoid", holding=holding,
+                                       ask=lambda system, user, schema: D.ask_ollama(system, user, schema, model=reader_model, url=reader))
+                entry["read"] = [{"action": s.action, "times": s.times, "style": s.style} for s in steps]
+                made = D.direct(spec, steps, references=references, sample=sample)
         except Exception as error:  # noqa: BLE001  (one request that cannot be read does not stop the others)
             entry["error"] = f"{type(error).__name__}: {error}"[:300]
             done.append(entry)
@@ -124,8 +143,8 @@ def directed(spec, character: dict, requests: list[dict], out: Path, *, reader: 
         entry.update(made)
         if clip is not None:
             entry["file"] = f"{request['name']}.npz"
-            entry["seconds"] = round(clip.frames / clip.fps, 2)
-            save_clip(spec, clip, out / entry["file"])
+            entry["seconds"] = (clip.frames - 1) / clip.fps if entry.get("authored") else round(clip.frames / clip.fps, 2)
+            save_clip(spec, clip, out / entry["file"], fps=bake_fps)
             try:
                 from text2model_forge.learn.synth.render import contact_sheet
 
@@ -156,7 +175,11 @@ def rig_from_blend(target: Path, work: Path, blender: Path | None = None):
     """The D5 rig as an articulation spec (world-aligned, joints named as the bones): Blender's export of the rig
     (``reference.export_blend``), its deforming bones only (a grip socket carries no skin)."""
     from text2model_forge.articulation.blend_import import load_export
-    from text2model_forge.learn.synth.reference import BLENDER, deform_only, export_blend
+    from text2model_forge.learn.synth.reference import (
+        BLENDER,
+        deform_only,
+        export_blend,
+    )
 
     raw = export_blend(target, work / f"{target.stem}.rig.export.npz", blender=Path(blender) if blender else BLENDER)
     lean = deform_only(raw, work / f"{target.stem}.rig.deform.npz")
@@ -170,6 +193,12 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
     out.mkdir(parents=True, exist_ok=True)
     spec = rig_from_blend(Path(target), out, blender)
     character = json.loads(Path(character_spec).read_text(encoding="utf-8"))
+    asked = json.loads(Path(requests).read_text(encoding="utf-8")) if requests is not None else []
+    bake_fps = None
+    if any("program" in request for request in asked):
+        from .authored import FPS
+
+        bake_fps = FPS
     subject = subject_of(character)
     weapon = weapon_of(character)
     sample = None
@@ -205,7 +234,7 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
                 # the report says so. Refusing it stopped a barbarian's whole delivery for his walk's loop seam (5.7 degrees
                 # at the join, 18 December): a walk that hitches once a cycle is still a walk, and the user is told.
                 entry["not_looped"] = f"the delivered loop fails {entry['delivered']['action']}; handed over as made, not looped"
-        save_clip(spec, clip, out / f"{name}.npz")
+        save_clip(spec, clip, out / f"{name}.npz", fps=bake_fps)
         try:
             from text2model_forge.learn.synth.render import contact_sheet
 
@@ -217,11 +246,17 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
     report["unchecked"] = sorted(name for name, c in report["clips"].items() if c["source"] is not None and not c["checked"])
     report["not_looped"] = sorted(name for name, c in report["clips"].items() if c.get("not_looped"))
     if requests is not None:
-        asked = json.loads(Path(requests).read_text(encoding="utf-8"))
+        import hashlib
+
         model = None
+        authored_model = None
         if run is not None:
             model = lambda s, sentence, seed: inner(s, sentence, seed, "")       # noqa: E731
-        report["requests"] = directed(spec, character, asked, out, reader=reader, reader_model=reader_model, sample=model)
+            authored_model = lambda s, sentence, seed, action, item: inner(s, sentence, seed, action, [weapon] if weapon else None)  # noqa: E731
+        report["requests"] = directed(spec, character, asked, out, reader=reader, reader_model=reader_model, sample=model,
+                                      rig_sha256=hashlib.sha256(Path(target).read_bytes()).hexdigest(), authored_sample=authored_model,
+                                      bake_fps=bake_fps)
+        report["passed"] = report["passed"] and all(e.get("complete", False) for e in report["requests"] if e.get("authored"))
     (out / "motion.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     return report
 

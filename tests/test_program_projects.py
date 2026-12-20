@@ -95,3 +95,48 @@ def test_bound_speed_optimization_publishes_only_an_improvement(tmp_path):
     child = project.optimize_speed(speed * .75, 0)
     assert child["generation"] == 1 and child["parent"] == parent["selected"]
     assert child["receipt"]["receipt"]["achieved_m_s"] == pytest.approx(speed * .75, abs=1e-5)
+
+
+def test_automatic_bindings_support_atomic_edits_and_shift_following_phases(tmp_path):
+    from text2model_forge.asset_language.blockout import preview
+
+    program = read(EXAMPLES / "chest.forge")
+    source, _ = preview(program)
+    project = ProgramProject(tmp_path, "import-auto")
+    initial = project.import_auto(program, source)
+    assert not initial["receipt"]["discovery"]["unbound_phases"]
+    assert {b["phase"] for b in initial["bindings"] if b["kind"] == "interval"} == {p.id for p in program.phases}
+    patch = parse_patch(f"from {program.revision}\npaint lid #b43131\nrate lift 0.5")
+    child = project.edit(patch, 0)
+    intervals = {b["phase"]: b for b in child["bindings"] if b["kind"] == "interval"}
+    assert intervals["lift"]["end_s"] == pytest.approx(2.)
+    assert intervals[program.phases[1].id]["start_s"] == pytest.approx(2.)
+    assert {b["source_sha256"] for b in child["bindings"]} == {child["glb_sha256"]}
+    from text2model_forge.asset_language.program import Program
+
+    updated = Program.model_validate(child["program"])
+    _, actions = project.actions(child["selected"])
+    assert len(actions["clips"]) == len(updated.phases)
+    assert actions["clips"][0]["duration_seconds"] == pytest.approx(2.)
+    assert project.show()["action_preview"]["clip"] == program.asset
+    invalid = parse_patch(f'from {updated.revision}\npaint lid #d23456\nshape lid "new lid"')
+    with pytest.raises(ValueError):
+        project.edit(invalid, 1)
+    assert project.show()["selected"] == child["selected"]
+
+
+def test_visual_color_repair_only_publishes_measured_improvement(tmp_path):
+    from text2model_forge.asset_language.blockout import preview
+    from text2model_forge.asset_language.color_repair import repair
+
+    program=read(EXAMPLES/"chest.forge")
+    data,_=preview(program)
+    project=ProgramProject(tmp_path,"color")
+    first=project.import_auto(program,data)
+    render=tmp_path/"render.png";render.write_bytes(b"fixture")
+    rejected=repair(project,"lid","#cc3333",render,0,lambda *_:{"part":"base","matches":False,"proposed_color":"#cc3333","reason":"wrong scope"})
+    assert rejected["selected"]==first["selected"]
+    accepted=repair(project,"lid","#cc3333",render,0,lambda *_:{"part":"lid","matches":False,"proposed_color":"#cc3333","reason":"wrong color"})
+    assert accepted["receipt"]["color_repair"]["accepted"]
+    assert accepted["receipt"]["color_repair"]["after_error"]==0
+    assert accepted["generation"]==1
