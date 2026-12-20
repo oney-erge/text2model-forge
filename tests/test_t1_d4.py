@@ -276,3 +276,25 @@ def test_the_v4_recipe_trains_on_roughened_copies_and_v3_does_not(tmp_path, monk
     assert got["augment"] is True and got["merge_mounted"] is True
     T.run_recipe(RECIPES["t1-d4c"], args, tmp_path)
     assert got["augment"] is False
+
+
+def test_the_v5_recipe_reposes_its_training_copies_and_draws_the_same_records(tmp_path, monkeypatch) -> None:
+    from forge_motion.go import RECIPES
+
+    data, _ = _setup(tmp_path)
+    seen = []
+    real = T.repose
+    monkeypatch.setattr(T, "repose", lambda *a, **k: (seen.append(1), real(*a, **k))[1])
+    plain = T.D4Dataset(data, "train", points=32, free=4)
+    posed = T.D4Dataset(data, "train", points=32, free=4, reposed=True)
+    a, b = np.random.default_rng(3), np.random.default_rng(3)
+    plain.item(0, a), posed.item(0, b)
+    assert seen == [1] and a.bit_generator.state == b.bit_generator.state
+    got = {}
+    monkeypatch.setattr(T, "train", lambda data, run, **kw: (got.update(kw), {"paused": True})[1])
+    args = types.SimpleNamespace(dataset=data, run=tmp_path / "run", smoke=False, steps=None, device="cpu", resume=False,
+                                 pause_file=None, power_target=None, recipe="t1-d4e", seed=0, compile=False)
+    T.run_recipe(RECIPES["t1-d4e"], args, tmp_path)
+    assert got["reposed"] is True and got["augment"] is True
+    T.run_recipe(RECIPES["t1-d4d"], args, tmp_path)
+    assert got["reposed"] is False

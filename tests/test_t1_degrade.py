@@ -130,3 +130,80 @@ def test_augmented_draws_keep_records_subsets_and_rotations(tmp_path) -> None:
         assert not np.allclose(x["points"], y["points"]) and not np.allclose(x["joints"], y["joints"])
     one, two = np.random.default_rng(5), np.random.default_rng(5)
     assert np.array_equal(rough.item(0, one)["points"], rough.item(0, two)["points"])
+
+
+def _armed() -> tuple[dict, np.ndarray, np.ndarray, list[str]]:
+    """A torso, two arms held out sideways and a bar standing on the left hand, each point carried by one joint."""
+    rng = np.random.default_rng(0)
+    names = ["pelvis", "upper_arm_l", "hand_l", "upper_arm_r", "hand_r"]
+    joints = np.array([[0, 0, 0.5], [0.15, 0, 0.8], [0.5, 0, 0.8], [-0.15, 0, 0.8], [-0.5, 0, 0.8]], np.float32)
+    parents = np.array([-1, 0, 1, 0, 3])
+    torso = np.column_stack([rng.uniform(-0.1, 0.1, 300), rng.uniform(-0.1, 0.1, 300), rng.uniform(0.2, 0.9, 300)])
+    arm_l = np.column_stack([rng.uniform(0.2, 0.5, 200), rng.uniform(-0.03, 0.03, 200), rng.uniform(0.77, 0.83, 200)])
+    bar = np.column_stack([rng.uniform(0.48, 0.52, 200), rng.uniform(-0.02, 0.02, 200), rng.uniform(0.6, 1.2, 200)])
+    points = np.concatenate([torso, arm_l, bar]).astype(np.float32)
+    which = np.r_[np.zeros(300, int), np.full(200, 1), np.full(200, 2)]
+    index = np.tile(which[:, None], (1, 4))
+    weights = np.tile(np.array([1, 0, 0, 0], np.float32), (len(points), 1))
+    behaviour = np.r_[np.zeros(500, np.int64), np.full(200, T.HELD)]
+    normals = np.tile(np.array([1.0, 0, 0], np.float32), (len(points), 1))
+    return ({"points": points, "normals": normals, "behaviour": behaviour, "joints": joints, "weight_value": weights},
+            index, parents, names)
+
+
+def _repose(monkeypatch, *, thin=0.0, turn=0.0, arms=0.0, seed=4) -> tuple[dict, dict]:
+    monkeypatch.setattr(D, "THIN_CHANCE", thin)
+    monkeypatch.setattr(D, "REGRIP_CHANCE", turn)
+    monkeypatch.setattr(D, "ARMS_CHANCE", arms)
+    item, index, parents, names = _armed()
+    return item, D.repose(item, index, parents, names, np.random.default_rng(seed), held=T.HELD)
+
+
+def test_lowered_arms_carry_the_weapon_rigidly_and_leave_the_torso(monkeypatch) -> None:
+    item, out = _repose(monkeypatch, arms=1.0)
+    assert out["joints"][2][2] < item["joints"][2][2] - 0.02                       # the left hand went down
+    assert np.allclose(out["points"][:300], item["points"][:300])                  # the torso did not move
+    before = np.linalg.norm(item["points"][500:] - item["joints"][2], axis=1)
+    after = np.linalg.norm(out["points"][500:] - out["joints"][2], axis=1)
+    assert np.allclose(before, after, atol=1e-5) and np.array_equal(out["behaviour"], item["behaviour"])
+
+
+def test_a_thinned_weapon_keeps_its_length_and_nothing_else_changes(monkeypatch) -> None:
+    item, out = _repose(monkeypatch, thin=1.0)
+    old, new = item["points"][500:], out["points"][500:]
+    assert np.ptp(new[:, 0]) < 0.9 * np.ptp(old[:, 0]) and abs(np.ptp(new[:, 2]) - np.ptp(old[:, 2])) < 0.01
+    assert np.allclose(out["points"][:500], item["points"][:500])
+
+
+def test_a_turned_weapon_stays_in_the_hand(monkeypatch) -> None:
+    item, out = _repose(monkeypatch, turn=1.0)
+    hand = item["joints"][2]
+    assert np.allclose(np.linalg.norm(item["points"][500:] - hand, axis=1), np.linalg.norm(out["points"][500:] - hand, axis=1), atol=1e-5)
+    assert np.abs(out["points"][500:] - item["points"][500:]).max() > 0.05 and np.allclose(out["points"][:500], item["points"][:500])
+
+
+def test_a_skeleton_without_named_arms_keeps_its_pose(monkeypatch) -> None:
+    for name in ("THIN_CHANCE", "REGRIP_CHANCE"):
+        monkeypatch.setattr(D, name, 0.0)
+    monkeypatch.setattr(D, "ARMS_CHANCE", 1.0)
+    item, index, parents, _ = _armed()
+    out = D.repose(item, index, parents, ["root"] * 5, np.random.default_rng(1), held=T.HELD)
+    assert np.allclose(out["points"], item["points"])
+
+
+def test_a_hanging_arm_is_not_swung_out_and_no_arm_is_turned_past_hanging(monkeypatch) -> None:
+    for name in ("THIN_CHANCE", "REGRIP_CHANCE"):
+        monkeypatch.setattr(D, name, 0.0)
+    monkeypatch.setattr(D, "ARMS_CHANCE", 1.0)
+    item, index, parents, names = _armed()
+    for hand, shoulder in ((2, 1), (4, 3)):                                       # both arms straight down
+        item["joints"][hand] = item["joints"][shoulder] - np.array([0.0, 0.0, 0.35], np.float32)
+    for seed in range(6):
+        out = D.repose(item, index, parents, names, np.random.default_rng(seed), held=T.HELD)
+        assert np.allclose(out["joints"], item["joints"], atol=1e-5)
+    level, index, parents, names = _armed()
+    for seed in range(12):                                                        # arms held out: down, never past
+        out = D.repose(level, index, parents, names, np.random.default_rng(seed), held=T.HELD)
+        for hand, shoulder, outward in ((2, 1, 1.0), (4, 3, -1.0)):
+            reach = out["joints"][hand] - out["joints"][shoulder]
+            assert reach[2] <= 1e-5 and reach[0] * outward > 0.0

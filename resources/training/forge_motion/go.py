@@ -149,6 +149,16 @@ RECIPES = {
                   "class_power": 0.5, "class_cap": 5.0, "merge_mounted": True, "warrior_samples": 5, "augment": True},
         "exam_every": 2000,
     },
+    "t1-d4e": {
+        "milestone": "M3",
+        "what": "T1 v5: v4 with the held weapon thinned and turned in the hand, and arms lowered, on the training copies",
+        "dataset": "train/t1-anatomy-data-v1", "run": "train/m3-t1-d4e",
+        "train": {"kind": "t1", "steps": 4000, "batch": 32, "lr": 4e-4, "warmup": 200, "schedule": "wsd",
+                  "points": 4096, "val_every": 500, "exam_every": 2000, "log_every": 50,
+                  "class_power": 0.5, "class_cap": 5.0, "merge_mounted": True, "warrior_samples": 5, "augment": True,
+                  "reposed": True},
+        "exam_every": 2000,
+    },
 }
 
 

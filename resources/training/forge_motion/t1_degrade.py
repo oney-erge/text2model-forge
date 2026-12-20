@@ -115,6 +115,71 @@ def roughen(item: dict, rng: np.random.Generator) -> dict:
     return out
 
 
+# Held weapons the training statues never showed (19 December): the generator's knight and wizards hold thin blades and
+# staffs upright beside lowered arms; the statues hold game-pack weapons, mostly chunky, at the angle of a fist on an arm
+# held out. The builder's choice of chances and angles, for review.
+THIN_CHANCE, THIN_TO = 0.5, 0.35
+REGRIP_CHANCE, REGRIP_DEG = 0.6, 120.0
+ARMS_CHANCE, ARMS_DEG = 0.7, 70.0
+
+
+def _turn(axis: np.ndarray, angle: float) -> np.ndarray:
+    x, y, z = _unit(axis.astype(np.float64))
+    k = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+    return (np.eye(3) + np.sin(angle) * k + (1 - np.cos(angle)) * (k @ k)).astype(np.float32)
+
+
+def repose(item: dict, weight_index: np.ndarray, parents: np.ndarray, names: list[str], rng: np.random.Generator,
+           *, held: int) -> dict:
+    """A copy with the held weapon thinned and turned in the hand, and the arms lowered, from the record's own skin
+    weights: points move with the joints that carry them, a held point rigidly with its hand. ``weight_index`` is the
+    point's joints (not query slots). Labels stay; a skeleton without named arms keeps its pose."""
+    out = dict(item)
+    points, normals = item["points"].astype(np.float32).copy(), item["normals"].astype(np.float32).copy()
+    joints, weights = item["joints"].astype(np.float32).copy(), item["weight_value"]
+    where = {name: j for j, name in enumerate(names)}
+    weapon = item["behaviour"] == held
+    if weapon.sum() >= 20:
+        hand = int(np.bincount(weight_index[weapon].ravel(), weights[weapon].ravel(), minlength=len(joints)).argmax())
+        if rng.random() < THIN_CHANCE:
+            centre = points[weapon].mean(0)
+            offset = points[weapon] - centre
+            axis = np.linalg.svd(offset, full_matrices=False)[2][0]                  # the weapon's long axis
+            along = np.outer(offset @ axis, axis)
+            keep = float(rng.uniform(THIN_TO, 1.0))
+            points[weapon] = centre + along + keep * (offset - along)
+            lengthwise = np.outer(normals[weapon] @ axis, axis)
+            normals[weapon] = _unit(lengthwise + (normals[weapon] - lengthwise) / keep)
+        if rng.random() < REGRIP_CHANCE:
+            turn = _turn(rng.normal(size=3), float(rng.uniform(0.0, np.radians(REGRIP_DEG))))
+            points[weapon] = (points[weapon] - joints[hand]) @ turn.T + joints[hand]
+            normals[weapon] = normals[weapon] @ turn.T
+    if all(f"{bone}_{side}" in where for bone in ("upper_arm", "hand") for side in "lr") and rng.random() < ARMS_CHANCE:
+        across = joints[where["upper_arm_l"]] - joints[where["upper_arm_r"]]
+        forward = np.cross(np.array([0.0, 0.0, 1.0]), across)
+        for side in "lr":
+            shoulder, hand = where[f"upper_arm_{side}"], where[f"hand_{side}"]
+            arm = np.zeros(len(joints), bool)
+            arm[shoulder] = True
+            for _ in range(len(joints)):                                             # every bone below the shoulder
+                below = (parents >= 0) & arm[np.maximum(parents, 0)]
+                if not (below & ~arm).any():
+                    break
+                arm |= below
+            reach = joints[hand] - joints[shoulder]
+            # Only as far as the arm has left to fall: a hanging arm turned "downward" swung out to the side instead.
+            side_ways = reach - forward * float(reach @ forward) / max(float(forward @ forward), 1e-9)
+            from_down = float(np.arccos(np.clip(-side_ways[2] / max(float(np.linalg.norm(side_ways)), 1e-9), -1.0, 1.0)))
+            angle = float(rng.uniform(0.0, max(0.0, min(np.radians(ARMS_DEG), from_down - np.radians(10.0)))))
+            turn = min((_turn(forward, angle), _turn(forward, -angle)), key=lambda r: float((r @ reach)[2]))   # downward
+            share = (weights * arm[weight_index]).sum(1, keepdims=True).astype(np.float32)
+            points += share * (((points - joints[shoulder]) @ turn.T + joints[shoulder]) - points)
+            normals = _unit(normals + share * (normals @ turn.T - normals)).astype(np.float32)
+            joints[arm] = (joints[arm] - joints[shoulder]) @ turn.T + joints[shoulder]
+    out["points"], out["normals"], out["joints"] = points, normals.astype(np.float32), joints
+    return out
+
+
 def damaged(item: dict, kind: str, rng: np.random.Generator, *, held: int, skin: int, cloth: int) -> dict:
     """``item``'s point arrays with one kind of damage (a copy; other entries are shared). A record without a held
     weapon, or ``clean``, comes back unchanged."""
