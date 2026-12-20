@@ -157,7 +157,40 @@ def _flank(hole, depth, center, side, step):
     return pos, normals, triangles[:, ::side], (y[keep], x[keep])
 
 
-def inspect_shell(source, rig, *, closed=False, torso=False):
+def _backing(hole, depth, center, side, step):
+    """Fit a recessed plate to the intact depth envelope behind a moving seam."""
+    lo, hi = hole.min(axis=0), hole.max(axis=0)
+    span = max(hi - lo)
+    # A weighted outer patch can move with the shoulder. The backing stays
+    # on the spine and overlaps the gap without extending past the flank.
+    rows = np.arange(max(0, lo[0]-span), min(len(depth), hi[0]+span+1))
+    y, x = np.where(depth[rows] > 45*step)
+    if not len(y):
+        raise ValueError("no intact flank behind moving seam")
+    rim = (rows[y], x)
+    inset = np.median(depth[rim]) * .5
+    intact = depth[rows] > inset + 10*step
+    rows = rows[intact.any(axis=1)]
+    intact = intact[intact.any(axis=1)]
+    if not len(rows):
+        raise ValueError("no space for torso backing")
+    left = intact.argmax(axis=1) + 8
+    right = depth.shape[1] - 9 - intact[:, ::-1].argmax(axis=1)
+    core = (rows >= lo[0]) & (rows <= hi[0])
+    if not core.any() or left[core].max() > lo[1] or right[core].min() < hi[1]:
+        raise ValueError("insufficient interior width for torso backing")
+    valid = left < right
+    u = np.column_stack((left[valid], right[valid])).ravel()
+    v = np.repeat(rows[valid], 2)
+    uv = np.column_stack((u, v))
+    pos = center + np.column_stack((np.full(len(u), side*inset), (uv-200)*step))
+    normals = np.tile([float(side), 0., 0.], (len(u), 1))
+    base = np.arange(0, len(u)-2, 2)
+    faces = (base[:, None] + [0, 1, 2, 1, 3, 2]).reshape(-1, 3)[:, ::side]
+    return pos, normals, faces, rim
+
+
+def inspect_shell(source, rig, *, closed=False, torso=False, articulated=False):
     points, joints, weights, faces = _body_triangles(source, rig)
     head = next((i for i, joint in enumerate(rig.joints) if joint.semantic == "head"), None)
     if head is None:
@@ -177,6 +210,8 @@ def inspect_shell(source, rig, *, closed=False, torso=False):
             report["flank_openings_px"][str(side)] = [len(h) for h in holes]
             for hole in holes:
                 repairs.append((_flank(hole, depth, origin, side, step), ids, bary, "torso"))
+                if articulated:
+                    repairs.append((_backing(hole, depth, origin, side, step), ids, bary, "backing"))
     if not repairs:
         return source, report
     doc, original = _unpack_glb(source)
@@ -227,6 +262,9 @@ def inspect_shell(source, rig, *, closed=False, torso=False):
             # A side plate follows the mean transform of its mounting rim.
             # Independent local weights stretch across the armpit seam.
             blend = .28 * blend / blend.sum(axis=1, keepdims=True) + .72 * projected.mean(axis=0)
+        elif kind == "backing":
+            blend[:] = 0
+            blend[:, [j.joint_id for j in rig.joints].index("spine_02")] = 1.
         bones = np.argsort(-blend, axis=1)[:, :4]
         values = np.take_along_axis(blend, bones, axis=1)
         mesh["primitives"].append({

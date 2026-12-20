@@ -114,6 +114,14 @@ def register(subparsers) -> None:
     strain.add_argument("--rig", type=Path, required=True)
     strain.add_argument("--motion", type=Path, required=True)
     strain.add_argument("--out", type=Path, required=True)
+    score = verbs.add_parser("score-motion", help="expand beats, rehearse edits or measure a GLB against a score")
+    score.add_argument("program", type=Path)
+    evidence = score.add_mutually_exclusive_group()
+    evidence.add_argument("--against", type=Path, help="read the actual hand and weapon from this GLB")
+    evidence.add_argument("--rehearse", type=Path, help="reuse a scored build's base pose for rapid beat edits")
+    score.add_argument("--emit", type=Path, help="write the complete editable beat lines into a new file")
+    score.add_argument("--fit-pitch", nargs=3, metavar=("PHASE", "BEAT", "DEGREES"),
+                       help="rehearse a one-number edit to reach an elevation above horizontal")
     reference = verbs.add_parser("build-reference", help="build a measured humanoid from a construction image and its reconstruction")
     reference.add_argument("program", type=Path)
     _reference_options(reference)
@@ -297,6 +305,29 @@ def _run(args):
     from .program import Patch, Program, Proposal, apply, compile_program
     from .runtime import BINDING, execute
     from .syntax import ask, parse_patch, read
+
+    if args.verb == "score-motion":
+        from .weapon_trace import describe, read_path, rehearse
+
+        program = read(args.program)
+        if args.fit_pitch:
+            from .weapon_tuning import fit_pitch
+
+            if not args.rehearse:
+                raise ValueError("--fit-pitch requires a scored build via --rehearse")
+            phase, beat, pitch = args.fit_pitch
+            program, result = fit_pitch(program, args.rehearse, phase, beat, float(pitch))
+        elif args.against:
+            result = read_path(program, args.against.read_bytes())
+        elif args.rehearse:
+            result = rehearse(program, args.rehearse)
+        else:
+            result = describe(program)
+        if args.emit:
+            from .syntax import expanded_source
+
+            _write(args.emit, expanded_source(program).encode("utf-8"))
+        return result
 
     if args.verb == "clips":
         from .clips import split
@@ -565,6 +596,7 @@ def _run(args):
     if args.out.suffix.lower() != ".glb":
         raise ValueError("name a new GLB preview")
     if args.verb == "preview":
+        program.require_unscored()
         if args.robed:
             from .robed import build
 

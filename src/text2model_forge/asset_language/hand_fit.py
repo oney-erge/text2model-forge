@@ -323,6 +323,10 @@ def _samples(program, source, part, *, donor=None, existing=None):
     ])
     for _, section in strikes:
         indexes = np.union1d(indexes, np.arange(section.start, section.stop))
+    if program.motion is not None:
+        # A beat edit may bring the pommel close to the thigh during any
+        # phase, even one which was previously just a carry.
+        indexes = np.arange(len(times))
     if existing is None:
         if donor is None:
             donor = make_prop(part.shape, palm.height * PROP_HEIGHT_FRACTIONS[part.shape])
@@ -360,7 +364,7 @@ def _samples(program, source, part, *, donor=None, existing=None):
                     (rig, clip, world, times), boxes)
 
 
-def _evaluate(samples, part, offset, rotation):
+def _evaluate(samples, part, offset, rotation, program=None):
     boxes = samples.boxes
     axis = rotation[:, 1]
     direction = samples.carry @ axis
@@ -413,7 +417,15 @@ def _evaluate(samples, part, offset, rotation):
         reasons.append("insufficient grasp coverage or excessive handle penetration")
     if crossing < 40:
         reasons.append("shaft runs along hand")
-    if angle.max() > (35 if part.shape == "staff" else 72):
+    path = {}
+    if program is not None and program.motion is not None:
+        from .weapon_trace import measure
+
+        rig, _, world, times = samples.motion
+        result = measure(program, rig, world, times, offset, axis, boxes[:, 1, 1].max())
+        reasons.extend(result["reasons"])
+        path = {k: result[k] for k in ("profile", "peak_grip_error_m", "peak_aim_error_deg", "mean_loss")}
+    elif angle.max() > (35 if part.shape == "staff" else 72):
         reasons.append("excessive carry angle")
     if floor.min() < -.002:
         reasons.append("prop below floor")
@@ -436,7 +448,7 @@ def _evaluate(samples, part, offset, rotation):
         "finger_closure": "surface curl, review required" if samples.grasp else "unverified",
         "min_contact_sectors_of_12": min(sectors, default=None),
         "max_handle_intrusion_p99_m": max(intrusion, default=None),
-        "swings": swings,
+        "swings": swings, **path,
     }
 
 
@@ -455,6 +467,18 @@ def fit_grip(program, source, part, *, donor=None):
     if offset.shape != (3,) or not np.isfinite(offset).all() or shaft.shape != (3,):
         raise ValueError("invalid grasp transform")
     shaft = _unit(shaft)
+    if program.motion is not None:
+        from .weapon_trace import cutting_edge
+
+        rig, _, world, times = samples.motion
+        root = next(i for i, j in enumerate(rig.joints) if not j.parent_id)
+        edge = cutting_edge(program, samples.wrist, world[:, root, :3, 3], times, offset,
+                            shaft, samples.boxes[:, 1, 1].max())
+        rotation = np.column_stack((edge, shaft, np.cross(edge, shaft)))
+        report = _evaluate(samples, part, offset, rotation, program)
+        if not report["passed"]:
+            raise ValueError(f"no safe {part.shape} grip: {', '.join(report['reasons'])}")
+        return offset.tolist(), matrix_to_quat(rotation).tolist(), report
     carry = samples.carry.mean(axis=0)
     failures = []
     for lateral, forward in goals:
@@ -483,4 +507,4 @@ def audit_grip(program, source, part):
     offset = np.asarray(node.get("translation", [0, 0, 0]))
     rotation = quat_to_matrix(np.asarray(node.get("rotation", [0, 0, 0, 1])))
     samples = _samples(program, source, part, existing=(_component_boxes(doc, blob, node), offset, rotation))
-    return _evaluate(samples, part, offset, rotation)
+    return _evaluate(samples, part, offset, rotation, program)

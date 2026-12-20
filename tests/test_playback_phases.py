@@ -127,3 +127,33 @@ def test_flank_plate_faces_outward_on_both_sides():
         assert (np.cross(q-p, r-p)[:, 0] * side > 0).all()
         assert (normals[:, 0] * side > 0).all()
         assert .1 < (side * pos[:, 0]).min() < (side * pos[:, 0]).max() < .15
+
+
+def test_articulated_flank_backing_covers_a_shifted_seam_between_rigid_panels():
+    from text2model_forge.asset_language.appearance_audit import _first_hit
+    from text2model_forge.asset_language.shell import _backing, _flank
+
+    depth = np.zeros((401, 401))
+    depth[90:310, 80:320] = .14
+    depth[175:215, 160:240] = -.14
+    hole = np.argwhere(depth < 0)
+    for side in (-1, 1):
+        pos, normals, faces, _ = _backing(hole, depth, np.zeros(3), side, .001)
+        p, q, r = pos[faces].transpose(1, 0, 2)
+        assert (np.cross(q-p, r-p)[:, 0] * side > 0).all()
+        assert (normals[:, 0] * side > 0).all()
+        assert .04 < (side * pos[:, 0]).min() < .10
+        assert -.12 < pos[:, 1].min() < -.08
+        assert .08 < pos[:, 1].max() < .12
+        outer, _, triangles, _ = _flank(hole, depth, np.zeros(3), side, .001)
+        outer[:, 1] -= .05
+        shifted, _, _ = _first_hit(
+            outer[:, 1:3] * 1000 + 200, outer[:, 0] * side, triangles, depth.shape
+        )
+        backing, _, _ = _first_hit(
+            pos[:, 1:3] * 1000 + 200, pos[:, 0] * side, faces, depth.shape
+        )
+        exposed = np.maximum(shifted, depth)
+        assert (exposed[depth < 0] <= 0).any()
+        assert (np.maximum(exposed, backing)[depth < 0] > 0).all()
+        assert not np.any((depth == 0) & (backing > 0))

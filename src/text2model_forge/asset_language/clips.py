@@ -14,6 +14,12 @@ from .timing import _pack_glb, _read
 def split(program: Program, source: bytes, *, clip: str, root: str | None = None,
           horizontal_axes: str = "xz", in_place: bool = False):
     original = _read(source, clip)
+    if program.motion is not None:
+        from .bindings import verify_weapon_motion
+
+        verify_weapon_motion(program, original.doc)
+        if clip != program.asset:
+            raise ValueError("weapon motion requires the authored clip")
     phases, duration = program.motion_phases()
     if abs(original.grid[-1] - duration) > 1e-5 or abs(original.grid[0]) > 1e-6:
         raise ValueError("animation clock does not match the authored program")

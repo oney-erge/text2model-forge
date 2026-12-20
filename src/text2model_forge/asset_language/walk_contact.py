@@ -9,6 +9,7 @@ from ..articulation.ik import two_bone_ik
 from ..articulation.motion import (
     clip_world,
     matrix_to_quat,
+    quat_angle,
     quat_multiply,
     quat_slerp,
     rest_world,
@@ -193,8 +194,47 @@ def _level_stance(rig, clip, names, intervals):
     return replace(clip, rotations=rotations)
 
 
+def _strike_stances(feet, rig, clip, program, phases, duration, times):
+    """Measure the planted portion of each strike after IK in world metres."""
+    weapon = next(p for p in program.parts if p.id == program.motion.part)
+    lead = 1 if weapon.socket == "hand_r" else 0
+    rear = 1 - lead
+    knee = clip.joint_ids.index(rig.joint(feet[lead].name).parent_id)
+    _, soles, _ = _observe(feet, rig, clip)
+    records = []
+    for phase in phases:
+        if phase.intent.action != "swing":
+            continue
+        active = (times >= phase.start_fraction * duration - 1e-6) & (
+            times <= phase.end_fraction * duration + 1e-6
+        )
+        # Start at the final plant if the lead needs a step after a walk.
+        plants = _intervals(active & clip.contacts.all(axis=1))
+        if not plants:
+            raise ValueError(f"no braced support for {phase.name}")
+        frames = plants[-1]
+        forward = -clip.root_translation[frames, 1]
+        records.append(
+            {
+                "phase": phase.name,
+                "lead_foot": feet[lead].name,
+                "support_foot": feet[rear].name,
+                "support_planted": bool(clip.contacts[active, rear].all()),
+                "braced_from_s": float(times[frames[0]]),
+                "lead_ahead_m": float(
+                    np.median(soles[frames, rear, 1] - soles[frames, lead, 1])
+                ),
+                "forward_drive_m": float((forward - np.minimum.accumulate(forward)).max()),
+                "peak_lead_knee_flexion_deg": float(
+                    np.degrees(quat_angle(clip.rotations[frames, knee])).max()
+                ),
+            }
+        )
+    return records
+
+
 def plant_walk(data, rig, clip, program, clearance=0.001):
-    """Preserve horizontal root travel and solve observed walking support with foot IK."""
+    """Solve observed support with foot IK and optional score-driven weight transfer."""
     phases, duration = program.motion_phases()
     times = np.arange(clip.frames) / clip.fps
     walking = np.zeros(clip.frames, bool)
@@ -205,7 +245,7 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
             )
     actions = {phase.intent.action for phase in phases}
     sequenced = actions <= {"walk", "swing", "jump", "wait", "stop", "raise"} and bool(
-        actions - {"walk"}
+        actions - {"walk"} or program.motion is not None
     )
     if not walking.any() and not sequenced:
         return clip, {"status": "no walk phase", "windows": []}
@@ -224,6 +264,7 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
         ids = [index[hip], index[knee], index[foot.name]]
         reach = np.linalg.norm(np.diff(joint_rest[ids], axis=0), axis=1).sum()
         chains.append((ids[0], float(reach)))
+    leg = min(reach for _, reach in chains)
 
     initial = clip
     if not sequenced:
@@ -251,6 +292,8 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
             original,
             heights,
             clearance,
+            program,
+            leg,
         )
     contacts = np.zeros_like(flags)
     windows = []
@@ -292,7 +335,7 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
 
     enabled = np.ones_like(contacts) if sequenced else gain > 0
     total_drop = np.zeros(clip.frames)
-    limit = 0.16 * min(reach for _, reach in chains)
+    limit = 0.16 * leg
     if not sequenced:
         candidate = _level_stance(
             rig, initial, [f.name for f in feet], selected_intervals
@@ -352,7 +395,7 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
         candidate = replace(
             candidate, contacts=contacts, contact_ids=[f.name for f in feet]
         )
-    return candidate, {
+    report = {
         "status": "unreviewed sequenced support"
         if sequenced
         else "unreviewed observed walk planting",
@@ -367,3 +410,8 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
             )
         ),
     }
+    if program.motion is not None and "swing" in actions:
+        report["strike_stances"] = _strike_stances(
+            feet, rig, candidate, program, phases, duration, times
+        )
+    return candidate, report

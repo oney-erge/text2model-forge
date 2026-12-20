@@ -91,6 +91,66 @@ def test_torso_only_motion_cannot_qualify_as_a_swing():
     assert "target hand does not drive strike" in result["reasons"]
 
 
+def test_scored_hand_path_mirrors_and_rejects_a_frozen_or_misattached_blade():
+    from text2model_forge.asset_language.program import WeaponMotion
+    from text2model_forge.asset_language.weapon_path import solve_path
+    from text2model_forge.asset_language.weapon_trace import measure
+
+    trajectories = []
+    for side in ("l", "r"):
+        program, part, rig, clip, clock, frame = _strike(side)
+        program = program.model_copy(update={"motion": WeaponMotion(part=part.id, profile="auto")})
+        tilt = np.radians(20)
+        frame["shaft"] = [0., -np.cos(tilt), -np.sin(tilt)]
+        posed, report = solve_path(rig, clip, program, part, frame)
+        assert report[0]["source"] == "weapon score"
+
+        def readback(c, direction=1):
+            return measure(program, rig, clip_world(rig, c), clock, np.array(frame["offset_m"]),
+                           direction*np.array(frame["shaft"]), .85, dense=True)
+
+        actual = readback(posed)
+        assert not actual["reasons"], actual["worst"]
+        assert "grip off scored path" in readback(clip)["reasons"]
+        assert "blade off scored path" in readback(posed, -1)["reasons"]
+        tip = np.array([s["tip_xyz_m"] for s in actual["samples"]])
+        assert tip[65:120, 2].max() > tip[0, 2]+1.0
+        assert tip[85:125, 1].min() < -1.1
+        assert tip[95:130, 0].min() < -.4 and tip[75:130, 0].max() > .4
+        trajectories.append(tip)
+    np.testing.assert_allclose(trajectories[0]*[-1, 1, 1], trajectories[1], atol=1e-6)
+
+
+def test_rehearsal_predicts_delivery_clock_and_refuses_stale_trace(tmp_path):
+    import json
+
+    from text2model_forge.asset_language.program import WeaponMotion
+    from text2model_forge.asset_language.weapon_path import solve_path
+    from text2model_forge.asset_language.weapon_trace import measure, rehearse
+
+    program, part, rig, clip, _, frame = _strike("r")
+    program = program.model_copy(update={"motion": WeaponMotion(part=part.id, profile="sword")})
+    frame["shaft"] = [0., -np.cos(.35), -np.sin(.35)]
+    posed, _ = solve_path(rig, clip, program, part, frame)
+    delivered = posed.resampled(120)
+    times = np.arange(delivered.frames)/120
+    trace = measure(program, rig, clip_world(rig, delivered), times,
+                    np.asarray(frame["offset_m"]), np.asarray(frame["shaft"]), .85, dense=True)
+    (tmp_path/"program.json").write_text(program.model_dump_json())
+    (tmp_path/"rig.json").write_text(rig.model_dump_json())
+    (tmp_path/"grip-hand.json").write_text(json.dumps({"grip_frame": frame}))
+    path = tmp_path/"weapon-path.json"
+    path.write_text(json.dumps(trace))
+    clip.save(tmp_path/"score-base.npz")
+    result = rehearse(program, tmp_path)
+    assert result["keyframes"] == delivered.frames
+    assert result["beats"] == trace["beats"]
+    trace["revision"] = "0"*64
+    path.write_text(json.dumps(trace))
+    with pytest.raises(ValueError, match="different builds"):
+        rehearse(program, tmp_path)
+
+
 def test_dense_attack_skinning_agrees_with_direct_weighted_transforms():
     rng = np.random.default_rng(219)
     vertices = np.column_stack((rng.normal(size=(87, 3)), np.ones(87)))

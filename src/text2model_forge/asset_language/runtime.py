@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Annotated, Literal
 
 from pydantic import Field, StrictFloat, StrictInt, TypeAdapter, model_validator
@@ -77,6 +78,38 @@ BINDING = TypeAdapter(Binding)
 def execute(
     program: Program, binding: Binding, data: bytes, *, patch: Patch | None = None, target_m_s: float | None = None
 ) -> tuple[bytes, dict]:
+    """Publish a standalone edit with the same phase metadata as a complete project edit."""
+    if program.motion is None:
+        return _execute_binding(program, binding, data, patch=patch, target_m_s=target_m_s)
+
+    from .bindings import annotate_program, discover, refresh, verify_weapon_motion
+    from .timing import _unpack_glb
+
+    verify_weapon_motion(program, _unpack_glb(data)[0])
+    found, details = discover(program, data)
+    intervals = [b for b in found if isinstance(b, Interval)]
+    if details["unbound_phases"] or isinstance(binding, Interval) and not any(
+        b.phase == binding.phase and b.clip == binding.clip
+        and abs(b.start_s - binding.start_s) <= 1e-5 and abs(b.end_s - binding.end_s) <= 1e-5
+        for b in intervals
+    ):
+        raise ValueError("weapon motion requires exact authored phase bindings")
+    result, report = _execute_binding(program, binding, data, patch=patch, target_m_s=target_m_s)
+    if report["status"] == "unchanged":
+        return result, report
+    child = Program.model_validate(report["program"])
+    changed = (binding, Interval.model_validate(report["binding"])) if isinstance(binding, Interval) else None
+    intervals = refresh(intervals, child.revision, result, changed_interval=changed)
+    result = annotate_program(result, child, intervals)
+    verify_weapon_motion(child, _unpack_glb(result)[0])
+    report["receipt"]["result_sha256"] = report["binding"]["source_sha256"] = hashlib.sha256(result).hexdigest()
+    return result, report
+
+
+def _execute_binding(
+    program: Program, binding: Binding, data: bytes, *, patch: Patch | None = None, target_m_s: float | None = None
+) -> tuple[bytes, dict]:
+    """Apply one primitive or interval. Batch callers annotate once after the final edit."""
     if binding.revision != program.revision:
         raise ValueError("stale binding")
     if (patch is None) == (target_m_s is None):
@@ -85,6 +118,7 @@ def execute(
         if len(patch.edits) != 1:
             raise ValueError("one executable edit per bound preview")
         child = apply(program, patch)
+        patch.require_reusable_motion(program)
         edit = patch.edits[0]
     else:
         edit = None

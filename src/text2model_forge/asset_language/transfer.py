@@ -215,6 +215,7 @@ def _assist_walk(clip, rig, bind, index, feet, patches, requested):
 
 
 def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePatch] | None = None):
+    program.require_unscored()
     if target.coordinate_system != "right-handed z-up metres, front -y":
         raise ValueError("transfer needs a normalized Z-up articulation spec")
     if any(not np.allclose(j.rotation_xyzw, (0., 0., 0., 1.), atol=1e-6) for j in target.joints):
@@ -547,6 +548,8 @@ def _append_animation(program, doc, original, rig, joints, clip, times, imported
     anim = {"name": program.asset, "channels": [], "samplers": [],
             "extras": {"program_revision": program.revision,
                        "motion_phases": [p.model_dump(mode="json") for p in program.motion_phases()[0]]}}
+    if program.motion is not None:
+        anim["extras"]["weapon_motion"] = program.motion.model_dump(mode="json")
 
     def channel(name, path, accessor):
         anim["channels"].append({"sampler": len(anim["samplers"]), "target": {"node": joints[name], "path": path}})
@@ -571,6 +574,8 @@ def _append_animation(program, doc, original, rig, joints, clip, times, imported
 
 def append_motion(program: Program, source: bytes, rig: ArticulationSpec, clip: MotionClip, *, reconstruction=None):
     """Pin the original D2 input for reference builds and the supplied skin for direct transfers."""
+    if reconstruction is None:
+        program.require_unscored()
     reference = source if reconstruction is None else reconstruction
     if program.reference_sha256 and program.reference_sha256 != digest(reference):
         raise ValueError("program references a different surface")
@@ -598,6 +603,7 @@ def append_motion(program: Program, source: bytes, rig: ArticulationSpec, clip: 
 
 
 def preview(program: Program, source: bytes, rig: ArticulationSpec | None = None):
+    program.require_unscored()
     if program.reference_sha256 and program.reference_sha256 != digest(source):
         raise ValueError("program references a different surface")
     doc, original = _unpack_glb(source)

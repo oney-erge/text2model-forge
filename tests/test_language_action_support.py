@@ -26,9 +26,7 @@ def test_cached_sole_measurements_match_full_linear_skinning_with_repeated_slots
     np.testing.assert_allclose(lowest, posed[:, :, 2].min(axis=1), atol=1e-12)
 
 
-def test_walk_to_strike_and_jump_to_wait_share_anchors_and_keep_the_weapon_motion(
-    monkeypatch,
-):
+def _performance(monkeypatch, hand_side="r", score=""):
     rig = toy_warrior()["spec"]
     clip = MotionClip.rest(rig, frames=241, fps=60)
     walk = walk_clip(rig, frames=61, fps=60, amplitude=0.6)
@@ -41,11 +39,12 @@ def test_walk_to_strike_and_jump_to_wait_share_anchors_and_keep_the_weapon_motio
     program = parse(
         'asset 1 traveler "Go forward, strike, jump, settle."\n'
         'part body skin - - "traveler" reference\n'
-        "part blade rigid_held body hand_r sword steel\n"
+        f"part blade rigid_held body hand_{hand_side} sword steel\n"
         'phase approach walk body 1 1 "Walk forward"\n'
         'phase strike swing blade 1 1 "Swing"\n'
         'phase leap jump body 1.5 1 "Jump"\n'
         'phase settle wait body 0.5 1 "Wait"\n'
+        + score
     )
     points, owners = [[0, 0, 1.8, 1]], [0]
     for side, x in (("l", 0.12), ("r", -0.12)):
@@ -59,9 +58,17 @@ def test_walk_to_strike_and_jump_to_wait_share_anchors_and_keep_the_weapon_motio
     ]
     for module in (ground_skin, walk_contact):
         monkeypatch.setattr(module, "skin_primitives", lambda *_: arrays)
+    return rig, clip, program
+
+
+def test_walk_to_strike_and_jump_to_wait_share_anchors_and_keep_the_weapon_motion(
+    monkeypatch,
+):
+    rig, clip, program = _performance(monkeypatch)
 
     solved, report = walk_contact.plant_walk(b"", rig, clip, program)
     delivered, ground = ground_skin.ground_skin(b"", rig, solved, program)
+    assert "strike_stances" not in report
     replay = delivered.resampled(240)
     measured = walk_contact.measure_walk_contacts(b"", rig, replay, report["windows"])
     assert any(w["start_s"] < 1 and w["end_s"] > 2 for w in report["windows"])
@@ -82,11 +89,67 @@ def test_walk_to_strike_and_jump_to_wait_share_anchors_and_keep_the_weapon_motio
     )
 
 
+@pytest.mark.parametrize("side,lead", [("r", 1), ("l", 0)])
+def test_scored_strike_steps_onto_weapon_side_and_drives_with_bent_knees(
+    monkeypatch, side, lead
+):
+    rig, clip, program = _performance(
+        monkeypatch,
+        side,
+        "motion blade auto\n"
+        "beat strike load 0.30 grip 0.8 0.3 0.1 aim 0.2 -0.4 0.9 turn -25 sink 0.05 lean 5\n"
+        "beat strike cut 0.55 grip 0.2 1.1 -0.3 aim 0 0.8 -0.6 turn 30 sink 0.1 lean 12\n",
+    )
+    solved, report = walk_contact.plant_walk(b"", rig, clip, program)
+    feet, _ = walk_contact.foot_surfaces(b"", rig)
+    _, soles, _ = walk_contact._observe(feet, rig, solved)
+    load, cut = 78, 93
+    # The advancing boot must settle before the cut, the support boot stays locked.
+    assert soles[cut, lead, 1] < soles[cut, 1 - lead, 1] - 0.25
+    assert solved.contacts[60:121, 1 - lead].all()
+    assert solved.contacts[load:121].all()
+    assert report["after_ik"]["max_slip_m"] < 0.001
+    assert report["after_ik"]["max_clearance_error_m"] < 0.001
+    (stance,) = report["strike_stances"]
+    assert stance["lead_foot"] == "foot_" + side
+    assert stance["support_foot"] == feet[1 - lead].name
+    assert stance["support_planted"]
+    assert stance["lead_ahead_m"] == pytest.approx(
+        soles[cut, 1 - lead, 1] - soles[cut, lead, 1]
+    )
+    assert stance["peak_lead_knee_flexion_deg"] > 30
+    assert stance["forward_drive_m"] > 0.05
+    root = solved.root_translation
+    shift = root - clip.root_translation
+    assert shift[cut, 1] < shift[load, 1] - 0.05
+    assert (1 - 2 * lead) * (shift[cut, 0] - shift[load, 0]) > 0.04
+    assert root[cut, 2] < root[load, 2] - 0.02
+    assert np.abs(np.diff(root[55:125], axis=0)).max() < 0.03
+    np.testing.assert_allclose(shift[[0, 120, 240], :2], 0, atol=1e-7)
+    _, jump = ground_skin.ground_skin(b"", rig, solved, program)
+    assert jump["jumps"][0]["landed"]
+
+
 def test_no_jump_is_invented_from_a_single_raised_boot():
     times = np.linspace(0.0, 1.5, 91)
     up = np.sin(times * np.pi / 1.5) * 0.2
     with pytest.raises(ValueError, match="two-foot lift"):
         _jump(times, np.column_stack((up, up * 0)), up, 1.8)
+
+
+def test_strike_filters_a_one_frame_donor_lurch_without_losing_authored_travel(
+    monkeypatch,
+):
+    rig, clip, program = _performance(monkeypatch, score="motion blade auto\n")
+    # A 35 mm hitch at contact previously stacked on top of the forward drive.
+    clip.root_translation[90, 1] -= 0.035
+    solved, _ = walk_contact.plant_walk(b"", rig, clip, program)
+    steps = np.diff(solved.root_translation[80:105, :2], axis=0)
+    assert np.linalg.norm(steps, axis=1).max() < 0.018
+    np.testing.assert_allclose(
+        solved.root_translation[[0, 40, 140, 240], :2],
+        clip.root_translation[[0, 40, 140, 240], :2],
+    )
 
 
 def test_flight_evidence_requires_both_feet_back_on_the_floor():

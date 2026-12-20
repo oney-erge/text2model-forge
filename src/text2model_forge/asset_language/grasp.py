@@ -81,7 +81,7 @@ def _relax(xyz, moved, edges, centre, mobile, radius):
     return x[back], float(np.quantile(abs(ratio - 1), .99))
 
 
-def _pose(xyz, strength, edges, palm, tip, width, shaft_sign, radius):
+def _pose(xyz, strength, edges, palm, tip, width, shaft_sign, radius, *, thumb_release=1.):
     # Longitudinal, across the knuckles, palm normal. The thumb extends
     # along the shaft, opposite the fingers that wrap around it.
     s, y, z = xyz.T
@@ -98,7 +98,7 @@ def _pose(xyz, strength, edges, palm, tip, width, shaft_sign, radius):
     end_z = np.median(palm[palm[:, 0] > .85 * tip, 2])
     base = z0 + (end_z - z0) * t * t
     r = arc - np.clip((z - base - .15 * (y - y0)) * .73, -.020, .019)
-    mix = _smooth((s - s0 + .023) / .042) * _smooth((strength - .45) / .4) * (1 - thumb)
+    mix = _smooth((s - s0 + .023) / .042) * _smooth((strength - .45) / .4) * (1 - thumb_release*thumb)
     target = np.column_stack([s0 + r * np.sin(2.45 * t), y - .1 * (y - y0), centre[2] - r * np.cos(2.45 * t)])
     moved = xyz + mix[:, None] * (target - xyz)
     mobile = _smooth((s - s0 + .035) / .03) * _smooth((strength - .25) / .4)
@@ -196,24 +196,47 @@ def close_grip_hand(source, rig, clip, part, program):
     shaft = basis[:, 1] * shaft_sign
     if abs(shaft @ axis) < .4:
         return source, clip, report
+    thumb_release = 1.
+    if program.motion is not None:
+        from .motion_score import profile
+        from ..articulation.motion import axis_angle_to_quat
+
+        # Curl around an oblique handle, across the base of the fingers.
+        # The hand surface and the fixed socket must use the very same line.
+        target = {"sword": 70, "mace": 78, "staff": 90}[profile(program)]
+        angle = np.arccos(np.clip(shaft @ palm.direction, -1, 1))
+        tilt = np.clip(angle - np.radians(target), *np.radians([-32, 32]))
+        rotation = axis_angle_to_quat(np.cross(shaft, palm.direction), tilt)
+        basis = quat_to_matrix(rotation) @ basis
+        shaft = basis[:, 1] * shaft_sign
+        coords = delta @ basis
+        xyz = (points[region, :3] - wrist) @ basis
+        # As the aperture turns, the original thumb band also includes the
+        # index finger. Keep both wrapped instead of leaving a straight tip.
+        thumb_release = 1 - .65*min(1., abs(tilt)/np.radians(25))
+        report["handle_tilt_deg"] = float(np.degrees(tilt))
     radius = {"staff": .017, "mace": .022}.get(part.shape, .019)
-    moved, centre, strain = _pose(xyz, palm.strength[region], edges, coords, tip, width, shaft_sign, radius)
+    moved, centre, strain = _pose(xyz, palm.strength[region], edges, coords, tip, width, shaft_sign,
+                                  radius, thumb_release=thumb_release)
     report["finger_edge_strain_p99"] = strain
     if strain > .35:
         return source, clip, report
-    rotations = clip.rotations.copy()
-    index = clip.joint_ids.index(part.socket)
-    correction = _rotation_between(shaft, axis)
-    rotations[:, index] = matrix_to_quat(quat_to_matrix(rotations[:, index]) @ correction)
-    posed = replace(clip, rotations=rotations)
     vertices = points[:, :3].copy()
     vertices[region] = wrist + moved @ basis.T
     changed = np.linalg.norm(vertices - points[:, :3], axis=1) > 1e-7
     frame = {"offset_m": (basis @ centre).tolist(), "shaft": shaft.tolist(),
              "hand_axis": palm.direction.tolist(), "finger_branches": count}
-    from .strike import articulate_swings
-
-    posed, swings = articulate_swings(rig, posed, program, part, frame)
+    if program.motion is not None:
+        from .weapon_path import solve_path
+        posed, swings = solve_path(rig, clip, program, part, frame)
+    else:
+        from .strike import articulate_swings
+        rotations = clip.rotations.copy()
+        index = clip.joint_ids.index(part.socket)
+        correction = _rotation_between(shaft, axis)
+        rotations[:, index] = matrix_to_quat(quat_to_matrix(rotations[:, index]) @ correction)
+        posed = replace(clip, rotations=rotations)
+        posed, swings = articulate_swings(rig, posed, program, part, frame)
     report["swings"] = swings
     updated = _update_surface(source, vertices, faces, changed, part.socket, frame)
     report.update(finger_closure="surface curl, review required", grip_frame=frame,

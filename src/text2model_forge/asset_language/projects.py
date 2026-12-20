@@ -65,6 +65,7 @@ class Head(StrictModel):
 
 
 def _build(program: Program, backend: Backend):
+    program.require_unscored()
     if backend == "armour":
         from .biped import preview
     elif backend == "flight":
@@ -316,6 +317,18 @@ class ProgramProject:
 
     def import_bound(self, program: Program, source: bytes, binding: Binding | list[Binding], *, studio_run=None, discovery=None):
         bindings = binding if isinstance(binding, list) else [binding]
+        if program.motion is not None:
+            from .bindings import verify_weapon_motion
+
+            verify_weapon_motion(program, _unpack_glb(source)[0])
+            phases, duration = program.motion_phases()
+            by_name = {b.phase: b for b in bindings if isinstance(b, Interval)}
+            for phase in phases:
+                b = by_name.get(phase.name)
+                if (b is None or b.clip != program.asset
+                        or abs(b.start_s - phase.start_fraction * duration) > 1e-5
+                        or abs(b.end_s - phase.end_fraction * duration) > 1e-5):
+                    raise ValueError("weapon motion requires the complete authored phase bindings")
         if not bindings:
             raise ValueError("no editable bindings were discovered")
         for item in bindings:
@@ -338,7 +351,7 @@ class ProgramProject:
                 raise ValueError("Studio run needs a matching compiled specification")
             if not any(e.sha256 == digest(source) for stage in run.stages if stage.stage_id in {"D9", "D10"} for e in stage.evidence):
                 raise ValueError("GLB must be an exact delivery artifact from the Studio run")
-        legacy = not isinstance(binding, list)
+        legacy = not isinstance(binding, list) and program.motion is None
         serialized = [item.model_dump(mode="json") for item in bindings]
         revision = Revision(parent=None, program=program, patch=None, backend="bound",
                             source_revision=source_revision(), builder_sha256=_builder_hash(),
@@ -373,6 +386,7 @@ class ProgramProject:
             parent, parent_data = self._read_revision(head.selected)
         program = apply(parent.program, patch)
         if parent.backend == "bound":
+            patch.require_reusable_motion(parent.program)
             if parent.bindings is not None:
                 revision, data = self._edit_bound(parent, parent_data, patch, program)
                 return self._publish(revision, data, generation)
@@ -393,7 +407,8 @@ class ProgramProject:
         return self._publish(revision, data, generation)
 
     def _edit_bound(self, parent, data, patch, expected):
-        from .bindings import annotate_program, discover, refresh
+        from .bindings import annotate_program, discover, refresh, verify_weapon_motion
+        from .runtime import _execute_binding
 
         program = parent.program
         bindings = parent.active_bindings()
@@ -427,7 +442,7 @@ class ProgramProject:
                     from .texture_regions import inspect
 
                     binding = binding.model_copy(update={"image_sha256": inspect(data, binding.mesh, binding.primitive)[0]})
-                data, report = execute(program, binding.model_copy(update={"source_sha256": digest(data)}), data, patch=step)
+                data, report = _execute_binding(program, binding.model_copy(update={"source_sha256": digest(data)}), data, patch=step)
                 receipts.append(report["receipt"])
                 if isinstance(binding, Interval):
                     changed_interval = binding, Interval.model_validate(report["binding"])
@@ -436,6 +451,8 @@ class ProgramProject:
         if program.revision != expected.revision:
             raise ValueError("sequential edit differs from the requested atomic revision")
         data = annotate_program(data, program, bindings)
+        if program.motion is not None:
+            verify_weapon_motion(program, _unpack_glb(data)[0])
         bindings = refresh(bindings, program.revision, data)
         for binding in bindings:
             self._validate_binding(program, data, binding)
@@ -577,6 +594,8 @@ class ProgramProject:
                 if revision.bindings is not None and doc.get("skins"):
                     for part in revision.program.parts:
                         if part.kind == "rigid_held":
+                            if revision.program.motion and part.id == revision.program.motion.part:
+                                continue
                             try:
                                 rigid_node(doc, part.id, part.socket)
                             except ValueError:

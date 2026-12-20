@@ -8,6 +8,32 @@ from .runtime import Interval, Region, Selection
 from .timing import _pack_glb, _read, _unpack_glb
 
 
+def verify_weapon_motion(program, doc):
+    """A matching phase clock alone cannot identify a particular weapon trajectory."""
+    from .props import rigid_node
+
+    motion = program.motion
+    if motion is None:
+        return
+    animations = [a for a in doc.get("animations", []) if a.get("name") == program.asset]
+    if len(animations) != 1:
+        raise ValueError("weapon motion requires a unique authored animation")
+    extras = animations[0].get("extras", {})
+    if (extras.get("program_revision") != program.revision
+            or extras.get("weapon_motion") != motion.model_dump(mode="json")
+            or extras.get("motion_phases") != [p.model_dump(mode="json") for p in program.motion_phases()[0]]):
+        raise ValueError("weapon motion does not match the clip, rebuild with program build-reference")
+    part = next(p for p in program.parts if p.id == motion.part)
+    index, node = rigid_node(doc, part.id, part.socket)
+    joints = {j for skin in doc.get("skins", []) for j in skin["joints"]}
+    sockets = {j for j in joints if index in doc["nodes"][j].get("children", [])}
+    if node.get("extras", {}).get("shape") != part.shape or not any(
+        c["target"]["node"] in sockets and c["target"]["path"] == "rotation"
+        for c in animations[0]["channels"]
+    ):
+        raise ValueError("weapon motion requires the scored shape on an animated hand joint")
+
+
 def discover(program, data):
     """Trust exact part IDs and authored phase receipts; report unresolved intent."""
     doc, _ = _unpack_glb(data)
@@ -84,6 +110,10 @@ def discover(program, data):
         extras = animation.get("extras", {})
         if not name or not expected:
             continue
+        if program.motion is not None and (
+            name != program.asset or extras.get("weapon_motion") != program.motion.model_dump(mode="json")
+        ):
+            continue
         # Proprietary or malformed tracks remain unresolved, independently of other clips.
         try:
             clip = _read(data, name)
@@ -104,6 +134,8 @@ def discover(program, data):
                 for p in expected
             ]
         else:
+            if program.motion is not None:
+                continue
             # An independently named standalone clip can be matched to a unique
             # explicitly named phase with the same clock. Its action remains unreviewed.
             phases = [p for p in program.phases if p.id == name and p.action == name]

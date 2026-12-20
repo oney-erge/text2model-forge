@@ -107,6 +107,70 @@ def _neutral_legs(rig, clip, feet):
     return replace(clip, rotations=rotations)
 
 
+def _smooth_approach(xy, times, phases, duration):
+    """Decelerate through a walk stop and remove high-frequency donor lurches."""
+    if len(times) < 3:
+        return
+    radius = 0.15
+    weight = np.zeros(len(times))
+    for i, phase in enumerate(phases):
+        if phase.intent.action != "swing":
+            continue
+        start = phase.start_fraction * duration
+        if i and phases[i - 1].intent.action == "walk":
+            start -= radius
+        end = phase.end_fraction * duration
+        weight = np.maximum(weight, _smooth(np.minimum(times - start, end - times) / radius))
+    if not weight.any():
+        return
+    half = max(1, round(radius / (times[1] - times[0])))
+    kernel = np.hanning(2 * half + 1)
+    padded = np.pad(xy, ((half, half), (0, 0)), mode="edge")
+    windows = np.lib.stride_tricks.sliding_window_view(padded, len(kernel), axis=0)
+    xy += weight[:, None] * (windows @ (kernel / kernel.sum()) - xy)
+
+
+def _brace(program, times, phases, duration, leg, contacts, roots):
+    """Place one staggered stance per contact and transfer weight with the cut."""
+    from .motion_score import sample_program
+
+    score = sample_program(program, times)
+    part = next(p for p in program.parts if p.id == program.motion.part)
+    lead = 1 if part.socket == "hand_r" else 0
+    # World axes are left, back, up. The score is weapon-relative for both hands.
+    drive = np.array([(1 - 2 * lead) * 0.105, -0.15]) * leg
+    _smooth_approach(roots[:, :2], times, phases, duration)
+    roots[:, 2] -= leg * score["sink"]
+    stagger = np.zeros(contacts.shape)
+    for i, phase in enumerate(phases):
+        if phase.intent.action != "swing":
+            continue
+        start = phase.start_fraction * duration
+        end = phase.end_fraction * duration
+        active = (times >= start - 1e-6) & (times <= end + 1e-6)
+        # Continue the final unloaded step into guard. If the other foot
+        # finished the walk, let it take the load before advancing the lead.
+        first = np.searchsorted(times, start - 1e-6)
+        if (
+            i
+            and phases[i - 1].intent.action == "walk"
+            and first
+            and contacts[first - 1, lead]
+        ):
+            plant = start + min(0.26, 0.25 * (end - start))
+            step = (times > start + 1e-6) & (times < plant - 1e-6)
+            contacts[step, lead] = False
+            active &= times >= plant - 1e-6
+        stagger[active, lead] = -0.215 * leg
+        stagger[active, 1 - lead] = 0.215 * leg
+        # Ease the transfer to zero at phase boundaries so authored travel
+        # and the jump's takeoff and landing coordinates remain unchanged.
+        fade = min(0.16, 0.25 * (end - start))
+        weight = _smooth(np.minimum(times - start, end - times) / fade)
+        roots[:, :2] += (weight * np.sin(np.deg2rad(score["turn"])))[:, None] * drive
+    return stagger
+
+
 def plan(
     rig,
     clip,
@@ -119,6 +183,8 @@ def plan(
     observed,
     heights,
     clearance,
+    program,
+    leg,
 ):
     """Set one contact schedule for the whole performance, including phase boundaries."""
     from .walk_contact import _intervals
@@ -144,6 +210,11 @@ def plan(
 
     near = heights - heights.min(axis=1, keepdims=True) <= 0.015 * height / 1.8
     contacts = (near & walking[:, None]) | stance[:, None]
+    roots = clip.root_translation.copy()
+    roots[:, 2] = clearance - 0.015 * height + body
+    stagger = None
+    if program.motion is not None:
+        stagger = _brace(program, times, phases, duration, leg, contacts, roots)
     if not np.all(contacts.any(axis=1) | (jump_lift > 1e-9)):
         raise ValueError("missing ground support outside the jump")
     desired = observed.copy()
@@ -161,6 +232,11 @@ def plan(
             # transition. Center the anchor between both reach extremes.
             path = neutral[interval]
             anchor = (path.min(axis=0) + path.max(axis=0)) * 0.5
+            if stagger is not None:
+                brace = interval[stagger[interval, side] != 0]
+                if len(brace):
+                    anchor = np.median(neutral[brace], axis=0)
+                    anchor[1] += stagger[brace[0], side]
             desired[interval, side, :2] = anchor
         for interval in _intervals(~contacts[:, side]):
             start = max(int(interval[0]) - 1, 0)
@@ -177,7 +253,5 @@ def plan(
                     u = u / 2
                 desired[interval, side, 2] += 0.045 * height * np.sin(np.pi * u) ** 2
 
-    roots = clip.root_translation.copy()
-    roots[:, 2] = clearance - 0.015 * height + body
     candidate = _neutral_legs(rig, replace(clip, root_translation=roots), feet)
     return candidate, desired, contacts, jumps

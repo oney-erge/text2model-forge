@@ -10,7 +10,7 @@ import hashlib
 import json
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, StrictFloat, TypeAdapter, model_validator
+from pydantic import Field, StrictFloat, TypeAdapter, model_serializer, model_validator
 
 from ..articulation.behaviour import BEHAVIOUR_PART_KIND, Behaviour, behaviour_owner
 from ..articulation.contracts import AuthoredAction, MotionPhase, MotionProgram, Part, PhaseIntent
@@ -96,6 +96,62 @@ class Phase(StrictModel):
     words: Text
 
 
+AimComponent = Annotated[StrictFloat, Field(ge=-1, le=1, allow_inf_nan=False)]
+WeaponProfile = Literal["sword", "mace", "staff"]
+SHAPE_PROFILE: dict[str, WeaponProfile] = {
+    "sword": "sword", "flamberge": "sword", "mace": "mace", "staff": "staff",
+}
+
+
+class Beat(StrictModel):
+    """One named pose in a phase. Vectors use out (weapon side), forward, up."""
+
+    phase: Id
+    name: Id
+    t: StrictFloat = Field(ge=0, le=1, allow_inf_nan=False, description="Fraction of this phase")
+    grip: tuple[
+        Annotated[StrictFloat, Field(ge=-1, le=1.7, allow_inf_nan=False)],
+        Annotated[StrictFloat, Field(ge=-0.9, le=1.6, allow_inf_nan=False)],
+        Annotated[StrictFloat, Field(ge=-1.6, le=1.5, allow_inf_nan=False)],
+    ] = Field(description="Chest to grip in arm lengths")
+    aim: tuple[AimComponent, AimComponent, AimComponent] = Field(description="Direction from grip to tip")
+    turn: StrictFloat = Field(ge=-60, le=60, allow_inf_nan=False, description="Torso turn in degrees")
+    sink: StrictFloat = Field(ge=0, le=0.22, allow_inf_nan=False, description="Drop in leg lengths")
+    lean: StrictFloat = Field(ge=-15, le=40, allow_inf_nan=False, description="Forward lean in degrees")
+
+    @model_validator(mode="after")
+    def direction(self) -> Self:
+        if not any(self.aim):
+            raise ValueError("aim must be a nonzero direction")
+        return self
+
+
+class WeaponMotion(StrictModel):
+    """Bind one hand-held part for the full performance, with sparse pose overrides."""
+
+    part: Id
+    profile: Literal["auto", "sword", "mace", "staff"]
+    beats: list[Beat] = Field(default_factory=list, max_length=512)
+
+    def resolve_profile(self, shape: str) -> WeaponProfile:
+        if shape not in SHAPE_PROFILE:
+            raise ValueError(f"unsupported motion shape {shape}")
+        return SHAPE_PROFILE[shape] if self.profile == "auto" else self.profile
+
+    @model_validator(mode="after")
+    def ordered(self) -> Self:
+        names = set()
+        previous = {}
+        for beat in self.beats:
+            if (beat.phase, beat.name) in names:
+                raise ValueError(f"duplicate beat {beat.phase} {beat.name}")
+            if beat.t <= previous.get(beat.phase, -1):
+                raise ValueError(f"beat times must strictly increase in phase {beat.phase}")
+            names.add((beat.phase, beat.name))
+            previous[beat.phase] = beat.t
+        return self
+
+
 class Program(StrictModel):
     version: Literal[1]
     asset: Id
@@ -103,6 +159,15 @@ class Program(StrictModel):
     reference_sha256: Hash | None = None
     parts: list[Piece] = Field(min_length=1, max_length=64)
     phases: list[Phase] = Field(default_factory=list, max_length=16)
+    motion: WeaponMotion | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        # Existing revisions and nested project records hash the exact v1 dictionary.
+        data = handler(self)
+        if self.motion is None:
+            data.pop("motion", None)
+        return data
 
     @model_validator(mode="after")
     def validate_program(self) -> Self:
@@ -116,7 +181,8 @@ class Program(StrictModel):
                     raise ValueError("unknown parent or attachment cycle")
                 seen.add(p.parent)
                 p = parts[p.parent]
-        if len({p.id for p in self.phases}) != len(self.phases):
+        phase_ids = {p.id for p in self.phases}
+        if len(phase_ids) != len(self.phases):
             raise ValueError("duplicate phase")
         for s in self.phases:
             if s.target not in parts:
@@ -130,11 +196,31 @@ class Program(StrictModel):
             }
             if parts[s.target].kind not in allowed.get(s.action, {"skin"}):
                 raise ValueError(f"{s.action} incompatible with {s.target}")
+        if self.motion is not None:
+            weapon = parts.get(self.motion.part)
+            if (weapon is None or weapon.kind != "rigid_held" or weapon.socket not in {"hand_l", "hand_r"}
+                    or parts[weapon.parent].kind != "skin"):
+                raise ValueError("motion needs a rigid_held part on a skin's hand_l or hand_r")
+            self.motion.resolve_profile(weapon.shape)
+            if not self.phases:
+                raise ValueError("motion requires at least one phase")
+            for phase in self.phases:
+                if phase.action not in {"walk", "swing", "wait", "stop", "jump"}:
+                    raise ValueError(f"unsupported weapon motion action {phase.action}")
+                if phase.action == "swing" and phase.target != weapon.id:
+                    raise ValueError(f"swing must target motion part {weapon.id}")
+            for beat in self.motion.beats:
+                if beat.phase not in phase_ids:
+                    raise ValueError(f"unknown beat phase {beat.phase}")
         return self
 
     @property
     def revision(self) -> str:
         return key(self.model_dump(mode="json"))
+
+    def require_unscored(self) -> None:
+        if self.motion is not None:
+            raise ValueError("weapon motion requires program build-reference with a measured humanoid")
 
     def motion_phases(self) -> tuple[list[MotionPhase], float]:
         if not self.phases:
@@ -203,17 +289,33 @@ class Retime(StrictModel):
     value: Rate
 
 
+class SetBeat(StrictModel):
+    op: Literal["beat"]
+    beat: Beat
+
+
 class Sequence(StrictModel):
     op: Literal["sequence"]
     phases: list[Phase] = Field(max_length=16)
 
 
-Operation = Annotated[SetPart | Put | Remove | Retime | Sequence, Field(discriminator="op")]
+Operation = Annotated[SetPart | Put | Remove | Retime | SetBeat | Sequence, Field(discriminator="op")]
 
 
 class Patch(StrictModel):
     base: Hash
     edits: list[Operation] = Field(min_length=1, max_length=32)
+
+    def require_reusable_motion(self, program: Program) -> None:
+        """A bound preview can change clocks or materials but cannot solve a new path."""
+        if program.motion is None:
+            return
+        for edit in self.edits:
+            if isinstance(edit, Retime) or (isinstance(edit, SetPart) and edit.op == "paint"):
+                continue
+            if isinstance(edit, SetPart) and edit.op == "shape" and edit.part != program.motion.part:
+                continue
+            raise ValueError("weapon motion changed, rebuild with program build-reference --reuse-skin")
 
 
 class Proposal(StrictModel):
@@ -232,8 +334,9 @@ class Proposal(StrictModel):
 def apply(program: Program, patch: Patch) -> Program:
     if patch.base != program.revision:
         raise ValueError("stale revision")
-    parts = {p.id: p.model_dump() for p in program.parts}
-    phases = [s.model_dump() for s in program.phases]
+    data = program.model_dump()
+    parts = {p["id"]: p for p in data["parts"]}
+    phases = data["phases"]
     for edit in patch.edits:
         if isinstance(edit, Put):
             parts[edit.part.id] = edit.part.model_dump()
@@ -244,6 +347,19 @@ def apply(program: Program, patch: Patch) -> Program:
             if phase is None:
                 raise ValueError("unknown phase")
             phase["rate"] = edit.value
+        elif isinstance(edit, SetBeat):
+            if program.motion is None:
+                raise ValueError("a beat edit requires a motion declaration")
+            beat = edit.beat
+            beats = data["motion"]["beats"]
+            index = next((i for i, b in enumerate(beats)
+                          if b["phase"] == beat.phase and b["name"] == beat.name), None)
+            if index is not None:
+                beats[index] = beat.model_dump()
+            else:
+                index = next((i for i, b in enumerate(beats)
+                              if b["phase"] == beat.phase and b["t"] > beat.t), len(beats))
+                beats.insert(index, beat.model_dump())
         else:
             if edit.part not in parts:
                 raise ValueError("unknown part")
@@ -251,7 +367,7 @@ def apply(program: Program, patch: Patch) -> Program:
                 del parts[edit.part]
             else:
                 parts[edit.part][edit.op] = edit.value
-    result = Program.model_validate({**program.model_dump(), "parts": list(parts.values()), "phases": phases})
+    result = Program.model_validate({**data, "parts": list(parts.values()), "phases": phases})
     if recipes(result) == recipes(program):
         raise ValueError("no effective edit")
     return result
@@ -298,7 +414,15 @@ def recipes(program: Program) -> dict[str, str]:
     mounts = {p.id: bind(p) for p in program.parts}
     actions = []
     for phase in program.phases:
-        action = emit("motion/" + phase.id, rig, mounts[phase.target], phase.action, phase.words)
+        inputs = [rig, mounts[phase.target], phase.action, phase.words]
+        if program.motion is not None:
+            # The carry pose also depends on the held shape and socket during locomotion.
+            motion = program.motion
+            inputs.extend([
+                mounts[motion.part], motion.profile, motion.resolve_profile(pieces[motion.part].shape),
+                [b.model_dump(mode="json") for b in motion.beats if b.phase == phase.id],
+            ])
+        action = emit("motion/" + phase.id, *inputs)
         actions.append(emit("timing/" + phase.id, action, phase.seconds, phase.rate))
     if actions:
         sequence = emit("sequence", actions)

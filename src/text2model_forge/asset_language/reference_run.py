@@ -126,6 +126,12 @@ def build_reference(
         raise ValueError(
             f"unsupported reference-build components: {other or 'equipment layout'}"
         )
+    if program.motion is not None:
+        from .motion_score import resolve_beats
+
+        resolve_beats(program)
+        if not plant_walk:
+            raise ValueError("weapon scores require foot support")
     output.mkdir(parents=True, exist_ok=False)
     _save(output / "program.json", program.model_dump(mode="json"))
     points = json.loads(landmarks_path.read_text(encoding="utf-8-sig"))
@@ -221,6 +227,8 @@ def build_reference(
 
         try:
             clip, alignment = align_grip_hand(skinned, rig, clip, prop.socket, program=program)
+            if program.motion is not None:
+                clip.save(output / "score-base.npz")
             skinned, clip, closure = close_grip_hand(skinned, rig, clip, prop, program)
         except ValueError as exc:
             return checkpoint("grasp", [str(exc)])
@@ -229,6 +237,21 @@ def build_reference(
         if closure["finger_branches"] < 3 or closure["finger_closure"] == "unverified":
             return checkpoint("grasp", ["no verified finger separation and curl, inspect grip-hand.json"])
         _save(output / "grasped.glb", skinned)
+        if program.motion is not None:
+            from ..articulation.motion import clip_world
+            from .weapon_trace import measure
+            from .weapon_weights import refine_weapon_weights
+
+            frame = closure["grip_frame"]
+            early = measure(program, rig, clip_world(rig, clip), np.arange(clip.frames)/clip.fps,
+                            np.asarray(frame["offset_m"]), np.asarray(frame["shaft"]),
+                            height * PROP_HEIGHT_FRACTIONS[prop.shape])
+            early["evidence"] = "arm rehearsal with nominal prop length before support and export"
+            _save(output / "score-preview.json", early)
+            if early["reasons"]:
+                return checkpoint("weapon-path", early["reasons"])
+            skinned, weights = refine_weapon_weights(skinned, rig, prop.socket)
+            _save(output / "weapon-weights.json", weights)
 
     from .shell import inspect_shell
 
@@ -236,6 +259,7 @@ def build_reference(
         skinned, shell = inspect_shell(
             skinned, rig, closed="closed_helmet" in roots[0].protect,
             torso="closed_torso" in roots[0].protect,
+            articulated=program.motion is not None,
         )
     except ValueError as exc:
         return checkpoint("shell", [str(exc)])
@@ -329,6 +353,13 @@ def build_reference(
     if any(r.get("surface_collision") and not r["surface_collision"]["accepted_for_preview"]
            for r in cloth_reports):
         return checkpoint("cloth", ["cloth correction rejected"])
+    if program.motion is not None:
+        from .weapon_trace import read_path
+
+        path = read_path(program, asset, dense=True)
+        _save(output / "weapon-path.json", path)
+        if path["reasons"]:
+            return checkpoint("weapon-path", path["reasons"])
     _save(output / "asset.glb", asset)
     root = next(j.joint_id for j in rig.joints if j.parent_id is None)
     for label, in_place in (("actions", False), ("in-place", True)):

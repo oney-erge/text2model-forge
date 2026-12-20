@@ -71,6 +71,7 @@ def construct_socket_donor(program: Program, source: bytes, part_id: str):
 
 def replace_prop(program: Program, patch: Patch, source: bytes, donor: bytes, donor_program: Program, part_id: str):
     child = apply(program, patch)
+    patch.require_reusable_motion(program)
     old_parts = {part.id: part for part in program.parts}
     new_parts = {part.id: part for part in child.parts}
     offered = {part.id: part for part in donor_program.parts}
