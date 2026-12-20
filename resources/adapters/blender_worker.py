@@ -2702,7 +2702,7 @@ def _source_renders(
 SPECKS_AT_MOST = 0.02     # of all faces: small pieces that together are more than this are part of the picture
 
 
-def drop_fragments(*, minimum_fraction: float = 0.01) -> dict[str, object]:
+def drop_fragments(*, minimum_fraction: float = 0.01, specks_at_most: float | None = None) -> dict[str, object]:
     """Remove floating pieces smaller than a share of all faces, and keep every substantial part.
 
     Isosurface generators leave hundreds of specks around a model. Keeping only the largest component removes them
@@ -2711,6 +2711,9 @@ def drop_fragments(*, minimum_fraction: float = 0.01) -> dict[str, object]:
     Small pieces that together make more than SPECKS_AT_MOST of the faces are not specks: a skeleton warrior's ribs and
     finger bones were each under the threshold, dropping them failed the visual budget, and he could not be cleaned
     at all (18 December). They are kept, and the piece count decides.
+
+    ``specks_at_most`` raises that share for a mesh that never ships (a rigging copy of the generator's textured mesh): a
+    dwarf's body held 97% of the faces and 193 specks the other 2.7%, so all were kept and cleanup failed (19 December).
     """
     before = analyze_scene()
     total = int(before["faces"])
@@ -2725,7 +2728,7 @@ def drop_fragments(*, minimum_fraction: float = 0.01) -> dict[str, object]:
             small_faces += sum(len(component) for component in _face_components(bm) if len(component) < threshold)
         finally:
             bm.free()
-    kept_small_pieces = small_faces > SPECKS_AT_MOST * total
+    kept_small_pieces = small_faces > (SPECKS_AT_MOST if specks_at_most is None else specks_at_most) * total
     for obj in list(_mesh_objects()):
         bm = bmesh.new()
         try:
@@ -2914,7 +2917,10 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
                 repair = keep_largest_component(weld_distance=weld_distance)
         elif component_policy == "drop_fragments":
             with _timed("drop_fragments") as span:
-                repair = drop_fragments()
+                specks = parameters.get("specks_at_most")
+                if specks is not None and not 0 <= float(specks) <= 0.1:
+                    raise ValueError("specks_at_most must be between zero and 0.1")
+                repair = drop_fragments(specks_at_most=None if specks is None else float(specks))
                 span["removed_components"] = repair["removed_components"]
         elif component_policy == "none":
             winding_before = analyze_scene()

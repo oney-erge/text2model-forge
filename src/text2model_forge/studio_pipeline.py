@@ -459,6 +459,8 @@ _ISOSURFACE_BACKENDS = {"hunyuan3d"}
 # on it unless a retry happened to choose this repair, which passed at these values (19 December). The same gates apply.
 _CARRIER_VOXEL_FRACTION = 0.008
 _CARRIER_VOXEL_FACES = 150_000
+# A carrier never ships, so its specks may be more of the mesh than a delivered one's before they count as real parts.
+_CARRIER_SPECKS_AT_MOST = 0.05
 
 
 def _voxel_fraction_for(target_faces: int) -> float:
@@ -4830,6 +4832,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                 "manifold_policy": manifold_policy,
                 "voxel_fraction": voxel_fraction,
                 "voxel_target_faces": voxel_target_faces,
+                **({"specks_at_most": _CARRIER_SPECKS_AT_MOST} if carrier else {}),
                 # Every attempt cleans the same input mesh: its renders are made once.
                 "source_render_cache": str(self.store.run_root(run.run_id) / "render_cache"),
                 "maximum_material_change_fraction_remeshed": settings.get(
