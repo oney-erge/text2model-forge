@@ -38,7 +38,7 @@ The following experiments used the existing development assets on 19 December 20
 
 The Unity warrior report measures a 2.667-second walk, 16 bones and movement of its skin. The grip gap and relative grip angle were both zero at the sampled times. Blender separately measured a maximum gap of 15 nm across 81 frames on the axe and staff versions. Those results establish the rigid attachment and retiming for this development asset. The original source was textured with TRELLIS.2 and its hand locations were measured during the earlier hybrid experiment.
 
-The current Studio runtime preserves preview artifacts under `studio/programs/<id>/revisions` and a single selected revision in `head.json`. It uses the Studio workspace lock and a generation counter. A typed D0 snapshot can be retained from a matching run. An imported interval is pinned to its exact input GLB and program hash, and every successful scoped edit publishes a new selected revision.
+The current Studio runtime preserves preview artifacts under `studio/programs/<id>/revisions` and a single selected revision in `head.json`. It uses the Studio workspace lock and a generation counter. A typed D0 snapshot can be retained from a matching run. An imported interval is pinned to its exact input GLB and program hash, and every successful scoped edit publishes a new selected revision. The browser fetched the GLB's embedded images as blob URLs, which the page's content security policy rejected. Allowing those connections on model-viewer pages restored the colors in the running Studio.
 
 ## First assignment
 

@@ -2671,7 +2671,8 @@ def build_server(
                 "Content-Security-Policy",
                 "default-src 'self'; img-src 'self' data: blob:; style-src 'unsafe-inline'; "
                 "form-action 'self'; frame-ancestors 'none'"
-                + ("; script-src 'self' 'wasm-unsafe-eval'" if model_viewer else ""),
+                # GLTFLoader fetches embedded image buffers as same-origin blob URLs.
+                + ("; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob:" if model_viewer else ""),
             )
             self.end_headers()
 

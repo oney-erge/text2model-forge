@@ -156,8 +156,9 @@ def test_program_project_http_create_edit_and_undo(studio):
     assert _post(studio, "/programs", fields)[0] == 303
     project = ProgramProject(studio.store.workspace, "chest")
     parent = project.show()
-    code, page, _ = _get(studio, "/programs/chest")
+    code, page, headers = _get(studio, "/programs/chest")
     assert code == 200 and "Build revision" in page and "<model-viewer" in page
+    assert "connect-src 'self' blob:" in headers["Content-Security-Policy"]
     edit = {"csrf": studio.csrf, "generation": "0",
             "patch": (root / "red-lid.edit").read_text(encoding="utf-8")}
     assert _post(studio, "/programs/chest/edit", edit)[0] == 303
@@ -1183,11 +1184,13 @@ def test_webgl_viewer_is_served_same_origin_and_loaded_only_for_models(studio):
     _, page, headers = _get(studio, "/")
     assert script not in page
     assert "default-src 'self'" in headers["Content-Security-Policy"]
+    assert "connect-src" not in headers["Content-Security-Policy"]
     _post(studio, "/demo", {"csrf": studio.csrf})
     run_id = _only_run_id(studio)
-    _, page, _ = _get(studio, f"/run/{run_id}")
+    _, page, headers = _get(studio, f"/run/{run_id}")
     assert f'<script type=module src="{script}">' in page
     assert "<model-viewer " in page
+    assert "connect-src 'self' blob:" in headers["Content-Security-Policy"]
 
 
 def test_run_page_embeds_the_polling_script_only_while_busy(studio):
