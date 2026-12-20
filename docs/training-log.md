@@ -7,6 +7,30 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**19 December, evening: P5.1, T1 with damaged training copies. No run passes, and the copies did not help the warrior.**
+Recipe `t1-d4b` (4,000 steps, seeds 0 and 1) on a private copy of D4 v1.2. Validation points are now the same for every
+seed. The damaged copies (`forge_motion.t1_degrade`: fused handle, holes in the weapon, cloth on the weapon) have sizes
+chosen on the day, not yet reviewed.
+
+| Run | Step 4,000 on validation statues: weapons found, body called rigid | Step the selection rule takes | Warrior sword found, mean (range) of ten point samples | Warrior body called rigid, mean (range) | Of the body: called mounted |
+| --- | --- | --- | --- | --- | ---: |
+| control, seed 0 | 88%, 11.0% | 500 (7% weapons) | 78% (44-100) | 45% (19-82) | 40% |
+| control, seed 1 | 88%, 9.5% | 4,000 | 49% (24-65) | 79% (51-97) | 79% |
+| damaged, seed 0 | 89%, 10.3% | 500 (23% weapons) | 89% (66-100) | 76% (62-86) | 70% |
+| damaged, seed 1 | 90%, 11.3% | 3,000 (85% weapons) | 70% (54-81) | 80% (70-88) | 77% |
+
+Damaged seed 1 at its selected step, read once: sword 48%, body 8.0%. The historical control rerun (seed 0) swung from
+17% to 92% of the warrior's body between checkpoints.
+
+- **The warrior's body is called `rigid_mounted`, hardly ever `rigid_held`** (held: 0.1-5%). Training labels 17% of the
+  points of source A and 12% of source B `rigid_mounted` (parts that follow one joint). The warrior is in plate armour.
+- **One reading of the warrior is noise.** The same checkpoint reads 19% to 82% wrongly rigid across point samples.
+- **The selection rule can take an untrained model:** when every later step misses 10% by a little, step 500 qualifies.
+
+Decision: do not adopt the damaged copies. Before another T1 run the reviewer should decide whether armour called
+mounted counts as the body called rigid, have the gate average the warrior over several point samples, and give the
+selection rule a floor for weapons found. These are definitions and were not changed here.
+
 **16 December, late: why it does not work yet (no GPU).** W2 seed 1 and the caches, measured on the CPU:
 
 - **How often training shows a clip.** 4.9 clips a step (the 24,000-token budget, not the batch of 8, sets it), 246,000 a run. People clips 4.0 times on
