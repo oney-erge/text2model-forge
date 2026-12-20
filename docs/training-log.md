@@ -40,7 +40,7 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   **65 of the 75 development sentences (87%), 66 (88%) when it may only choose among the actions the body is offered, and
   the right one is always among its top three.** Trained on the captions alone it names 58 (77%); on the 9B's sentences
   alone 58-61. The go was 85%; the 9B reads 93%. Built into the code as `forge_motion.reader_small` (`SmallReader.ask` has the
-  signature of the 9B's call, so `read_request` and the wording exam run on it unchanged; 8,000 words of tests, each
+  signature of the 9B's call, so `read_request` and the wording exam run on it unchanged; seven tests, each
   removal caught). Open: its multi-step requests, and the same exam through T2 (queued beside the 9B's).
 - **The exam's rules agree with the training clips**, so a failed try is the model's fault: of the 56 cells with a rule,
   50 pass at least 95% of their own training clips and only people's jump is low (62%). The other 57 of 113 cells have no
