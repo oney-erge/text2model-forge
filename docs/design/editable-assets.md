@@ -22,9 +22,27 @@ flowchart TD
 
 A mage can use both branches in one revision. Keep the original image as the visual target even when making the staff separately. A crate can go from assembly directly to export. The same part ID identifies what the user selected before generation, after a remesh and in the game.
 
+## Implementation results
+
+The following experiments used the existing development assets on 19 December 2026. Local evidence is in `outputs/forge-holistic` beside the repository. The model training runs use another checkout.
+
+| Experiment | Result | Remaining work |
+| --- | --- | --- |
+| Grounded procedural walk | Blender evaluated 833 samples at rate 1 and 648 at rate 1.3. Both advanced 2.079 m, with at least two contacts and maximum stance slip below 0.08 mm. | The live D7 worker still needs to consume the typed phases. |
+| Persistent editor | Built the chest and six armoured character revisions, checked scope and reopened the saved projects through the CLI and Studio. Stale generation tests passed. | Adopt a full D0 run with automatic bindings and verified texture regions. |
+| 45-joint transfer | The original mesh, texture, skin and dive remain in the GLB. The imported rig has labelled chains and aligned transforms. A reach adjustment and three corrections of the skinned soles reduced stance drift to micrometers in the sampled walks. | The source model is a simplified development asset. The worst surface penetration is about 4.8 mm and the full flight has a 70.5 mm sole target error during its performance. Do not qualify a new rig on these measurements. |
+| Bound hybrid warrior | Changed the original two-second walk to 2.667 seconds, then replaced the axe with a staff from a prepared donor. Both retain the original body and motion keys. | Generate the next body with explicit part identities and acquire a new prop automatically. |
+| Bound robot | Verified the requested 0.55 m/s against three rate candidates. The stored revision achieved 0.5475 m/s from an original 0.7300 m/s, preserving the other four clips. | Test the planner and more speed requests on a reserved set. |
+| Unity | Unity 6000.5.3f1 imported five dragon clips in both root modes and the edited hybrid warrior. Each clip was sampled at 61 times with skin movement, duration and root travel checked. | Verify transitions, runtime controls and additional bodies. Unreal playback remains untested. |
+| FBX conversion | Each of the five dragon actions exported to its own FBX and reimported in Blender with 34 bones, the original duration and 13 materials. | Verify material rendering and native Unreal playback. |
+
+The Unity warrior report measures a 2.667-second walk, 16 bones and movement of its skin. The grip gap and relative grip angle were both zero at the sampled times. Blender separately measured a maximum gap of 15 nm across 81 frames on the axe and staff versions. Those results establish the rigid attachment and retiming for this development asset. The original source was textured with TRELLIS.2 and its hand locations were measured during the earlier hybrid experiment.
+
+The current Studio runtime preserves preview artifacts under `studio/programs/<id>/revisions` and a single selected revision in `head.json`. It uses the Studio workspace lock and a generation counter. A typed D0 snapshot can be retained from a matching run. An imported interval is pinned to its exact input GLB and program hash, and every successful scoped edit publishes a new selected revision.
+
 ## First assignment
 
-G0 has one deliverable, a two-second grounded walk from the saved flight program. This isolates a language and motion failure without changing the body, model weights or Studio settings. A second person can reserve the [evaluation cases](#deciding-what-generalizes) independently.
+G0 began with a two-second grounded walk from the saved flight program. This isolates a language and motion failure without changing the body, model weights or Studio settings. The grounded preview now passes. Use the regression and finish the connection to the live D7 worker. Reserve the [evaluation cases](#deciding-what-generalizes) independently.
 
 From the checkout root in PowerShell 7 with the development environment active, run the [walk edit](../../examples/asset-language/flight/walk-only.edit) against the [original program](../../examples/asset-language/flight/dragon.forge). Confirm the imported package belongs to this checkout if several are installed.
 
@@ -40,7 +58,11 @@ $code = $LASTEXITCODE
 Write-Output "$work (preview exit $code)"
 ```
 
-With this fixture at `b3b6b48`, `edit.json` reports `intent_only` for child revision `6c07ed37...` and proposes reusing the shape, paint, rig and bindings. Preview exits 2 with `expected takeoff, fly and land in order, optionally walking before and after`. The sequence edit replaces the flight in the original brief with a walk. The phase ID `crossing` differs from the verb `walk` to catch code that infers an action from a name.
+With this fixture at `b3b6b48`, `edit.json` reported `intent_only` for child revision `6c07ed37...` and proposed reusing the shape, paint, rig and bindings. Preview exited 2 with `expected takeoff, fly and land in order, optionally walking before and after`. The sequence edit replaces the flight in the original brief with a walk. The phase ID `crossing` differs from the verb `walk` to catch code that infers an action from a name. The current preview should exit 0 and write the GLB. Verify it in Blender using the independent JSON program.
+
+```powershell
+blender --background --factory-startup --offline-mode --python-exit-code 12 -P scripts/check_flight_glb.py -- "$work/walk.glb" --program "$work/walk.forge.json"
+```
 
 1. Turn this into a regression in [the language tests](../../tests/test_asset_language.py) and [the preview tests](../../tests/test_flight_preview.py). First record the existing failure. Prove separately that the motion handoff loses information. Compile two valid programs with identical phase IDs and durations, one walking and one waiting. The receiving code must distinguish their actions even if the free text is identical.
 2. In [program.py](../../src/text2model_forge/asset_language/program.py), retain the original `Phase` through execution. `Program.performance()` currently puts the asset ID in `MotionProgram.action` and only the ID and fractional times in each `MotionPhase`. Add a typed companion per phase, keyed by program revision and phase ID. Carry action, target ID, words, seconds, rate, required roles, expected contacts and checks. Preserve old serialized files. Convert phase IDs longer than the motion name limit with a reversible table or reject them explicitly. Never truncate two IDs to the same name.
@@ -101,6 +123,34 @@ Extend Studio's typed contracts with a versioned field that old runs can omit. O
 
 Compare exact hashes for reused buffers. Repacking can move bytes, so also compare decoded geometry, topology, texels and tracks in common coordinates. If the order changed, keep the affected check unresolved until the correspondence has been verified. Reopen a saved revision in a fresh process, replay its patch chain, undo it and compare the selected artifacts to their stored hashes.
 
+### Bound imports
+
+The existing interval and material readers can edit an imported GLB within a persistent project. The binding must name the exact source hash and program revision. Retiming preserves the original binary and changes the selected clock. A prepared rigid prop replacement copies its mesh, materials and embedded texture buffers to the assembly and retains all previous animation channels. The prop must already be aligned at the named socket.
+
+To reproduce the textured warrior trial, set `$source` and `$donor` to the two saved GLBs from the earlier [hybrid experiment](../asset-language.md#textured-equipment-experiment). Use `warrior.glb` and `warrior-staff.glb` from its prepared assembly folder. Their grip placements were reviewed during that experiment.
+
+```powershell
+$e = 'examples/asset-language/hybrid'
+$workspace = Join-Path ([IO.Path]::GetTempPath()) (New-Guid)
+New-Item -ItemType Directory $workspace | Out-Null
+$program = python -m text2model_forge program compile "$e/warrior.forge" | ConvertFrom-Json
+$binding = @{
+    kind = 'interval'; revision = $program.revision
+    source_sha256 = (Get-FileHash -LiteralPath $source).Hash.ToLowerInvariant()
+    phase = 'march'; clip = 'walk'; start_s = 0.0; end_s = 2.0
+}
+$binding | ConvertTo-Json | Set-Content "$workspace/binding.json" -Encoding utf8NoBOM
+python -m text2model_forge program project --workspace $workspace --id warrior import "$e/warrior.forge" $source "$workspace/binding.json"
+@("from $($program.revision)", 'rate march 0.75') | Set-Content "$workspace/slower.edit" -Encoding utf8
+$edited = python -m text2model_forge program project --workspace $workspace --id warrior edit "$workspace/slower.edit" --generation 0 | ConvertFrom-Json
+python -m text2model_forge program edit "$e/warrior.forge" "$e/warrior-staff.edit" --out "$workspace/donor.program.json"
+@("from $($edited.receipt.revision)", 'shape weapon staff', 'paint weapon "walnut and turquoise"') | Set-Content "$workspace/staff.edit" -Encoding utf8
+python -m text2model_forge program project --workspace $workspace --id warrior replace "$workspace/staff.edit" --part weapon --donor $donor --donor-program "$workspace/donor.program.json" --generation 1
+python -m text2model_forge program project --workspace $workspace --id warrior export --generation 2 --out "$workspace/warrior.glb"
+```
+
+Inspect the stored receipts and open the GLB in Studio. Use the [hybrid Blender reader](../../scripts/hybrid_equipment/stills.py) on the exported file to verify the hand parent, scale and grip at every sampled frame. An import with one interval binding can optimize a forward speed when the binding identifies the measured joint. For the [saved robot](../asset-language.md#studio-and-motion), import its program, GLB and interval JSON, then run `program project --workspace $workspace --id robot speed 0.55 --generation 0`. The current candidate set is the existing timing optimizer's three rates.
+
 ## Movement on another body
 
 First transfer the movement to a known skeleton, then ask Forge to identify its joints automatically. Fit a skeleton to a newly generated surface only after those tests pass. Testing all three operations at once can make a bad shoulder weight look like a bad flight algorithm.
@@ -111,6 +161,18 @@ First transfer the movement to a known skeleton, then ask Forge to identify its 
 | Archived 45-joint textured dragon | Develop the adapter on a different skeleton. Compare a reviewed role map with the automatic proposal on the same file. | An added walk and flight. The original dive, skin and material stay intact. |
 | 99-joint dragon from Mesh2Motion | Use for an automatic challenge after freezing the adapter. Its inspected structure makes it a development case. | No new code or hand mapping. A refusal is a coverage miss. Use separate native motions only for comparison. |
 | Fresh textured reconstruction | Test the complete D1 through D10 path on a previously unused concept. | Verify actual rig fitting, weights, transfer and playback separately. An unskinned input must first go to rigging. |
+
+The transfer command now accepts a normalized articulation specification and a matching embedded GLB. It derives chains from groups and parent relations, checks the inverse binds, estimates sole patches from skin weights and appends the new animation. A grounded action can use the same solver on four-legged rigs without wing roles.
+
+```powershell
+$out = Join-Path ([IO.Path]::GetTempPath()) (New-Guid)
+New-Item -ItemType Directory $out | Out-Null
+$archive = '../outputs/forge-motion-hf-submission/model/examples'
+python -m text2model_forge program transfer examples/asset-language/flight/dragon.forge --source "$archive/dragon-textured.glb" --rig "$archive/dragon.json" --out "$out/transfer.glb" > "$out/transfer.json"
+blender --background --factory-startup --offline-mode --python-exit-code 12 -P scripts/check_transfer_glb.py -- "$archive/dragon-textured.glb" "$out/transfer.glb" "$archive/dragon.json" --out "$out/playback.json"
+```
+
+The next adapter should handle the inspected 99-joint skeleton's rotated bind frames, extra root above its hips, toes and branching wing fingers. Reconstruct the original mesh in its rest frame and prove the inverse transform before solving. Identify the effector from its semantic foot role even when toe joints follow it. The current importer refuses the nonaligned rig. The Blender reader reports the result as a diagnostic because a matching joint trajectory can still have a deformed or penetrating surface.
 
 The saved 34 and 45 joint models have three common joint names and no identical named parent-child edges. The ratio of the spans between wing hands is 4.28. The ratio of front to rear foot spacing is 2.06. One scale factor cannot reproduce both. Measure the actual links and contact sites of the target.
 
@@ -199,6 +261,28 @@ Use [glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html) for th
 | Independent read | Decode the GLB, validate it and sample the imported object in Blender. Compare bind, textures, animation and world-space contacts. | Missing primitives, unexpected root transform, unresolved UVs or invalid skin. |
 | Unity | Start from [the animated GLB project](../asset-language.md#import-in-unity) with its pinned package. Extend its character-specific checks to read the manifest. Inspect [glTFast import results](https://docs.unity3d.com/Packages/com.unity.cloud.gltfast@6.14/manual/ImportEditor.html). | Sprite tests, compiling the script or a license exit leave playback unverified. |
 | Unreal | Make a skeletal FBX and separate animation files for the same skeleton. Use [Epic's FBX workflow](https://dev.epicgames.com/documentation/en-us/unreal-engine/fbx-animation-pipeline-in-unreal-engine). Match each imported sequence and material to the manifest. | A Blender reimport only verifies the conversion. Record native results separately. |
+
+For the tested Unity import, generate a named clip package and stage a clean project. Use the licensed Unity Editor matching the version in `examples/asset-language/unity/ProjectSettings/ProjectVersion.txt`.
+
+```powershell
+$out = Join-Path ([IO.Path]::GetTempPath()) (New-Guid)
+New-Item -ItemType Directory $out | Out-Null
+$program = 'examples/asset-language/flight/dragon.forge'
+python -m text2model_forge program preview --flight $program --out "$out/dragon.glb"
+python -m text2model_forge program clips $program --source "$out/dragon.glb" --clip sea_drake --root body --out "$out/actions.glb" > "$out/actions.json"
+& ./examples/asset-language/unity/Stage-ForgeActions.ps1 -Glb "$out/actions.glb" -Manifest "$out/actions.json" -Destination "$out/Unity"
+```
+
+With `$editor` set to the Unity executable, start the Editor in batch mode. Repeat from a new folder with `--in-place` on the clip extraction command. The importer writes `Evidence/actions-import.json`. Open `Assets/ForgeActions.unity` to select and preview the independent actions.
+
+```powershell
+$arguments = '-batchmode -nographics -quit -projectPath "' + "$out/Unity" + '" -executeMethod ForgeActions.Import -logFile "' + "$out/Unity.log" + '"'
+$process = Start-Process -FilePath $editor -ArgumentList $arguments -PassThru -Wait -WindowStyle Hidden
+if ($process.ExitCode) { throw "Unity returned $($process.ExitCode)" }
+Get-Content "$out/Unity/Evidence/actions-import.json"
+```
+
+The current importer measures the requested clip duration, movement of joints and sampled baked skin, and actual horizontal travel. For a prepared hybrid attachment, the manifest can specify `attachment_part` and `attachment_socket`. The same reader verifies their relative transform through the renamed or retimed clip. Its scene player selects individual actions. Gameplay transitions, collision-safe weapon swaps and native rendering are separate verification tasks.
 
 First verify a basic walk, then use the chest, the edited biped, the textured equipment and the transferred dragon. Import into a clean project and compare with the measurements required by the source revision. Check handedness with an asymmetric item, measure height and distance in meters, confirm skin displacement and inspect unlit and lit surfaces. Include a deliberate missing clip and a wrong material as controls.
 

@@ -237,10 +237,25 @@ ActionPredicate = Annotated[
 ]
 
 
+AuthoredAction = Literal["walk", "run", "stop", "jump", "raise", "swing", "open", "close", "wait", "takeoff", "fly", "land"]
+
+
+class PhaseIntent(StrictModel):
+    """Original typed instruction. Contact requirements are intent until resolved by a solver."""
+
+    action: AuthoredAction
+    target: str = Field(min_length=1, max_length=48)
+    words: str = Field(min_length=1, max_length=400)
+    seconds: float = Field(gt=0, le=300, allow_inf_nan=False)
+    rate: float = Field(ge=0.5, le=1.5, allow_inf_nan=False)
+    checks: list[str] = Field(min_length=1)
+
+
 class MotionPhase(StrictModel):
-    name: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=48)
     start_fraction: float = Field(ge=0, le=1, allow_inf_nan=False)
     end_fraction: float = Field(ge=0, le=1, allow_inf_nan=False)
+    intent: PhaseIntent | None = None
 
     @model_validator(mode="after")
     def ordered(self) -> "MotionPhase":
@@ -260,9 +275,23 @@ class MotionProgram(StrictModel):
     style: list[str] = Field(default_factory=list, max_length=8)
     loop: bool = False
     in_place: bool = False
+    program_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
     def validate_contacts(self) -> "MotionProgram":
         if any(contact.end_seconds > self.duration_seconds for contact in self.contacts):
             raise ValueError("contact extends beyond the motion")
+        if self.program_revision is not None:
+            if not self.phases or len({p.name for p in self.phases}) != len(self.phases):
+                raise ValueError("authored motion requires unique phases")
+            previous = 0.0
+            for phase in self.phases:
+                if phase.intent is None or not math.isclose(phase.start_fraction, previous, abs_tol=1e-9):
+                    raise ValueError("authored phases require contiguous intent")
+                duration = (phase.end_fraction - phase.start_fraction) * self.duration_seconds
+                if not math.isclose(duration, phase.intent.seconds / phase.intent.rate, abs_tol=1e-8):
+                    raise ValueError("phase clock differs from authored intent")
+                previous = phase.end_fraction
+            if not math.isclose(previous, 1.0, abs_tol=1e-9):
+                raise ValueError("authored phases do not cover the motion")
         return self

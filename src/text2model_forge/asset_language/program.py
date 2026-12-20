@@ -13,7 +13,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, StrictFloat, TypeAdapter, model_validator
 
 from ..articulation.behaviour import BEHAVIOUR_PART_KIND, Behaviour, behaviour_owner
-from ..articulation.contracts import MotionPhase, MotionProgram, Part
+from ..articulation.contracts import AuthoredAction, MotionPhase, MotionProgram, Part, PhaseIntent
 from ..schemas import StrictModel
 
 Id = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_.-]{0,47}$")]
@@ -24,7 +24,7 @@ Seconds = Annotated[StrictFloat, Field(ge=0.01, le=300, allow_inf_nan=False)]
 Scalar = Annotated[StrictFloat, Field(ge=-1000, le=1000, allow_inf_nan=False)]
 Vector = tuple[Scalar, Scalar, Scalar]
 Kind = Literal["skin", "static", "rigid_held", "rigid_mounted", "rigid_jointed", "cloth", "rod"]
-Action = Literal["walk", "run", "stop", "jump", "raise", "swing", "open", "close", "wait", "takeoff", "fly", "land"]
+Action = AuthoredAction
 BEHAVIOUR = TypeAdapter(Behaviour)
 
 
@@ -136,20 +136,34 @@ class Program(StrictModel):
     def revision(self) -> str:
         return key(self.model_dump(mode="json"))
 
-    def performance(self, rig_sha256: str) -> MotionProgram:
+    def motion_phases(self) -> tuple[list[MotionPhase], float]:
         if not self.phases:
             raise ValueError("no performance requested")
         ends = [0.0]
         for p in self.phases:
             ends.append(ends[-1] + p.seconds / p.rate)
+        phases = [
+            MotionPhase(
+                name=p.id,
+                start_fraction=ends[i] / ends[-1],
+                end_fraction=ends[i + 1] / ends[-1],
+                intent=PhaseIntent(
+                    action=p.action, target=p.target, words=p.words,
+                    seconds=p.seconds, rate=p.rate, checks=CHECKS[p.action],
+                ),
+            )
+            for i, p in enumerate(self.phases)
+        ]
+        return phases, ends[-1]
+
+    def performance(self, rig_sha256: str) -> MotionProgram:
+        phases, duration = self.motion_phases()
         return MotionProgram(
             rig_sha256=rig_sha256,
-            action=self.asset,
-            duration_seconds=ends[-1],
-            phases=[
-                MotionPhase(name=p.id, start_fraction=ends[i] / ends[-1], end_fraction=ends[i + 1] / ends[-1])
-                for i, p in enumerate(self.phases)
-            ],
+            action=phases[0].intent.action if len(phases) == 1 else "sequence",
+            duration_seconds=duration,
+            phases=phases,
+            program_revision=self.revision,
         )
 
 
@@ -304,6 +318,7 @@ def compile_program(program: Program, parent: Program | None = None) -> dict:
         "revision": program.revision,
         "parent": parent.revision if parent else None,
         "program": program.model_dump(mode="json"),
+        "motion_phases": [phase.model_dump(mode="json") for phase in program.motion_phases()[0]] if program.phases else [],
         "recipes": after,
         "build": [k for k in after if before.get(k) != after[k]],
         "reuse": [k for k in after if before.get(k) == after[k]],

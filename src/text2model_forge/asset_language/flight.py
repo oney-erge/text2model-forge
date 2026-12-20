@@ -128,18 +128,21 @@ def _rotations(matrices):
     return q
 
 
-def _animate(scene, phases):
+def _animate(scene, motion_phases):
     from .flight_motion import pose
 
+    phases = [(p.intent.action, p.intent.seconds, p.intent.rate) for p in motion_phases]
+    frequency = 180 if len(phases) == 1 and phases[0][0] == "walk" else 60
     duration = 0.0
     intervals, times = [], [0.0]
-    for beat, (action, seconds, rate) in zip(scene.program.phases, phases):
+    for beat, (action, seconds, rate) in zip(motion_phases, phases):
         end = duration + seconds / rate
         intervals.append(
-            {"phase": beat.id, "action": action, "start": duration, "end": end}
+            {"phase": beat.name, "action": action, "target": beat.intent.target,
+             "start": duration, "end": end}
         )
         times.extend(
-            np.linspace(duration, end, math.ceil((end - duration) * 60 - 1e-8) + 1)[1:]
+            np.linspace(duration, end, math.ceil((end - duration) * frequency - 1e-8) + 1)[1:]
         )
         duration = end
     frames = [pose(t, phases) for t in times]
@@ -160,9 +163,13 @@ def _animate(scene, phases):
             tracks[name, "translation"] = matrix[:, :3, 3]
         tracks[name, "rotation"] = _rotations(r)
     scene.animate(times, tracks)
-    scene.doc["animations"][0]["extras"] = {"intervals": intervals}
+    intent = [phase.model_dump(mode="json") for phase in motion_phases]
+    scene.doc["animations"][0]["extras"] = {"intervals": intervals, "motion_phases": intent,
+                                            "program_revision": scene.program.revision}
     return {
         "intervals": intervals,
+        "motion_phases": intent,
+        "sample_rate": frequency,
         "samples": len(times),
         "duration_seconds": duration,
         "forward_m": float(np.ptp(world["body"][:, 2, 3])),
@@ -172,7 +179,8 @@ def _animate(scene, phases):
 
 def preview(program: Program, source: bytes | None = None):
     parts = _parts(program)
-    phases = [(beat.action, beat.seconds, beat.rate) for beat in program.phases]
+    motion_phases = program.motion_phases()[0] if program.phases else []
+    phases = [(beat.intent.action, beat.intent.seconds, beat.intent.rate) for beat in motion_phases]
     if phases:
         from .flight_motion import validate
 
@@ -195,6 +203,6 @@ def preview(program: Program, source: bytes | None = None):
         "triangles": scene.doc["asset"]["extras"]["triangles"],
     }
     if phases:
-        report.update(_animate(scene, phases))
+        report.update(_animate(scene, motion_phases))
     data = scene.pack()
     return data, {**report, "sha256": hashlib.sha256(data).hexdigest()}

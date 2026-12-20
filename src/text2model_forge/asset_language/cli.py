@@ -11,6 +11,51 @@ from pathlib import Path
 def register(subparsers) -> None:
     group = subparsers.add_parser("program", help="author, inspect and preview experimental .forge programs")
     verbs = group.add_subparsers(dest="verb", required=True)
+    transfer = verbs.add_parser("transfer", help="append a calculated winged performance to a verified skinned GLB")
+    transfer.add_argument("program", type=Path)
+    transfer.add_argument("--source", type=Path, required=True)
+    transfer.add_argument("--rig", type=Path, required=True)
+    transfer.add_argument("--out", type=Path, required=True)
+    clips = verbs.add_parser("clips", help="append separate callable phases to an authored animation")
+    clips.add_argument("program", type=Path)
+    clips.add_argument("--source", type=Path, required=True)
+    clips.add_argument("--clip", required=True)
+    clips.add_argument("--root")
+    clips.add_argument("--horizontal-axes", choices=("xz", "xy"), default="xz")
+    clips.add_argument("--in-place", action="store_true")
+    clips.add_argument("--out", type=Path, required=True)
+    project = verbs.add_parser("project", help="store editable previews and revision history in a Studio workspace")
+    project.add_argument("--workspace", type=Path, required=True)
+    project.add_argument("--id", required=True)
+    operations = project.add_subparsers(dest="operation", required=True)
+    create = operations.add_parser("create")
+    create.add_argument("program", type=Path)
+    create.add_argument("--backend", choices=("blockout", "armour", "flight"), default="blockout")
+    create.add_argument("--studio-run", help="retain the full D0 specification from a matching Studio run")
+    imported = operations.add_parser("import")
+    imported.add_argument("program", type=Path)
+    imported.add_argument("source", type=Path)
+    imported.add_argument("binding", type=Path)
+    operations.add_parser("show")
+    edit = operations.add_parser("edit")
+    edit.add_argument("patch", type=Path)
+    ask_project = operations.add_parser("ask")
+    ask_project.add_argument("request")
+    select = operations.add_parser("select")
+    select.add_argument("revision")
+    undo = operations.add_parser("undo")
+    redo = operations.add_parser("redo")
+    export = operations.add_parser("export")
+    export.add_argument("--out", type=Path, required=True)
+    speed = operations.add_parser("speed", help="optimize a bound walking interval against a target speed")
+    speed.add_argument("target", type=float)
+    replace = operations.add_parser("replace", help="replace a bound rigid prop with a socket-ready donor asset")
+    replace.add_argument("patch", type=Path)
+    replace.add_argument("--part", required=True)
+    replace.add_argument("--donor", type=Path, required=True)
+    replace.add_argument("--donor-program", type=Path, required=True)
+    for command in (edit, ask_project, select, undo, redo, export, speed, replace):
+        command.add_argument("--generation", type=int, required=True)
     verbs.add_parser("schema", help="show the program, agent, patch and binding schemas")
     source = verbs.add_parser("from-spec", help="import the body and rigid equipment from a complete D0 spec")
     source.add_argument("spec", type=Path)
@@ -77,10 +122,104 @@ def _model():
     return LocalDeployStructuredClient(base_url=url), settings.get("studio.model")
 
 
+def draft_program(request: str, backend: str = "generic"):
+    from .program import Draft, Program
+
+    client, model = _model()
+    from .blockout import BoxDesign, preview
+
+    rules = (
+        "Describe the requested static box or hinged box in metres. A chest with a lid is hinged_box. "
+        "Pick sensible sizes if omitted. Give both colors in sRGB #rrggbb. Give the requested steps in "
+        "order with seconds and original words. Use 1 second per action if duration is omitted. "
+        "Use no steps for static. Use unsupported for other shapes."
+        if backend == "blockout"
+        else "Draft a version 1 Forge asset. Use one skin or static root with parent and socket null. "
+        "Every other part must have a parent ID and socket name. Use ordered phases with original words. "
+        "Use null for unspecified box geometry. Never invent evidence."
+    )
+    from .armour_design import RULES, ArmourDesign
+
+    if backend == "armour":
+        rules = RULES
+    if backend == "flight":
+        rules += (" The supported dragon constructor requires part body skin - - drake and "
+                  "part wings skin body shoulders membrane, both with hex colors. "
+                  "A walk alone is supported, or takeoff, fly, land with optional walks."
+                  " All actions target body. Do not represent unimplemented actions by changing their words.")
+    doc = client.request(
+        model=model,
+        response_model=ArmourDesign if backend == "armour" else BoxDesign if backend == "blockout" else Draft,
+        messages=[
+            {
+                "role": "system",
+                "content": rules,
+            },
+            {"role": "user", "content": request},
+        ],
+        temperature=0,
+        max_tokens=4096,
+    )
+    doc = doc.program(request) if backend in ("blockout", "armour") else Program.model_validate(doc.model_dump())
+    if backend == "blockout":
+        preview(doc)
+    return doc
+
+
 def _run(args):
-    from .program import Draft, Patch, Program, Proposal, apply, compile_program
+    from .program import Patch, Program, Proposal, apply, compile_program
     from .runtime import BINDING, execute
     from .syntax import ask, parse_patch, read
+
+    if args.verb == "clips":
+        from .clips import split
+
+        if args.out.suffix.lower() != ".glb":
+            raise ValueError("name a new GLB")
+        data, receipt = split(read(args.program), args.source.read_bytes(), clip=args.clip, root=args.root,
+                              horizontal_axes=args.horizontal_axes, in_place=args.in_place)
+        _write(args.out, data)
+        return receipt
+    if args.verb == "transfer":
+        from ..articulation.contracts import ArticulationSpec
+        from .transfer import preview
+
+        if args.out.suffix.lower() != ".glb":
+            raise ValueError("name a new GLB")
+        data, receipt = preview(read(args.program), args.source.read_bytes(),
+                                ArticulationSpec.model_validate_json(args.rig.read_bytes()))
+        _write(args.out, data)
+        return receipt
+    if args.verb == "project":
+        from .projects import ProgramProject
+
+        project = ProgramProject(args.workspace, args.id)
+        if args.operation == "create":
+            return project.create(read(args.program), args.backend, args.studio_run)
+        if args.operation == "import":
+            return project.import_bound(read(args.program), args.source.read_bytes(), BINDING.validate_json(args.binding.read_bytes()))
+        if args.operation == "show":
+            return project.show()
+        if args.operation == "edit":
+            return project.edit(parse_patch(args.patch.read_text(encoding="utf-8-sig")), args.generation)
+        if args.operation == "ask":
+            return project.ask(args.request, args.generation)
+        if args.operation == "speed":
+            return project.optimize_speed(args.target, args.generation)
+        if args.operation == "replace":
+            return project.replace_prop(parse_patch(args.patch.read_text(encoding="utf-8-sig")), args.donor.read_bytes(),
+                                        read(args.donor_program), args.part, args.generation)
+        if args.operation in ("undo", "redo"):
+            current = project.show()
+            destination = current["parent"] if args.operation == "undo" else (
+                current["children"][0] if len(current["children"]) == 1 else None
+            )
+            if destination is None:
+                raise ValueError("no unique revision to select; inspect history and use select")
+            return project.select(destination, args.generation)
+        if args.operation == "select":
+            return project.select(args.revision, args.generation)
+        return project.export(args.out, args.generation)
 
     if args.verb == "schema":
         return {
@@ -97,39 +236,8 @@ def _run(args):
         _write(args.out, doc.model_dump_json(indent=2).encode())
         return compile_program(doc)
     if args.verb == "draft":
-        client, model = _model()
-        from .blockout import BoxDesign, preview
-
-        rules = (
-            "Describe the requested static box or hinged box in metres. A chest with a lid is hinged_box. "
-            "Pick sensible sizes if omitted. Give both colors in sRGB #rrggbb. Give the requested steps in "
-            "order with seconds and original words. Use 1 second per action if duration is omitted. "
-            "Use no steps for static. Use unsupported for other shapes."
-            if args.blockout
-            else "Draft a version 1 Forge asset. Use one skin or static root with parent and socket null. "
-            "Every other part must have a parent ID and socket name. Use ordered phases with original words. "
-            "Use null for unspecified box geometry. Never invent evidence."
-        )
-        from .armour_design import RULES, ArmourDesign
-
-        if args.armour:
-            rules = RULES
-        doc = client.request(
-            model=model,
-            response_model=ArmourDesign if args.armour else BoxDesign if args.blockout else Draft,
-            messages=[
-                {
-                    "role": "system",
-                    "content": rules,
-                },
-                {"role": "user", "content": args.request},
-            ],
-            temperature=0,
-            max_tokens=4096,
-        )
-        doc = doc.program(args.request) if args.blockout or args.armour else Program.model_validate(doc.model_dump())
-        if args.blockout:
-            preview(doc)
+        backend = "armour" if args.armour else "blockout" if args.blockout else "generic"
+        doc = draft_program(args.request, backend)
         _write(args.out, doc.model_dump_json(indent=2).encode())
         return compile_program(doc)
     program = read(args.program)

@@ -183,7 +183,9 @@ def preview(program: Program) -> tuple[bytes, dict]:
             rotations = [[math.sin(a / 2), 0, 0, math.cos(a / 2)] for a in keys]
             channels.append({"sampler": len(samplers), "target": {"node": ids[target], "path": "rotation"}})
             samplers.append({"input": clock, "output": store(rotations, "VEC4"), "interpolation": "LINEAR"})
-        doc["animations"] = [{"name": program.asset, "samplers": samplers, "channels": channels}]
+        doc["animations"] = [{"name": program.asset, "samplers": samplers, "channels": channels,
+                              "extras": {"program_revision": program.revision,
+                                         "motion_phases": [phase.model_dump(mode="json") for phase in program.motion_phases()[0]]}}]
     doc["buffers"] = [{"byteLength": len(buf)}]
     result = _pack_glb(doc, buf)
     decoded, binary = _unpack_glb(result)

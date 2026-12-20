@@ -2153,12 +2153,22 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                         "source_evidence_id": evidence_id,
                     },
                 )
+            construction_metrics, construction_checks, construction_results = ({}, [], [])
+            if run.source_image and self._equipment_apart(run):
+                construction_metrics, construction_checks, construction_results = self._check_concept_requirements(
+                    run, qwen, [], image, alpha_preview, attempt_root,
+                    evidence_id=evidence_id, iteration=iteration,
+                    usable=equipment.conforms and quality.hard_requirements_satisfied,
+                )
+            construction_ok = self._construction_view_check(run, construction_results)
             metrics = _image_metrics(image)
             metrics.update(
                 {
+                    **construction_metrics,
                     "seed": actual_seed,
                     "iteration": iteration,
-                    "selectable": equipment.conforms and quality.hard_requirements_satisfied,
+                    "selectable": equipment.conforms and quality.hard_requirements_satisfied and construction_ok,
+                    "construction_view_ok": construction_ok,
                     "operation_id": "human_direct_qwen_image_prompt",
                     "workflow_strategy": "qwen_image_2512_manual_prompt_v1",
                     "concept_backend": "qwen_image_2512",
@@ -2220,6 +2230,14 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                     hard_requirements_satisfied=False,
                     request_human_review=True,
                 )
+            if construction_results:
+                self._record_concept_verdicts(run, stage, attempt_root, construction_checks,
+                                              construction_results, artifact=evidence_id)
+                review = self._apply_requirements(run, review, construction_results)
+            if not construction_ok:
+                review = review.model_copy(update={"recommended_evidence_id": None,
+                                                   "hard_requirements_satisfied": False,
+                                                   "request_human_review": True})
             stage.qwen_reviews.append(review)
             review_path = attempt_root / "qwen_review.json"
             _write_json(review_path, review.model_dump(mode="json"))
@@ -2499,6 +2517,16 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if artifact:
             self._selected(run, "D1", artifact)
 
+    def _construction_view_check(self, run: StudioRun, results: list) -> bool:
+        """Image-first separated equipment requires evidence of its absence on the body."""
+        if not run.source_image or not self._equipment_apart(run):
+            return True
+        required = {r.id for r in run.requirements if r.body_only and r.kind == "absent"}
+        if not required:
+            return run.stage("D0").metrics.get("equipment") != "apart"
+        observed = {r.requirement_id: r.result for r in results}
+        return all(observed.get(name) == "pass" for name in required)
+
     def _check_concept_requirements(
         self, run: StudioRun, qwen: Any, checks: list, image: Path, cutout: Path | None, folder: Path,
         *, evidence_id: str, iteration: int, usable: bool = True,
@@ -2629,12 +2657,14 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         requirement_metrics, check_results, requirement_results = self._check_concept_requirements(
             run, qwen, concept_checks, image, alpha_preview, attempt_root, evidence_id=evidence_id, iteration=iteration,
         )
+        construction_ok = self._construction_view_check(run, requirement_results)
         metrics = _image_metrics(image)
         metrics.update(
             {
                 **requirement_metrics,
                 "iteration": iteration,
-                "selectable": equipment.conforms and quality.hard_requirements_satisfied,
+                "selectable": equipment.conforms and quality.hard_requirements_satisfied and construction_ok,
+                "construction_view_ok": construction_ok,
                 "operation_id": labels["operation"],
                 "workflow_strategy": labels["strategy"],
                 "concept_backend": labels["backend"],
@@ -2704,6 +2734,13 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             self._record_concept_verdicts(run, stage, attempt_root, check_results, requirement_results,
                                           artifact=evidence_id)
             review = self._apply_requirements(run, review, requirement_results)
+        if not construction_ok:
+            review = review.model_copy(update={
+                "recommended_evidence_id": None,
+                "hard_requirements_satisfied": False,
+                "request_human_review": True,
+                "issues": [*review.issues, "The construction view has not established absence of the separately generated equipment."],
+            })
         stage.qwen_reviews.append(review)
         review_path = attempt_root / "qwen_review.json"
         _write_json(review_path, review.model_dump(mode="json"))
@@ -2728,7 +2765,10 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         stage.progress = 1
         stage.finished_at = utc_now()
         stage.state = "awaiting_review"
-        stage.message = labels["ready"]
+        stage.message = labels["ready"] if construction_ok else (
+            "The complete reference is preserved. Upload an empty-handed construction view or retry the concept "
+            "with the carried items removed before reconstructing the body."
+        )
         run.state = "awaiting_review"
         self.store.event(
             run,
@@ -3620,6 +3660,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                 usable=equipment_conformance.conforms and quality.hard_requirements_satisfied,
             )
             verdicts[evidence_id] = (check_results, wanted_results)
+            construction_ok = self._construction_view_check(run, wanted_results)
             metrics = _image_metrics(image)
             metrics.update(
                 {
@@ -3636,8 +3677,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                     # remains the only thing standing between a duplicated
                     # candidate and approval.
                     "selectable": (
-                        equipment_conformance.conforms and quality.hard_requirements_satisfied
+                        equipment_conformance.conforms and quality.hard_requirements_satisfied and construction_ok
                     ),
+                    "construction_view_ok": construction_ok,
                     "operation_id": correction.operation_id if correction else "regenerate_complete_asset",
                     "backdrop": backdrop,
                     "base_evidence_id": correction.base_evidence_id if correction else "",
@@ -4434,6 +4476,11 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if run.spec is None:
             raise RuntimeError("D2 requires the compiled specification")
         selected_concept = self._selected_evidence_path(run, "D1")
+        if (run.source_image and self._equipment_apart(run)
+                and run.stage("D0").metrics.get("equipment") == "apart"
+                and self._selected_evidence(run, "D1").metrics.get("construction_view_ok") is not True):
+            raise ValueError("The selected reference has no verified empty-handed construction view. "
+                             "Return to D1 and upload or regenerate the body view before adding separate equipment.")
         attempt_overrides = self._begin(run, "D2", "Turning the approved concept image into 3D geometry.")
         attempt_root = self.store.run_root(run.run_id) / "D2_geometry" / f"iteration-{stage.iteration:02d}"
         settings = self._stage_settings(run, "D2")

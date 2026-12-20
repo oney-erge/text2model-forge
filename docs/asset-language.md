@@ -6,11 +6,33 @@ This is an experimental interface to the existing [part and motion contracts](..
 
 The [work queue](plan.md#work-queue) links each assignment to its [execution design](design/editable-assets.md), including the proposed Studio connection, reusable actions and engine tests.
 
+## Persistent editor
+
+Run Studio from this checkout and open **Editable assets**. Create a chest, armoured character or dragon from the example buttons. Use the Forge patch field for exact changes, or request an edit from the configured local model. Saved revisions can be opened with Undo, Redo and the revision selector after returning to the application.
+
+For a command-line example, open PowerShell at the checkout root with the development environment active.
+
+```powershell
+$workspace = Join-Path ([IO.Path]::GetTempPath()) (New-Guid)
+python -m text2model_forge program project --workspace $workspace --id drake create examples/asset-language/flight/dragon.forge --backend flight
+python -m text2model_forge program project --workspace $workspace --id drake edit examples/asset-language/flight/walk-only.edit --generation 0
+python -m text2model_forge program project --workspace $workspace --id drake undo --generation 1
+python -m text2model_forge program project --workspace $workspace --id drake redo --generation 2
+python -m text2model_forge program project --workspace $workspace --id drake export --generation 3 --out "$workspace/walk.glb"
+python -m text2model_forge studio --workspace $workspace --open-browser
+```
+
+Each revision has its own program, GLB hash and build evidence. The generation counter detects edits from an old browser tab. The editor stores its preview projects separately from the production run's review and release records.
+
+An assembled GLB can also be imported with a [verified binding](design/editable-assets.md#bound-imports). The editor supports the bound operation, such as retiming a named interval. The command-line rigid replacement accepts a donor asset already attached at the same socket. Automatic discovery of a donor from an arbitrary image remains open.
+
+For game export, select an action and download the clip package. The package includes the GLB, original animation, named action clips and their durations and root motion. The in-place option removes horizontal travel while retaining vertical motion. It still needs a game controller to apply horizontal travel. The [Unity action player](design/editable-assets.md#engine-playback) loads the clips by their names.
+
 ## Dragon flight
 
 The [dragon program](../examples/asset-language/flight/dragon.forge) declares a body, a pair of wings and five actions. The program supplies the order, durations, rates and material colors. The [body](../src/text2model_forge/asset_language/drake_form.py), [wings](../src/text2model_forge/asset_language/flight_wing.py) and [motion](../src/text2model_forge/asset_language/flight_motion.py) each have their own implementation. This is an original procedural model. There is no image input, learned motion or borrowed animation clip in this example.
 
-The solver reads the action, time and rate while the words in quotes record the request. A [walk by itself](design/editable-assets.md#first-assignment) is a valid program edit that this preview currently refuses. The full example produces one continuous clip whose five phases still need separate controls for gameplay.
+The solver reads the action, time and rate while the words in quotes record the request. The [grounded walk](design/editable-assets.md#first-assignment) now builds on its own. Extract callable clips from the full performance with `program clips`. The Studio editor provides a preview and export for each action.
 
 With the development environment active, use a new directory for every run. The simplest preview is
 

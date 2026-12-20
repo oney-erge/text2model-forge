@@ -328,6 +328,10 @@ def _motion(scene, program):
         for (joint, prop), values in tracks.items():
             scene.doc["nodes"][scene.ids[joint]][prop] = values[0]
         scene.animate(clock, tracks)
+        scene.doc["animations"][0]["extras"] = {
+            "program_revision": program.revision,
+            "motion_phases": [phase.model_dump(mode="json") for phase in program.motion_phases()[0]],
+        }
     return intervals
 
 

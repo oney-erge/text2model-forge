@@ -68,3 +68,23 @@ def test_quaternion_sweep():
     q = _rotations(r)
     np.testing.assert_allclose(q[:, 2], np.sin(angles / 2), atol=1e-12)
     np.testing.assert_allclose(q[:, 3], np.cos(angles / 2), atol=1e-12)
+
+
+@pytest.mark.parametrize("rate", [1.0, 1.3])
+def test_standalone_walk_reuses_the_flight_surface(rate):
+    raw, report = preview(parse(SOURCE.split("phase ")[0]))
+    program = parse(SOURCE.replace("part body", f"reference {report['sha256']}\npart body"))
+    walk = apply(program, parse_patch(
+        f'from {program.revision}\nsequence\nphase crossing walk body 2 {rate} "Walk on the ground"'
+    ))
+    data, receipt = preview(walk, raw)
+    doc, binary = _unpack_glb(data)
+    original, original_binary = _unpack_glb(raw)
+    assert binary[:len(original_binary)] == original_binary
+    for section in ("materials", "meshes", "skins", "nodes", "images", "textures"):
+        assert doc[section] == original[section]
+    assert receipt["sample_rate"] == 180
+    assert receipt["samples"] == (361 if rate == 1 else 278)
+    assert receipt["forward_m"] == pytest.approx(2.079)
+    assert receipt["intervals"][0]["target"] == "body"
+    assert receipt["motion_phases"] == compile_program(walk)["motion_phases"]

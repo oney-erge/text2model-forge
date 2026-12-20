@@ -145,6 +145,59 @@ def _post(studio, path: str, fields: dict[str, str], *, follow: bool = False):
         return error.code, error.read().decode("utf-8")
 
 
+def test_program_project_http_create_edit_and_undo(studio):
+    from text2model_forge.asset_language.projects import ProgramProject
+
+    code, page, _ = _get(studio, "/programs")
+    assert code == 200 and "Editable assets" in page
+    root = Path(__file__).resolve().parents[1] / "examples" / "asset-language"
+    fields = {"csrf": studio.csrf, "id": "chest", "backend": "blockout",
+              "source": (root / "chest.forge").read_text(encoding="utf-8")}
+    assert _post(studio, "/programs", fields)[0] == 303
+    project = ProgramProject(studio.store.workspace, "chest")
+    parent = project.show()
+    code, page, _ = _get(studio, "/programs/chest")
+    assert code == 200 and "Build revision" in page and "<model-viewer" in page
+    edit = {"csrf": studio.csrf, "generation": "0",
+            "patch": (root / "red-lid.edit").read_text(encoding="utf-8")}
+    assert _post(studio, "/programs/chest/edit", edit)[0] == 303
+    child = project.show()
+    assert child["parent"] == parent["selected"]
+    assert _post(studio, "/programs/chest/edit", edit)[0] == 409
+    with urllib.request.urlopen(studio.url + "/programs/chest/glb/" + child["selected"], timeout=10) as response:
+        assert response.read()[:4] == b"glTF"
+    import zipfile
+    with urllib.request.urlopen(studio.url + "/programs/chest/actions/" + child["selected"], timeout=10) as response:
+        with zipfile.ZipFile(io.BytesIO(response.read())) as archive:
+            actions = json.loads(archive.read("actions.json"))
+            assert [item["action"] for item in actions["clips"]] == ["open", "wait", "close"]
+            assert archive.read("asset.glb")[:4] == b"glTF"
+    assert 'animation-name="chest.lift"' in _get(studio, "/programs/chest?phase=lift")[1]
+    assert _post(studio, "/programs/chest/select", {"csrf": studio.csrf, "generation": "1",
+                                                     "revision": parent["selected"]})[0] == 303
+    assert project.show()["selected"] == parent["selected"]
+
+
+def test_image_first_apart_requires_body_absence_evidence(tmp_path):
+    from text2model_forge.requirements import Requirement, RequirementResult
+    from text2model_forge.studio_models import new_studio_run
+    from text2model_forge.studio_store import StudioStore
+
+    coordinator = StudioCoordinator(StudioStore(tmp_path))
+    try:
+        run = new_studio_run("reference", "An armoured fighter carrying a sword",
+                             {"source_image": "reference.png", "stage_parameters": {"D1": {"equipment": "apart"}}})
+        run.stage("D0").metrics["equipment"] = "apart"
+        run.requirements = [Requirement(id="req_absent_sword", kind="absent", subject="sword",
+                                        text="No sword on the body", body_only=True)]
+        assert not coordinator._construction_view_check(run, [])
+        for verdict in ("fail", "unknown", "pass"):
+            result = RequirementResult(requirement_id="req_absent_sword", stage_id="D1", result=verdict)
+            assert coordinator._construction_view_check(run, [result]) == (verdict == "pass")
+    finally:
+        coordinator.close()
+
+
 def _post_multipart(
     studio, path: str, fields: dict[str, str], *, file_field: str, filename: str, file_bytes: bytes
 ):

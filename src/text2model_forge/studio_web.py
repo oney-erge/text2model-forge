@@ -69,14 +69,14 @@ def _page(title: str, body: str) -> bytes:
         f'<svg class=logo viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">{_LOGO_SVG_BODY}</svg>'
         '<span class="brand-text">Text2Model Forge</span><span class="brand-kicker">Studio</span></a>'
         '<nav class="desktop-nav" aria-label="Primary">'
-        '<a href="/">Projects</a><a href="/new">Create</a><a href="/setup">Set up</a><a href="/doctor">System</a>'
+        '<a href="/">Projects</a><a href="/new">Create</a><a href="/programs">Editable assets</a><a href="/setup">Set up</a><a href="/doctor">System</a>'
         '<details class="nav-popover"><summary>Developer</summary><div class="nav-popover-menu">'
         '<a href="/golden">Golden corpus</a><a href="/api/v1/projects">Projects API</a>'
         '</div></details></nav>'
         '<div id=active-runs class=active-runs aria-live=polite aria-label="Active projects"></div>'
         '<details class="mobile-nav"><summary aria-label="Navigation">Menu</summary>'
         '<nav class="nav-popover-menu" aria-label="Mobile">'
-        '<a href="/">Projects</a><a href="/new">Create</a><a href="/setup">Set up</a><a href="/doctor">System</a>'
+        '<a href="/">Projects</a><a href="/new">Create</a><a href="/programs">Editable assets</a><a href="/setup">Set up</a><a href="/doctor">System</a>'
         '<a href="/golden">Golden corpus</a></nav></details>'
         '</div></header><main id="main-content" class="wrap">'
         f'{body}</main>{viewer_script}'
@@ -2696,6 +2696,43 @@ def build_server(
                         "Text2Model Forge Studio",
                         _dashboard(store, csrf, show_archived=show_archived),
                     )
+                elif path == "/programs":
+                    from .asset_language.project_pages import index_page
+
+                    self.page("Editable assets", index_page(store, csrf))
+                elif path.startswith("/programs/"):
+                    from .asset_language.project_pages import detail_page
+                    from .asset_language.projects import ProgramProject
+
+                    parts = path.split("/")
+                    project_id = unquote(parts[2])
+                    project = ProgramProject(store.workspace, project_id)
+                    if len(parts) == 3:
+                        phase = parse_qs(parsed.query).get("phase", [""])[0]
+                        self.page("Editable asset", detail_page(project, project_id, csrf, phase))
+                    elif len(parts) == 5 and parts[3] == "glb":
+                        payload = project.artifact(parts[4])
+                        self._headers(HTTPStatus.OK, "model/gltf-binary", len(payload))
+                        self.wfile.write(payload)
+                    elif len(parts) == 5 and parts[3] in ("clips", "actions"):
+                        in_place = parse_qs(parsed.query).get("in_place", [""])[0] == "1"
+                        data, report = project.actions(parts[4], in_place=in_place)
+                        if parts[3] == "clips":
+                            self._headers(HTTPStatus.OK, "model/gltf-binary", len(data))
+                            self.wfile.write(data)
+                        else:
+                            import io
+                            import zipfile
+
+                            buffer = io.BytesIO()
+                            with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+                                archive.writestr("asset.glb", data)
+                                archive.writestr("actions.json", json.dumps(report, indent=2))
+                            payload = buffer.getvalue()
+                            self._headers(HTTPStatus.OK, "application/zip", len(payload))
+                            self.wfile.write(payload)
+                    else:
+                        raise ValueError("unknown editable asset page")
                 elif path == "/new":
                     query = parse_qs(parsed.query)
                     provider = query.get("reviewer", [""])[0]
@@ -2879,7 +2916,21 @@ def build_server(
                     values = {key: items[-1] for key, items in lists.items()}
                 if not secrets.compare_digest(values.get("csrf", ""), csrf):
                     raise ValueError("invalid form token")
-                if path == "/demo":
+                if path == "/programs":
+                    from .asset_language.project_pages import create
+
+                    self.redirect("/programs/" + quote(create(store, values)))
+                elif path.startswith("/programs/"):
+                    from .asset_language.project_pages import mutate
+                    from .asset_language.projects import ProgramProject
+
+                    parts = path.split("/")
+                    if len(parts) != 4:
+                        raise ValueError("unknown editable asset operation")
+                    project_id = unquote(parts[2])
+                    mutate(ProgramProject(store.workspace, project_id), parts[3], values)
+                    self.redirect("/programs/" + quote(project_id))
+                elif path == "/demo":
                     run_id = "tutorial-" + _slug().removeprefix("asset-")
                     application.create_tutorial(run_id)
                     self.redirect("/run/" + quote(run_id))
@@ -3070,7 +3121,7 @@ def build_server(
                     'Reload project</a></section>',
                     HTTPStatus.CONFLICT,
                 )
-            except (KeyError, FileNotFoundError, ValueError) as exc:
+            except (KeyError, OSError, ValueError, RuntimeError) as exc:
                 self.page(
                     "Text2Model Forge Studio error",
                     f'<section class=card><h1 class=error>Could not apply that action</h1><pre>{html.escape(str(exc))}</pre><a class=button href="/">Back to runs</a></section>',

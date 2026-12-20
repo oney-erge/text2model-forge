@@ -2,7 +2,7 @@
 
 I want to describe a character, change its clothes or equipment and tell it how to move. If I replace its sword with a mace after watching the walk, I want to keep the face and the walk. I also want to open the previous version in the game.
 
-**Start with G0.** Run the [two-second walk](design/editable-assets.md#first-assignment) on the CPU. The program accepts this edit today and the dragon preview refuses it. Carry the requested action and target through the compiler and measure the feet in the resulting GLB. The [work queue](#work-queue) sets the order for the rest of the application.
+**Next work.** The [editable asset implementation](design/editable-assets.md#implementation-results) has stored projects, grounded walks, rigid replacement on a bound import, callable clips and Unity import measurements. Continue with automatic rig and part identification in G2 and G3. The shared phase intent still needs the live D7 worker connection.
 
 Use the hybrid method for development. Keep the Old Forge method, the new language method and their original examples available separately. The default in Studio stays in place while the comparison is open. The training queue runs independently.
 
@@ -12,16 +12,16 @@ For the 19 December 2026 revision, use the [execution design](design/editable-as
 
 | ID and dependency | Work on the same saved asset | Evidence to close the assignment |
 | --- | --- | --- |
-| G0, ready on the CPU | [Compile a walk](design/editable-assets.md#first-assignment) with an arbitrary phase name. Keep the verb, part, time and contact requirements through playback. | The grounded edit passes the independent foot check. Both earlier flights retain their original checks. Unsupported instructions give a reason and leave the parent selected. |
-| G1, after G0 | [Connect the program to Studio](design/editable-assets.md#one-editable-asset). Use the hinged chest and the armoured character. Reuse PE, S11 and S12. | Color, swap, retime, append and undo survive a restart. Two clients editing the same parent cannot silently overwrite each other. Each accepted change names its actual output. |
-| G2, after G0 | [Transfer the movement](design/editable-assets.md#movement-on-another-body) to another rig using P4. Start with the existing skinned model. Then try an independently generated body. | Walk alone and walk, take off, fly, land and walk again on a different skeleton. Preserve the existing surface and clips. Report manual and automatic mapping separately. |
-| G3, after G1 | [Build from a picture](design/editable-assets.md#from-a-picture-to-editable-parts). Use S0, S2 through S7, S9 through S12, P2, R2 and R3 as applicable. | A new warrior and mage each retain the approved design through a prop swap and a local color edit. No duplicated weapon, bent shaft or lost hand. Check the face on the delivered file. |
-| G4, after G1 and G2 | [Compose actions](design/editable-assets.md#actions-and-physical-behavior) with S1, S8, R5 and P3. Apply the same actions to the G3 bodies as they arrive. | Trigger independent clips, loop and transition in either root mode. A chest opens about its hinge, a shield stays mounted and cloth moves without pulling the arm. Test a robot and a different quadruped. |
-| G5, after G1 | [Connect the text editor and optimizer](design/editable-assets.md#text-and-repairs) to supported operations. Add G2 to G4 capabilities as each passes. | Unseen wording produces the requested change in the output or an explicit refusal. Compare the planner with fixed choices at equal cost. Record unintended changes and failures. |
-| G6, start with the G1 files | [Import and play](design/editable-assets.md#engine-playback) in Unity, then Unreal. Finish with the G2 to G5 outputs. | Reopen a clean project, trigger actions, change equipment, reload and undo. Provide an import report and playback from each tested engine. |
+| G0, preview verified | [Compile a walk](design/editable-assets.md#first-assignment) with arbitrary phase names. Carry typed phase intent through the live D7 worker next. | Both grounded walking speeds pass the independent Blender checks, and the first two flights retain their original measurements. |
+| G1, editor working | [Connect the program to Studio](design/editable-assets.md#one-editable-asset). The workspace stores program revisions and explicit material or interval bindings. Complete integration with Studio production runs and arbitrary regions. | Chest, armoured character and bound hybrid revisions survive undo and redo. Stale clients are refused. |
+| G2, transfer experiment | [Transfer the movement](design/editable-assets.md#movement-on-another-body) to another rig using P4. The 45-joint labelled rig receives both walk and flight. Normalize nonaligned binds and infer roles on the next body. | Walking soles have submillimeter drift after correction. Full-flight transfer still has clearance and reach errors, and the 99-joint rig remains open. |
+| G3, source guard and rigid swap working | [Build from a picture](design/editable-assets.md#from-a-picture-to-editable-parts). Use S0, S2 through S7, S9 through S12, P2, R2 and R3. | The saved hybrid warrior accepted a staff without changing the slowed walk or base surface. Run a fresh concept and resolve local texture edits and automatic separation. |
+| G4, separate clips working | [Compose actions](design/editable-assets.md#actions-and-physical-behavior) with S1, S8, R5 and P3. Export and select the named clips in either root mode. | Five dragon actions verified in Unity. Complete cycle transitions, simultaneous actions and flexible or jointed equipment. |
+| G5, exact speed control working | [Connect the text editor and optimizer](design/editable-assets.md#text-and-repairs) to supported operations. The imported robot speed goal has a measured result. | Run unseen wording and compare the local planner with fixed choices at equal cost. Record unintended changes and failures. |
+| G6, Unity subset verified | [Import and play](design/editable-assets.md#engine-playback) in Unity, then Unreal. The dragon and swapped hybrid warrior have native Unity reports. | Finish runtime transitions, rig transfer, equipment changes during playback, and Unreal import. |
 | G7, reserve cases alongside G0, score after G1 to G6 | [Test transfer and decide defaults](design/editable-assets.md#deciding-what-generalizes) alongside P0. | Publish the comparison internally with failures, unsupported requests, human interventions and cost. Decide per capability. Retain the old route for regressions. |
 
-G1 and G2 can proceed in parallel once the phase contract is fixed. Reserve the G7 families and prompts before tuning and use the existing replay files only for development. The engine worker can prepare the import project and the image worker can check the supplied picture path now. Neither needs to write to the training checkout.
+Reserve G7 families and prompts before tuning and use the existing replay files for development. General rig normalization, the live D7 adapter and construction image repairs can proceed independently. The training checkout has its own schedule.
 
 For P5, [check the current jobs](design/training-experiments.md#existing-pilot) and keep the T2 and T3 comparisons running independently of the pending T1 label decision. The proposed grip study still needs a CPU measurement and a reason to train. P6 covers publication separately for each model.
 
@@ -65,7 +65,7 @@ In the [two new trials](design/character-integration.md#warrior-and-mage), Old F
 
 The [hybrid trial](design/character-integration.md#separate-experiments) now splits two textured TRELLIS.2 characters and swaps weapons without changing their walks. A geometry rule proposed both development grips but declined all six older meshes. The separate dragon trial reuses one saved body for two flight timings. Both experiments remain optional with the existing Studio defaults.
 
-The dragon uses a purpose-built surface, skeleton and calculated motion. Changing the cruise rate changes the motion. Changing the words alone can leave the pose tracks identical. The handoff from `Program.performance` to `MotionProgram` keeps phase names and times but loses each verb and target. Test the motion handoff separately from the direct flight preview in G0 because the latter reads the original phases.
+The dragon uses a purpose-built surface, skeleton and calculated motion. Changing words alone can leave the pose tracks identical. `Program.performance` now carries the typed action, target, words, timing and checks for each phase. Preview reads those phases directly. The live D7 worker still needs this typed input.
 
 For the [armoured biped](asset-language.md#the-editable-character), the local model selected a design from a small set of parts. The new compiler built the geometry, joints, materials and motion directly from the program. The original and five edits produced six GLBs. Repeating the model calls reproduced the six files byte for byte on this machine. Replaying the stored programs also recovered all six versions.
 
@@ -161,7 +161,7 @@ Use the [work queue](#work-queue) to set priorities and keep these IDs for older
 
 | Goal | Target | Measured |
 | --- | --- | --- |
-| Text or picture in, usable asset out | A GLB that reimports and matches the brief; rig and clip optional | Props 28 of 32. Characters 0. |
+| Text or picture in, usable asset out | A GLB that reimports and matches the brief; rig and clip optional | Props 28 of 32. The production character exam has no clean accepted case. The prepared hybrid warrior has passed the narrower Unity attachment and animation checks. |
 | Fast | Prop under 60 s, then 30 s. Textured, rigged character with one clip under 3 min | Prop 77.7 s warm (29 November) |
 | Accurate | 0 critical defects approved; at most 10% good assets rejected | 3 of 7 critical defects passed (29 November, AI labels) |
 | A 9B that repairs | Better acceptance than a fixed rule | No measured benefit yet |

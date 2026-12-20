@@ -19,7 +19,7 @@ _HEIGHT = 3.5
 
 
 def validate(phases: list[Phase]) -> None:
-    """Require one flight, with optional approach and departure walks."""
+    """Allow a grounded walk or one complete flight."""
     for name, seconds, rate in phases:
         if name not in _LIMITS:
             raise ValueError(f"unknown flight action {name}")
@@ -29,12 +29,14 @@ def validate(phases: list[Phase]) -> None:
         if not 0.5 <= rate <= 1.5 or isinstance(rate, bool):
             raise ValueError("flight rate must be 0.5 to 1.5")
     actions = [p[0] for p in phases]
+    if actions == ["walk"]:
+        return
     if actions[:1] == ["walk"]:
         actions.pop(0)
     if actions[-1:] == ["walk"]:
         actions.pop()
     if actions != ["takeoff", "fly", "land"]:
-        raise ValueError("expected takeoff, fly and land in order, optionally walking before and after")
+        raise ValueError("expected a walk or takeoff, fly and land in order, optionally walking before and after")
 
 
 def _ease(x: float) -> float:
@@ -92,7 +94,7 @@ class _State:
 
 def _sample(t: float, phases: list[Phase]) -> _State:
     z = elapsed = 0.0
-    launch_seconds = next(seconds for action, seconds, _ in phases if action == "takeoff")
+    launch_seconds = next((seconds for action, seconds, _ in phases if action == "takeoff"), 0.0)
     for i, (action, seconds, rate) in enumerate(phases):
         duration = seconds / rate
         cycles = max(1, round(seconds * 1.05))
