@@ -23,6 +23,22 @@ from text2model_forge.asset_language.transfer import append_motion
 from text2model_forge.asset_language.walk_contact import plant_walk
 
 
+def test_midstance_flattens_the_sole_without_freezing_swing():
+    from text2model_forge.articulation.motion import axis_angle_to_quat, clip_world, rest_world
+    from text2model_forge.asset_language.walk_contact import _level_stance
+
+    rig = toy_warrior()["spec"]
+    clip = MotionClip.rest(rig, 31, 30)
+    ankle = next(j for j in rig.joints if j.semantic == "foot_l")
+    index = clip.joint_ids.index(ankle.joint_id)
+    clip.rotations[:, index] = axis_angle_to_quat([1, 0, 0], np.radians(25))
+    result = _level_stance(rig, clip, [ankle.joint_id], [(0, np.arange(5, 25))])
+    skin = clip_world(rig, result) @ np.linalg.inv(rest_world(rig))
+    np.testing.assert_allclose(skin[14, index, :3, 2], [0, 0, 1], atol=1e-6)
+    np.testing.assert_allclose(result.rotations[[0, 30]], clip.rotations[[0, 30]])
+    np.testing.assert_array_equal(result.root_translation, clip.root_translation)
+
+
 def test_skin_smoothing_welds_uv_seams_and_keeps_isolated_vertices():
     vertices = np.array(
         [

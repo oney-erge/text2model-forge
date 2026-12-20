@@ -281,15 +281,45 @@ The [binding](../examples/asset-language/robot.interval.json) refers to a specif
 
 ## Build a reconstructed reference character
 
-The optional reference builder works with an isolated front construction image and a matching unskinned, unanimated reconstruction. Keep the full concept for visual review. The construction image should show the body without the independently attached cape and held weapon. Use an aligned upright mesh and supply its front and up axes. TripoSR is one local CPU source, and the builder can accept a compatible reconstruction from another model. The source image and landmarks must hash-match.
+Use a straight-on, isolated construction view. Keep hands visible, separate from the torso and empty. Give held equipment and independently simulated cloth their own parts. Keep the full design for comparison. The commands below operate in fresh folders and never approve a Studio stage.
 
-Run the [CPU adapter](../resources/adapters/triposr_cpu.py) using a separate Python environment with CPU PyTorch and the pinned TripoSR source and its requirements. Apply `triposr_cpu_compat.patch` in that source checkout. Download its `config.yaml` and `model.ckpt` from the official model card, in one folder. For landmarks the isolated environment needs `mediapipe`, NumPy, Pillow and the Pose Landmarker and Face Landmarker task models. The Forge environment needs `xatlas` for the UV atlas. Versions and source digests are recorded in [the development results](design/editable-assets.md#reference-driven-character). Use separate output folders for each experiment.
+### Local inputs
+
+For a new image use an installed local ComfyUI with the repository's Z-Image Turbo workflow and its local text encoder, diffusion weights and VAE. The command submits one job to a loopback address only. It records the prompt, seed, workflow, output hashes and deferred parts in `construction.json`. It does not call a hosted image service, load a supplied reference or create the 3D model. Inspect a dry run before spending GPU time. Remove `--dry-run` and change the destination to generate an image.
 
 ```powershell
-python resources/adapters/triposr_cpu.py body.png --source-root $triposr --weights $weights --out meshes --resolution 128 192 256 --threads 8
-python resources/adapters/pose_landmarks.py body.png --pose-model $poseModel --face-model $faceModel --out landmarks.json
-python -m text2model_forge program build-reference mage.forge --source meshes/mesh-256.glb --image body.png --landmarks landmarks.json --front-axis +x --up-axis +z --weights volume-taper --plant-walk --floor-subsamples 2 --out reference-build --workspace $workspace --id mage
+python -m text2model_forge program construct mage.forge --dry-run --out request
+python -m text2model_forge program construct mage.forge --out drawing
 ```
+
+Use the unarmed image as a Studio input with the local textured D2 worker. For example, run `python -m text2model_forge make "A human mage in embroidered robes with empty hands" --image drawing/construction.png --geometry trellis2.4b --autonomy 1` on a configured machine. Use the exact D2 `geometry_seed_rgba.png` and static GLB with `--image` and `--source`. The file path accepts other compatible local models and reports that file origin is unverified. Check model licenses separately.
+
+For a Studio run that generated D1 itself, `--studio-run $run` replaces both file flags. It verifies the local Z-Image workflow, approved D1 bytes, exact D1 cutout and D2 seed, and TRELLIS.2 candidate against retained evidence. Set `$run` to the run folder containing `run.json`. Use `--iteration N` to examine a retained D2 attempt. Replaying an earlier candidate confers no approval. No image or geometry worker starts during replay.
+
+### Reject early and reuse the binding
+
+Run from the source checkout. The pose adapter needs an environment with MediaPipe, NumPy, Pillow and local pose and face task files. Set `$posePython`, `$poseModel` and `$faceModel` accordingly. Full motion builds use the repository's motion package and local clip library. SciPy is optional for sparse weight smoothing.
+
+```powershell
+$env:PYTHONPATH = "$PWD/src;$PWD/resources/training"
+python -m text2model_forge program inspect-reference --studio-run $run --out screen
+if ($LASTEXITCODE -ne 0) { throw "See screen/review.json and comparison.png" }
+$image = (Get-Content screen/review.json -Raw | ConvertFrom-Json).provenance.image_path
+& $posePython resources/adapters/pose_landmarks.py $image --pose-model $poseModel --face-model $faceModel --out landmarks.json
+python -m text2model_forge program build-reference mage.forge --studio-run $run --landmarks landmarks.json --stop-after skin --out binding
+if ($LASTEXITCODE -ne 0) { throw "Inspect binding/checkpoint.json" }
+python -m text2model_forge program build-reference mage.forge --studio-run $run --landmarks landmarks.json --reuse-skin binding --out trial
+if ($LASTEXITCODE -ne 0) { throw "Inspect trial/checkpoint.json" }
+python -m text2model_forge program review-build trial --blender $blender --out playback
+```
+
+Use `--stop-after fit`, `skin` or `motion` to isolate a failure. `--reuse-skin` rechecks surface, rig, method, requested iterations and skin hashes. Change the program's action or prop and use another output folder. A changed rest surface, pose fit or bind recipe needs a fresh binding. Each checkpoint records cumulative wall seconds. Exit 1 means a measured blocker, exit 2 means an invalid request or execution failure. Exit 0 still requires visual review.
+
+`inspect-reference` renders actual GLB base colors on CPU at up to 640 pixels. Review the face, hand silhouettes and back in `comparison.png`. Add `--landmarks` for registered facial crops. `--projected` compares a previous static Y-up painted export. `--back-image` compares a distinct, registered rear image. Without it the back remains inferred. Native PBR defaults to +Z front and +Y up. Other axes must be supplied explicitly, for example `--front-axis=-z`. The native path retains texture, UV, normal and metallic/roughness data.
+
+Optional `--refine front`, `back` or `both` on inspection or build applies a bounded color and local detail adjustment on a single-material +Z-front native mesh. Use the same option when binding and reusing. Rear repair needs a separate rear observation. Reject overlapping texels, grazing angles and occluded points. Verify the rendered opposite view stays unchanged and registered color error falls. Compare the variant to the original, especially around eyes and across seams. A lower error cannot prove identity. The input stays untouched.
+
+For cheap geometry experiments use [the TripoSR adapter](../resources/adapters/triposr_cpu.py) with its pinned source, CPU dependencies and `triposr_cpu_compat.patch`. The adapter converts display values to linear float glTF colors. Use `program project-reference` on vertex-color drafts only for inspection. A front-only projection cannot repair the back. The character builder rejects these drafts before pose fitting, UV unwrapping or animation.
 
 An example of the program that controls the resulting build follows. It uses the normalized humanoid `hand_r` and `chest` IDs. The cape color is explicit. The body paint comes from the reference image. A new action or different part behavior must be supported by the typed worker and assembly executor.
 
@@ -304,7 +334,9 @@ phase crossing walk body 2 1 "Walk forward"
 phase leap jump body 1.6 1 "Jump"
 ```
 
-`build-reference` records the projected image, fitted rig, skin weights, authored motion, delivered floor correction, rigid attachment and cloth diagnostics as separate receipts. `asset.glb` holds the continuous animation. `actions.glb` and `in-place.glb` provide the callable phase packages plus their JSON manifests. The workspace and project ID are optional together. The default `volume` preserves the first binding experiment. `volume-smooth` diffuses voxel discontinuities, and `volume-taper` also removes abrupt influence changes and adds distal hand/foot anchors. Set `--skin-smoothing-iterations` between 1 and 512 to compare the amount of diffusion. The alternate `proximity` method is also available. `--plant-walk` adds the observed support windows and inverse kinematics receipt, and `--floor-subsamples` selects the floor-check resolution multiplier. The optional `--cape-surface-collision` adds a rear triangle-surface correction subject to its stretch check. The receipts are unreviewed, and a native engine import and quality review remain required.
+The default binder uses `volume-taper`, surface weight smoothing, distal anchors and observed walk planting. Set `--skin-smoothing-iterations` from 1 to 512. `--no-plant-walk` and `--no-cape-surface-collision` are ablations. Held props require at least three distinct distal branches and a bounded static curl. The solver measures contact around the actual handle and samples the prop against the posed body. A fused hand needs a different mesh. The skin checkpoint stays open-handed for future edits.
+
+A complete build writes the continuous `asset.glb`, callable `actions.glb` and `in-place.glb`, plus stage receipts. Supply `--workspace $workspace --id mage` together for an editable preview. `review-build` verifies the source and program receipts, rechecks the exported grasp, samples Blender playback on CPU at 4 Hz and renders the front, side, rear, worst sampled strain and optional grip. Inspect `review.png` before dense checks. Run `scripts/check_reference_playback.py` at 240 Hz for a finalist, including cloth and support windows when applicable. Neither sparse check replaces dense playback, engine import or visual review.
 
 The bound project supports multiple material and motion bindings, and can be imported from an existing GLB using `program project import-auto`. An explicit `Region` binding selects UV triangles and names protected regions; it is appropriate only when the UV correspondence and overlap checks are satisfied. Named plain materials can be changed without repainting the rest of the surface. A texture region edit clones the image and material and checks protected texels. Use `show` to inspect the selected program, bindings and generation before applying a change.
 

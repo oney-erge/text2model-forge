@@ -33,6 +33,26 @@ def _ray_depth(vertices, faces, x, z):
     return hits[np.r_[True, np.diff(hits) > 1e-5]] if len(hits) else hits
 
 
+def _joint_depth(hits, prior):
+    """Use the body cavity for thin paired walls, a solid interval otherwise."""
+    low, high = hits[0], hits[-1]
+    method = "outer_envelope"
+    if len(hits) % 2 == 0:
+        intervals = hits.reshape(-1, 2)
+        thickness = np.diff(intervals, axis=1).sum()
+        if len(intervals) > 1 and thickness < 0.25 * (high - low):
+            # Double surfaces are common after D2 remeshing. Snapping to an
+            # individual wall puts the joint inside the plate, outside the body.
+            method = "shell_envelope"
+        else:
+            low, high = min(intervals, key=lambda pair: abs(np.clip(prior, *pair) - prior))
+            method = "solid_interval"
+    center = (low + high) / 2
+    # The 2D detector's absolute depth prior is uncertain. Preserve its direction
+    # but let measured geometry dominate even at the extremities of the body.
+    return center + 0.2 * (np.clip(prior, low, high) - center), method
+
+
 def fit_pose(source: bytes, image, points, world_points):
     """Map a registered front photograph's pose to an orthographic reconstruction.
 
@@ -91,25 +111,12 @@ def fit_pose(source: bytes, image, points, world_points):
     )
     for i, prior in zip(used, priors):
         hits = depths[i]
-        nearest = np.clip(
-            prior * depth_scale + offset,
-            hits[0] + 0.08 * (hits[-1] - hits[0]),
-            hits[-1] - 0.08 * (hits[-1] - hits[0]),
-        )
-        if len(hits) >= 4 and len(hits) % 2 == 0:
-            intervals = hits.reshape(-1, 2)
-            interval = min(
-                intervals, key=lambda bounds: abs(np.clip(nearest, *bounds) - nearest)
-            )
-            nearest = np.clip(
-                nearest,
-                interval[0] + 0.08 * np.ptp(interval),
-                interval[1] - 0.08 * np.ptp(interval),
-            )
+        nearest, method = _joint_depth(hits, prior * depth_scale + offset)
         coordinates[i][1] = nearest
         observed[str(i)] = {
             "point": coordinates[i].tolist(),
             "depth_hits": hits.tolist(),
+            "depth_method": method,
             "visibility": float(points[i]["visibility"]),
         }
     pelvis = (coordinates[23] + coordinates[24]) / 2

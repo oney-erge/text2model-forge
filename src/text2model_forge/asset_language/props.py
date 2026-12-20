@@ -103,6 +103,13 @@ def replace_prop(program: Program, patch: Patch, source: bytes, donor: bytes, do
     node = updated["nodes"][index]
     node["mesh"] = mesh_index
     node["scale"] = donor_node.get("scale", [1, 1, 1])
+    grip_fit = None
+    if (old.kind == "rigid_held" and old.socket in {"hand_r", "hand_l"}
+            and any(n.get("name") == "Forge basis" for n in doc["nodes"])):
+        from .hand_fit import fit_grip
+
+        # A staff and a sword cannot safely inherit the same carrying angle.
+        node["translation"], node["rotation"], grip_fit = fit_grip(child, source, new, donor=donor)
     node.setdefault("extras", {}).update(donor_node.get("extras", {}))
     node["extras"]["part_id"] = part_id
     updated["asset"].setdefault("extras", {})["revision"] = child.revision
@@ -123,6 +130,7 @@ def replace_prop(program: Program, patch: Patch, source: bytes, donor: bytes, do
     return result, {"revision": child.revision, "part": part_id, "socket": old.socket,
                     "source_sha256": digest(source), "donor_sha256": digest(donor), "sha256": digest(result),
                     "original_binary_preserved": True, "original_animation_preserved": True,
+                    "grip_fit": grip_fit,
                     "new_mesh": node["mesh"], "status": "unreviewed rigid replacement"}
 
 

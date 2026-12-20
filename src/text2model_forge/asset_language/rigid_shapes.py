@@ -10,6 +10,91 @@ import trimesh
 PROP_HEIGHT_FRACTIONS = {"staff": 0.8, "mace": 0.43, "sword": 0.55, "flamberge": 0.65}
 
 
+def _loft(rings, color):
+    """Closed cross sections for the blade, guard, handle and fittings."""
+    rows, count, _ = np.shape(rings)
+    faces = []
+    for row in range(rows - 1):
+        for column in range(count):
+            a = row * count + column
+            b = row * count + (column + 1) % count
+            faces.extend([[a, b, b + count], [a, b + count, a + count]])
+    last = (rows - 1) * count
+    for column in range(1, count - 1):
+        faces.extend([[0, column + 1, column], [last, last + column, last + column + 1]])
+    mesh = trimesh.Trimesh(np.reshape(rings, (-1, 3)), faces, process=False)
+    if mesh.volume < 0:
+        mesh.invert()
+    mesh.visual.vertex_colors = np.tile(color, (len(mesh.vertices), 1))
+    return mesh
+
+
+def _sword(kind, length):
+    """A wrapped grip, turned pommel, swept quillons and a beveled blade with a fuller."""
+    from .timing import _pack_glb, _unpack_glb
+
+    end = min(0.095, length * 0.11)
+    span = min(0.115, length * 0.135)
+    leather, brass, steel = [26, 11, 6, 255], [146, 84, 25, 255], [126, 146, 169, 255]
+    theta = np.arange(24) * math.tau / 24
+
+    def turned(profile, tint):
+        return _loft([np.column_stack((r * np.cos(theta), np.full(24, y), r * np.sin(theta)))
+                      for y, r in profile], tint)
+
+    grip = turned([
+        (end * t, 0.018 + 0.001 * np.cos(15 * math.pi * t))
+        for t in np.linspace(-1, 1, 91)
+    ], leather)
+    fittings = [
+        turned([(-end + y, r) for y, r in [
+            (-.046, .008), (-.043, .018), (-.030, .031), (-.023, .032),
+            (-.009, .023), (-.007, .018), (-.004, .022), (.003, .022), (.006, .019),
+        ]], brass),
+        turned([(end - .008, .018), (end - .006, .022), (end, .022)], brass),
+    ]
+    cross = np.array([[-.75, -1], [.75, -1], [1, -.75], [1, .75],
+                      [.75, 1], [-.75, 1], [-1, .75], [-1, -.75]])
+    guard = []
+    for t in np.linspace(-1, 1, 49):
+        width = .008 + .011 * np.exp(-36 * t**2) + .005 * np.exp(-400 * (abs(t) - .91)**2)
+        y = end + .011 + .022 * t**2
+        guard.append(np.column_stack((np.full(8, span * t), y + width * cross[:, 0],
+                                      (.011 + .009 * (1 - abs(t))) * cross[:, 1])))
+    fittings.append(_loft(guard, brass))
+    blade = []
+    cross = np.array([[-1, 0], [-.66, 1], [-.19, 1], [-.12, .52], [.12, .52],
+                      [.19, 1], [.66, 1], [1, 0], [.66, -1], [.19, -1],
+                      [.12, -.52], [-.12, -.52], [-.19, -1], [-.66, -1]])
+    for t in np.linspace(0, .999, 82):
+        taper = min(1, (1 - t) / .17)
+        width = min(.032, length * .045) * (1 - .38 * t) * taper
+        y = end + .02 + (length - end * 2 - .066) * t
+        wave = .008 * np.sin(t * math.tau * 6) * taper if kind == "flamberge" else 0
+        blade.append(np.column_stack((wave + width * cross[:, 0], np.full(len(cross), y),
+                                      .0055 * (1 - .38 * t) * taper * cross[:, 1])))
+    groups = [grip, trimesh.util.concatenate(fittings), _loft(blade, steel)]
+    scene = trimesh.Scene()
+    for label, mesh in zip(("grip", "fittings", "blade"), groups):
+        scene.add_geometry(mesh, geom_name=label, node_name=label)
+    doc, binary = _unpack_glb(scene.export(file_type="glb"))
+    # One rigid node with independent PBR responses for leather and metal.
+    primitives = []
+    doc["materials"] = []
+    for mesh in doc["meshes"]:
+        name = mesh["name"]
+        metal, roughness = {"grip": (0, .84), "fittings": (.78, .32), "blade": (.88, .29)}[name]
+        for primitive in mesh["primitives"]:
+            primitive["material"] = len(doc["materials"])
+            primitives.append(primitive)
+        doc["materials"].append({"name": name, "pbrMetallicRoughness": {
+            "metallicFactor": metal, "roughnessFactor": roughness,
+        }})
+    doc.update(meshes=[{"name": kind, "primitives": primitives}], nodes=[{"name": kind, "mesh": 0}],
+               scenes=[{"nodes": [0]}], scene=0)
+    return _pack_glb(doc, binary)
+
+
 def make_prop(kind: str, length: float):
     if kind not in PROP_HEIGHT_FRACTIONS or not 0.3 <= length <= 2.5:
         raise ValueError(
@@ -40,43 +125,7 @@ def make_prop(kind: str, length: float):
         meshes.append(mesh)
 
     if kind in {"sword", "flamberge"}:
-        grip = min(0.19, length * 0.22)
-        guard_y = grip * 0.5
-        rod(0.019, grip, 0.0, wood)
-        orb([0.036, 0.036, 0.027], -guard_y, brass)
-        guard = trimesh.creation.box(extents=[min(0.23, length * 0.27), 0.024, 0.036])
-        guard.apply_translation([0, guard_y, 0])
-        guard.visual.vertex_colors = np.tile(brass, (len(guard.vertices), 1))
-        meshes.append(guard)
-        blade_start = guard_y + 0.013
-        blade_end = length - guard_y
-        t = np.linspace(0, 0.97, 49 if kind == "flamberge" else 9)
-        width = min(0.034, length * 0.045) * (1 - 0.45 * t)
-        if kind == "flamberge":
-            width *= 1 + 0.30 * np.sin(t * 12 * math.pi)
-        width *= np.minimum(1.0, (1 - t) / 0.16)
-        thickness = 0.006 * (1 - 0.4 * t) * np.minimum(1.0, (1 - t) / 0.16)
-        vertices = []
-        for u, half, depth in zip(t, width, thickness):
-            y = blade_start + u * (blade_end - blade_start)
-            vertices.extend(
-                [[-half, y, 0], [0, y, depth], [half, y, 0], [0, y, -depth]]
-            )
-        faces = [[0, 2, 1], [0, 3, 2]]
-        for row in range(len(t) - 1):
-            for a in range(4):
-                i, j = 4 * row + a, 4 * row + (a + 1) % 4
-                faces.extend([[i, j, j + 4], [i, j + 4, i + 4]])
-        tip = len(vertices)
-        vertices.append([0, blade_end, 0])
-        for a in range(4):
-            faces.append([tip - 4 + a, tip - 4 + (a + 1) % 4, tip])
-        blade = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
-        if blade.volume < 0:
-            blade.invert()
-        blade.visual.vertex_colors = np.tile(steel, (len(blade.vertices), 1))
-        meshes.append(blade)
-        return trimesh.util.concatenate(meshes).export(file_type="glb")
+        return _sword(kind, length)
 
     top, bottom = (
         (0.6 * length, -0.4 * length)
@@ -85,7 +134,7 @@ def make_prop(kind: str, length: float):
     )
     radius = 0.017 if kind == "staff" else 0.022
     rod(radius, length, (top + bottom) / 2, wood)
-    for y in (bottom + 0.025, -0.07, 0.08, top - 0.04):
+    for y in (bottom + 0.025, -0.115, 0.115, top - 0.04):
         rod(radius * 1.3, 0.045, y, brass)
     if kind == "staff":
         orb([0.052, 0.085, 0.052], top + 0.055, gem)

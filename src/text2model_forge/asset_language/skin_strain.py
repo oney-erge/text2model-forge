@@ -160,6 +160,35 @@ def apply_body_morphs(points, tracks, frame):
     return result
 
 
+def screen_strain(source, rig, clip, program):
+    """Screen the skinned surface at 4 Hz and phase boundaries, before cloth."""
+    points, joints, weights, faces = _body_triangles(source, rig)
+    edges, lengths = mesh_edges(faces, points[:, :3])
+    if not len(edges):
+        raise ValueError("motion review needs connected triangles")
+    phases, duration = program.motion_phases()
+    indices = np.unique(np.r_[
+        np.arange(0, clip.frames, max(1, round(clip.fps / 4))),
+        clip.frames - 1,
+        [round(p.end_fraction * duration * clip.fps) for p in phases],
+    ]).astype(int)
+    times = indices / clip.fps
+    tracks = morph_body_positions(source, program.asset, times)
+    transforms = clip_world(rig, clip)[indices] @ np.linalg.inv(rest_world(rig))
+    errors = []
+    for i, skin in enumerate(transforms):
+        rest = apply_body_morphs(points, tracks, i)
+        posed = _pose(_affine(skin, joints, weights), rest[:, :3])
+        errors.append(float(np.percentile(_strain(posed, edges, lengths), 99)))
+    worst = int(np.argmax(errors))
+    return {
+        "status": "sparse diagnostic only", "source_sha256": hashlib.sha256(source).hexdigest(),
+        "samples": len(indices), "worst_sampled_strain_time_s": float(times[worst]),
+        "worst_body_edge_stretch_p99": errors[worst], "limit": 0.45,
+        "blocked": errors[worst] > 0.45, "visual_approval": False,
+    }
+
+
 def correct_skin_strain(source, rig, clip, program, *, rank_limit=24):
     """Add scoped corrective body morphs and verify their actual interpolated effect."""
     points, joints, weights, faces = _body_triangles(source, rig)

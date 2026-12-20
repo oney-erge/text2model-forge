@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from pathlib import Path
+from time import perf_counter
 
 import numpy as np
 from PIL import Image
@@ -12,8 +14,10 @@ from PIL import Image
 from .clips import split
 from .cloth_export import bake_cape
 from .pose_fit import fit_pose
-from .props import attach_prop, upright_grip
-from .reference_projection import project_front
+from .hand_fit import align_grip_hand, fit_grip
+from .props import attach_prop
+from .native_surface import normalize_native
+from .reference_review import inspect_reference
 from .rigid_shapes import PROP_HEIGHT_FRACTIONS, make_prop
 from .skin_import import bind_skin
 from .transfer import append_motion
@@ -28,33 +32,28 @@ def _save(path, value):
         )
 
 
-def _grip_offset(points, fit, image, side):
-    indexes = (18, 20, 22) if side == "r" else (17, 19, 21)
-    wrist_id = "16" if side == "r" else "15"
-    rows, cols = np.where(np.asarray(image.convert("RGBA"))[:, :, 3] >= 128)
-    scale = fit["height_m"] / (rows.max() - rows.min())
-    palm = np.mean(
-        [
-            [
-                points["pose"][i]["x"] * image.width,
-                points["pose"][i]["y"] * image.height,
-            ]
-            for i in indexes
-        ],
-        axis=0,
-    )
-    depth = np.mean([points["pose_world"][i]["z"] for i in indexes])
-    grip = np.array(
-        [
-            (palm[0] - (cols.min() + cols.max()) / 2) * scale,
-            depth * fit["world_depth_scale"] + fit["world_depth_offset_m"],
-            (rows.max() - palm[1]) * scale,
-        ]
-    )
-    offset = grip - np.asarray(fit["observed"][wrist_id]["point"])
-    if np.linalg.norm(offset) > 0.13:
-        offset *= 0.13 / np.linalg.norm(offset)
-    return tuple(offset)
+def _skin_checkpoint(surface, rig, rig_sha, method, iterations, reuse):
+    """Reuse only the pre-animation skin of exactly the same fitted surface."""
+    from .timing import _unpack_glb
+    from .transfer import _binding
+
+    if reuse is None:
+        data, report = bind_skin(surface, rig, method=method, smoothing_iterations=iterations)
+        report.update(rig_sha256=rig_sha, requested_iterations=iterations, bind_version=1)
+        return data, report
+    report = json.loads((reuse / "skin.json").read_text(encoding="utf-8"))
+    data = (reuse / "skinned.glb").read_bytes()
+    if (report.get("bind_version") != 1
+            or report.get("source_sha256") != hashlib.sha256(surface).hexdigest()
+            or report.get("rig_sha256") != rig_sha
+            or report.get("sha256") != hashlib.sha256(data).hexdigest()
+            or report.get("weight_method") != method or report.get("requested_iterations") != iterations):
+        raise ValueError("stale skin checkpoint, rebuild without --reuse-skin")
+    doc, blob = _unpack_glb(data)
+    if doc.get("animations") or not blob.startswith(_unpack_glb(surface)[1]):
+        raise ValueError("cached skin is not the original pre-animation binding")
+    _binding(doc, blob, rig)
+    return data, dict(report, reused_from=str(reuse))
 
 
 def build_reference(
@@ -64,22 +63,27 @@ def build_reference(
     landmarks_path: Path,
     output: Path,
     *,
-    atlas=2048,
     height=1.8,
-    front_axis="+x",
-    up_axis="+z",
-    weight_method="volume",
+    front_axis=None,
+    up_axis=None,
+    weight_method="volume-taper",
+    provenance=None,
+    back_image=None,
+    refine=None,
+    stop_after="full",
+    reuse_skin=None,
     smoothing_iterations=None,
-    plant_walk=False,
+    plant_walk=True,
     floor_subsamples=2,
-    cape_surface_collision=False,
+    cape_surface_collision=True,
     correct_strain=False,
     workspace=None,
     project_id=None,
 ):
     """Build from a reconstruction and registered construction image through engine packages."""
-    from forge_motion.authored import compile_performance
-
+    started = perf_counter()
+    if stop_after not in {"fit", "skin", "motion", "full"}:
+        raise ValueError("unknown reference checkpoint")
     roots = [p for p in program.parts if p.parent is None]
     if len(roots) != 1 or roots[0].kind != "skin" or not program.phases:
         raise ValueError(
@@ -105,34 +109,59 @@ def build_reference(
     output.mkdir(parents=True, exist_ok=False)
     _save(output / "program.json", program.model_dump(mode="json"))
     points = json.loads(landmarks_path.read_text(encoding="utf-8-sig"))
-    if (
-        points.get("image_sha256")
-        and points["image_sha256"]
-        != hashlib.sha256(image_path.read_bytes()).hexdigest()
-    ):
-        raise ValueError("pose observations belong to a different image")
-    with Image.open(image_path) as image:
-        surface, projection, _, _ = project_front(
-            source,
-            image,
-            front_axis=front_axis,
-            up_axis=up_axis,
-            height_m=height,
-            landmarks=points.get("eye_pixels", {}),
-            atlas_size=atlas,
-        )
-        _save(output / "surface.glb", surface)
-        _save(output / "projection.json", projection)
+    if not points.get("image_sha256"):
+        raise ValueError("pose observations must identify the exact construction image")
+    review = inspect_reference(
+        source, image_path, output / "review", points=points,
+        front_axis=front_axis, up_axis=up_axis, provenance=provenance,
+        protected=roots[0].protect, back_image=back_image, refine=refine,
+    )
+    elapsed = {}
+
+    def checkpoint(stage, blockers=()):
+        elapsed[stage] = round(perf_counter() - started, 3)
+        receipt = {
+            "status": "blocked" if blockers else "unreviewed",
+            "stage": stage, "cumulative_seconds": elapsed,
+            "revision": program.revision, "source_sha256": review["raw"]["sha256"],
+            "image_sha256": review["image_sha256"], "comparison": review["comparison"],
+            "blockers": list(blockers), "visual_approval": False,
+        }
+        _save(output / "checkpoint.json", receipt)
+        return receipt
+
+    checkpoint("appearance", review["blockers"])
+    if review["blockers"]:
+        return review
+    native = source
+    if review["repairs"]:
+        native = (output / "review" / "refined.glb").read_bytes()
+        if hashlib.sha256(native).hexdigest() != review["projected"]["sha256"]:
+            raise ValueError("refined texture changed after inspection")
+    surface, projection = normalize_native(native, review["front_axis"], review["up_axis"], height)
+    _save(output / "surface.glb", surface)
+    _save(output / "projection.json", projection)
+    image_bytes = image_path.read_bytes()
+    if hashlib.sha256(image_bytes).hexdigest() != review["image_sha256"]:
+        raise ValueError("construction image changed after inspection")
+    with Image.open(io.BytesIO(image_bytes)) as image:
         rig, fit = fit_pose(surface, image, points["pose"], points["pose_world"])
         _save(output / "rig.json", rig.model_dump(mode="json"))
         _save(output / "fit.json", fit)
-        offsets = {p.id: _grip_offset(points, fit, image, p.socket[-1]) for p in props}
-    skinned, binding = bind_skin(
-        surface, rig, method=weight_method, smoothing_iterations=smoothing_iterations
+    state = checkpoint("fit")
+    if stop_after == "fit":
+        return state
+    rig_sha = hashlib.sha256((output / "rig.json").read_bytes()).hexdigest()
+    skinned, binding = _skin_checkpoint(
+        surface, rig, rig_sha, weight_method, smoothing_iterations, reuse_skin
     )
     _save(output / "skinned.glb", skinned)
     _save(output / "skin.json", binding)
-    rig_sha = hashlib.sha256((output / "rig.json").read_bytes()).hexdigest()
+    state = checkpoint("skin")
+    if stop_after == "skin":
+        return state
+    from forge_motion.authored import compile_performance
+
     character = {
         "equipment": [
             {
@@ -159,6 +188,25 @@ def build_reference(
             "authored motion source or playback checks failed; inspect motion.json"
         )
     from .ground_skin import ground_skin
+
+    if not props:
+        from .hand_fit import align_free_hands
+
+        clip, hands = align_free_hands(skinned, rig, clip)
+        _save(output / "free-hands.json", hands)
+    for prop in props:
+        from .grasp import close_grip_hand
+
+        try:
+            clip, alignment = align_grip_hand(skinned, rig, clip, prop.socket)
+            skinned, clip, closure = close_grip_hand(skinned, rig, clip, prop, program)
+        except ValueError as exc:
+            return checkpoint("grasp", [str(exc)])
+        alignment.update(closure)
+        _save(output / "grip-hand.json", alignment)
+        if closure["finger_branches"] < 3 or closure["finger_closure"] == "unverified":
+            return checkpoint("grasp", ["no verified finger separation and curl, inspect grip-hand.json"])
+        _save(output / "grasped.glb", skinned)
 
     contact_report = None
     if plant_walk:
@@ -189,6 +237,10 @@ def build_reference(
         checks.append({"phase": phase["phase"], **verdict})
     _save(output / "delivered-motion-checks.json", checks)
     clip.save(output / "motion.npz")
+    failed = [item["phase"] for item in checks if not item["pass"]]
+    if failed:
+        return checkpoint("motion", [f"failed motion exam: {phase}" for phase in failed])
+    checkpoint("motion")
     asset, performance = append_motion(program, skinned, rig, clip)
     strain = None
     if correct_strain:
@@ -196,20 +248,30 @@ def build_reference(
 
         asset, strain = correct_skin_strain(asset, rig, clip, program)
         _save(output / "strain.json", strain)
+        if not strain["accepted_for_preview"]:
+            return checkpoint("strain", ["body correction rejected"])
     _save(output / "animated.glb", asset)
     _save(output / "animation.json", performance)
+    from .skin_strain import screen_strain
+
+    deformation = screen_strain(asset, rig, clip, program)
+    _save(output / "deformation.json", deformation)
+    if deformation["blocked"]:
+        return checkpoint("deformation", ["excessive body edge stretch, inspect deformation.json"])
+    if stop_after == "motion":
+        return checkpoint("motion")
     attached = []
     for prop in props:
         donor = make_prop(prop.shape, height * PROP_HEIGHT_FRACTIONS[prop.shape])
         _save(output / f"{prop.id}-donor.glb", donor)
-        walking = next((s.id for s in program.phases if s.action == "walk"), None)
-        rotation = optimization = None
-        if prop.shape == "staff" and walking:
-            rotation, optimization = upright_grip(program, rig, clip, prop.id, walking)
+        try:
+            offset, rotation, fit_report = fit_grip(program, asset, prop, donor=donor)
+        except ValueError as exc:
+            return checkpoint("grasp", [str(exc)])
         asset, report = attach_prop(
-            program, asset, donor, prop.id, offset=offsets[prop.id], rotation=rotation
+            program, asset, donor, prop.id, offset=offset, rotation=rotation
         )
-        report["orientation_optimization"] = optimization
+        report["grip_fit"] = fit_report
         attached.append(report)
     _save(output / "attached.glb", asset)
     _save(output / "attachments.json", attached)
@@ -225,6 +287,9 @@ def build_reference(
         )
         cloth_reports.append(report)
     _save(output / "cloth.json", cloth_reports)
+    if any(r.get("surface_collision") and not r["surface_collision"]["accepted_for_preview"]
+           for r in cloth_reports):
+        return checkpoint("cloth", ["cloth correction rejected"])
     _save(output / "asset.glb", asset)
     root = next(j.joint_id for j in rig.joints if j.parent_id is None)
     for label, in_place in (("actions", False), ("in-place", True)):
@@ -256,14 +321,18 @@ def build_reference(
         _save(output / "project.json", project)
     report = {
         "status": "unreviewed reference build",
+        "visual_approval": False,
+        "comparison": review["comparison"],
+        "cumulative_seconds": checkpoint("full")["cumulative_seconds"],
         "revision": program.revision,
         "source_sha256": hashlib.sha256(source).hexdigest(),
-        "image_sha256": hashlib.sha256(image_path.read_bytes()).hexdigest(),
+        "image_sha256": review["image_sha256"],
         "asset_sha256": hashlib.sha256(asset).hexdigest(),
         "bones": len(rig.joints),
         "seconds": performance["duration_seconds"],
         "floor": ground,
         "skin_strain": strain,
+        "deformation": deformation,
         "walk_contacts": contact_report,
         "delivered_motion_checks": checks,
         "attachments": attached,

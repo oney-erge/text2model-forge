@@ -1,0 +1,424 @@
+"""Fit one rigid prop to the measured palm of a Forge-aligned humanoid."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from hashlib import sha256
+
+import numpy as np
+
+from ..articulation.motion import (
+    MotionClip, axis_angle_to_quat, clip_world, matrix_to_quat, quat_angle, quat_multiply,
+    quat_slerp, quat_to_matrix, rest_world, swing_twist,
+)
+from ..articulation.retarget import _rotation_between
+from .cape_collision import _body_triangles
+from .pose_fit import _ray_depth
+from .rig_import import read_rig
+from .rigid_shapes import PROP_HEIGHT_FRACTIONS, make_prop
+from .skin_strain import apply_body_morphs, morph_body_positions
+from .texture_regions import _array
+from .timing import _read, _unpack_glb
+from .transfer import _binding, _read_view
+
+
+def _unit(vector):
+    norm = np.linalg.norm(vector)
+    if not np.isfinite(norm) or norm < 1e-7:
+        raise ValueError("degenerate hand direction")
+    return vector / norm
+
+
+def _degrees(cosine):
+    return np.degrees(np.arccos(np.clip(cosine, -1, 1)))
+
+
+@dataclass
+class _Palm:
+    hand: int
+    elbow: int
+    direction: np.ndarray
+    forearm: np.ndarray
+    center: np.ndarray
+    strength: np.ndarray
+    height: float
+
+    def bend(self, world):
+        axis = world[:, self.hand, :3, :3] @ self.direction
+        arm = world[:, self.elbow, :3, :3] @ self.forearm
+        return _degrees((axis * arm).sum(axis=1))
+
+
+def _palm(rig, socket, points, joints, weights):
+    ids = [j.joint_id for j in rig.joints]
+    if socket not in {"hand_l", "hand_r"} or socket not in ids:
+        raise ValueError("expected a reference hand socket")
+    hand = ids.index(socket)
+    if rig.joints[hand].parent_id != "lower_arm_" + socket[-1]:
+        raise ValueError("hand must be parented to its lower arm")
+    elbow = ids.index(rig.joints[hand].parent_id)
+    bind = rest_world(rig)
+    wrist = bind[hand, :3, 3]
+    arm = _unit(wrist - bind[elbow, :3, 3])
+    height = float(np.ptp(points[:, 2]))
+    strength = (weights * (joints == hand)).sum(axis=1)
+    # Long-distance weight leakage must never drag torso or leg vertices
+    # into an inferred finger. Keep them in the collision body.
+    strength[np.linalg.norm(points[:, :3] - wrist, axis=1) > .17 * height] = 0.
+    delta = points[strength >= .65, :3] - wrist
+    if len(delta) < 12 or height < .1:
+        raise ValueError("insufficient measured hand surface")
+    # The central band excludes fingertips and the blended cuff. Orient the
+    # principal axis away from the elbow, falling back to the hand centroid
+    # for a near-spherical closed fist.
+    values, vectors = np.linalg.eigh(np.cov(delta.T))
+    direction = vectors[:, -1]
+    if values[-1] < 1.35 * values[-2] or abs(direction @ arm) < .5:
+        direction = _unit(delta.mean(axis=0))
+    direction = direction * np.sign(direction @ arm)
+    axial = delta @ direction
+    low, high = np.quantile(axial, [.25, .65])
+    center = delta[(low <= axial) & (axial <= high)].mean(axis=0)
+    if not (.012 * height < center @ arm < .10 * height and np.linalg.norm(center) < .11 * height):
+        raise ValueError("hand surface inconsistent with wrist and forearm")
+    return _Palm(hand, elbow, direction, arm, center, strength, height)
+
+
+def _carry_shoulder(rig, clip, palm, points, joints, weights):
+    """Find the smallest fixed outward rotation that clears the moving leg."""
+    ids = [j.joint_id for j in rig.joints]
+    shoulder = rig.joints[palm.elbow].parent_id
+    side = ids[palm.hand][-1]
+    if shoulder != "upper_arm_" + side:
+        return 0
+    index = ids.index(shoulder)
+    parent = ids.index(rig.joints[index].parent_id)
+    root = next(i for i, j in enumerate(rig.joints) if not j.parent_id)
+    sign = 1 if side == "l" else -1
+    arms = [i for i, name in enumerate(ids) if "arm_" in name or "hand_" in name]
+    lower = (weights * np.isin(joints, arms)).sum(axis=1) < .2
+    level = (points[:, 2] - points[:, 2].min()) / palm.height
+    lower &= (.25 < level) & (level < .62)
+    if not lower.any():
+        raise ValueError("no hip or legs for grip clearance")
+    # Reserve room for a weapon's butt and the stride. A single adjustment
+    # across the clip avoids shoulder pops at stride and phase boundaries.
+    extent = (points[lower, 0] - rest_world(rig)[root, 0, 3]) * sign
+    target = np.quantile(extent, .99) + .075 * palm.height
+    world = clip_world(rig, clip)
+    shoulder_pos = world[:, index, :3, 3]
+    grip = world[:, palm.hand, :3, 3] + world[:, palm.hand, :3, :3] @ palm.center
+    for angle in range(0, 33, 2):
+        yaw = quat_to_matrix(axis_angle_to_quat([0, 0, 1], np.radians(sign * angle)))
+        spread = quat_to_matrix(axis_angle_to_quat([0, 1, 0], np.radians(-sign * angle / 2)))
+        moved = shoulder_pos + (grip - shoulder_pos) @ (yaw @ spread).T
+        if np.quantile(sign * (moved[:, 0] - world[:, root, 0, 3]), .05) >= target:
+            break
+    clip.rotations[:, clip.joint_ids.index(shoulder)] = matrix_to_quat(
+        world[:, parent, :3, :3].transpose(0, 2, 1) @ yaw @ spread @ world[:, index, :3, :3]
+    )
+    return angle
+
+
+def _neutral_wrist(rotations, palm):
+    # The source wrist rest basis can be almost perpendicular to this skin.
+    # Remove its initial bias and retain bounded relative motion.
+    wrist = quat_to_matrix(rotations)
+    residual = matrix_to_quat(wrist @ wrist[0].T)
+    amount = np.minimum(1, np.radians(22) / np.maximum(1e-8, quat_angle(residual)))
+    neutral = matrix_to_quat(_rotation_between(palm.direction, palm.forearm))
+    return quat_multiply(quat_slerp([0, 0, 0, 1], residual, amount[:, None]), neutral)
+
+
+def align_free_hands(source, rig, clip):
+    """Remove sustained folded-wrist bias on unarmed reference humanoids."""
+    points, joints, weights, _ = _body_triangles(source, rig)
+    world = clip_world(rig, clip)
+    rotation = clip.rotations.copy()
+    report, palms = {}, {}
+    for socket in ("hand_l", "hand_r"):
+        if socket not in clip.joint_ids:
+            continue
+        palms[socket] = palm = _palm(rig, socket, points, joints, weights)
+        bend = palm.bend(world)
+        corrected = bool(np.median(bend) > 45)
+        if corrected:
+            i = clip.joint_ids.index(socket)
+            rotation[:, i] = _neutral_wrist(rotation[:, i], palm)
+        report[socket] = {"corrected": corrected, "original_max_wrist_bend_deg": float(bend.max())}
+    aligned = replace(clip, rotations=rotation)
+    after = clip_world(rig, aligned)
+    for socket, palm in palms.items():
+        report[socket]["max_wrist_bend_deg"] = float(palm.bend(after).max())
+    return aligned, report
+
+
+def align_grip_hand(source, rig, clip, socket):
+    """Correct the held side before grounding and strain correction; keep motion deltas."""
+    points, joints, weights, _ = _body_triangles(source, rig)
+    palm = _palm(rig, socket, points, joints, weights)
+    elbow = rig.joints[palm.elbow]
+    if elbow.kind != "revolute" or rig.joints[palm.hand].kind != "ball":
+        raise ValueError("expected an aligned elbow hinge and ball wrist")
+    world = clip_world(rig, clip)
+    before = palm.bend(world)
+    hand, arm = [clip.joint_ids.index(name) for name in (socket, elbow.joint_id)]
+    rotation = clip.rotations.copy()
+    # Reserve carrying space in front of the hip. Preserve the authored swing
+    # and larger bends, rather than replacing every frame with one elbow pose.
+    axis = np.asarray(elbow.axis)
+    _, bend = swing_twist(rotation[:, arm], axis)
+    target = np.clip(np.maximum(bend, np.radians(45)), elbow.lower, elbow.upper)
+    rotation[:, arm] = quat_multiply(axis_angle_to_quat(axis, target - bend), rotation[:, arm])
+    rotation[:, hand] = _neutral_wrist(rotation[:, hand], palm)
+    free = "hand_l" if socket == "hand_r" else "hand_r"
+    free_corrected = False
+    if free in clip.joint_ids:
+        other = _palm(rig, free, points, joints, weights)
+        if np.median(other.bend(world)) > 45:
+            i = clip.joint_ids.index(free)
+            rotation[:, i] = _neutral_wrist(rotation[:, i], other)
+            free_corrected = True
+    aligned = replace(clip, rotations=rotation)
+    yaw = _carry_shoulder(rig, aligned, palm, points, joints, weights)
+    after = palm.bend(clip_world(rig, aligned))
+    return aligned, {
+        "socket": socket, "hand_vertices": int((palm.strength >= .65).sum()),
+        "outward_shoulder_yaw_deg": yaw, "free_wrist_corrected": free_corrected,
+        "original_max_wrist_bend_deg": float(before.max()), "max_wrist_bend_deg": float(after.max()),
+        "palm_offset_m": palm.center.tolist(), "max_elbow_adjustment_deg": float(np.degrees(abs(target - bend)).max()),
+    }
+
+
+def _animation(program, source):
+    animation = _read(source, program.asset)
+    doc, blob = animation.doc, animation.blob
+    rig = read_rig(doc, blob, sha256(source).hexdigest(), _read_view).spec
+    nodes = _binding(doc, blob, rig)
+    times = animation.grid
+    roots = [j for j in rig.joints if not j.parent_id]
+    if len(roots) != 1 or len(times) < 2:
+        raise ValueError("need a single animated root for grip checks")
+    root = roots[0]
+    for node, path in animation.tracks:
+        if node in nodes.values() and (path == "scale" or (path == "translation" and node != nodes[root.joint_id])):
+            raise ValueError("unsupported joint transform in grip motion")
+    clip = MotionClip.rest(rig, frames=len(times))
+    for i, name in enumerate(clip.joint_ids):
+        clip.rotations[:, i] = animation.sample(nodes[name], "rotation", times, (0, 0, 0, 1))
+    clip.root_translation[:] = animation.sample(
+        nodes[root.joint_id], "translation", times, root.translation
+    ) - np.asarray(root.translation)
+    return rig, clip_world(rig, clip), times, doc
+
+
+def _component_boxes(doc, blob, node):
+    """Bound each connected part (hilt, guard, blade, etc.) in donor axes."""
+    boxes = []
+    for primitive in doc["meshes"][node["mesh"]]["primitives"]:
+        points = _array(doc, blob, primitive["attributes"]["POSITION"], 3)
+        faces = (_array(doc, blob, primitive["indices"], 1).ravel() if "indices" in primitive
+                 else np.arange(len(points))).reshape(-1, 3)
+        if primitive.get("mode", 4) != 4 or len(points) > 10000 or not np.isfinite(points).all():
+            raise ValueError("expected a small triangle prop at its grip origin")
+        groups = np.arange(len(points))
+        for a, b, c in faces:
+            if groups[a] != groups[b]:
+                groups[groups == groups[b]] = groups[a]
+            if groups[a] != groups[c]:
+                groups[groups == groups[c]] = groups[a]
+        for group in np.unique(groups):
+            vertices = points[groups == group] * node.get("scale", [1, 1, 1])
+            boxes.append([vertices.min(axis=0), vertices.max(axis=0)])
+    if not boxes or len(boxes) > 80:
+        raise ValueError("expected connected weapon components")
+    return np.asarray(boxes)
+
+
+@dataclass
+class _Samples:
+    palm: _Palm
+    wrist: np.ndarray
+    carry: np.ndarray
+    bend: np.ndarray
+    hand_vertices: list
+    hand_faces: np.ndarray
+    body: np.ndarray
+    grasp: dict
+
+
+def _samples(program, source, part):
+    rig, world, times, doc = _animation(program, source)
+    points, joints, weights, faces = _body_triangles(source, rig)
+    palm = _palm(rig, part.socket, points, joints, weights)
+    node = doc["nodes"][doc["skins"][0]["joints"][palm.hand]]
+    grasp = node.get("extras", {}).get("forge_grasp", {})
+    if grasp:
+        # The longest principal axis of a closed fist may run across its
+        # knuckles. Measure wrist bend using the pre-curl distal axis.
+        axis = np.asarray(grasp.get("hand_axis"))
+        if axis.shape != (3,) or _unit(axis) @ palm.forearm < .5:
+            raise ValueError("missing or inconsistent pre-grasp hand axis")
+        palm.direction = _unit(axis)
+    wrist = world[:, palm.hand]
+    phases, duration = program.motion_phases()
+    carry = next((p for p, spec in zip(phases, program.phases) if spec.action == "walk"), phases[0])
+    window = (times >= carry.start_fraction * duration - 1e-5) & (times <= carry.end_fraction * duration + 1e-5)
+    if not np.any(window):
+        raise ValueError("missing grip carry phase")
+    # Score wrist, floor and orientation at every key. Skinning the complete
+    # mesh is costlier, so include uniform poses, phase boundaries and extrema.
+    indexes = np.unique(np.r_[
+        np.linspace(0, len(times)-1, min(21, len(times))).round().astype(int),
+        [np.argmin(abs(times - p.start_fraction * duration)) for p in phases],
+        wrist[:, :3, 3].argmin(axis=0), wrist[:, :3, 3].argmax(axis=0),
+    ])
+    tracks = morph_body_positions(source, program.asset, times[indexes])
+    skin = np.linalg.inv(wrist[indexes, None]) @ world[indexes] @ np.linalg.inv(rest_world(rig))
+    hand = palm.strength > .5
+    ids, remap = np.unique(faces[hand[faces].all(axis=1)], return_inverse=True)
+    if len(ids) < 3 or np.all(hand):
+        raise ValueError("cannot separate measured palm and body")
+    # Group vertices by bone once. Expanding a 3x4 matrix per influence
+    # each frame costs ~98 MB of scratch space for a 255k-vertex skin.
+    influences = []
+    for bone in range(len(rig.joints)):
+        weight = (weights * (joints == bone)).sum(axis=1)
+        rows = np.flatnonzero(weight)
+        influences.append((rows, weight[rows, None].astype(float)))
+    hands = []
+    body = np.empty((len(skin), (~hand).sum(), 3), dtype=np.float32)
+    for i, frame in enumerate(skin):
+        xyz = apply_body_morphs(points, tracks, i)
+        local = np.zeros((len(xyz), 3))
+        for transform, (rows, weight) in zip(frame, influences):
+            local[rows] += weight * (xyz[rows] @ transform[:3].T)
+        hands.append(local[ids])
+        body[i] = local[~hand]
+    return _Samples(palm, wrist, wrist[window, :3, :3], palm.bend(world),
+                    hands, remap.reshape(-1, 3), body.reshape(-1, 3), grasp)
+
+
+def _evaluate(samples, part, boxes, offset, rotation):
+    axis = rotation[:, 1]
+    direction = samples.carry @ axis
+    angle = _degrees(direction[:, 2])
+    crossing = _degrees(abs(axis @ samples.palm.direction))
+    wrist = samples.wrist
+    up = wrist[:, 2, :3] @ rotation
+    height = wrist[:, 2, 3] + wrist[:, 2, :3] @ offset
+    # Minimum of the eight box corners under all posed transforms.
+    floor = height[:, None] + np.minimum(up[:, None] * boxes[None, :, 0],
+                                         up[:, None] * boxes[None, :, 1]).sum(axis=2)
+    # A closed hand wraps around an empty aperture. An unposed palm can
+    # only provide a coarse shaft-through-surface diagnostic.
+    support, sectors, intrusion = [], [], []
+    handles = [np.minimum(-low, high) for low, high in boxes
+               if np.all(low < 0) and np.all(high > 0)]
+    if not handles or max(h[1] for h in handles) < .025:
+        raise ValueError("no measurable handle at prop origin")
+    radius = max(min(h[0], h[2]) for h in handles)
+    for hand in samples.hand_vertices:
+        local = (hand - offset) @ rotation
+        if samples.grasp:
+            distance = np.linalg.norm(local[:, [0, 2]], axis=1)
+            touch = local[(distance <= radius + .009) & (abs(local[:, 1]) < .08)]
+            angles = np.arctan2(touch[:, 2], touch[:, 0])
+            counts = np.histogram(angles, bins=12, range=(-np.pi, np.pi))[0]
+            sectors.append(int((counts >= 2).sum()))
+            intrusion.append(float(radius - np.quantile(distance, .01)))
+            support.append(float(min(-touch[:, 1].min(), touch[:, 1].max())) if len(touch) else 0.)
+        else:
+            hits = _ray_depth(local, samples.hand_faces, 0, 0)
+            support.append(float(min(-hits.min(), hits.max())) if len(hits) >= 2 else 0.)
+    # Conservative component boxes on the donor, sampled body vertices on
+    # the moving skin. This is a fast screening check, not continuous CCD.
+    points = (samples.body - np.asarray(offset, dtype=np.float32)) @ rotation.astype(np.float32)
+    radial = np.max(np.abs(boxes[:, :, [0, 2]]), axis=(0, 1)) + .05
+    close = points[(abs(points[:, 0]) < radial[0]) & (abs(points[:, 2]) < radial[1])]
+    gap = .05
+    for low, high in boxes:
+        if len(close):
+            gap = min(gap, float(np.maximum(low - close, close - high).max(axis=1).min()))
+    reasons = []
+    if samples.bend.max() > 45:
+        reasons.append("wrist folded toward body; rebuild grip motion")
+    if not samples.grasp or samples.grasp.get("finger_branches", 0) < 3:
+        reasons.append("no verified finger grasp")
+    if min(support) < .004:
+        reasons.append("shaft misses measured palm")
+    if samples.grasp and (min(sectors) < 8 or max(intrusion) > .005):
+        reasons.append("insufficient grasp coverage or excessive handle penetration")
+    if crossing < 40:
+        reasons.append("shaft runs along hand")
+    if angle.max() > (35 if part.shape == "staff" else 72):
+        reasons.append("excessive carry angle")
+    if floor.min() < -.002:
+        reasons.append("prop below floor")
+    if gap < .002:
+        reasons.append("prop too close to body")
+    return {
+        "passed": not reasons, "reasons": reasons, "shape": part.shape, "socket": part.socket,
+        "keyframes": len(wrist), "surface_samples": len(support),
+        "max_wrist_bend_deg": float(samples.bend.max()), "shaft_crossing_deg": float(crossing),
+        "max_carry_angle_from_up_deg": float(angle.max()), "min_floor_margin_m": float(floor.min()),
+        "palm_offset_error_m": float(np.linalg.norm(samples.palm.center - offset)),
+        "min_shaft_support_m": min(support), "sampled_body_box_gap_m_capped_at_5cm": gap,
+        "finger_branches": samples.grasp.get("finger_branches", 0),
+        "finger_closure": "surface curl, review required" if samples.grasp else "unverified",
+        "min_contact_sectors_of_12": min(sectors, default=None),
+        "max_handle_intrusion_p99_m": max(intrusion, default=None),
+    }
+
+
+def fit_grip(program, source, part, *, donor=None):
+    """Choose a shape-aware rigid frame on the delivered motion, including edits."""
+    samples = _samples(program, source, part)
+    if samples.bend.max() > 45:
+        raise ValueError("folded wrist in source; rebuild grip motion before attaching or replacing")
+    if not samples.grasp or samples.grasp.get("finger_branches", 0) < 3:
+        raise ValueError("no measured finger grasp; rebuild the hand before attaching or replacing")
+    if donor is None:
+        donor = make_prop(part.shape, samples.palm.height * PROP_HEIGHT_FRACTIONS[part.shape])
+    doc, blob = _unpack_glb(donor)
+    meshes = [n for n in doc["nodes"] if "mesh" in n]
+    if len(meshes) != 1:
+        raise ValueError("grip fit requires one normalized donor mesh")
+    boxes = _component_boxes(doc, blob, meshes[0])
+    sign = 1 if part.socket == "hand_l" else -1
+    goals = ([(0., 0), (.08, 0), (-.15, -.1), (.25, -.1), (.35, .12)] if part.shape == "staff"
+             else [(.55, -.72), (.75, -.4), (.25, -.52), (.25, 0), (.7, .15), (.1, -.25)])
+    offset = np.asarray(samples.grasp.get("offset_m"))
+    shaft = np.asarray(samples.grasp.get("shaft"))
+    if offset.shape != (3,) or not np.isfinite(offset).all() or shaft.shape != (3,):
+        raise ValueError("invalid grasp transform")
+    shaft = _unit(shaft)
+    carry = samples.carry.mean(axis=0)
+    failures = []
+    for lateral, forward in goals:
+        # Donor +Y runs along the shaft. Keep the blade and guard broadside.
+        axis = _unit(carry.T @ [lateral * sign, forward, 1])
+        # A swap can tilt only within the existing hand aperture. The
+        # per-pose contact and clearance checks below still apply.
+        difference = _degrees(axis @ shaft)
+        if difference > 3:
+            axis = _unit(shaft + (axis - shaft) * (3 / difference))
+        side = _unit(np.cross(axis, carry.T @ [0, 1, 0]))
+        rotation = np.column_stack([side, axis, np.cross(side, axis)])
+        report = _evaluate(samples, part, boxes, offset, rotation)
+        if report["passed"]:
+            return offset.tolist(), matrix_to_quat(rotation).tolist(), report
+        failures.extend(report["reasons"])
+    raise ValueError(f"no safe {part.shape} grip: {', '.join(sorted(set(failures)))}")
+
+
+def audit_grip(program, source, part):
+    """Independently evaluate an existing GLB's actual rigid node and geometry."""
+    from .props import rigid_node
+
+    doc, blob = _unpack_glb(source)
+    _, node = rigid_node(doc, part.id, part.socket)
+    samples = _samples(program, source, part)
+    return _evaluate(samples, part, _component_boxes(doc, blob, node),
+                     np.asarray(node.get("translation", [0, 0, 0])),
+                     quat_to_matrix(np.asarray(node.get("rotation", [0, 0, 0, 1]))))

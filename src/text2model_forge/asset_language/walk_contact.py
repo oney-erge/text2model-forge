@@ -5,7 +5,8 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from ..articulation.ik import two_bone_ik
-from ..articulation.motion import clip_world, rest_world
+from ..articulation.motion import clip_world, matrix_to_quat, quat_multiply, quat_slerp, rest_world
+from ..articulation.retarget import _rotation_between
 from .ground_skin import measure_floor, skin_primitives
 
 
@@ -87,12 +88,14 @@ def measure_walk_contacts(data, rig, clip, windows, clearance=0.001):
         if not len(path):
             raise ValueError("contact window misses the delivered motion clock")
         gap = heights[valid, side] - clearance
+        arch = positions[valid, side, 2] - heights[valid, side]
         records.append(
             {
                 **window,
                 "samples": len(path),
                 "max_slip_m": float(np.linalg.norm(path - path[0], axis=1).max()),
                 "max_clearance_error_m": float(abs(gap).max()),
+                "median_sole_center_above_lowest_m": float(np.median(arch)),
             }
         )
     return {
@@ -104,6 +107,39 @@ def measure_walk_contacts(data, rig, clip, windows, clearance=0.001):
             (r["max_clearance_error_m"] for r in records), default=None
         ),
     }
+
+
+def _level_stance(rig, clip, names, intervals):
+    """Ease a planted boot toward its rest inclination, leaving toe-off and swing free."""
+    world = clip_world(rig, clip)
+    skin = world @ np.linalg.inv(rest_world(rig))
+    ids = [j.joint_id for j in rig.joints]
+    rotations = clip.rotations.copy()
+    for side, interval in intervals:
+        name = names[side]
+        index = ids.index(name)
+        parent = ids.index(rig.joints[index].parent_id)
+        channel = clip.joint_ids.index(name)
+        ramp = max(1, min(round(.1 * clip.fps), len(interval) // 3))
+        release = max(ramp, min(round(.18 * clip.fps), len(interval) // 2))
+        for frame in interval:
+            # Start on an already loaded foot, but hand the final orientation
+            # back to the authored pose for the transition to the next clip.
+            enter = (frame - interval[0]) / ramp if interval[0] else 1.0
+            leave = (interval[-1] - frame) / release
+            t = min(1.0, enter, leave)
+            up = skin[frame, index, :3, 2]
+            if up[2] < 0.5:
+                continue
+            delta = _rotation_between(up, np.array([0., 0., 1.]))
+            parent_basis = world[frame, parent, :3, :3]
+            correction = matrix_to_quat(parent_basis.T @ delta @ parent_basis)
+            # Reference fits have axis-aligned bind poses.
+            local = clip.rotations[frame, channel]
+            rotations[frame, channel] = quat_slerp(
+                local, quat_multiply(correction, local), t * t * (3 - 2 * t)
+            )
+    return replace(clip, rotations=rotations)
 
 
 def plant_walk(data, rig, clip, program, clearance=0.001):
@@ -182,7 +218,7 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
     enabled = gain > 0
     total_drop = np.zeros(clip.frames)
     limit = 0.16 * min(reach for _, reach in chains)
-    candidate = initial
+    candidate = _level_stance(rig, initial, [f.name for f in feet], selected_intervals)
     for _ in range(6):
         world, centres, current_heights = _observe(feet, rig, candidate)
         targets = []

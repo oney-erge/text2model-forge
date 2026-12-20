@@ -8,6 +8,33 @@ import sys
 from pathlib import Path
 
 
+def _reference_options(parser):
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--source", type=Path, help="static GLB, requires --image")
+    inputs.add_argument("--studio-run", type=Path, help="read a verified local D1 and D2 pair")
+    parser.add_argument("--iteration", type=int, help="D2 iteration in the Studio run")
+    parser.add_argument("--image", type=Path, help="isolated front RGBA construction image")
+    parser.add_argument("--back-image", type=Path, help="registered rear RGBA reference")
+    parser.add_argument("--refine", choices=("front", "back", "both"),
+                        help="try a bounded detail pass on a native Y-up, +Z-front material")
+    parser.add_argument("--front-axis", help="default +z for native, +x for TripoSR")
+    parser.add_argument("--up-axis", help="default +y for native, +z for TripoSR")
+    parser.add_argument("--out", type=Path, required=True)
+
+
+def _reference_source(args):
+    if args.studio_run:
+        from .local_construction import cached_studio_source
+
+        if args.image:
+            raise ValueError("Studio replay uses its own verified image")
+        evidence = cached_studio_source(args.studio_run, iteration=args.iteration)
+        return Path(evidence["source_path"]).read_bytes(), Path(evidence["image_path"]), evidence
+    if args.iteration is not None or not args.image:
+        raise ValueError("--source needs --image and cannot use --iteration")
+    return args.source.read_bytes(), args.image, None
+
+
 def register(subparsers) -> None:
     group = subparsers.add_parser("program", help="author, inspect and preview experimental .forge programs")
     verbs = group.add_subparsers(dest="verb", required=True)
@@ -22,11 +49,25 @@ def register(subparsers) -> None:
     append.add_argument("--rig", type=Path, required=True)
     append.add_argument("--motion", type=Path, required=True, help="MotionClip NPZ")
     append.add_argument("--out", type=Path, required=True)
-    projection = verbs.add_parser("project-reference", help="restore the visible color detail of a calibrated concept")
+    construct = verbs.add_parser("construct", help="prepare one unarmed body image with local Z-Image Turbo")
+    construct.add_argument("program", type=Path)
+    construct.add_argument("--seed", type=int, default=42)
+    construct.add_argument("--comfy-url", help="numeric loopback ComfyUI endpoint, default from local settings")
+    construct.add_argument("--dry-run", action="store_true", help="write the local request without submitting it")
+    construct.add_argument("--out", type=Path, required=True)
+    audit = verbs.add_parser("inspect-reference", help="compare actual GLB views before rigging on CPU")
+    _reference_options(audit)
+    audit.add_argument("--projected", type=Path, help="compare a painted Y-up static export as well")
+    audit.add_argument("--landmarks", type=Path, help="pose_landmarks.py receipt from this image")
+    playback = verbs.add_parser("review-build", help="check the exported GLB and render a CPU Blender review board")
+    playback.add_argument("build", type=Path, help="completed build-reference output folder")
+    playback.add_argument("--blender", type=Path)
+    playback.add_argument("--out", type=Path, required=True)
+    projection = verbs.add_parser("project-reference", help="normalize native PBR or project a vertex-color draft")
     projection.add_argument("source", type=Path)
     projection.add_argument("image", type=Path)
-    projection.add_argument("--front-axis", default="+x")
-    projection.add_argument("--up-axis", default="+z")
+    projection.add_argument("--front-axis")
+    projection.add_argument("--up-axis")
     projection.add_argument("--height", type=float, default=1.8)
     projection.add_argument("--landmarks", type=Path, help="named pixel coordinates from the reference image")
     projection.add_argument("--atlas", type=int, choices=(512,1024,2048,4096), help="bake one UV atlas with xatlas installed")
@@ -74,22 +115,20 @@ def register(subparsers) -> None:
     strain.add_argument("--out", type=Path, required=True)
     reference = verbs.add_parser("build-reference", help="build a measured humanoid from a construction image and its reconstruction")
     reference.add_argument("program", type=Path)
-    reference.add_argument("--source", type=Path, required=True)
-    reference.add_argument("--image", type=Path, required=True)
+    _reference_options(reference)
     reference.add_argument("--landmarks", type=Path, required=True)
-    reference.add_argument("--atlas", type=int, choices=(512,1024,2048,4096), default=2048)
+    reference.add_argument("--stop-after", choices=("fit", "skin", "motion", "full"), default="full")
+    reference.add_argument("--reuse-skin", type=Path, help="reuse matching bind weights from a previous build directory")
     reference.add_argument("--height", type=float, default=1.8)
-    reference.add_argument("--front-axis", default="+x")
-    reference.add_argument("--up-axis", default="+z")
-    reference.add_argument("--weights", choices=("volume", "volume-smooth", "volume-taper", "proximity"), default="volume")
+    reference.add_argument("--weights", choices=("volume", "volume-smooth", "volume-taper", "proximity"), default="volume-taper")
     reference.add_argument("--skin-smoothing-iterations", type=int, help="surface weight diffusion iterations, from 1 to 512")
-    reference.add_argument("--plant-walk", action="store_true", help="solve observed skinned sole contacts during walks")
+    reference.add_argument("--plant-walk", action=argparse.BooleanOptionalAction, default=True,
+                           help="solve observed skinned sole contacts during walks")
     reference.add_argument("--floor-subsamples", type=int, choices=(1, 2, 4), default=2)
-    reference.add_argument("--cape-surface-collision", action="store_true")
+    reference.add_argument("--cape-surface-collision", action=argparse.BooleanOptionalAction, default=True)
     reference.add_argument("--correct-strain", action="store_true")
     reference.add_argument("--workspace", type=Path)
     reference.add_argument("--id")
-    reference.add_argument("--out", type=Path, required=True)
     clips = verbs.add_parser("clips", help="append separate callable phases to an authored animation")
     clips.add_argument("program", type=Path)
     clips.add_argument("--source", type=Path, required=True)
@@ -286,6 +325,24 @@ def _run(args):
                                       ArticulationSpec.model_validate_json(args.rig.read_bytes()), MotionClip.load(args.motion))
         _write(args.out, data)
         return receipt
+    if args.verb == "review-build":
+        from .build_review import review_build
+
+        return review_build(args.build, args.out, blender=args.blender)
+    if args.verb == "construct":
+        from .local_construction import generate_construction
+
+        return generate_construction(read(args.program), args.out, seed=args.seed,
+                                     comfy_url=args.comfy_url, dry_run=args.dry_run)
+    if args.verb == "inspect-reference":
+        from .reference_review import inspect_reference
+
+        source, image, provenance = _reference_source(args)
+        points = json.loads(args.landmarks.read_text(encoding="utf-8-sig")) if args.landmarks else None
+        return inspect_reference(source, image, args.out, front_axis=args.front_axis, up_axis=args.up_axis,
+                                 points=points, provenance=provenance, back_image=args.back_image,
+                                 refine=args.refine,
+                                 projected=args.projected.read_bytes() if args.projected else None)
     if args.verb == "project-reference":
         from PIL import Image
 
@@ -376,8 +433,11 @@ def _run(args):
 
         if bool(args.workspace) != bool(args.id):
             raise ValueError("workspace and project ID must be supplied together")
-        return build_reference(read(args.program), args.source.read_bytes(), args.image, args.landmarks, args.out,
-                               atlas=args.atlas, height=args.height, front_axis=args.front_axis, up_axis=args.up_axis,
+        source, image, provenance = _reference_source(args)
+        return build_reference(read(args.program), source, image, args.landmarks, args.out,
+                               height=args.height, front_axis=args.front_axis, up_axis=args.up_axis,
+                               provenance=provenance, stop_after=args.stop_after, back_image=args.back_image,
+                               refine=args.refine, reuse_skin=args.reuse_skin,
                                weight_method=args.weights, smoothing_iterations=args.skin_smoothing_iterations,
                                plant_walk=args.plant_walk, floor_subsamples=args.floor_subsamples,
                                cape_surface_collision=args.cape_surface_collision,
@@ -526,7 +586,7 @@ def run(args: argparse.Namespace) -> int:
     try:
         report = _run(args)
         print(json.dumps(report, indent=2, allow_nan=False))
-        return 1 if report.get("status") in {"mismatch", "unknown"} else 0
+        return 1 if report.get("status") in {"mismatch", "unknown", "blocked"} else 0
     except (ValueError, KeyError, OSError, RuntimeError) as exc:
         print(f"program: {exc}", file=sys.stderr)
         return 2

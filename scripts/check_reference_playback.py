@@ -68,6 +68,12 @@ def activate(owner, name):
 
 
 def run(args):
+    if args.quick_review:
+        if args.out.exists():
+            raise ValueError("use a new review folder")
+        if args.contacts or args.cloth_collision:
+            raise ValueError("run dense contact and collision checks separately")
+        args.sample_fps = 4
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.fps = 60
@@ -116,8 +122,12 @@ def run(args):
 
     rest_edges = []
     for mesh in meshes:
-        edges = np.array([tuple(e.vertices) for e in mesh.data.edges])
-        base = np.array([tuple(v.co) for v in mesh.data.vertices])
+        indices = np.empty(len(mesh.data.edges) * 2, dtype=np.int32)
+        mesh.data.edges.foreach_get("vertices", indices)
+        edges = indices.reshape(-1, 2)
+        xyz = np.empty(len(mesh.data.vertices) * 3, dtype=np.float32)
+        mesh.data.vertices.foreach_get("co", xyz)
+        base = xyz.reshape(-1, 3).astype(float)
         lengths = np.linalg.norm(base[edges[:, 0]] - base[edges[:, 1]], axis=1)
         valid = lengths > 1e-5
         rest_edges.append((edges[valid], lengths[valid]))
@@ -297,16 +307,33 @@ def run(args):
             "interior_ray_votes_required": 3,
             "interior_ray_directions": 5,
         }
+    if args.quick_review:
+        # Include the sampled maximum strain instead of relying on two endpoints
+        # which may even be identical poses in a looping animation.
+        times = np.linspace(0, args.duration, count)
+        worst = float(times[np.argmax(stretch)])
+        snapshots = [
+            ("front", 0.0), ("side", args.duration * 0.31),
+            ("back", args.duration * 0.63), ("front", worst),
+        ]
+        if args.prop:
+            snapshots.append(("grip", worst))
+        report.update(
+            review="sparse diagnostic only", visual_approval=False,
+            worst_sampled_strain_time_s=worst,
+            frames=[{"file": f"{i:02}-{view}.png", "seconds": at, "view": view}
+                    for i, (view, at) in enumerate(snapshots)],
+        )
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "playback.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"
     )
     print(json.dumps(report), flush=True)
-    if args.render_frames <= 0:
+    if args.render_frames <= 0 and not args.quick_review:
         return
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.samples = 12
+    scene.cycles.samples = 6 if args.quick_review else 12
     scene.cycles.use_denoising = True
     scene.render.resolution_x = 420
     scene.render.resolution_y = 540
@@ -334,16 +361,21 @@ def run(args):
     material = bpy.data.materials.new("Floor")
     material.diffuse_color = (0.07, 0.09, 0.12, 1)
     floor_obj.data.materials.append(material)
-    offset = {"front": (2.8, -5, 1.1), "side": (5, 0, 1.1), "back": (2.8, 5, 1.1)}[
-        args.view
-    ]
-    for index, t in enumerate(np.linspace(0, args.duration, args.render_frames)):
-        scene.frame_set(round(t * 60))
+    offsets = {"front": (2.8, -5, 1.1), "side": (5, 0, 1.1),
+               "back": (2.8, 5, 1.1), "grip": (-3 if args.socket == "hand_r" else 3, -5, 1)}
+    if not args.quick_review:
+        snapshots = [(args.view, t) for t in np.linspace(0, args.duration, args.render_frames)]
+    for index, (view, t) in enumerate(snapshots):
+        frame = t * 60
+        scene.frame_set(int(frame), subframe=frame - int(frame))
         root = arm.matrix_world @ arm.pose.bones[args.root].head
         centre = Vector(
             (root.x, root.y, args.camera_height + max(0.0, root.z - args.camera_height))
         )
-        camera.location = centre + Vector(offset)
+        if view == "grip":
+            centre = arm.matrix_world @ arm.pose.bones[args.socket].head
+            camera.data.ortho_scale = args.camera_scale * 0.25
+        camera.location = centre + Vector(offsets[view])
         camera.rotation_euler = (
             (centre - camera.location).to_track_quat("-Z", "Y").to_euler()
         )
@@ -351,7 +383,8 @@ def run(args):
         light.rotation_euler = (
             (centre - light.location).to_track_quat("-Z", "Y").to_euler()
         )
-        scene.render.filepath = str((args.out / f"pose-{index:03d}.png").resolve())
+        name = report["frames"][index]["file"] if args.quick_review else f"pose-{index:03d}.png"
+        scene.render.filepath = str((args.out / name).resolve())
         bpy.ops.render.render(write_still=True)
 
 
@@ -368,6 +401,8 @@ if __name__ == "__main__":
     parser.add_argument("--contacts", type=Path)
     parser.add_argument("--cloth-collision", action="store_true")
     parser.add_argument("--render-frames", type=int, default=0)
+    parser.add_argument("--quick-review", action="store_true",
+                        help="sample at 4 Hz and render front, side, back, worst strain and optional grip")
     parser.add_argument("--camera-scale", type=float, default=2.65)
     parser.add_argument("--camera-height", type=float, default=1.0)
     parser.add_argument("--view", choices=("front", "side", "back"), default="front")
