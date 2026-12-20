@@ -51,6 +51,8 @@ def register(subparsers) -> None:
             choose.add_argument("--speed", type=float, help="target mean +Z joint speed, m/s")
         if verb == "preview":
             kits = command.add_mutually_exclusive_group()
+            kits.add_argument("--flight", action="store_true", help="animate the experimental winged quadruped")
+            kits.add_argument("--flight-base", type=Path, metavar="REST_GLB", help="reuse a referenced flight rest GLB")
             kits.add_argument("--armour", action="store_true", help="build with the armoured biped kit")
             kits.add_argument("--robed", type=Path, metavar="HEAD_DATA", help="build a robed adult with a pinned head mesh")
         if verb in ("preview", "execute"):
@@ -174,7 +176,15 @@ def _run(args):
             data, report = build(program, args.robed)
             _write(args.out, data)
             return report
-        if args.armour:
+        if args.flight_base:
+            from .flight import preview
+
+            data, report = preview(program, args.flight_base.read_bytes())
+            _write(args.out, data)
+            return report
+        if args.flight:
+            from .flight import preview
+        elif args.armour:
             from .biped import preview
         else:
             from .blockout import preview
