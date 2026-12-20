@@ -426,3 +426,52 @@ def test_a_critic_with_an_action_output_trains_names_actions_and_scores_what_was
 def _swap_cache_in(root: Path) -> Path:
     root.mkdir()
     return _swap_cache(root)
+
+
+def test_the_critic_judges_the_coverage_exam_where_the_rules_are_silent_and_is_checked_against_them_where_they_speak(tmp_path, monkeypatch) -> None:
+    # 20 December: 57 of 113 cells the reader offers have no exam rule, so nobody had judged block, dodge, cast or die.
+    from types import SimpleNamespace
+
+    from text2model_forge.articulation.motion import MotionClip
+
+    run = tmp_path / "t2"
+    (run / "exam" / "coverage" / "warrior").mkdir(parents=True)
+    rows, shares = [], []
+    given = {"jump": [(0.8, 0.1, 0.05), (0.1, 0.1, 0.7), (0.9, 0.05, 0.05), (0.2, 0.1, 0.6)],      # the shares of (jump, block, wave)
+             "block": [(0.05, 0.7, 0.0), (0.05, 0.8, 0.0), (0.05, 0.9, 0.0), (0.6, 0.2, 0.1)], "sing": [(0.3, 0.3, 0.3)] * 2}
+    for action, verdicts in (("jump", [True, False, True, False]), ("block", [None] * 4), ("sing", [None, None])):
+        files = [f"warrior/{action}_{n}.npz" for n in range(len(verdicts))]
+        for name in files:
+            (run / "exam" / "coverage" / name).write_bytes(b"clip")
+        rows.append({"rig": "warrior", "family": "humanoid", "action": action, "prompt": f"A person does {action}.", "by_seed": verdicts,
+                     "files": files})
+        shares += given[action]
+    (run / "exam" / "coverage.json").write_text(json.dumps({"rows": rows}), encoding="utf-8")
+    spec_file = tmp_path / "rig.json"
+    spec_file.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr("forge_motion.baseline.load_exam_set", lambda folder: ({}, {"warrior": spec_file}, []))
+    monkeypatch.setattr("forge_motion.manifest.data_root", lambda: tmp_path)
+    monkeypatch.setattr("text2model_forge.articulation.contracts.ArticulationSpec",
+                        SimpleNamespace(model_validate_json=lambda text: SimpleNamespace()))
+    monkeypatch.setattr(MotionClip, "load", classmethod(lambda cls, path: SimpleNamespace(name=Path(path).name)))
+
+    class Critic:
+        actions = ["jump", "block", "wave"]
+
+        def __init__(self, critic, device):
+            pass
+
+        def __call__(self, items, which):
+            assert which == "probabilities"
+            return np.array(shares, np.float32)
+
+    monkeypatch.setattr(t3_d3, "Scorer", Critic)
+    result = t3_d3.judge_coverage(tmp_path / "critic", run, device="cpu", log=lambda _: None)
+    jump, block = result["cells"]["humanoid jump"], result["cells"]["humanoid block"]
+    assert (jump["named_rate"], jump["rule_rate"], jump["judged_by"]) == (0.5, 0.5, "rule and critic")
+    assert (block["named_rate"], block["rule_rate"], block["judged_by"]) == (0.75, None, "critic")
+    assert "humanoid sing" not in result["cells"]                              # an action the critic has no output for
+    assert result["cells_judged_by_critic_only"] == ["humanoid block"]
+    agreement = result["agreement_with_rules"]
+    assert (agreement["tries"], agreement["passes"], agreement["auroc_of_share"], agreement["named_matches_rule"]) == (4, 2, 1.0, 1.0)
+    assert json.loads((run / "exam" / "coverage-judged.json").read_text(encoding="utf-8"))["exam"] == "coverage"

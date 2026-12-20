@@ -366,6 +366,62 @@ def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 400
     return summary
 
 
+def judge_coverage(critic: Path, t2_run: Path, *, exam: str = "coverage", device: str = "cuda", log=print) -> dict:
+    """The critic's action output over a run's coverage exam (``exam_coverage``): for every try, the share it gives the action
+    that was asked and whether that action is the one it names. Where the exam has a rule, the rule's verdict is the
+    reference: the critic's agreement with it (AUROC of the share separating passes from failures, and how often "names
+    the asked action" matches a pass). Where the exam has no rule, the critic's verdict stands for the cell, and the
+    table says so."""
+    from text2model_forge.articulation.contracts import ArticulationSpec
+    from text2model_forge.articulation.motion import MotionClip
+
+    from .baseline import load_exam_set
+    from .eval_t3 import auc
+    from .manifest import data_root
+
+    folder = Path(t2_run) / "exam"
+    saved = json.loads((folder / f"{exam}.json").read_text(encoding="utf-8"))
+    _, rigs, _ = load_exam_set(data_root() / "train" / "exam-set-v1")
+    specs = {key: ArticulationSpec.model_validate_json(p.read_text(encoding="utf-8")) for key, p in rigs.items()}
+    scorer = Scorer(critic, device)
+    items, owner = [], []
+    for row in saved["rows"]:
+        for verdict, name in zip(row["by_seed"], row["files"]):
+            items.append((specs[row["rig"]], MotionClip.load(folder / exam / name), row["prompt"]))
+            owner.append((row, verdict))
+    shares = scorer(items, "probabilities")
+    listed = {action: n for n, action in enumerate(scorer.actions)}
+    cells: dict[str, dict] = {}
+    ruled_share, ruled_pass, ruled_named = [], [], []
+    for (row, verdict), share in zip(owner, shares):
+        place = listed.get(row["action"])
+        if place is None:
+            continue
+        named = int(share.argmax()) == place
+        cell = cells.setdefault(f"{row['family']} {row['action']}", {"tries": 0, "named": 0, "rule_judged": 0, "rule_passed": 0})
+        cell["tries"] += 1
+        cell["named"] += named
+        if verdict is not None:
+            cell["rule_judged"] += 1
+            cell["rule_passed"] += bool(verdict)
+            ruled_share.append(float(share[place]))
+            ruled_pass.append(bool(verdict))
+            ruled_named.append(named)
+    for cell in cells.values():
+        cell["named_rate"] = round(cell["named"] / cell["tries"], 3)
+        cell["rule_rate"] = round(cell["rule_passed"] / cell["rule_judged"], 3) if cell["rule_judged"] else None
+        cell["judged_by"] = "rule and critic" if cell["rule_judged"] else "critic"
+    passed = np.array(ruled_pass)
+    agreement = {"tries": len(passed), "passes": int(passed.sum()),
+                 "auroc_of_share": float(auc(-np.array(ruled_share), (~passed).astype(float))) if passed.any() and (~passed).any() else None,
+                 "named_matches_rule": float((np.array(ruled_named) == passed).mean()) if len(passed) else None}
+    result = {"critic": str(critic), "t2_run": str(t2_run), "exam": exam, "agreement_with_rules": agreement, "cells": dict(sorted(cells.items())),
+              "cells_judged_by_critic_only": sorted(k for k, v in cells.items() if v["judged_by"] == "critic")}
+    (folder / f"{exam}-judged.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    log(json.dumps(agreement))
+    return result
+
+
 def caption_pair_metrics(items: list[dict], logits: np.ndarray) -> dict | None:
     clean = {item["file"]: float(logit) for item, logit in zip(items, logits) if item["kind"] == "clean"}
     gaps = [float(logit) - clean[item["match_file"]] for item, logit in zip(items, logits) if item.get("match_file")]
@@ -827,9 +883,12 @@ class Scorer:
     def __call__(self, items: list[tuple], which: str = "clip", asked: list[str] | None = None) -> np.ndarray:
         """``items``: (spec, clip, caption) each. Returns one clip logit per item; ``which``: "clip" (bad for either
         reason), "physical" or "caption". ``which="action"`` reads each motion without its caption and returns how
-        unlikely it is to show the action in ``asked`` (minus the log of its share; NaN for an action not listed)."""
+        unlikely it is to show the action in ``asked`` (minus the log of its share; NaN for an action not listed).
+        ``which="probabilities"`` returns each motion's share of every listed action (rows in ``self.actions`` order)."""
         if which == "action" and (not self.actions or asked is None or len(asked) != len(items)):
             raise ValueError("the action score needs a critic with an action output and one asked action per item")
+        if which == "probabilities" and not self.actions:
+            raise ValueError("the critic has no action output")
         import torch
 
         from text2model_forge.articulation.motion import MotionClip
@@ -861,14 +920,16 @@ class Scorer:
                              "names": np.stack([self.embedded[n] for n in names]), "text": self.embedded[caption],
                              "has_text": 1.0, "frame_mask": (np.arange(WINDOW) < frames).astype(np.float32),
                              "bad": np.zeros((WINDOW, len(names)), np.float32), "clip_bad": 0.0})
-        out = np.zeros(len(prepared), np.float32)
+        out = np.zeros((len(prepared), len(self.actions)) if which == "probabilities" else len(prepared), np.float32)
         with torch.no_grad():
             for chunk in budget_chunks([item["skeleton"].shape[0] for item in prepared]):
                 batch = _to_device(collate([prepared[i] for i in chunk]), self.device)
-                if which == "action":
+                if which in ("action", "probabilities"):
                     batch["has_text"] = torch.zeros_like(batch["has_text"])
                 with torch.autocast(self.device.split(":")[0], dtype=torch.bfloat16, enabled=self.device.startswith("cuda")):
-                    if which == "action":
+                    if which == "probabilities":
+                        pooled = self.model.outputs(batch)[3].float().softmax(dim=-1)
+                    elif which == "action":
                         places = [self.actions.index(asked[i]) if asked[i] in self.actions else -1 for i in chunk]
                         shares = torch.log_softmax(self.model.outputs(batch)[3].float(), dim=-1)
                         pooled = -shares.gather(1, torch.tensor(places, device=shares.device).clamp(min=0)[:, None])[:, 0]
@@ -997,6 +1058,11 @@ def main() -> None:
     made.add_argument("--seed", type=int, default=0)
     made.add_argument("--resume", action="store_true", help="continue a paused build of the same settings")
     made.add_argument("--pause-file", type=Path, help="exit 75 after the batch in hand when this file exists")
+    j = sub.add_parser("judge-coverage")
+    j.add_argument("--run", type=Path, required=True, help="the critic's run")
+    j.add_argument("--t2-run", type=Path, required=True)
+    j.add_argument("--exam", default="coverage")
+    j.add_argument("--device", default="cuda")
     g = sub.add_parser("agree")
     g.add_argument("--run", type=Path, required=True)
     g.add_argument("--t2-run", type=Path, required=True)
@@ -1014,6 +1080,8 @@ def main() -> None:
                                            repeat=args.repeat, device=args.device, seed=args.seed, resume=args.resume,
                                            pause_file=args.pause_file,
                                            hold_out=tuple(a for a in args.hold_out.split(",") if a)), indent=1))
+    elif args.command == "judge-coverage":
+        judge_coverage(args.run, args.t2_run, exam=args.exam, device=args.device)
     elif args.command == "balance-captions":
         print(json.dumps(balance_captions(args.base, args.out), indent=1))
     elif args.command == "train":
