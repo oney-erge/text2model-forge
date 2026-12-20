@@ -34,6 +34,22 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   the training captions 68%, 69% and 73% over three epochs. The plan's go is 85%, the 9B reads 93%. **A classifier trained
   on our template captions cannot read free wording.** The L1 now running: the 9B writes 44 ways to ask for each of the
   113 offered actions (never shown the exam's sentences) and the classifier trains on them as well.
+- **The stand-alone reader passes its L1.** The 9B wrote 6,261 ways to ask for the 143 body-and-action cells the reader offers
+  (10 minutes; it never saw the exam's sentences, and a check refuses any overlap). A frozen MiniLM vector with a small
+  network, trained on the captions and these sentences (written ones drawn four times as often), names the action of
+  **65 of the 75 development sentences (87%), 66 (88%) when it may only choose among the actions the body is offered, and
+  the right one is always among its top three.** Trained on the captions alone it names 58 (77%); on the 9B's sentences
+  alone 58-61. The go was 85%; the 9B reads 93%. Built into the code as `forge_motion.reader_small` (`SmallReader.ask` has the
+  signature of the 9B's call, so `read_request` and the wording exam run on it unchanged; 8,000 words of tests, each
+  removal caught). Open: its multi-step requests, and the same exam through T2 (queued beside the 9B's).
+- **The exam's rules agree with the training clips**, so a failed try is the model's fault: of the 56 cells with a rule,
+  50 pass at least 95% of their own training clips and only people's jump is low (62%). The other 57 of 113 cells have no
+  rule at all. T2's pass rate on sentences it trained on is low in some cells even so (hit reaction 24%, sit 36%, flapping
+  flight 53%, a downward strike 59%): the thin cells are under-learned.
+- **Queued from this** (all L1, 8,000-step fine-tunes of the 40,000-step model, 20 minutes each, with the coverage exam
+  after each): two controls (seeds 0 and 1, the chance band), one with the cell power 1.0 (thin cells drawn more), one
+  with the people's share 0.45 (creatures drawn more). The reference long run starts after them, with the winning
+  recipe if one wins.
 - Not in the code yet, found while building: a fused test character costs 8 to 16 minutes in the full make, so the 30
   test characters need a lean run that stops after the cleaned geometry.
 
