@@ -566,9 +566,17 @@ make_footman_equipment_layout_guide = make_humanoid_equipment_layout_guide
 
 
 class StudioComfyClient:
-    def __init__(self, base_url: str, *, timeout: float = 15) -> None:
+    def __init__(
+        self, base_url: str, *, timeout: float = 15, opener: urllib.request.OpenerDirector | None = None
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self._opener = opener
+
+    def _open(self, request):
+        # Keep the same transport policy for job submission, polling and downloads.
+        open_url = self._opener.open if self._opener is not None else urllib.request.urlopen
+        return open_url(request, timeout=self.timeout)
 
     def _failure(self, what: str, exc: Exception) -> StudioComfyError:
         """One message for every way a ComfyUI call can fail.
@@ -598,7 +606,7 @@ class StudioComfyClient:
             method="POST" if payload is not None else "GET",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._open(request) as response:
                 body = response.read().decode("utf-8")
                 # Control endpoints are allowed to acknowledge with an empty
                 # body.  Treat a successful empty response as success instead
@@ -667,7 +675,7 @@ class StudioComfyClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._open(request) as response:
                 value = json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             raise self._failure(f"uploading {name}", exc) from exc
@@ -731,9 +739,7 @@ class StudioComfyClient:
                     )
                     target = destination / Path(record["filename"]).name
                     try:
-                        with urllib.request.urlopen(
-                            self.base_url + "/view?" + query, timeout=self.timeout
-                        ) as response:
+                        with self._open(self.base_url + "/view?" + query) as response:
                             target.write_bytes(response.read())
                     except (urllib.error.URLError, TimeoutError) as exc:
                         raise StudioComfyError(

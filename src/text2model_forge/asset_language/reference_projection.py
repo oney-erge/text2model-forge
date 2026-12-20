@@ -1,6 +1,6 @@
 """Restore high-resolution visible details from a calibrated front concept.
 
-The input is a static vertex-colored reconstruction and its original transparent,
+Native PBR inputs keep their authored maps. Vertex-color drafts require a transparent,
 approximately orthographic front image. The hidden surface keeps its reconstructed
 colors. No camera or face identity is inferred from an arbitrary photograph.
 """
@@ -14,38 +14,9 @@ import numpy as np
 import trimesh
 from PIL import Image
 
+from .appearance_audit import _attribute, audit_appearance, rasterize as _rasterize
+from .native_surface import normalize_native, surface_axes
 from .timing import _unpack_glb
-
-
-def _rasterize(pixels, depth, faces, colors, shape):
-    """Orthographic first-hit depth, triangle IDs and unlit vertex colors."""
-    height, width = shape
-    zbuffer = np.full(shape, -np.inf, dtype=np.float32)
-    ids = np.full(shape, -1, dtype=np.int32)
-    paint = np.full((*shape, 3), 128.0, dtype=np.float32)
-    for i, face in enumerate(faces):
-        p = pixels[face]
-        low = np.maximum(np.ceil(p.min(axis=0)).astype(int), 0)
-        high = np.minimum(np.floor(p.max(axis=0)).astype(int), [width - 1, height - 1])
-        if np.any(high < low):
-            continue
-        a, b = p[1] - p[0], p[2] - p[0]
-        determinant = a[0] * b[1] - a[1] * b[0]
-        if abs(determinant) < 1e-9:
-            continue
-        yy, xx = np.mgrid[low[1] : high[1] + 1, low[0] : high[0] + 1]
-        dx, dy = xx - p[0, 0], yy - p[0, 1]
-        u = (dx * b[1] - dy * b[0]) / determinant
-        v = (a[0] * dy - a[1] * dx) / determinant
-        w = 1.0 - u - v
-        weights = np.stack((w, u, v), axis=-1)
-        z = weights @ depth[face]
-        visible = (weights.min(axis=-1) >= -1e-6) & (z > zbuffer[yy, xx])
-        rows, cols = yy[visible], xx[visible]
-        zbuffer[rows, cols] = z[visible]
-        ids[rows, cols] = i
-        paint[rows, cols] = weights[visible] @ colors[face]
-    return zbuffer, ids, paint
 
 
 def _axis(name):
@@ -69,6 +40,7 @@ def _vertex_normals(mesh):
 
 def _atlas_surface(
     mesh,
+    colors,
     normalized,
     basis,
     pixels,
@@ -111,10 +83,6 @@ def _atlas_surface(
     image = np.zeros((height, width, 3), dtype=np.float32)
     filled = np.zeros((height, width), dtype=bool)
     normals = _vertex_normals(mesh) @ basis
-    linear = np.asarray(mesh.visual.vertex_colors)[:, :3].astype(float) / 255.0
-    colors = 255.0 * np.where(
-        linear <= 0.0031308, 12.92 * linear, 1.055 * np.power(linear, 1 / 2.4) - 0.055
-    )
     ref_height, ref_width = foreground.shape
     for face, originals in zip(faces, mapped_faces):
         p = chart_pixels[face]
@@ -187,14 +155,24 @@ def project_front(
     source: bytes,
     rgba: Image.Image,
     *,
-    front_axis="+x",
-    up_axis="+z",
+    front_axis=None,
+    up_axis=None,
     height_m=1.8,
     landmarks: dict[str, tuple[float, float]] | None = None,
     atlas_size: int | None = None,
 ):
     """Return a Y-up GLB, first-hit observation report and unlit comparison crops."""
-    doc, _ = _unpack_glb(source)
+    native, front_axis, up_axis = surface_axes(source, front_axis, up_axis)
+    if native:
+        glb, report = normalize_native(source, front_axis, up_axis, height_m)
+        audit, views = audit_appearance(
+            glb, rgba, front_axis="+z", up_axis="+y", landmarks=landmarks
+        )
+        report.update(
+            silhouette_iou=audit["raw"]["silhouette_iou"], landmarks=audit["raw"]["landmarks"]
+        )
+        return glb, report, views["raw_front"], views["raw_front"].copy()
+    doc, blob = _unpack_glb(source)
     if doc.get("skins") or doc.get("animations"):
         raise ValueError(
             "reference projection requires the reconstruction before rigging"
@@ -224,7 +202,17 @@ def project_front(
         (rows.min() + rows.max()) / 2,
     ]
     faces = np.asarray(mesh.faces)
-    colors = np.asarray(mesh.visual.vertex_colors)[:, :3].astype(float)
+    # glTF colors are linear, the construction image is display encoded. For
+    # TripoSR keep the original float samples through the display conversion.
+    linear = np.asarray(mesh.visual.vertex_colors)[:, :3].astype(float) / 255.0
+    if len(doc["meshes"]) == 1 and len(doc["meshes"][0]["primitives"]) == 1:
+        index = doc["meshes"][0]["primitives"][0]["attributes"].get("COLOR_0")
+        if index is not None and doc["accessors"][index]["componentType"] == 5126:
+            size = {"VEC3": 3, "VEC4": 4}[doc["accessors"][index]["type"]]
+            linear = _attribute(doc, blob, index, size, len(vertices))[:, :3]
+    colors = 255.0 * np.where(
+        linear <= 0.0031308, 12.92 * linear, 1.055 * np.power(linear, 1 / 2.4) - 0.055
+    )
     depth, hits, baseline = _rasterize(
         pixels, vertices[:, 2], faces, colors, foreground.shape
     )
@@ -309,6 +297,7 @@ def project_front(
             raise ValueError("atlas size must be 512, 1024, 2048 or 4096")
         glb, atlas_dimensions, atlas_data = _atlas_surface(
             mesh,
+            colors,
             normalized,
             basis,
             pixels,
@@ -367,6 +356,7 @@ def project_front(
                 )
     report = {
         "status": "unreviewed reference projection",
+        "surface_method": "front_only_draft",
         "source_sha256": hashlib.sha256(source).hexdigest(),
         "sha256": hashlib.sha256(glb).hexdigest(),
         "source_triangles": len(faces),

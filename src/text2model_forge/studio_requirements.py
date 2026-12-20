@@ -68,8 +68,21 @@ def composed_concept_plan(run: StudioRun, stage: StudioStageState) -> ConceptPla
     parts.append((body_words(run.description, carried) if carried else run.description).strip().rstrip(".") + ".")
     if must_have:
         parts.append(f"Must have: {must_have.rstrip('.')}.")
-    parts.append(emphasis(style)[0] if style else "Stylized hand-painted 3D game asset with readable shapes and details.")
-    parts.append("One single object, whole and centred in frame, three-quarter front view, soft even studio light, "
+    brief = f"{run.description} {run.must_have_features or ''}"
+    if style:
+        parts.append(emphasis(style)[0])
+    elif not re.search(r"\b(?:photo[- ]?real(?:istic|ism)?|realistic|realism|lifelike|naturalistic)\b", brief, re.I):
+        parts.append("Stylized hand-painted 3D game asset with readable shapes and details.")
+    # Front landmark fitting requires an unforeshortened body. Avoid contradicting
+    # the user's camera direction or asking a quadruped to take an A-pose.
+    construction = (carried and figure) or re.search(r"\b[at][- ]pose\b|\bempty (?:open )?hands\b", brief, re.I)
+    if re.search(r"\b(?:three[- ]quarter|3/4|profile|(?:side|rear|back|top|front) view)\b", brief, re.I):
+        view = ""
+    elif construction:
+        view = "straight front view, level shoulders, both hands and feet visible, "
+    else:
+        view = "three-quarter front view, "
+    parts.append(f"One single object, whole and centred in frame, {view}soft even studio light, "
                  "nothing cropped, no text.")
     negative = ["extra separate objects", "floating parts", "cropped", "blurry", "text", "watermark"]
     negative += [item for index, (_, item) in enumerate(shows) if item and wanted[index].id in missed]

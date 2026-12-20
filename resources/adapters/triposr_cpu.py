@@ -17,6 +17,42 @@ def digest(path):
     return checksum.hexdigest()
 
 
+def _colored_glb(mesh, rgb, vertex_color_space):
+    """Write renderer samples as linear glTF colors without a byte round trip."""
+    import numpy as np
+
+    values = np.asarray(rgb, dtype=np.float32)
+    if (
+        values.shape != (len(mesh.vertices), 3)
+        or not np.isfinite(values).all()
+        or (values < 0).any()
+        or (values > 1).any()
+    ):
+        raise ValueError("expected one finite [0, 1] RGB sample per vertex")
+    # In the pinned TripoSR source, TSR.render and the PNG baker send the
+    # renderer output directly to display bytes. glTF COLOR_0 is linear.
+    if vertex_color_space == "srgb":
+        values = np.where(
+            values <= 0.04045,
+            values / 12.92,
+            ((values + 0.055) / 1.055) ** 2.4,
+        )
+    elif vertex_color_space != "linear":
+        raise ValueError("unknown input vertex color space")
+
+    # Trimesh's color visual quantizes to uint8. Its general attributes
+    # retain float32, important for distinguishing dark shades in linear RGB.
+    def declare_color(tree):
+        attrs = tree["meshes"][0]["primitives"][0]["attributes"]
+        attrs["COLOR_0"] = attrs.pop("_LINEAR_RGB")
+
+    mesh.vertex_attributes["_LINEAR_RGB"] = values
+    try:
+        return mesh.export(file_type="glb", tree_postprocessor=declare_color)
+    finally:
+        del mesh.vertex_attributes["_LINEAR_RGB"]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("image", type=Path)
@@ -25,6 +61,16 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--resolution", type=int, nargs="+", default=[256])
     parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument(
+        "--vertex-color-space",
+        choices=("srgb", "linear"),
+        default="srgb",
+        help=(
+            "Renderer RGB input space. The pinned TripoSR uses sRGB for its PIL "
+            "and PNG outputs. Choose linear only for a renderer that already "
+            "returns linear RGB. GLB vertex colors are always linear floats."
+        ),
+    )
     args = parser.parse_args()
     if not all(64 <= n <= 384 for n in args.resolution) or not 1 <= args.threads <= 16:
         raise ValueError(
@@ -71,15 +117,27 @@ def main():
         "encode_seconds": time.monotonic() - start,
         "device": "cpu",
         "threads": args.threads,
+        "renderer_color_space": args.vertex_color_space,
+        "glb_vertex_color_space": "linear",
+        "glb_vertex_color_type": "float32",
         "meshes": [],
     }
     for resolution in args.resolution:
         start = time.monotonic()
         with torch.inference_mode():
-            mesh = model.extract_mesh(scene, True, resolution=resolution)[0]
+            # Query colors once at the same vertices as TSR.extract_mesh,
+            # before Trimesh can round the samples to 8-bit vertex colors.
+            mesh = model.extract_mesh(scene, False, resolution=resolution)[0]
+            positions = torch.tensor(
+                np.asarray(mesh.vertices), dtype=scene.dtype, device=scene.device
+            )
+            rgb = model.renderer.query_triplane(model.decoder, positions, scene[0])[
+                "color"
+            ]
+            rgb = rgb.detach().cpu().numpy()
         mesh.fix_normals()
         path = args.out / f"mesh-{resolution}.glb"
-        mesh.export(path)
+        path.write_bytes(_colored_glb(mesh, rgb, args.vertex_color_space))
         report["meshes"].append(
             {
                 "resolution": resolution,

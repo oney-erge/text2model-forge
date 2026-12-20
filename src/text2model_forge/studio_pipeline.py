@@ -4766,6 +4766,39 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         stage.qwen_reviews.append(review)
         _write_json(attempt_root / "qwen_geometry_review.json", review.model_dump(mode="json"))
         hard_passed = bool(metrics["hard_gate_passed"])
+        # The D2 critic sees clay geometry. When D8 and D9 will keep the
+        # generator's texture, inspect that actual texture before cleanup.
+        appearance_choice = None
+        if (hard_passed and qwen_passed and run.spec.asset_kind == "character"
+                and run.spec.behavior == "deformable_animated" and not self._character_sprites(run)
+                and str(self._stage_settings(run, "D9").get("surface", "auto")).strip().lower() != "painted"
+                and any(item.visual.kind == "texture" for item in meshes) and glb_has_texture(geometry_output)):
+            from .asset_language.reference_review import inspect_reference
+
+            folder = attempt_root / "native_appearance"
+            try:
+                appearance = inspect_reference(geometry_output.read_bytes(), rgba_seed, folder)
+            except (ValueError, KeyError, IndexError, OSError) as exc:
+                metrics["appearance_blockers"] = f"native texture could not be checked ({type(exc).__name__})"
+                appearance_choice = diagnostic_evidence
+            else:
+                metrics["appearance_blockers"] = ", ".join(appearance["blockers"])
+                metrics["appearance_source_sha256"] = appearance["raw"]["sha256"]
+                for key in ("silhouette_iou", "front_rgb_mae", "front_detail_ratio", "back_detail_ratio"):
+                    metrics[f"appearance_{key}"] = appearance["raw"][key]
+                board = self.store.evidence(
+                    run, "D2", folder / "comparison.png", evidence_id=f"d2-i{stage.iteration:02d}-appearance",
+                    label="Approved input and actual texture from the front, side and back", media_type="image/png",
+                    metrics={"role": "native_appearance", "iteration": stage.iteration,
+                             "selectable": False, "blockers": metrics["appearance_blockers"]},
+                )
+                self.store.evidence(
+                    run, "D2", folder / "review.json", evidence_id=f"d2-i{stage.iteration:02d}-appearance-report",
+                    label="Native texture comparison", media_type="application/json",
+                    metrics={"role": "native_appearance_report", "selectable": False},
+                )
+                if appearance["blockers"]:
+                    appearance_choice = board
         stage.metrics = {**metrics, "qwen_goal_satisfied": qwen_passed}
         stage.progress = 1
         stage.finished_at = utc_now()
@@ -4780,7 +4813,13 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             retry_scheduled_message="Geometry did not clear the combined gate; the optimizer will apply {operation}: {diagnosis}",
         )
         if verdict.kind == "pass":
-            if self._gate_wanted(run, "D2"):
+            if appearance_choice is not None:
+                self._open_review_gate(
+                    run, stage, appearance_choice, review,
+                    f"Review the native surface before cleanup ({metrics['appearance_blockers']}). "
+                    "Compare the face, hands and back against the approved drawing.",
+                )
+            elif self._gate_wanted(run, "D2"):
                 self._open_review_gate(
                     run, stage, diagnostic_evidence, review,
                     "Geometry cleared its checks; your autonomy level asks for a look before cleanup.",

@@ -182,6 +182,22 @@ def paint_region(
         and np.array_equal(image[:, :, 3], unchanged[:, :, 3]),
         "no isolated texture change",
     )
+    result, encoded = _replace_image(doc, blob, mesh, primitive, selected, material, texture, image)
+    return result, {
+        "source_sha256": source_sha256,
+        "result_sha256": hashlib.sha256(result).hexdigest(),
+        "image_sha256": hashlib.sha256(encoded).hexdigest(),
+        "changed_pixels": int(changed.sum()),
+        "selected_pixels": int(editable.sum()),
+        "shared_pixels_preserved": overlap,
+        "protected_pixels_preserved": True,
+        "color": color.lower(),
+        "status": "unreviewed region preview",
+    }
+
+
+def _replace_image(doc, blob, mesh, primitive, selected, material, texture, image):
+    """Append a base-color variant without overwriting any existing material."""
     stream = io.BytesIO()
     Image.fromarray(image).save(stream, format="PNG")
     encoded = stream.getvalue()
@@ -222,14 +238,4 @@ def paint_region(
         _require(
             np.array_equal(np.asarray(verified), image), "texture round trip failed"
         )
-    return result, {
-        "source_sha256": source_sha256,
-        "result_sha256": hashlib.sha256(result).hexdigest(),
-        "image_sha256": hashlib.sha256(encoded).hexdigest(),
-        "changed_pixels": int(changed.sum()),
-        "selected_pixels": int(editable.sum()),
-        "shared_pixels_preserved": overlap,
-        "protected_pixels_preserved": True,
-        "color": color.lower(),
-        "status": "unreviewed region preview",
-    }
+    return result, encoded
