@@ -7,6 +7,20 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**20 December, 01:16: paused by the owner. T1 step 1, first reading: the rig's hands and the brief add to T1.**
+CPU only, `t2mf-p5/unseen/region.py`, T1 = v4 at 8,000 steps, two seeds, eight turns. Geometry: vertices outside the
+body's reach around each bone (the envelope of `welds.carried_pieces`), kept as a piece when it touches a hand the brief
+says holds something. Mean weapon found (worst case), body wrongly taken at worst:
+
+| Set | T1 alone | Geometry alone | Both |
+| --- | --- | --- | --- |
+| Held-out, 8 characters | 47% (0%), 1.9% | 39% (0%), 11.4% | 61% (12%), 11.4% |
+| Fresh, 4 with a saved rig | 82% (64%), 0.9% | 85% (72%), 1.6% | 89% (79%), 1.6% |
+
+Thin blades and staffs are lost where they pass inside the body's reach near the shoulder. A rule that follows a long
+piece along its own axis is written (`--axis`) and not yet run. It was designed from held-out results, so only the fresh
+set still counts as unseen.
+
 **20 December, 00:10: T1 is not good on fused generator meshes. Its validation set could not have shown it.**
 Eight more fused characters labelled by position (AI labels), never in training, read with two seeds averaged over eight
 turns. A character passes at weapon found at least 50% (where it holds one) and body called rigid at most 10%.
