@@ -7,6 +7,26 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**20 December, 00:10: T1 is not good on fused generator meshes. Its validation set could not have shown it.**
+Eight more fused characters labelled by position (AI labels), never in training, read with two seeds averaged over eight
+turns. A character passes at weapon found at least 50% (where it holds one) and body called rigid at most 10%.
+
+| Recipe | Dev (warrior, knight, dwarf) | Held-out 8 (mean weapon found, worst) |
+| --- | --- | --- |
+| v3 (seeds 0, 1) | 3 pass | 4 pass (38%, 0%) |
+| v3, four seeds | 1 pass | 4 pass (43%, 0%) |
+| v4 (rough, stretched, leaning copies), 4,000 steps | 3 pass | 4 pass (34%, 0%) |
+| v4, 8,000 steps | 2 pass | 5 pass (46%, 0%) |
+
+- The body is left alone (at most 3% called rigid). **Whole weapons are missed**: a knight's thin sword and both wizards'
+  staffs read as skin in most recipes. Meshes are watertight with outward normals and give the weapon 330-1,900 of 8,192
+  points, so it is not the sampling.
+- **D4's validation statues hold wands, blades, clubs, spears, axes, shields and hammers, and no sword, staff or dagger**
+  (held-out prop names split that way). Training holds 385 sword, 93 staff and 184 dagger statues. The 89-91% validation
+  weapon recall says nothing about the kinds the generator's characters carry. Wand recall on validation is 44%.
+- v5 (`t1-d4e`): arms lowered, the weapon turned in the hand and thinned, on the training copies. Queued. Its design was
+  informed by the held-out failures, so a fresh set of six (axe, staff, sword, three bodies) was labelled for the report.
+
 **19 December, 22:00: T1 on two unseen fused characters. The body fault was the warrior's armour; the weapon score
 swings between seeds.** The generator's fused knight (sword and shield) and dwarf (axe) from the `w6p4` runs, never in
 training, weapon and shield points labelled by position with the gripping hand left out (AI labels,
