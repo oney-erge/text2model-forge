@@ -7,6 +7,25 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**20 December, 16:15: the plan for useful models; a sampling job ran over the power limit.**
+
+- **Plan.** [Making T1, T2 and T3 useful](design/useful-models.md) is the training plan from today. Three findings set
+  it. T2's wording exam asks for 9 actions of people; block, dodge, cast, die, shoot and some 20 more are sampled in the
+  release exam without a rule, so they are unjudged, and 55 of 112 cells hold one performance. T3 learned damaged real
+  clips and no action label, and is used on T2's smooth wrong actions. T1 learned clean statues and is not told where
+  the hands are. Every change is now tried in minutes (L0), then in a run of 30 minutes or less beside a control (L1),
+  then for 2 hours with two seeds (L2), before one long run a night (L3).
+- **Correction: my sample maker for the critic ran at about 565 W for 25 minutes** (15:17 to 15:44) against the guard's
+  450 W, and ignored the guard's pause, which was written at 15:22. Only the trainers had a hold; sampling had none.
+  The run was not killed: its process was paused and continued so that its mean came down (5-minute mean 377 to 396 W
+  from 15:49). GPU temperature stayed at or under 72 C.
+- **Fix in the code** (26fba25): every sampled batch starts at a safe point that waits for the machine's hold file and
+  for the one-minute power mean to come under a target (`FORGE_HOLD_FILE`, `FORGE_POWER_TARGET_W`; neither is set in the
+  product, so a user's request never waits). The critic's sample maker writes each batch of rows, exits 75 on a pause
+  and resumes with the same tries. The queue's wrappers set both, and the pending exams run this code. Each new test
+  failed with its fix removed.
+- The wording exam can be sat at another guidance strength (590c9ad), for the first sampler check.
+
 **20 December, 15:30: T2 meets the practical line on development sentences; T1's new statues are built.**
 
 - **T2, falls recipe, 40,000 steps, through the reader with the asked step examined** (`wording-dev-reader2.json`): 146 of
