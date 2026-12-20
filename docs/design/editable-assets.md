@@ -100,6 +100,23 @@ The surviving knight used a D2 candidate with SHA-256 `7d1a30063c034dbccd9cda7b6
 
 **Before promotion.** Compare matched local construction images with real rear observations on new subjects. Record hand separation, face and costume agreement, view coverage, stage times, refusals and manual fixes. Check the rendered result after equipment swaps, body corrections, cloth and engine import. A sparse screen can reject obvious defects. It cannot approve appearance or prove all-frame clearance. Keep the separate training queue unchanged.
 
+### Four-action replay
+
+The [plate sequence](../../examples/asset-language/armour/plate-sequence.forge) reuses the verified local Z-Image Turbo and TRELLIS.2 pair above. The local Mesh2Motion library supplies `Walk_Relaxed`, `One_Hand_Slash_Combo` and `Jump_2`. The last phase holds the recovery pose. The performance lasts 5.6 s on one fitted 20-joint humanoid. The [commands](../asset-language.md#repeat-the-armed-humanoid-test) replay it without another generation job.
+
+All four original motion exams passed despite a frozen sword elbow, 0.813 m cumulative left boot movement during the strike and 53.8% peak p99 strain during the jump. Quarter-second samples reported only 45.3%. Keep the original action exams and measure the delivered body independently.
+
+| Failure | Correction and evidence on this development case |
+| --- | --- |
+| Torso motion passed as an attack | Check the interior of each swing, solve frozen arm motion in the measured grip plane and compare the two hands relative to the chest. The corrected sword swept 80.3°, the elbow moved through 51° and the grip reached 0.500 m ahead of the chest. Check 163 strike keys against the body and review the side at full reach. |
+| Sliding into the strike, snap at takeoff | Preserve the loaded foot through transitions, solve leg support and both boot paths together, filter jumps without blending across seams. Dense Blender playback found 0.175 mm maximum stance slip and zero floor penetration. Both boots cleared 10 mm for 0.354 s in the solver. Unity measured 0.32 s on its coarser clock and 0.229 m peak clearance. |
+| Hidden armor openings | The unposed source had two rear helmet slits and a right flank cavity. The closed armor directives add a rear band and side plate. Fully local side weights failed at 47.4% p99. Blend the mounting rim with local weights and check every edge on every key. The finished sequence measured 36.0%, 41.4%, 42.6% and 31.9% per phase. |
+| Silent delivery failures | Studio D9 checks original equipment intent, component tags, exported bone weights, proximity and bending before rendering. D10 verifies the measurement and sees four views alongside the actions. Four of five archived cases failed the new equipment check. The remaining mechanically valid case still had weak visuals. Keep appearance review independent. |
+
+The fresh CPU build took 33 s from the local D1/D2 pair and saved landmarks. A separate cached replay took 35.5 s plus 34.6 s for the quick board under concurrent load. Both produced GLB SHA-256 `6dfcca0e02e192c3547d3d2ff9ade4f8ab5d9acf8452759262f31c6a58e922b8`. The independent dense review measured 1,362 poses, including event times, at nominal 240 Hz. Both Unity 6000.5.3f1 packages traveled 2.942 m in sequence. A frozen elbow and a landing 12 cm above the floor failed independently. The fox skipped the humanoid-specific checks.
+
+The strike is a short one-handed cut with an upright stance. The hand uses a fixed curl. Small marks remain at the armpit and the original curved soles leave the heels several millimeters above the contact plane. The front reference cannot establish the actual rear design. Keep running attacks, simultaneous jumps and swings, unsupported shells, arbitrary cloth and two-hand retargeting outside this claim. The older garment targets below are historical. The reference build now enforces 45% p99, with 3 mm maximum measured stance drift and clearance error.
+
 ### Character generalization
 
 The 20 December application experiment uses the preserved mage, two independently generated construction views (an armored green orc and a slim science-fiction surveyor), and an existing 53-joint Mesh2Motion fox. The evidence folder is `outputs/forge-generalization` beside the checkout. All reconstruction, correction and playback measurements ran on CPU. These are development cases because their outputs informed the solver changes. Reserve different subjects for G7.

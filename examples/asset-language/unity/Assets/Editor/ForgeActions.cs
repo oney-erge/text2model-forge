@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
@@ -18,7 +19,7 @@ public static class ForgeActions
 
     [Serializable] public sealed class Manifest
     {
-        public string sha256;
+        public string sha256, source_sha256;
         public string attachment_part, attachment_socket;
         public string cloth_part;
         public float attachment_offset_m;
@@ -28,7 +29,7 @@ public static class ForgeActions
 
     [Serializable] public sealed class Reading
     {
-        public string clip, bindingRoot;
+        public string clip, action, bindingRoot;
         public float duration, rootTravel, horizontalTravel, expectedHorizontalTravel, maxBoneMovement, maxSkinMovement;
         public float maxGripGapM, maxGripAngleDeg;
         public float gripOffsetM, maxClothMovement;
@@ -36,12 +37,19 @@ public static class ForgeActions
         public int bodyCorrectiveTargets;
         public float maxBodyMorphWeightChange;
         public float rootDeltaX, rootDeltaZ;
+        public bool jumpChecked, jumpLanded, armedSwingChecked;
+        public int leftBootVertices, rightBootVertices;
+        public float jumpAirSeconds, jumpPeakLowerSoleM, jumpRootRiseM;
+        public float jumpStartGroundErrorM, jumpLandingErrorM, jumpMaxPenetrationM;
+        public float shoulderLocalSpanDeg, elbowLocalSpanDeg, wristLocalSpanDeg;
+        public float armedHandTravelM, otherHandTravelM;
         public int samples, bones, materials;
     }
 
     [Serializable] public sealed class Report
     {
         public string unity = Application.unityVersion, error;
+        public string packageSha256, sourceSha256;
         public bool passed;
         public Reading[] clips;
         public SequenceReading sequence;
@@ -59,6 +67,137 @@ public static class ForgeActions
         if (!value) throw new InvalidDataException(reason);
     }
 
+    // Restrict the anatomical tests to the aligned Forge humanoid. A foreign
+    // skeleton can have differently named bones and a different ground plane.
+    static bool ReferenceHumanoid(Transform[] bones, Transform root)
+    {
+        return root.name == "pelvis" &&
+            new[] { "spine_01", "spine_02", "chest", "thigh_l", "thigh_r", "upper_arm_l", "upper_arm_r" }
+                .All(name => bones.Count(b => b.name == name) == 1);
+    }
+
+    static int[] BootVertices(SkinnedMeshRenderer renderer, Transform foot)
+    {
+        int slot = Array.IndexOf(renderer.bones, foot);
+        if (slot < 0) return Array.Empty<int>();
+        var weights = renderer.sharedMesh.boneWeights;
+        Require(weights.Length == renderer.sharedMesh.vertexCount, "Missing imported body skin weights");
+        var result = new List<int>();
+        for (int i = 0; i < weights.Length; i++)
+        {
+            var w = weights[i];
+            float influence = (w.boneIndex0 == slot ? w.weight0 : 0) + (w.boneIndex1 == slot ? w.weight1 : 0)
+                + (w.boneIndex2 == slot ? w.weight2 : 0) + (w.boneIndex3 == slot ? w.weight3 : 0);
+            if (influence > .35f) result.Add(i);
+        }
+        return result.ToArray();
+    }
+
+    sealed class JumpCheck
+    {
+        readonly int[][] left, right;
+        float leftY, rightY;
+        int airSamples;
+
+        public JumpCheck(SkinnedMeshRenderer[] skin, SkinnedMeshRenderer cloth, Transform[] bones, Reading reading)
+        {
+            var l = bones.Single(b => b.name == "foot_l");
+            var r = bones.Single(b => b.name == "foot_r");
+            left = skin.Select(m => m == cloth ? Array.Empty<int>() : BootVertices(m, l)).ToArray();
+            right = skin.Select(m => m == cloth ? Array.Empty<int>() : BootVertices(m, r)).ToArray();
+            reading.leftBootVertices = left.Sum(ids => ids.Length);
+            reading.rightBootVertices = right.Sum(ids => ids.Length);
+            Require(reading.leftBootVertices >= 3 && reading.rightBootVertices >= 3, "Cannot measure both imported boots");
+            reading.jumpChecked = true;
+        }
+
+        public void Observe(int mesh, Transform frame, List<Vector3> vertices)
+        {
+            if (mesh == 0) leftY = rightY = float.PositiveInfinity;
+            foreach (int i in left[mesh]) leftY = Mathf.Min(leftY, frame.TransformPoint(vertices[i]).y);
+            foreach (int i in right[mesh]) rightY = Mathf.Min(rightY, frame.TransformPoint(vertices[i]).y);
+        }
+
+        public void Sample(Reading reading, int sample, float rise)
+        {
+            float low = Mathf.Min(leftY, rightY);
+            float error = Mathf.Max(Mathf.Abs(leftY), Mathf.Abs(rightY));
+            if (sample == 0) reading.jumpStartGroundErrorM = error;
+            reading.jumpLandingErrorM = error;
+            reading.jumpRootRiseM = Mathf.Max(reading.jumpRootRiseM, rise);
+            reading.jumpPeakLowerSoleM = Mathf.Max(reading.jumpPeakLowerSoleM, low);
+            reading.jumpMaxPenetrationM = Mathf.Max(reading.jumpMaxPenetrationM, -low);
+            // Count only elapsed intervals bounded by two airborne samples.
+            airSamples = low > .011f ? airSamples + 1 : 0;
+            reading.jumpAirSeconds = Mathf.Max(reading.jumpAirSeconds,
+                (airSamples - 1) * reading.duration / (reading.samples - 1));
+        }
+
+        public void Check(Reading reading)
+        {
+            reading.jumpLanded = reading.jumpStartGroundErrorM <= .01f && reading.jumpLandingErrorM <= .01f
+                && reading.jumpMaxPenetrationM <= .005f && reading.jumpAirSeconds >= .2f && reading.jumpRootRiseM > .02f;
+            Require(reading.jumpLanded, "Missing supported jump, airborne interval or two-foot landing: " + reading.clip);
+        }
+    }
+
+    sealed class SwingCheck
+    {
+        readonly Transform shoulder, elbow, hand, other, chest;
+        readonly List<Quaternion> shoulders = new(), elbows = new(), wrists = new();
+        Vector3 previousHand, previousOther;
+
+        public SwingCheck(Transform[] bones, Transform socket, Reading reading)
+        {
+            string side = socket.name == "hand_r" ? "r" : "l";
+            chest = bones.Single(b => b.name == "chest");
+            shoulder = bones.Single(b => b.name == "upper_arm_" + side);
+            elbow = bones.Single(b => b.name == "lower_arm_" + side);
+            hand = socket;
+            other = bones.Single(b => b.name == (side == "r" ? "hand_l" : "hand_r"));
+            Require(hand.parent == elbow && elbow.parent == shoulder, "Weapon socket is outside the expected arm chain");
+            reading.armedSwingChecked = true;
+        }
+
+        static float Span(List<Quaternion> samples, Quaternion current)
+        {
+            float span = 0;
+            foreach (var previous in samples) span = Mathf.Max(span, Quaternion.Angle(previous, current));
+            samples.Add(current);
+            return span;
+        }
+
+        public void Sample(Reading reading, int sample)
+        {
+            // Exclude whole-body translation, turns and chest twisting.
+            var inverse = Quaternion.Inverse(chest.rotation);
+            Vector3 held = inverse * (hand.position - chest.position);
+            Vector3 free = inverse * (other.position - chest.position);
+            if (sample > 0)
+            {
+                reading.armedHandTravelM += Vector3.Distance(held, previousHand);
+                reading.otherHandTravelM += Vector3.Distance(free, previousOther);
+            }
+            previousHand = held;
+            previousOther = free;
+            // Ignore entry and exit blends that can hide a frozen strike.
+            float t = (float)sample / (reading.samples - 1);
+            if (t < .24f || t > .84f) return;
+            reading.shoulderLocalSpanDeg = Mathf.Max(reading.shoulderLocalSpanDeg, Span(shoulders, shoulder.localRotation));
+            reading.elbowLocalSpanDeg = Mathf.Max(reading.elbowLocalSpanDeg, Span(elbows, elbow.localRotation));
+            reading.wristLocalSpanDeg = Mathf.Max(reading.wristLocalSpanDeg, Span(wrists, hand.localRotation));
+        }
+
+        public void Check(Reading reading)
+        {
+            float reach = Vector3.Distance(hand.position, elbow.position) + Vector3.Distance(elbow.position, shoulder.position);
+            Require(reading.shoulderLocalSpanDeg > 4f && reading.elbowLocalSpanDeg > 4f,
+                "Frozen shoulder or elbow during armed swing: " + reading.clip);
+            Require(reading.armedHandTravelM > .25f * reach && reading.armedHandTravelM > 1.15f * reading.otherHandTravelM,
+                "Weapon hand does not drive swing relative to the chest: " + reading.clip);
+        }
+    }
+
     public static void Import()
     {
         const string path = "Assets/Actions/asset.glb";
@@ -69,8 +208,9 @@ public static class ForgeActions
             var manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText("Assets/Actions/actions.json"));
             Require(manifest.clips != null && manifest.clips.Length > 0, "Missing action manifest");
             using (var hash = System.Security.Cryptography.SHA256.Create())
-                Require(BitConverter.ToString(hash.ComputeHash(File.ReadAllBytes(path))).Replace("-", "").ToLowerInvariant() == manifest.sha256,
-                    "Asset differs from the action manifest");
+                report.packageSha256 = BitConverter.ToString(hash.ComputeHash(File.ReadAllBytes(path))).Replace("-", "").ToLowerInvariant();
+            Require(report.packageSha256 == manifest.sha256, "Asset differs from the action manifest");
+            report.sourceSha256 = manifest.source_sha256;
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             Require(prefab, "No imported GLB prefab");
@@ -133,16 +273,26 @@ public static class ForgeActions
                 }
                 var reading = report.clips[i] = new Reading
                 {
-                    clip = clip.name, bindingRoot = binding.name, duration = clip.length,
+                    clip = clip.name, action = expected.action, bindingRoot = binding.name, duration = clip.length,
                     bones = bones.Length, materials = skin.Sum(r => r.sharedMaterials.Length), samples = 61
                 };
                 reading.bodyCorrectiveTargets = corrective.Select(r => r.sharedMesh.blendShapeCount).DefaultIfEmpty(0).Max();
                 if (manifest.body_corrective_targets > 0)
                     Require(corrective.Length > 0 && corrective.All(r => r.sharedMesh.blendShapeCount == manifest.body_corrective_targets),
                         "Body correction targets missing or inconsistent");
-                for (int sample = 0; sample <= 60; sample++)
+                bool humanoid = ReferenceHumanoid(bones, root);
+                var jump = humanoid && expected.action == "jump" ? new JumpCheck(skin, cloth, bones, reading) : null;
+                SwingCheck swing = null;
+                if (humanoid && expected.action == "swing" && attachment && (socket.name == "hand_l" || socket.name == "hand_r"))
                 {
-                    clip.SampleAnimation(binding.gameObject, clip.length * sample / 60f);
+                    Require(expected.target == manifest.attachment_part, "Swing target differs from the equipped part");
+                    swing = new SwingCheck(bones, socket, reading);
+                }
+                var points = new List<Vector3>();
+                for (int sample = 0; sample < reading.samples; sample++)
+                {
+                    clip.SampleAnimation(binding.gameObject, clip.length * sample / (reading.samples - 1));
+                    swing?.Sample(reading, sample);
                     for (int iBody = 0; iBody < corrective.Length; iBody++)
                         for (int target = 0; target < initialWeights[iBody].Length; target++)
                             reading.maxBodyMorphWeightChange = Mathf.Max(reading.maxBodyMorphWeightChange,
@@ -157,22 +307,27 @@ public static class ForgeActions
                     for (int bone = 0; bone < bones.Length; bone++)
                         reading.maxBoneMovement = Mathf.Max(reading.maxBoneMovement,
                             Vector3.Distance(origin[bone] - rootStart, bones[bone].position - root.position));
-                    if (sample % 6 == 0)
+                    if (sample % 6 == 0 || jump != null)
                     {
                         for (int iSkin = 0; iSkin < skin.Length; iSkin++)
                         {
                             skin[iSkin].BakeMesh(baked[iSkin]);
-                            Vector3[] points = baked[iSkin].vertices;
-                            Require(points.Length == originalSkin[iSkin].Length, "Skin vertex count changed");
-                            for (int vertex = 0; vertex < points.Length; vertex++)
+                            baked[iSkin].GetVertices(points);
+                            Require(points.Count == originalSkin[iSkin].Length, "Skin vertex count changed");
+                            jump?.Observe(iSkin, skin[iSkin].transform, points);
+                            if (sample % 6 != 0) continue;
+                            for (int vertex = 0; vertex < points.Count; vertex++)
                             {
                                 float displacement = Vector3.Distance(originalSkin[iSkin][vertex], skin[iSkin].transform.TransformPoint(points[vertex]) - root.position);
                                 reading.maxSkinMovement = Mathf.Max(reading.maxSkinMovement, displacement);
                                 if (skin[iSkin] == cloth) reading.maxClothMovement = Mathf.Max(reading.maxClothMovement, displacement);
                             }
                         }
+                        jump?.Sample(reading, sample, root.position.y - rootStart.y);
                     }
                 }
+                jump?.Check(reading);
+                swing?.Check(reading);
                 reading.rootTravel = Vector3.Distance(rootStart, root.position);
                 Vector3 delta = root.position - rootStart;
                 reading.rootDeltaX = delta.x;

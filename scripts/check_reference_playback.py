@@ -68,12 +68,17 @@ def activate(owner, name):
 
 
 def run(args):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from playback_events import playback_events
+
+    schedule = json.loads(args.schedule)
     if args.quick_review:
         if args.out.exists():
             raise ValueError("use a new review folder")
-        if args.contacts or args.cloth_collision:
-            raise ValueError("run dense contact and collision checks separately")
-        args.sample_fps = 4
+        if args.cloth_collision:
+            raise ValueError("run dense collision checks separately")
+        if not args.dense:
+            args.sample_fps = 16 if schedule else 4
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.fps = 60
@@ -181,7 +186,16 @@ def run(args):
     cloth_initial = None
     grip_initial = None
     count = math.ceil(args.duration * args.sample_fps) + 1
-    for t in np.linspace(0, args.duration, count):
+    times = np.linspace(0, args.duration, count)
+    extra = [t for p in schedule for t in (p["start"], p["end"], p["peak"], p.get("reach", p["peak"]))]
+    extra.extend(t for w in contact_windows for t in (w["start_s"], w["end_s"]))
+    if extra:
+        times = np.unique(np.round(np.r_[times, extra], 8))
+    roots, tips, arm_local, extents = [], [], [], []
+    if weapon:
+        tip = max(weapon.data.vertices, key=lambda v: v.co.length).co.copy()
+        arm_joints = [arm.pose.bones.get(name + args.socket[-2:]) for name in ("upper_arm", "lower_arm")]
+    for t in times:
         frame = t * 60
         scene.frame_set(int(frame), subframe=frame - int(frame))
         bpy.context.view_layer.update()
@@ -189,6 +203,12 @@ def run(args):
         if root_initial is None:
             root_initial = root
         coordinates = [evaluated(o) for o in meshes]
+        roots.append(root)
+        if args.quick_review or args.render_frames:
+            bounds = coordinates + [evaluated(o) for o in (weapon, cape) if o]
+            origin = root * np.array([1, 1, 0])
+            extents.append((np.min([p.min(axis=0) for p in bounds], axis=0) - origin,
+                            np.max([p.max(axis=0) for p in bounds], axis=0) - origin))
         for window in contact_windows:
             if window["start_s"] - 1e-6 <= t <= window["end_s"] + 1e-6:
                 sites, sole = foot_sites[window["foot"]]
@@ -207,6 +227,9 @@ def run(args):
             )
         stretch.append(float(np.percentile(np.concatenate(deviation), 99)))
         if weapon:
+            tips.append(np.array(weapon.matrix_world @ tip))
+            if all(arm_joints):
+                arm_local.append([tuple(b.matrix_basis.to_quaternion()) for b in arm_joints])
             hand = arm.matrix_world @ arm.pose.bones[args.socket].matrix
             relative = hand.inverted() @ weapon.matrix_world
             if grip_initial is None:
@@ -254,7 +277,8 @@ def run(args):
                 )
     report = {
         "source_sha256": hashlib.sha256(args.source.read_bytes()).hexdigest(),
-        "samples": count,
+        "samples": len(times),
+        "sample_fps": args.sample_fps,
         "bones": len(arm.data.bones),
         "duration_s": args.duration,
         "max_body_floor_penetration_m": max(0.0, -min(floor)),
@@ -264,6 +288,9 @@ def run(args):
         "max_grip_angle_deg": max(angles, default=None),
         "max_cloth_displacement_m": max(cloth, default=None),
     }
+    frames, readings, blockers = playback_events(times, schedule, floor, roots, stretch, tips, arm_local, args.socket)
+    report.update(phases=readings, blockers=blockers, visual_approval=False,
+                  worst_sampled_strain_time_s=float(times[np.argmax(stretch)]))
     if contact_windows:
         records = []
         for window in contact_windows:
@@ -308,22 +335,8 @@ def run(args):
             "interior_ray_directions": 5,
         }
     if args.quick_review:
-        # Include the sampled maximum strain instead of relying on two endpoints
-        # which may even be identical poses in a looping animation.
-        times = np.linspace(0, args.duration, count)
-        worst = float(times[np.argmax(stretch)])
-        snapshots = [
-            ("front", 0.0), ("side", args.duration * 0.31),
-            ("back", args.duration * 0.63), ("front", worst),
-        ]
-        if args.prop:
-            snapshots.append(("grip", worst))
-        report.update(
-            review="sparse diagnostic only", visual_approval=False,
-            worst_sampled_strain_time_s=worst,
-            frames=[{"file": f"{i:02}-{view}.png", "seconds": at, "view": view}
-                    for i, (view, at) in enumerate(snapshots)],
-        )
+        snapshots = [(item["view"], item["seconds"]) for item in frames]
+        report.update(review="dense playback" if args.dense else "sparse diagnostic only", frames=frames)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "playback.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"
@@ -333,9 +346,12 @@ def run(args):
         return
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.samples = 6 if args.quick_review else 12
+    scene.cycles.samples = 6 if args.quick_review or args.movie else 12
+    if args.movie:
+        scene.render.use_persistent_data = True
+        scene.cycles.max_bounces = 3
     scene.cycles.use_denoising = True
-    scene.render.resolution_x = 420
+    scene.render.resolution_x = 672 if args.movie else 480
     scene.render.resolution_y = 540
     scene.render.resolution_percentage = 100
     scene.world = bpy.data.worlds.new("World")
@@ -354,34 +370,74 @@ def run(args):
     camera.data.ortho_scale = args.camera_scale
     bpy.ops.object.light_add(type="AREA")
     light = bpy.context.object
-    light.data.energy = 450
+    light.data.energy = 690
     light.data.size = 3
+    bpy.ops.object.light_add(type="AREA")
+    rim = bpy.context.object
+    rim.data.energy = 480
+    rim.data.size = 2
     bpy.ops.mesh.primitive_plane_add(size=100, location=(0, 0, -0.002))
     floor_obj = bpy.context.object
     material = bpy.data.materials.new("Floor")
     material.diffuse_color = (0.07, 0.09, 0.12, 1)
+    if args.movie:
+        # A world-fixed half-metre pattern makes sliding and travel visible
+        # while the camera tracks the root horizontally.
+        material.use_nodes = True
+        nodes, links = material.node_tree.nodes, material.node_tree.links
+        tile = nodes.new("ShaderNodeTexChecker")
+        tile.inputs["Color1"].default_value = (.065, .084, .11, 1)
+        tile.inputs["Color2"].default_value = (.087, .11, .145, 1)
+        tile.inputs["Scale"].default_value = 2.
+        links.new(nodes.new("ShaderNodeTexCoord").outputs["Object"], tile.inputs["Vector"])
+        links.new(tile.outputs["Color"], nodes.get("Principled BSDF").inputs["Base Color"])
     floor_obj.data.materials.append(material)
-    offsets = {"front": (2.8, -5, 1.1), "side": (5, 0, 1.1),
-               "back": (2.8, 5, 1.1), "grip": (-3 if args.socket == "hand_r" else 3, -5, 1)}
+    side = -1 if args.socket == "hand_r" else 1
+    offsets = {"front": (side * 2.4, -5, 1), "side": (side * 5, -.8, .9),
+               "back": (2.8, 5, 1.1), "grip": (side * 3, -5, 1),
+               "oblique": (side * 4.7, -3.3, 1)}
+    aspect = scene.render.resolution_x / scene.render.resolution_y
+    # Track horizontal root travel only. Fit one camera per angle over the
+    # entire clip, including airborne frames and equipment, to avoid pumping.
+    def framing(view, limits):
+        orientation = (-Vector(offsets[view])).to_track_quat("-Z", "Y")
+        basis = np.array(orientation.to_matrix())[:, :2]
+        lo, hi = limits[:, 0], limits[:, 1]
+        middle = (lo + hi) * .5 @ basis
+        radius = (hi - lo) * .5 @ abs(basis)
+        low = (middle - radius).min(axis=0)
+        high = (middle + radius).max(axis=0)
+        centre = basis @ ((low + high) * .5)
+        width, height = high - low
+        scale = max(width, height * aspect) * max(1, 1 / aspect) * 1.10
+        return Vector(centre), scale
+
+    extents = np.asarray(extents)
     if not args.quick_review:
-        snapshots = [(args.view, t) for t in np.linspace(0, args.duration, args.render_frames)]
+        snapshots = [(args.view, t) for t in np.linspace(0, args.duration, args.render_frames, endpoint=not args.movie)]
     for index, (view, t) in enumerate(snapshots):
         frame = t * 60
         scene.frame_set(int(frame), subframe=frame - int(frame))
         root = arm.matrix_world @ arm.pose.bones[args.root].head
-        centre = Vector(
-            (root.x, root.y, args.camera_height + max(0.0, root.z - args.camera_height))
-        )
+        centre = Vector((root.x, root.y, args.camera_height))
+        camera.data.ortho_scale = args.camera_scale
+        if args.quick_review or args.movie:
+            limits = extents[[np.argmin(abs(times - t))]] if args.quick_review else extents
+            shift, camera.data.ortho_scale = framing(view, limits)
+            centre = Vector((root.x, root.y, 0)) + shift
         if view == "grip":
-            centre = arm.matrix_world @ arm.pose.bones[args.socket].head
-            camera.data.ortho_scale = args.camera_scale * 0.25
+            centre = weapon.matrix_world.translation
+            camera.data.ortho_scale = args.camera_scale * 0.18
         camera.location = centre + Vector(offsets[view])
         camera.rotation_euler = (
             (centre - camera.location).to_track_quat("-Z", "Y").to_euler()
         )
-        light.location = centre + Vector((-2, -3, 4))
+        focus = Vector((root.x, root.y, 1))
+        rim.location = focus + Vector((2.5, 2.5, 2.8))
+        rim.rotation_euler = (focus - rim.location).to_track_quat("-Z", "Y").to_euler()
+        light.location = focus + Vector((-2, -3, 4))
         light.rotation_euler = (
-            (centre - light.location).to_track_quat("-Z", "Y").to_euler()
+            (focus - light.location).to_track_quat("-Z", "Y").to_euler()
         )
         name = report["frames"][index]["file"] if args.quick_review else f"pose-{index:03d}.png"
         scene.render.filepath = str((args.out / name).resolve())
@@ -402,9 +458,12 @@ if __name__ == "__main__":
     parser.add_argument("--cloth-collision", action="store_true")
     parser.add_argument("--render-frames", type=int, default=0)
     parser.add_argument("--quick-review", action="store_true",
-                        help="sample at 4 Hz and render front, side, back, worst strain and optional grip")
+                        help="render measured action events plus back, worst strain and grip")
+    parser.add_argument("--schedule", default="[]")
+    parser.add_argument("--dense", action="store_true")
+    parser.add_argument("--movie", action="store_true", help="fit a fixed camera and exclude the final endpoint")
     parser.add_argument("--camera-scale", type=float, default=2.65)
     parser.add_argument("--camera-height", type=float, default=1.0)
-    parser.add_argument("--view", choices=("front", "side", "back"), default="front")
+    parser.add_argument("--view", choices=("front", "side", "back", "oblique"), default="front")
     parser.add_argument("--out", type=Path, required=True)
     run(parser.parse_args(sys.argv[sys.argv.index("--") + 1 :]))

@@ -62,6 +62,7 @@ def register(subparsers) -> None:
     playback = verbs.add_parser("review-build", help="check the exported GLB and render a CPU Blender review board")
     playback.add_argument("build", type=Path, help="completed build-reference output folder")
     playback.add_argument("--blender", type=Path)
+    playback.add_argument("--dense", action="store_true", help="remeasure the exported skin in Blender at 240 Hz")
     playback.add_argument("--out", type=Path, required=True)
     projection = verbs.add_parser("project-reference", help="normalize native PBR or project a vertex-color draft")
     projection.add_argument("source", type=Path)
@@ -127,6 +128,8 @@ def register(subparsers) -> None:
     reference.add_argument("--floor-subsamples", type=int, choices=(1, 2, 4), default=2)
     reference.add_argument("--cape-surface-collision", action=argparse.BooleanOptionalAction, default=True)
     reference.add_argument("--correct-strain", action="store_true")
+    reference.add_argument("--review-blender", type=Path,
+                           help="review all actions in this Blender executable after the full build")
     reference.add_argument("--workspace", type=Path)
     reference.add_argument("--id")
     clips = verbs.add_parser("clips", help="append separate callable phases to an authored animation")
@@ -328,7 +331,7 @@ def _run(args):
     if args.verb == "review-build":
         from .build_review import review_build
 
-        return review_build(args.build, args.out, blender=args.blender)
+        return review_build(args.build, args.out, blender=args.blender, dense=args.dense)
     if args.verb == "construct":
         from .local_construction import generate_construction
 
@@ -434,7 +437,9 @@ def _run(args):
         if bool(args.workspace) != bool(args.id):
             raise ValueError("workspace and project ID must be supplied together")
         source, image, provenance = _reference_source(args)
-        return build_reference(read(args.program), source, image, args.landmarks, args.out,
+        if args.review_blender and args.stop_after != "full":
+            raise ValueError("playback review requires a full reference build")
+        result = build_reference(read(args.program), source, image, args.landmarks, args.out,
                                height=args.height, front_axis=args.front_axis, up_axis=args.up_axis,
                                provenance=provenance, stop_after=args.stop_after, back_image=args.back_image,
                                refine=args.refine, reuse_skin=args.reuse_skin,
@@ -443,6 +448,14 @@ def _run(args):
                                cape_surface_collision=args.cape_surface_collision,
                                correct_strain=args.correct_strain,
                                workspace=args.workspace, project_id=args.id)
+        if args.review_blender and result.get("asset_sha256"):
+            from .build_review import review_build
+
+            review = review_build(args.out, args.out / "playback", blender=args.review_blender)
+            result["playback"] = {k: review[k] for k in ("status", "blockers", "board", "elapsed_seconds")}
+            if review["blockers"]:
+                result.update(status="blocked", blockers=review["blockers"])
+        return result
     if args.verb == "project":
         from .projects import ProgramProject
 

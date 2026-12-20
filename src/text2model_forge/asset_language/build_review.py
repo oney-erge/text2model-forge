@@ -34,26 +34,27 @@ def _json(file):
 def _board(views, folder, frames, reasons):
     with Image.open(views) as comparison:
         comparison.thumbnail((1500, 1100), Image.Resampling.LANCZOS)
-        board = Image.new("RGB", (1500, comparison.height + 486), "#161b22")
+        columns = min(4, len(frames))
+        rows = (len(frames) + columns - 1) // columns
+        board = Image.new("RGB", (1500, comparison.height + 50 + rows * 454), "#161b22")
         board.paste(comparison, ((1500 - comparison.width) // 2, 0))
         y = comparison.height
     draw = ImageDraw.Draw(board)
     label = "BLOCKED   " + ", ".join(reasons) if reasons else "UNREVIEWED   Blender playback of exported GLB"
     draw.text((12, y + 6), label, fill="#ffe190", font=ImageFont.load_default(20))
-    cell = board.width // len(frames)
+    cell = board.width // columns
     for index, frame in enumerate(frames):
-        x = index * cell
-        name = f"{frame['view'].capitalize()}   {frame['seconds']:.2f} s"
-        if index == 3:
-            name += "   peak sampled strain"
-        draw.text((x + 10, y + 46), name, fill="white", font=ImageFont.load_default(17))
+        x = (index % columns) * cell
+        top = y + 46 + (index // columns) * 454
+        name = f"{frame['event']}   {frame['view']}   {frame['seconds']:.2f} s"
+        draw.text((x + 10, top), name, fill="white", font=ImageFont.load_default(17))
         with Image.open(folder / frame["file"]) as image:
-            image.thumbnail((cell - 6, 400), Image.Resampling.LANCZOS)
-            board.paste(image, (x + (cell - image.width) // 2, y + 74))
+            image.thumbnail((cell - 6, 412), Image.Resampling.LANCZOS)
+            board.paste(image, (x + (cell - image.width) // 2, top + 28))
     board.save(folder / "review.png", compress_level=2)
 
 
-def review_build(build: Path, output: Path, *, blender=None):
+def review_build(build: Path, output: Path, *, blender=None, dense=False):
     """Validate the lineage, remeasure a grip and import the actual continuous clip."""
     started = perf_counter()
     receipt = _json(build / "build.json")
@@ -79,24 +80,61 @@ def review_build(build: Path, output: Path, *, blender=None):
         "-P", str(script), "--", str(source.resolve()), "--clip", program.asset,
         "--duration", str(receipt["seconds"]), "--out", str(output.resolve()), "--quick-review",
     ]
+    phases, duration = program.motion_phases()
+    if abs(duration - receipt["seconds"]) > 1e-5:
+        raise ValueError("mismatched motion duration")
+    peaks = {p["phase"]: p["peak_time_s"] for p in receipt["deformation"].get("phases", [])}
+    schedule = [
+        {"id": p.name, "action": p.intent.action, "start": p.start_fraction * duration,
+         "end": p.end_fraction * duration, "peak": peaks.get(p.name, p.end_fraction * duration)}
+        for p in phases
+    ]
+    if dense:
+        command.extend(["--dense", "--sample-fps", "240"])
+    if (receipt.get("walk_contacts") or {}).get("windows"):
+        contacts = build / "walk-contacts.json"
+        if _json(contacts) != receipt["walk_contacts"]:
+            raise ValueError("contact report changed after build")
+        command.extend(["--contacts", str(contacts.resolve())])
     blockers = list(review["blockers"])
+    if set(peaks) != {p.name for p in phases} or receipt["deformation"].get("status") != "all motion keys":
+        blockers.append("missing full motion deformation evidence, rebuild this performance")
+    if not receipt.get("walk_contacts") and any(p.intent.action in {"walk", "swing", "jump"} for p in phases):
+        blockers.append("missing verified foot support")
     grip = None
     for part in program.parts:
         if part.kind == "rigid_held":
             command.extend(["--prop", part.id, "--socket", part.socket])
             grip = audit_grip(program, asset, part)
             blockers.extend(grip["reasons"])
+            swings = {item["phase"]: item for item in grip.get("swings", [])}
+            for phase in schedule:
+                if phase["action"] == "swing":
+                    phase["reach"] = swings[phase["id"]]["reach_time_s"]
         if part.kind == "cloth":
             command.extend(["--cloth", part.id])
+            cloth = receipt.get("cloth") or []
+            if len(cloth) != 1 or not (cloth[0].get("surface_collision") or {}).get("accepted_for_preview"):
+                blockers.append("missing verified cloth surface correction")
+    command.extend(["--schedule", json.dumps(schedule, separators=(",", ":"))])
     try:
-        process = subprocess.run(command, capture_output=True, timeout=180)
+        timeout = 120 + len(schedule) * 25 + (int(duration * 60) if dense else 0)
+        process = subprocess.run(command, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        raise ValueError("Blender review exceeded three minutes") from exc
+        raise ValueError(f"Blender review exceeded {timeout} seconds") from exc
     if process.returncode:
         raise ValueError("Blender review failed. " + (process.stdout + process.stderr)[-1200:].decode(errors="replace"))
     playback = _json(output / "playback.json")
     if playback["source_sha256"] != digest:
         raise ValueError("Blender sampled a different export")
+    if [p["phase"] for p in playback["phases"]] != [p.name for p in phases]:
+        raise ValueError("incomplete playback coverage")
+    blockers.extend(playback["blockers"])
+    if grip and (playback["max_grip_drift_m"] > .001 or playback["max_grip_angle_deg"] > .1):
+        blockers.append("weapon detached during playback")
+    if windows := playback.get("walk_contacts"):
+        if windows["max_slip_m"] > .003 or windows["max_clearance_error_m"] > .003:
+            blockers.append("sliding or airborne planted foot")
     if playback["worst_body_edge_stretch_p99"] > receipt["deformation"]["limit"]:
         blockers.append("excessive body strain")
     if playback["max_body_floor_penetration_m"] > 0.002:
@@ -105,6 +143,9 @@ def review_build(build: Path, output: Path, *, blender=None):
     result = {
         "status": "blocked" if blockers else "unreviewed", "blockers": blockers,
         "visual_approval": False, "asset_sha256": digest, "grip": grip, "playback": playback,
+        "back_evidence": review.get("back_evidence", "unknown"),
+        "shell": receipt.get("shell"),
+        "independent_cloth_collision": "not sampled" if receipt.get("cloth") else "not applicable",
         "board": str(output / "review.png"), "elapsed_seconds": round(perf_counter() - started, 3),
     }
     (output / "review.json").write_text(json.dumps(result, indent=2, allow_nan=False), encoding="utf-8")

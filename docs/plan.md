@@ -2,7 +2,11 @@
 
 I want to describe a character, change its clothes or equipment and tell it how to move. If I replace its sword with a mace after watching the walk, I want to keep the face and the walk. I also want to open the previous version in the game.
 
-**Next work.** The old mage, orc, surveyor and fox examples failed visual review. Keep them as regression inputs. Start with [local surface and motion checks](design/editable-assets.md#visual-regressions-and-local-replay) and the [replay commands](asset-language.md#build-a-reconstructed-reference-character). Run the CPU screen before rigging. Inspect the exported character in motion before starting another GPU job. The revised knight and fox are development evidence. Neither qualifies the hybrid for release.
+**Next work.** Run the [four-action regression](asset-language.md#repeat-the-armed-humanoid-test) before changing motion, grip, skinning or delivery. Compare with the [measured baseline](design/editable-assets.md#four-action-replay). Keep the rejected mage, orc, surveyor and fox examples as negative controls. Spend no generation time on a defect reproducible from saved inputs. Keep the knight out of the reserved evaluation set.
+
+1. Inspect the weapon hand from the side at full reach, both feet at landing, armor at peak strain and the rear surface. Reject new wrist, cloth, sole or silhouette defects even if all automatic checks pass.
+2. Repeat on an unseen human with a left-handed weapon and another with a separate cape. Supply registered rear references. Retain the source hashes, raw and corrected assets, CPU times, Blender boards, dense evidence and both Unity imports. Record unsupported designs as failures. Keep human release review.
+3. Compare the same requests through ordinary Studio D0–D10. D9 now measures separate equipment on the exported character. The reference motion solver remains a separate path. Verify each stage consumes the same body, grip and action revision before changing defaults.
 
 Use the hybrid method for development. Keep the Old Forge method, the new language method and their original examples available separately. The default in Studio stays in place while the comparison is open. The training queue runs independently.
 

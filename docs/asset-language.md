@@ -336,7 +336,34 @@ phase leap jump body 1.6 1 "Jump"
 
 The default binder uses `volume-taper`, surface weight smoothing, distal anchors and observed walk planting. Set `--skin-smoothing-iterations` from 1 to 512. `--no-plant-walk` and `--no-cape-surface-collision` are ablations. Held props require at least three distinct distal branches and a bounded static curl. The solver measures contact around the actual handle and samples the prop against the posed body. A fused hand needs a different mesh. The skin checkpoint stays open-handed for future edits.
 
-A complete build writes the continuous `asset.glb`, callable `actions.glb` and `in-place.glb`, plus stage receipts. Supply `--workspace $workspace --id mage` together for an editable preview. `review-build` verifies the source and program receipts, rechecks the exported grasp, samples Blender playback on CPU at 4 Hz and renders the front, side, rear, worst sampled strain and optional grip. Inspect `review.png` before dense checks. Run `scripts/check_reference_playback.py` at 240 Hz for a finalist, including cloth and support windows when applicable. Neither sparse check replaces dense playback, engine import or visual review.
+A complete build writes the continuous `asset.glb`, callable `actions.glb` and `in-place.glb`, plus stage receipts. Supply `--workspace $workspace --id mage` together for an editable preview. In `build-reference`, an optional `reference` hash pins the original reconstruction. Direct motion transfer pins the supplied skin. Each deformation report covers every motion key and lists each phase's worst frame. The build stops if the 99th percentile of absolute edge length change exceeds 45% in any frame.
+
+### Repeat the armed humanoid test
+
+Use the [plate sequence](../examples/asset-language/armour/plate-sequence.forge) with the matching empty-hand construction image, local D2 result and pose receipt. Supply fresh output paths. The first command also works without `--reuse-skin binding`. Add the same `--refine front` flag when creating that binding. The second and third commands are independent of each other.
+
+```powershell
+$program = "examples/asset-language/armour/plate-sequence.forge"
+python -m text2model_forge program build-reference $program --studio-run $run --landmarks landmarks.json --refine front --reuse-skin binding --review-blender $blender --out trial
+if ($LASTEXITCODE -ne 0) { throw "Inspect trial/checkpoint.json and trial/playback/review.json" }
+python -m text2model_forge program review-build trial --dense --blender $blender --out verified
+if ($LASTEXITCODE -ne 0) { throw "Inspect verified/review.json" }
+& ./examples/asset-language/unity/Test-ForgeActions.ps1 -Build trial -Destination engines -Editor $editor
+```
+
+The first command checks the imported GLB on CPU at 16 Hz plus action boundaries, contact endpoints, peak strain times and full weapon reach. Inspect `trial/playback/review.png` before the dense run. Look at front, side and back, the grip, windup, peak tip speed, full reach, recovery, takeoff, apex and landing. The dense command repeats the import at 240 Hz. Compare the GLB hash in `verified/review.json` with `engines/imports.json`. The Windows test script runs the licensed Unity Editor on two fresh projects. Each uses one body to play the ordered actions. Neither test grants visual or release approval.
+
+`protect body closed_helmet` requests a curved band over small enclosed openings in the rear head surface. `protect body closed_torso` requests a side plate over an enclosed lateral opening in the breastplate. Use these only for closed armor. They add fitted surfaces after the original skin checkpoint, sample the adjacent material and record their extent in `shell.json`. Check the repaired geometry under motion. The surface behind it is inferred. Inspect exposed limbs, fine edges and any intentional vents separately. Cloth needs its own collision playback check even with `--dense`.
+
+For edits, change the program and repeat with the same binding and a new output folder. Keep the approved source immutable. A new action does not require another image or reconstruction.
+
+To make a portable review for this 5.6 s example, use the following commands after the dense and Unity checks. The report packages the local movie, event stills and construction comparison in one HTML file. Use a fresh frames folder. The report checks the build, review, render and engine receipts against the same asset hash. The data is for inspection, without any release decision.
+
+```powershell
+& $blender -b --factory-startup -t 4 --python-exit-code 12 -P scripts/check_reference_playback.py -- trial/asset.glb --clip plate_knight --duration 5.6 --sample-fps 25 --prop weapon --socket hand_r --render-frames 140 --view oblique --movie --out frames
+if ($LASTEXITCODE -ne 0) { throw "Inspect the Blender render log" }
+python -m scripts.playback_report trial verified frames engines review.html --ffmpeg $ffmpeg
+```
 
 The bound project supports multiple material and motion bindings, and can be imported from an existing GLB using `program project import-auto`. An explicit `Region` binding selects UV triangles and names protected regions; it is appropriate only when the UV correspondence and overlap checks are satisfied. Named plain materials can be changed without repainting the rest of the surface. A texture region edit clones the image and material and checks protected texels. Use `show` to inspect the selected program, bindings and generation before applying a change.
 
