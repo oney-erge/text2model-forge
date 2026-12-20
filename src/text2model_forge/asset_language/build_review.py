@@ -31,6 +31,24 @@ def _json(file):
     return json.loads(file.read_text(encoding="utf-8-sig"))
 
 
+def _cloth_verified(records, part, digest):
+    """A successful simulation alone does not verify the assembled morph mesh."""
+    if len(records) != 1:
+        return False
+    record = records[0]
+    surface = record.get("surface_collision") or {}
+    final = surface.get("post_export") or {}
+    return (
+        record.get("part") == part and record.get("sha256") == digest
+        and surface.get("accepted_for_preview") is True
+        and final.get("accepted_for_preview") is True
+        and final.get("fps", 0) >= 240
+        and final.get("samples", 0) >= record.get("frames", 0) > 0
+        and final.get("frames_with_triangle_overlap") == 0
+        and final.get("frames_with_self_contact") == 0
+    )
+
+
 def _board(views, folder, frames, reasons):
     with Image.open(views) as comparison:
         comparison.thumbnail((1500, 1100), Image.Resampling.LANCZOS)
@@ -70,6 +88,9 @@ def review_build(build: Path, output: Path, *, blender=None, dense=False):
             or review["image_sha256"] != receipt["image_sha256"]
             or hashlib.sha256(board.read_bytes()).hexdigest() != review.get("comparison_sha256")):
         raise ValueError("mismatched construction evidence")
+    if (review.get("input_kind") == "rigged-glb"
+            and review.get("bound_sha256") != hashlib.sha256((build / "skinned.glb").read_bytes()).hexdigest()):
+        raise ValueError("bind comparison belongs to a different imported skin")
     if output.exists():
         raise ValueError("use a new review folder")
     script = Path(__file__).resolve().parents[3] / "scripts" / "check_reference_playback.py"
@@ -85,13 +106,14 @@ def review_build(build: Path, output: Path, *, blender=None, dense=False):
         raise ValueError("mismatched motion duration")
     peaks = {p["phase"]: p["peak_time_s"] for p in receipt["deformation"].get("phases", [])}
     schedule = [
-        {"id": p.name, "action": p.intent.action, "start": p.start_fraction * duration,
+        {"id": p.name, "action": p.intent.action, "rate": p.intent.rate, "start": p.start_fraction * duration,
          "end": p.end_fraction * duration, "peak": peaks.get(p.name, p.end_fraction * duration)}
         for p in phases
     ]
     if dense:
         command.extend(["--dense", "--sample-fps", "240"])
-    if (receipt.get("walk_contacts") or {}).get("windows"):
+    requested = (receipt.get("walk_contacts") or {}).get("windows", [])
+    if requested:
         contacts = build / "walk-contacts.json"
         if _json(contacts) != receipt["walk_contacts"]:
             raise ValueError("contact report changed after build")
@@ -99,11 +121,14 @@ def review_build(build: Path, output: Path, *, blender=None, dense=False):
     blockers = list(review["blockers"])
     if set(peaks) != {p.name for p in phases} or receipt["deformation"].get("status") != "all motion keys":
         blockers.append("missing full motion deformation evidence, rebuild this performance")
-    if not receipt.get("walk_contacts") and any(p.intent.action in {"walk", "swing", "jump"} for p in phases):
+    if ({w["foot"] for w in requested} != {"foot_l", "foot_r"}
+            and any(p.intent.action in {"walk", "swing", "jump"} for p in phases)):
         blockers.append("missing verified foot support")
     grip = None
+    prop = socket = cape = None
     for part in program.parts:
         if part.kind == "rigid_held":
+            prop, socket = part.id, part.socket
             command.extend(["--prop", part.id, "--socket", part.socket])
             grip = audit_grip(program, asset, part)
             blockers.extend(grip["reasons"])
@@ -112,10 +137,11 @@ def review_build(build: Path, output: Path, *, blender=None, dense=False):
                 if phase["action"] == "swing":
                     phase["reach"] = swings[phase["id"]]["reach_time_s"]
         if part.kind == "cloth":
+            cape = part.id
             command.extend(["--cloth", part.id])
             cloth = receipt.get("cloth") or []
-            if len(cloth) != 1 or not (cloth[0].get("surface_collision") or {}).get("accepted_for_preview"):
-                blockers.append("missing verified cloth surface correction")
+            if not _cloth_verified(cloth, part.id, digest):
+                blockers.append("missing verified cloth surface correction on the exported GLB")
     command.extend(["--schedule", json.dumps(schedule, separators=(",", ":"))])
     try:
         timeout = 120 + len(schedule) * 25 + (int(duration * 60) if dense else 0)
@@ -125,14 +151,19 @@ def review_build(build: Path, output: Path, *, blender=None, dense=False):
     if process.returncode:
         raise ValueError("Blender review failed. " + (process.stdout + process.stderr)[-1200:].decode(errors="replace"))
     playback = _json(output / "playback.json")
-    if playback["source_sha256"] != digest:
-        raise ValueError("Blender sampled a different export")
-    if [p["phase"] for p in playback["phases"]] != [p.name for p in phases]:
+    if (playback["source_sha256"] != digest or playback.get("clip") != program.asset
+            or (playback.get("prop"), playback.get("socket"), playback.get("cloth")) != (prop, socket, cape)):
+        raise ValueError("Blender sampled a different export, clip or attachment")
+    if [(p["phase"], p["action"]) for p in playback["phases"]] != [(p.name, p.intent.action) for p in phases]:
         raise ValueError("incomplete playback coverage")
     blockers.extend(playback["blockers"])
     if grip and (playback["max_grip_drift_m"] > .001 or playback["max_grip_angle_deg"] > .1):
         blockers.append("weapon detached during playback")
-    if windows := playback.get("walk_contacts"):
+    if requested:
+        windows = playback.get("walk_contacts") or {}
+        covered = [{k: w[k] for k in ("foot", "start_s", "end_s")} for w in windows.get("windows", []) if w["samples"]]
+        if covered != requested:
+            raise ValueError("incomplete foot contact playback")
         if windows["max_slip_m"] > .003 or windows["max_clearance_error_m"] > .003:
             blockers.append("sliding or airborne planted foot")
     if playback["worst_body_edge_stretch_p99"] > receipt["deformation"]["limit"]:
@@ -145,6 +176,10 @@ def review_build(build: Path, output: Path, *, blender=None, dense=False):
         "visual_approval": False, "asset_sha256": digest, "grip": grip, "playback": playback,
         "back_evidence": review.get("back_evidence", "unknown"),
         "shell": receipt.get("shell"),
+        "post_export_cloth_collision": (
+            (receipt["cloth"][0].get("surface_collision") or {}).get("post_export")
+            if receipt.get("cloth") else None
+        ),
         "independent_cloth_collision": "not sampled" if receipt.get("cloth") else "not applicable",
         "board": str(output / "review.png"), "elapsed_seconds": round(perf_counter() - started, 3),
     }

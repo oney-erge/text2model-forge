@@ -65,7 +65,7 @@ def rear_surface_projector(
         )
         local = (target - translations[frame]) @ root_world[frame, :3, :3]
         depth = rear_depth(local, posed[faces])
-        shift = np.maximum(0.0, depth + margin - local[:, 1])
+        shift = np.clip(depth + margin - local[:, 1], 0., max(0., .02 * height - 1e-5))
         # Keep the whole neckline congruent even when one shoulder moves
         # behind it. Independent pin offsets can stretch a short seam edge.
         local[:, 1] += shift.max()

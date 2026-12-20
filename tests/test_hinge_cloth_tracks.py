@@ -128,6 +128,40 @@ phase leap jump body 0.2 1 "jump"
             bake_cape(parse(text + proposed), source, rig, motion, "drape")
 
 
+def test_surface_bake_verifies_delivered_glb_including_between_cloth_keys():
+    p = parse("""asset 1 garment "A cape pinned to an upright figure."
+part body skin - - figure blue
+part drape cloth body chest cape #781f37
+phase rest wait body 0.2 1 "wait"
+""")
+    source, rig, motion = _cape_source(p)
+    data, report = bake_cape(p, source, rig, motion, "drape", surface_collision=True)
+    surface = report["surface_collision"]
+    check = surface["post_export"]
+    assert surface["accepted_for_preview"] and check["accepted_for_preview"]
+    assert check["frames_with_triangle_overlap"] == 0
+    assert check["frames_with_self_contact"] == 0
+    assert check["fps"] >= 240 and check["samples"] >= 49
+    assert not surface["must_check_triangle_overlap_after_export"]
+
+    from text2model_forge.asset_language.cape_contact import check_cape_contact
+    from text2model_forge.asset_language.timing import _pack_glb
+
+    # Move one target entirely past the body. Only interpolation between
+    # exported morph keys intersects. The source skeleton and solver are unchanged.
+    clip = _read(data, p.asset)
+    blob = bytearray(clip.blob)
+    target = clip.doc["meshes"][-1]["primitives"][0]["targets"][3]["POSITION"]
+    accessor = clip.doc["accessors"][target]
+    offset = clip.doc["bufferViews"][accessor["bufferView"]]["byteOffset"]
+    np.ndarray((accessor["count"], 3), "<f4", blob, offset)[:, 1] -= 0.8
+    changed = check_cape_contact(_pack_glb(clip.doc, blob), p.asset, "drape", rig)
+    assert not changed["accepted_for_preview"]
+    assert changed["frames_with_triangle_overlap"] > 0
+    assert changed["max_overlapping_triangle_pairs"] > 0
+    assert 2 / 30 < changed["first_overlap_s"] < 3 / 30
+
+
 def test_legacy_cape_previews_do_not_ignore_forces(tmp_path):
     from text2model_forge.asset_language.biped import preview as armour
     from text2model_forge.asset_language.robed import build as robed

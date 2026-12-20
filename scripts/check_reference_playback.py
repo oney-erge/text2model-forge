@@ -7,14 +7,13 @@ import math
 import sys
 from pathlib import Path
 
-import bpy
 import numpy as np
-from mathutils import Vector
-from mathutils.bvhtree import BVHTree
 
 
 def inside_surface(tree, point, ray=(1.0, 0.137, 0.071)):
     """Odd ray crossing for a closed evaluated triangle surface."""
+    from mathutils import Vector
+
     origin = Vector(point)
     direction = Vector(ray).normalized()
     for hits in range(64):
@@ -41,33 +40,92 @@ def surface_parity_votes(tree, point):
 
 def activate(owner, name):
     if owner.animation_data is None:
-        return
+        raise ValueError(f"missing animation data for {name}")
     own = []
     for track in owner.animation_data.nla_tracks:
         for strip in track.strips:
-            if strip.action and (
-                strip.action.name.startswith(name) or track.name == name
-            ):
+            if strip.action and (strip.action.name == name or track.name == name):
                 own.append((strip.action, getattr(strip, "action_slot", None)))
         track.mute = True
-    if own:
-        action, slot = own[0]
-        owner.animation_data.action = action
-        if slot is not None:
-            owner.animation_data.action_slot = slot
+    if not own and owner.animation_data.action and owner.animation_data.action.name == name:
         return
-    kind = "KEY" if isinstance(owner, bpy.types.Key) else "OBJECT"
-    candidates = [
-        a for a in bpy.data.actions if a.name.startswith(name) and a.id_root == kind
-    ]
-    if candidates:
-        action = candidates[0]
-        owner.animation_data.action = action
-        if action.slots:
-            owner.animation_data.action_slot = action.slots[0]
+    if len(own) != 1:
+        raise ValueError(f"missing or ambiguous animation {name} on the imported object")
+    action, slot = own[0]
+    owner.animation_data.action = action
+    if slot is not None:
+        owner.animation_data.action_slot = slot
+
+
+def camera_offsets(socket):
+    # In Blender's Z-up frame the actor faces -Y and its left is +X.
+    side = -1 if socket == "hand_r" else 1
+    return {"front": (side * 2.4, -5, 1), "side": (side * 5, -.8, .9),
+            "back": (-side * 2.8, 5, 1.1), "grip": (side * 3, -5, 1),
+            "oblique": (side * 4.7, -3.3, 1)}
+
+
+def overlap_candidates(points, faces, low, high):
+    """Reject a face only when all three vertices are outside the same box plane."""
+    flags = np.zeros(len(points), np.uint8)
+    for axis in range(3):
+        flags |= (points[:, axis] < low[axis]).astype(np.uint8) << (2 * axis)
+        flags |= (points[:, axis] > high[axis]).astype(np.uint8) << (2 * axis + 1)
+    a, b, c = faces.T
+    return faces[(flags[a] & flags[b] & flags[c]) == 0]
+
+
+def _triangles(mesh):
+    faces = np.empty(len(mesh.data.polygons) * 3, dtype=np.int32)
+    mesh.data.polygons.foreach_get("vertices", faces)
+    return faces.reshape(-1, 3)
+
+
+def _outside_hand(mesh, socket):
+    """Only triangles wholly belonging to the gripping hand may touch the hilt."""
+    faces = _triangles(mesh)
+    group = mesh.vertex_groups.get(socket)
+    if group is None:
+        return faces
+    hand = np.fromiter(
+        (any(g.group == group.index and g.weight > .5 for g in v.groups) for v in mesh.data.vertices),
+        dtype=bool, count=len(mesh.data.vertices),
+    )
+    return faces[~hand[faces].all(axis=1)]
+
+
+def _overlaps(weapon_tree, bounds, transform, points, faces):
+    from mathutils.bvhtree import BVHTree
+
+    local = points @ transform[:3, :3].T + transform[:3, 3]
+    selected = overlap_candidates(local, faces, *bounds)
+    if not len(selected):
+        return 0
+    # Build the moving tree only for the nearby patch of the evaluated skin.
+    vertices, indices = np.unique(selected, return_inverse=True)
+    tree = BVHTree.FromPolygons(local[vertices].tolist(), indices.reshape(-1, 3).tolist(), all_triangles=True)
+    return len(weapon_tree.overlap(tree))
+
+
+def boot_flight(times, heights, phase):
+    """Observe both sole surfaces. Phase events add irregular samples to the playback clock."""
+    active = (times >= phase["start"] - 1e-6) & (times <= phase["end"] + 1e-6)
+    clock, soles = times[active], heights[active]
+    air = soles.min(axis=1) > .011
+    spans = np.flatnonzero(np.diff(np.r_[False, air, False])).reshape(-1, 2)
+    duration = max((clock[b - 1] - clock[a] for a, b in spans), default=0.)
+    error = float(abs(soles[-1] - .001).max())
+    return {"two_boot_landing": bool(duration and not air[0] and error <= .005),
+            "airborne_s": float(duration), "end_sole_clearance_error_m": error}
 
 
 def run(args):
+    import bpy
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    if bool(args.prop) != bool(args.socket):
+        raise ValueError("supply a prop and its socket together")
     start, end = args.movie_range or (0., args.duration)
     if args.movie_range and (not args.movie or args.quick_review or not 0 <= start < end <= args.duration):
         raise ValueError("--movie-range requires a valid movie interval")
@@ -112,7 +170,9 @@ def run(args):
     if args.cloth and (cape is None or cape.data.shape_keys is None):
         raise ValueError("missing morph cloth")
     if args.prop and (
-        weapon is None or weapon.parent != arm or weapon.parent_bone != args.socket
+        weapon is None or weapon.type != "MESH" or weapon.parent != arm
+        or weapon.parent_type != "BONE" or weapon.parent_bone != args.socket
+        or weapon.data.shape_keys or weapon.modifiers
     ):
         raise ValueError("missing rigid prop or socket")
     if cape:
@@ -141,6 +201,7 @@ def run(args):
         rest_edges.append((edges[valid], lengths[valid]))
     contact_windows = []
     foot_sites = {}
+    boot_heights = []
     if args.contacts:
         windows = json.loads(args.contacts.read_text(encoding="utf-8"))["windows"]
         for name in sorted({window["foot"] for window in windows}):
@@ -165,7 +226,14 @@ def run(args):
             positions = positions[unique]
             sites = [(measured[i][0], measured[i][1]) for i in unique]
             sole = positions[:, 2] <= np.quantile(positions[:, 2], 0.15)
-            foot_sites[name] = (sites, sole)
+            # Gather all samples of one mesh together instead of looping over
+            # every vertex at every frame of a dense independent replay.
+            grouped = {}
+            for on_sole, (mesh_id, vertex) in zip(sole, sites):
+                grouped.setdefault(mesh_id, [[], []])[0].append(vertex)
+                if on_sole:
+                    grouped[mesh_id][1].append(vertex)
+            foot_sites[name] = grouped
         contact_windows = [
             {**window, "positions": [], "heights": []} for window in windows
         ]
@@ -175,17 +243,8 @@ def run(args):
     angles = []
     cloth = []
     cloth_collision = []
-    body_faces = (
-        [np.array([tuple(p.vertices) for p in mesh.data.polygons]) for mesh in meshes]
-        if args.cloth_collision
-        else []
-    )
-    cape_faces = (
-        np.array([tuple(p.vertices) for p in cape.data.polygons])
-        if args.cloth_collision
-        else None
-    )
-    root_initial = None
+    body_faces = [_triangles(mesh) for mesh in meshes] if args.cloth_collision else []
+    cape_faces = _triangles(cape) if cape else None
     cloth_initial = None
     grip_initial = None
     count = math.ceil(args.duration * args.sample_fps) + 1
@@ -198,13 +257,16 @@ def run(args):
     if weapon:
         tip = max(weapon.data.vertices, key=lambda v: v.co.length).co.copy()
         arm_joints = [arm.pose.bones.get(name + args.socket[-2:]) for name in ("upper_arm", "lower_arm")]
+        weapon_points = np.array([tuple(v.co) for v in weapon.data.vertices])
+        weapon_bounds = (weapon_points.min(axis=0), weapon_points.max(axis=0))
+        weapon_tree = BVHTree.FromPolygons(weapon_points.tolist(), _triangles(weapon).tolist(), all_triangles=True)
+        non_hand = [_outside_hand(mesh, args.socket) for mesh in meshes]
+        weapon_floor, body_hits, cloth_hits = [], [], []
     for t in times:
         frame = t * 60
         scene.frame_set(int(frame), subframe=frame - int(frame))
         bpy.context.view_layer.update()
         root = np.array(arm.matrix_world @ arm.pose.bones[args.root].head)
-        if root_initial is None:
-            root_initial = root
         coordinates = [evaluated(o) for o in meshes]
         roots.append(root)
         if args.quick_review or args.render_frames:
@@ -212,12 +274,18 @@ def run(args):
             origin = root * np.array([1, 1, 0])
             extents.append((np.min([p.min(axis=0) for p in bounds], axis=0) - origin,
                             np.max([p.max(axis=0) for p in bounds], axis=0) - origin))
+        observed = {}
+        for name, groups in foot_sites.items():
+            low = min(coordinates[m][vertices, 2].min() for m, (vertices, _) in groups.items())
+            xy = np.concatenate([coordinates[m][sole, :2] for m, (_, sole) in groups.items()])
+            observed[name] = xy.mean(axis=0), float(low)
+        if len(observed) == 2:
+            boot_heights.append([h for _, h in observed.values()])
         for window in contact_windows:
             if window["start_s"] - 1e-6 <= t <= window["end_s"] + 1e-6:
-                sites, sole = foot_sites[window["foot"]]
-                foot = np.array([coordinates[m][v] for m, v in sites])
-                window["positions"].append(foot[sole, :2].mean(axis=0))
-                window["heights"].append(float(foot[:, 2].min()))
+                xy, low = observed[window["foot"]]
+                window["positions"].append(xy)
+                window["heights"].append(low)
         floor.append(min(float(points[:, 2].min()) for points in coordinates))
         deviation = []
         for points, (edges, lengths) in zip(coordinates, rest_edges):
@@ -231,6 +299,11 @@ def run(args):
         stretch.append(float(np.percentile(np.concatenate(deviation), 99)))
         if weapon:
             tips.append(np.array(weapon.matrix_world @ tip))
+            transform = np.array(weapon.matrix_world.inverted())
+            weapon_floor.append(float((weapon_points @ np.array(weapon.matrix_world)[2, :3]).min()
+                                      + weapon.matrix_world.translation.z))
+            body_hits.append(sum(_overlaps(weapon_tree, weapon_bounds, transform, p, f)
+                                 for p, f in zip(coordinates, non_hand)))
             if all(arm_joints):
                 arm_local.append([tuple(b.matrix_basis.to_quaternion()) for b in arm_joints])
             hand = arm.matrix_world @ arm.pose.bones[args.socket].matrix
@@ -246,7 +319,12 @@ def run(args):
             angles.append(min(angle, 360.0 - angle))
         if cape:
             posed_cape = evaluated(cape)
-            points = posed_cape - root
+            if weapon:
+                cloth_hits.append(_overlaps(weapon_tree, weapon_bounds, transform, posed_cape, cape_faces))
+            # Root rotation can make a frozen cape look animated. Compare
+            # only the evaluated mesh in its own frame, preserving metre scale.
+            rotation = cape.matrix_world.to_quaternion().to_matrix()
+            points = (posed_cape - np.array(cape.matrix_world.translation)) @ np.array(rotation)
             if cloth_initial is None:
                 cloth_initial = points.copy()
             cloth.append(float(np.linalg.norm(points - cloth_initial, axis=1).max()))
@@ -280,6 +358,7 @@ def run(args):
                 )
     report = {
         "source_sha256": hashlib.sha256(args.source.read_bytes()).hexdigest(),
+        "clip": args.clip, "prop": args.prop, "socket": args.socket, "cloth": args.cloth,
         "samples": len(times),
         "sample_fps": args.sample_fps,
         "bones": len(arm.data.bones),
@@ -292,6 +371,30 @@ def run(args):
         "max_cloth_displacement_m": max(cloth, default=None),
     }
     frames, readings, blockers = playback_events(times, schedule, floor, roots, stretch, tips, arm_local, args.socket)
+    for phase, row in zip(schedule, readings):
+        if phase["action"] == "jump" and args.contacts:
+            if not boot_heights:
+                blockers.append(f"{phase['id']} missing two boot surfaces")
+                continue
+            row.update(boot_flight(times, np.asarray(boot_heights), phase))
+            if not row["two_boot_landing"] or row["airborne_s"] + 2 / args.sample_fps < .2 / phase.get("rate", 1):
+                blockers.append(f"{phase['id']} missing two-foot flight and landing")
+    if weapon:
+        report["min_weapon_floor_margin_m"] = min(weapon_floor)
+        if min(weapon_floor) < -.002:
+            blockers.append("weapon below floor")
+        for surface, hits in (("body", body_hits), ("cloth", cloth_hits)):
+            if not hits:
+                continue
+            report[f"weapon_{surface}_collision"] = {
+                "samples": len(hits), "frames_with_triangle_overlap": int(np.count_nonzero(hits)),
+                "max_overlapping_triangle_pairs": max(hits),
+                "first_overlap_s": float(times[np.flatnonzero(hits)[0]]) if any(hits) else None,
+            }
+            if any(hits):
+                blockers.append(f"weapon intersects {surface}")
+    if cape and max(cloth) <= .001 and (not schedule or any(p["action"] != "wait" for p in schedule)):
+        blockers.append("no local cloth deformation")
     report.update(phases=readings, blockers=blockers, visual_approval=False,
                   worst_sampled_strain_time_s=float(times[np.argmax(stretch)]))
     if contact_windows:
@@ -395,10 +498,7 @@ def run(args):
         links.new(nodes.new("ShaderNodeTexCoord").outputs["Object"], tile.inputs["Vector"])
         links.new(tile.outputs["Color"], nodes.get("Principled BSDF").inputs["Base Color"])
     floor_obj.data.materials.append(material)
-    side = -1 if args.socket == "hand_r" else 1
-    offsets = {"front": (side * 2.4, -5, 1), "side": (side * 5, -.8, .9),
-               "back": (2.8, 5, 1.1), "grip": (side * 3, -5, 1),
-               "oblique": (side * 4.7, -3.3, 1)}
+    offsets = camera_offsets(args.socket)
     aspect = scene.render.resolution_x / scene.render.resolution_y
     # Track horizontal root travel only. Fit one camera per angle over the
     # entire clip, including airborne frames and equipment, to avoid pumping.

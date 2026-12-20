@@ -6,6 +6,7 @@ public sealed class ForgeActionPlayer : MonoBehaviour
     public GameObject[] models, bindings;
     public AnimationClip[] clips;
     public Camera view;
+    public Vector3 viewOffset = new Vector3(9, 4, -8);
     public ForgeRuntimePlayer runtime;
     int selected;
     float time;
@@ -29,7 +30,7 @@ public sealed class ForgeActionPlayer : MonoBehaviour
         if (renderers.Length == 0 || !view) return;
         Bounds bounds = renderers[0].bounds;
         foreach (Renderer renderer in renderers) bounds.Encapsulate(renderer.bounds);
-        view.transform.position = bounds.center + new Vector3(9, 4, -8);
+        view.transform.position = bounds.center + viewOffset;
         view.transform.LookAt(bounds.center);
         view.orthographicSize = Mathf.Max(1, bounds.extents.magnitude);
     }

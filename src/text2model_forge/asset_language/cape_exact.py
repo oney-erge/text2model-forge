@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..articulation.motion import clip_world, rest_world
-from .cape_collision import _body_triangles, spread_lift
+from .cape_collision import _body_triangles, contact_candidates, spread_lift
 
 
 def _cross(a, b):
@@ -23,7 +23,7 @@ def _barycentric(p, triangles):
     return weights, valid & (weights >= -1e-7).all(axis=1)
 
 
-def triangle_constraints(cape, cape_faces, body, margin=0.004):
+def triangle_constraints(cape, cape_faces, body, margin=0.004, *, body_faces=None):
     """Return violated posterior-plane constraints at projected polygon vertices.
 
     The overlap of two projected triangles is a convex polygon. Their height
@@ -31,26 +31,12 @@ def triangle_constraints(cape, cape_faces, body, margin=0.004):
     polygon, including edge intersections missed by particle/centroid probes.
     """
     ct = cape[cape_faces]
-    cp, bp = ct[:, :, [0, 2]], body[:, :, [0, 2]]
-    cmin, cmax = cp.min(axis=1), cp.max(axis=1)
-    bmin, bmax = bp.min(axis=1), bp.max(axis=1)
-    cape_front = ct[:, :, 1].min(axis=1)
-    body_rear = body[:, :, 1].max(axis=1)
+    cp = ct[:, :, [0, 2]]
     rows, columns, strengths = [], [], []
 
-    for first in range(0, len(cp), 24):
-        section = slice(first, first + 24)
-        low, high = cmin[section], cmax[section]
-        ci, bi = np.nonzero(
-            (low[:, 0, None] <= bmax[:, 0])
-            & (high[:, 0, None] >= bmin[:, 0])
-            & (low[:, 1, None] <= bmax[:, 1])
-            & (high[:, 1, None] >= bmin[:, 1])
-            & (cape_front[section, None] <= body_rear + margin)
-        )
-        ci += first
-        a, b = cp[ci], bp[bi]
-        cy, by = ct[ci, :, 1], body[bi, :, 1]
+    for ci, pairs in contact_candidates(ct, body, body_faces, margin):
+        a, b = cp[ci], pairs[:, :, [0, 2]]
+        cy, by = ct[ci, :, 1], pairs[:, :, 1]
 
         def record(weights, gap, valid, indices=ci):
             keep = valid & (gap > 1e-9)
@@ -109,8 +95,43 @@ def constraint_lift(count, vertices, barycentric, required, mobility):
     return lift
 
 
+def _minimum_between(vectors):
+    """Closest approach to zero along each linearly interpolated edge vector."""
+    start = vectors[:-1]
+    delta = vectors[1:] - start
+    numerator = -np.einsum("ijk,ijk->ij", start, delta)
+    denominator = np.einsum("ijk,ijk->ij", delta, delta)
+    t = np.clip(numerator / np.maximum(denominator, 1e-20), 0., 1.)
+    return start + delta * t[..., None], t
+
+
+def edge_strain(poses, edges, lengths):
+    """Bound strain over complete LINEAR morph segments, not just key poses."""
+    vectors = poses[:, edges[:, 1]] - poses[:, edges[:, 0]]
+    strain = abs(np.linalg.norm(vectors, axis=2) / lengths - 1)
+    # Length is convex. Maxima occur at keys, minima can be between them.
+    closest, _ = _minimum_between(vectors)
+    strain[:-1] = np.maximum(strain[:-1], 1 - np.linalg.norm(closest, axis=2) / lengths)
+    return strain
+
+
+def _pin_clearance(seam, expected, clocks, limit):
+    """Remaining posterior travel at each key, allowing for chest motion between keys."""
+    low, high = np.floor(clocks).astype(int), np.ceil(clocks).astype(int)
+    f = (clocks - low)[:, None, None]
+    dx, dy, dz = ((1. - f) * seam[low] + f * seam[high] - expected).transpose(2, 0, 1)
+    # A skin pin follows a rotation; a morph key follows a chord. Both
+    # surrounding keys must fit the remaining radius at every sample.
+    radius = max(0., limit - 1e-5)  # reserve 10 micrometres for float GLB playback
+    room = np.sqrt(np.maximum(0., radius**2 - dx**2 - dz**2)) - dy
+    budget = np.full(seam.shape[:2], radius)
+    np.minimum.at(budget, low, room)
+    np.minimum.at(budget, high, room)
+    return np.maximum(0., budget)
+
+
 def relax_garment_edges(poses, rest, faces, pinned, limit=0.04):
-    """Resolve isolated compression or stretch while preserving a measured seam."""
+    """Repair both the morph keys and their interpolated minima, keeping the seam fixed."""
     from .skin_strain import mesh_edges
 
     edges, lengths = mesh_edges(faces, rest)
@@ -119,40 +140,41 @@ def relax_garment_edges(poses, rest, faces, pinned, limit=0.04):
     ma, mb = mobility[a], mobility[b]
     total = np.maximum(ma + mb, 1e-8)
     result = poses.copy()
-    for frame, original in enumerate(poses):
-        points = result[frame]
-        for _ in range(35):
-            delta = points[b] - points[a]
-            actual = np.linalg.norm(delta, axis=1)
+    for _ in range(35):
+        move = np.zeros_like(result)
+        degree = np.zeros(result.shape[:2])
+        vectors = result[:, b] - result[:, a]
+        closest, t = _minimum_between(vectors)
+        for delta, fraction in ((vectors, None), (closest, t)):
+            actual = np.linalg.norm(delta, axis=2)
             change = actual - np.clip(actual, lengths * 0.86, lengths * 1.14)
-            correction = delta * (change / np.maximum(actual, 1e-10))[:, None]
-            active = (abs(change) > 1e-7) & ((ma + mb) > 0)
-            degree = np.maximum(
-                1, np.bincount(np.r_[a[active], b[active]], minlength=len(points))
-            )
-            move = np.column_stack(
-                [
-                    np.bincount(
-                        a,
-                        weights=correction[:, axis] * ma / total,
-                        minlength=len(points),
-                    )
-                    - np.bincount(
-                        b,
-                        weights=correction[:, axis] * mb / total,
-                        minlength=len(points),
-                    )
-                    for axis in range(3)
-                ]
-            )
-            points += 0.8 * move / degree[:, None]
-            shift = points - original
-            distance = np.linalg.norm(shift, axis=1)
-            points[:] = (
-                original
-                + shift * np.minimum(1, limit / np.maximum(distance, 1e-12))[:, None]
-            )
-        result[frame] = points
+            active = (abs(change) > 1e-7) & (ma + mb > 0)
+            if fraction is not None:
+                active &= (fraction > 0.) & (fraction < 1.) & (change < 0.)
+            frame, edge = np.nonzero(active)
+            if not len(edge):
+                continue
+            correction = delta[frame, edge] * (
+                change[frame, edge] / (np.maximum(actual[frame, edge], 1e-10) * total[edge])
+            )[:, None]
+            # Split the shortest-vector correction between both contributing
+            # keys in proportion to each key's interpolation coefficient.
+            contributions = [(frame, 1.)]
+            if fraction is not None:
+                f = fraction[frame, edge, None]
+                scale = 1. / ((1. - f)**2 + f**2)
+                contributions = [(frame, (1. - f) * scale), (frame + 1, f * scale)]
+            for key, factor in contributions:
+                for vertex, mass in ((a, ma), (b, -mb)):
+                    indices = (key, vertex[edge])
+                    np.add.at(move, indices, correction * factor * mass[edge, None])
+                    np.add.at(degree, indices, 1.)
+        if not degree.any():
+            break
+        result += .8 * move / np.maximum(1, degree)[..., None]
+        shift = result - poses
+        distance = np.linalg.norm(shift, axis=2)
+        result = poses + shift * np.minimum(1, limit / np.maximum(distance, 1e-12))[..., None]
     return result
 
 
@@ -169,7 +191,8 @@ def repair_exact_cape(
     clip_name=None,
     seam_translation=False,
 ):
-    from .skin_strain import apply_body_morphs, morph_body_positions
+    from .hand_fit import _local_surfaces
+    from .skin_strain import morph_body_positions
 
     points, joints, weights, body_faces = _body_triangles(source, rig)
     root = next(i for i, joint in enumerate(rig.joints) if joint.parent_id is None)
@@ -192,22 +215,27 @@ def repair_exact_cape(
     )
     lengths = np.linalg.norm(rest[edges[:, 0]] - rest[edges[:, 1]], axis=1)
     height = np.ptp(points[:, 2])
+    original_strain = float(edge_strain(local, edges, lengths).max())
+    if original_strain > .20:
+        local = relax_garment_edges(local, rest, faces, pinned)
     mobility = np.where(pinned, 0.35, 1.0)
     pin_limit = 0.02 * height
     lift = np.zeros(local.shape[:2])
     clocks = np.linspace(0, len(local) - 1, dense.frames)
+    chest = next(i for i, j in enumerate(rig.joints) if j.joint_id == "chest")
+    pins = rest[pinned] + np.asarray(rig.joints[root].translation)
+    expected = pins @ skin[:, chest, :3, :3].transpose(0, 2, 1) + skin[:, chest, None, :3, 3]
+    pin_budget = _pin_clearance(local[:, pinned], expected, clocks, pin_limit)
     constraints = []
     maximum = 0.0
-    for t, clock in enumerate(clocks):
+    for clock, body in zip(clocks, _local_surfaces(points, joints, weights, skin, tracks), strict=True):
         lo = min(int(clock), len(local) - 1)
         hi = min(lo + 1, len(local) - 1)
         fraction = clock - lo
         cape = local[lo] * (1 - fraction) + local[hi] * fraction
-        frame_points = apply_body_morphs(points, tracks, t)
-        body = np.einsum(
-            "nkij,nk,nj->ni", skin[t, joints, :3, :], weights, frame_points
-        )[body_faces]
-        ids, bary, need = triangle_constraints(cape, faces, body, margin)
+        ids, bary, need = triangle_constraints(
+            cape, faces, body, margin, body_faces=body_faces
+        )
         constraints.append((ids, bary, need))
         if not len(need):
             continue
@@ -225,16 +253,10 @@ def repair_exact_cape(
         spread = spread_lift(
             lift, edges, lengths, np.zeros_like(pinned), cloth_fps, slope
         )
-        spread[:, pinned] = np.minimum(spread[:, pinned], pin_limit)
+        spread[:, pinned] = np.minimum(spread[:, pinned], pin_budget)
         corrected = local.copy()
         corrected[:, :, 1] += spread
-        stretch = abs(
-            np.linalg.norm(
-                corrected[:, edges[:, 0]] - corrected[:, edges[:, 1]], axis=2
-            )
-            / lengths
-            - 1
-        )
+        stretch = edge_strain(corrected, edges, lengths)
         residual = 0.0
         for clock, (ids, bary, need) in zip(clocks, constraints):
             if not len(need):
@@ -276,6 +298,7 @@ def repair_exact_cape(
         "max_posterior_displacement_m": float(spread.max()),
         "max_seam_adjustment_m": pin_shift,
         "seam_adjustment_limit_m": pin_limit,
+        "max_edge_strain_before_morph_repair": original_strain,
         "max_edge_stretch_fraction": stretch,
         "stretch_p99": p99,
         "accepted_for_preview": residual < 1e-5 and stretch <= 0.20,

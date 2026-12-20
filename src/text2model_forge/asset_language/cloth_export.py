@@ -73,6 +73,32 @@ def _normals(vertices, faces):
     return result / np.maximum(np.linalg.norm(result, axis=1, keepdims=True), 1e-12)
 
 
+def _fit_neckline(vertices, pinned, shoulders, triangles):
+    """Fit a smooth collar across the upper back. Pleats start below the seam."""
+    from .cape_collision import rear_depth
+
+    count = int(pinned.sum())
+    # Upper arm joints measure shoulder span. Keep the pins over the torso
+    # so that an arm crossing the seam cannot carry the garment with it.
+    x = shoulders[:, 0].mean() + np.linspace(-.30, .30, count) * np.ptp(shoulders[:, 0])
+    vertices[pinned, 0] = x
+    depth = rear_depth(vertices[pinned], triangles)
+    measured = np.isfinite(depth)
+    if not measured.any():
+        raise ValueError("cape neckline has no supporting back surface at shoulder height")
+    # A bounded slope bridges small holes and avoids copying sharp creases.
+    profile = np.interp(x, x[measured], depth[measured])
+    rear = np.max(profile[:, None] - .20 * abs(x - x[:, None]), axis=0) + .009
+    vertices[pinned, 1] = rear
+    vertices[count:2 * count, 0] = .6 * vertices[count:2 * count, 0] + .4 * x
+    gap = (rear - depth)[measured]
+    return {
+        "measured_pins": int(measured.sum()),
+        "pins": count,
+        "bind_surface_gap_m": [float(gap.min()), float(gap.max())],
+    }
+
+
 def _cloth_acceleration(program, part_id, frames, substeps):
     """Sample the authored forces at the solver clock, including the first settling pose."""
     phases, duration = program.motion_phases()
@@ -115,6 +141,7 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
     part = next((p for p in program.parts if p.id == part_id), None)
     if part is None or part.kind != "cloth":
         raise ValueError("program needs a cloth part")
+    color = linear_rgb(part.paint)
     duration = program.motion_phases()[1]
     if abs((clip.frames - 1) / clip.fps - duration) > 1e-5:
         raise ValueError("cloth clock differs from the authored performance")
@@ -145,6 +172,11 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
     span = rest[[index["upper_arm_l"], index["upper_arm_r"]], :3, 3]
     shoulders[:, 0] = span[:, 0]
     vertices, faces, pinned = _cape_mesh(body, shoulders, rows=12, columns=10)
+    if surface_collision:
+        from .cape_collision import _body_triangles
+
+        body_faces = _body_triangles(source, rig)[3]
+        neckline = _fit_neckline(vertices, pinned, shoulders, body[body_faces])
     # The two shoulder attachments lie on the same torso garment seam. Following
     # independently rotating clavicles would tear the pinned row between them.
     pins = ["chest"]
@@ -324,7 +356,7 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
             "name": part_id,
             "doubleSided": True,
             "pbrMetallicRoughness": {
-                "baseColorFactor": [*linear_rgb(part.paint), 1.0],
+                "baseColorFactor": [*color, 1.0],
                 "metallicFactor": 0.0,
                 "roughnessFactor": 0.88,
             },
@@ -378,7 +410,20 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
     )
     doc["buffers"][0]["byteLength"] = len(blob)
     result = _pack_glb(doc, blob)
-    _read(result, program.asset)
+    if surface_report is not None:
+        from .cape_contact import check_cape_contact
+
+        review = check_cape_contact(
+            result, program.asset, part_id, rig, fps=surface_report["fps"], pinned=pinned
+        )
+        surface_report.update(
+            post_export=review,
+            neckline=neckline,
+            must_check_triangle_overlap_after_export=False,
+            accepted_for_preview=surface_report["accepted_for_preview"] and review["accepted_for_preview"],
+        )
+    else:
+        _read(result, program.asset)
     edges = soft.edges
     lengths = np.linalg.norm(
         simulated[:, edges[:, 0]] - simulated[:, edges[:, 1]], axis=2

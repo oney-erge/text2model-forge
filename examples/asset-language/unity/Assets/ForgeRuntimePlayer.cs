@@ -13,6 +13,7 @@ public sealed class ForgeRuntimePlayer : MonoBehaviour
     public Transform[] bones;
     public Track[] tracks;
     public Camera view;
+    public Vector3 viewOffset = new Vector3(5, 2, -6);
     public int Current { get; private set; }
     public float TimeInClip { get; private set; }
     public bool Complete { get; private set; }
@@ -36,9 +37,8 @@ public sealed class ForgeRuntimePlayer : MonoBehaviour
         Sample();
     }
 
-    Vector3 Offset(float time)
+    public static Vector3 Offset(Transform root, Track track, float time)
     {
-        var track = tracks[Current];
         if (track.root_policy != "in_place" || track.root_motion_samples == null || track.root_motion_samples.Length == 0) return Vector3.zero;
         var samples = track.root_motion_samples;
         int i = Array.FindIndex(samples, s => s.time >= time);
@@ -54,9 +54,9 @@ public sealed class ForgeRuntimePlayer : MonoBehaviour
     void Sample()
     {
         clips[Current].SampleAnimation(binding, TimeInClip);
-        carrier.position = phasePosition + Offset(TimeInClip);
+        carrier.position = phasePosition + Offset(root, tracks[Current], TimeInClip);
         if (!view) return;
-        view.transform.position = root.position + new Vector3(5, 2, -6);
+        view.transform.position = root.position + viewOffset;
         view.transform.LookAt(root.position + Vector3.up * .3f);
     }
 

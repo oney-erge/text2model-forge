@@ -13,9 +13,12 @@ public static class ForgeActions
     [Serializable] public sealed class ExpectedClip
     {
         public string clip, action, target, root_policy;
-        public float duration_seconds, root_delta_horizontal_m;
+        public float start, duration_seconds, root_delta_horizontal_m;
         public ForgeRuntimePlayer.MotionSample[] root_motion_samples;
     }
+
+    [Serializable] public sealed class Window { public string foot; public float start_s, end_s; }
+    [Serializable] public sealed class Contacts { public Window[] windows; }
 
     [Serializable] public sealed class Manifest
     {
@@ -29,16 +32,18 @@ public static class ForgeActions
 
     [Serializable] public sealed class Reading
     {
-        public string clip, action, bindingRoot;
+        public string clip, action, bindingRoot, attachmentSocket, clothPart;
         public float duration, rootTravel, horizontalTravel, expectedHorizontalTravel, maxBoneMovement, maxSkinMovement;
         public float maxGripGapM, maxGripAngleDeg;
-        public float gripOffsetM, maxClothMovement;
+        public float gripOffsetM, maxClothMovement, maxClothLocalMovement, maxClothMorphWeightChange;
         public int clothTargets;
         public int bodyCorrectiveTargets;
         public float maxBodyMorphWeightChange;
         public float rootDeltaX, rootDeltaZ;
         public bool jumpChecked, jumpLanded, armedSwingChecked;
         public int leftBootVertices, rightBootVertices;
+        public int plantedSamples;
+        public float maxSoleSlipM, maxSoleClearanceErrorM;
         public float jumpAirSeconds, jumpPeakLowerSoleM, jumpRootRiseM;
         public float jumpStartGroundErrorM, jumpLandingErrorM, jumpMaxPenetrationM;
         public float shoulderLocalSpanDeg, elbowLocalSpanDeg, wristLocalSpanDeg;
@@ -93,35 +98,80 @@ public static class ForgeActions
         return result.ToArray();
     }
 
-    sealed class JumpCheck
+    sealed class Boot
     {
-        readonly int[][] left, right;
-        float leftY, rightY;
+        readonly int[][] vertices, sole;
+        readonly int count;
+        readonly Window[] windows;
+        Window contact;
+        Vector2 anchor, xy;
+        public float Low { get; private set; }
+        public int Vertices => vertices.Sum(ids => ids.Length);
+
+        public Boot(SkinnedMeshRenderer[] skin, SkinnedMeshRenderer cloth, Transform foot, Window[] support)
+        {
+            windows = support.Where(w => w.foot == foot.name).ToArray();
+            vertices = skin.Select(m => m == cloth ? Array.Empty<int>() : BootVertices(m, foot)).ToArray();
+            Require(Vertices >= 3, "Cannot measure imported boot " + foot.name);
+            // Identify the bottom 15% of the boot once on the Y-up bind mesh.
+            var bind = skin.Select(m => m.sharedMesh.vertices).ToArray();
+            var heights = vertices.SelectMany((ids, i) => ids.Select(v => bind[i][v].y)).OrderBy(y => y).ToArray();
+            float limit = heights[Mathf.FloorToInt(.15f * (heights.Length - 1))];
+            sole = vertices.Select((ids, i) => ids.Where(v => bind[i][v].y <= limit).ToArray()).ToArray();
+            count = sole.Sum(ids => ids.Length);
+        }
+
+        public void Observe(int mesh, Transform frame, List<Vector3> points)
+        {
+            if (mesh == 0) { Low = float.PositiveInfinity; xy = Vector2.zero; }
+            var pose = frame.localToWorldMatrix;
+            foreach (int v in vertices[mesh]) Low = Mathf.Min(Low, pose.MultiplyPoint3x4(points[v]).y);
+            foreach (int v in sole[mesh])
+            {
+                Vector3 xyz = pose.MultiplyPoint3x4(points[v]);
+                xy += new Vector2(xyz.x, xyz.z);
+            }
+        }
+
+        public void Sample(Reading reading, float time, Vector3 travel)
+        {
+            var active = windows.FirstOrDefault(w => w.start_s - 1e-6f <= time && time <= w.end_s + 1e-6f);
+            if (active == null) return;
+            Vector2 center = xy / count + new Vector2(travel.x, travel.z);
+            if (contact != active) { contact = active; anchor = center; }
+            reading.maxSoleSlipM = Mathf.Max(reading.maxSoleSlipM, Vector2.Distance(anchor, center));
+            reading.maxSoleClearanceErrorM = Mathf.Max(reading.maxSoleClearanceErrorM, Mathf.Abs(Low - .001f));
+            reading.plantedSamples++;
+        }
+    }
+
+    sealed class BootCheck
+    {
+        readonly Boot left, right;
         int airSamples;
 
-        public JumpCheck(SkinnedMeshRenderer[] skin, SkinnedMeshRenderer cloth, Transform[] bones, Reading reading)
+        public BootCheck(SkinnedMeshRenderer[] skin, SkinnedMeshRenderer cloth, Transform[] bones, Reading reading, Window[] windows)
         {
-            var l = bones.Single(b => b.name == "foot_l");
-            var r = bones.Single(b => b.name == "foot_r");
-            left = skin.Select(m => m == cloth ? Array.Empty<int>() : BootVertices(m, l)).ToArray();
-            right = skin.Select(m => m == cloth ? Array.Empty<int>() : BootVertices(m, r)).ToArray();
-            reading.leftBootVertices = left.Sum(ids => ids.Length);
-            reading.rightBootVertices = right.Sum(ids => ids.Length);
-            Require(reading.leftBootVertices >= 3 && reading.rightBootVertices >= 3, "Cannot measure both imported boots");
-            reading.jumpChecked = true;
+            left = new Boot(skin, cloth, bones.Single(b => b.name == "foot_l"), windows);
+            right = new Boot(skin, cloth, bones.Single(b => b.name == "foot_r"), windows);
+            reading.leftBootVertices = left.Vertices;
+            reading.rightBootVertices = right.Vertices;
+            reading.jumpChecked = reading.action == "jump";
         }
 
         public void Observe(int mesh, Transform frame, List<Vector3> vertices)
         {
-            if (mesh == 0) leftY = rightY = float.PositiveInfinity;
-            foreach (int i in left[mesh]) leftY = Mathf.Min(leftY, frame.TransformPoint(vertices[i]).y);
-            foreach (int i in right[mesh]) rightY = Mathf.Min(rightY, frame.TransformPoint(vertices[i]).y);
+            left.Observe(mesh, frame, vertices);
+            right.Observe(mesh, frame, vertices);
         }
 
-        public void Sample(Reading reading, int sample, float rise)
+        public void Sample(Reading reading, int sample, float rise, float time, Vector3 travel)
         {
-            float low = Mathf.Min(leftY, rightY);
-            float error = Mathf.Max(Mathf.Abs(leftY), Mathf.Abs(rightY));
+            left.Sample(reading, time, travel);
+            right.Sample(reading, time, travel);
+            if (!reading.jumpChecked) return;
+            float low = Mathf.Min(left.Low, right.Low);
+            float error = Mathf.Max(Mathf.Abs(left.Low), Mathf.Abs(right.Low));
             if (sample == 0) reading.jumpStartGroundErrorM = error;
             reading.jumpLandingErrorM = error;
             reading.jumpRootRiseM = Mathf.Max(reading.jumpRootRiseM, rise);
@@ -135,6 +185,9 @@ public static class ForgeActions
 
         public void Check(Reading reading)
         {
+            Require(reading.maxSoleSlipM <= .003f && reading.maxSoleClearanceErrorM <= .003f,
+                "Sliding or airborne planted boot: " + reading.clip);
+            if (!reading.jumpChecked) return;
             reading.jumpLanded = reading.jumpStartGroundErrorM <= .01f && reading.jumpLandingErrorM <= .01f
                 && reading.jumpMaxPenetrationM <= .005f && reading.jumpAirSeconds >= .2f && reading.jumpRootRiseM > .02f;
             Require(reading.jumpLanded, "Missing supported jump, airborne interval or two-foot landing: " + reading.clip);
@@ -207,6 +260,8 @@ public static class ForgeActions
         {
             var manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText("Assets/Actions/actions.json"));
             Require(manifest.clips != null && manifest.clips.Length > 0, "Missing action manifest");
+            const string support = "Assets/Actions/contacts.json";
+            var windows = File.Exists(support) ? JsonUtility.FromJson<Contacts>(File.ReadAllText(support)).windows : Array.Empty<Window>();
             using (var hash = System.Security.Cryptography.SHA256.Create())
                 report.packageSha256 = BitConverter.ToString(hash.ComputeHash(File.ReadAllBytes(path))).Replace("-", "").ToLowerInvariant();
             Require(report.packageSha256 == manifest.sha256, "Asset differs from the action manifest");
@@ -250,7 +305,8 @@ public static class ForgeActions
                 {
                     attachment = model.GetComponentsInChildren<Transform>(true).Single(t => t.name == manifest.attachment_part);
                     socket = model.GetComponentsInChildren<Transform>(true).Single(t => t.name == manifest.attachment_socket);
-                    Require(attachment.parent == socket && attachment.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length == 0,
+                    Require(attachment.parent == socket && attachment.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length == 0
+                        && attachment.GetComponentsInChildren<MeshFilter>(true).Any(m => m.sharedMesh && m.sharedMesh.vertexCount > 0),
                         "Attachment must be a rigid child of its socket");
                     gripRotation = Quaternion.Inverse(socket.rotation) * attachment.rotation;
                     gripOffset = socket.InverseTransformPoint(attachment.position);
@@ -262,6 +318,9 @@ public static class ForgeActions
                 var cloth = string.IsNullOrEmpty(manifest.cloth_part) ? null :
                     skin.Single(r => r.name == manifest.cloth_part || r.transform.parent && r.transform.parent.name == manifest.cloth_part);
                 if (cloth) Require(cloth.sharedMesh.blendShapeCount > 0, "Cape deformation targets missing");
+                var clothWeights = cloth ? Enumerable.Range(0, cloth.sharedMesh.blendShapeCount)
+                    .Select(cloth.GetBlendShapeWeight).ToArray() : Array.Empty<float>();
+                Vector3[] clothLocal = null;
                 var corrective = skin.Where(r => r != cloth && r.sharedMesh.blendShapeCount > 0).ToArray();
                 var initialWeights = corrective.Select(r => Enumerable.Range(0, r.sharedMesh.blendShapeCount)
                     .Select(r.GetBlendShapeWeight).ToArray()).ToArray();
@@ -270,10 +329,12 @@ public static class ForgeActions
                     skin[iSkin].BakeMesh(baked[iSkin]);
                     originalSkin[iSkin] = baked[iSkin].vertices.Select(v => skin[iSkin].transform.TransformPoint(v) - rootStart).ToArray();
                     Require(originalSkin[iSkin].Length > 0, "Imported skin has no vertices");
+                    if (skin[iSkin] == cloth) clothLocal = baked[iSkin].vertices;
                 }
                 var reading = report.clips[i] = new Reading
                 {
                     clip = clip.name, action = expected.action, bindingRoot = binding.name, duration = clip.length,
+                    attachmentSocket = socket ? socket.name : "", clothPart = manifest.cloth_part,
                     bones = bones.Length, materials = skin.Sum(r => r.sharedMaterials.Length), samples = 61
                 };
                 reading.bodyCorrectiveTargets = corrective.Select(r => r.sharedMesh.blendShapeCount).DefaultIfEmpty(0).Max();
@@ -281,7 +342,16 @@ public static class ForgeActions
                     Require(corrective.Length > 0 && corrective.All(r => r.sharedMesh.blendShapeCount == manifest.body_corrective_targets),
                         "Body correction targets missing or inconsistent");
                 bool humanoid = ReferenceHumanoid(bones, root);
-                var jump = humanoid && expected.action == "jump" ? new JumpCheck(skin, cloth, bones, reading) : null;
+                if (humanoid)
+                {
+                    // Aligned actors face +Z. glTFast reverses X, placing the left hand on -X.
+                    player.viewOffset = new Vector3(manifest.attachment_socket == "hand_l" ? -9 : 9, 3, 8);
+                }
+                var boots = humanoid && (expected.action == "jump" || windows.Length > 0)
+                    ? new BootCheck(skin, cloth, bones, reading, windows) : null;
+                if (boots != null) reading.samples = Mathf.Max(reading.samples, Mathf.RoundToInt(clip.length * 60) + 1);
+                var track = new ForgeRuntimePlayer.Track {
+                    root_policy = expected.root_policy, root_motion_samples = expected.root_motion_samples };
                 SwingCheck swing = null;
                 if (humanoid && expected.action == "swing" && attachment && (socket.name == "hand_l" || socket.name == "hand_r"))
                 {
@@ -291,8 +361,12 @@ public static class ForgeActions
                 var points = new List<Vector3>();
                 for (int sample = 0; sample < reading.samples; sample++)
                 {
-                    clip.SampleAnimation(binding.gameObject, clip.length * sample / (reading.samples - 1));
+                    float time = clip.length * sample / (reading.samples - 1);
+                    clip.SampleAnimation(binding.gameObject, time);
                     swing?.Sample(reading, sample);
+                    for (int target = 0; target < clothWeights.Length; target++)
+                        reading.maxClothMorphWeightChange = Mathf.Max(reading.maxClothMorphWeightChange,
+                            Mathf.Abs(cloth.GetBlendShapeWeight(target) - clothWeights[target]));
                     for (int iBody = 0; iBody < corrective.Length; iBody++)
                         for (int target = 0; target < initialWeights[iBody].Length; target++)
                             reading.maxBodyMorphWeightChange = Mathf.Max(reading.maxBodyMorphWeightChange,
@@ -307,26 +381,35 @@ public static class ForgeActions
                     for (int bone = 0; bone < bones.Length; bone++)
                         reading.maxBoneMovement = Mathf.Max(reading.maxBoneMovement,
                             Vector3.Distance(origin[bone] - rootStart, bones[bone].position - root.position));
-                    if (sample % 6 == 0 || jump != null)
+                    if (sample % 6 == 0 || boots != null || cloth)
                     {
                         for (int iSkin = 0; iSkin < skin.Length; iSkin++)
                         {
+                            bool isCloth = skin[iSkin] == cloth;
+                            if (sample % 6 != 0 && boots == null && !isCloth) continue;
                             skin[iSkin].BakeMesh(baked[iSkin]);
                             baked[iSkin].GetVertices(points);
                             Require(points.Count == originalSkin[iSkin].Length, "Skin vertex count changed");
-                            jump?.Observe(iSkin, skin[iSkin].transform, points);
-                            if (sample % 6 != 0) continue;
+                            boots?.Observe(iSkin, skin[iSkin].transform, points);
+                            if (sample % 6 != 0 && !isCloth) continue;
                             for (int vertex = 0; vertex < points.Count; vertex++)
                             {
                                 float displacement = Vector3.Distance(originalSkin[iSkin][vertex], skin[iSkin].transform.TransformPoint(points[vertex]) - root.position);
-                                reading.maxSkinMovement = Mathf.Max(reading.maxSkinMovement, displacement);
-                                if (skin[iSkin] == cloth) reading.maxClothMovement = Mathf.Max(reading.maxClothMovement, displacement);
+                                if (!isCloth) reading.maxSkinMovement = Mathf.Max(reading.maxSkinMovement, displacement);
+                                else
+                                {
+                                    reading.maxClothMovement = Mathf.Max(reading.maxClothMovement, displacement);
+                                    // A frozen mesh carried by a rotating parent can move relative to the hip.
+                                    var local = cloth.transform.TransformVector(points[vertex] - clothLocal[vertex]);
+                                    reading.maxClothLocalMovement = Mathf.Max(reading.maxClothLocalMovement, local.magnitude);
+                                }
                             }
                         }
-                        jump?.Sample(reading, sample, root.position.y - rootStart.y);
+                        boots?.Sample(reading, sample, root.position.y - rootStart.y, expected.start + time,
+                            ForgeRuntimePlayer.Offset(root, track, time));
                     }
                 }
-                jump?.Check(reading);
+                boots?.Check(reading);
                 swing?.Check(reading);
                 reading.rootTravel = Vector3.Distance(rootStart, root.position);
                 Vector3 delta = root.position - rootStart;
@@ -341,7 +424,8 @@ public static class ForgeActions
                 if (cloth)
                 {
                     reading.clothTargets = cloth.sharedMesh.blendShapeCount;
-                    Require(reading.maxClothMovement > .001f, "Cape is frozen: " + clip.name);
+                    Require(reading.maxClothMovement > .001f && reading.maxClothLocalMovement > .001f &&
+                        reading.maxClothMorphWeightChange > .001f, "Cape is frozen: " + clip.name);
                 }
                 if (expected.action != "wait")
                 {
@@ -403,6 +487,7 @@ public static class ForgeActions
                 };
                 Require(report.sequence.passed, "Authored sequence has a discontinuity or wrong root travel");
                 runtime.view = camera;
+                runtime.viewOffset = player.viewOffset;
                 player.runtime = runtime;
                 runtime.gameObject.SetActive(false);
             }

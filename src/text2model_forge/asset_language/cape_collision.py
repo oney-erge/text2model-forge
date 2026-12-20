@@ -8,6 +8,57 @@ from .texture_regions import _array
 from .timing import _unpack_glb
 
 
+def contact_candidates(cape, body, body_faces=None, margin=None):
+    """Conservative face pairs in 3D, or with unbounded rear depth for projection.
+
+    Reject whole body faces before allocating their XYZ triples. Each strip of
+    adjacent cape faces then discards distant body bounds before pairwise tests.
+    Strip order affects speed only. No resolution or sample count is reduced.
+    """
+    projected = margin is not None
+    margin = margin if projected else 0.0
+    if body_faces is not None:
+        a, b, c = body_faces.T
+        behind = body[:, 1] + margin >= cape[:, :, 1].min()
+        keep = behind[a] | behind[b] | behind[c]
+        if not projected:
+            front = body[:, 1] <= cape[:, :, 1].max()
+            keep &= front[a] | front[b] | front[c]
+        body = body[body_faces[keep]]
+    if not len(body):
+        return
+    low, high = cape.min(axis=1), cape.max(axis=1)
+    a, b, c = body.transpose(1, 0, 2)
+    bmin, bmax = np.minimum(np.minimum(a, b), c), np.maximum(np.maximum(a, b), c)
+    bmax[:, 1] += margin
+    if projected:
+        bmin[:, 1] = -np.inf
+    # Explicit axis comparisons avoid a large three-dimensional boolean array.
+    x0, y0, z0 = np.ascontiguousarray(bmin.T)
+    x1, y1, z1 = np.ascontiguousarray(bmax.T)
+    rows, columns = [], []
+    for start in range(0, len(cape), 20):
+        lo, hi = low[start:start + 20], high[start:start + 20]
+        left, front, bottom = lo.min(axis=0)
+        right, back, top = hi.max(axis=0)
+        ids = np.flatnonzero(
+            (bottom <= z1) & (top >= z0) & (front <= y1) & (back >= y0)
+            & (left <= x1) & (right >= x0)
+        )
+        if len(ids):
+            ri, ci = np.nonzero(
+                (lo[:, 0, None] <= x1[ids]) & (hi[:, 0, None] >= x0[ids])
+                & (lo[:, 2, None] <= z1[ids]) & (hi[:, 2, None] >= z0[ids])
+                & (lo[:, 1, None] <= y1[ids]) & (hi[:, 1, None] >= y0[ids])
+            )
+            rows.append(ri + start)
+            columns.append(ids[ci])
+    if rows:
+        rows, columns = np.concatenate(rows), np.concatenate(columns)
+        for start in range(0, len(rows), 4096):
+            yield rows[start:start + 4096], body[columns[start:start + 4096]]
+
+
 def rear_depth(points, triangles):
     """Largest body Y at each X/Z coordinate, from actual triangle intersections."""
     projected = triangles[:, :, [0, 2]]
