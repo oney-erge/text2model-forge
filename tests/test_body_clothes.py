@@ -84,3 +84,35 @@ def test_the_drawing_prompt_of_a_body_made_apart_says_what_it_wears() -> None:
     assert f"fully dressed in metal armor, {EMPTY_HANDS}" in prompt and "axe" not in prompt
     assert "fully dressed" not in composed_concept_plan(run("quadruped", "axe"), drawing).positive_prompt
     assert "fully dressed" not in composed_concept_plan(run("short_biped", ""), drawing).positive_prompt     # not apart
+
+
+def test_a_body_told_what_to_wear_has_its_drawing_checked_for_clothes(tmp_path) -> None:
+    from text2model_forge.requirements import drawn_dressed
+    from text2model_forge.studio_requirements import RequirementsMixin
+
+    spec = SimpleNamespace(anatomy_family="short_biped", materials=["metal armor"], equipment=[], asset_kind="character",
+                           title="Dwarf")
+    (check,) = drawn_dressed(DWARF, spec)
+    assert check.applies_to("D1") and not check.applies_to("D2") and not check.applies_to("D10")
+    assert drawn_dressed("A knight in plate armour.", spec) == []
+    assert drawn_dressed(DWARF, SimpleNamespace(anatomy_family="quadruped", materials=[])) == []
+
+    asked: list = []
+    run = SimpleNamespace(description=DWARF, must_have_features=None, spec=spec, run_id="r", requirements=[], repairs=[])
+
+    class Stop(Exception):
+        pass
+
+    def keep(*args, **kwargs):
+        asked.extend(run.requirements)
+        raise Stop
+
+    for apart in (True, False):
+        asked.clear()
+        studio = SimpleNamespace(_is_posed=lambda _: True, _equipment_apart=lambda _, apart=apart: apart,
+                                 _requirement_brief=lambda r: r.description, store=SimpleNamespace(run_root=keep))
+        try:
+            RequirementsMixin._extract_requirements(studio, run, SimpleNamespace(extract_requirements=lambda *a, **k: []))
+        except Stop:
+            pass
+        assert ("req_part_clothing" in {item.id for item in asked}) is apart

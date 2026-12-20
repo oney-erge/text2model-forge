@@ -22,6 +22,7 @@ from .requirements import (
     worn,
     build_requirements,
     current_results,
+    drawn_dressed,
     drawn_without,
     emphasis,
     has_hands,
@@ -195,7 +196,8 @@ class RequirementsMixin:
             requirements = [item.model_copy(update={"made_apart": True}) if is_carried(item, run.spec) else item
                             for item in requirements]
             known = {item.id for item in requirements}
-            requirements += [item for item in drawn_without(run.spec) if item.id not in known]
+            requirements += [item for item in drawn_without(run.spec) + drawn_dressed(run.description, run.spec)
+                             if item.id not in known]
         run.requirements = requirements
         corrections = [item for item in dropped if item.startswith("corrected:")]
         unverifiable = [item.text for item in requirements if item.verifier == "none"]

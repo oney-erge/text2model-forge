@@ -803,6 +803,16 @@ def drawn_without(spec: Any) -> list[Requirement]:
     return out
 
 
+def drawn_dressed(description: str, spec: Any) -> list[Requirement]:
+    """For a body told what to wear because the words did not say (``worn``): its picture is checked for clothes. The
+    local judge approved a bare dwarf over a dressed one, because nothing it was asked mentioned clothes (19 December)."""
+    biped = getattr(spec, "anatomy_family", None) in {"humanoid", "short_biped"}
+    if not biped or not worn(description, list(getattr(spec, "materials", None) or [])):
+        return []
+    made = _requirement("part", "clothing", origin="system")
+    return [made.model_copy(update={"body_only": True, "text": "the character is wearing clothes, not bare-bodied"})]
+
+
 def is_carried(requirement: Requirement, spec: Any) -> bool:
     """Whether a requirement is about a weapon or shield the character carries: its subject names a kind of prop, or one
     of the spec's weapon and shield items."""
