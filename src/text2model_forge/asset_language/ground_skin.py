@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import pairwise
 
 import numpy as np
 
@@ -67,7 +68,7 @@ def measure_floor(data, rig, clip):
         order = np.lexsort(joints.T)
         changes = np.any(np.diff(joints[order], axis=0), axis=1)
         boundaries = np.r_[0, np.flatnonzero(changes) + 1, len(order)]
-        for left, right in zip(boundaries[:-1], boundaries[1:]):
+        for left, right in pairwise(boundaries):
             bones = joints[order[left]]
             for start in range(0, clip.frames, 256):
                 section = slice(start, start + 256)
@@ -91,6 +92,47 @@ def measure_floor(data, rig, clip):
     return minimum, feet
 
 
+def _jump_evidence(phases, duration, fps, soles, clearance):
+    """Measure flight and return to support on the delivered skinned boots."""
+    records = []
+    for phase in phases:
+        if phase.intent.action != "jump":
+            continue
+        if len(soles) != 2:
+            raise ValueError("jump evidence requires two measured feet")
+        start = round(phase.start_fraction * duration * fps)
+        stop = round(phase.end_fraction * duration * fps) + 1
+        samples = np.stack(list(soles.values()), axis=1)[start:stop] - clearance
+        low = samples.min(axis=1)
+        # Use the longest uninterrupted two-boot clearance. An isolated
+        # lifted toe or a late bounce must not inflate the flight time.
+        spans = np.flatnonzero(np.diff(np.r_[False, low > 0.01, False])).reshape(-1, 2)
+        first, end = max(spans.tolist(), key=lambda x: x[1] - x[0], default=(0, 0))
+        airborne = end > first
+        records.append(
+            {
+                "phase": phase.name,
+                "samples": len(samples),
+                "fps": fps,
+                "flight_threshold_m": 0.01,
+                "airborne_s": (end - first) / fps,
+                "first_airborne_s": (start + first) / fps if airborne else None,
+                "first_grounded_after_flight_s": (start + end) / fps
+                if airborne and end < len(low)
+                else None,
+                "peak_lower_sole_clearance_m": float(low.max()),
+                "end_sole_clearance_error_m": float(abs(samples[-1]).max()),
+                "landed": bool(
+                    airborne
+                    and first > 0
+                    and end < len(low)
+                    and abs(samples[-1]).max() <= 0.005
+                ),
+            }
+        )
+    return records
+
+
 def ground_skin(data, rig, clip, program, *, clearance=0.001, subsamples=2):
     """Correct delivered skin clearance at keys and intermediate rotation samples."""
     if subsamples not in (1, 2, 4):
@@ -98,7 +140,18 @@ def ground_skin(data, rig, clip, program, *, clearance=0.001, subsamples=2):
     source_frames = clip.frames
     source_fps = clip.fps
     if subsamples > 1:
+        source = clip
         clip = clip.resampled(clip.fps * subsamples)
+        feet = [j.joint_id for j in rig.joints if j.semantic in {"foot_l", "foot_r"}]
+        if (
+            source.contacts is not None
+            and rig.family == "humanoid"
+            and len(feet) == 2
+            and set(source.contact_ids) == set(feet)
+        ):
+            from .walk_contact import refine_support
+
+            clip = refine_support(data, rig, source, clip, subsamples, clearance)
     floor, _ = measure_floor(data, rig, clip)
     phases, duration = program.motion_phases()
     if abs((clip.frames - 1) / clip.fps - duration) > 1e-5:
@@ -106,7 +159,7 @@ def ground_skin(data, rig, clip, program, *, clearance=0.001, subsamples=2):
     times = np.arange(clip.frames) / clip.fps
     grounded = np.zeros(clip.frames, dtype=bool)
     for phase in phases:
-        if phase.intent.action in {"walk", "run", "wait", "stop"}:
+        if phase.intent.action in {"walk", "run", "wait", "stop", "swing", "raise"}:
             grounded |= (times >= phase.start_fraction * duration - 1e-6) & (
                 times <= phase.end_fraction * duration + 1e-6
             )
@@ -133,6 +186,13 @@ def ground_skin(data, rig, clip, program, *, clearance=0.001, subsamples=2):
     final_floor = sampled_floor + sampled_lift
     actual = final_floor[::2]
     actual_soles = {name: values[::2] + lift for name, values in sampled_soles.items()}
+    jumps = _jump_evidence(
+        phases,
+        duration,
+        intermediate.fps,
+        {name: values + sampled_lift for name, values in sampled_soles.items()},
+        clearance,
+    )
     return repaired, {
         "status": "unreviewed delivered floor correction",
         "samples": clip.frames,
@@ -140,6 +200,7 @@ def ground_skin(data, rig, clip, program, *, clearance=0.001, subsamples=2):
         "source_fps": source_fps,
         "verification_samples": intermediate.frames,
         "verification_fps": intermediate.fps,
+        "jumps": jumps,
         "max_penetration_before_m": float(max(0.0, -floor.min())),
         "max_penetration_after_m": float(max(0.0, -actual.min())),
         "max_interpolated_penetration_before_lift_m": float(

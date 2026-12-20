@@ -147,6 +147,12 @@ def test_reference_rejects_wrong_landmarks_and_unobserved_eyes(tmp_path):
     assert not result["visual_approval"]
     with pytest.raises(ValueError, match="copy"):
         inspect_reference(textured_body(), image, tmp_path / "fake", back_image=image)
+    # Re-encoding identical front pixels cannot establish rear evidence.
+    other = tmp_path / "repacked.png"
+    construction().save(other, compress_level=0)
+    assert other.read_bytes() != image.read_bytes()
+    with pytest.raises(ValueError, match="copy"):
+        inspect_reference(textured_body(), image, tmp_path / "duplicate", back_image=other)
 
 
 @pytest.mark.parametrize("view", ["front", "back"])

@@ -56,6 +56,24 @@ def _skin_checkpoint(surface, rig, rig_sha, method, iterations, reuse):
     return data, dict(report, reused_from=str(reuse))
 
 
+def _support_errors(program, ground, contacts):
+    """Inspect both supporting boots, including samples between exported keys."""
+    errors = []
+    jumps = {item["phase"]: item for item in ground.get("jumps", [])}
+    for phase in program.phases:
+        if phase.action == "jump":
+            jump = jumps.get(phase.id)
+            if not jump or not jump["landed"] or jump["airborne_s"] < .2 / phase.rate:
+                errors.append(f"{phase.id} lacks a supported takeoff, flight or landing")
+    if contacts is not None:
+        values = contacts.get("delivery_subframes")
+        if values and (values["max_slip_m"] > .003 or values["max_clearance_error_m"] > .003):
+            errors.append("unsteady planted foot, inspect walk-contacts.json")
+        if not values and any(p.action in {"walk", "swing", "jump"} for p in program.phases):
+            errors.append("no verified support windows for this sequence")
+    return errors
+
+
 def build_reference(
     program,
     source,
@@ -84,6 +102,8 @@ def build_reference(
     started = perf_counter()
     if stop_after not in {"fit", "skin", "motion", "full"}:
         raise ValueError("unknown reference checkpoint")
+    if program.reference_sha256 and program.reference_sha256 != hashlib.sha256(source).hexdigest():
+        raise ValueError("program references a different input reconstruction")
     roots = [p for p in program.parts if p.parent is None]
     if len(roots) != 1 or roots[0].kind != "skin" or not program.phases:
         raise ValueError(
@@ -188,7 +208,9 @@ def build_reference(
             "authored motion source or playback checks failed; inspect motion.json"
         )
     from .ground_skin import ground_skin
+    from .jump_pose import condition_jumps
 
+    clip = condition_jumps(clip, program)
     if not props:
         from .hand_fit import align_free_hands
 
@@ -198,7 +220,7 @@ def build_reference(
         from .grasp import close_grip_hand
 
         try:
-            clip, alignment = align_grip_hand(skinned, rig, clip, prop.socket)
+            clip, alignment = align_grip_hand(skinned, rig, clip, prop.socket, program=program)
             skinned, clip, closure = close_grip_hand(skinned, rig, clip, prop, program)
         except ValueError as exc:
             return checkpoint("grasp", [str(exc)])
@@ -208,11 +230,26 @@ def build_reference(
             return checkpoint("grasp", ["no verified finger separation and curl, inspect grip-hand.json"])
         _save(output / "grasped.glb", skinned)
 
+    from .shell import inspect_shell
+
+    try:
+        skinned, shell = inspect_shell(
+            skinned, rig, closed="closed_helmet" in roots[0].protect,
+            torso="closed_torso" in roots[0].protect,
+        )
+    except ValueError as exc:
+        return checkpoint("shell", [str(exc)])
+    _save(output / "shell.json", shell)
+    if shell["liners"]:
+        _save(output / "lined.glb", skinned)
     contact_report = None
     if plant_walk:
         from .walk_contact import plant_walk as solve_walk
 
-        clip, contact_report = solve_walk(skinned, rig, clip, program)
+        try:
+            clip, contact_report = solve_walk(skinned, rig, clip, program)
+        except ValueError as exc:
+            return checkpoint("support", [str(exc)])
     clip, ground = ground_skin(skinned, rig, clip, program, subsamples=floor_subsamples)
     _save(output / "ground.json", ground)
     if contact_report is not None and contact_report["windows"]:
@@ -238,10 +275,12 @@ def build_reference(
     _save(output / "delivered-motion-checks.json", checks)
     clip.save(output / "motion.npz")
     failed = [item["phase"] for item in checks if not item["pass"]]
-    if failed:
-        return checkpoint("motion", [f"failed motion exam: {phase}" for phase in failed])
+    errors = [f"failed motion exam: {phase}" for phase in failed]
+    errors.extend(_support_errors(program, ground, contact_report))
+    if errors:
+        return checkpoint("motion", errors)
     checkpoint("motion")
-    asset, performance = append_motion(program, skinned, rig, clip)
+    asset, performance = append_motion(program, skinned, rig, clip, reconstruction=source)
     strain = None
     if correct_strain:
         from .skin_strain import correct_skin_strain
@@ -331,6 +370,7 @@ def build_reference(
         "bones": len(rig.joints),
         "seconds": performance["duration_seconds"],
         "floor": ground,
+        "shell": shell,
         "skin_strain": strain,
         "deformation": deformation,
         "walk_contacts": contact_report,

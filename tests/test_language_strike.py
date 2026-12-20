@@ -1,0 +1,103 @@
+"""Held strikes must move the requested arm, not merely the torso."""
+
+import numpy as np
+import pytest
+
+from text2model_forge.articulation.contracts import ArticulationSpec, Joint
+from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, clip_world
+from text2model_forge.asset_language.hand_fit import _local_surfaces
+from text2model_forge.asset_language.strike import articulate_swings, measure_swing, windows
+from text2model_forge.asset_language.syntax import parse
+
+
+def _strike(side):
+    program = parse(f'''asset 1 cut "Walk, strike, recover"
+part body skin - - plate reference
+part weapon rigid_held body hand_{side} sword steel
+phase approach walk body 1 1 "Walk"
+phase cut swing weapon 1.35 1 "Swing the sword"
+phase recover wait body 1 1 "Hold"''')
+    part = program.parts[-1]
+
+    def joint(name, parent, xyz, kind="ball", **kwargs):
+        return Joint(joint_id=name, parent_id=parent, kind=kind, confidence=1,
+                     translation=xyz, rotation_xyzw=(0, 0, 0, 1), **kwargs)
+
+    joints = [joint("pelvis", None, (0, 0, .9)), joint("chest", "pelvis", (0, 0, .4))]
+    for label, sign in (("l", 1), ("r", -1)):
+        joints.extend([
+            joint(f"clavicle_{label}", "chest", (sign * .1, 0, .05),
+                  axis=(sign, 0, 0), swing_limit=.35, twist_lower=-.52, twist_upper=.52),
+            joint(f"upper_arm_{label}", f"clavicle_{label}", (sign * .095, 0, 0),
+                  axis=(0, 0, -1), twist_lower=-1.4, twist_upper=1.4),
+            joint(f"lower_arm_{label}", f"upper_arm_{label}", (0, 0, -.27), "revolute",
+                  axis=(-1, 0, 0), lower=0, upper=2.61),
+            joint(f"hand_{label}", f"lower_arm_{label}", (0, 0, -.26),
+                  axis=(0, 0, -1), twist_lower=-.70, twist_upper=.70),
+        ])
+    rig = ArticulationSpec(family="humanoid", coordinate_system="right-handed z-up metres, front -y",
+                           source_sha256="a" * 64, joints=joints)
+    clip = MotionClip.rest(rig, 202, 60)
+    clock = np.arange(clip.frames) / clip.fps
+    frame = {"shaft": [0., -1., 0.], "hand_axis": [0., 0., -1.], "offset_m": [0., 0., -.085]}
+    for label in ("l", "r"):
+        clip.rotations[:, clip.joint_ids.index("lower_arm_" + label)] = axis_angle_to_quat([-1, 0, 0], .78)
+    return program, part, rig, clip, clock, frame
+
+
+def _measure(program, part, rig, clip, clock, frame):
+    name, section = next(windows(program, part, clock))
+    return measure_swing(name, section, part, rig, clip, clip_world(rig, clip), clock,
+                         np.array(frame["offset_m"]), np.array(frame["shaft"]), .85, 1.8)
+
+
+@pytest.mark.parametrize("side", ["l", "r"])
+def test_frozen_arm_gets_hand_specific_strike_with_exact_phase_seams(side):
+    program, part, rig, clip, clock, frame = _strike(side)
+    solved, report = articulate_swings(rig, clip, program, part, frame)
+    assert report[0]["source"] == "arm solve"
+    outside = (clock <= 1) | (clock >= 2.35)
+    np.testing.assert_allclose(solved.rotations[outside], clip.rotations[outside], atol=1e-10)
+    np.testing.assert_array_equal(solved.root_translation, clip.root_translation)
+    result = _measure(program, part, rig, solved, clock, frame)
+    assert not result["reasons"]
+    assert result["target_hand_travel_m"] > .7
+    assert result["other_hand_travel_m"] == pytest.approx(0)
+    assert result["grip_forward_of_chest_m"] > .4
+    assert result["shaft_sweep_deg"] > 65
+    assert result["wrist_range_deg"] > 30
+    assert result["elbow_range_deg"] > 45
+    assert result["attack_keys"] == 82
+
+
+def test_already_articulated_arm_is_preserved_and_wrong_hand_refused():
+    program, part, rig, clip, clock, frame = _strike("r")
+    solved, _ = articulate_swings(rig, clip, program, part, frame)
+    replay, report = articulate_swings(rig, solved, program, part, frame)
+    assert report[0]["source"] == "authored arm"
+    np.testing.assert_allclose(replay.rotations, solved.rotations, atol=1e-10)
+    left, other, *_ = _strike("l")
+    reasons = _measure(left, other, rig, replay, clock, frame)["reasons"]
+    assert "target hand does not drive strike" in reasons
+
+
+def test_torso_only_motion_cannot_qualify_as_a_swing():
+    program, part, rig, clip, clock, frame = _strike("r")
+    clip.rotations[:, 1] = axis_angle_to_quat([0, 0, 1], np.sin(12 * clock))
+    result = _measure(program, part, rig, clip, clock, frame)
+    assert result["shaft_sweep_deg"] > 60
+    assert "elbow and wrist frozen during strike" in result["reasons"]
+    assert "strike held too close to hip" in result["reasons"]
+    assert "target hand does not drive strike" in result["reasons"]
+
+
+def test_dense_attack_skinning_agrees_with_direct_weighted_transforms():
+    rng = np.random.default_rng(219)
+    vertices = np.column_stack((rng.normal(size=(87, 3)), np.ones(87)))
+    joints = rng.integers(0, 9, size=(87, 4))
+    weights = rng.dirichlet(np.ones(4), size=87)
+    matrices = rng.normal(size=(163, 9, 4, 4))
+    matrices[:, :, 3] = [0, 0, 0, 1]
+    blocks = list(_local_surfaces(vertices, joints, weights, matrices, []))
+    direct = np.einsum("tnkij,nk,nj->tni", matrices[:, joints, :3], weights, vertices)
+    np.testing.assert_allclose(blocks, direct, atol=2e-6)

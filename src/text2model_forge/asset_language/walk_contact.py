@@ -1,11 +1,18 @@
-"""Plant the actual reconstructed humanoid soles through authored walk phases."""
+"""Plant measured humanoid soles across authored walks, strikes and jump boundaries."""
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 
 import numpy as np
 
 from ..articulation.ik import two_bone_ik
-from ..articulation.motion import clip_world, matrix_to_quat, quat_multiply, quat_slerp, rest_world
+from ..articulation.motion import (
+    clip_world,
+    matrix_to_quat,
+    quat_multiply,
+    quat_slerp,
+    rest_world,
+)
 from ..articulation.retarget import _rotation_between
 from .ground_skin import measure_floor, skin_primitives
 
@@ -18,11 +25,33 @@ class FootSurface:
     weights: np.ndarray
     sole: np.ndarray
 
-    def observe(self, skin):
-        posed = np.einsum(
-            "tnkij,nk,nj->tni", skin[:, self.joints, :3, :], self.weights, self.points
+    @cached_property
+    def _coefficients(self):
+        # Linear skinning commutes with averaging the sole samples. Collect
+        # duplicate joint slots before taking a mean and reuse across IK passes.
+        slots = np.unique(self.joints[self.weights > 0])
+        nodes, influences = np.nonzero(self.weights > 0)
+        indices = np.searchsorted(slots, self.joints[nodes, influences])
+        matrix = np.zeros((len(self.points), len(slots), 4))
+        np.add.at(
+            matrix,
+            (nodes, indices),
+            self.points[nodes] * self.weights[nodes, influences, None],
         )
-        return posed[:, self.sole].mean(axis=1), posed[:, :, 2].min(axis=1)
+        return slots, matrix[self.sole].mean(axis=0), matrix.reshape(len(matrix), -1)
+
+    def observe(self, skin):
+        slots, sole, points = self._coefficients
+        rows = skin[:, slots, :3, :]
+        centers = np.einsum("tjik,jk->ti", rows, sole)
+        heights = rows[:, :, 2, :].reshape(len(rows), -1)
+        lowest = np.full(len(rows), np.inf)
+        for start in range(0, len(rows), 128):
+            section = slice(start, start + 128)
+            for first in range(0, len(points), 4096):
+                z = points[first : first + 4096] @ heights[section].T
+                lowest[section] = np.minimum(lowest[section], z.min(axis=0))
+        return centers, lowest
 
 
 def foot_surfaces(data, rig):
@@ -74,6 +103,28 @@ def _observe(feet, rig, clip):
     return world, np.stack(positions, axis=1), np.stack(heights, axis=1)
 
 
+def refine_support(data, rig, source, clip, subsamples, clearance):
+    """Correct interpolation drift only between adjacent planted keys."""
+    feet, _ = foot_surfaces(data, rig)
+    world, centers, heights = _observe(feet, rig, clip)
+    ids = [j.joint_id for j in rig.joints]
+    frame = np.arange(clip.frames)
+    left = frame // subsamples
+    right = (frame + subsamples - 1) // subsamples
+    contacts = source.contacts[left] & source.contacts[right]
+    for side, foot in enumerate(feet):
+        if foot.name not in source.contact_ids:
+            continue
+        active = (left != right) & contacts[:, source.contact_ids.index(foot.name)]
+        if not active.any():
+            continue
+        correction = centers[left * subsamples, side] - centers[:, side]
+        correction[:, 2] = clearance - heights[:, side]
+        goal = world[:, ids.index(foot.name), :3, 3] + correction
+        clip = two_bone_ik(clip, rig, foot.name, goal, active.astype(float))
+    return replace(clip, contacts=contacts)
+
+
 def measure_walk_contacts(data, rig, clip, windows, clearance=0.001):
     """Measure the same locked sole windows on a differently sampled delivery clock."""
     feet, _ = foot_surfaces(data, rig)
@@ -120,8 +171,8 @@ def _level_stance(rig, clip, names, intervals):
         index = ids.index(name)
         parent = ids.index(rig.joints[index].parent_id)
         channel = clip.joint_ids.index(name)
-        ramp = max(1, min(round(.1 * clip.fps), len(interval) // 3))
-        release = max(ramp, min(round(.18 * clip.fps), len(interval) // 2))
+        ramp = max(1, min(round(0.1 * clip.fps), len(interval) // 3))
+        release = max(ramp, min(round(0.18 * clip.fps), len(interval) // 2))
         for frame in interval:
             # Start on an already loaded foot, but hand the final orientation
             # back to the authored pose for the transition to the next clip.
@@ -131,7 +182,7 @@ def _level_stance(rig, clip, names, intervals):
             up = skin[frame, index, :3, 2]
             if up[2] < 0.5:
                 continue
-            delta = _rotation_between(up, np.array([0., 0., 1.]))
+            delta = _rotation_between(up, np.array([0.0, 0.0, 1.0]))
             parent_basis = world[frame, parent, :3, :3]
             correction = matrix_to_quat(parent_basis.T @ delta @ parent_basis)
             # Reference fits have axis-aligned bind poses.
@@ -152,7 +203,11 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
             walking |= (times >= phase.start_fraction * duration - 1e-6) & (
                 times <= phase.end_fraction * duration + 1e-6
             )
-    if not walking.any():
+    actions = {phase.intent.action for phase in phases}
+    sequenced = actions <= {"walk", "swing", "jump", "wait", "stop", "raise"} and bool(
+        actions - {"walk"}
+    )
+    if not walking.any() and not sequenced:
         return clip, {"status": "no walk phase", "windows": []}
     if rig.family != "humanoid":
         raise ValueError("walk planting requires an observed humanoid rig")
@@ -170,22 +225,42 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
         reach = np.linalg.norm(np.diff(joint_rest[ids], axis=0), axis=1).sum()
         chains.append((ids[0], float(reach)))
 
-    floor, _ = measure_floor(data, rig, clip)
-    root = clip.root_translation.copy()
-    root[walking, 2] += clearance - floor[walking]
-    initial = replace(clip, root_translation=root)
+    initial = clip
+    if not sequenced:
+        floor, _ = measure_floor(data, rig, clip)
+        root = clip.root_translation.copy()
+        root[walking, 2] += clearance - floor[walking]
+        initial = replace(clip, root_translation=root)
     _, original, heights = _observe(feet, rig, initial)
     near_ground = heights - heights.min(axis=1, keepdims=True) <= 0.015 * height / 1.8
     flags = near_ground & walking[:, None]
     desired = original.copy()
+    jumps = []
+    if sequenced:
+        from .action_support import plan
+
+        candidate, desired, flags, jumps = plan(
+            rig,
+            clip,
+            feet,
+            height,
+            times,
+            phases,
+            duration,
+            walking,
+            original,
+            heights,
+            clearance,
+        )
     contacts = np.zeros_like(flags)
     windows = []
     selected_intervals = []
     for e, foot in enumerate(feet):
         for interval in _intervals(flags[:, e]):
-            if len(interval) < max(3, round(0.06 * clip.fps)):
-                continue
-            desired[interval, e, :2] = np.median(original[interval, e, :2], axis=0)
+            if not sequenced:
+                if len(interval) < max(3, round(0.06 * clip.fps)):
+                    continue
+                desired[interval, e, :2] = np.median(original[interval, e, :2], axis=0)
             contacts[interval, e] = True
             selected_intervals.append((e, interval))
             windows.append(
@@ -204,7 +279,7 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
     # to the next phase. The closest support wins if two blend ranges overlap.
     blend = max(1, round(clip.fps * 0.1333))
     gain = contacts.astype(float)
-    for e, interval in selected_intervals:
+    for e, interval in [] if sequenced else selected_intervals:
         for direction, boundary in ((-1, interval[0]), (1, interval[-1])):
             delta = desired[boundary, e, :2] - original[boundary, e, :2]
             for offset in range(1, blend + 1):
@@ -215,10 +290,13 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
                     gain[k, e] = weight
                     desired[k, e, :2] = original[k, e, :2] + delta * weight
 
-    enabled = gain > 0
+    enabled = np.ones_like(contacts) if sequenced else gain > 0
     total_drop = np.zeros(clip.frames)
     limit = 0.16 * min(reach for _, reach in chains)
-    candidate = _level_stance(rig, initial, [f.name for f in feet], selected_intervals)
+    if not sequenced:
+        candidate = _level_stance(
+            rig, initial, [f.name for f in feet], selected_intervals
+        )
     for _ in range(6):
         world, centres, current_heights = _observe(feet, rig, candidate)
         targets = []
@@ -226,18 +304,26 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
         for e, (foot, (hip, reach)) in enumerate(zip(feet, chains)):
             position = world[:, index[foot.name], :3, 3]
             target = position + desired[:, e] - centres[:, e]
-            target[contacts[:, e], 2] = (
-                position[contacts[:, e], 2]
-                + clearance
-                - current_heights[contacts[:, e], e]
-            )
+            if sequenced:
+                target[:, 2] = position[:, 2] + desired[:, e, 2] - current_heights[:, e]
+            else:
+                target[contacts[:, e], 2] = (
+                    position[contacts[:, e], 2]
+                    + clearance
+                    - current_heights[contacts[:, e], e]
+                )
             targets.append(target)
             delta = world[:, hip, :3, 3] - target
             allowed = np.sqrt(
                 np.maximum(0, (reach * 0.985) ** 2 - np.sum(delta[:, :2] ** 2, axis=1))
             )
             drop = np.maximum(
-                drop, np.where(contacts[:, e], np.maximum(0, delta[:, 2] - allowed), 0)
+                drop,
+                np.where(
+                    enabled[:, e] if sequenced else contacts[:, e],
+                    np.maximum(0, delta[:, 2] - allowed),
+                    0,
+                ),
             )
 
         if drop.max() > 1e-8:
@@ -262,8 +348,15 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
     after = measure_walk_contacts(data, rig, candidate, windows, clearance)
     if after["max_slip_m"] >= before["max_slip_m"] and before["max_slip_m"] > 0.005:
         raise ValueError("walk contact solve did not improve delivered stance")
+    if sequenced:
+        candidate = replace(
+            candidate, contacts=contacts, contact_ids=[f.name for f in feet]
+        )
     return candidate, {
-        "status": "unreviewed observed walk planting",
+        "status": "unreviewed sequenced support"
+        if sequenced
+        else "unreviewed observed walk planting",
+        "jumps": jumps,
         "windows": windows,
         "before": before,
         "after_ik": after,

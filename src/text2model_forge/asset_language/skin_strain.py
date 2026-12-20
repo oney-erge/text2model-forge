@@ -160,32 +160,81 @@ def apply_body_morphs(points, tracks, frame):
     return result
 
 
+def _key_strain(points, joints, weights, edges, lengths, transforms):
+    """Every edge at every key, retaining only the tail needed for the 99th percentile.
+
+    Linear blend skinning commutes with differencing the endpoints. Project
+    normalized edge coefficients through blocks of joint transforms, without
+    expanding a transform per vertex, influence and frame.
+    """
+    frames, bones = transforms.shape[:2]
+    rows = transforms[:, :, :3, :].transpose(0, 2, 1, 3).reshape(-1, bones * 4)
+    blend = np.zeros((len(points), bones))
+    np.add.at(blend, (np.arange(len(points))[:, None], joints), weights)
+    rank = (len(edges) - 1) * .01
+    tail = int(np.ceil(rank)) + 1
+    errors = np.empty(frames)
+    # Bound the saved tail and frame-by-edge temporaries on long performances.
+    chunk = max(1, 4_000_000 // tail)
+    for start in range(0, frames, chunk):
+        end = min(start + chunk, frames)
+        top = np.zeros((end - start, tail))
+        for offset in range(0, len(edges), 65536):
+            section = slice(offset, offset + 65536)
+            a, b = edges[section].T
+            basis = blend[a, :, None] * points[a, None, :]
+            basis -= blend[b, :, None] * points[b, None, :]
+            basis /= lengths[section, None, None]
+            flat = basis.reshape(len(a), -1)
+            for i in range(start, end, 16):
+                stop = min(i + 16, end)
+                saved = top[i - start:stop - start]
+                xyz = (rows[3*i:3*stop] @ flat.T).reshape(-1, 3, len(a))
+                delta = np.abs(np.sqrt(np.einsum("fce,fce->fe", xyz, xyz)) - 1)
+                merged = np.concatenate((saved, delta), axis=1)
+                merged.partition(-tail, axis=1)
+                saved[:] = merged[:, -tail:]
+        top.sort(axis=1)
+        frac = rank - int(rank)
+        errors[start:end] = (1 - frac) * top[:, -1-int(rank)] + frac * top[:, 0]
+    return errors
+
+
 def screen_strain(source, rig, clip, program):
-    """Screen the skinned surface at 4 Hz and phase boundaries, before cloth."""
+    """Measure the full body at every exported animation key before cloth."""
     points, joints, weights, faces = _body_triangles(source, rig)
     edges, lengths = mesh_edges(faces, points[:, :3])
     if not len(edges):
         raise ValueError("motion review needs connected triangles")
     phases, duration = program.motion_phases()
-    indices = np.unique(np.r_[
-        np.arange(0, clip.frames, max(1, round(clip.fps / 4))),
-        clip.frames - 1,
-        [round(p.end_fraction * duration * clip.fps) for p in phases],
-    ]).astype(int)
-    times = indices / clip.fps
+    times = np.arange(clip.frames) / clip.fps
     tracks = morph_body_positions(source, program.asset, times)
-    transforms = clip_world(rig, clip)[indices] @ np.linalg.inv(rest_world(rig))
-    errors = []
-    for i, skin in enumerate(transforms):
-        rest = apply_body_morphs(points, tracks, i)
-        posed = _pose(_affine(skin, joints, weights), rest[:, :3])
-        errors.append(float(np.percentile(_strain(posed, edges, lengths), 99)))
+    transforms = clip_world(rig, clip) @ np.linalg.inv(rest_world(rig))
+    if tracks:
+        # Morph weights change the bind vertices and therefore the coefficients.
+        errors = np.empty(clip.frames)
+        for i, skin in enumerate(transforms):
+            rest = apply_body_morphs(points, tracks, i)
+            posed = _pose(_affine(skin, joints, weights), rest[:, :3])
+            errors[i] = np.percentile(_strain(posed, edges, lengths), 99)
+    else:
+        errors = _key_strain(points, joints, weights, edges, lengths, transforms)
+    if not np.isfinite(errors).all():
+        raise ValueError("non-finite deformation during playback")
+    summary = []
+    for phase in phases:
+        start = min(clip.frames - 1, round(phase.start_fraction * duration * clip.fps))
+        end = round(phase.end_fraction * duration * clip.fps)
+        peak = start + int(np.argmax(errors[start:end+1]))
+        summary.append({"phase": phase.name, "action": phase.intent.action,
+                        "peak_time_s": float(times[peak]), "p99": float(errors[peak])})
     worst = int(np.argmax(errors))
     return {
-        "status": "sparse diagnostic only", "source_sha256": hashlib.sha256(source).hexdigest(),
-        "samples": len(indices), "worst_sampled_strain_time_s": float(times[worst]),
-        "worst_body_edge_stretch_p99": errors[worst], "limit": 0.45,
-        "blocked": errors[worst] > 0.45, "visual_approval": False,
+        "status": "all motion keys", "source_sha256": hashlib.sha256(source).hexdigest(),
+        "samples": clip.frames, "edges": len(edges), "phases": summary,
+        "worst_sampled_strain_time_s": float(times[worst]),
+        "worst_body_edge_stretch_p99": float(errors[worst]), "limit": 0.45,
+        "blocked": bool(errors[worst] > 0.45), "visual_approval": False,
     }
 
 

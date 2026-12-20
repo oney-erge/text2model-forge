@@ -89,6 +89,12 @@ def inspect_reference(source: bytes, image_path: Path, output: Path, *, projecte
         raise ValueError("Studio sources changed after verification")
     if points and points.get("image_sha256") != image_sha:
         raise ValueError("pose observations must identify the exact construction image")
+    rear_bytes = back_image.read_bytes() if back_image else None
+    if rear_bytes is not None:
+        with Image.open(io.BytesIO(image_bytes)) as front_view, Image.open(io.BytesIO(rear_bytes)) as rear_view:
+            if (front_view.size == rear_view.size and
+                    front_view.convert("RGBA").tobytes() == rear_view.convert("RGBA").tobytes()):
+                raise ValueError("a copy of the front is not a rear reference")
     eyes = (points or {}).get("eye_pixels", {})
     repairs = []
     if refine:
@@ -101,9 +107,7 @@ def inspect_reference(source: bytes, image_path: Path, output: Path, *, projecte
         if refine not in {"front", "back", "both"}:
             raise ValueError("unknown detail view")
         for view in (("front", "back") if refine == "both" else (refine,)):
-            reference = image_bytes if view == "front" else back_image.read_bytes()
-            if view == "back" and image_bytes == reference:
-                raise ValueError("a copy of the front is not a rear reference")
+            reference = image_bytes if view == "front" else rear_bytes
             with Image.open(io.BytesIO(reference)) as image:
                 projected, repair = refine_view(projected or source, image, view=view)
             repairs.append(repair)
@@ -132,8 +136,7 @@ def inspect_reference(source: bytes, image_path: Path, output: Path, *, projecte
             if f"{side}_eye" in protected and not stage["landmarks"].get(f"{side}_iris", {}).get("visible"):
                 blockers.append("protected_eyes")
 
-    if back_image:
-        rear_bytes = back_image.read_bytes()
+    if rear_bytes is not None:
         opposite = ("-" if front[0] == "+" else "+") + front[1]
         with Image.open(io.BytesIO(rear_bytes)) as rear:
             comparison, rear_views = audit_appearance(
@@ -142,8 +145,6 @@ def inspect_reference(source: bytes, image_path: Path, output: Path, *, projecte
             )
         report["rear"] = comparison["raw"]
         report["rear_image_sha256"] = hashlib.sha256(rear_bytes).hexdigest()
-        if report["rear_image_sha256"] == image_sha:
-            raise ValueError("a copy of the front is not a rear reference")
         for key, value in rear_views.items():
             images["rear_" + key] = value
         rows.append([("rear_reference", "Rear reference"), ("rear_raw_front", "Reconstruction   /   rear")])

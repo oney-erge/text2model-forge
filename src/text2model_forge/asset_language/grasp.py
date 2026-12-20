@@ -183,9 +183,11 @@ def close_grip_hand(source, rig, clip, part, program):
         return source, clip, report
 
     phases, duration = program.motion_phases()
-    phase = next((p for p, s in zip(phases, program.phases) if s.action == "walk"), phases[0])
+    phase = next((p for p in phases if p.intent.action == "walk"),
+                 next((p for p in phases if p.intent.action != "swing"), None))
     times = np.arange(clip.frames) / clip.fps
-    window = (times >= phase.start_fraction * duration) & (times <= phase.end_fraction * duration)
+    window = ((times >= phase.start_fraction * duration) & (times <= phase.end_fraction * duration)
+              if phase is not None else times == 0)
     carry = clip_world(rig, clip)[window, palm.hand, :3, :3].mean(axis=0)
     # Reserve the rear of the grip for a longer shaft after an edit.
     goal = [0, 0, 1] if part.shape == "staff" else [sign * .22, -.20, 1]
@@ -209,6 +211,10 @@ def close_grip_hand(source, rig, clip, part, program):
     changed = np.linalg.norm(vertices - points[:, :3], axis=1) > 1e-7
     frame = {"offset_m": (basis @ centre).tolist(), "shaft": shaft.tolist(),
              "hand_axis": palm.direction.tolist(), "finger_branches": count}
+    from .strike import articulate_swings
+
+    posed, swings = articulate_swings(rig, posed, program, part, frame)
+    report["swings"] = swings
     updated = _update_surface(source, vertices, faces, changed, part.socket, frame)
     report.update(finger_closure="surface curl, review required", grip_frame=frame,
                   corrected_vertices=int(changed.sum()),

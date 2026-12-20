@@ -569,9 +569,10 @@ def _append_animation(program, doc, original, rig, joints, clip, times, imported
     return _pack_glb(doc, blob)
 
 
-def append_motion(program: Program, source: bytes, rig: ArticulationSpec, clip: MotionClip):
-    """Attach a solved or sampled motion to a verified aligned skin, keeping its prior clips."""
-    if program.reference_sha256 and program.reference_sha256 != digest(source):
+def append_motion(program: Program, source: bytes, rig: ArticulationSpec, clip: MotionClip, *, reconstruction=None):
+    """Pin the original D2 input for reference builds and the supplied skin for direct transfers."""
+    reference = source if reconstruction is None else reconstruction
+    if program.reference_sha256 and program.reference_sha256 != digest(reference):
         raise ValueError("program references a different surface")
     if clip.joint_ids != [j.joint_id for j in rig.joints] or clip.translations is not None:
         raise ValueError("motion requires matching joint order and rotation-only local tracks")
