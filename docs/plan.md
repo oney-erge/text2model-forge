@@ -12,6 +12,15 @@ Run the [editable sword test](asset-language.md#edit-a-sword-swing) on the same 
 
 Use the hybrid method for development. Keep the Old Forge method, the new language method and their original examples available separately. The default in Studio stays in place while the comparison is open. The training queue runs independently.
 
+## Physical motion work
+
+Run the [physical track examples](asset-language.md#edit-a-physical-track) before changing any motion solver. The [measurements and limitations](design/editable-assets.md#physical-controls-and-verification) cover a knight, dragon, cape and lid. Keep their legacy sources as controls.
+
+1. Reproduce the arm sweep from a saved skin. Compare tracking errors, stance slip, clearance and armor strain with the existing score on the same body. Inspect the worst grip error during recovery. Require a new dense replay and both Unity imports after selection.
+2. Replay unchanged tracks on two unseen humanoids with different proportions. Include a left-handed weapon and a separate garment. Run exact cloth contact and independent replay. Record rejected targets and every manual intervention.
+3. Compare direct edits and local model proposals on the same requests. Include impossible targets, incompatible rigs, track removal and stale revisions. Record the chosen address, keys, units, measured error and elapsed time. Check that unrelated parts and clips stay unchanged.
+4. Wire the checked Studio worker only after its output matches the reference solver for these cases. Keep the early refusal until then. Replace kit-specific joint names with measured joint roles one family at a time. Require a passing unseen rig and a rejected incompatible rig for each family.
+
 ## Work queue
 
 For the 19 December 2026 revision, use the [execution design](design/editable-assets.md) for the contracts, controls and evidence. The [earlier work orders](#work-orders-19-december) supply the component tests. Use one change and one result for an overlapping assignment.

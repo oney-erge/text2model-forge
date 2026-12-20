@@ -338,6 +338,52 @@ The default binder uses `volume-taper`, surface weight smoothing, distal anchors
 
 A complete build writes the continuous `asset.glb`, callable `actions.glb` and `in-place.glb`, plus stage receipts. Supply `--workspace $workspace --id mage` together for an editable preview. In `build-reference`, an optional `reference` hash pins the original reconstruction. Direct motion transfer pins the supplied skin. Each deformation report covers every motion key and lists each phase's worst frame. The build stops if the 99th percentile of absolute edge length change exceeds 45% in any frame.
 
+### Edit a physical track
+
+A track changes a quantity such as the pitch of the blade during a particular phase. In [plate-tracks.forge](../examples/asset-language/armour/plate-tracks.forge) the knight starts with the visor raised, carries the sword low and transfers weight onto the lead foot. The shape of the sword, the grip, the motion of the feet and the jump can change independently.
+
+```text
+track PHASE PART CHANNEL UNIT FRACTION VALUE FRACTION VALUE ...
+track approach weapon aim.pitch deg 0 0 0.2 -6 0.8 -6 1 0
+track strike body drive.forward leg 0 0 0.30 -0.05 0.56 0.09 0.72 0.06 1 0
+track leap body jump.height height 0 0.14 1 0.14
+```
+
+The first line gives the grammar and the next three come from the example. From 20% to 80% of the walk the blade pitches down 6° relative to its underlying pose. During the swing the pelvis moves back 5% of a leg length, then forward 9%. For an actor who stands 1.8 m tall, the requested rise is 25.2 cm above takeoff and the time in the air follows from gravity.
+
+| What to edit | Channels | Where to run |
+| --- | --- | --- |
+| Grip position and blade orientation | `grip.out`, `grip.forward`, `grip.up` in arm lengths and `aim.pitch`, `aim.yaw` in degrees | `build-reference` with `motion PART auto` |
+| Shoulders, stance and free arm | `body.turn`, `body.lean`, `guard.flex`, `guard.retract` in degrees and `body.drop`, `stance.stagger`, `drive.side`, `drive.forward` in leg lengths | Same measured humanoid. Negative stagger leads with the opposite foot. |
+| Head and jump | `head.pitch`, `head.yaw` in degrees and `jump.height`, `jump.tuck` in actor heights | `build-reference` with or without a weapon |
+| Cape acceleration | `cloth.back`, `cloth.left` in m/s², spelled `m/s2` | [Mage](../examples/asset-language/controls/wind-mage.forge) with a separate pinned cape |
+| Winged flight | `flight.speed` in m/s, `flight.altitude` in m, `flight.bank` in degrees and `wing.flap` in Hz | [Dragon](../examples/asset-language/flight/dragon-turn.forge) with `preview --flight` |
+| Lid and attached latch | `hinge.angle` in degrees | [Case](../examples/asset-language/controls/hinged-case.forge) with `preview` |
+
+Use `program schema` for bounds and `program curves` for the choices on a specific asset. Each track has 2 to 64 keys, begins at 0 and ends at 1. Adjacent keys must be at least one 60 Hz frame apart in playback time. A constant control such as jump height repeats its value. A matching control continues through the next phase at the same value, or returns to zero at a missing neighbor. When a wait follows a hinge motion, the lid stays at the last angle until the next action.
+
+```powershell
+$p = "examples/asset-language/armour/plate-tracks.forge"
+python -m text2model_forge program curves $p --samples 17
+python -m text2model_forge program build-reference $p --studio-run $run --landmarks landmarks.json --refine front --reuse-skin binding --out measured
+python -m text2model_forge program score-motion $p --rehearse measured --sweep strike aim.pitch 0.73,0.82 -7 0 3 7
+python -m text2model_forge program score-motion $p --against measured/asset.glb
+python -m text2model_forge program review-build measured --blender $blender --dense --out inspected
+
+$f = "examples/asset-language/flight/dragon-turn.forge"
+python -m text2model_forge program curves $f --total cruise body flight.speed 20 --emit twenty.forge
+python -m text2model_forge program preview twenty.forge --flight --out twenty.glb
+python -m text2model_forge program preview examples/asset-language/controls/hinged-case.forge --out case.glb
+```
+
+Use fresh output paths and the local inputs from the [four-action test](#repeat-the-armed-humanoid-test). If the character has no saved skin, omit `--reuse-skin binding` for the first build.
+
+Flight speed and flap frequency use authored seconds, so changing the playback rate preserves the distance traveled in cruise and the number of wing cycles. In the 20 m example the command integrates the speed during cruise, excluding launch, landing and ground travel. If meeting the requested distance would push any key beyond its speed range, Forge rejects the edit.
+
+For a local model, try `program ask $p "Raise the jump in leap to 16 percent of body height" --out leap.json`. After checking the selected phase, part and height, apply the proposal with `program edit $p leap.json --out changed.json`. An exact edit file begins with `from REVISION` followed by a complete track line. Use `untrack leap body jump.height` to restore the inferred height. Rebuild from the saved skin after a support, head, timing or cloth change. A bound GLB only admits paint edits while it carries physical tracks.
+
+The sweep tries 1 to 32 allowed values at the listed interior fractions of an existing grip or aim track. It keeps the original if no valid candidate scores better. Its score measures how closely the arm follows each candidate's own target. Only offer alternatives that still express the intended gesture. Inspect `tuning.trials` for errors and `tuning.patch` for the replayable change. The arm rehearsal omits cloth, collision, strain and leg support. Rebuild and inspect the chosen result. `--emit` expands weapon defaults into explicit beats, which can change the source revision. Keep the original and its patch when revision identity matters.
+
 ### Edit a sword swing
 
 Use [plate-vector.forge](../examples/asset-language/armour/plate-vector.forge) for a measured humanoid with a separate weapon. The original [plate-sequence.forge](../examples/asset-language/armour/plate-sequence.forge) reproduces the previous arm motion on the same body. The new file adds one motion declaration and a series of poses (beats). Each beat places the grip and points the blade at a particular time.
@@ -372,11 +418,13 @@ python -m text2model_forge program build-reference higher.forge --studio-run $ru
 python -m text2model_forge program score-motion higher.forge --against higher/asset.glb
 ```
 
-Use the same local inputs as the [four-action test](#repeat-the-armed-humanoid-test) and omit `--reuse-skin binding` if the character has no previous binding. `--rehearse` takes a completed scored build and accepts changes to beats only. It solves the arm on the CPU, without generating an image, reconstructing a body or rendering frames. `--fit-pitch` varies only `aim.up` at the selected interior beat and returns the trials with a revision-bound patch. The fit must meet the path limits and approach the requested elevation within one degree.
+Use the same local inputs as the [four-action test](#repeat-the-armed-humanoid-test) and omit `--reuse-skin binding` if the character has no previous binding. `--rehearse` takes a completed scored build and accepts beat edits and upper-body curves for the same actor and clock. It solves the arm on the CPU, without generating an image, reconstructing a body or rendering frames. `--fit-pitch` varies only `aim.up` at the selected interior beat and returns the trials with a revision-bound patch. The fit must meet the path limits and approach the requested elevation within one degree.
 
 A local model can also propose an edit using `program ask $p "Lower the tip at the cut in strike" --out edit.json`. Inspect the patch, then run `program edit $p edit.json --out changed.json` and `program score-motion changed.json --rehearse scored`. After a pose or weapon change, rebuild from the original skin and recheck support, clearance, deformation and engine import.
 
 `score-preview.json` records the early arm check. `weapon-path.json` records the requested poses and the measured grip, direction, tip and speed on the exported clock. Inspect `reasons` and `worst` if the comparison fails with exit code 1. The [solver and measurements](design/editable-assets.md#weapon-path-and-grip) explain which defects still need inspection.
+
+To inspect a single scored build, run `python -m scripts.inspect_motion_tracks scored scored-frames motion.html --ffmpeg $ffmpeg` after capturing the frames. Open the resulting file locally and select an action. Step through the motion or click a point on the graph to see the source line, the requested grip and blade vectors and the nearest measured GLB sample. For the physical track example, substitute the `measured` folder and its corresponding frame directory.
 
 #### Compare two exported performances
 
