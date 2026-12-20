@@ -165,14 +165,14 @@ def test_two_output_training_reads_some_items_without_their_caption_and_skips_th
 
     (tmp_path / "cache").mkdir()
     cache = _swap_cache(tmp_path / "cache")
-    seen, real = [], Critic.parts
+    seen, real = [], Critic.outputs
 
     def spy(self, batch):
         if self.training:
             seen.append((batch["has_text"].clone(), batch["caption_known"].clone()))
         return real(self, batch)
 
-    monkeypatch.setattr(Critic, "parts", spy)
+    monkeypatch.setattr(Critic, "outputs", spy)
     monkeypatch.setattr(t3_d3, "TEXT_DROPOUT", 1.0)
     t3_d3.train(cache, tmp_path / "blind", two_outputs=True, **{**OPTIONS, "steps": 2, "eval_every": 2})
     assert all(not text.any() and not known.any() for text, known in seen)
@@ -328,3 +328,101 @@ def test_a_paused_build_of_tries_resumes_with_the_same_tries(tmp_path, monkeypat
     assert {k: v for k, v in parts.items() if k != "t2_run"} == {k: v for k, v in whole.items() if k != "t2_run"}
     made = [i for i in t3_d3.D3Dataset(tmp_path / "parts", "train").items if i["kind"] in t3_d3.GENERATED]
     assert len(made) == 240 and len({i["file"] for i in made}) == 240 and all(Path(i["file"]).is_file() for i in made)
+
+
+def _action_cache(root: Path) -> Path:
+    """The cache with tries, with an action on every item: the tries were asked for a jump."""
+    store = _generated_cache(root)
+    index = json.loads((store / "index.json").read_text(encoding="utf-8"))
+    for n, item in enumerate(index["items"]):
+        item["action"] = "jump" if item["kind"] in t3_d3.GENERATED else ("walk", "idle")[n % 2]
+    (store / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    return store
+
+
+def test_the_action_outputs_sit_after_the_caption_output() -> None:
+    from forge_motion.model import Critic
+
+    critic = Critic(dim=32, depth=1, heads=2, two_outputs=True, actions=3)
+    assert Critic(dim=32, depth=1, heads=2, two_outputs=True).first_action == 2 and critic.net.output.out_features == 5
+
+    class Net:
+        use_text = False
+
+        def __call__(self, x, t, **inputs):
+            return torch.arange(5.0).expand(*x.shape[:3], 5)
+
+    del critic._modules["net"]
+    critic.net = Net()
+    batch = {"x": torch.zeros(2, 4, 3, 12), "skeleton": None, "names": None, "graph": None,
+             "joint_mask": torch.ones(2, 3), "frame_mask": torch.ones(2, 4)}
+    dense, physical, caption, named = critic.outputs(batch)
+    assert dense.shape == (2, 4, 3) and physical.tolist() == [0.0, 0.0] and caption.tolist() == [1.0, 1.0]
+    assert named.tolist() == [[2.0, 3.0, 4.0]] * 2
+    assert [part.tolist() for part in critic.parts(batch)[1:]] == [[0.0, 0.0], [1.0, 1.0]]
+
+
+def test_the_action_output_learns_from_shown_actions_and_failed_tries_read_without_their_caption(tmp_path) -> None:
+    # 20 December: 27,000 windows carry an action label and the critic learned from none of them; its caption output
+    # could not tell the generator's passing tries from its failing ones.
+    from forge_motion.train import _to_device
+
+    data = t3_d3.D3Dataset(_action_cache(tmp_path), "train")
+    assert "action" not in data[0]                                          # a critic without the output is unchanged
+    data.use_actions(["idle", "jump", "walk"])
+    by_kind = {item["kind"]: (item, data[n]) for n, item in enumerate(data.items)}
+    clean_item, clean = by_kind["clean"]
+    assert clean["action_known"] == 1.0 and clean["action"] == ["idle", "jump", "walk"].index(clean_item["action"])
+    assert by_kind["pop"][1]["action_known"] == 0.0 and by_kind["pop"][1]["action_not"] == 0.0    # damage may change it
+    assert by_kind["text_mismatch"][1]["action_known"] == 1.0              # the motion under a wrong caption is itself
+    passed, failed = by_kind["generated_pass"][1], by_kind["generated_fail"][1]
+    assert (passed["action_known"], passed["action"], passed["action_not"]) == (1.0, 1, 0.0)
+    assert (failed["action_known"], failed["action"], failed["action_not"]) == (0.0, 1, 1.0)
+    batch = _to_device(t3_d3.collate([clean, failed]), "cpu")
+    batch["has_text"] = torch.zeros(2)
+    even = torch.zeros(2, 3)
+    base = float(t3_d3.action_loss(even, batch))
+    shown, asked = even.clone(), even.clone()
+    shown[0, clean["action"]] += 2.0                                        # the clean clip named right: lower
+    asked[1, 1] += 2.0                                                      # the failed try called a jump: higher
+    assert float(t3_d3.action_loss(shown, batch)) < base < float(t3_d3.action_loss(asked, batch))
+    batch["has_text"] = torch.ones(2)                                       # read with their captions: no say
+    assert float(t3_d3.action_loss(asked, batch)) == 0.0
+
+
+def test_a_critic_with_an_action_output_trains_names_actions_and_scores_what_was_asked(tmp_path, monkeypatch) -> None:
+    from text2model_forge.articulation.motion import MotionClip
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    cache = _action_cache(tmp_path)
+    with pytest.raises(ValueError, match="two outputs"):
+        t3_d3.train(cache, tmp_path / "one", action_output=True, **OPTIONS)
+    best = t3_d3.train(cache, tmp_path / "run", two_outputs=True, action_output=True, **OPTIONS)
+    meta = json.loads((tmp_path / "run/meta.json").read_text(encoding="utf-8"))
+    assert meta["actions"] == ["idle", "jump", "walk"] and best["action_named"]["clips"] > 0
+    monkeypatch.setattr("forge_motion.data.embed_texts", lambda texts, device="cpu", **kw: np.zeros((len(texts), 512), np.float32))
+    scorer = t3_d3.Scorer(tmp_path / "run", "cpu")
+    assert scorer.actions == meta["actions"] and scorer.model.actions == 3
+    spec = make_rig("humanoid", seed=2)
+    rest = MotionClip.rest(spec)
+    clip = MotionClip(fps=30, joint_ids=list(rest.joint_ids), rotations=np.repeat(rest.rotations[:1], t3_d3.WINDOW, axis=0),
+                      root_translation=np.repeat(rest.root_translation[:1], t3_d3.WINDOW, axis=0), name="try")
+    read: list[float] = []
+    real = scorer.model.outputs
+    monkeypatch.setattr(scorer.model, "outputs", lambda batch: (read.append(float(batch["has_text"].sum())), real(batch))[1])
+    items = [(spec, clip, "A person jumps.")] * 3
+    unlikely = scorer(items, "action", asked=["jump", "walk", "sing"])
+    assert read == [0.0]                                                    # the motion alone, never the caption
+    assert unlikely[0] > 0 and unlikely[1] > 0 and np.isnan(unlikely[2])    # an action that is not listed has no score
+    assert np.isclose(np.exp(-unlikely[0]) + np.exp(-unlikely[1]), 1 - np.exp(-scorer(items[:1], "action", asked=["idle"])[0]), atol=1e-4)
+    with pytest.raises(ValueError, match="asked action"):
+        scorer(items, "action")
+    with pytest.raises(ValueError, match="asked action"):
+        t3_d3.Scorer.__call__(scorer, items, "action", asked=["jump"])
+    plain = t3_d3.train(_swap_cache_in(tmp_path / "plain"), tmp_path / "two", two_outputs=True, **OPTIONS)
+    assert "action_named" not in plain and "actions" not in json.loads((tmp_path / "two/meta.json").read_text(encoding="utf-8"))
+
+
+def _swap_cache_in(root: Path) -> Path:
+    root.mkdir()
+    return _swap_cache(root)

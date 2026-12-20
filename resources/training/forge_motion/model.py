@@ -431,21 +431,30 @@ class Critic(nn.Module):
     """T3: per-frame, per-joint plausibility logits and a clip logit (bad = positive)."""
 
     def __init__(self, dim: int = 256, heads: int = 4, depth: int = 4, use_text: bool = False,
-                 two_outputs: bool = False):
+                 two_outputs: bool = False, actions: int = 0):
         super().__init__()
         # ``use_text`` (T3 v2, plan R6): the caption's pooled embedding conditions the critic, so a clip that does not
         # do what its caption says scores as bad.
         # ``two_outputs`` (plan P5.3, 19 December): one output for physical damage and one for a caption the motion does
         # not show. A single output had to call a clean motion bad when its caption was swapped: trained that way it
         # chose 127 of 142 captions and its physical AUROC fell from 0.94 to 0.86.
-        self.two_outputs = two_outputs
-        self.net = MotionTransformer(dim=dim, heads=heads, depth=depth, out_channels=2 if two_outputs else 1,
+        # ``actions`` (20 December): one more output for every listed action, read without the caption, so "does the
+        # motion show what was asked" is recognition of the motion. The caption output goes through CLIP's sentence
+        # vector, and on the generator's own tries its pick passed 51% where a random try passed 53%.
+        self.two_outputs, self.actions = two_outputs, actions
+        self.first_action = 2 if two_outputs else 1
+        self.net = MotionTransformer(dim=dim, heads=heads, depth=depth, out_channels=self.first_action + actions,
                                      use_text=use_text)
         nn.init.normal_(self.net.output.weight, std=1e-3)
 
     def parts(self, batch: dict) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Physical logits per frame and joint (B, T, J), the physical clip logit and the caption clip logit. A critic
         with one output gives it for both."""
+        return self.outputs(batch)[:3]
+
+    def outputs(self, batch: dict) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        """``parts`` and the action logits (B, actions), or None for a critic without them. The action logits mean
+        something only for items read without their caption (``has_text`` 0): with it they could read the answer."""
         x = batch["x"]
         t = torch.ones(x.shape[0], device=x.device)
         text = dict(text=batch["text"], has_text=batch["has_text"]) if self.net.use_text else {}
@@ -456,7 +465,11 @@ class Critic(nn.Module):
         def pool(values: torch.Tensor) -> torch.Tensor:
             return (values * weight).sum(dim=(1, 2)) / weight.sum(dim=(1, 2)).clamp(min=1)
 
-        return logits[..., 0], pool(logits[..., 0]), pool(logits[..., -1])
+        named = None
+        if self.actions:
+            named = ((logits[..., self.first_action:] * weight[..., None]).sum(dim=(1, 2))
+                     / weight.sum(dim=(1, 2)).clamp(min=1)[:, None])
+        return logits[..., 0], pool(logits[..., 0]), pool(logits[..., self.first_action - 1]), named
 
     def forward(self, batch: dict) -> tuple[torch.Tensor, torch.Tensor]:
         logits, physical, caption = self.parts(batch)
