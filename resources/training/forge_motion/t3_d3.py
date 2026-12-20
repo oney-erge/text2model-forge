@@ -265,7 +265,24 @@ def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 400
     features_at = Path(index.get("feature_cache", base))
     model, meta, stats, checkpoint = load_generator(Path(t2_run), "best", device)
     rng = np.random.default_rng(seed)
-    rows = [r for r in _prompts(Path(meta["cache"]), "train", prompts, rng) if r["action"] not in hold_out]
+    ruled: dict[tuple[str, str], bool] = {}
+
+    def has_rule(row: dict) -> bool:
+        """Whether the exam has a rule for this body and action, asked once with a clip that stands still: a try no
+        rule can judge is not worth making."""
+        key = (row["family"], row["action"])
+        if key not in ruled:
+            rest = MotionClip.rest(row["spec"])
+            still = MotionClip(fps=30, joint_ids=list(rest.joint_ids), rotations=np.repeat(rest.rotations[:1], WINDOW, axis=0),
+                               root_translation=np.repeat(rest.root_translation[:1], WINDOW, axis=0), name="still")
+            try:
+                ruled[key] = score(row["spec"], row["family"], row["action"], still)["pass"] is not None
+            except Exception:  # noqa: BLE001  (a rule that cannot read a still clip may read a real one)
+                ruled[key] = True
+        return ruled[key]
+
+    rows = [r for r in _prompts(Path(meta["cache"]), "train", prompts * 3, rng) if r["action"] not in hold_out and has_rule(r)]
+    rows = [rows[int(i)] for i in sorted(rng.permutation(len(rows))[:prompts])]
     items, skeletons, census, text_cache = [], {}, {}, {}
     started = time.time()
     for start in range(0, len(rows), 50):

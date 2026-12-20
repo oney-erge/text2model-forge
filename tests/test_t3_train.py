@@ -251,19 +251,23 @@ def test_the_generators_tries_are_judged_by_the_rule_and_kept_apart_from_held_ou
     clip = MotionClip(fps=30, joint_ids=list(rest.joint_ids), rotations=np.repeat(rest.rotations[:1], t3_d3.WINDOW, axis=0),
                       root_translation=np.repeat(rest.root_translation[:1], t3_d3.WINDOW, axis=0), name="try")
     rows = [{"spec": spec, "skeleton": "s", "prompt": f"A person does {action}.", "action": action, "family": "humanoid",
-             "loop": False, "props": None} for action in ("jump", "wave", "turn", "dance")]
+             "loop": False, "props": None} for action in ("jump", "wave", "turn", "dance", "sing")]
+    sampled: list[str] = []
     monkeypatch.setattr("forge_motion.train.load_generator",
                         lambda run, checkpoint, device: (None, {"cache": str(tmp_path)}, None, Path("best.pt")))
     monkeypatch.setattr("forge_motion.dpo._prompts", lambda cache, split, n, rng: rows)
-    monkeypatch.setattr("forge_motion.dpo._sample",
-                        lambda model, meta, stats, chunk, seeds, device, cache: [[(None, clip) for _ in seeds] for _ in chunk])
-    verdicts = {"jump": True, "wave": False, "turn": True, "dance": None}      # no rule reads a dance
-    monkeypatch.setattr("forge_motion.exam_rules.score", lambda spec, family, action, clip: {"pass": verdicts[action]})
+    monkeypatch.setattr("forge_motion.dpo._sample", lambda model, meta, stats, chunk, seeds, device, cache: (
+        sampled.extend(r["action"] for r in chunk), [[(None, clip) for _ in seeds] for _ in chunk])[1])
+    # No rule reads a song at all; a dance has a rule that could not judge this try.
+    verdicts = {"jump": True, "wave": False, "turn": True, "dance": None, "sing": None}
+    monkeypatch.setattr("forge_motion.exam_rules.score", lambda spec, family, action, clip: {
+        "pass": (None if action == "sing" else True) if clip.name == "still" else verdicts[action]})
     monkeypatch.setattr("forge_motion.data.embed_texts", lambda texts, device="cpu", **kw: np.zeros((len(texts), 512), np.float32))
     out = tmp_path / "made"
     summary = t3_d3.generated_samples(tmp_path / "t2", base, out, tries=2, repeat=3, hold_out=("turn",), device="cpu",
                                       log=lambda _: None)
     assert summary["judged"] == 4 and summary["failed"] == 2 and "turn" not in summary["by_action"]
+    assert sorted(sampled) == ["dance", "jump", "wave"]                     # no try is made for an action without a rule
     data = t3_d3.D3Dataset(out, "train")
     made = [item for item in data.items if item["kind"] in t3_d3.GENERATED]
     assert len(made) == 12 and {item["action"] for item in made} == {"jump", "wave"}        # each listed three times
