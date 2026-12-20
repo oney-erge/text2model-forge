@@ -278,3 +278,53 @@ def test_the_generators_tries_are_judged_by_the_rule_and_kept_apart_from_held_ou
     assert len(t3_d3.D3Dataset(out, "val")) == len(t3_d3.D3Dataset(base, "val"))             # the exam sets are untouched
     with pytest.raises(ValueError, match="not empty"):
         t3_d3.generated_samples(tmp_path / "t2", base, out, device="cpu", log=lambda _: None)
+
+
+def test_a_paused_build_of_tries_resumes_with_the_same_tries(tmp_path, monkeypatch) -> None:
+    # 20 December: the sample maker could not stop at a safe point, so a pause had to wait for all of it.
+    from text2model_forge.articulation.motion import MotionClip
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    (tmp_path / "base").mkdir()
+    base = _swap_cache(tmp_path / "base")
+    spec = make_rig("humanoid", seed=2)
+    rest = MotionClip.rest(spec)
+    clip = MotionClip(fps=30, joint_ids=list(rest.joint_ids), rotations=np.repeat(rest.rotations[:1], t3_d3.WINDOW, axis=0),
+                      root_translation=np.repeat(rest.root_translation[:1], t3_d3.WINDOW, axis=0), name="try")
+    rows = [{"spec": spec, "skeleton": "s", "prompt": f"A person does {action} {n}.", "action": action, "family": "humanoid",
+             "loop": False, "props": None} for n in range(60) for action in ("jump", "wave")]
+    pause = tmp_path / "PAUSE"
+    calls: list[tuple[str, list[int]]] = []
+    state = {"run": "whole", "pause_after": None}
+
+    def sample(model, meta, stats, chunk, seeds, device, cache):
+        calls.append((state["run"], list(seeds)))
+        if state["pause_after"] == sum(run == state["run"] for run, _ in calls):
+            pause.write_text("pause", encoding="utf-8")
+        return [[(None, clip) for _ in seeds] for _ in chunk]
+
+    monkeypatch.setattr("forge_motion.train.load_generator",
+                        lambda run, checkpoint, device: (None, {"cache": str(tmp_path)}, None, Path("best.pt")))
+    monkeypatch.setattr("forge_motion.dpo._prompts", lambda cache, split, n, rng: rows)
+    monkeypatch.setattr("forge_motion.dpo._sample", sample)
+    monkeypatch.setattr("forge_motion.exam_rules.score", lambda spec, family, action, clip: {"pass": action == "jump"})
+    monkeypatch.setattr("forge_motion.data.embed_texts", lambda texts, device="cpu", **kw: np.zeros((len(texts), 512), np.float32))
+    options = dict(prompts=120, tries=2, repeat=1, device="cpu", log=lambda _: None)
+    whole = t3_d3.generated_samples(tmp_path / "t2", base, tmp_path / "whole", **options)
+    assert whole["judged"] == 240 and len(calls) == 3
+
+    state.update(run="parts", pause_after=1)
+    with pytest.raises(SystemExit) as stopped:
+        t3_d3.generated_samples(tmp_path / "t2", base, tmp_path / "parts", pause_file=pause, **options)
+    assert stopped.value.code == 75 and not (tmp_path / "parts/index.json").exists()
+    with pytest.raises(ValueError, match="not empty"):                       # a new build never lands on a paused one
+        t3_d3.generated_samples(tmp_path / "t2", base, tmp_path / "parts", **options)
+    with pytest.raises(ValueError, match="other settings"):
+        t3_d3.generated_samples(tmp_path / "t2", base, tmp_path / "parts", resume=True, **{**options, "tries": 3})
+    pause.unlink()
+    state["pause_after"] = None
+    parts = t3_d3.generated_samples(tmp_path / "t2", base, tmp_path / "parts", resume=True, pause_file=pause, **options)
+    assert [seeds for run, seeds in calls if run == "parts"] == [seeds for run, seeds in calls if run == "whole"]
+    assert {k: v for k, v in parts.items() if k != "t2_run"} == {k: v for k, v in whole.items() if k != "t2_run"}
+    made = [i for i in t3_d3.D3Dataset(tmp_path / "parts", "train").items if i["kind"] in t3_d3.GENERATED]
+    assert len(made) == 240 and len({i["file"] for i in made}) == 240 and all(Path(i["file"]).is_file() for i in made)

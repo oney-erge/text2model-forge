@@ -239,14 +239,19 @@ def balance_captions(base: Path, out: Path, seed: int = 42) -> dict:
 
 
 def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 4000, tries: int = 3, repeat: int = 3,
-                      hold_out: tuple[str, ...] = (), seed: int = 0, device: str = "cuda", log=print) -> dict:
+                      hold_out: tuple[str, ...] = (), seed: int = 0, device: str = "cuda", resume: bool = False,
+                      pause_file: Path | None = None, log=print) -> dict:
     """A training index of ``base`` plus the motion model's own tries, each judged by the exam's rule for the action it
     was asked for. The critic scored well on damaged real clips and could not tell the generator's passing tries from
     its failing ones (20 December: its pick passed 53% of the time where chance was 50%).
 
     Tries are made for training rows only (training rigs and sentences); the exam's rigs and sentences stay unseen.
     ``hold_out`` actions are left out, to see whether the critic carries over to an action it has no examples of.
-    ``repeat`` lists each try that many times, so they are a fair share of the draws."""
+    ``repeat`` lists each try that many times, so they are a fair share of the draws.
+
+    Each finished batch of rows is written to ``progress.jsonl``. When ``pause_file`` exists the job exits 75 after the
+    batch in hand, and ``resume`` continues from the next one with the same tries: a batch's seeds come from ``seed``
+    and the batch's place, never from how far an earlier process got."""
     from text2model_forge.articulation.motion import MotionClip
     from text2model_forge.learn.motion_features import clip_features
 
@@ -258,7 +263,10 @@ def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 400
     from .train import load_generator
 
     base, out = Path(base).resolve(), Path(out).resolve()
-    if out.exists() and any(out.iterdir()):
+    progress = out / "progress.jsonl"
+    if resume and not progress.is_file():
+        resume = False                                             # paused before its first batch: start as new
+    elif not resume and out.exists() and any(out.iterdir()):
         raise ValueError(f"{out} is not empty; name a new folder")
     out.mkdir(parents=True, exist_ok=True)
     index = json.loads((base / "index.json").read_text(encoding="utf-8"))
@@ -284,10 +292,33 @@ def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 400
     rows = [r for r in _prompts(Path(meta["cache"]), "train", prompts * 3, rng) if r["action"] not in hold_out and has_rule(r)]
     rows = [rows[int(i)] for i in sorted(rng.permutation(len(rows))[:prompts])]
     items, skeletons, census, text_cache = [], {}, {}, {}
+    setting = {"t2_run": str(t2_run), "checkpoint": checkpoint.name, "rows": len(rows), "tries": tries,
+               "hold_out": list(hold_out), "seed": seed}
+    done: set[int] = set()
+    if resume:
+        lines = [json.loads(line) for line in progress.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if not lines or lines[0].get("setting") != setting:
+            raise ValueError(f"{out} was started with other settings; name a new folder")
+        for line in lines[1:]:
+            done.add(int(line["start"]))
+            items.extend(line["items"])
+            skeletons.update(line["skeletons"])
+        for item in items:
+            census.setdefault(item["action"], {"generated_pass": 0, "generated_fail": 0})[item["kind"]] += 1
+        log(f"t3 samples: resumed with {len(done) * 50} rows done, {len(items)} judged tries")
+    else:
+        progress.write_text(json.dumps({"setting": setting}) + "\n", encoding="utf-8")
     started = time.time()
     for start in range(0, len(rows), 50):
+        if start in done:
+            continue
+        if pause_file is not None and Path(pause_file).exists():
+            log(f"t3 samples: paused at {start}/{len(rows)} rows; --resume continues")
+            raise SystemExit(75)
         chunk = rows[start:start + 50]
-        groups = _sample(model, meta, stats, chunk, [int(rng.integers(1, 2 ** 30)) for _ in range(tries)], device, text_cache)
+        seeds = [int(v) for v in np.random.default_rng([seed, start]).integers(1, 2 ** 30, size=tries)]
+        before, known = len(items), set(skeletons)
+        groups = _sample(model, meta, stats, chunk, seeds, device, text_cache)
         for row, group in zip(chunk, groups):
             for _, clip in group:
                 verdict = score(row["spec"], row["family"], row["action"], clip)["pass"]
@@ -306,13 +337,16 @@ def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 400
                                         graph=graph_distances(spec).astype(np.int16), names=np.array(names),
                                         spec_json=np.array(spec_json))
                     skeletons[key] = {"file": str(out / f"{key}.npz"), "joints": len(names), "names": names}
-                name = f"gen_{len(items):06d}.npy"
+                name = f"gen_{start:06d}_{len(items) - before:03d}.npy"
                 np.save(out / name, clip_features(spec, crop).astype(np.float16))
                 kind = "generated_pass" if verdict else "generated_fail"
                 items.append({"row_id": name[:-4], "kind": kind, "split": "train", "caption": row["prompt"],
                               "file": str(out / name), "skeleton": key, "family": row["family"], "action": row["action"],
                               "source_id": "t2-sample"})
                 census.setdefault(row["action"], {"generated_pass": 0, "generated_fail": 0})[kind] += 1
+        with progress.open("a", encoding="utf-8") as handle:        # a batch counts once its line is written
+            handle.write(json.dumps({"start": start, "items": items[before:],
+                                     "skeletons": {k: v for k, v in skeletons.items() if k not in known}}) + "\n")
         log(f"t3 samples: {min(start + 50, len(rows))}/{len(rows)} rows, {len(items)} judged tries ({time.time() - started:.0f} s)")
     with np.load(features_at / "captions.npz", allow_pickle=False) as known:
         captions = sorted({i["caption"] for i in items} - {str(t) for t in known["texts"]})
@@ -322,8 +356,7 @@ def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 400
     np.savez(out / "extra_text.npz", captions=np.array(captions, dtype=str),
              caption_embeddings=embed_texts(captions, device) if captions else empty, names=np.array(names, dtype=str),
              name_embeddings=embed_texts(names, device) if names else empty)
-    summary = {"t2_run": str(t2_run), "checkpoint": checkpoint.name, "rows": len(rows), "tries": tries, "repeat": repeat,
-               "hold_out": list(hold_out), "seed": seed, "judged": len(items),
+    summary = {**setting, "repeat": repeat, "judged": len(items),
                "failed": sum(i["kind"] == "generated_fail" for i in items), "by_action": census}
     merged = {**index, "feature_cache": str(features_at), "items": [*index["items"], *(items * repeat)],
               "skeletons": {**index["skeletons"], **{k: {"file": v["file"], "joints": v["joints"]} for k, v in skeletons.items()}},
@@ -873,6 +906,9 @@ def main() -> None:
     made.add_argument("--repeat", type=int, default=3)
     made.add_argument("--hold-out", default="", help="actions left out, comma separated")
     made.add_argument("--device", default="cuda")
+    made.add_argument("--seed", type=int, default=0)
+    made.add_argument("--resume", action="store_true", help="continue a paused build of the same settings")
+    made.add_argument("--pause-file", type=Path, help="exit 75 after the batch in hand when this file exists")
     g = sub.add_parser("agree")
     g.add_argument("--run", type=Path, required=True)
     g.add_argument("--t2-run", type=Path, required=True)
@@ -887,7 +923,8 @@ def main() -> None:
         build(args.d3, args.release, args.cache, workers=args.workers, device=args.device)
     elif args.command == "samples":
         print(json.dumps(generated_samples(args.t2_run, args.base, args.out, prompts=args.prompts, tries=args.tries,
-                                           repeat=args.repeat, device=args.device,
+                                           repeat=args.repeat, device=args.device, seed=args.seed, resume=args.resume,
+                                           pause_file=args.pause_file,
                                            hold_out=tuple(a for a in args.hold_out.split(",") if a)), indent=1))
     elif args.command == "balance-captions":
         print(json.dumps(balance_captions(args.base, args.out), indent=1))

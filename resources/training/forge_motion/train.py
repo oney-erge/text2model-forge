@@ -237,6 +237,29 @@ def power_note(mean_w: float | None, hold_ms: float) -> str:
     return f" power {watts}, hold {hold_ms:.0f} ms"
 
 
+def rest_between_batches(log=print) -> float:
+    """Sampling's safe point, between two batches. It waits while the machine's hold file exists (``FORGE_HOLD_FILE``,
+    the GPU guard's pause) and while the mean power of the last minute is above ``FORGE_POWER_TARGET_W``. Only a
+    training queue sets them, so a user's request never waits here. Returns the seconds waited.
+
+    Until 20 December only the trainers had a hold. The critic's sample maker drew 565 W for 25 minutes against a limit
+    of 450 W and ignored the guard's pause, and every exam sampled the same way."""
+    held = os.environ.get("FORGE_HOLD_FILE")
+    target = float(os.environ.get("FORGE_POWER_TARGET_W") or 0.0)
+    if not held and not target:
+        return 0.0
+    started, announced = time.monotonic(), False
+    while True:
+        if held and Path(held).exists():
+            if not announced:
+                log(f"sampling waits: held by {held}")
+                announced = True
+        elif not target or (gpu_power_mean(60.0) or 0.0) <= target:
+            break
+        time.sleep(1.0)
+    return time.monotonic() - started
+
+
 def keep_awake(enable: bool = True) -> None:
     """Stop Windows from sleeping while training runs (sleep killed a run on 5 October)."""
     if sys.platform == "win32":
@@ -953,6 +976,7 @@ def generate_batch(model: FlowT2, meta: dict, stats: dict, requests: list[dict],
             noise = torch.cat([torch.randn(shape, device=device,
                                            generator=torch.Generator(device=device).manual_seed(requests[n]["seed"]))
                                for n in chunk])
+            rest_between_batches()
             with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
                 x = model.sample(batch, steps=steps, cfg=cfg, noise=noise)
             x = x.float().cpu().numpy()
