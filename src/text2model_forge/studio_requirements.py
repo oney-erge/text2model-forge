@@ -19,6 +19,7 @@ from .requirements import (
     Requirement,
     RequirementResult,
     body_words,
+    worn,
     build_requirements,
     current_results,
     drawn_without,
@@ -65,7 +66,13 @@ def composed_concept_plan(run: StudioRun, stage: StudioStageState) -> ConceptPla
     must_have = without_animation_words(run.must_have_features or "")
     if carried and without_carried(must_have, carried) != without_carried(must_have, []):
         must_have = ""                                              # it is about the prop, which has its own make
-    parts.append((body_words(run.description, carried) if carried else run.description).strip().rstrip(".") + ".")
+    body = run.description
+    if carried:
+        # The same words the body spec gets (``studio_pipeline.empty_handed``): this is what the image model reads, and a
+        # body drawn from words that named no clothes came without any (19 December, twice).
+        biped = bool(run.spec) and run.spec.anatomy_family in {"humanoid", "short_biped"}
+        body = body_words(body, carried, wears=worn(body, list(run.spec.materials)) if biped else "")
+    parts.append(body.strip().rstrip(".") + ".")
     if must_have:
         parts.append(f"Must have: {must_have.rstrip('.')}.")
     parts.append(emphasis(style)[0] if style else "Stylized hand-painted 3D game asset with readable shapes and details.")

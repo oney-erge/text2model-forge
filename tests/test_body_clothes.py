@@ -66,3 +66,21 @@ def test_the_finished_file_is_judged_with_that_wording_and_earlier_stages_are_no
         RequirementsMixin._judge_requirements(studio, run, SimpleNamespace(judge_requirements=judge), stage, {}, tmp_path)
     assert asked["D1"] == ["single object"]                       # the concept shows the body alone: the plain question
     assert any("part of it" in text for text in asked["D10"])
+
+
+def test_the_drawing_prompt_of_a_body_made_apart_says_what_it_wears() -> None:
+    # The unit tests above passed while the prompt sent to the image model still named no clothes: a second path writes it.
+    from text2model_forge.studio_requirements import composed_concept_plan
+
+    def run(family: str, carried: str) -> SimpleNamespace:
+        stage = SimpleNamespace(metrics={"carried": carried})
+        return SimpleNamespace(description=DWARF, must_have_features="", requirements=[], stage=lambda _: stage,
+                               spec=SimpleNamespace(anatomy_family=family, materials=["metal armor"], equipment=[],
+                                                    asset_kind="character", title="Dwarf", behavior="deformable_animated",
+                                                    description=DWARF))
+
+    drawing = SimpleNamespace(requirement_results=[], iteration=1, evidence=[])
+    prompt = composed_concept_plan(run("short_biped", "axe"), drawing).positive_prompt
+    assert f"fully dressed in metal armor, {EMPTY_HANDS}" in prompt and "axe" not in prompt
+    assert "fully dressed" not in composed_concept_plan(run("quadruped", "axe"), drawing).positive_prompt
+    assert "fully dressed" not in composed_concept_plan(run("short_biped", ""), drawing).positive_prompt     # not apart
