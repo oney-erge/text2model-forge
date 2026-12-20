@@ -3,6 +3,7 @@
     python -m forge_motion.t3_d3 build --d3 train/t3-critic-data-v1 --release train/releases/t2-any-relabel --cache CACHE
     python -m forge_motion.t3_d3 train --cache CACHE --run RUN [--steps 20000] [--seed 0] [--pause-file F] [--resume]
     python -m forge_motion.t3_d3 eval --cache CACHE --run RUN
+    python -m forge_motion.t3_d3 samples --t2-run RUN --base CACHE --out NEW_CACHE    (T2's own tries, judged by the exam's rules)
 
 D3 (data plan 9.7) holds every window of the M4 selection clean, by reference, and 71,357 damaged copies in eight
 kinds (pop, jitter, frozen limb, limit violation, foot skate, crushed amplitude, time reversal, text mismatch), each
@@ -237,6 +238,84 @@ def balance_captions(base: Path, out: Path, seed: int = 42) -> dict:
     return counts
 
 
+def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 4000, tries: int = 3, repeat: int = 3,
+                      hold_out: tuple[str, ...] = (), seed: int = 0, device: str = "cuda", log=print) -> dict:
+    """A training index of ``base`` plus the motion model's own tries, each judged by the exam's rule for the action it
+    was asked for. The critic scored well on damaged real clips and could not tell the generator's passing tries from
+    its failing ones (20 December: its pick passed 53% of the time where chance was 50%).
+
+    Tries are made for training rows only (training rigs and sentences); the exam's rigs and sentences stay unseen.
+    ``hold_out`` actions are left out, to see whether the critic carries over to an action it has no examples of.
+    ``repeat`` lists each try that many times, so they are a fair share of the draws."""
+    from text2model_forge.articulation.motion import MotionClip
+    from text2model_forge.learn.motion_features import clip_features
+
+    from .data import embed_texts
+    from .dpo import _prompts, _sample
+    from .exam_rules import score
+    from .features import graph_distances, skeleton_features
+    from .manifest import canonical_root, joint_text
+    from .train import load_generator
+
+    base, out = Path(base).resolve(), Path(out).resolve()
+    if out.exists() and any(out.iterdir()):
+        raise ValueError(f"{out} is not empty; name a new folder")
+    out.mkdir(parents=True, exist_ok=True)
+    index = json.loads((base / "index.json").read_text(encoding="utf-8"))
+    features_at = Path(index.get("feature_cache", base))
+    model, meta, stats, checkpoint = load_generator(Path(t2_run), "best", device)
+    rng = np.random.default_rng(seed)
+    rows = [r for r in _prompts(Path(meta["cache"]), "train", prompts, rng) if r["action"] not in hold_out]
+    items, skeletons, census, text_cache = [], {}, {}, {}
+    started = time.time()
+    for start in range(0, len(rows), 50):
+        chunk = rows[start:start + 50]
+        groups = _sample(model, meta, stats, chunk, [int(rng.integers(1, 2 ** 30)) for _ in range(tries)], device, text_cache)
+        for row, group in zip(chunk, groups):
+            for _, clip in group:
+                verdict = score(row["spec"], row["family"], row["action"], clip)["pass"]
+                if verdict is None:                                   # no rule reads this action
+                    continue
+                spec, moved = canonical_root(row["spec"], clip)
+                if moved.frames < WINDOW:
+                    continue
+                crop = MotionClip(fps=moved.fps, joint_ids=list(moved.joint_ids), rotations=moved.rotations[:WINDOW],
+                                  root_translation=moved.root_translation[:WINDOW], name=moved.name)
+                spec_json = spec.model_dump_json()
+                key = "gen_skel_" + hashlib.sha1(spec_json.encode()).hexdigest()[:16]
+                if key not in skeletons:
+                    names = [joint_text(j) for j in spec.joints]
+                    np.savez_compressed(out / f"{key}.npz", skeleton=skeleton_features(spec),
+                                        graph=graph_distances(spec).astype(np.int16), names=np.array(names),
+                                        spec_json=np.array(spec_json))
+                    skeletons[key] = {"file": str(out / f"{key}.npz"), "joints": len(names), "names": names}
+                name = f"gen_{len(items):06d}.npy"
+                np.save(out / name, clip_features(spec, crop).astype(np.float16))
+                kind = "generated_pass" if verdict else "generated_fail"
+                items.append({"row_id": name[:-4], "kind": kind, "split": "train", "caption": row["prompt"],
+                              "file": str(out / name), "skeleton": key, "family": row["family"], "action": row["action"],
+                              "source_id": "t2-sample"})
+                census.setdefault(row["action"], {"generated_pass": 0, "generated_fail": 0})[kind] += 1
+        log(f"t3 samples: {min(start + 50, len(rows))}/{len(rows)} rows, {len(items)} judged tries ({time.time() - started:.0f} s)")
+    with np.load(features_at / "captions.npz", allow_pickle=False) as known:
+        captions = sorted({i["caption"] for i in items} - {str(t) for t in known["texts"]})
+    with np.load(features_at / "joint_names.npz", allow_pickle=False) as known:
+        names = sorted({n for s in skeletons.values() for n in s["names"]} - {str(t) for t in known["texts"]})
+    empty = np.zeros((0, 512), np.float32)
+    np.savez(out / "extra_text.npz", captions=np.array(captions, dtype=str),
+             caption_embeddings=embed_texts(captions, device) if captions else empty, names=np.array(names, dtype=str),
+             name_embeddings=embed_texts(names, device) if names else empty)
+    summary = {"t2_run": str(t2_run), "checkpoint": checkpoint.name, "rows": len(rows), "tries": tries, "repeat": repeat,
+               "hold_out": list(hold_out), "seed": seed, "judged": len(items),
+               "failed": sum(i["kind"] == "generated_fail" for i in items), "by_action": census}
+    merged = {**index, "feature_cache": str(features_at), "items": [*index["items"], *(items * repeat)],
+              "skeletons": {**index["skeletons"], **{k: {"file": v["file"], "joints": v["joints"]} for k, v in skeletons.items()}},
+              "generated": summary}
+    (out / "index.json").write_text(json.dumps(merged), encoding="utf-8")
+    log(f"t3 samples: {len(items)} judged tries, {summary['failed']} failed ({out})")
+    return summary
+
+
 def caption_pair_metrics(items: list[dict], logits: np.ndarray) -> dict | None:
     clean = {item["file"]: float(logit) for item, logit in zip(items, logits) if item["kind"] == "clean"}
     gaps = [float(logit) - clean[item["match_file"]] for item, logit in zip(items, logits) if item.get("match_file")]
@@ -252,6 +331,7 @@ def caption_pair_metrics(items: list[dict], logits: np.ndarray) -> dict | None:
 class D3Dataset:
     def __init__(self, cache: Path, split: str):
         self.cache = Path(cache)
+        folder = self.cache
         index = json.loads((self.cache / "index.json").read_text(encoding="utf-8"))
         self.cache = Path(index.get("feature_cache", self.cache))
         self.items = [i for i in index["items"] if i["split"] == split]
@@ -262,6 +342,16 @@ class D3Dataset:
         names = np.load(self.cache / "joint_names.npz", allow_pickle=False)
         self.name_index = {str(t): n for n, t in enumerate(names["texts"])}
         self.name_embeddings = names["embeddings"].astype(np.float32)
+        if (folder / "extra_text.npz").exists():               # sentences and joint names of the generator's tries
+            with np.load(folder / "extra_text.npz", allow_pickle=False) as extra:
+                for texts, vectors, index_of, attribute in (
+                        (extra["captions"], extra["caption_embeddings"], self.caption_index, "caption_embeddings"),
+                        (extra["names"], extra["name_embeddings"], self.name_index, "name_embeddings")):
+                    new = [n for n, t in enumerate(texts) if str(t) not in index_of]
+                    for n in new:
+                        index_of[str(texts[n])] = len(index_of)
+                    if new:
+                        setattr(self, attribute, np.concatenate([getattr(self, attribute), vectors[new].astype(np.float32)]))
         with np.load(self.cache / "stats.npz") as data:
             self.mean, self.std = data["mean"].astype(np.float32), data["std"].astype(np.float32)
         self._skeleton: dict[str, dict] = {}
@@ -289,6 +379,17 @@ class D3Dataset:
         item = self.items[i]
         skeleton = self.skeleton(item["skeleton"])
         features = as_mode(np.load(self.cache / item["file"]).astype(np.float32), skeleton["root"], "heading")
+        generated = item["kind"] in GENERATED
+        if generated:
+            # One of the generator's own tries, judged by the exam's rule for what it was asked: that verdict is about
+            # the sentence. Nothing says whether its physics is sound, so the physical output learns nothing from it.
+            failed = item["kind"] == "generated_fail"
+            blank = np.zeros((WINDOW, features.shape[1]), np.float32)
+            return {"x": (features - self.mean) / self.std, "skeleton": skeleton["skeleton"], "graph": skeleton["graph"],
+                    "names": skeleton["names"], "text": self.caption_embeddings[self.caption_index[item["caption"]]],
+                    "has_text": 1.0, "frame_mask": np.ones(WINDOW, np.float32), "bad": blank, "clip_bad": float(failed),
+                    "dense_supervision": False, "bad_physical": blank, "physical_bad": 0.0, "physical_known": 0.0,
+                    "caption_bad": float(failed), "caption_known": 1.0}
         with np.load(self.cache / item["bad"], allow_pickle=False) as data:
             frames, joints = data["frames"].astype(bool), data["joints"].astype(bool)
         if item["kind"] == "clean":
@@ -306,6 +407,7 @@ class D3Dataset:
                 "has_text": 1.0, "frame_mask": np.ones(WINDOW, np.float32), "bad": bad,
                 "clip_bad": float(item["kind"] != "clean"), "dense_supervision": not bool(item.get("match_file")),
                 "bad_physical": physical, "physical_bad": float(item["kind"] not in ("clean", "text_mismatch")),
+                "physical_known": 1.0,
                 "caption_bad": float(wrong_caption), "caption_known": float(item["kind"] in ("clean", "text_mismatch"))}
 
 
@@ -319,7 +421,7 @@ def collate(items: list[dict]) -> dict:
         for b, item in enumerate(items):
             physical[b, :, :item["bad_physical"].shape[1]] = item["bad_physical"]
         out["bad_physical"] = physical
-        for key in ("physical_bad", "caption_bad", "caption_known"):
+        for key in ("physical_bad", "physical_known", "caption_bad", "caption_known"):
             out[key] = np.asarray([i[key] for i in items], np.float32)
     return out
 
@@ -328,6 +430,7 @@ def collate(items: list[dict]) -> dict:
 
 TEXT_DROPOUT = 0.15         # two outputs: the share of training items read without their caption, so the physical
 #                             output also works for a clip that has none
+GENERATED = ("generated_pass", "generated_fail")
 MAX_TOKENS = 60_000         # frames x the batch's largest joint count x items (T2's T3 recipe; a fixed 32 ran out of memory)
 
 
@@ -357,6 +460,20 @@ def _budget_batch(dataset: D3Dataset, rng: np.random.Generator, max_items: int =
         picks.append(i)
         widest = wider
     return picks
+
+
+def two_output_loss(logits, physical, caption, batch: dict):
+    """The loss of a critic with two outputs: physical damage per frame and joint and per clip, where the item says what
+    its physics is, and the caption output where the item says whether the sentence is shown."""
+    import torch
+
+    bce = torch.nn.functional.binary_cross_entropy_with_logits
+    sure = batch["physical_known"]
+    weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None] * sure[:, None, None]
+    known = batch["caption_known"]
+    return ((bce(logits.float(), batch["bad_physical"], reduction="none") * weight).sum() / weight.sum().clamp(min=1)
+            + (bce(physical.float(), batch["physical_bad"], reduction="none") * sure).sum() / sure.sum().clamp(min=1)
+            + (bce(caption.float(), batch["caption_bad"], reduction="none") * known).sum() / known.sum().clamp(min=1))
 
 
 def scores(model, dataset: D3Dataset, device: str, which: str = "clip", text: bool = True) -> np.ndarray:
@@ -441,6 +558,8 @@ def train(cache: Path, run: Path, *, steps: int = 20_000, batch_size: int = 32, 
     cap_memory(20.0, device)
     keep_awake(True)
     train_set, val_set = D3Dataset(cache, "train"), D3Dataset(cache, "val")
+    if not two_outputs and any(item["kind"] in GENERATED for item in train_set.items):
+        raise ValueError("the generator's tries are only for a critic with two outputs")
     val_labels = np.array([i["kind"] != "clean" for i in val_set.items], float)
     model = Critic(dim=dim, depth=depth, heads=heads, use_text=True, two_outputs=two_outputs).to(device)
     ema = copy.deepcopy(model).eval()
@@ -503,10 +622,7 @@ def train(cache: Path, run: Path, *, steps: int = 20_000, batch_size: int = 32, 
             if two_outputs:
                 with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
                     logits, physical, caption = model.parts(batch)
-                dense = bce(logits.float(), batch["bad_physical"], reduction="none")
-                known = batch["caption_known"]
-                loss = (dense * weight).sum() / weight.sum().clamp(min=1) + bce(physical.float(), batch["physical_bad"]) + \
-                    (bce(caption.float(), batch["caption_bad"], reduction="none") * known).sum() / known.sum().clamp(min=1)
+                loss = two_output_loss(logits, physical, caption, batch)
             else:
                 with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
                     logits, pooled = model(batch)
@@ -582,8 +698,9 @@ class Scorer:
         if missing:
             self.embedded.update(zip(missing, embed_texts(missing, self.device)))
 
-    def __call__(self, items: list[tuple]) -> np.ndarray:
-        """``items``: (spec, clip, caption) each. Returns one clip logit per item."""
+    def __call__(self, items: list[tuple], which: str = "clip") -> np.ndarray:
+        """``items``: (spec, clip, caption) each. Returns one clip logit per item; ``which``: "clip" (bad for either
+        reason), "physical" or "caption"."""
         import torch
 
         from text2model_forge.articulation.motion import MotionClip
@@ -620,7 +737,11 @@ class Scorer:
             for chunk in budget_chunks([item["skeleton"].shape[0] for item in prepared]):
                 batch = _to_device(collate([prepared[i] for i in chunk]), self.device)
                 with torch.autocast(self.device.split(":")[0], dtype=torch.bfloat16, enabled=self.device.startswith("cuda")):
-                    _, pooled = self.model(batch)
+                    if which == "clip":
+                        _, pooled = self.model(batch)
+                    else:
+                        _, physical, caption = self.model.parts(batch)
+                        pooled = physical if which == "physical" else caption
                 out[chunk] = pooled.float().cpu().numpy()
         return out
 
@@ -726,6 +847,15 @@ def main() -> None:
     t.add_argument("--eval-every", type=int, default=2000)
     t.add_argument("--two-outputs", action="store_true",
                    help="one output for physical damage and one for a caption the motion does not show")
+    made = sub.add_parser("samples")
+    made.add_argument("--t2-run", type=Path, required=True)
+    made.add_argument("--base", type=Path, required=True)
+    made.add_argument("--out", type=Path, required=True)
+    made.add_argument("--prompts", type=int, default=4000)
+    made.add_argument("--tries", type=int, default=3)
+    made.add_argument("--repeat", type=int, default=3)
+    made.add_argument("--hold-out", default="", help="actions left out, comma separated")
+    made.add_argument("--device", default="cuda")
     g = sub.add_parser("agree")
     g.add_argument("--run", type=Path, required=True)
     g.add_argument("--t2-run", type=Path, required=True)
@@ -738,6 +868,10 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "build":
         build(args.d3, args.release, args.cache, workers=args.workers, device=args.device)
+    elif args.command == "samples":
+        print(json.dumps(generated_samples(args.t2_run, args.base, args.out, prompts=args.prompts, tries=args.tries,
+                                           repeat=args.repeat, device=args.device,
+                                           hold_out=tuple(a for a in args.hold_out.split(",") if a)), indent=1))
     elif args.command == "balance-captions":
         print(json.dumps(balance_captions(args.base, args.out), indent=1))
     elif args.command == "train":

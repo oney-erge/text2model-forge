@@ -180,3 +180,97 @@ def test_two_output_training_reads_some_items_without_their_caption_and_skips_th
     monkeypatch.setattr(t3_d3, "TEXT_DROPOUT", 0.0)
     t3_d3.train(cache, tmp_path / "read", two_outputs=True, **{**OPTIONS, "steps": 2, "eval_every": 2})
     assert all(text.all() for text, _ in seen) and any(known.any() for _, known in seen)
+
+
+def _generated_cache(root: Path) -> Path:
+    """The swap cache plus two of the generator's tries stored elsewhere, as ``generated_samples`` writes them."""
+    (root / "base").mkdir()
+    cache = _swap_cache(root / "base")
+    store = root / "tries"
+    store.mkdir()
+    rng = np.random.default_rng(5)
+    width = SKELETON_CHANNELS if isinstance(SKELETON_CHANNELS, int) else len(SKELETON_CHANNELS)
+    skeleton = rng.random((JOINTS, width)).astype(np.float32)
+    skeleton[:, 6] = np.arange(JOINTS)
+    np.savez(store / "gen_skel.npz", skeleton=skeleton, graph=np.zeros((JOINTS, JOINTS), np.int16),
+             names=np.array([f"new joint {j}" for j in range(JOINTS)]), spec_json=np.array("{}"))
+    np.savez(store / "extra_text.npz", captions=np.array(["a jump"]), caption_embeddings=rng.random((1, 512)).astype(np.float32),
+             names=np.array([f"new joint {j}" for j in range(JOINTS)]), name_embeddings=rng.random((JOINTS, 512)).astype(np.float32))
+    index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
+    for name, kind in (("good", "generated_pass"), ("weak", "generated_fail")):
+        np.save(store / f"{name}.npy", rng.normal(size=(t3_d3.WINDOW, JOINTS, 12)).astype(np.float16))
+        index["items"].append({"split": "train", "kind": kind, "file": str(store / f"{name}.npy"), "skeleton": "gen",
+                               "caption": "a jump", "row_id": name})
+    index["skeletons"]["gen"] = {"file": str(store / "gen_skel.npz"), "joints": JOINTS}
+    index["feature_cache"] = str(cache)
+    (store / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    return store
+
+
+def test_a_try_of_the_generator_teaches_the_caption_output_and_never_the_physical_one(tmp_path) -> None:
+    # 20 December: the critic could not tell T2's passing tries from its failing ones (its pick passed 53%, chance 50%).
+    from forge_motion.train import _to_device
+
+    data = t3_d3.D3Dataset(_generated_cache(tmp_path), "train")
+    by_kind = {item["kind"]: data[n] for n, item in enumerate(data.items)}
+    good, weak, pop = by_kind["generated_pass"], by_kind["generated_fail"], by_kind["pop"]
+    assert (good["caption_bad"], weak["caption_bad"], good["caption_known"], weak["physical_known"]) == (0.0, 1.0, 1.0, 0.0)
+    assert pop["physical_known"] == 1.0 and good["x"].shape == (t3_d3.WINDOW, JOINTS, 12)
+    batch = _to_device(t3_d3.collate([weak, pop]), "cpu")
+    shape = batch["bad"].shape
+    torch.manual_seed(0)
+    dense, physical, caption = torch.randn(shape), torch.randn(2), torch.randn(2)
+    base = t3_d3.two_output_loss(dense, physical, caption, batch)
+    moved_dense, moved_physical = dense.clone(), physical.clone()
+    moved_dense[0] += 5.0                                                   # the try's physical outputs: no say
+    moved_physical[0] += 5.0
+    assert torch.allclose(t3_d3.two_output_loss(moved_dense, moved_physical, caption, batch), base)
+    moved_caption = caption.clone()
+    moved_caption[0] -= 5.0                                                 # its caption output: called fine, it failed
+    assert t3_d3.two_output_loss(dense, physical, moved_caption, batch) > base
+    moved_physical = physical.clone()
+    moved_physical[1] -= 5.0                                                # the damaged real clip still teaches physics
+    assert t3_d3.two_output_loss(dense, moved_physical, caption, batch) > base
+
+
+def test_tries_train_a_two_output_critic_and_are_refused_by_a_one_output_one(tmp_path) -> None:
+    cache = _generated_cache(tmp_path)
+    t3_d3.train(cache, tmp_path / "two", two_outputs=True, **{**OPTIONS, "steps": 2, "eval_every": 2})
+    with pytest.raises(ValueError, match="two outputs"):
+        t3_d3.train(cache, tmp_path / "one", **{**OPTIONS, "steps": 2, "eval_every": 2})
+
+
+def test_the_generators_tries_are_judged_by_the_rule_and_kept_apart_from_held_out_actions(tmp_path, monkeypatch) -> None:
+    from text2model_forge.articulation.motion import MotionClip
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    (tmp_path / "base").mkdir()
+    base = _swap_cache(tmp_path / "base")
+    spec = make_rig("humanoid", seed=2)
+    rest = MotionClip.rest(spec)
+    clip = MotionClip(fps=30, joint_ids=list(rest.joint_ids), rotations=np.repeat(rest.rotations[:1], t3_d3.WINDOW, axis=0),
+                      root_translation=np.repeat(rest.root_translation[:1], t3_d3.WINDOW, axis=0), name="try")
+    rows = [{"spec": spec, "skeleton": "s", "prompt": f"A person does {action}.", "action": action, "family": "humanoid",
+             "loop": False, "props": None} for action in ("jump", "wave", "turn", "dance")]
+    monkeypatch.setattr("forge_motion.train.load_generator",
+                        lambda run, checkpoint, device: (None, {"cache": str(tmp_path)}, None, Path("best.pt")))
+    monkeypatch.setattr("forge_motion.dpo._prompts", lambda cache, split, n, rng: rows)
+    monkeypatch.setattr("forge_motion.dpo._sample",
+                        lambda model, meta, stats, chunk, seeds, device, cache: [[(None, clip) for _ in seeds] for _ in chunk])
+    verdicts = {"jump": True, "wave": False, "turn": True, "dance": None}      # no rule reads a dance
+    monkeypatch.setattr("forge_motion.exam_rules.score", lambda spec, family, action, clip: {"pass": verdicts[action]})
+    monkeypatch.setattr("forge_motion.data.embed_texts", lambda texts, device="cpu", **kw: np.zeros((len(texts), 512), np.float32))
+    out = tmp_path / "made"
+    summary = t3_d3.generated_samples(tmp_path / "t2", base, out, tries=2, repeat=3, hold_out=("turn",), device="cpu",
+                                      log=lambda _: None)
+    assert summary["judged"] == 4 and summary["failed"] == 2 and "turn" not in summary["by_action"]
+    data = t3_d3.D3Dataset(out, "train")
+    made = [item for item in data.items if item["kind"] in t3_d3.GENERATED]
+    assert len(made) == 12 and {item["action"] for item in made} == {"jump", "wave"}        # each listed three times
+    assert {item["kind"] for item in made if item["action"] == "wave"} == {"generated_fail"}
+    assert all(item["split"] == "train" for item in made)
+    index = next(n for n, item in enumerate(data.items) if item["kind"] == "generated_fail")
+    assert data[index]["caption_bad"] == 1.0 and data[index]["x"].shape[0] == t3_d3.WINDOW
+    assert len(t3_d3.D3Dataset(out, "val")) == len(t3_d3.D3Dataset(base, "val"))             # the exam sets are untouched
+    with pytest.raises(ValueError, match="not empty"):
+        t3_d3.generated_samples(tmp_path / "t2", base, out, device="cpu", log=lambda _: None)
