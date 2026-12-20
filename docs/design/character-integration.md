@@ -1,12 +1,14 @@
 # Character integration and acceptance tests
 
-The [project plan](../plan.md) gives the priorities. These instructions cover S0, S7, S8, S10 through S12 and the program editor (PE). The [model comparison](model-comparison.md) covers the generation experiments. Use [the training instructions](training-experiments.md) for P5 and P6.
+Start with [the grounded walk](editable-assets.md#first-assignment) and follow the [work queue](../plan.md#work-queue) for the remaining assignments. Use this file for the original S0, S7, S8, S10 through S12 and program editor (PE) experiments. Use the [model comparison](model-comparison.md) for the generation experiments and [the training instructions](training-experiments.md) for P5 and P6.
 
 ## Start here
 
+For the G1 editor and G3 equipment assignments, keep the original comparison available as a control.
+
 1. Record the current commit, worker versions and resolved profile. Work in a separate checkout with its own output directory. Check for active training and Studio jobs before reserving the GPU. Use copies of the saved inputs. Never change a run under review.
 2. Reproduce [the six character versions](../asset-language.md#the-editable-character). Run the Blender test, then the Unity test on a machine with an active Editor licence. If Unity stops before import, record the error and continue with the isolated geometry comparison.
-3. Complete the equipment test below first. One person can implement this while another checks the saved geometry on the CPU. The third independent task is freezing the evaluation splits. Defer a new training run until the controls and labels exist.
+3. For G3, complete the equipment test while another worker checks the saved geometry on the CPU. Keep the reserved evaluation subjects separate. Defer new grip training until the controls and labels exist.
 4. Write one result directory per attempt with the program, parent revision, hashes of every input, settings, actual worker request, outputs, per-frame measurements and renders. Include wall time, device and host memory, exit status, and the first failure. Use the actual GLB in every final check. Keep failed attempts in the comparison.
 5. At handoff, update the corresponding row in the plan. Include the code revision, input and result directory, command, numerator and denominator, worst frame and unresolved decision. Never change a measurement threshold to make the example pass.
 

@@ -2,7 +2,39 @@
 
 Suppose the wizard raises his staff and then walks slowly. To see how well this worked, we need the location of the staff, the distance from its grip to the hand, the order of the two movements and the walking speed. A convincing video can still show a staff slipping out of the wizard's hand.
 
-In [P5 and P6](../plan.md#training-and-hugging-face), P5 covers measurements and training, and P6 covers the benchmark, packages and release checks. Record results and decisions in the [training log](../training-log.md). The pilot sizes, budgets and continuation rules below are proposals to freeze before collecting results. The first table gives the measurements on saved runs.
+In [P5 and P6](../plan.md#training-and-hugging-face), P5 covers measurements and training, and P6 covers the benchmark, packages and release checks. Record results and decisions in the [training log](../training-log.md). Keep the recipe and scorer frozen for each paired comparison. The [product tests](editable-assets.md#deciding-what-generalizes) use their own reserved subjects.
+
+## Existing pilot
+
+On 19 December the separate training checkout had finished the four T1 runs, started the first T2 wording run and queued the matched T3 comparison. Check current files for changes to this schedule. The standalone commands in this document reproduce individual experiments in a fresh directory. Repeating them alongside the queue would duplicate work.
+
+Use PowerShell on the training machine for this read-only check. The two roots are local conventions. If a folder is absent, locate the active study from its launch record before assuming the queue is idle.
+
+```powershell
+$q = Join-Path $HOME 't2mf-native/train/m4-queue'
+$p = Join-Path $HOME 't2mf-p5/train/p5-pilot-01'
+Get-Content "$q/p5.log" -Tail 6
+Import-Csv "$p/gpu-time.csv" | Select-Object job, seconds, outcome
+Get-ChildItem "$p/t2-*/train.log" | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 1 }
+Get-ChildItem "$p/t2-*/audit.json","$p/t3-*-final/t3_eval.json" -ErrorAction SilentlyContinue
+```
+
+Match each job in `p5_jobs.json` to its state in `p5_state.json`, pinned checkout, settings, training log and exam. Compare the code revisions as well as the command lines. Different queue entries can use different checkouts. Verify that any timing or power control changes leave sampling and optimization unchanged before interpreting a pair. Count actual device time from the ledger and the open attempt separately. A missing exam means the result is pending.
+
+| Study | Evidence on 19 December | Next decision |
+| --- | --- | --- |
+| T1, paired control and damaged copies | Training log at `15453ba` and `t1-warrior-ten-samples.json`. At 4,000 steps each of the four runs failed the joint sword and body screen on all ten point samples of one warrior. | Keep the original screen. Review the labels and checkpoint selection before another T1 run. |
+| T2, original and expanded wording | The scheduled comparison uses two seeds, 40,000 steps and compilation in both arms. Each completed exam should produce `audit.json`. | Check that both exams used the same weights within each run. Apply the paired wording rule in P5.2. Only then decide on long training. |
+| T3, original and balanced captions | The queue specifies the same 30,000 steps and architecture in both arms. No new paired verdict at this checkpoint. | Compare fixed last steps on the same swapped cache and reference clips. Review physical errors and sentence matching independently. |
+| Grip prediction | The 20 GPU hour allowance covers a separate study. The measurement and dataset still need implementation. | Verify known sockets in G3 first. Only fund a learned fit if correct bindings work and inferred bindings fail on unseen imports. |
+
+For T1, check the training log on `work/p5-training` if its entries have not yet reached this checkout. The old screen counts every non-skin prediction on a body point as an error. Most of these predictions on the warrior were mounted parts. Counting only held predictions would change the result to 35 passing readings out of 40. This change of definition would leave the original failures in place and still cover only one asset.
+
+1. Have the reviewer mark skin, joint-mounted plates, cloth and held equipment on separate meshes. Inspect the labels against posed renders. Decide how the reader should treat each class and record a new metric version if the definition changes. Rescore both controls and both variants. Keep the original results alongside them.
+2. Preselect the point draws and average them per mesh. Report the range. Separate repeated measurements of one mesh from independent body families. Reserve unseen fused imports before changing the reader.
+3. For a future comparison, propose the existing 70% weapon recall requirement as a minimum for checkpoint eligibility on validation statues, alongside the 10% body error limit. Lock this decision before training. If no checkpoint qualifies, report that. Select without warrior feedback. Keep the 50% warrior sword and 10% body checks and apply them to unseen imports separately.
+
+The paired T1 changes through `1348c1e` and the T3 trainer changes in `7d2f5d2` belong to the training branch. Integrate them on an idle checkout with their tests and log. Verify the motion environment supplies SciPy for the new T1 augmentation or isolate that dependency before distributing it. Leave pinned jobs on their original code and run only one heavy job on the GPU at a time.
 
 ## First assignment, CPU only
 
@@ -11,12 +43,12 @@ the fixture hashes and a short list of missing inputs or conflicting queue entri
 No source conversion, model access, training or publication is needed to check the saved results. A missing archive
 blocks that comparison only. Record its path and continue the independent checks.
 
-| Task | Available today | Needed to proceed |
+| Task | Original audit input | Needed to reproduce or extend it |
 | --- | --- | --- |
-| T1 anatomy | One seed-zero D4 baseline and the welded statue check | Forward the training seed, retain validation checkpoints and add degradation fixtures for the paired study. |
+| T1 anatomy | One seed-zero D4 baseline and the welded statue check | Use the paired implementation and the reader decision above for a new comparison. |
 | Grip pilot | Authored rigid attachments, GLB preview and undo | Build the grip dataset, fit, evaluator and timed trainer described under P5.1. No grip training command exists yet. |
 | T2 | CPU release cache, trainer, raw and wording exams | Approved source snapshot, exam fixtures, CLIP and a free GPU slot for the training example. |
-| T3 | Caption swaps and scoring on a saved model | Add seed, pause, resume and power controls to the D3 trainer. The historical comparison is diagnostic. |
+| T3 | Caption swaps and scoring on a saved model | Verify the trainer controls on the selected branch. The historical comparison is diagnostic. |
 | P6 | Local verification, T2 export and scorer | A clean selected run, rights review, reproducible installation and separate owner release decisions. |
 
 ### Verification on saved runs
@@ -137,13 +169,9 @@ Invoke-ForgeExperiment scripts/motion_release_audit.py --t1 "$work/t1-control-0"
 
 The recipe samples 4,096 points, batch 32, learning rate 0.0004, warmup 200 steps, validation every 500 and warrior checks every 1,000. Inspect `train.log`, `REPORT.md`, `exam/summary.json` and the labeled surfaces for the checkpoint with the lowest validation loss. Read the step from `best.pt` because the final report can label an earlier checkpoint with the last training step.
 
-For the paired study, forward `args.seed` in [run_recipe](../../resources/training/forge_motion/t1_d4.py)
-and save a checkpoint and both validation errors at every selection step. Fix validation subsets and centers
-across seeds. Isolate the warrior check's call to `torch.manual_seed(0)` from training and test pause and resume
-against an uninterrupted run. The current T1 checkpoint saves NumPy state only for randomness.
-The current CLI will silently train seed zero twice if given seeds 0 and 1.
+For paired reproduction, check seed forwarding in [run_recipe](../../resources/training/forge_motion/t1_d4.py) and the actual saved seeds. The earlier implementation could train seed zero twice. Verify common validation subsets, isolation of the warrior check's random state, retained checkpoints and recovery against an uninterrupted run. Use the [existing pilot](#existing-pilot) to identify the branch and pending decisions.
 
-For the next run, keep architecture and sampling fixed and add training copies with fused handles, missing edges and clothing in contact with the weapon. Give the control equal draws of the originals. Among validation checkpoints with body false rigidity at or below 10%, maximize strict held weapon recall and break ties by lower validation loss. Require at least 70% held-out weapon recall, at least 50% warrior sword recall and at most 10% warrior body error. This means the checkpoint at step 2,000 fails because it freezes more than half the body despite finding enough of the sword. The warrior is a development example. Repeat the two warrior limits on unseen fused imports and publish every failure.
+The paired study held architecture and sampling fixed and added training copies with fused handles, missing edges and clothing in contact with the weapon. Give the control equal draws of the originals. Among validation checkpoints with body false rigidity at or below 10%, maximize strict held weapon recall and break ties by lower validation loss. A checkpoint needs at least 70% weapon recall on held-out statues because a low body error alone can favor a model that overlooks the weapon. On the development warrior the model must find at least 50% of the sword while misclassifying at most 10% of the body. This prevents a model from passing by treating the person and weapon as a single rigid object. Repeat the two warrior limits on unseen fused imports and publish every failure.
 
 ### Grip pilot to implement
 
@@ -172,7 +200,7 @@ source and version. These are proposed outputs for the missing implementation.
 
 ## P5.2. T2 on new wording and new bodies
 
-Use the 29.9M model with 120 frames at 30 fps, width 384, depth 6, six heads, world root coordinates and warmup of 1,000 steps. The example trains a 40,000-step control without the compilation used in the archived 130,000-step run. Keep compilation identical across arms and verify Triton locally before enabling it.
+Use the 29.9M model with 120 frames at 30 fps, width 384, depth 6, six heads, world root coordinates and warmup of 1,000 steps. The standalone 40,000-step example omits compilation. To reproduce the scheduled comparison, use its saved arguments including `--compile` for both arms. Keep compilation identical and verify Triton locally before enabling it.
 
 Check all the `t2-any` entries in [RECIPES](../../resources/training/forge_motion/go.py). The snapshot needs
 the source manifests, splits, status receipts and files, `train/exam-set-v1` including the frozen rigs and open
@@ -272,11 +300,7 @@ is in the snapshot, the swap seed is 42 and all splits have swaps. Compare sourc
 retain the two index hashes. Check clean real motion in validation and test before calibrating. A rebuild with
 `t3_d3 build` can skip missing clips or captions, so reconcile its census with the selected manifest first.
 
-**Training blocked.** The [T3 CLI](../../resources/training/forge_motion/t3_d3.py) currently uses seed zero and
-lacks the pause and power options. Its `latest.pt` contains only moving average weights, metadata and the step.
-Implement seed forwarding, full optimizer and random state recovery, the power guard and a tested pause path.
-The intended existing arguments are `train --cache $base --run $critic --steps 30000 --dim 384 --depth 6 --heads 6 --device cuda`.
-Repeat with the swap cache and a different run name for both seeds after the controls work.
+The [T3 CLI](../../resources/training/forge_motion/t3_d3.py) at the original language baseline lacked seed, pause and power controls. The [training branch](#existing-pilot) added them. On the chosen checkout verify the saved seed, full optimizer and random state recovery, power guard and tested pause path before scheduling any new comparison. Use the saved arguments for both seeds and both caches with a different run name each time.
 
 The trainer selects by aggregate AUROC on the original cache and by the average of physical AUROC and caption
 accuracy on the balanced cache. Compare the fixed last step of both runs on the same balanced cache. Stage
@@ -311,13 +335,13 @@ Calibrate at the 95th percentile of clean real validation scores for each model.
 
 | Decision | Budget for two recipes and two seeds | Basis |
 | --- | --- | --- |
-| T1 control and degradation | 24 minutes | About 6 minutes per 4,000 steps previously. The baseline above counts as one of the four runs if its settings and data match. |
+| T1 control and degradation | 25 minutes recorded | The four completed training entries total 1,505.1 seconds in the pilot ledger. Exclude them from remaining time. |
 | Grip pilot including its timing run | [20 hours total](model-comparison.md#an-experiment-limited-to-20-gpu-hours) | Up to one hour of timing comes out of the two hours for controls. Reuse matching T1 results and count only new GPU time. |
 | T2 control and one variant | About 6.2 hours at 40,000 steps, then about 20 hours if both advance to 130,000 from scratch | About 5 active hours per long run. The shorter schedule includes its own decay. |
 | T3 original and balanced | About 4.6 hours | About 69 minutes per 30,000 steps. |
 
-The T1, short T2 and T3 training estimates add to about 11.2 hours, separate from the 20 hour grip cap.
-The longer T2 comparison would add about 20 more. These estimates exclude GPU exams and rendering outside
+The original short T2 and T3 estimates total about 10.8 hours before subtracting completed jobs. Keep these separate from the 20 hour grip cap.
+Allow about 20 more hours for the longer T2 comparison if the pilot warrants it. These estimates exclude GPU exams and rendering outside
 the grip pilot. Time the first 500 steps during a scheduled run and update the estimate. Stop after the first
 comparison if its continuation rule fails. A single 20 hour allocation for grips gives no additional GPU time
 for these studies.

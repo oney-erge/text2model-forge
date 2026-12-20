@@ -1,12 +1,37 @@
 # Text2Model Forge plan
 
-Updated 19 December 2026. The repository has one plan, with the dated measurements and prior decisions kept in the December record.
+I want to describe a character, change its clothes or equipment and tell it how to move. If I replace its sword with a mace after watching the walk, I want to keep the face and the walk. I also want to open the previous version in the game.
+
+**Start with G0.** Run the [two-second walk](design/editable-assets.md#first-assignment) on the CPU. The program accepts this edit today and the dragon preview refuses it. Carry the requested action and target through the compiler and measure the feet in the resulting GLB. The [work queue](#work-queue) sets the order for the rest of the application.
+
+Use the hybrid method for development. Keep the Old Forge method, the new language method and their original examples available separately. The default in Studio stays in place while the comparison is open. The training queue runs independently.
+
+## Work queue
+
+For the 19 December 2026 revision, use the [execution design](design/editable-assets.md) for the contracts, controls and evidence. The [earlier work orders](#work-orders-19-december) supply the component tests. Use one change and one result for an overlapping assignment.
+
+| ID and dependency | Work on the same saved asset | Evidence to close the assignment |
+| --- | --- | --- |
+| G0, ready on the CPU | [Compile a walk](design/editable-assets.md#first-assignment) with an arbitrary phase name. Keep the verb, part, time and contact requirements through playback. | The grounded edit passes the independent foot check. Both earlier flights retain their original checks. Unsupported instructions give a reason and leave the parent selected. |
+| G1, after G0 | [Connect the program to Studio](design/editable-assets.md#one-editable-asset). Use the hinged chest and the armoured character. Reuse PE, S11 and S12. | Color, swap, retime, append and undo survive a restart. Two clients editing the same parent cannot silently overwrite each other. Each accepted change names its actual output. |
+| G2, after G0 | [Transfer the movement](design/editable-assets.md#movement-on-another-body) to another rig using P4. Start with the existing skinned model. Then try an independently generated body. | Walk alone and walk, take off, fly, land and walk again on a different skeleton. Preserve the existing surface and clips. Report manual and automatic mapping separately. |
+| G3, after G1 | [Build from a picture](design/editable-assets.md#from-a-picture-to-editable-parts). Use S0, S2 through S7, S9 through S12, P2, R2 and R3 as applicable. | A new warrior and mage each retain the approved design through a prop swap and a local color edit. No duplicated weapon, bent shaft or lost hand. Check the face on the delivered file. |
+| G4, after G1 and G2 | [Compose actions](design/editable-assets.md#actions-and-physical-behavior) with S1, S8, R5 and P3. Apply the same actions to the G3 bodies as they arrive. | Trigger independent clips, loop and transition in either root mode. A chest opens about its hinge, a shield stays mounted and cloth moves without pulling the arm. Test a robot and a different quadruped. |
+| G5, after G1 | [Connect the text editor and optimizer](design/editable-assets.md#text-and-repairs) to supported operations. Add G2 to G4 capabilities as each passes. | Unseen wording produces the requested change in the output or an explicit refusal. Compare the planner with fixed choices at equal cost. Record unintended changes and failures. |
+| G6, start with the G1 files | [Import and play](design/editable-assets.md#engine-playback) in Unity, then Unreal. Finish with the G2 to G5 outputs. | Reopen a clean project, trigger actions, change equipment, reload and undo. Provide an import report and playback from each tested engine. |
+| G7, reserve cases alongside G0, score after G1 to G6 | [Test transfer and decide defaults](design/editable-assets.md#deciding-what-generalizes) alongside P0. | Publish the comparison internally with failures, unsupported requests, human interventions and cost. Decide per capability. Retain the old route for regressions. |
+
+G1 and G2 can proceed in parallel once the phase contract is fixed. Reserve the G7 families and prompts before tuning and use the existing replay files only for development. The engine worker can prepare the import project and the image worker can check the supplied picture path now. Neither needs to write to the training checkout.
+
+For P5, [check the current jobs](design/training-experiments.md#existing-pilot) and keep the T2 and T3 comparisons running independently of the pending T1 label decision. The proposed grip study still needs a CPU measurement and a reason to train. P6 covers publication separately for each model.
+
+## Reference
 
 | To find | Open |
 | --- | --- |
 | Build the dragon, edit its speed or swap the warrior and mage weapons | [Independent preview commands](asset-language.md#dragon-flight) and [results](design/character-integration.md#separate-experiments) |
 | Compare the warrior and mage, then isolate the weapon error | [Two methods and the grip test](design/character-integration.md#warrior-and-mage) |
-| First CPU assignment, required inputs and blockers before any training | [Start the audit](design/training-experiments.md#first-assignment-cpu-only) |
+| Reproduce the training audit on a new snapshot | [CPU checks](design/training-experiments.md#first-assignment-cpu-only) |
 | Run the editable character and check the export | [Forge programs and the armoured biped](asset-language.md#the-editable-character) |
 | Worker instructions, assigned files, outputs and stop conditions | [Character integration](design/character-integration.md) |
 | Model sizes, memory, data sources and the 20 GPU hour pilot | [Model comparisons](design/model-comparison.md) |
@@ -26,21 +51,23 @@ Code comments that cite "plan §…" mean these files; section numbers and title
 
 A game developer describes an asset or supplies a drawing, makes changes in everyday language and imports the result into a game. The asset may be static, have moving parts like a chest or have a skeleton like a person, animal or robot.
 
-For example, the user changes a sword to a mace, makes a cape red and asks for a slower walk followed by a jump. The face, body, unrelated materials and other clips should remain the same. The previous version should still open. Test the result after import in one game engine, starting with the existing Unity smoke project.
+Choose the construction method for each part of the asset independently. For a character with a detailed textured body from a drawing, attach the weapon at its grip and bind the cape to the shoulders. A chest needs a pivot, while a static crate needs no skeleton or motion. Once Forge can identify the required parts, joints and contacts, the same program should work on another model.
 
 Keep the approved drawing with the whole outfit as the design reference. Derive the empty-handed body view and separate drawings of equipment from that design. A single drawing does not show the back of a shield or a hidden hand. Record which surfaces were inferred. When a supplied picture still shows the weapon, remove it from the construction view before attaching a separate one.
 
 The [experimental language](asset-language.md) names parts, their physical behavior, the features to preserve and the actions in order. D0 owns the full spec, D1 the accepted picture and D2 the corresponding 3D surface. D3 prepares a working mesh, D4 through D6 bind its skeleton, D7 makes motion and D8 handles surface work. D9 and D10 must measure the actual assembly. A release still needs the existing human and lineage checks.
 
+The practical test is a new body and a new instruction after the implementation is frozen. Normal use should require no code, joint numbers, per-character prompt, hand-placed landmarks or edits in Blender. Report separately when the user supplied a missing landmark, when the program needed a new solver and when the requested action remained unsupported.
+
 ## What works on 19 December 2026
 
 In the [two new trials](design/character-integration.md#warrior-and-mage), Old Forge preserved more of the drawings. Both weapons bent when the walk was applied. The new language kept both weapons rigid using hand-built parts and calculated walks. It takes a program as input and has no image reader.
 
-The [hybrid trial](design/character-integration.md#separate-experiments) now splits two textured TRELLIS.2 characters and swaps weapons without changing their walks. A geometry rule proposed both development grips but declined all six older meshes. The separate dragon trial reuses one saved body for two flight timings. Keep these optional. Neither experiment changes the Studio defaults.
+The [hybrid trial](design/character-integration.md#separate-experiments) now splits two textured TRELLIS.2 characters and swaps weapons without changing their walks. A geometry rule proposed both development grips but declined all six older meshes. The separate dragon trial reuses one saved body for two flight timings. Both experiments remain optional with the existing Studio defaults.
 
-Next compare an empty-handed reconstruction with the split mesh and measure missing hands and hidden surfaces. Test angled grips and negative examples before relying on any automatic proposal. Map a second winged skeleton and measure landing contact before claiming transfer. Keep the existing CPU audit and 20 GPU hour grip study separate from the previews.
+The dragon uses a purpose-built surface, skeleton and calculated motion. Changing the cruise rate changes the motion. Changing the words alone can leave the pose tracks identical. The handoff from `Program.performance` to `MotionProgram` keeps phase names and times but loses each verb and target. Test the motion handoff separately from the direct flight preview in G0 because the latter reads the original phases.
 
-Start with the [armoured biped](asset-language.md#the-editable-character). The local model selected a design from a small set of parts. The new compiler built the geometry, joints, materials and motion directly from the program. The original and five edits produced six GLBs. Repeating the model calls reproduced the six files byte for byte on this machine. Replaying the stored programs also recovered all six versions.
+For the [armoured biped](asset-language.md#the-editable-character), the local model selected a design from a small set of parts. The new compiler built the geometry, joints, materials and motion directly from the program. The original and five edits produced six GLBs. Repeating the model calls reproduced the six files byte for byte on this machine. Replaying the stored programs also recovered all six versions.
 
 The cape changed color, a mace replaced the sword, the walk slowed down, a jump followed the walk and the helmet gained spikes. Blender replayed 966 samples across the same six GLBs that played in the browser. The Unity project and both scripts are ready for the import test. On this machine the Editor returned 198 before import because the licence was inactive.
 
@@ -93,7 +120,7 @@ Use [the release audit](../scripts/motion_release_audit.py) on the actual index,
 
 | Track | Current evidence and remaining gap | Next experiment and budget reference |
 | --- | --- | --- |
-| T1 anatomy | Best by held-out weapon recall, 91.43%. On the fused warrior, 0% sword and 100% false rigid body. Step 2,000 found 57.11% of the sword but flagged 53.85% of the body. The target is at least 50% and at most 10%. | For imported meshes, select checkpoints on both errors and an abstention rate. Keep made parts as ground truth. A prior 4,000 steps took roughly 6 minutes. Data preparation is the main uncertainty. |
+| T1 anatomy | In the [paired pilot](design/training-experiments.md#existing-pilot), all four final models failed the warrior test across ten point samples each. Most of the misclassified body points were labeled as mounted parts. | Review armor labels and the checkpoint rule before more training. Use T1 for uncertain imports. Preserve known parts directly. |
 | T2 motion | Long run at 130,000 steps passed 44/52 known cases and 83/156 new wording cases. It needs 2 and 11 more respectively. Of 110 trials in the rig cohort, 47 passed, 8 failed and 55 need visual review. | Freeze human paraphrases, unseen motion families and generated rigs. Separate normalization and contact changes from caption augmentation. Use two seeds and the same scorer. The earlier long run took roughly 5 active hours. |
 | T3 critic | R6b test AUROC 0.9389 and clean false alarms 8.84%. Targets 0.95 and 5%. It selected 80/142 captions. Matched training improved this to 127/142 while aggregate AUROC dropped to 0.8583. | Separate motion quality and sentence agreement. Include smooth wrong actions, order, speed and hand mistakes. Recheck under a shared threshold policy. An earlier 30,000 steps took roughly 69 minutes. |
 | Creature dataset and exam | 7,966 rows. Only 14 of 1,025 test rows had an unseen movement ID, rig ID and primary caption together. Those rows cover two movements. | Keep the retargeting split, add a blind language and motion split, check source ancestry, rights and credit, then publish the data with the scored examples and evaluator. |
@@ -103,6 +130,8 @@ The T2 reader estimate of 112/156 combines parsed requests with known case outco
 The staged T2 submission is still at 50,000 steps with a different training manifest. Keep it separate. Rebuild weights, statistics, wheel, Space, scorer and examples from one selected checkpoint. Verify installation and sample playback offline for each model before deciding on its release. Training times above describe prior runs and exclude the work to collect and review data. The owner controls publication.
 
 ## Work orders, 19 December
+
+Use the [work queue](#work-queue) to set priorities and keep these IDs for older runs and issue references. An old order stays open until its own acceptance check passes. A successful preview closes none of the Studio checks by itself.
 
 | Order | Work | Acceptance |
 | --- | --- | --- |

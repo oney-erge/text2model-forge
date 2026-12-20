@@ -4,9 +4,13 @@ When the color of a shield changes, the part keeps its name and the same attachm
 
 This is an experimental interface to the existing [part and motion contracts](../src/text2model_forge/articulation/contracts.py). Its commands produce proposals and local previews. They have no access to Studio approvals or release confirmation.
 
+The [work queue](plan.md#work-queue) links each assignment to its [execution design](design/editable-assets.md), including the proposed Studio connection, reusable actions and engine tests.
+
 ## Dragon flight
 
 The [dragon program](../examples/asset-language/flight/dragon.forge) declares a body, a pair of wings and five actions. The program supplies the order, durations, rates and material colors. The [body](../src/text2model_forge/asset_language/drake_form.py), [wings](../src/text2model_forge/asset_language/flight_wing.py) and [motion](../src/text2model_forge/asset_language/flight_motion.py) each have their own implementation. This is an original procedural model. There is no image input, learned motion or borrowed animation clip in this example.
+
+The solver reads the action, time and rate while the words in quotes record the request. A [walk by itself](design/editable-assets.md#first-assignment) is a valid program edit that this preview currently refuses. The full example produces one continuous clip whose five phases still need separate controls for gameplay.
 
 With the development environment active, use a new directory for every run. The simplest preview is
 
