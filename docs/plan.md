@@ -4,6 +4,7 @@ Updated 19 December 2026. The repository has one plan, with the dated measuremen
 
 | To find | Open |
 | --- | --- |
+| Build the dragon, edit its speed or swap the warrior and mage weapons | [Independent preview commands](asset-language.md#dragon-flight) and [results](design/character-integration.md#separate-experiments) |
 | Compare the warrior and mage, then isolate the weapon error | [Two methods and the grip test](design/character-integration.md#warrior-and-mage) |
 | First CPU assignment, required inputs and blockers before any training | [Start the audit](design/training-experiments.md#first-assignment-cpu-only) |
 | Run the editable character and check the export | [Forge programs and the armoured biped](asset-language.md#the-editable-character) |
@@ -35,7 +36,9 @@ The [experimental language](asset-language.md) names parts, their physical behav
 
 In the [two new trials](design/character-integration.md#warrior-and-mage), Old Forge preserved more of the drawings. Both weapons bent when the walk was applied. The new language kept both weapons rigid using hand-built parts and calculated walks. It takes a program as input and has no image reader.
 
-Next, keep the complete picture for comparison, reconstruct the empty-handed body and attach each weapon as a separate mesh. Run the same walk with the same body and change only the attachment. Compare skeleton fitting separately. Start the CPU audit in parallel. The 20 GPU hour pilot needs a working grip trainer and frozen data before training starts.
+The [hybrid trial](design/character-integration.md#separate-experiments) now splits two textured TRELLIS.2 characters and swaps weapons without changing their walks. A geometry rule proposed both development grips but declined all six older meshes. The separate dragon trial reuses one saved body for two flight timings. Keep these optional. Neither experiment changes the Studio defaults.
+
+Next compare an empty-handed reconstruction with the split mesh and measure missing hands and hidden surfaces. Test angled grips and negative examples before relying on any automatic proposal. Map a second winged skeleton and measure landing contact before claiming transfer. Keep the existing CPU audit and 20 GPU hour grip study separate from the previews.
 
 Start with the [armoured biped](asset-language.md#the-editable-character). The local model selected a design from a small set of parts. The new compiler built the geometry, joints, materials and motion directly from the program. The original and five edits produced six GLBs. Repeating the model calls reproduced the six files byte for byte on this machine. Replaying the stored programs also recovered all six versions.
 

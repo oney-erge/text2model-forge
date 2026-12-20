@@ -4,6 +4,64 @@ When the color of a shield changes, the part keeps its name and the same attachm
 
 This is an experimental interface to the existing [part and motion contracts](../src/text2model_forge/articulation/contracts.py). Its commands produce proposals and local previews. They have no access to Studio approvals or release confirmation.
 
+## Dragon flight
+
+The [dragon program](../examples/asset-language/flight/dragon.forge) declares a body, a pair of wings and five actions. The program supplies the order, durations, rates and material colors. The [body](../src/text2model_forge/asset_language/drake_form.py), [wings](../src/text2model_forge/asset_language/flight_wing.py) and [motion](../src/text2model_forge/asset_language/flight_motion.py) each have their own implementation. This is an original procedural model. There is no image input, learned motion or borrowed animation clip in this example.
+
+With the development environment active, use a new directory for every run. The simplest preview is
+
+```powershell
+$out = Join-Path $env:TEMP (New-Guid)
+New-Item -ItemType Directory -Path $out | Out-Null
+$program = 'examples/asset-language/flight/dragon.forge'
+python -m text2model_forge program preview --flight $program --out "$out/direct.glb"
+```
+
+To develop movement and appearance independently, make a body once and freeze it. These commands use PowerShell 7. In this preview the reference is the SHA-256 of the stored rest GLB.
+
+```powershell
+$lines = Get-Content $program
+$lines | Where-Object { $_ -notmatch '^phase ' } | Set-Content "$out/rest.forge" -Encoding utf8
+python -m text2model_forge program preview --flight "$out/rest.forge" --out "$out/rest.glb" > "$out/rest.json"
+if ($LASTEXITCODE) { throw 'Check the body first' }
+$hash = (Get-FileHash "$out/rest.glb" -Algorithm SHA256).Hash.ToLowerInvariant()
+@($lines[0], "reference $hash") + $lines[1..($lines.Count-1)] | Set-Content "$out/flight.forge" -Encoding utf8
+python -m text2model_forge program preview --flight-base "$out/rest.glb" "$out/flight.forge" --out "$out/flight.glb" > "$out/flight.json"
+if ($LASTEXITCODE) { throw 'Check the rest file and the phase order' }
+$revision = (Get-Content "$out/flight.json" -Raw | ConvertFrom-Json).revision
+@("from $revision", "rate cruise 0.75") | Set-Content "$out/slower.patch" -Encoding utf8
+python -m text2model_forge program edit "$out/flight.forge" "$out/slower.patch" --out "$out/slower.intent.json"
+python -m text2model_forge program preview --flight-base "$out/rest.glb" "$out/slower.intent.json" --out "$out/slower.glb" > "$out/slower.json"
+if ($LASTEXITCODE) { throw 'Inspect the edited program' }
+blender --background --factory-startup --offline-mode --python-exit-code 12 --python scripts/check_flight_glb.py -- "$out/flight.glb" "$out/slower.glb"
+```
+
+Use Blender 4.5 on PATH for playback. Keep the JSON receipts beside their GLBs. The checker creates new `*.playback.json` files. Use `--dry-run` after the file arguments to repeat without writing. A change to a body part needs a fresh rest export and reference. The loader accepts matching `flight-v1` rest files only.
+
+Takeoff, flight and landing must occur in that order with an optional walk at either end. The nominal durations in seconds are 0.8 to 12 for a walk, 1.1 to 3 for takeoff or landing and 1 to 20 for flight. Each duration is divided by its rate, between 0.5 and 1.5. Transitions ease into the new rate. The solver calculates planted foot targets and leg angles, offsets strokes along the wings and progressively tucks or extends the feet. The trajectory is prescribed. The solver does not calculate lift or simulate air pressure.
+
+## Textured equipment experiment
+
+The [hybrid programs](../examples/asset-language/hybrid) bind to two unmodified TRELLIS.2 GLBs by hash. The experiment cuts the weapon away from the hand, keeps the original texture coordinates and images and moves the weapon with a rigid hand joint. The experiment supplies its own walk and hand locations. The [earlier demo](#warrior-and-mage) stays available separately.
+
+Set `$sources` to the old comparison's `old` directory with `warrior-raw.glb`, `mage-raw.glb` and the two animated exports. Set `$out` to a fresh directory as above. Run these from the repository root.
+
+```powershell
+python -m scripts.hybrid_equipment.build --sources "$sources" --out "$out/manual"
+python -m scripts.hybrid_equipment.build --sources "$sources" --out "$out/inferred" --infer-grip
+foreach ($trial in 'manual','inferred') {
+    $folder = Join-Path $out $trial
+    blender --background --factory-startup --offline-mode --python-exit-code 12 --python scripts/hybrid_equipment/stills.py -- $folder warrior mage warrior-staff mage-axe
+    if ($LASTEXITCODE) { throw 'Check import, skin and grip' }
+    python -m scripts.hybrid_equipment.audit --sources "$sources" --out $folder
+    if ($LASTEXITCODE) { throw 'Inspect the body, attachments and original texture hashes' }
+}
+python -m scripts.hybrid_equipment.propose "$sources/mage-raw.glb" --side right
+python -m pytest tests/test_flight_motion.py tests/test_flight_preview.py tests/test_hybrid_equipment.py -q
+```
+
+The inferred version estimates only the grip point, shaft radius and split from the mesh. Both versions use the other measured landmarks and equipment scale in `bindings.json`. The standalone proposal command assumes a single upright textured TRELLIS primitive, Y up, forward along positive Z. An abstention needs review. The output cannot approve a Studio asset. See the [results and next tests](design/character-integration.md#separate-experiments).
+
 ## Warrior and mage
 
 The [warrior](../examples/asset-language/armour/warrior.forge) and [mage](../examples/asset-language/robed/mage.forge) are hand-written programs for two sets of parts. The brief in quotes records the intended design. The parts and phases below it determine the preview. Editing the quoted words alone will leave the geometry unchanged. Neither command reads a concept image.
