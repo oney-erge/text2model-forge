@@ -144,8 +144,10 @@ def _with_carried(item: Requirement, requirements: list[Requirement]) -> Require
                                 if other.made_apart and other.kind in {"part", "count", "placement"}))
     if not things:
         return item
-    named = " and ".join(things)
-    return item.model_copy(update={"text": f"one character and no other object; the {named} it carries is part of it"[:160]})
+    named = " and ".join(things)[:40]
+    # ``value`` is what the judge's question is written from; ``text`` is what a person reads.
+    return item.model_copy(update={"value": named,
+                                   "text": f"one character and no other object; the {named} it carries is part of it"[:160]})
 
 class RequirementsMixin:
     """Used by StudioCoordinator."""

@@ -116,3 +116,19 @@ def test_a_body_told_what_to_wear_has_its_drawing_checked_for_clothes(tmp_path) 
         except Stop:
             pass
         assert ("req_part_clothing" in {item.id for item in asked}) is apart
+
+
+def test_the_words_the_model_is_sent_say_the_carried_weapon_belongs_to_the_character() -> None:
+    # The check above passed while the model was never told: the question is written from the subject, not the text.
+    from text2model_forge.requirement_judge import question_for
+
+    def row(kind: str, subject: str, apart: bool = False) -> Requirement:
+        return Requirement(id=f"req_{kind}_{subject}", kind=kind, subject=subject, text=f"{kind} {subject}", severity="major",
+                           origin="system", made_apart=apart)
+
+    single = row("single", "object")
+    plain, _ = question_for(single, figure=True)
+    carried, _ = question_for(_with_carried(single, [single, row("part", "axe", True), row("part", "shield", True)]),
+                              figure=True)
+    assert "only one object" in plain and "belongs to it" not in plain
+    assert "only one character" in carried and "The axe and shield it holds or carries belongs to it" in carried
