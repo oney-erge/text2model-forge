@@ -247,17 +247,23 @@ def test_where_no_rule_reads_the_action_the_critic_chooses_among_all_tries(monke
     assert out["source"] == "model" and out["checked"] is False and out["seed"] == 2
 
 
-def test_the_director_hands_its_critic_to_every_model_try(monkeypatch) -> None:
+def test_the_director_hands_its_critic_to_every_model_try_and_still_checks_the_joined_clip(monkeypatch) -> None:
+    # 21 December: the critic was passed as ``judge``, which hid the function that checks the joined clip; a run with no
+    # clip never reached it.
     from forge_motion import direct as D
 
+    spec = make_rig("humanoid", seed=2)
+    rest = MotionClip.rest(spec)
+    still = MotionClip(fps=30, joint_ids=list(rest.joint_ids), rotations=np.repeat(rest.rotations[:1], 30, axis=0),
+                       root_translation=np.repeat(rest.root_translation[:1], 30, axis=0), name="still")
     seen: list = []
-    monkeypatch.setattr(D, "animate", lambda *a, **k: (seen.append(k), {"clip": None, "checked": False})[1])
+    monkeypatch.setattr(D, "animate", lambda *a, **k: (seen.append(k), {"clip": still, "checked": True, "seed": 1})[1])
     monkeypatch.setattr(D, "recipes_holding", lambda *a, **k: [])
     monkeypatch.setattr(D, "captured_rows", lambda: [], raising=False)
-    judge = object()
-    spec = make_rig("quadruped", seed=1)
-    D.direct(spec, [D.Step("trot")], sample=lambda *a: None, references={}, judge=judge)
-    assert seen and all(call["judge"] is judge for call in seen)
+    critic = object()
+    out = D.direct(spec, [D.Step("idle")], sample=lambda *a: None, references={}, critic=critic)
+    assert seen and all(call["judge"] is critic for call in seen)
+    assert out["clip"] is not None and out["complete"] and set(out["checks"]) == {"no_glitch", "smooth", "no_penetration"}
 
 
 def test_the_critic_reads_its_caption_output_unless_told_otherwise(monkeypatch) -> None:

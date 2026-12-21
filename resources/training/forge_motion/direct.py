@@ -217,7 +217,7 @@ def end_pose_cost(spec: ArticulationSpec, before: MotionClip | None, part: Motio
 
 
 def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.random.Generator, on_rig: dict, sample=None,
-               per_source: int = 3, judge=None) -> list[Candidate]:
+               per_source: int = 3, critic=None) -> list[Candidate]:
     """Clips that pass the step's rule (or the generator's checks where no rule reads the action), from every source."""
     family, out = spec.family, []
     rule_ok = lambda clip: score(spec, family, step.action, clip)["pass"] is not False      # noqa: E731
@@ -263,7 +263,7 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
     if sample is not None:
         got = animate(spec, family, step.action, known_sentence(family, step.action, step.style), sample=sample,
                       seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False,
-                      judge=judge)                                    # with a critic: the best of the tries, not the first
+                      judge=critic)                                   # with a critic: the best of the tries, not the first
         if got["clip"] is not None and got.get("checked"):
             out.append(Candidate(got["clip"], {"source": "model", "seed": got.get("seed"), "credit": "Text2Model Forge T2"}, 0.1))
     return out
@@ -388,7 +388,7 @@ def roughness(spec: ArticulationSpec, before: MotionClip | None, part: MotionCli
 
 
 def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references: dict | None = None, seed: int = 0,
-           judge=None) -> dict[str, Any]:
+           critic=None) -> dict[str, Any]:
     """The joined clip and what happened at each step. ``sample(spec, sentence, seed)`` is the trained model. For each step every
     source offers clips that pass the step's rule, and the one that continues best from where the last step ended is taken."""
     family = spec.family
@@ -400,7 +400,7 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
         for action, extra in ((step.action, 0.0), (STAND_IN.get(step.action), STAND_IN_PENALTY)):
             if action:                       # the stand-in competes: a clean death beats a fall that spins as it drops
                 for option in candidates(spec, Step(action, step.times, step.holding, step.style), references=references, rng=rng,
-                                         on_rig=on_rig, sample=sample, judge=judge):
+                                         on_rig=on_rig, sample=sample, critic=critic):
                     option.penalty += extra
                     option.how["shows"] = action
                     options.append(option)
@@ -469,12 +469,12 @@ def main() -> None:
     if args.run:
         inner = model_sampler(args.run, args.device)
         sample = lambda s, sentence, seed: inner(s, sentence, seed, "")  # noqa: E731
-    judge = None
+    critic = None
     if args.critic:
         from .t3_d3 import critic_judge
 
-        judge = critic_judge(args.critic, device=args.device)
-    result = direct(spec, steps, sample=sample, judge=judge)
+        critic = critic_judge(args.critic, device=args.device)
+    result = direct(spec, steps, sample=sample, critic=critic)
     args.out.mkdir(parents=True, exist_ok=True)
     clip = result.pop("clip")
     if clip is not None:
