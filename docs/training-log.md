@@ -7,6 +7,28 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 17:45: 1,060 captions named the wrong side of a turn; the creatures' own exam; direction and speed kept.**
+
+- **Wrong sides in the training captions.** Curation read a turn from its first and last pose, so past 180 degrees the side came out
+  opposite: 1,063 of 4,899 captions with "turning left" or "turning right", 1,060 of them people's (jump 273, walk backward 237, dance
+  180, side step 133, turn 131, jog 71). Hip rotation and joint positions agree on the side in all 445 turns checked. The side a
+  person steps to was read along the path and is right. Fixed at the source (`profile_d21.measure`); an existing cache is corrected by
+  `forge_motion.turn_sides`. `cache-sides` is `cache-falls` with 1,060 captions changed and nothing else (row by row). The three
+  left alone turn less than 20 degrees. **A cache built from the stored datasets needs this step until they are captioned again.**
+- **What it costs T2 is not known yet.** On one body and eight prompts the reference went the way it was told 8 of 8 times. Queued:
+  the reference, a control and an 8,000-step fine-tune on `cache-sides`, each asked 256 times for a side (`p5_sides_exam.py`).
+- **Direction and speed** (`direct.Step`): read from the request's words in code, so the reader is unchanged. A clip that goes the other
+  way is mirrored, one that goes no way is held back, slow and fast retime the clip. Stored clips on seven body and action pairs asked
+  left and right: 5 of 14 the right way before, 11 after. Left: a spider has no turn at all, and the warrior's rig is not symmetric, so
+  its side step cannot be mirrored to the left.
+- **The creatures' exam** (`exam_coverage --creatures`, 924 clips, 10.5 minutes): every creature action on three bodies, two of them new,
+  twelve tries. Reference: 465 of 696 judged tries pass. **New bodies 66%, frozen ones 68%: skeletons are not the weakness, actions
+  are.** 45 of 58 judged cells deliver in three tries at 70% or more. Eleven never pass in twelve tries: hit reaction of bird, dragon and
+  quadruped, turn of bird and arthropod, a dragon's sit and trot, walking in place of bird and dragon, a quadruped's eating, a serpent's
+  idle. Five of the eleven have no training clip.
+- **People's share 0.45, 8,000 steps**: 237 of 267 on the older rules (reference 236). Like the other pilots, inside the controls' band. The
+  line on sampling weights is closed.
+
 **21 December, 17:20: 24 actions judged for the first time, T1's labels corrected. All on the CPU.**
 
 - **Posture rules** (`exam_posture.py`): written on real training windows and read on the val and test windows, up to 60 a cell. Of
