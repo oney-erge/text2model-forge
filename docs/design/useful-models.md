@@ -42,8 +42,8 @@ T3 never learned from one of them.
 
 **T1: trained on clean statues, used on generated meshes, and blind to what decides.** Its training bodies are artist
 meshes holding pack weapons. A generated character has a merged, thinner, rougher surface. The model is also not told
-where the hands are or what the brief says the character holds, although the product knows both. Adding the rig and the brief
-by rule lifts the eight held-out characters from 5 to 6.
+where the hands are or what the brief says the character holds, although the product knows both. (What adding the
+rig and the brief by rule gained was measured on the wrong labels and is withdrawn, section 2A.)
 
 ## 2A. Interim check, 21 December: what was wrong or missing
 
@@ -153,7 +153,7 @@ capture is the one open way to change that (section 9).
 
 | Change | Why | First short run | Go when |
 | --- | --- | --- | --- |
-| **Predict the clean motion, not the flow's velocity** (21 December), with the velocity-space weighting kept, the flow's time drawn from a bell curve, and losses on acceleration and on positions computed from the rotations | The shake is in the model, and settling only hides it. Published runs halve the jerk this way | Built on 21 December (`go t2-any --predict clean`, with `--uniform-time`, `--time-mean`, `--time-sd`, `--accel-loss`). No fine-tune can test it. Two runs from scratch at 40,000 steps beside `t2-falls-0` (same data, same length, 2.7 hours each): the clean motion alone, then with the bell-curve time draw and the acceleration term | Without settling 85% of tries move like real clips (54% today), and coverage is not lower. Then the long run uses it |
+| **Predict the clean motion, not the flow's velocity** (21 December), with the velocity-space weighting kept, the flow's time drawn from a bell curve, and losses on acceleration and on positions computed from the rotations | The shake is in the model, and settling only hides it. Published runs halve the jerk this way | Built on 21 December (`go t2-any --predict clean`, with `--uniform-time`, `--time-mean`, `--time-sd`, `--accel-loss`). No fine-tune can test it. Two runs from scratch at 40,000 steps beside `t2-falls-0` (same data, same length, about 1.9 hours each: the reference took 111 minutes): the clean motion alone, then with the bell-curve time draw and the acceleration term | Without settling 85% of tries move like real clips (54% today), and coverage is not lower. Then the long run uses it |
 | **Tell the model the action, the style, the direction and the speed as tokens beside the sentence.** The reader already produces them; today they are flattened back into a sentence for CLIP | A closed list cannot be misread. It also gives people controls: slower, to the left, sneaky | L1 from the reference with the new inputs starting at zero | Coverage through tokens beats coverage through known sentences by more than the band |
 | **Tie rotations to positions**: a loss on the joint positions computed from the predicted rotations, and on the speed of planted feet | Sliding turns, feet that drift | Inside the run above | Share inside the movement band rises, action pass rate holds |
 | **Flow settings**: guidance 2 to 4.5 (measured: 3 stays), 20 to 80 steps (running), a second-order step. The trainer can draw the flow's time from a bell curve, but T2's recipe draws it evenly (`uniform_timestep_fraction` 1.0). A bell curve centred toward noise is tried together with clean-motion prediction, where the published runs found it helps | Cheap, standard | L0 for the sampler | Any setting that beats today's on both exams |
@@ -252,32 +252,26 @@ licence is Meta's own (not Apache or MIT; it travels with any redistribution).
 
 ## 8. Order, GPU time and dates
 
-Estimates from the measured step times (T2 0.15 s a step, T3 30,000 steps in 69 minutes, T1 8,000 steps in 15 minutes).
-The gates are fixed; the dates move with the results.
+One timetable, rewritten on 21 December at 16:40 after the interim check. It replaces the one of 20 December. Times come
+from measured runs (T2 40,000 steps 111 minutes, a coverage exam 17, a fine-tune 15, T3 30,000 steps 70 to 100, a
+character 8 to 16) and are estimates. The gates are fixed, the dates move with the results.
 
-| Stage | When | T2 | T3 | T1 | GPU hours |
-| --- | --- | --- | --- | --- | --- |
-| **A. Short runs on what is built** | 20 Dec, evening | Sampler settings (L0) | Tries built. Two arms at 8,000 steps (L1) | Version 6 and its bench (L1) | 2 |
-| **Night 1** | 20 to 21 Dec | The reference long run, 130,000 steps, then its learning curve | | | 6 |
-| **B. Measure, then the levers** | 21 Dec | Coverage exam, movement band, chance band. Data arms and model arms (L1, 30 minutes each, about ten) | Action output (L1). Agreement with the rules | Teacher on the 14 characters (L0). Rig and brief inputs (L1) | 9 |
-| **Night 2** | 21 to 22 Dec | | | Fused characters for training (200 to 300) and the test of 30 | 8 |
-| **C. Combine the winners** | 22 Dec | The winning recipe from scratch, 40,000 steps, two seeds (L2) | 30,000 steps, two seeds (L2) | Full run on teacher-labelled data, the combined answer | 9 |
-| **Night 3** | 22 to 23 Dec | The long run of the winning recipe (L3) | | | 6 to 9 |
-| **D. Confirm once** | 23 Dec | Reserved sentences, coverage on unused rigs | New tries from the final T2, final judge, held-out actions | The 30 test characters | 4 |
-| | | | | **Total** | **about 45 to 50** |
+| When | GPU | GPU hours | Without the GPU (same time) | Section |
+| --- | --- | --- | --- | --- |
+| **21 Dec**, to about 18:30 | The last T2 short runs: second control, people's share, two sampler settings | 2 | Exam that can tell creatures from luck (12 tries a cell, three rigs a family). Direction and speed in the request step | 4.1, 4.3 |
+| **Night 1**, to about 05:00 | T1's 40 test characters | 5 to 11 | Rules for about 35 unjudged cells, each checked both ways on real clips | 6, 4.1 |
+| then to about 09:00 | T2 predicting the clean motion, two runs, with coverage and movement | 4.5 | 285 cleared creature clips converted and gated, labels reviewed. KayKit's missing clips counted | 4.3, 4.2 |
+| **22 Dec**, to about 14:00 | T3 at 30,000 steps, two seeds and a control | 4 to 5 | Truth labels and sheets of the 40 characters. The better teacher, step by step (more views, hand close-ups, second box source, graph cut, GeoSAM2), with "nothing held" and "not sure" | 5, 6 |
+| **22 Dec**, afternoon | T2 with the creature clips, then with skeleton variants (short runs). Picture judge checked on the ruled cells. Eight tries in place of three | 3 | Table of who serves which cell. Action, style, direction and speed tokens. 300 pairs for T3 | 4.2, 4.1, 5 |
+| **Night 2** | The long T2 run, on the prediction target and the data that passed. If neither passed, the reference recipe | 7 | Teacher labels for the student's training characters | 4.6, 6 |
+| **23 Dec** | Student T1, with and without rig and brief inputs. New T2 tries for T3. Confirmation once: reserved sentences, rigs never trained on, the 40 characters | 6 | The combined T1 answer wired into `welds.carried_pieces`, one live strike checked | 6, 5, 4.6 |
+| | **Still to run** | **about 32 to 39** | | |
 
-No single run is longer than one night, and none over two hours starts without a passed L1 and L2.
+Used by 21 December 16:36: 14.4 hours in all, 7.3 of them since this plan. With what is left that is 39 to 46 of the 45 to 50
+planned. More T1 training characters than the student's first 100 would not fit and need the owner's word.
 
-**Order from 21 December, after the interim check.** The reference long run no longer takes the night: more steps are
-not the lever, and the clean-motion run may replace its recipe.
-
-| When | Runs | GPU hours |
-| --- | --- | --- |
-| 21 Dec, to about 19:30 | The fine-tunes already queued (mirror, second control, people's share), two sampler settings | 3 |
-| Night of 21 Dec | T1's 40 test characters. Then T2 predicting the clean motion, two runs with coverage and the movement score. Then T3 at 30,000 steps, two seeds and a control | 6 to 10, then 6, then 5 |
-| 22 Dec | The creature clips converted on the CPU, then T2 from the reference with them (L1). The teacher's steps on the 40 (L0). Rules for the unjudged cells (CPU) | 3 |
-| Night of 22 Dec | The long T2 run on the recipe and data that passed | 6 to 9 |
-| 23 Dec | The student T1 on teacher labels. Picture judge and the 300 pairs for T3. Confirmation once | 6 |
+No single run is longer than one night. The two clean-motion runs are the one exception to "short first": no short
+fine-tune can test a change of what the network predicts.
 
 ## 9. What could stop a line, and what waits for the owner
 
