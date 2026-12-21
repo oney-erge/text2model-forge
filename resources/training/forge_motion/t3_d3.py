@@ -943,6 +943,21 @@ class Scorer:
         return out
 
 
+def critic_judge(run: Path, which: str | None = None, device: str = "cuda"):
+    """The critic as ``animate``'s judge: ``judge(spec, action, prompt, clips)`` gives each clip a score, lower is better.
+    ``which``: the output to read; by default the caption output of a two-output critic (its pick passed 69% where T2's
+    tries disagreed, the whole clip score 52%, 20 December), else the clip score."""
+    scorer = Scorer(run, device)
+    which = which or ("caption" if getattr(scorer.model, "two_outputs", False) else "clip")
+
+    def judge(spec, action: str, prompt: str, clips: list) -> list[float]:
+        items = [(spec, clip, prompt) for clip in clips]
+        scores = scorer(items, "action", asked=[action] * len(clips)) if which == "action" else scorer(items, which)
+        return [float(v) for v in scores]
+
+    return judge
+
+
 def agree(run: Path, t2_run: Path, label: str = "best", device: str = "cuda") -> dict:
     """R6's third line: on T2's saved exam samples (``t2_run/exam/label``), how often the critic's verdict (bad above the
     validation threshold) agrees with the exam's rule (fail). Cases whose rule is visual are left out."""

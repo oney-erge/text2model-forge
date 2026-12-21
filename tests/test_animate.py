@@ -245,3 +245,40 @@ def test_where_no_rule_reads_the_action_the_critic_chooses_among_all_tries(monke
                     sample=lambda spec, prompt, seed: _clip(float(seed)), references={},
                     judge=lambda spec, action, prompt, clips: [abs(float(c.root_translation[0, 0]) - 2.0) for c in clips])
     assert out["source"] == "model" and out["checked"] is False and out["seed"] == 2
+
+
+def test_the_director_hands_its_critic_to_every_model_try(monkeypatch) -> None:
+    from forge_motion import direct as D
+
+    seen: list = []
+    monkeypatch.setattr(D, "animate", lambda *a, **k: (seen.append(k), {"clip": None, "checked": False})[1])
+    monkeypatch.setattr(D, "recipes_holding", lambda *a, **k: [])
+    monkeypatch.setattr(D, "captured_rows", lambda: [], raising=False)
+    judge = object()
+    spec = make_rig("quadruped", seed=1)
+    D.direct(spec, [D.Step("trot")], sample=lambda *a: None, references={}, judge=judge)
+    assert seen and all(call["judge"] is judge for call in seen)
+
+
+def test_the_critic_reads_its_caption_output_unless_told_otherwise(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from forge_motion import t3_d3
+
+    asked: list = []
+
+    class Critic:
+        def __init__(self, run, device):
+            self.model = SimpleNamespace(two_outputs=run == "two")
+
+        def __call__(self, items, which, asked=None):
+            calls.append((which, asked, [i[2] for i in items]))
+            return np.arange(len(items), dtype=np.float32)
+
+    calls = asked
+    monkeypatch.setattr(t3_d3, "Scorer", Critic)
+    assert t3_d3.critic_judge("two")(None, "jump", "A person jumps.", [1, 2]) == [0.0, 1.0]
+    assert t3_d3.critic_judge("one")(None, "jump", "A person jumps.", [1]) == [0.0]
+    t3_d3.critic_judge("two", "action")(None, "jump", "A person jumps.", [1, 2])
+    assert calls == [("caption", None, ["A person jumps."] * 2), ("clip", None, ["A person jumps."]),
+                     ("action", ["jump", "jump"], ["A person jumps."] * 2)]

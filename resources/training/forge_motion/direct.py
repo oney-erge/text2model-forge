@@ -217,7 +217,7 @@ def end_pose_cost(spec: ArticulationSpec, before: MotionClip | None, part: Motio
 
 
 def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.random.Generator, on_rig: dict, sample=None,
-               per_source: int = 3) -> list[Candidate]:
+               per_source: int = 3, judge=None) -> list[Candidate]:
     """Clips that pass the step's rule (or the generator's checks where no rule reads the action), from every source."""
     family, out = spec.family, []
     rule_ok = lambda clip: score(spec, family, step.action, clip)["pass"] is not False      # noqa: E731
@@ -262,7 +262,8 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
                     break
     if sample is not None:
         got = animate(spec, family, step.action, known_sentence(family, step.action, step.style), sample=sample,
-                      seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False)
+                      seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False,
+                      judge=judge)                                    # with a critic: the best of the tries, not the first
         if got["clip"] is not None and got.get("checked"):
             out.append(Candidate(got["clip"], {"source": "model", "seed": got.get("seed"), "credit": "Text2Model Forge T2"}, 0.1))
     return out
@@ -386,7 +387,8 @@ def roughness(spec: ArticulationSpec, before: MotionClip | None, part: MotionCli
     return cost
 
 
-def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references: dict | None = None, seed: int = 0) -> dict[str, Any]:
+def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references: dict | None = None, seed: int = 0,
+           judge=None) -> dict[str, Any]:
     """The joined clip and what happened at each step. ``sample(spec, sentence, seed)`` is the trained model. For each step every
     source offers clips that pass the step's rule, and the one that continues best from where the last step ended is taken."""
     family = spec.family
@@ -398,7 +400,7 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
         for action, extra in ((step.action, 0.0), (STAND_IN.get(step.action), STAND_IN_PENALTY)):
             if action:                       # the stand-in competes: a clean death beats a fall that spins as it drops
                 for option in candidates(spec, Step(action, step.times, step.holding, step.style), references=references, rng=rng,
-                                         on_rig=on_rig, sample=sample):
+                                         on_rig=on_rig, sample=sample, judge=judge):
                     option.penalty += extra
                     option.how["shows"] = action
                     options.append(option)
@@ -446,6 +448,8 @@ def main() -> None:
     parser.add_argument("--run", type=Path, help="a trained model's run folder")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--reader-cpu", action="store_true", help="run the language model on the CPU")
+    parser.add_argument("--reader-model", type=Path, help="a folder made by reader_small train: read the request without the 9B")
+    parser.add_argument("--critic", type=Path, help="a motion critic's run folder: it chooses among the model's tries")
     args = parser.parse_args()
     from .make_motion import load_rig, model_sampler
 
@@ -453,14 +457,24 @@ def main() -> None:
 
     began = time.monotonic()
     spec = load_rig(args.rig)
-    steps = read_request(args.request, spec.family, holding=tuple(i for i in args.holding.split(",") if i),
-                         ask=lambda s, u, schema: ask_ollama(s, u, schema, cpu=args.reader_cpu))
+    if args.reader_model:
+        from .reader_small import SmallReader
+
+        ask = SmallReader.load(args.reader_model).ask
+    else:
+        ask = lambda s, u, schema: ask_ollama(s, u, schema, cpu=args.reader_cpu)          # noqa: E731
+    steps = read_request(args.request, spec.family, holding=tuple(i for i in args.holding.split(",") if i), ask=ask)
     read_s = time.monotonic() - began
     sample = None
     if args.run:
         inner = model_sampler(args.run, args.device)
         sample = lambda s, sentence, seed: inner(s, sentence, seed, "")  # noqa: E731
-    result = direct(spec, steps, sample=sample)
+    judge = None
+    if args.critic:
+        from .t3_d3 import critic_judge
+
+        judge = critic_judge(args.critic, device=args.device)
+    result = direct(spec, steps, sample=sample, judge=judge)
     args.out.mkdir(parents=True, exist_ok=True)
     clip = result.pop("clip")
     if clip is not None:
