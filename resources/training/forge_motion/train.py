@@ -446,7 +446,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           pause_file: Path | None = None, compile_model: bool = False, power_target_w: float | None = None,
           contact_loss_weight: float = 0.0, root_mode: str = "world", style_tokens: bool = False,
           style_dropout: float = 0.3, in_place_share: float = 0.0, validation_windows: int = 0,
-          cell_power: float = 0.0, people_share: float = 0.0) -> dict:
+          cell_power: float = 0.0, people_share: float = 0.0, predicts: str = "velocity", time_mean: float = 0.0,
+          time_sd: float = 1.0, acceleration_loss_weight: float = 0.0) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -523,7 +524,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         # so runs with and without it compare on one number.
         dataset = WindowDataset(cache, split="train", contacts=contact_loss_weight > 0, **v2_options)
         model = FlowT2(dim=dim, depth=depth, heads=heads, v2=v2, paired_props=paired_props,
-                       styles=len(style_vocab) if style_vocab else 0).to(device)
+                       styles=len(style_vocab) if style_vocab else 0, predicts=predicts).to(device)
         validation = WindowDataset(cache, split="val", **v2_options) if manifest_split(index) else None
     else:
         dataset = CorruptionDataset(cache)
@@ -564,6 +565,10 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                 previous_training.get("loop_loss_weight", 0.0) != loop_loss_weight or
                 bool(state.get("meta", {}).get("v2", False)) != v2):
             raise ValueError("resume must use the checkpoint's root loss weight, timestep mix, loop loss and v2 setting")
+        if (previous_meta.get("predicts", "velocity") != predicts or previous_training.get("time_mean", 0.0) != time_mean
+                or previous_training.get("time_sd", 1.0) != time_sd
+                or previous_training.get("acceleration_loss_weight", 0.0) != acceleration_loss_weight):
+            raise ValueError("resume must use the checkpoint's prediction target, time draw and acceleration loss")
         model.load_state_dict(state["model"])
         ema.load_state_dict(state["ema"])
         optimizer.load_state_dict(state["optimizer"])
@@ -589,6 +594,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         log(f"initialised from {init_from} (licence now {licence['use']})")
     meta = {"kind": kind, "dim": dim, "depth": depth, "heads": heads, "v2": v2, "parameters": count_parameters(model),
             "paired_props": paired_props, "root_mode": root_mode if kind == "t2" else "world", "fps": 30.0,
+            "predicts": predicts if kind == "t2" else None,
             "styles": style_vocab if kind == "t2" else None,
             "cache": str(Path(cache).resolve()), "licence": licence, "window": getattr(dataset, "window", 60),
             "split_source": index.get("split_source", "random-skeleton"),
@@ -603,6 +609,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                          "root_loss_weight": root_loss_weight, "procedural_pilot": procedural_pilot,
                          "uniform_timestep_fraction": uniform_timestep_fraction, "max_tokens": max_tokens,
                          "loop_loss_weight": loop_loss_weight, "contact_loss_weight": contact_loss_weight,
+                         "time_mean": time_mean, "time_sd": time_sd, "acceleration_loss_weight": acceleration_loss_weight,
                          "joint_budget": joint_budget if v2 else None, "validation_windows": validation_windows,
                          "known_probability": known_probability if v2 else None}}
     (run / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -671,7 +678,9 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                     if kind == "t2":
                         loss = model.loss(batch, root_loss_weight=root_loss_weight,
                                           uniform_timestep_fraction=uniform_timestep_fraction,
-                                          loop_loss_weight=loop_loss_weight, contact_loss_weight=contact_loss_weight)
+                                          loop_loss_weight=loop_loss_weight, contact_loss_weight=contact_loss_weight,
+                                          time_mean=time_mean, time_sd=time_sd,
+                                          acceleration_loss_weight=acceleration_loss_weight)
                     else:
                         logits, pooled = model(batch)
                         weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]
@@ -871,7 +880,8 @@ def load_generator(run: Path, checkpoint: str | None = None, device: str = "cuda
     path = resolve_checkpoint(run, checkpoint)
     state = torch.load(path, map_location="cpu", weights_only=True)
     model = FlowT2(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"], v2=bool(meta.get("v2", False)),
-                   paired_props=bool(meta.get("paired_props", False)), styles=len(meta.get("styles") or [])).to(device)
+                   paired_props=bool(meta.get("paired_props", False)), styles=len(meta.get("styles") or []),
+                   predicts=meta.get("predicts") or "velocity").to(device)
     model.load_state_dict(state["ema"])
     model.eval()
     return model, meta, load_stats(Path(meta["cache"]), meta.get("root_mode", "world")), path
@@ -1036,6 +1046,12 @@ def _training_arguments(command: argparse.ArgumentParser, name: str) -> None:
                              help="weight of the separate root translation loss")
         command.add_argument("--uniform-timestep-fraction", type=float, default=0.0,
                              help="fraction of flow timesteps sampled uniformly instead of logit-normal")
+        command.add_argument("--predict", choices=("velocity", "clean"), default="velocity",
+                             help="what the network outputs: the flow's velocity, or the clean motion")
+        command.add_argument("--time-mean", type=float, default=0.0, help="centre of the bell curve of flow times (logit)")
+        command.add_argument("--time-sd", type=float, default=1.0, help="width of the bell curve of flow times (logit)")
+        command.add_argument("--accel-loss", type=float, default=0.0,
+                             help="weight of the frame-to-frame acceleration term on the clean-sample estimate")
         command.add_argument("--v2", action="store_true",
                              help="T2 v2: prompt tokens, family token, loop flag, known frames, joint dropout "
                                   "(needs `embed-tokens` on the cache)")
@@ -1130,7 +1146,9 @@ def main() -> None:
               v2=getattr(args, "v2", False), loop_loss_weight=getattr(args, "loop_loss_weight", 0.0),
               joint_budget=getattr(args, "joint_budget", 64), known_probability=getattr(args, "known_probability", 0.3),
               persona_probability=getattr(args, "persona_probability", None), prop_dropout=getattr(args, "prop_dropout", None),
-              paired_props=getattr(args, "paired_props", False))
+              paired_props=getattr(args, "paired_props", False), predicts=getattr(args, "predict", "velocity"),
+              time_mean=getattr(args, "time_mean", 0.0), time_sd=getattr(args, "time_sd", 1.0),
+              acceleration_loss_weight=getattr(args, "accel_loss", 0.0))
     elif args.command == "t1-data":
         from text2model_forge.learn.anatomy_data import convert_articulation_xl
 

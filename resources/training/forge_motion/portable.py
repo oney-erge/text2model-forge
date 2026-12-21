@@ -14,7 +14,7 @@ from text2model_forge.articulation.motion import MotionClip, quat_multiply, quat
 
 CLIP = "openai/CLIP ViT-B/32"
 CLIP_REVISION = "d05afc436d78f1c48dc0dbf8e5980a9d471f35f6"
-MODEL_FIELDS = ("dim", "depth", "heads", "v2", "paired_props", "styles", "root_mode", "window", "joint_text",
+MODEL_FIELDS = ("dim", "depth", "heads", "v2", "paired_props", "styles", "predicts", "root_mode", "window", "joint_text",
                 "parameters", "manifest_sha256", "licence")
 
 
@@ -54,7 +54,7 @@ class Sampler:
             raise ValueError("Unsupported T2 bundle")
         self.model = FlowT2(dim=config["dim"], depth=config["depth"], heads=config["heads"],
                             v2=config.get("v2", False), paired_props=config.get("paired_props", False),
-                            styles=len(config.get("styles") or []))
+                            styles=len(config.get("styles") or []), predicts=config.get("predicts", "velocity"))
         self.model.load_state_dict(load_file(bundle / "model.safetensors"))
         self.model.to(device).eval()
         self.config = config

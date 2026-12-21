@@ -350,6 +350,14 @@ def main() -> None:
                         help="M4: read humanoid walk, turn and wave labels from the motion (release.measured_relabel)")
     parser.add_argument("--contact-loss", type=float, default=0.0,
                         help="weight of the foot-contact term (feet on the ground stay put; M4 results, 10 December)")
+    parser.add_argument("--predict", choices=("velocity", "clean"), default="velocity",
+                        help="what T2's network outputs: the flow's velocity, or the clean motion (interim check, 21 December)")
+    parser.add_argument("--uniform-time", type=float,
+                        help="share of flow times drawn evenly, the rest from the bell curve (default: the recipe's)")
+    parser.add_argument("--time-mean", type=float, default=0.0, help="centre of the bell curve of flow times (logit)")
+    parser.add_argument("--time-sd", type=float, default=1.0, help="width of the bell curve of flow times (logit)")
+    parser.add_argument("--accel-loss", type=float, default=0.0,
+                        help="weight of the acceleration term on the clean-sample estimate (against shake)")
     parser.add_argument("--heading-root", action="store_true",
                         help="plan R2: train on heading-frame features (travel in the root's own facing frame)")
     parser.add_argument("--style-tokens", action="store_true", help="plan R2: the style input (styles.py), T2 v2 only")
@@ -427,7 +435,10 @@ def main() -> None:
                        "-no-personas" if args.no_personas else "", "-no-props" if args.no_props else "",
                        "-skip" if args.skip_datasets else "", f"-contact{args.contact_loss:g}" if args.contact_loss else "",
                        "-heading" if args.heading_root else "", "-style" if args.style_tokens else "",
-                       "-words" if args.wordings else ""])
+                       "-words" if args.wordings else "", "-clean" if args.predict == "clean" else "",
+                       f"-ut{args.uniform_time:g}" if args.uniform_time is not None else "",
+                       f"-tm{args.time_mean:g}" if args.time_mean else "", f"-ts{args.time_sd:g}" if args.time_sd != 1.0 else "",
+                       f"-accel{args.accel_loss:g}" if args.accel_loss else ""])
     if variant and not args.run:
         run = run.with_name(run.name + variant)
     if args.release and not args.cache:
@@ -472,7 +483,10 @@ def main() -> None:
                    save_every=t["save_every"], resume=args.resume, dim=t["dim"], depth=t["depth"], heads=t["heads"],
                    device=args.device, warmup_steps=t["warmup"], log_every=t["log_every"], max_tokens=t["max_tokens"],
                    min_free_gib=8.0, root_loss_weight=t["root_loss_weight"],
-                   uniform_timestep_fraction=t["uniform_timestep_fraction"], schedule=t["schedule"],
+                   uniform_timestep_fraction=(t["uniform_timestep_fraction"] if args.uniform_time is None
+                                              else args.uniform_time), schedule=t["schedule"],
+                   predicts=args.predict, time_mean=args.time_mean, time_sd=args.time_sd,
+                   acceleration_loss_weight=args.accel_loss,
                    require_manifest_split=True, memory_cap_gib=24.0, max_temp=83.0, min_disk_gib=50.0,
                    on_checkpoint=on_checkpoint,
                    init_from=args.init_from.expanduser() if args.init_from else None,
