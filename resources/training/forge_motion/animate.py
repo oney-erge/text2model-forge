@@ -13,7 +13,7 @@ handed over unread while the library had a hand-made one).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import numpy as np
 
@@ -64,13 +64,18 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
             character: str | bool | None = None, character_references: tuple | None = None,
             accept: Callable[[ArticulationSpec, MotionClip], str | None] | None = None,
             finish: Callable[[ArticulationSpec, str, MotionClip], MotionClip] | None = None,
-            use_library: bool = True) -> dict[str, Any]:
+            use_library: bool = True,
+            judge: Callable[[ArticulationSpec, str, str, list[MotionClip]], Sequence[float]] | None = None) -> dict[str, Any]:
     """The first model sample that passes the action's rule, else a library clip that does (see the module).
 
     A humanoid prompt that names a character ("An ogre walks forward.") is looked up first (``characters``): the
     character's own checked clip when it has one for the action. ``character`` names the archetype; None reads it from
     the prompt; False skips the lookup. ``accept(spec, clip)`` is the asset's own check (its weapon in the right hand):
-    a reason string refuses the clip, and the next source is tried. The hand-over never mirrors a clip."""
+    a reason string refuses the clip, and the next source is tried. The hand-over never mirrors a clip.
+
+    ``judge(spec, action, prompt, clips)`` scores clips, lower is better (the motion critic). With it every seed is tried,
+    and the critic's best is taken among the samples that pass the rule, or among those no rule can read. The rule still
+    decides what may be handed over: the critic never brings back a clip the rule failed."""
     tried: list[dict[str, Any]] = []
     if character is None and family == "humanoid":
         from .characters import archetype_of
@@ -88,6 +93,8 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
                     "reference": looked["reference"], "checked": looked["checked"], "signs": looked["signs"],
                     "rule": "character", "tried": tried}
     unchecked = None
+    passed: list[tuple] = []                                  # with a judge: each seed's passing version, to choose among
+    unruled: list[tuple] = []
     for s in seeds if sample is not None else ():
         clip = sample(spec, prompt, s)
         versions = [("raw", clip)]
@@ -101,10 +108,29 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
             if refused:
                 continue
             if verdict["pass"]:
-                return {"clip": candidate, "source": "model", "mode": mode, "seed": s, "checked": True,
-                        "rule": verdict["rule"], "tried": tried}
-            if verdict["pass"] is None and unchecked is None:
-                unchecked = (s, mode, candidate)
+                if judge is None:
+                    return {"clip": candidate, "source": "model", "mode": mode, "seed": s, "checked": True,
+                            "rule": verdict["rule"], "tried": tried}
+                passed.append((s, mode, candidate, verdict["rule"]))
+                break
+            if verdict["pass"] is None:
+                if unchecked is None:
+                    unchecked = (s, mode, candidate)
+                if judge is not None:
+                    unruled.append((s, mode, candidate))
+                    break
+
+    def best(found: list[tuple]) -> tuple:
+        marks = list(judge(spec, action, prompt, [entry[2] for entry in found]))
+        order = [n for n, mark in enumerate(marks) if mark == mark]       # a mark that is not a number decides nothing
+        return found[min(order, key=lambda n: marks[n])] if order else found[0]
+
+    if passed:
+        s, mode, candidate, rule = best(passed)
+        return {"clip": candidate, "source": "model", "mode": mode, "seed": s, "checked": True, "rule": rule,
+                "picked_by": "critic", "choices": len(passed), "tried": tried}
+    if unruled:
+        unchecked = best(unruled)
     from text2model_forge.learn.synth import v3
 
     recipes = library_recipes(family, action) if use_library else []

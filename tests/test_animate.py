@@ -213,3 +213,35 @@ def test_the_studio_walk_is_handed_over_as_an_in_place_loop_with_its_ground_spee
 
     monkeypatch.setattr(S, "score", lambda spec, family, action, clip: {"rule": "m1", "pass": False})
     assert S.delivered_loop(spec, "walk", "walk_forward", walk)[1]["pass"] is False
+
+
+def test_with_a_critic_every_seed_is_tried_and_its_best_passing_clip_is_taken(monkeypatch) -> None:
+    # 21 December: the critic's pick passed 69% where T2's tries disagree; the director took the first that passed.
+    monkeypatch.setattr(A, "score", _rule({2.0, 3.0}))
+    marked: list = []
+
+    def judge(spec, action, prompt, clips):
+        tags = [float(c.root_translation[0, 0]) for c in clips]
+        marked.append((action, prompt, tags))
+        return [{2.0: 5.0, 3.0: 1.0}.get(tag, 0.0) for tag in tags]          # it likes seed 3 more; it would like seed 1 most
+
+    spec = make_rig("humanoid", seed=1)
+    out = A.animate(spec, "humanoid", "run", "A person runs.", sample=lambda spec, prompt, seed: _clip(float(seed)), references={},
+                    judge=judge)
+    assert (out["seed"], out["checked"], out["picked_by"], out["choices"]) == (3, True, "critic", 2)
+    assert marked == [("run", "A person runs.", [2.0, 3.0])]        # only the clips the rule passed: it never revives a failure
+    plain = A.animate(spec, "humanoid", "run", "A person runs.", sample=lambda spec, prompt, seed: _clip(float(seed)),
+                      references={})
+    assert plain["seed"] == 2 and "picked_by" not in plain
+    unsure = A.animate(spec, "humanoid", "run", "A person runs.", sample=lambda spec, prompt, seed: _clip(float(seed)),
+                       references={}, judge=lambda *a: [float("nan"), float("nan")])
+    assert unsure["seed"] == 2                                       # a mark that is not a number decides nothing
+
+
+def test_where_no_rule_reads_the_action_the_critic_chooses_among_all_tries(monkeypatch) -> None:
+    monkeypatch.setattr(A, "score", _rule(set(), unruled={1.0, 2.0, 3.0}))
+    monkeypatch.setattr(A, "library_recipes", lambda family, action: [])
+    out = A.animate(make_rig("humanoid", seed=1), "humanoid", "dance", "A person dances.",
+                    sample=lambda spec, prompt, seed: _clip(float(seed)), references={},
+                    judge=lambda spec, action, prompt, clips: [abs(float(c.root_translation[0, 0]) - 2.0) for c in clips])
+    assert out["source"] == "model" and out["checked"] is False and out["seed"] == 2
