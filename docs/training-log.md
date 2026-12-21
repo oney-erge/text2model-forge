@@ -7,6 +7,27 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**20 December, 18:00: the GPU guard stopped GPU work; paused for the day (owner: "pause for today").**
+
+- **T3 pilot 1 (two outputs, swaps only, 8,000 steps), pick test on T2's saved tries:** the caption output's pick passes
+  **69%** where the tries disagree (129 cases, a random try 53%; 76% on trained actions, 55% on turn, wave, land and trot
+  that no try of the critic's training had); the clip output as a whole 52%. Validation: physical AUROC 0.923, caption pairs
+  84%. So a short run already beats the old critic (51%); the plan's line is 75%. The two arms that add T2's own tries and
+  the action output were meant to show how much more.
+- **Both of those arms were killed by the guard at 17:52:28: "Windows free memory 0.7 GiB".** The tries arm stopped at step
+  5,800 of 8,000; the action arm never started. **Cause: WSL's page cache** (35.5 GB held by the WSL VM, 20 GB of it cache,
+  after the other session started Docker in WSL at 17:50), not a run of mine; this is the 9 December event again. Remedy
+  from the notes, done once: `drop_caches` in WSL gave Windows back 7.3 GiB. **The guard's STOP is still in place** (its
+  note says a person must look first): nothing of mine has cleared it, and the queue has a PAUSE file. Resume: the owner
+  runs `python gpu_guard.py clear`, then `p5_start.cmd`.
+- **A queue flaw found:** the queue started the T1 test-set probe at 17:53 although the guard had stopped GPU work (the
+  queue's own check reads memory in use, not the guard's STOP). Its TRELLIS worker in WSL was ended by the guard's hook
+  and the probe's first character failed at geometry; the probe exited at the PAUSE. To do: make `p5_queue` wait while
+  the guard's STOP exists.
+- Built and committed while waiting: movement band (ca67555), stand-alone reader (f46bd5f), the critic's coverage judge
+  (6981d41), sampler steps for the coverage exam (98479dd). The queue (reordered, frozen checkouts p5-small, p5-t3d, p5-cov2,
+  p5-mov) holds the rest of the evening's short runs; nothing ran after 17:52.
+
 **20 December, 17:10: first short runs of the plan: T1 version 6, the movement band, the stand-alone reader.**
 
 - **T1 version 6** (recipe of v5 on dataset v2, which adds 1,866 statues holding 61 generated weapons; 8,000 steps, two
