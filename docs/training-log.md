@@ -50,6 +50,11 @@ with two seeds, and the swaps-only control at 30,000 (L2: both seeds must beat i
 - **Thin cells and recipes:** of the offered cells with under five training performances, 42 have an authored recipe (usually
   one, so one performance) and 27 have none (mostly creatures: bite, claw, eat, lie, sleep, roar, gallop or trot for birds,
   dragons and snakes). Variants of one recipe cannot make those cells rich; they need new recipes or a cleared source.
+- **Mirrored copies of thin people actions** (`forge_motion.mirror`, 3c8e713; plan 4.2): block, cast, dodge, thrust, hit,
+  die, get up, lie, claw, roar, shoot, stand up and crawl, mirrored on world rotations and checked joint by joint: 1,076
+  windows made, 25 left out (rig not symmetric), none failed the check. Each counts as its own performance, so a thin
+  cell is drawn about 1.4 times as often (people's block 0.44% to 0.61% of draws); captions and held items change sides.
+  One 8,000-step fine-tune on it (`cache-mirror`) is queued beside the two controls.
 
 **20 December, 18:00: the GPU guard stopped GPU work; paused for the day (owner: "pause for today").**
 
