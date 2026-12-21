@@ -1,0 +1,16 @@
+asset 1 contact "Three different digit chains meet the same sphere"
+part body skin - - "Three-fingered claw" amber
+skeleton body mm
+point arm - 0,0,-72
+point hub arm 0,0,0
+hinge hub roll z -90 90 65
+chain hub north 0,58,0 0,66,48 0,63,87 0,56,112
+chain hub west -50.23,-29,0 -57.16,-33,48 -54.56,-31.5,87
+chain hub east 50.23,-29,0 57.16,-33,48 54.56,-31.5,87
+hinge north.* north x -5 55 22 22 23
+hinge west.* west -0.5,0.866,0 -5 55 28 30
+hinge east.* east -0.5,-0.866,0 -5 55 28 30
+pose grasp 1.45
+touch grasp 0,0,80 28 0.2 north.tip west.tip east.tip
+pose hold 0.6
+pose relax 1.15 north 0 west 0 east 0

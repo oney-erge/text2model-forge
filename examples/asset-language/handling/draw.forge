@@ -1,0 +1,7 @@
+handling 1
+open weapon 0.45
+grip weapon 0.85
+retract rack 0.45
+perform 1
+release weapon 0.80
+drop weapon 1.8

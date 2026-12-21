@@ -171,6 +171,43 @@ def test_rehearsal_predicts_delivery_clock_and_refuses_stale_trace(tmp_path):
         rehearse(program, tmp_path)
 
 
+def test_oblique_forearm_balances_hand_position_and_blade_angle():
+    from pathlib import Path
+
+    from text2model_forge.asset_language.syntax import read
+    from text2model_forge.asset_language.weapon_path import solve_path
+    from text2model_forge.asset_language.weapon_trace import measure
+
+    # Rounded measurements from an image-derived rig with narrow shoulders,
+    # palms facing inward and elbows angled out of the image plane.
+    def unit(v):
+        return tuple(np.asarray(v) / np.linalg.norm(v))
+
+    _, _, rig, *_ = _strike("r")
+    for side, sign in (("r", -1), ("l", 1)):
+        rig.joint("clavicle_" + side).translation = (sign * .078, -.005, .046)
+        rig.joint("upper_arm_" + side).translation = (sign * .078, -.003, 0.)
+    shoulder, elbow, wrist = (rig.joint(n) for n in ("upper_arm_r", "lower_arm_r", "hand_r"))
+    shoulder.axis = unit((-.32, .08, -.95))
+    shoulder.swing_limit = np.radians(110)
+    elbow.translation = (-.09, .022, -.27)
+    elbow.axis = unit((-.9, 0, .437))
+    wrist.axis = unit((-.41, -.34, -.85))
+    wrist.swing_limit = np.radians(70)
+    wrist.translation = (-.107, -.089, -.221)
+    frame = dict(offset_m=[.024, 0., -.053], shaft=unit((.346, -.931, -.115)),
+                 hand_axis=unit((.138, -.196, -.971)))
+    program = read(Path("examples/asset-language/armour/plate-tracks.forge"))
+    part = next(p for p in program.parts if p.kind == "rigid_held")
+    clip = MotionClip.rest(rig, 337, 60)
+    solved, _ = solve_path(rig, clip, program, part, frame)
+    result = measure(program, rig, clip_world(rig, solved), np.arange(clip.frames) / clip.fps,
+                     np.asarray(frame["offset_m"]), np.asarray(frame["shaft"]), .85)
+    assert result["mean_loss"] < .8
+    assert result["worst"]["loss"] < 5.4
+    assert result["reasons"] == []
+
+
 def test_dense_attack_skinning_agrees_with_direct_weighted_transforms():
     rng = np.random.default_rng(219)
     vertices = np.column_stack((rng.normal(size=(87, 3)), np.ones(87)))
@@ -181,3 +218,54 @@ def test_dense_attack_skinning_agrees_with_direct_weighted_transforms():
     blocks = list(_local_surfaces(vertices, joints, weights, matrices, []))
     direct = np.einsum("tnkij,nk,nj->tni", matrices[:, joints, :3], weights, vertices)
     np.testing.assert_allclose(blocks, direct, atol=2e-6)
+
+
+def test_hand_materials_do_not_share_morph_tracks_with_the_body():
+    from text2model_forge.asset_language.hand_fit import _morphed_surfaces
+
+    rng = np.random.default_rng(87)
+    points = np.repeat(rng.normal(size=(12, 4)), 2, axis=0)
+    points[:, 3] = 1.
+    joints = np.zeros((len(points), 4), dtype=int)
+    weights = np.tile([1., 0., 0., 0.], (len(points), 1))
+    skin = rng.normal(size=(19, 1, 4, 4))
+    tracks = []
+    for offset, rank in [(0, 1), (8, 3), (16, 2)]:
+        positions = np.repeat(rng.normal(size=(rank, 4, 3)), 2, axis=1)
+        tracks.append((slice(offset, offset + 8), rng.normal(size=(19, rank)), positions.reshape(rank, -1)))
+    for layout in (tracks, tracks[:2], tracks[::-1]):
+        sampled = list(_local_surfaces(points, joints, weights, skin, layout))
+        direct = list(_morphed_surfaces(points, joints, weights, skin, layout))
+        np.testing.assert_allclose(sampled, direct, atol=1.e-12, rtol=1.e-12)
+
+
+def test_dense_morph_sampling_shares_only_identical_uv_seams(monkeypatch):
+    import text2model_forge.asset_language.hand_fit as hands
+
+    rng = np.random.default_rng(49)
+    seam = np.repeat(np.arange(10), 3)
+    vertices = np.column_stack((rng.normal(size=(10, 3)), np.ones(10)))[seam]
+    joints = rng.integers(0, 5, size=(10, 4))[seam]
+    weights = rng.dirichlet(np.ones(4), 10)[seam]
+    matrices = rng.normal(size=(60, 5, 4, 4))
+    coeff = rng.normal(size=(60, 3))
+    offsets = rng.normal(size=(3, 10, 3))[:, seam].copy()
+    original = hands.apply_body_morphs
+    sizes = []
+
+    def observe(points, tracks, frame):
+        sizes.append(len(points))
+        return original(points, tracks, frame)
+
+    monkeypatch.setattr(hands, "apply_body_morphs", observe)
+    for split in (False, True):
+        if split:
+            offsets[0, 1, 0] += .01
+            weights[4] = weights[8]
+        tracks = [(slice(0, len(vertices)), coeff, offsets.reshape(3, -1))]
+        sampled = list(_local_surfaces(vertices, joints, weights, matrices, tracks))
+        posed = np.stack([original(vertices, tracks, i) for i in range(len(matrices))])
+        direct = np.einsum("tnkij,nk,tnj->tni", matrices[:, joints, :3], weights, posed)
+        np.testing.assert_allclose(sampled, direct, atol=1e-12, rtol=1e-12)
+        if not split:
+            assert max(sizes) == 10

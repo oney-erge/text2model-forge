@@ -12,9 +12,16 @@ def _reference_options(parser):
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--source", type=Path, help="static GLB, requires --image")
     inputs.add_argument("--studio-run", type=Path, help="read a verified local D1 and D2 pair")
+    inputs.add_argument("--reconstruction", type=Path, help="use a program reconstruct directory with its own image and landmarks")
     parser.add_argument("--iteration", type=int, help="D2 iteration in the Studio run")
     parser.add_argument("--image", type=Path, help="isolated front RGBA construction image")
     parser.add_argument("--back-image", type=Path, help="registered rear RGBA reference")
+    parser.add_argument("--right-image", type=Path, help="registered +X profile, nose points left")
+    parser.add_argument("--left-image", type=Path, help="registered -X profile, nose points right")
+    parser.add_argument("--fit-views", choices=("reference", "generated"),
+                        help="fit the body to the supplied cutouts, marking their origin")
+    parser.add_argument("--face-detail", action="store_true", help="recover measured facial detail from the front")
+    parser.add_argument("--blend-seams", action="store_true", help="balance material continuity across UV boundaries")
     parser.add_argument("--refine", choices=("front", "back", "both"),
                         help="try a bounded detail pass on a native Y-up, +Z-front material")
     parser.add_argument("--front-axis", help="default +z for native, +x for TripoSR")
@@ -22,22 +29,56 @@ def _reference_options(parser):
     parser.add_argument("--out", type=Path, required=True)
 
 
-def _reference_source(args):
+def _reference_source(args, program=None):
+    if args.reconstruction:
+        from .local_reconstruction import read_reconstruction
+
+        if args.image or args.landmarks or args.iteration is not None:
+            raise ValueError("--reconstruction uses its own image, landmarks and geometry")
+        return read_reconstruction(args.reconstruction, program)
     if args.studio_run:
         from .local_construction import cached_studio_source
 
         if args.image:
             raise ValueError("Studio replay uses its own verified image")
         evidence = cached_studio_source(args.studio_run, iteration=args.iteration)
-        return Path(evidence["source_path"]).read_bytes(), Path(evidence["image_path"]), evidence
+        return Path(evidence["source_path"]).read_bytes(), Path(evidence["image_path"]), args.landmarks, evidence
     if args.iteration is not None or not args.image:
         raise ValueError("--source needs --image and cannot use --iteration")
-    return args.source.read_bytes(), args.image, None
+    return args.source.read_bytes(), args.image, args.landmarks, None
 
 
 def register(subparsers) -> None:
     group = subparsers.add_parser("program", help="author, inspect and preview experimental .forge programs")
     verbs = group.add_subparsers(dest="verb", required=True)
+    anatomy = verbs.add_parser("anatomy", help="calibrate and compile a bounded joint performance")
+    anatomy.add_argument("program", type=Path)
+    source = anatomy.add_mutually_exclusive_group()
+    source.add_argument("--observations", type=Path, help="named 3D, MediaPipe or OpenPose landmark frames")
+    source.add_argument("--skin", type=Path, help="neutral skinned GLB with matching named bones")
+    hand = verbs.add_parser("landmark-hand", help="draft an editable hand from 21 metric landmarks")
+    hand.add_argument("observations", type=Path)
+    hand.add_argument("--out", type=Path, required=True, help="new .forge source")
+    anatomy.add_argument("--fps", type=int, default=60)
+    anatomy.add_argument("--out", type=Path, required=True, help="new evidence directory")
+    audit = verbs.add_parser("audit-dof", help="check a Forge clip against its actual local joint limits")
+    audit.add_argument("rig", type=Path)
+    audit.add_argument("clip", type=Path)
+    handling = verbs.add_parser("handle", help="apply a timed grasp and rigid-body release to a fitted performance")
+    handling.add_argument("score", type=Path)
+    handling.add_argument("--build", type=Path, required=True)
+    handling.add_argument("--out", type=Path, required=True)
+    perform = verbs.add_parser("perform", help="compile a continuous performance from directions or a Forge score")
+    perform.add_argument("request", type=Path, help="UTF-8 directions or a performance 1 file")
+    perform.add_argument("--build", type=Path, help="a reference build with a verified rigid mount")
+    perform.add_argument("--actor", type=Path, help="original actor declaration with optional simulated cape")
+    perform.add_argument("--prepare", type=Path, help="write a neutral binding program from the actor declaration")
+    perform.add_argument("--handling", type=Path, help="finger and release score")
+    perform.add_argument("--out", type=Path, help="fresh directory for the new take")
+    perform.add_argument("--check", action="store_true", help="expand and validate without loading any assets")
+    perform.add_argument("--propose", action="store_true", help="with --check only, draft a score using the configured loopback model")
+    perform.add_argument("--cpu-gguf", type=Path, help="with --check --propose, run local GGUF weights on CPU")
+    perform.add_argument("--llama-server", type=Path, help="path to llama.cpp llama-server for --cpu-gguf")
     cast = verbs.add_parser("cast", help="compile one score for a cast and check recorded takes")
     cast.add_argument("script", type=Path)
     cast.add_argument("--score", type=Path, required=True)
@@ -65,6 +106,31 @@ def register(subparsers) -> None:
     construct.add_argument("--comfy-url", help="numeric loopback ComfyUI endpoint, default from local settings")
     construct.add_argument("--dry-run", action="store_true", help="write the local request without submitting it")
     construct.add_argument("--out", type=Path, required=True)
+    camera = verbs.add_parser("propose-view", help="generate an extra view with local Qwen Image Edit")
+    camera.add_argument("construction", type=Path)
+    camera.add_argument("--view", choices=("right", "left", "back"), required=True)
+    camera.add_argument("--seed", type=int, default=42)
+    camera.add_argument("--steps", type=int, default=25)
+    camera.add_argument("--comfy-url", required=True, help="numeric loopback ComfyUI endpoint")
+    camera.add_argument("--dry-run", action="store_true")
+    camera.add_argument("--out", type=Path, required=True)
+    pose = verbs.add_parser("inspect-pose", help="screen a front humanoid cutout on CPU before reconstruction")
+    pose.add_argument("construction", type=Path, help="program construct output directory")
+    pose.add_argument("--landmarks", type=Path, required=True, help="pose_landmarks.py receipt for construction.png")
+    pose.add_argument("--program", type=Path, help="check program revision and protected eyes")
+    pose.add_argument("--landmarks-sha256", help="pin the exact landmark file from a previous inspection")
+    pose.add_argument("--out", type=Path, help="also write the report to a new JSON file")
+    mesh = verbs.add_parser("reconstruct", help="validate a local construction and run the configured TRELLIS.2 worker")
+    mesh.add_argument("program", type=Path)
+    mesh.add_argument("--construction", type=Path, required=True)
+    mesh.add_argument("--landmarks", type=Path, required=True)
+    mesh.add_argument("--pipeline-type", choices=("512", "1024", "1024_cascade", "1536_cascade"), required=True)
+    mesh.add_argument("--faces", type=int, required=True)
+    mesh.add_argument("--texture-size", type=int, required=True)
+    mesh.add_argument("--cap-gib", type=float, required=True, help="PyTorch allocator limit, not a system-wide limit")
+    mesh.add_argument("--reserve-gib", type=float, required=True, help="VRAM headroom, subject to local safety policy")
+    mesh.add_argument("--dry-run", action="store_true")
+    mesh.add_argument("--out", type=Path, required=True)
     audit = verbs.add_parser("inspect-reference", help="compare actual GLB views before rigging on CPU")
     _reference_options(audit)
     audit.add_argument("--projected", type=Path, help="compare a painted Y-up static export as well")
@@ -107,7 +173,8 @@ def register(subparsers) -> None:
     attach.add_argument("--motion", type=Path)
     attach.add_argument("--out", type=Path, required=True)
     rigid = verbs.add_parser("rigid-prop", help="build a parameterized static rigid prop with a grip origin")
-    rigid.add_argument("kind", choices=("staff", "mace"))
+    from .program import SHAPE_PROFILE
+    rigid.add_argument("kind", choices=tuple(SHAPE_PROFILE))
     rigid.add_argument("--length", type=float, required=True)
     rigid.add_argument("--out", type=Path, required=True)
     cape = verbs.add_parser("bake-cape", help="simulate and bake a separate cloth cape onto an authored animation")
@@ -143,22 +210,29 @@ def register(subparsers) -> None:
     rigged = verbs.add_parser("build-rigged", help="apply a performance to a skinned humanoid GLB")
     rigged.add_argument("program", type=Path)
     rigged.add_argument("--source", type=Path, required=True)
+    rigged.add_argument("--cast", type=Path, help="check this cast's hand and blade limits before baking")
     rigged.add_argument("--out", type=Path, required=True)
     rigged.add_argument("--stop-after", choices=("fit", "skin", "motion", "full"), default="full")
     reference = verbs.add_parser("build-reference", help="build a measured humanoid from a construction image and its reconstruction")
     reference.add_argument("program", type=Path)
+    reference.add_argument("--cast", type=Path, help="check this cast's hand and blade limits before baking")
     _reference_options(reference)
-    reference.add_argument("--landmarks", type=Path, required=True)
-    reference.add_argument("--stop-after", choices=("fit", "skin", "motion", "full"), default="full")
+    reference.add_argument("--landmarks", type=Path, help="required unless --reconstruction supplies the observations")
+    reference.add_argument("--stop-after", choices=("fit", "skin", "hands", "motion", "full"), default="full")
     reference.add_argument("--reuse-skin", type=Path, help="reuse matching bind weights from a previous build directory")
     reference.add_argument("--height", type=float, default=1.8)
-    reference.add_argument("--weights", choices=("volume", "volume-smooth", "volume-taper", "proximity"), default="volume-taper")
+    reference.add_argument("--weights", choices=("volume", "volume-smooth", "volume-taper", "volume-local",
+                                                 "volume-layers", "proximity"), default="volume-taper")
     reference.add_argument("--skin-smoothing-iterations", type=int, help="surface weight diffusion iterations, from 1 to 512")
     reference.add_argument("--plant-walk", action=argparse.BooleanOptionalAction, default=True,
                            help="solve observed skinned sole contacts during walks")
     reference.add_argument("--floor-subsamples", type=int, choices=(1, 2, 4), default=2)
     reference.add_argument("--cape-surface-collision", action=argparse.BooleanOptionalAction, default=True)
-    reference.add_argument("--correct-strain", action="store_true")
+    strain_mode = reference.add_mutually_exclusive_group()
+    strain_mode.add_argument("--correct-strain", action="store_true")
+    strain_mode.add_argument("--auto-strain", dest="correct_strain", action="store_const", const="needed",
+                             help="measure the original skin first and solve correctives only if it exceeds the limit")
+    reference.add_argument("--fit-fingers", action="store_true", help="fit hands for a closed grip or a later program handle score")
     reference.add_argument("--review-blender", type=Path,
                            help="review all actions in this Blender executable after the full build")
     reference.add_argument("--workspace", type=Path)
@@ -221,15 +295,17 @@ def register(subparsers) -> None:
     draft = verbs.add_parser("draft", help="request an initial program from the configured local model")
     draft.add_argument("request")
     kit = draft.add_mutually_exclusive_group()
+    kit.add_argument("--route", type=Path, help="plan a ground sequence on a skin or drake template")
     kit.add_argument("--blockout", action="store_true", help="request executable boxes and optional X hinges")
     kit.add_argument("--armour", action="store_true", help="draft a plate-armoured biped")
+    draft.add_argument("--static", action="store_true", help="draft a box without joints or animation (implies --blockout)")
     draft.add_argument("--out", type=Path, required=True)
     for verb, description in (
         ("compile", "compile intent and optional bound rig"),
         ("edit", "preview one atomic patch"),
         ("ask", "ask the configured local model for a patch"),
         ("check", "compare a saved D7 director request"),
-        ("preview", "build a static or hinged box preview"),
+        ("preview", "render a joint program, static asset or hinged box"),
         ("execute", "apply one verified material or rate edit, or search for a walking speed"),
     ):
         command = verbs.add_parser(verb, help=description)
@@ -254,6 +330,8 @@ def register(subparsers) -> None:
             choose.add_argument("--speed", type=float, help="target mean +Z joint speed, m/s")
         if verb == "preview":
             kits = command.add_mutually_exclusive_group()
+            kits.add_argument("--body", type=Path, help="ground route on a measured reference build")
+            command.add_argument("--carry", action="store_true", help="keep the measured hand and rigid prop from --body")
             kits.add_argument("--flight", action="store_true", help="animate the experimental winged quadruped")
             kits.add_argument("--flight-base", type=Path, metavar="REST_GLB", help="reuse a referenced flight rest GLB")
             kits.add_argument("--armour", action="store_true", help="build with the armoured biped kit")
@@ -280,28 +358,47 @@ def _model():
     return LocalDeployStructuredClient(base_url=url), settings.get("studio.model")
 
 
-def draft_program(request: str, backend: str = "generic"):
+def draft_program(request: str, backend: str = "generic", *, static: bool = False):
+    from .armour_design import RULES, ArmourDesign
+    from .blockout import BoxDesign, StaticBoxDesign, preview, static_request
     from .program import Draft, Program
 
+    if static and backend != "blockout":
+        raise ValueError("--static requires the blockout constructor")
     client, model = _model()
-    from .blockout import BoxDesign, preview
 
-    rules = (
-        "Describe the requested static box or hinged box in metres. A chest with a lid is hinged_box. "
-        "Pick sensible sizes if omitted. Give both colors in sRGB #rrggbb. Give the requested steps in "
-        "order with seconds and original words. Use 1 second per action if duration is omitted. "
-        "Use no steps for static. Use unsupported for other shapes."
-        if backend == "blockout"
-        else "Draft a version 1 Forge asset. Use one skin or static root with parent and socket null. "
-        "Every other part must have a parent ID and socket name. Use ordered phases with original words. "
-        "Use null for unspecified box geometry. Never invent evidence."
-    )
-    from .armour_design import RULES, ArmourDesign
-
-    if backend == "armour":
+    if backend == "blockout" and (static or static_request(request)):
+        response = StaticBoxDesign
+        rules = (
+            "Describe a static box in metres. Use box unless an explicit lid was requested. "
+            "For a requested fixed lid choose hinged_box. Pick sensible sizes if omitted. "
+            "Keep exact sRGB #rrggbb colors. Use unsupported for other shapes."
+        )
+    elif backend == "blockout":
+        response = BoxDesign
+        rules = (
+            "Describe the requested static box or hinged box in metres. A chest with a lid is hinged_box. "
+            "Pick sensible sizes if omitted. Give both colors in sRGB #rrggbb. Give the requested steps in "
+            "order with seconds and original words. Use 1 second per action if duration is omitted. "
+            "Use no steps for static. Use unsupported for other shapes."
+        )
+    elif backend == "armour":
+        response = ArmourDesign
         rules = RULES
-    if backend in ("generic", "flight"):
+    else:
         from .controls import CHANNELS, backend as track_backend
+        response = Draft
+        rules = (
+            "Draft a version 1 Forge asset. Use one skin or static root with parent and socket null. "
+            "Every other part must have a parent ID and socket name. Use ordered phases with original words. "
+            "Use null for unspecified box geometry. Never invent evidence. "
+            "For a humanoid walking or a grounded dragon use gait on all walking phases. "
+            "Set action walk, steps (4 to 32, even for dragon), stride and lift as fractions "
+            "of leg length, swing as arm amplitude in degrees, turn in degrees left positive, "
+            "lead auto. A pivot has zero stride. Allow at least .25 seconds per step and at most "
+            "20 degrees per transfer after the first. Use null gait for flight sequences, "
+            "other actions and other bodies. A turn requires a ground-only score without props."
+        )
         target = "flight" if backend == "flight" else "reference"
         spec = {name: data for name, data in CHANNELS.items() if track_backend(name) == target}
         rules += (" Use tracks only for requested physical controls. Each has phase ID, part ID, channel, unit "
@@ -315,7 +412,7 @@ def draft_program(request: str, backend: str = "generic"):
                   " All actions target body. Do not represent unimplemented actions by changing their words.")
     doc = client.request(
         model=model,
-        response_model=ArmourDesign if backend == "armour" else BoxDesign if backend == "blockout" else Draft,
+        response_model=response,
         messages=[
             {
                 "role": "system",
@@ -337,6 +434,64 @@ def _run(args):
     from .runtime import BINDING, execute
     from .syntax import ask, parse_patch, read
 
+    if args.verb == "landmark-hand":
+        from .landmark_hand import hand_source
+
+        source = hand_source(json.loads(args.observations.read_bytes()))
+        with args.out.open("x", encoding="utf-8") as stream:
+            stream.write(source)
+        return {"source": str(args.out), "axis_source": "estimated from neutral landmarks"}
+    if args.verb == "anatomy":
+        from .anatomy_motion import build
+
+        observations = json.loads(args.observations.read_bytes()) if args.observations else None
+        return build(read(args.program), args.out, observations, args.fps,
+                     skin=args.skin.read_bytes() if args.skin else None)
+    if args.verb == "audit-dof":
+        from ..articulation.contracts import ArticulationSpec
+        from ..articulation.dof import audit_dof
+        from ..articulation.motion import MotionClip
+        report = audit_dof(ArticulationSpec.model_validate_json(args.rig.read_bytes()), MotionClip.load(args.clip))
+        return {**report, "status": "unreviewed" if report["passed"] else "blocked"}
+
+    if args.verb == "perform":
+        from .performance import compile_performance, describe_performance
+        text = args.request.read_text(encoding="utf-8-sig")
+        if args.llama_server and not args.cpu_gguf:
+            raise ValueError("--llama-server requires --cpu-gguf")
+        if args.cpu_gguf and not args.propose:
+            raise ValueError("--cpu-gguf requires --check --propose")
+        if args.prepare:
+            if args.check or args.actor or args.out or args.build or args.handling or args.propose:
+                raise ValueError("use program perform ACTOR --prepare NEW_FILE alone")
+            from .performance import binding_program
+            from .syntax import expanded_source, parse
+            neutral = binding_program(parse(text))
+            with args.prepare.open("x", encoding="utf-8") as output:
+                output.write(expanded_source(neutral, sparse=True))
+            return dict(actor=neutral.asset, revision=neutral.revision, source=str(args.prepare))
+        if args.propose:
+            if not args.check or args.out or args.build or args.handling or args.actor:
+                raise ValueError("use --propose with --check alone, review the draft before building")
+            if args.cpu_gguf:
+                from .cpu_planner import propose_cpu
+                return propose_cpu(text, args.cpu_gguf, args.llama_server)
+            from .performance import propose_performance
+            return propose_performance(text, _model)
+        if args.check:
+            if args.build or args.out or args.handling:
+                raise ValueError("--check accepts only a request and an optional --actor")
+            actor = args.actor.read_text(encoding="utf-8-sig") if args.actor else None
+            return describe_performance(text, actor=actor)
+        if args.build is None or args.out is None:
+            raise ValueError("perform needs --build and --out or --check")
+        handling = args.handling.read_text(encoding="utf-8-sig") if args.handling else None
+        actor = args.actor.read_text(encoding="utf-8-sig") if args.actor else None
+        return compile_performance(text, args.build, args.out, handling=handling, actor=actor)
+    if args.verb == "handle":
+        from .handling import compile_handling
+
+        return compile_handling(args.score, args.build, args.out)
     if args.verb == "cast":
         from .cast import cast
 
@@ -439,18 +594,40 @@ def _run(args):
         from .build_review import review_build
 
         return review_build(args.build, args.out, blender=args.blender, dense=args.dense)
+    if args.verb == "propose-view":
+        from .view_proposal import propose_view
+
+        return propose_view(args.construction, args.out, view=args.view, comfy_url=args.comfy_url,
+                            seed=args.seed, steps=args.steps, dry_run=args.dry_run)
     if args.verb == "construct":
         from .local_construction import generate_construction
 
         return generate_construction(read(args.program), args.out, seed=args.seed,
                                      comfy_url=args.comfy_url, dry_run=args.dry_run)
+    if args.verb == "reconstruct":
+        from .local_reconstruction import reconstruct
+
+        return reconstruct(read(args.program), args.construction, args.landmarks, args.out,
+                           pipeline_type=args.pipeline_type, faces=args.faces, texture_size=args.texture_size,
+                           cap_gib=args.cap_gib, reserve_gib=args.reserve_gib, dry_run=args.dry_run)
+    if args.verb == "inspect-pose":
+        from .construction_pose import inspect_construction
+
+        report = inspect_construction(args.construction, args.landmarks,
+                                      program=read(args.program) if args.program else None,
+                                      landmarks_sha256=args.landmarks_sha256)
+        if args.out:
+            _write(args.out, json.dumps(report, indent=2, allow_nan=False).encode("utf-8"))
+        return report
     if args.verb == "inspect-reference":
         from .reference_review import inspect_reference
 
-        source, image, provenance = _reference_source(args)
-        points = json.loads(args.landmarks.read_text(encoding="utf-8-sig")) if args.landmarks else None
+        source, image, landmarks, provenance = _reference_source(args)
+        points = json.loads(landmarks.read_text(encoding="utf-8-sig")) if landmarks else None
         return inspect_reference(source, image, args.out, front_axis=args.front_axis, up_axis=args.up_axis,
                                  points=points, provenance=provenance, back_image=args.back_image,
+                                 right_image=args.right_image, left_image=args.left_image,
+                                 fit_views=args.fit_views, face_detail=args.face_detail, blend_seams=args.blend_seams,
                                  refine=args.refine,
                                  projected=args.projected.read_bytes() if args.projected else None)
     if args.verb == "project-reference":
@@ -541,19 +718,24 @@ def _run(args):
     if args.verb == "build-rigged":
         from .reference_run import build_rigged
 
-        return build_rigged(read(args.program), args.source.read_bytes(), args.out,
+        return build_rigged(read(args.program), args.source.read_bytes(), args.out, cast_path=args.cast,
                             stop_after=args.stop_after)
     if args.verb == "build-reference":
         from .reference_run import build_reference
 
         if bool(args.workspace) != bool(args.id):
             raise ValueError("workspace and project ID must be supplied together")
-        source, image, provenance = _reference_source(args)
+        program = read(args.program)
+        source, image, landmarks, provenance = _reference_source(args, program)
+        if not landmarks:
+            raise ValueError("build-reference requires --landmarks or --reconstruction")
         if args.review_blender and args.stop_after != "full":
             raise ValueError("playback review requires a full reference build")
-        result = build_reference(read(args.program), source, image, args.landmarks, args.out,
+        result = build_reference(program, source, image, landmarks, args.out, cast_path=args.cast,
                                height=args.height, front_axis=args.front_axis, up_axis=args.up_axis,
                                provenance=provenance, stop_after=args.stop_after, back_image=args.back_image,
+                               right_image=args.right_image, left_image=args.left_image, fit_views=args.fit_views,
+                               face_detail=args.face_detail, fit_fingers=args.fit_fingers, blend_seams=args.blend_seams,
                                refine=args.refine, reuse_skin=args.reuse_skin,
                                weight_method=args.weights, smoothing_iterations=args.skin_smoothing_iterations,
                                plant_walk=args.plant_walk, floor_subsamples=args.floor_subsamples,
@@ -637,15 +819,22 @@ def _run(args):
         _write(args.out, doc.model_dump_json(indent=2).encode())
         return compile_program(doc)
     if args.verb == "draft":
-        backend = "armour" if args.armour else "blockout" if args.blockout else "generic"
-        doc = draft_program(args.request, backend)
+        backend = "armour" if args.armour else "blockout" if args.blockout or args.static else "generic"
+        if args.route:
+            from .locomotion import directions
+
+            if args.static:
+                raise ValueError("--route cannot be static")
+            doc = directions(args.request, read(args.route), _model)
+        else:
+            doc = draft_program(args.request, backend, static=args.static)
         _write(args.out, doc.model_dump_json(indent=2).encode())
         return compile_program(doc)
     program = read(args.program)
     if args.verb == "compile":
         result = compile_program(program)
         if args.rig:
-            if program.tracks:
+            if program.tracks or any(p.gait for p in program.phases):
                 raise ValueError("compile without --rig for physical tracks, then use build-reference or preview")
             from ..articulation.contracts import ArticulationSpec
             from ..hashing import sha256_file
@@ -658,7 +847,12 @@ def _run(args):
         return result
     if args.verb in ("edit", "ask"):
         if args.verb == "ask":
-            if args.armour:
+            if program.anatomy or (any(p.gait for p in program.phases) and not args.armour):
+                from .syntax import exact_edit
+                patch = exact_edit(program, args.request)
+                if patch is None:
+                    patch = ask(program, args.request, *_model())
+            elif args.armour:
                 from .armour_design import ask_kit
 
                 patch = ask_kit(program, args.request, *_model())
@@ -681,6 +875,17 @@ def _run(args):
     if args.out.suffix.lower() != ".glb":
         raise ValueError("name a new GLB preview")
     if args.verb == "preview":
+        if args.carry and not args.body:
+            raise ValueError("--carry requires --body")
+        if args.body:
+            from .navigation import humanoid
+
+            data, report = humanoid(program, args.body, carry=args.carry)
+            _write(args.out, data)
+            return report
+        if program.anatomy and not (args.flight or args.flight_base or args.robed or args.armour):
+            from .anatomy_motion import build
+            return build(program, args.out, glb_only=True)
         backend = ("flight" if args.flight or args.flight_base else "robed" if args.robed
                    else "armour" if args.armour else "blockout")
         program.require_unscored(backend)

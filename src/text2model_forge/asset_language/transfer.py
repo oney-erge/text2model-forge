@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..articulation.contracts import ArticulationSpec, Joint
+from ..articulation.dof import audit_dof, project_rotations
 from ..articulation.ik import two_bone_ik
 from ..articulation.motion import (
     MotionClip,
@@ -17,7 +18,6 @@ from ..articulation.motion import (
     quat_multiply,
     quat_to_matrix,
     rest_world,
-    swing_twist,
 )
 from ..articulation.retarget import retarget
 from .flight_motion import _foot, _sample, pose, validate
@@ -126,32 +126,6 @@ def role_map(spec: ArticulationSpec, *, require_wings: bool = True):
     if len(heads) == 1:
         mapping[heads[0]] = "head"
     return mapping, feet
-
-
-def _project_limits(clip, spec):
-    rotations = clip.rotations.copy()
-    for i, joint in enumerate(spec.joints):
-        if joint.kind == "fixed":
-            rotations[:, i] = [0., 0., 0., 1.]
-        elif joint.axis is not None and (joint.kind == "revolute" or joint.swing_limit is not None):
-            axis = np.asarray(joint.axis)
-            q = rotations[:, i]
-            _, angle = swing_twist(q, axis)
-            twist = axis_angle_to_quat(np.broadcast_to(axis, (len(q), 3)), angle)
-            if joint.kind == "revolute":
-                rotations[:, i] = axis_angle_to_quat(np.broadcast_to(axis, (len(q), 3)),
-                                                     np.clip(angle, joint.lower, joint.upper))
-            else:
-                swing = quat_multiply(q, twist * [-1, -1, -1, 1])
-                swing *= np.where(swing[:, 3:4] < 0, -1, 1)
-                magnitude = 2 * np.arccos(np.clip(swing[:, 3], -1, 1))
-                direction = swing[:, :3] / np.maximum(np.linalg.norm(swing[:, :3], axis=1, keepdims=True), 1e-12)
-                swing = np.column_stack((direction * np.sin(np.minimum(magnitude, joint.swing_limit)[:, None] / 2),
-                                         np.cos(np.minimum(magnitude, joint.swing_limit) / 2)))
-                if joint.twist_lower is not None:
-                    angle = np.clip(angle, joint.twist_lower, joint.twist_upper)
-                rotations[:, i] = quat_multiply(swing, axis_angle_to_quat(np.broadcast_to(axis, (len(q), 3)), angle))
-    return MotionClip(clip.fps, clip.joint_ids, rotations, clip.root_translation, name=clip.name, source=clip.source)
 
 
 def _assist_walk(clip, rig, bind, index, feet, patches, requested):
@@ -303,7 +277,7 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
     states = [_sample(t, actions, walk_cycles=walk_cycles) for t in times]
     if walk is None:
         clip.root_translation[:, 2] -= scale * np.array([0.14 * state.walk for state in states])
-    clip = _project_limits(clip, target)
+    clip = project_rotations(target, clip)
     requested = {}
     ground = min(float(p.center[2]) for p in patches.values()) if patches else 0.
     if walk:
@@ -332,7 +306,7 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
             desired_pads[joint] = points + patches[joint].center - bind[index[joint], :3, 3]
     if walk:
         walk["assisted_joints_max_rad"] = _assist_walk(clip, target, bind, index, feet, patches, requested)
-        clip = _project_limits(clip, target)
+        clip = project_rotations(target, clip)
     # An imported rig can have nearly straight legs or feet at different bind heights.
     # Lower the body only as needed to make the requested foot locations reachable.
     def reach_drop(clip, targets):
@@ -352,7 +326,7 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
     clip.root_translation[:, 2] -= drop
     for joint, points in requested.items():
         clip = two_bone_ik(clip, target, joint, points, np.ones(count))
-    clip = _project_limits(clip, target)
+    clip = project_rotations(target, clip)
     pad_error = {}
     if patches:
         inverse = np.linalg.inv(bind)
@@ -371,7 +345,7 @@ def solve(program: Program, target: ArticulationSpec, patches: dict[str, SolePat
             drop += extra_drop
             for joint, points in corrected.items():
                 clip = two_bone_ik(clip, target, joint, points, np.ones(count))
-            clip = _project_limits(clip, target)
+            clip = project_rotations(target, clip)
         skin = clip_world(target, clip) @ inverse
         for joint, patch in patches.items():
             centers = patch.evaluate(skin)
@@ -528,6 +502,37 @@ def _binding(doc, blob, spec):
     return joint_nodes
 
 
+def audit_body_tracks(animation, rig):
+    """Re-read the aligned body's baked local channels, including every key midpoint.
+
+    Handling adds another skin with its own finger drivers. Only the original
+    body's joint graph has the bind and limits in this ArticulationSpec.
+    """
+    doc = animation.doc
+    body = dict(doc, skins=doc.get("skins", [])[:1])
+    nodes = _binding(body, animation.blob, rig)
+    grid = animation.grid
+    times = np.sort(np.r_[grid, (grid[:-1]+grid[1:])*.5])
+    # Keys may be irregular. The spatial audit is independent of fps.
+    clip = MotionClip.rest(rig, frames=len(times))
+    clip.translations = np.zeros((len(times), len(rig.joints), 3))
+    for i, joint in enumerate(rig.joints):
+        node = nodes[joint.joint_id]
+        if (node, "scale") in animation.tracks:
+            raise ValueError(f"{joint.joint_id}: scaled body joints are unsupported")
+        clip.rotations[:, i] = animation.sample(node, "rotation", times, (0., 0., 0., 1.))
+        offset = animation.sample(node, "translation", times, joint.translation) - np.asarray(joint.translation)
+        if joint.parent_id is None:
+            clip.root_translation[:] = offset
+        else:
+            clip.translations[:, i] = offset
+    report = audit_dof(rig, clip)
+    for row in report["joints"]:
+        if row["first_bad_frame"] is not None:
+            row["first_bad_s"] = float(times[row["first_bad_frame"]])
+    return dict(report, evidence="GLB body keys and midpoints", keys=len(grid))
+
+
 def _append_animation(program, doc, original, rig, joints, clip, times, imported=None):
     if any(a.get("name") == program.asset for a in doc.get("animations", [])):
         raise ValueError("choose a distinct performance name")
@@ -552,6 +557,8 @@ def _append_animation(program, doc, original, rig, joints, clip, times, imported
         anim["extras"]["tracks"] = [t.model_dump(mode="json") for t in program.tracks]
     if program.motion is not None:
         anim["extras"]["weapon_motion"] = program.motion.model_dump(mode="json")
+    if any(p.gait for p in program.phases):
+        anim["extras"]["gaits"] = {p.id:p.gait.model_dump() for p in program.phases if p.gait}
 
     def channel(name, path, accessor):
         anim["channels"].append({"sampler": len(anim["samplers"]), "target": {"node": joints[name], "path": path}})

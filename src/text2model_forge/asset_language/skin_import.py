@@ -131,11 +131,86 @@ def anchor_distal_weights(vertices, rig, weights):
     return weights * (1.0 - anchors.sum(axis=1, keepdims=True)) + anchors
 
 
+def localize_influences(vertices, faces, rig, dense):
+    """Disambiguate the torso from the arms before the sparse weight cutoff.
+
+    A coarse volume can connect fingers to clothing across an air gap.
+    Below the elbows of an A-pose the two arms and lower body should occupy
+    separate surface components. Require evidence for that separation, then
+    keep the lower body's influences on its own branch of the skeleton.
+    """
+    try:
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        from scipy.spatial import cKDTree
+    except ImportError as exc:
+        raise ValueError("volume-local requires SciPy") from exc
+    ids = {j.joint_id: i for i, j in enumerate(rig.joints)}
+    rest = rest_world(rig)[:, :3, 3]
+    wrists = [ids["hand_"+s] for s in "lr"]
+    elbows = [ids["lower_arm_"+s] for s in "lr"]
+    pelvis = ids["pelvis"]
+    top = min(rest[elbows, 2])
+    waist = rest[pelvis, 2]
+    if not waist < top or max(rest[wrists, 2]) >= top:
+        raise ValueError("surface separation needs a descending A-pose")
+    v, first, inv = np.unique(vertices.round(6), axis=0, return_index=True, return_inverse=True)
+    tri = inv.ravel()[faces]
+    cut = tri[(v[tri, 2] <= top).all(axis=1)]
+    if not len(cut):
+        raise ValueError("no surface below elbow plane")
+    graph = coo_matrix((np.ones(cut.size), (cut.ravel(), np.roll(cut, 1, axis=1).ravel())),
+                       shape=(len(v), len(v)))
+    _, label = connected_components(graph, directed=False)
+    arm = [ids[k+s] for k in ("hand_", "lower_arm_", "upper_arm_", "clavicle_") for s in "lr"]
+    leg = [ids[k+s] for k in ("thigh_", "calf_") for s in "lr"]
+    below = v[:, 2] <= top
+    def branch(keys):
+        mass = dense[first][:, keys].sum(axis=1)*below
+        if mass.sum() == 0:
+            raise ValueError("missing weight anchors below elbow plane")
+        return np.bincount(label, weights=mass).argmax()
+    torso = branch(leg)
+    hands = {branch([joint]) for joint in wrists}
+    if torso in hands or len(hands) != 2:
+        raise ValueError("a hand is fused to the lower body, change the source pose")
+    # Small disconnected surfaces (buckles, pockets, embroidery) have no
+    # diffusion path to their supporting surface. Assign the whole component
+    # to the closest major branch by a vote, never split it across the gap.
+    core = np.isin(label, [torso, *hands])
+    other = np.flatnonzero(below & ~core)
+    owned = label == torso
+    if len(other):
+        anchors = np.flatnonzero(core)
+        nearest = anchors[cKDTree(v[anchors]).query(v[other])[1]]
+        vote = np.where(label[nearest] == torso, 1., -1.)
+        total = np.bincount(label[other], weights=vote)
+        owned[other] = total[label[other]] > 0
+    region = np.flatnonzero(owned[inv.ravel()])
+    baseline = dense[region]
+    cleaned = baseline.copy()
+    cleaned[:, arm] = 0.
+    remaining = cleaned.sum(axis=1)
+    # Fully leaked texels need valid neighbours on the same body component.
+    missing = remaining <= 1.e-8
+    if missing.any():
+        donors = ~missing & core[inv.ravel()[region]]
+        tree = cKDTree(vertices[region[donors]])
+        cleaned[missing] = cleaned[donors][tree.query(vertices[region[missing]])[1]]
+    cleaned /= cleaned.sum(axis=1, keepdims=True)
+    clear = max(waist, max(rest[wrists, 2]))
+    u = np.clip((top - vertices[region, 2]) / (top - clear), 0., 1.)
+    mix = (u*u*(3.-2.*u))[:, None]
+    result = dense.copy()
+    result[region] = baseline + (cleaned-baseline)*mix
+    return result
+
+
 def bind_skin(
     source, rig, *, method="volume", resolution=64, smoothing_iterations=None
 ):
     if smoothing_iterations is not None and (
-        method not in {"volume-smooth", "volume-taper"}
+        method not in {"volume-smooth", "volume-taper", "volume-local", "volume-layers"}
         or not 1 <= smoothing_iterations <= 512
     ):
         raise ValueError(
@@ -189,7 +264,7 @@ def bind_skin(
     vertices, faces = np.concatenate(vertices), np.concatenate(faces)
     bind = rest_world(rig)
     positions = bind[:, :3, 3]
-    if method in {"volume", "volume-smooth", "volume-taper"}:
+    if method in {"volume", "volume-smooth", "volume-taper", "volume-local", "volume-layers"}:
         children = rig.children()
         index = {j.joint_id: i for i, j in enumerate(rig.joints)}
         segments = []
@@ -200,13 +275,22 @@ def bind_skin(
         dense, report = segment_weights(
             vertices, faces, np.asarray(segments), resolution=resolution
         )
-        if method in {"volume-smooth", "volume-taper"}:
+        if method in {"volume-smooth", "volume-taper", "volume-local", "volume-layers"}:
             iterations = smoothing_iterations or (
-                256 if method == "volume-taper" else 32
+                32 if method == "volume-smooth" else 256
             )
             dense = smooth_weights(vertices, faces, dense, iterations=iterations)
             report["surface_smoothing_iterations"] = iterations
-        if method == "volume-taper":
+        if method in {"volume-taper", "volume-local", "volume-layers"}:
+            if method in {"volume-local", "volume-layers"}:
+                local = localize_influences(vertices, faces, rig, dense)
+                report["localized_vertices"] = int(np.count_nonzero(np.max(abs(local-dense), axis=1) > 1.e-5))
+                dense = local
+            if method == "volume-layers":
+                from .layer_weights import smooth_layers
+
+                dense = smooth_layers(vertices, faces, local)
+                report["layer_smoothed_vertices"] = int(np.count_nonzero(np.max(abs(dense-local), axis=1) > 1.e-5))
             dense = anchor_distal_weights(vertices, rig, taper_weights(dense))
             report["continuous_influence_taper"] = True
             report["distal_anchors"] = True

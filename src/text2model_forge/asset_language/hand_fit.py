@@ -43,10 +43,12 @@ class _Palm:
     center: np.ndarray
     strength: np.ndarray
     height: float
+    wrist_basis: np.ndarray
+    elbow_basis: np.ndarray
 
     def bend(self, world):
-        axis = world[:, self.hand, :3, :3] @ self.direction
-        arm = world[:, self.elbow, :3, :3] @ self.forearm
+        axis = world[:, self.hand, :3, :3] @ (self.wrist_basis.T @ self.direction)
+        arm = world[:, self.elbow, :3, :3] @ (self.elbow_basis.T @ self.forearm)
         return _degrees((axis * arm).sum(axis=1))
 
 
@@ -66,7 +68,10 @@ def _palm(rig, socket, points, joints, weights):
     # Long-distance weight leakage must never drag torso or leg vertices
     # into an inferred finger. Keep them in the collision body.
     strength[np.linalg.norm(points[:, :3] - wrist, axis=1) > .17 * height] = 0.
-    delta = points[strength >= .65, :3] - wrist
+    # UV charts duplicate the same physical vertex once per island. A highly
+    # segmented cuff must have no extra weight in the covariance or centiles.
+    # Keep the full strength vector for later per-vertex skin operations.
+    delta = np.unique(points[strength >= .65, :3], axis=0) - wrist
     if len(delta) < 12 or height < .1:
         raise ValueError("insufficient measured hand surface")
     # The central band excludes fingertips and the blended cuff. Orient the
@@ -82,7 +87,8 @@ def _palm(rig, socket, points, joints, weights):
     center = delta[(low <= axial) & (axial <= high)].mean(axis=0)
     if not (.012 * height < center @ arm < .10 * height and np.linalg.norm(center) < .11 * height):
         raise ValueError("hand surface inconsistent with wrist and forearm")
-    return _Palm(hand, elbow, direction, arm, center, strength, height)
+    return _Palm(hand, elbow, direction, arm, center, strength, height,
+                 bind[hand,:3,:3], bind[elbow,:3,:3])
 
 
 def _carry_shoulder(rig, clip, palm, points, joints, weights):
@@ -127,8 +133,30 @@ def _neutral_wrist(rotations, palm, limit=22):
     wrist = quat_to_matrix(rotations)
     residual = matrix_to_quat(wrist @ wrist[0].T)
     amount = np.minimum(1, np.radians(limit) / np.maximum(1e-8, quat_angle(residual)))
-    neutral = matrix_to_quat(_rotation_between(palm.direction, palm.forearm))
+    local = palm.wrist_basis.T
+    neutral = matrix_to_quat(_rotation_between(local @ palm.direction, local @ palm.forearm))
     return quat_multiply(quat_slerp([0, 0, 0, 1], residual, amount[:, None]), neutral)
+
+
+def free_wrist_frame(rig, clip, palm):
+    """Express authored wrist deltas in the neutral palm frame of this scan."""
+    from ..articulation.dof import project_rotation
+    bind = rest_world(rig)
+    joint = rig.joints[palm.hand]
+    if joint.kind != "ball":
+        raise ValueError("expected a ball wrist on the free arm")
+    # FK uses bind @ delta. Map both measured axes into the wrist's local
+    # bind coordinates before computing the shortest swing. Preserve twist.
+    local = bind[palm.hand,:3,:3].T
+    rest = matrix_to_quat(_rotation_between(local @ palm.direction, local @ palm.forearm))
+    rotations = clip.rotations.copy()
+    i = clip.joint_ids.index(joint.joint_id)
+    rotations[:, i] = project_rotation(joint, quat_multiply(rotations[:, i], rest))
+    frame = dict(socket=joint.joint_id, parent=rig.joints[palm.elbow].joint_id,
+                 palm_axis=(local @ palm.direction).tolist(),
+                 forearm_axis=(bind[palm.elbow,:3,:3].T @ palm.forearm).tolist(),
+                 bind_bend_deg=float(_degrees(palm.direction @ palm.forearm)))
+    return replace(clip, rotations=rotations), frame
 
 
 def align_free_hands(source, rig, clip):
@@ -286,9 +314,55 @@ class _Samples:
     planes: np.ndarray
 
 
+def _shared_morph_vertices(points, joints, weights, track):
+    """Share a pose calculation across texture seams, never across a moving split."""
+    section, coeff, positions = track
+    if section.indices(len(points)) != (0, len(points), 1):
+        return None
+    features = np.column_stack((points, joints, weights))
+    _, first, inverse = np.unique(features, axis=0, return_index=True, return_inverse=True)
+    if len(first) == len(points):
+        return None
+    inverse = inverse.ravel()
+    targets = positions.reshape(len(positions), len(points), 3)
+    # Reject even a single different delta. Compare one target at a time
+    # to avoid another full-size copy of the animation's displacement field.
+    representative = first[inverse]
+    if any(not np.array_equal(t, t[representative]) for t in targets):
+        return None
+    packed = np.ascontiguousarray(targets[:, first]).reshape(len(positions), -1)
+    return first, inverse, (slice(0, len(first)), coeff, packed)
+
+
 def _local_surfaces(points, joints, weights, skin, tracks):
     """Pose in small blocks. Keep the per-bone path for morphs and large rigs."""
     bones = skin.shape[1]
+    if len(tracks) > 1 and len(skin) > max(len(t[2]) for t in tracks):
+        # Each material is a separate glTF primitive. A newly fitted hand
+        # must not disable UV seam sharing on the rest of the body or cause
+        # unrelated primitives to share morph coefficients.
+        groups = []
+        cursor = 0
+        for section, coeff, targets in tracks:
+            a, b, step = section.indices(len(points))
+            if a != cursor or b <= a or step != 1:
+                break
+            cursor = b
+            track = (slice(0, b-a), coeff, targets)
+            groups.append(_local_surfaces(points[section], joints[section], weights[section],
+                                          skin, [track]))
+        else:
+            if cursor == len(points):
+                for surfaces in zip(*groups, strict=True):
+                    yield np.concatenate(surfaces)
+                return
+    if len(tracks) == 1 and len(skin) > len(tracks[0][2]):
+        shared = _shared_morph_vertices(points, joints, weights, tracks[0])
+        if shared is not None:
+            first, inverse, morph = shared
+            for posed in _morphed_surfaces(points[first], joints[first], weights[first], skin, [morph]):
+                yield posed[inverse]
+            return
     if not tracks and len(skin) >= 48 and len(points) * bones <= 8_000_000:
         # Precombine weighted bind positions once for dense strike checks.
         # This bounds the coefficient array to 128 MB, including UV seams.
@@ -302,6 +376,11 @@ def _local_surfaces(points, joints, weights, skin, tracks):
             posed = coeff @ block.reshape(bones * 4, -1).astype(np.float32)
             yield from posed.reshape(len(points), -1, 3).transpose(1, 0, 2)
         return
+    yield from _morphed_surfaces(points, joints, weights, skin, tracks)
+
+
+def _morphed_surfaces(points, joints, weights, skin, tracks):
+    bones = skin.shape[1]
     influences = []
     for bone in range(bones):
         weight = (weights * (joints == bone)).sum(axis=1)
@@ -473,7 +552,8 @@ def _evaluate(samples, part, offset, rotation, program=None):
         "min_shaft_support_m": min(support), "sampled_body_box_gap_m_capped_at_5cm": box_gap,
         "sampled_body_support_gap_m_capped_at_5cm": gap,
         "finger_branches": samples.grasp.get("finger_branches", 0),
-        "finger_closure": "surface curl, review required" if samples.grasp else "unverified",
+        "finger_closure": (samples.grasp.get("finger_closure", "surface curl, review required")
+                           if samples.grasp else "unverified"),
         "min_contact_sectors_of_12": min(sectors, default=None),
         "max_handle_intrusion_p99_m": max(intrusion, default=None),
         "swings": swings, **path,

@@ -252,7 +252,7 @@ def plant_walk(data, rig, clip, program, clearance=0.001):
             )
     actions = {phase.intent.action for phase in phases}
     sequenced = actions <= {"walk", "swing", "jump", "wait", "stop", "raise"} and bool(
-        actions - {"walk"} or program.motion is not None
+        actions - {"walk"} or program.motion is not None or any(p.gait for p in program.phases)
     )
     if not walking.any() and not sequenced:
         return clip, {"status": "no walk phase", "windows": []}

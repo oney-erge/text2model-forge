@@ -7,6 +7,21 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December 2026. CPU fit for humanoid gait and jump timing.** Refit with
+`python -m scripts.fit_motion_prior PATH_TO_T2_ROBOMOCAP_V1 --out candidate.toml`.
+The capture source is [RoboMoCap by BitRobot](https://huggingface.co/datasets/BitRobot/robomocap)
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The fit converts original BVH motion into
+normalized load and joint curves. It uses 93 hash-verified neutral tier A windows in the training split
+of both the manifest and original archive. These provided 185 overlapping strides from seven people
+and 21 jumps from six. Each performer has equal weight. The fitted file
+`src/text2model_forge/asset_language/motion_prior.toml` records the digest of the contributing window hashes.
+
+Holding out each training performer in turn, normalized RMS curve error fell from 0.633 to 0.402 across
+eight walking channels and from 0.757 to 0.529 across three jumping channels against the analytic curves.
+These scores measure phase fit before rig constraints. They say nothing about visual acceptance or test-set performance.
+Keep analytic pelvis yaw because its error rose from 0.543 to 0.591. Keep the authored jump gesture on
+any joint where the measured direction conflicts with loading or release. This fit changes no T1, T2 or T3 checkpoint.
+
 **16 December, late: why it does not work yet (no GPU).** W2 seed 1 and the caches, measured on the CPU:
 
 - **How often training shows a clip.** 4.9 clips a step (the 24,000-token budget, not the batch of 8, sets it), 246,000 a run. People clips 4.0 times on

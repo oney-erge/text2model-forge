@@ -59,6 +59,15 @@ def backend(channel):
 
 
 def check_backend(program, name):
+    if any(p.gait for p in program.phases):
+        if name not in {"reference", "flight"}:
+            raise ValueError("ground gait needs build-reference, preview --body or preview --flight")
+        if name=="reference" and any(p.gait and (p.gait.turn or not p.gait.stride) for p in program.phases):
+            raise ValueError("use preview --body on a neutral skin for a ground turn")
+        if name=="reference" and any(p.action not in {"walk","swing","jump","stop","wait"} for p in program.phases):
+            raise ValueError("unsupported action in a coordinated ground performance")
+    if getattr(program, "anatomy", None) and name != "anatomy":
+        raise ValueError("this score requires the joint solver, use program anatomy or program preview")
     if name == "reference" and any(CHANNELS[t.channel]["solver"] == "ballistic" for t in program.tracks):
         if any(p.action not in {"walk", "swing", "jump", "wait", "stop", "raise"} for p in program.phases):
             raise ValueError("jump support requires a humanoid sequence of walk, swing, jump, wait, stop or raise")
@@ -99,11 +108,23 @@ def addresses(program):
 def validate_tracks(program):
     phases = {p.id: p for p in program.phases}
     legal = set(addresses(program))
-    by_key = {}
     for track in program.tracks:
         if track.address not in legal:
             kind = CHANNELS[track.channel]["target"]
             raise ValueError(f"wrong target or incompatible action for {track.address}, expected {kind}")
+    validate_clock(phases, program.tracks)
+    if program.motion:
+        from .motion_score import validate_composition
+        validate_composition(program)
+    if any(backend(t.channel) == "blockout" for t in program.tracks):
+        from .blockout import validate_hinges
+        validate_hinges(program)
+
+
+def validate_clock(phases, tracks):
+    """Reject timing and continuity defects before a role is bound to a rig."""
+    by_key = {}
+    for track in tracks:
         phase = phases[track.phase]
         if track.address in by_key:
             raise ValueError(f"duplicate track {track.address}")
@@ -111,7 +132,7 @@ def validate_tracks(program):
                for a, b in zip(track.keys, track.keys[1:])):
             raise ValueError(f"{track.channel} keys closer than a 60 Hz frame")
         by_key[track.address] = track
-    for track in program.tracks:
+    for track in tracks:
         if CHANNELS[track.channel]["rule"] != "match":
             continue
         order = list(phases)
@@ -122,12 +143,6 @@ def validate_tracks(program):
                 value = adjacent.keys[-1-k][1] if adjacent else 0.
                 if abs(track.keys[k][1]-value) > 1e-8:
                     raise ValueError(f"discontinuous {track.channel} at {track.phase}")
-    if program.motion:
-        from .motion_score import validate_composition
-        validate_composition(program)
-    if any(backend(t.channel) == "blockout" for t in program.tracks):
-        from .blockout import validate_hinges
-        validate_hinges(program)
 
 
 def tangents(x, y):

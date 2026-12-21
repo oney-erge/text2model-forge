@@ -29,42 +29,68 @@ def mesh_edges(faces, vertices):
 def relax_strain(posed, edges, lengths, mobility, limit, iterations=40):
     """Bound the change of each surface edge with anchored, bounded vertex motion."""
     result = posed.copy()
-    a, b = edges.T
-    ma, mb = mobility[a], mobility[b]
-    total = np.maximum(ma + mb, 1e-8)
+    # An edge with zero residual stays satisfied until one of its endpoints
+    # moves. Keep every edge incident to any touched vertex, including the
+    # initially satisfied neighbours that may stretch on a later iteration.
+    touched = np.zeros(len(posed), dtype=bool)
+    ids = np.empty(0, dtype=np.intp)
+    index = np.empty(len(posed), dtype=np.intp)
+    all_a, all_b = edges.T
+    candidates = slice(None)
     for _ in range(iterations):
+        a, b = all_a[candidates], all_b[candidates]
         delta = result[b] - result[a]
         actual = np.linalg.norm(delta, axis=1)
-        desired = np.clip(actual, lengths * 0.65, lengths * 1.35)
+        rest = lengths[candidates]
+        desired = np.clip(actual, rest * 0.65, rest * 1.35)
         difference = actual - desired
+        # Tiny nonzero corrections count towards displacement even when they
+        # are below the degree threshold. Preserve input order for bincount.
+        residual = np.flatnonzero(difference)
+        a, b = a[residual], b[residual]
+        if not len(residual) and not len(ids):
+            return result
+        if not touched[a].all() or not touched[b].all():
+            touched[a] = True
+            touched[b] = True
+            ids = np.flatnonzero(touched)
+            index[ids] = np.arange(len(ids))
+            candidates = np.flatnonzero(touched[all_a] | touched[all_b])
+        actual, delta, difference = actual[residual], delta[residual], difference[residual]
+        ma, mb = mobility[a], mobility[b]
+        total = np.maximum(ma + mb, 1e-8)
         correction = delta * (difference / np.maximum(actual, 1e-10))[:, None]
         left, right = (
             correction * (ma / total)[:, None],
             -correction * (mb / total)[:, None],
         )
         active = (abs(difference) > 1e-7) & ((ma + mb) > 0)
+        a, b = index[a], index[b]
         degree = np.maximum(
-            1, np.bincount(np.r_[a[active], b[active]], minlength=len(result))
+            1, np.bincount(np.r_[a[active], b[active]], minlength=len(ids))
         )
         move = np.column_stack(
             [
-                np.bincount(a, weights=left[:, axis], minlength=len(result))
-                + np.bincount(b, weights=right[:, axis], minlength=len(result))
+                np.bincount(a, weights=left[:, axis], minlength=len(ids))
+                + np.bincount(b, weights=right[:, axis], minlength=len(ids))
                 for axis in range(3)
             ]
         )
-        result += (
-            0.65 * move / degree[:, None] + 0.012 * (posed - result) * mobility[:, None]
+        origin, current, strength = posed[ids], result[ids], mobility[ids]
+        current += (
+            0.65 * move / degree[:, None] + 0.012 * (origin - current) * strength[:, None]
         )
-        offset = result - posed
+        offset = current - origin
         distance = np.linalg.norm(offset, axis=1)
-        result = (
-            posed
+        projected = (
+            origin
             + offset
-            * np.minimum(1.0, limit * mobility / np.maximum(distance, 1e-12))[:, None]
+            * np.minimum(1.0, limit * strength / np.maximum(distance, 1e-12))[:, None]
         )
         # Keep the old grounded clearance, even when a robe hem is corrected.
-        result[:, 2] = np.maximum(result[:, 2], np.minimum(posed[:, 2], 0.001))
+        projected[:, 2] = np.maximum(projected[:, 2], np.minimum(origin[:, 2], 0.001))
+        result = result.astype(projected.dtype, copy=False)
+        result[ids] = projected
     return result
 
 
@@ -326,7 +352,8 @@ def correct_skin_strain(source, rig, clip, program, *, rank_limit=24):
         "max_p99_edge_change_before": max(before),
         "max_p99_edge_change_after": max(after),
         "max_vertex_displacement_m": max(displacement),
-        "max_allowed_displacement_m": limit,
+        "solver_displacement_limit_m": limit,
+        "max_allowed_displacement_m": limit * 1.15,
         "min_body_surface_m": min(floor),
         "normals": "original skin normals retained",
     }

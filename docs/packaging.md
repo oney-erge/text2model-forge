@@ -37,8 +37,13 @@ resolution, and the committed hash-checked exports divide it by install mode:
 |---|---|
 | `requirements.lock` | Runtime only |
 | `requirements-local-ai.lock` | Runtime plus model-download tooling |
-| `requirements-dev.lock` | Runtime plus tests, build, and audit tooling |
-| `requirements-all.lock` | Runtime plus both optional groups |
+| `requirements-dev.lock` | Runtime, handling physics, tests, build and audit tooling |
+| `requirements-all.lock` | Runtime and all optional groups |
+
+The reference motion compiler and its contact checks require SciPy and
+MuJoCo. Install them with `python -m pip install -e ".[handling]"` for
+local motion work. The `dev` extra includes the same dependencies so CI
+can exercise the CPU physics code.
 
 Refresh all five files together with the pinned resolver, review the diff, and
 run the full verification suite:

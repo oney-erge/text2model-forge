@@ -315,101 +315,13 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
                 np.einsum("tij,tnj->tni", world[:, root, :3, :3], local)
                 + world[:, root, None, :3, 3]
             )
-    rest_normal = _normals(rest_local, faces)
-    blob = bytearray(original)
-
-    def store(values, kind, dtype, component, bounds=False):
-        a = np.asarray(values, dtype=dtype)
-        view = len(doc["bufferViews"])
-        doc["bufferViews"].append(
-            {"buffer": 0, "byteOffset": len(blob), "byteLength": a.nbytes}
-        )
-        blob.extend(a.tobytes())
-        blob.extend(b"\0" * (-len(blob) % 4))
-        entry = {
-            "bufferView": view,
-            "componentType": component,
-            "count": len(a),
-            "type": kind,
-        }
-        if bounds:
-            entry.update(
-                min=np.atleast_1d(a.min(axis=0)).tolist(),
-                max=np.atleast_1d(a.max(axis=0)).tolist(),
-            )
-        doc["accessors"].append(entry)
-        return len(doc["accessors"]) - 1
-
-    targets = []
-    for pose in local:
-        targets.append(
-            {
-                "POSITION": store(pose - rest_local, "VEC3", "<f4", 5126),
-                "NORMAL": store(
-                    _normals(pose, faces) - rest_normal, "VEC3", "<f4", 5126
-                ),
-            }
-        )
-    material = len(doc.setdefault("materials", []))
-    doc["materials"].append(
-        {
-            "name": part_id,
-            "doubleSided": True,
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [*color, 1.0],
-                "metallicFactor": 0.0,
-                "roughnessFactor": 0.88,
-            },
-        }
+    normal = _normals(rest_local, faces)
+    result = _append_cape(
+        animation, part_id, color, root_node, rest_local, faces,
+        np.linspace(0, duration, len(local)),
+        ((pose-rest_local, _normals(pose, faces)-normal) for pose in local),
+        np.eye(len(local), dtype=np.float32), program=program,
     )
-    mesh = len(doc["meshes"])
-    doc["meshes"].append(
-        {
-            "name": part_id,
-            "weights": [0.0] * len(targets),
-            "primitives": [
-                {
-                    "attributes": {
-                        "POSITION": store(rest_local, "VEC3", "<f4", 5126, True),
-                        "NORMAL": store(rest_normal, "VEC3", "<f4", 5126),
-                    },
-                    "indices": store(faces.reshape(-1), "SCALAR", "<u2", 5123),
-                    "material": material,
-                    "targets": targets,
-                    "extras": {"part_id": part_id},
-                }
-            ],
-        }
-    )
-    node = len(doc["nodes"])
-    doc["nodes"][root_node].setdefault("children", []).append(node)
-    doc["nodes"].append(
-        {
-            "name": part_id,
-            "mesh": mesh,
-            "extras": {"part_id": part_id, "behaviour": "cloth"},
-        }
-    )
-    anim = doc["animations"][animation.index]
-    if program.tracks or anim.get("extras", {}).get("tracks"):
-        anim["extras"]["program_revision"] = program.revision
-        if program.tracks:
-            anim["extras"]["tracks"] = [t.model_dump(mode="json") for t in program.tracks]
-        else:
-            anim["extras"].pop("tracks", None)
-        doc["asset"].setdefault("extras", {})["revision"] = program.revision
-    clock = store(np.linspace(0, duration, len(targets)), "SCALAR", "<f4", 5126, True)
-    output = store(
-        np.eye(len(targets), dtype=np.float32).reshape(-1), "SCALAR", "<f4", 5126
-    )
-    anim["channels"].append(
-        {"sampler": len(anim["samplers"]), "target": {"node": node, "path": "weights"}}
-    )
-    anim["samplers"].append(
-        {"input": clock, "output": output, "interpolation": "LINEAR"}
-    )
-    doc["buffers"][0]["byteLength"] = len(blob)
-    result = _pack_glb(doc, blob)
     if surface_report is not None:
         from .cape_contact import check_cape_contact
 
@@ -449,7 +361,7 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
         "revision": program.revision,
         "sha256": hashlib.sha256(result).hexdigest(),
         "vertices": len(vertices),
-        "frames": len(targets),
+        "frames": len(local),
         "fps": motion.fps,
         "max_pin_gap_m": float(
             np.linalg.norm(simulated[:, pinned] - expected, axis=2).max()
@@ -477,3 +389,105 @@ def bake_cape(program, source, rig, clip, part_id, *, surface_collision=False):
             "hem_back_range_m": [float(offset[:, 1].min()), float(offset[:, 1].max())],
         }
     return result, report
+
+
+def _append_cape(animation, part_id, color, root_node, rest_local, faces, times, deltas,
+                 weights, *, program=None):
+    """Append a morph-animated garment and preserve the original geometry and clocks."""
+    doc, original = animation.doc, animation.blob
+    rest_normal = _normals(rest_local, faces)
+    blob = bytearray(original)
+
+    def store(values, kind, dtype, component, bounds=False):
+        a = np.asarray(values, dtype=dtype)
+        view = len(doc["bufferViews"])
+        doc["bufferViews"].append(
+            {"buffer": 0, "byteOffset": len(blob), "byteLength": a.nbytes}
+        )
+        blob.extend(a.tobytes())
+        blob.extend(b"\0" * (-len(blob) % 4))
+        entry = {
+            "bufferView": view,
+            "componentType": component,
+            "count": len(a),
+            "type": kind,
+        }
+        if bounds:
+            entry.update(
+                min=np.atleast_1d(a.min(axis=0)).tolist(),
+                max=np.atleast_1d(a.max(axis=0)).tolist(),
+            )
+        doc["accessors"].append(entry)
+        return len(doc["accessors"]) - 1
+
+    targets = []
+    for position_delta, normal_delta in deltas:
+        targets.append(
+            {
+                "POSITION": store(position_delta, "VEC3", "<f4", 5126, True),
+                "NORMAL": store(
+                    normal_delta, "VEC3", "<f4", 5126
+                ),
+            }
+        )
+    material = len(doc.setdefault("materials", []))
+    doc["materials"].append(
+        {
+            "name": part_id,
+            "doubleSided": True,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [*color, 1.0],
+                "metallicFactor": 0.0,
+                "roughnessFactor": 0.88,
+            },
+        }
+    )
+    mesh = len(doc["meshes"])
+    doc["meshes"].append(
+        {
+            "name": part_id,
+            "weights": [0.0] * len(targets),
+            "extras": {"targetNames": [f"cloth_pose_{i}" for i in range(len(targets))]},
+            "primitives": [
+                {
+                    "attributes": {
+                        "POSITION": store(rest_local, "VEC3", "<f4", 5126, True),
+                        "NORMAL": store(rest_normal, "VEC3", "<f4", 5126),
+                    },
+                    "indices": store(faces.reshape(-1), "SCALAR", "<u2", 5123),
+                    "material": material,
+                    "targets": targets,
+                    "extras": {"part_id": part_id},
+                }
+            ],
+        }
+    )
+    node = len(doc["nodes"])
+    doc["nodes"][root_node].setdefault("children", []).append(node)
+    doc["nodes"].append(
+        {
+            "name": part_id,
+            "mesh": mesh,
+            "extras": {"part_id": part_id, "behaviour": "cloth"},
+        }
+    )
+    anim = doc["animations"][animation.index]
+    if program and (program.tracks or anim.get("extras", {}).get("tracks")):
+        anim.setdefault("extras", {})["program_revision"] = program.revision
+        if program.tracks:
+            anim["extras"]["tracks"] = [t.model_dump(mode="json") for t in program.tracks]
+        else:
+            anim["extras"].pop("tracks", None)
+        doc["asset"].setdefault("extras", {})["revision"] = program.revision
+    clock = store(times, "SCALAR", "<f4", 5126, True)
+    output = store(
+        weights.reshape(-1), "SCALAR", "<f4", 5126
+    )
+    anim["channels"].append(
+        {"sampler": len(anim["samplers"]), "target": {"node": node, "path": "weights"}}
+    )
+    anim["samplers"].append(
+        {"input": clock, "output": output, "interpolation": "LINEAR"}
+    )
+    doc["buffers"][0]["byteLength"] = len(blob)
+    return _pack_glb(doc, blob)

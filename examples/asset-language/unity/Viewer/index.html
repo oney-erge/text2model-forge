@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Forge • Unity player</title>
+<style>
+:root { color-scheme:dark; font:15px/1.4 system-ui,sans-serif; color:#f1f6f8; background:#1c2938 }
+* { box-sizing:border-box }
+body { margin:0; display:flex; flex-direction:column; height:100dvh }
+main { position:relative; flex:1; min-height:0 }
+canvas { width:100%; height:100%; display:block; touch-action:none; cursor:grab; outline:0 }
+canvas:active { cursor:grabbing }
+#message { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); text-align:center; max-width:80%; padding:16px 22px; border-radius:12px; background:#0e1824; color:#bfd6df }
+nav { display:flex; flex-wrap:wrap; gap:12px; padding:14px 20px; align-items:center; background:#0f1923 }
+button,select { font:inherit; border:1px solid #4d6172; border-radius:8px; background:#1f3040; color:#fff; padding:6px 14px; cursor:pointer }
+button { background:#82e5cb; border-color:transparent; color:#10252b; min-width:5em; font-weight:650 }
+input { accent-color:#82e5cb; flex:1; min-width:110px }
+time { font-variant-numeric:tabular-nums; font-size:14px; color:#d5e2e9 }
+[hidden] { display:none!important }
+</style>
+</head>
+<body>
+<main>
+<canvas id="unity" tabindex="0" aria-label="Unity performance. Drag to orbit, scroll to zoom."></canvas>
+<div id="message" role="status">Starting Unity…</div>
+</main>
+<nav>
+<button id="play">Play</button>
+<input aria-label="Seek" id="seek" type="range" min="0" step=".001" max="1" value="0">
+<time>0.00 / 0.00 s</time>
+<select id="camera" aria-label="Camera">
+<option value="body">Full body</option><option value="hand">Grip</option><option value="palm">Palm</option>
+<option value="side">Side grip</option><option value="face">Face</option><option value="rear">Rear</option>
+</select>
+<select id="speed" aria-label="Playback speed">
+<option value=".25">0.25×</option><option value=".5">0.5×</option><option selected value="1">1×</option><option value="1.5">1.5×</option>
+</select>
+</nav>
+<script src="Build/Web.loader.js"></script>
+<script>
+'use strict';
+const query = new URLSearchParams(location.search);
+const asset = query.get('asset') || '';
+const byId = id => document.getElementById(id);
+const canvas = byId('unity'), seek = byId('seek'), message = byId('message');
+document.querySelector('nav').hidden = query.get('embed') === '1';
+let unity, reading = {}, drag = null, queued = [];
+function display(text) { message.hidden = !text; message.textContent = text; }
+window.forgeNotify = state => {
+    reading = state;
+    if (state.status === 'ready') {
+        display('');
+        byId('play').textContent = state.playing ? 'Pause' : 'Play';
+        byId('camera').value = state.camera;
+        seek.max = state.duration;
+        seek.value = Math.min(state.time, state.duration);
+        document.querySelector('time').textContent = Number(seek.value).toFixed(2)+' / '+state.duration.toFixed(2)+' s';
+    } else if (state.status === 'error') display(state.error);
+    else if (state.asset) display('Loading character…');
+    if (parent !== window) parent.postMessage(state, location.origin);
+};
+function send(cmd, value, yaw = 0, pitch = 0) {
+    if (cmd === 'load' && !/^models\/[A-Za-z0-9_-]+\.bundle$/.test(value)) {
+        window.forgeNotify({forge:'state',status:'error',error:'Choose an available local performance.'});
+        return;
+    }
+    if (!unity) { queued.push([cmd,value,yaw,pitch]); return; }
+    if (Number.isFinite(yaw) && Number.isFinite(pitch))
+        unity.SendMessage('Forge', 'Control', JSON.stringify({cmd, value:String(value ?? ''), yaw, pitch}));
+}
+window.addEventListener('message', event => {
+    const data = event.data;
+    if (event.source !== parent || event.origin !== location.origin || data?.forge !== 'control') return;
+    send(data.cmd, data.value, data.yaw, data.pitch);
+});
+byId('play').onclick = () => send(reading.playing ? 'pause' : 'play');
+byId('camera').onchange = e => send('camera', e.target.value);
+byId('speed').onchange = e => send('speed', e.target.value);
+seek.oninput = () => { const time = seek.value; send('pause'); send('seek',time); };
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); drag = [e.clientX,e.clientY]; });
+canvas.addEventListener('pointermove', e => {
+    if (!drag) return;
+    send('orbit',0,(drag[0]-e.clientX)*.4,(e.clientY-drag[1])*.35);
+    drag = [e.clientX,e.clientY];
+});
+canvas.addEventListener('lostpointercapture', () => drag = null);
+canvas.addEventListener('wheel', e => {
+    e.preventDefault(); send('zoom', Math.exp(Math.max(-.3,Math.min(.3,-e.deltaY*.001))));
+}, {passive:false});
+const fail = error => window.forgeNotify({forge:'state',status:'error',error:String(error)});
+if (!window.createUnityInstance) fail('Unity loader missing. Open the viewer over local HTTP.');
+else createUnityInstance(canvas, {
+    dataUrl:'Build/Web.data', frameworkUrl:'Build/Web.framework.js', codeUrl:'Build/Web.wasm',
+    streamingAssetsUrl:'StreamingAssets', companyName:'Forge',productName:'Performance',productVersion:'1.0',
+    autoSyncPersistentDataPath:true, devicePixelRatio:Math.min(1.5,window.devicePixelRatio || 1),
+    webglContextAttributes:{preserveDrawingBuffer:query.get('capture') === '1'},
+    showBanner:(text,kind) => { if (kind === 'error') fail(text); else console.warn(text); }
+}, n => display('Starting Unity · '+Math.round(n*100)+'%')).then(instance => {
+    unity = instance;
+    if (!queued.some(c => c[0] === 'load')) {
+        if (asset) send('load',asset);
+        else display('Choose a local performance using ?asset=models/name.bundle');
+    }
+    for (const command of queued) send(...command);
+    queued = [];
+}).catch(fail);
+</script>
+</body>
+</html>

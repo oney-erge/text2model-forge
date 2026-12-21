@@ -15,6 +15,8 @@ from pydantic import Field, StrictFloat, TypeAdapter, model_serializer, model_va
 from ..articulation.behaviour import BEHAVIOUR_PART_KIND, Behaviour, behaviour_owner
 from ..articulation.contracts import AuthoredAction, MotionPhase, MotionProgram, Part, PhaseIntent
 from ..schemas import StrictModel
+from .anatomy import Anatomy, Command
+from .locomotion import Gait
 from .controls import Track, check_backend, validate_tracks
 
 Id = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_.-]{0,47}$")]
@@ -95,12 +97,23 @@ class Phase(StrictModel):
     seconds: Seconds
     rate: Rate = 1.0
     words: Text
+    commands: dict[Id, Command] = Field(default_factory=dict, max_length=192)
+    gait: Gait | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if not self.commands:
+            data.pop("commands", None)
+        if self.gait is None:
+            data.pop("gait", None)
+        return data
 
 
 AimComponent = Annotated[StrictFloat, Field(ge=-1, le=1, allow_inf_nan=False)]
 WeaponProfile = Literal["sword", "mace", "staff"]
 SHAPE_PROFILE: dict[str, WeaponProfile] = {
-    "sword": "sword", "flamberge": "sword", "mace": "mace", "staff": "staff",
+    "sword": "sword", "flamberge": "sword", "mace": "mace", "axe": "mace", "staff": "staff",
 }
 
 
@@ -161,6 +174,7 @@ class Program(StrictModel):
     parts: list[Piece] = Field(min_length=1, max_length=64)
     phases: list[Phase] = Field(default_factory=list, max_length=16)
     motion: WeaponMotion | None = None
+    anatomy: Anatomy | None = None
     tracks: list[Track] = Field(default_factory=list, max_length=128)
 
     @model_serializer(mode="wrap")
@@ -169,6 +183,8 @@ class Program(StrictModel):
         data = handler(self)
         if self.motion is None:
             data.pop("motion", None)
+        if self.anatomy is None:
+            data.pop("anatomy", None)
         if not self.tracks:
             data.pop("tracks", None)
         return data
@@ -186,12 +202,27 @@ class Program(StrictModel):
                 seen.add(p.parent)
                 p = parts[p.parent]
         phase_ids = {p.id for p in self.phases}
+        if any(p.gait for p in self.phases):
+            for p in self.phases:
+                if bool(p.gait) != (p.action == "walk"):
+                    raise ValueError("declare a gait on every walking phase and only on walks")
+                if p.gait and (p.target not in parts or parts[p.target].parent or parts[p.target].kind != "skin"
+                               or p.gait.steps*p.rate > 4*p.seconds):
+                    raise ValueError("gait requires a skin root and enough time for the requested steps")
+        if self.anatomy is not None:
+            if (len(self.parts) != 1 or self.parts[0].id != self.anatomy.part or self.motion or self.tracks
+                    or self.parts[0].box is not None):
+                raise ValueError("joint preview needs one skeleton part without separate motion or boxes")
+            self.anatomy.validate_phases(self.phases)
+        elif any(p.action == "pose" or p.commands for p in self.phases):
+            raise ValueError("pose controls require a skeleton")
         if len(phase_ids) != len(self.phases):
             raise ValueError("duplicate phase")
         for s in self.phases:
             if s.target not in parts:
                 raise ValueError("unknown action target")
             allowed = {
+                "pose": {"skin", "static"},
                 "open": {"rigid_jointed"},
                 "close": {"rigid_jointed"},
                 "raise": {"rigid_held", "rigid_mounted"},
@@ -251,6 +282,8 @@ class Program(StrictModel):
 
     def performance(self, rig_sha256: str) -> MotionProgram:
         """The base clip contract. Check backend support before dispatching it."""
+        if self.anatomy:
+            raise ValueError("use program anatomy to bind axis coordinates before exporting a clip")
         phases, duration = self.motion_phases()
         return MotionProgram(
             rig_sha256=rig_sha256,
@@ -302,6 +335,19 @@ class SetBeat(StrictModel):
     beat: Beat
 
 
+class SetDrive(StrictModel):
+    op: Literal["drive"]
+    phase: Id
+    control: Id
+    value: Command
+
+
+class SetGait(StrictModel):
+    op: Literal["gait"]
+    phase: Id
+    gait: Gait
+
+
 class SetTrack(StrictModel):
     op: Literal["track"]
     track: Track
@@ -319,7 +365,7 @@ class Sequence(StrictModel):
     phases: list[Phase] = Field(max_length=16)
 
 
-Operation = Annotated[SetPart | Put | Remove | Retime | SetBeat | SetTrack | DeleteTrack | Sequence, Field(discriminator="op")]
+Operation = Annotated[SetPart | Put | Remove | Retime | SetBeat | SetTrack | DeleteTrack | Sequence | SetDrive | SetGait, Field(discriminator="op")]
 
 
 class Patch(StrictModel):
@@ -328,6 +374,12 @@ class Patch(StrictModel):
 
     def require_reusable_motion(self, program: Program) -> None:
         """A bound preview can change clocks or materials but cannot solve a new path."""
+        if (any(isinstance(e, SetGait) for e in self.edits)
+                or any(p.gait for p in program.phases)
+                and any(not isinstance(e, SetPart) or e.op != "paint" for e in self.edits)):
+            raise ValueError("recompile coordinated motion after a gait change")
+        if program.anatomy or any(isinstance(e, SetDrive) for e in self.edits):
+            raise ValueError("recompile the articulation with program anatomy")
         if program.tracks or any(isinstance(e, (SetTrack, DeleteTrack)) for e in self.edits):
             if any(not isinstance(e, SetPart) or e.op != "paint" for e in self.edits):
                 raise ValueError("physical tracks changed or retimed, rebuild the performance")
@@ -365,6 +417,16 @@ def apply(program: Program, patch: Patch) -> Program:
             parts[edit.part.id] = edit.part.model_dump()
         elif isinstance(edit, Sequence):
             phases = [s.model_dump() for s in edit.phases]
+        elif isinstance(edit, SetGait):
+            phase = next((s for s in phases if s["id"] == edit.phase), None)
+            if not phase or phase["action"] != "walk":
+                raise ValueError("gait requires an existing walking phase")
+            phase["gait"] = edit.gait.model_dump()
+        elif isinstance(edit, SetDrive):
+            selected = [s for s in phases if s["id"] == edit.phase]
+            if not selected or program.anatomy is None:
+                raise ValueError("drive requires an existing skeleton pose")
+            selected[0].setdefault("commands", {})[edit.control] = edit.value
         elif isinstance(edit, Retime):
             phase = next((s for s in phases if s["id"] == edit.phase), None)
             if phase is None:
@@ -410,6 +472,7 @@ def apply(program: Program, patch: Patch) -> Program:
 
 
 CHECKS = {
+    "pose": ["joint limits", "local axes", "effector targets"],
     "takeoff": ["launch stance", "feet leave ground", "ascending root"],
     "fly": ["wing strokes", "forward travel", "ground clearance"],
     "land": ["descending root", "touchdown", "weight transfer"],
@@ -438,7 +501,8 @@ def recipes(program: Program) -> dict[str, str]:
     for p in program.parts:
         shape = emit("shape/" + p.id, ref, p.shape, p.box.model_dump() if p.box else None)
         emit("paint/" + p.id, shape, p.paint, p.protect)
-    rig = emit("rig/" + root.id, jobs["shape/" + root.id], root.kind)
+    skeleton = [program.anatomy.model_dump(mode="json", exclude={"targets", "follow", "clearances"})] if program.anatomy else []
+    rig = emit("rig/" + root.id, jobs["shape/" + root.id], root.kind, *skeleton)
 
     def bind(p):
         name = "bind/" + p.id
@@ -453,12 +517,19 @@ def recipes(program: Program) -> dict[str, str]:
     physical = [t for t in program.tracks if CHANNELS[t.channel]["target"] != "cloth"]
     for phase in program.phases:
         inputs = [rig, mounts[phase.target], phase.action, phase.words]
+        if phase.gait:
+            inputs.extend([phase.gait.model_dump(), phase.seconds])
+        if program.anatomy:
+            # Unspecified controls continue from the preceding endpoint.
+            inputs.extend([phase.commands, actions[-1] if actions else None,
+                           [t.model_dump() for t in program.anatomy.targets if t.phase == phase.id],
+                           [t.model_dump() for t in program.anatomy.follow if t.phase == phase.id]])
         if program.motion is not None:
             # The carry pose also depends on the held shape and socket during locomotion.
             from .motion_score import defaults
             motion = program.motion
             inputs.extend([
-                defaults(motion.resolve_profile(pieces[motion.part].shape)),
+                defaults(motion.resolve_profile(pieces[motion.part].shape), pieces[motion.part].shape),
                 mounts[motion.part], motion.profile, motion.resolve_profile(pieces[motion.part].shape),
                 [b.model_dump(mode="json") for b in motion.beats if b.phase == phase.id],
             ])
@@ -469,7 +540,8 @@ def recipes(program: Program) -> dict[str, str]:
         actions.append(emit("timing/" + phase.id, action, phase.seconds, phase.rate))
     if actions:
         sequence = emit("sequence", actions)
-        contact = emit("contacts", sequence, mounts)
+        constraints = [[c.model_dump() for c in program.anatomy.clearances]] if program.anatomy else []
+        contact = emit("contacts", sequence, mounts, *constraints)
         for p in program.parts:
             if p.kind in {"cloth", "rod"}:
                 forces = [t.line() for t in program.tracks if t.part == p.id]
@@ -495,7 +567,10 @@ def compile_program(program: Program, parent: Program | None = None) -> dict:
         "retire": sorted(before.keys() - after.keys()),
         "parts": [p.part().model_dump(mode="json", exclude_none=True) for p in program.parts],
         "inspect": [
-            {"phase": s.id, "words": s.words, "target": s.target, "rate": s.rate, "checks": CHECKS[s.action]}
+            {"phase": s.id, "words": s.words, "target": s.target, "rate": s.rate, "checks": CHECKS[s.action],
+             **({"gait": s.gait.model_dump(), "inspect_gait": [
+                 "planted contact", "heading", "load transfer", "limb coordination"
+             ]} if s.gait else {})}
             for s in program.phases
         ],
         "protected": {p.id: p.protect for p in program.parts if p.protect},

@@ -19,7 +19,7 @@ from text2model_forge.asset_language.syntax import parse, parse_patch
 from text2model_forge.asset_language.transfer import append_motion
 
 
-def _fixture(side="r", fingers=False):
+def _fixture(side="r", fingers=False, spread=1.0):
     program = parse(f'''asset 1 march "Walk with a staff"
 part body skin - - armour reference
 part weapon rigid_held body hand_{side} staff brass
@@ -28,7 +28,10 @@ phase step walk body 1 1 "Walk"''')
 
     def ellipsoid(center, radii):
         mesh = trimesh.creation.icosphere(subdivisions=2)
-        mesh.vertices = (mesh.vertices * radii + center) @ BASIS
+        vertices = mesh.vertices * radii + center
+        if center[0]:
+            vertices[:, 1] *= spread
+        mesh.vertices = vertices @ BASIS
         return mesh
 
     if fingers:
@@ -62,6 +65,56 @@ phase step walk body 1 1 "Walk"''')
     clip.rotations[:, 2] = axis_angle_to_quat([-1, 0, 0], np.radians(72))
     clip.rotations[:, -2] = axis_angle_to_quat([0, sign, 0], np.radians(80))
     return program, skinned, rig, clip
+
+
+@pytest.mark.parametrize("side", ["l","r"])
+def test_free_wrist_neutral_follows_the_scan_in_a_rotated_joint_frame(side):
+    from text2model_forge.articulation.motion import clip_world, quat_to_matrix
+    from text2model_forge.asset_language.hand_fit import _body_triangles, _palm, free_wrist_frame
+
+    _, source, rig, _ = _fixture(side)
+    wrist = rig.joint("hand_"+side)
+    wrist.rotation_xyzw = tuple(axis_angle_to_quat([0,1,0], .38))
+    palm = _palm(rig, wrist.joint_id, *_body_triangles(source, rig)[:3])
+    palm.direction = quat_to_matrix(axis_angle_to_quat([1,0,0], .56)) @ palm.forearm
+    clip = MotionClip.rest(rig, frames=31, fps=30)
+    clip.rotations[:,palm.hand] = axis_angle_to_quat([1,0,0], np.linspace(0,.13,clip.frames))
+    before = clip_world(rig, clip)
+    corrected, evidence = free_wrist_frame(rig, clip, palm)
+    after = clip_world(rig, corrected)
+    assert evidence["bind_bend_deg"] == pytest.approx(np.degrees(.56))
+    np.testing.assert_allclose(before[:,palm.hand,:3,3], after[:,palm.hand,:3,3])
+    assert palm.bend(after)[0] < .01 and 5 < palm.bend(after)[-1] < 8
+    assert palm.bend(before)[0] > 30
+
+
+def test_uv_islands_at_the_cuff_cannot_move_a_palm_or_its_wrist():
+    from text2model_forge.asset_language.hand_fit import _body_triangles, _palm
+
+    _, source, rig, _ = _fixture()
+    points, joints, weights, _ = _body_triangles(source, rig)
+    expected = _palm(rig, "hand_r", points, joints, weights)
+    cuff = np.flatnonzero((expected.strength >= .65) & (points[:, 2] > .98))
+    assert cuff.size
+    order = np.r_[np.arange(len(points)), np.repeat(cuff, 60)]
+    actual = _palm(rig, "hand_r", points[order], joints[order], weights[order])
+    np.testing.assert_allclose(actual.direction, expected.direction)
+    np.testing.assert_allclose(actual.center, expected.center)
+    np.testing.assert_array_equal(actual.strength, expected.strength[order])
+
+
+@pytest.mark.parametrize("side", ["r", "l"])
+def test_wide_hand_curls_along_wrist_direction(side):
+    # On a splayed hand a second PCA mistakes knuckle width for finger length.
+    program, skinned, rig, clip = _fixture(side, fingers=True, spread=1.8)
+    part = program.parts[-1]
+    aligned, _ = align_grip_hand(skinned, rig, clip, part.socket)
+    _, _, closure = close_grip_hand(skinned, rig, aligned, part, program)
+    assert closure["finger_branches"] >= 3
+    assert closure["finger_closure"] != "unverified"
+    frame = closure["grip_frame"]
+    assert abs(np.dot(frame["hand_axis"], frame["shaft"])) < 1e-6
+    assert frame["hand_axis"][2] < -.95
 
 
 def test_refuse_to_copy_a_folded_hand_into_a_new_sword():

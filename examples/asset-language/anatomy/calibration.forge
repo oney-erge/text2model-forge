@@ -1,0 +1,12 @@
+asset 1 scan "Recover the turning axis from seven observed poses"
+part body static - - "Synthetic hinge calibration" teal
+skeleton body mm
+point base - @base
+point side base @side
+point top base @top
+point knuckle base @knuckle
+point pad knuckle @pad
+hinge knuckle flex 0,0.15,1 0 95 90
+fit knuckle pad base side top
+pose bend 1.2 flex 1
+pose return 1.2 flex 0

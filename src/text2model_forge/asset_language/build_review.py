@@ -119,6 +119,18 @@ def review_build(build: Path, output: Path, *, blender=None, dense=False):
             raise ValueError("contact report changed after build")
         command.extend(["--contacts", str(contacts.resolve())])
     blockers = list(review["blockers"])
+    from .timing import _unpack_glb
+
+    hands = None
+    doc = _unpack_glb(asset)[0]
+    if any("fitted_hand" in primitive.get("extras", {})
+           for mesh in doc["meshes"] for primitive in mesh["primitives"]):
+        from .hand_contact import verify
+
+        hands = verify(program, asset)
+        if set(hands["hands"]) != {"hand_l", "hand_r"}:
+            blockers.append("incomplete fitted hands")
+        blockers.extend(hands["blockers"])
     if set(peaks) != {p.name for p in phases} or receipt["deformation"].get("status") != "all motion keys":
         blockers.append("missing full motion deformation evidence, rebuild this performance")
     if ({w["foot"] for w in requested} != {"foot_l", "foot_r"}
@@ -175,7 +187,7 @@ def review_build(build: Path, output: Path, *, blender=None, dense=False):
         "status": "blocked" if blockers else "unreviewed", "blockers": blockers,
         "visual_approval": False, "asset_sha256": digest, "grip": grip, "playback": playback,
         "back_evidence": review.get("back_evidence", "unknown"),
-        "shell": receipt.get("shell"),
+        "shell": receipt.get("shell"), "hand_contact": hands,
         "post_export_cloth_collision": (
             (receipt["cloth"][0].get("surface_collision") or {}).get("post_export")
             if receipt.get("cloth") else None

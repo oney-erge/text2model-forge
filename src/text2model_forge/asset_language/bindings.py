@@ -42,6 +42,7 @@ def verify_weapon_motion(program, doc, *, clip=None):
     from .props import rigid_node
 
     motion = program.motion
+    gaits = {p.id: p.gait.model_dump() for p in program.phases if p.gait}
     # A stripped source must not make a baked performance eligible for legacy retiming.
     for animation in doc.get("animations", []):
         extras = animation.get("extras", {})
@@ -53,9 +54,11 @@ def verify_weapon_motion(program, doc, *, clip=None):
             raise ValueError("the GLB declares physical tracks missing from the supplied program")
         if motion is None and extras.get("weapon_motion"):
             raise ValueError("the GLB declares weapon motion missing from the supplied program")
-    if motion is None and not program.tracks:
+        if not gaits and extras.get("gaits"):
+            raise ValueError("the GLB declares a gait missing from the supplied program")
+    if motion is None and not program.tracks and not gaits:
         return
-    label = "weapon motion" if motion else "physical track metadata"
+    label = "weapon motion" if motion else "gait" if gaits else "physical track metadata"
     if clip is not None and clip != program.asset:
         raise ValueError(f"{label} requires the authored clip")
     animations = [a for a in doc.get("animations", []) if a.get("name") == program.asset]
@@ -63,6 +66,7 @@ def verify_weapon_motion(program, doc, *, clip=None):
         raise ValueError(f"{label} requires a unique authored animation")
     extras = animations[0].get("extras", {})
     if (extras.get("program_revision") != program.revision
+            or extras.get("gaits", {}) != gaits
             or extras.get("tracks", []) != [t.model_dump(mode="json") for t in program.tracks]
             or extras.get("weapon_motion") != (motion.model_dump(mode="json") if motion else None)
             or extras.get("motion_phases") != [p.model_dump(mode="json") for p in program.motion_phases()[0]]):

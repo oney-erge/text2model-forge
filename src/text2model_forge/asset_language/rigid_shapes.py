@@ -7,7 +7,7 @@ import math
 import numpy as np
 import trimesh
 
-PROP_HEIGHT_FRACTIONS = {"staff": 0.8, "mace": 0.43, "sword": 0.55, "flamberge": 0.65}
+PROP_HEIGHT_FRACTIONS = {"staff": 0.8, "mace": 0.43, "axe": 0.42, "sword": 0.55, "flamberge": 0.65}
 
 
 def _loft(rings, color):
@@ -31,8 +31,6 @@ def _loft(rings, color):
 
 def _sword(kind, length):
     """A wrapped grip, turned pommel, swept quillons and a beveled blade with a fuller."""
-    from .timing import _pack_glb, _unpack_glb
-
     end = min(0.095, length * 0.11)
     span = min(0.115, length * 0.135)
     leather, brass, steel = [26, 11, 6, 255], [146, 84, 25, 255], [126, 146, 169, 255]
@@ -73,9 +71,17 @@ def _sword(kind, length):
         wave = .008 * np.sin(t * math.tau * 6) * taper if kind == "flamberge" else 0
         blade.append(np.column_stack((wave + width * cross[:, 0], np.full(len(cross), y),
                                       .0055 * (1 - .38 * t) * taper * cross[:, 1])))
-    groups = [grip, trimesh.util.concatenate(fittings), _loft(blade, steel)]
+    return _rigid_asset(kind, {"grip":grip, "fittings":trimesh.util.concatenate(fittings),
+                               "blade":_loft(blade, steel)})
+
+
+def _rigid_asset(kind, groups):
+    """One mount, explicit glTF materials on every primitive, portable to WebGL bundles."""
+    from .timing import _pack_glb, _unpack_glb
+
     scene = trimesh.Scene()
-    for label, mesh in zip(("grip", "fittings", "blade"), groups):
+    for label, mesh in groups.items():
+        _ = mesh.vertex_normals
         scene.add_geometry(mesh, geom_name=label, node_name=label)
     doc, binary = _unpack_glb(scene.export(file_type="glb"))
     # One rigid node with independent PBR responses for leather and metal.
@@ -83,7 +89,8 @@ def _sword(kind, length):
     doc["materials"] = []
     for mesh in doc["meshes"]:
         name = mesh["name"]
-        metal, roughness = {"grip": (0, .84), "fittings": (.78, .32), "blade": (.88, .29)}[name]
+        metal, roughness = {"grip": (0, .84), "shaft": (0, .67), "fittings": (.78, .32),
+                            "blade": (.88, .29), "head": (.83,.33), "gem": (.12,.18)}[name]
         for primitive in mesh["primitives"]:
             primitive["material"] = len(doc["materials"])
             primitives.append(primitive)
@@ -100,7 +107,9 @@ def make_prop(kind: str, length: float):
         raise ValueError(
             "choose a supported rigid prop and a length between 0.3 and 2.5 m"
         )
-    meshes = []
+    pieces = {}
+    def add(label, mesh):
+        pieces.setdefault(label, []).append(mesh)
     wood, brass, gem, steel = (
         [55, 29, 15, 255],
         [131, 81, 23, 255],
@@ -108,21 +117,21 @@ def make_prop(kind: str, length: float):
         [100, 112, 124, 255],
     )
 
-    def rod(radius, size, y, color):
+    def rod(radius, size, y, color, label="fittings"):
         mesh = trimesh.creation.cylinder(radius=radius, height=size, sections=24)
         mesh.apply_transform(
             trimesh.transformations.rotation_matrix(-math.pi / 2, [1, 0, 0])
         )
         mesh.apply_translation([0.0, y, 0.0])
         mesh.visual.vertex_colors = np.tile(color, (len(mesh.vertices), 1))
-        meshes.append(mesh)
+        add(label, mesh)
 
-    def orb(radii, y, color, subdivisions=1):
+    def orb(radii, y, color, label, subdivisions=1):
         mesh = trimesh.creation.icosphere(subdivisions=subdivisions, radius=1.0)
         mesh.apply_scale(radii)
         mesh.apply_translation([0.0, y, 0.0])
         mesh.visual.vertex_colors = np.tile(color, (len(mesh.vertices), 1))
-        meshes.append(mesh)
+        add(label, mesh)
 
     if kind in {"sword", "flamberge"}:
         return _sword(kind, length)
@@ -132,16 +141,32 @@ def make_prop(kind: str, length: float):
         if kind == "staff"
         else (0.82 * length, -0.18 * length)
     )
-    radius = 0.017 if kind == "staff" else 0.022
-    rod(radius, length, (top + bottom) / 2, wood)
+    radius = {"staff": .017, "mace": .022, "axe": .019}[kind]
+    rod(radius, length, (top + bottom) / 2, wood, "shaft")
     for y in (bottom + 0.025, -0.115, 0.115, top - 0.04):
         rod(radius * 1.3, 0.045, y, brass)
     if kind == "staff":
-        orb([0.052, 0.085, 0.052], top + 0.055, gem)
+        orb([0.052, 0.085, 0.052], top + 0.055, gem, "gem")
         rod(0.046, 0.028, top + 0.005, brass)
         rod(0.038, 0.021, top + 0.12, brass)
+    elif kind == "axe":
+        # Both cutting edges lie on local X. The mount fits this plane to
+        # the transverse velocity at the strike without animating the prop.
+        scale = min(.135, .18*length)
+        centre = top-.28*scale
+        cross = np.array([[-1, -.55], [-.85, -1], [.85, -1], [1, -.55],
+                          [1, .55], [.85, 1], [-.85, 1], [-1, .55]])
+        rod(.028, .75*scale, centre, brass)
+        for side in (-1., 1.):
+            rings = []
+            for x, span, bevel in ((.10,.28,.16), (.27,.28,.15), (.52,.36,.11),
+                                    (.78,.56,.07), (.93,.72,.035), (1.,.76,.005)):
+                rings.append(np.column_stack((np.full(8, side*scale*x),
+                                             centre+span*scale*cross[:, 0],
+                                             bevel*scale*cross[:, 1])))
+            add("blade", _loft(rings, steel))
     else:
-        orb([0.075, 0.088, 0.075], top + 0.03, steel, 2)
+        orb([0.075, 0.088, 0.075], top + 0.03, steel, "head", 2)
         for angle in np.linspace(0, 2 * math.pi, 8, endpoint=False):
             flange = trimesh.creation.box(extents=[0.045, 0.14, 0.026])
             flange.apply_translation([0.075, top + 0.03, 0.0])
@@ -151,6 +176,5 @@ def make_prop(kind: str, length: float):
                 )
             )
             flange.visual.vertex_colors = np.tile(brass, (len(flange.vertices), 1))
-            meshes.append(flange)
-    result = trimesh.util.concatenate(meshes)
-    return result.export(file_type="glb")
+            add("fittings", flange)
+    return _rigid_asset(kind, {name:trimesh.util.concatenate(group) for name,group in pieces.items()})

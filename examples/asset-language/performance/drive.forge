@@ -1,0 +1,12 @@
+performance 1
+prefer measured 0.8
+require sole.slip 1 mm
+grip
+walk enter 1.6 steps 4
+track enter body head.yaw deg 0 0 0.5 -6 1 0
+turn pivot 2.4 -60 steps 6
+strike cut 1.35
+jump vault 1.6 height 0.12
+track vault body jump.drive ratio 0 0 0.24 0.75 0.48 -0.9 0.6 -0.7 0.8 0.5 1 0
+wait rest 0.5
+release

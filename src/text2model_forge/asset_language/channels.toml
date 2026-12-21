@@ -18,6 +18,15 @@ target = "body"
 rule = "constant"
 meaning = "Extra foot lift at apex in actor heights, without changing the pelvis arc."
 
+["jump.drive"]
+solver = "coordination"
+unit = "ratio"
+range = [-1, 1]
+actions = ["jump"]
+target = "body"
+rule = "zero"
+meaning = "Signed upper-body loading and arm drive on the jump clock. Positive loads, negative extends."
+
 ["head.pitch"]
 solver = "joint"
 unit = "deg"

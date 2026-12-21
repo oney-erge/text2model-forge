@@ -1,0 +1,7 @@
+asset 1 cairn "A stocky armored middle-aged male mountain sentinel"
+part body skin - - "A weathered face with a scarred brow and a gaze that shows wear and tear. A fitted torso with a bronze chest and arms that are heavy and muscular. Trousers with a leather texture and boots that are rugged and sturdy, with a visible bronze buckle on the boots. Slim dark leather gloves, five distinct fingers per hand. Arms angled down and away from hips. Detailed realistic game character" reference
+protect body left_eye
+protect body right_eye
+protect body closed_torso
+part weapon rigid_held body hand_r axe steel
+part cape cloth body chest "Shoulder-pinned red cape" #962036

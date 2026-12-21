@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Walk and turn · Forge</title>
+<style>
+*{box-sizing:border-box}body{background:#101721;color:#eef3f9;margin:0;font:15px/1.5 system-ui,sans-serif}
+header,main{max-width:1480px;margin:auto;padding:20px 4vw}header,footer,.row{display:flex;align-items:center;gap:18px}
+header{border-bottom:1px solid #314153}a{color:#88e3cc}header a:last-child{margin-left:auto}
+h1{font-size:27px;margin:0 0 18px}main{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(300px,1fr);gap:32px;padding-top:4vh}
+section{min-width:0}model-viewer{width:100%;height:auto;aspect-ratio:5/4;max-height:min(70vh,740px);background:radial-gradient(ellipse at 50% 55%,#556780,#202c3e);border-radius:12px;--progress-bar-color:#73e5cc}
+footer{margin-top:14px}input{flex:1;accent-color:#77dec2;min-width:0}label{display:block;margin:16px 0 7px;font-weight:600}
+button,select,textarea{background:#1c2736;color:inherit;border:1px solid #46566b;border-radius:8px;padding:10px 13px;font:inherit}
+button,select{cursor:pointer}button:disabled{opacity:.55;cursor:default}select,textarea{display:block;width:100%}
+textarea{font:14px/1.6 Consolas,monospace;min-height:176px;resize:vertical;margin-bottom:16px}
+#build{background:#88e3cc;color:#0d2a25;font-weight:650}p{color:#bdcad9;margin:12px 0}#note{font-weight:550;color:#88e3cc}
+output{font-variant-numeric:tabular-nums;white-space:nowrap}small{color:#a9bfd3}summary{cursor:pointer}
+.row{flex-wrap:wrap;gap:10px}#loaded{font-weight:500}#loaded[hidden]{display:none}
+#loaded input{width:17px;height:17px;vertical-align:middle}#result{font-size:14px}
+@media(max-width:840px){main{display:flex;flex-direction:column;padding-top:20px}model-viewer{max-height:55vh}header{gap:12px;font-size:13px;flex-wrap:wrap}}
+</style><script type="module" src="/routes/viewer.js"></script></head>
+<body>
+<header><strong>Forge</strong><span>Walk &amp; turn</span><a href="/anatomy/">Joints</a><a href="/">Back to studio</a></header>
+<main>
+<section>
+<model-viewer id="scene" loading="eager" camera-controls interaction-prompt="none" shadow-intensity="1" exposure="1" animation-crossfade-duration="0" alt="Animated ground route"></model-viewer>
+<footer><button id="play" disabled>Play</button><input type="range" id="seek" aria-label="Animation time" min="0" max="1" step=".001" value="0" disabled><output id="time">0.00 s</output></footer>
+<p id="result"></p></section>
+<section><h1>Try the same motion</h1>
+<p>Choose a body and change the steps, timing or turn. Drag to orbit and scroll to zoom.</p>
+<label for="actor">Body</label><select id="actor"><option value="@drake">Drake · four legs</option></select>
+<label id="loaded" hidden><input type="checkbox" id="carry" checked> Carry the fitted weapon</label>
+<label for="code">Directions</label>
+<textarea spellcheck="false" id="code">Walk forward 6 steps in 2.4 seconds, turn left 90 degrees in 8 steps over 3.2 seconds, then walk 6 steps in 2.4 seconds.</textarea>
+<div class="row"><button id="build" disabled>Build motion</button><button id="example">Use Forge code</button><a id="download" hidden>Save GLB</a></div>
+<p id="note" role="status">Loading viewer…</p>
+<details><summary>How to edit this route</summary>
+<p>In Forge code, each row gives a verb, name, body and duration in seconds. A turn takes a signed angle after the duration. Positive angles go left. Use an even step count for the drake.</p>
+<p>Stride and lift scale with the legs. Swing sets arm travel in degrees or the strength of the drake’s head and tail motion. A route can last up to 20 seconds.</p></details>
+<p><small>Local GLB preview. Open the Unity studio for the full grip, strike, jump and release sequence.</small></p>
+</section></main>
+<script type="module">
+const el = id => document.getElementById(id)
+const scene=el('scene'),actor=el('actor'),code=el('code'),note=el('note'),build=el('build')
+const play=el('play'),seek=el('seek'),download=el('download')
+const original=code.value
+const example=`walk enter body 2.4 steps 6 stride 0.54 lift 0.09 swing 18
+turn pivot body 3.2 90 steps 8 lift 0.08 swing 12
+walk exit body 2.4 steps 6 stride 0.54 lift 0.09 swing 18`
+const carry=el('carry')
+let current=null,ready=false,duration=0
+function pause(){scene.pause();play.textContent="Play"}
+function changed(){note.textContent="Build to preview these changes.";download.hidden=true}
+actor.onchange=()=>{el('loaded').hidden=actor.value==='@drake';changed()}
+carry.onchange=code.oninput=changed
+el('example').onclick=()=>{
+  const useCode=!code.value.startsWith('walk ')
+  code.value=useCode?example:original
+  el('example').textContent=useCode?'Use words':'Use Forge code'
+  changed()
+}
+function lock(value){for(const target of [build,code,actor,carry,el('example')])target.disabled=value}
+async function compile(){
+  lock(true);pause();download.hidden=true;note.textContent="Solving contacts and exporting the GLB…"
+  try{
+    const response=await fetch('/routes/preview',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id:actor.value,code:code.value,carry:actor.value!=='@drake' && carry.checked})})
+    if(!response.ok)throw Error((await response.json()).error || 'Check the instructions.')
+    const info=JSON.parse(response.headers.get('X-Route'))
+    const next=URL.createObjectURL(await response.blob())
+    if(current)URL.revokeObjectURL(current)
+    current=next
+    const [[x0,z0],[x1,z1]]=info.path_bounds_m
+    const drake=actor.value==='@drake'
+    const extent=Math.hypot(x1-x0,z1-z0)
+    scene.cameraTarget=[(x0+x1)/2,drake?1.5:.94,(z0+z1)/2].map(x=>x+'m').join(' ')
+    // Keep both ends of a turn in frame on narrow tablets too.
+    const aspect=scene.clientWidth/Math.max(1,scene.clientHeight)
+    const fit=Math.max(.84,1.4/aspect)
+    scene.cameraOrbit='42deg 72deg '+((drake?15:4.5)+extent*fit)+'m'
+    scene.maxCameraOrbit='auto auto '+((drake?27:12)+extent*3)+'m'
+    duration=info.seconds
+    ready=false;play.disabled=seek.disabled=true;scene.src=next
+    const held=info.carry?' · '+info.carry.shape+' in '+(info.carry.socket==='hand_l'?'left':'right')+' hand':''
+    const support=info.min_support===1?'one foot':info.min_support+' feet'
+    el('result').textContent=actor.selectedOptions[0].text+held+' · '+info.travel_m.toFixed(2)+' m · '+Math.round(info.final_heading_deg)+'° heading change. At least '+support+' planted.'
+    download.href=next;download.download=(drake?'drake':actor.value)+'-route.glb';download.hidden=false
+    note.textContent='Opening local model…'
+  }catch(err){note.textContent=err.message+'  Previous preview unchanged.';lock(false)}
+}
+scene.addEventListener('load',()=>{
+  scene.jumpCameraToGoal();ready=true;seek.disabled=play.disabled=false;seek.max=duration
+  scene.currentTime=0;scene.play();play.textContent='Pause';note.textContent='Ready. Choose another body to try the same directions.';lock(false)
+  if(scene.getBoundingClientRect().top<0)scene.scrollIntoView({block:'start'})
+})
+scene.addEventListener('error',()=>{note.textContent='This browser could not display the GLB. Use Save GLB to inspect it locally.';lock(false)})
+play.onclick=()=>{if(scene.paused){scene.play();play.textContent='Pause'}else pause()}
+seek.oninput=()=>{pause();scene.currentTime=Number(seek.value)}
+function tick(){if(ready){seek.value=scene.currentTime;el('time').value=scene.currentTime.toFixed(2)+' / '+duration.toFixed(2)+' s'}requestAnimationFrame(tick)}
+try{
+  const people=await (await fetch('/actors')).json()
+  for(const person of Object.values(people))actor.add(new Option(person.label+' · two legs',person.id))
+  await customElements.whenDefined('model-viewer')
+  build.onclick=compile;tick();await compile()
+}catch(err){note.textContent=err.message}
+</script></body></html>

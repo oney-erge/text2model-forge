@@ -1,0 +1,19 @@
+asset 1 measured "Index finger fitted from the pilot's recorded grip"
+part body skin - - "Observed index finger" graphite
+skeleton body mm
+point wrist - @wrist
+point knuckle wrist @knuckle
+point middle knuckle @middle
+point distal middle @distal
+point pad distal @pad
+hinge knuckle flex y 0 45 25.367
+hinge middle flex y 0 90 58.544
+hinge distal flex y 0 60 34.429
+fit knuckle middle wrist side top
+fit middle distal knuckle base_x base_y
+fit distal pad middle mid_x mid_y
+pose close 0.85 flex 1
+follow close flex forward
+pose hold 0.4
+pose release 0.85 flex 0
+follow release flex reverse

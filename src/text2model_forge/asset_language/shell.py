@@ -205,8 +205,18 @@ def inspect_shell(source, rig, *, closed=False, torso=False, articulated=False):
     if closed and gaps:
         repairs.append((_panel(np.concatenate(gaps), depth, center, step, points), ids, bary, "helmet"))
     if torso:
+        from .rear_shell import Rim, inspect_posterior
+
+        report["posterior"], back = inspect_posterior(points, faces, rig, closed=True)
+        repairs.extend(back)
+        # The same tunnel can also appear as a narrow side opening.
+        # Re-project the reconstructed contour before fitting the flanks.
+        shell_points, shell_faces = points, faces
+        for (pos, _, triangles, _), *_ in back:
+            shell_faces = np.vstack((shell_faces, triangles+len(shell_points)))
+            shell_points = np.vstack((shell_points, np.column_stack((pos, np.ones(len(pos))))))
         report["flank_openings_px"] = {}
-        for side, origin, depth, ids, bary, holes in _sides(points, faces, rig, step):
+        for side, origin, depth, ids, bary, holes in _sides(shell_points, shell_faces, rig, step):
             report["flank_openings_px"][str(side)] = [len(h) for h in holes]
             for hole in holes:
                 repairs.append((_flank(hole, depth, origin, side, step), ids, bary, "torso"))
@@ -218,8 +228,8 @@ def inspect_shell(source, rig, *, closed=False, torso=False, articulated=False):
     binary = bytearray(original)
     parts = [p for node in doc["nodes"] if node.get("skin") == 0 and "mesh" in node
              for p in doc["meshes"][node["mesh"]]["primitives"]]
-    if len(parts) != 1:
-        raise ValueError("shell repair needs one aligned body primitive")
+    if not parts or any(not p.get("extras", {}).get("fitted_hand") for p in parts[1:]):
+        raise ValueError("shell repair needs one aligned body primitive plus optional fitted hands")
     prim = parts[0]
     mesh = next(m for m in doc["meshes"] if prim in m["primitives"])
     attrs = prim["attributes"]
@@ -230,6 +240,7 @@ def inspect_shell(source, rig, *, closed=False, torso=False, articulated=False):
     np.add.at(influence, (np.arange(len(points))[:, None], joints), weights)
     slots = [doc["nodes"][i]["name"] for i in doc["skins"][0]["joints"]]
     order = np.array([slots.index(j.joint_id) for j in rig.joints])
+    garment = None
 
     def put(data, kind, dtype="<f4", component=5126):
         values = np.asarray(data, dtype=dtype)
@@ -244,39 +255,75 @@ def inspect_shell(source, rig, *, closed=False, torso=False, articulated=False):
         return len(doc["accessors"])-1
 
     for (pos, normals, triangles, rim), ids, bary, kind in repairs:
+        binding = rim if kind == "rear_torso" and isinstance(rim, Rim) else None
+        if binding is not None:
+            rim = binding.samples
+            if np.any(binding.anchors >= len(uv)):
+                raise ValueError("posterior rim must be part of the original garment")
+        if np.any(ids[rim] < 0) or np.any(ids[rim] >= len(faces)):
+            raise ValueError("shell repairs require independent intact rim evidence")
         corners = faces[ids[rim]]
+        if np.any(corners >= len(uv)):
+            raise ValueError("shell support must come from the original body surface")
         coords = np.einsum("ni,nij->nj", bary[rim], uv[corners])
         color = _sample(texture, coords)
-        # The rim crosses UV seams. Reuse a representative native metal swatch.
+        # The rim crosses UV seams. Reuse a representative surface swatch.
         site = coords[np.linalg.norm(color - np.median(color, axis=0), axis=1).argmin()]
-        projected = np.einsum("ni,nij->nj", bary[rim], influence[corners])
-        # Fit a continuous weight field across the new surface. Discontinuous
-        # nearest-neighbour weights would tear a narrow liner under head turns.
-        sample = points[faces[ids[rim]], :3]
-        bank = np.einsum("ni,nij->nj", bary[rim], sample)
-        stride = max(1, len(bank) // 800)
-        bank, projected = bank[::stride], projected[::stride]
-        distance = np.linalg.norm(pos[:, None] - bank, axis=2)
-        blend = ((distance**2 + (5*step)**2)**-1) @ projected
-        if kind == "torso":
-            # A side plate follows the mean transform of its mounting rim.
-            # Independent local weights stretch across the armpit seam.
-            blend = .28 * blend / blend.sum(axis=1, keepdims=True) + .72 * projected.mean(axis=0)
-        elif kind == "backing":
-            blend[:] = 0
-            blend[:, [j.joint_id for j in rig.joints].index("spine_02")] = 1.
+        mapped = np.tile(site, (len(pos), 1))
+        if binding is not None:
+            from .rear_shell import fabric_uv
+
+            mapped, fit = fabric_uv(texture, uv, points, faces, pos, triangles, len(binding.anchors),
+                                    mapped, report["posterior"]["pixel_m"])
+            report.setdefault("surface_fits", []).append(fit)
+            blend = binding.weights(influence, rig)
+            if garment is None:
+                normal = _array(doc, original, attrs["NORMAL"], 3) @ BASIS.T if "NORMAL" in attrs else None
+                garment = (points[:len(uv), :3].copy(), normal,
+                           joints[:len(uv)].copy(), weights[:len(uv)].copy())
+            tucked = binding.tuck(*garment, (pos, normals, triangles, binding), blend, rig,
+                                  report["posterior"]["pixel_m"])
+            if tucked:
+                report.setdefault("recessed_lips", []).append(tucked)
+        else:
+            # Interpolate a continuous weight field across a recessed surface
+            # where the source has no trustworthy boundary to follow.
+            projected = np.einsum("ni,nij->nj", bary[rim], influence[corners])
+            bank = np.einsum("ni,nij->nj", bary[rim], points[corners, :3])
+            stride = max(1, len(bank) // 800)
+            bank, projected = bank[::stride], projected[::stride]
+            distance = np.linalg.norm(pos[:, None] - bank, axis=2)
+            blend = ((distance**2 + (5*step)**2)**-1) @ projected
+            if kind in {"torso", "rear_torso"}:
+                # A side plate follows the mean transform of its mounting rim.
+                blend = .28 * blend / blend.sum(axis=1, keepdims=True) + .72 * projected.mean(axis=0)
+            elif kind == "backing":
+                blend[:] = 0
+                blend[:, [j.joint_id for j in rig.joints].index("spine_02")] = 1.
         bones = np.argsort(-blend, axis=1)[:, :4]
         values = np.take_along_axis(blend, bones, axis=1)
+        values /= values.sum(axis=1, keepdims=True)
+        if binding is not None:
+            size = len(binding.anchors)
+            bones[:size] = joints[binding.anchors]
+            values[:size] = weights[binding.anchors]
         mesh["primitives"].append({
             "material": prim["material"], "indices": put(triangles.ravel(), "SCALAR", "<u4", 5125),
             "attributes": {
                 "POSITION": put(pos @ BASIS, "VEC3"), "NORMAL": put(normals @ BASIS, "VEC3"),
-                "TEXCOORD_0": put(np.tile(site, (len(pos), 1)), "VEC2"),
+                "TEXCOORD_0": put(mapped, "VEC2"),
                 "JOINTS_0": put(order[bones], "VEC4", "<u2", 5123),
-                "WEIGHTS_0": put(values / values.sum(axis=1, keepdims=True), "VEC4"),
+                "WEIGHTS_0": put(values, "VEC4"),
             },
         })
         report["liners"] += 1
+    if report.get("recessed_lips"):
+        xyz, normal, joint, weight = garment
+        attrs["POSITION"] = put(xyz @ BASIS, "VEC3")
+        if normal is not None:
+            attrs["NORMAL"] = put(normal @ BASIS, "VEC3")
+        attrs["JOINTS_0"] = put(order[joint], "VEC4", "<u2", 5123)
+        attrs["WEIGHTS_0"] = put(weight, "VEC4")
     doc["buffers"][0]["byteLength"] = len(binary)
     result = _pack_glb(doc, binary)
     measured, _, _, triangles = _body_triangles(result, rig)
@@ -285,6 +332,8 @@ def inspect_shell(source, rig, *, closed=False, torso=False, articulated=False):
         raise ValueError("rear helmet closure left a visible opening")
     if torso and any(record[-1] for record in _sides(measured, triangles, rig, step)):
         raise ValueError("torso closure left a visible opening")
+    if torso and inspect_posterior(measured, triangles, rig)[0]["candidates"]:
+        raise ValueError("posterior closure left a visible opening")
     report["remaining_protected_openings"] = 0
     report["sha256"] = hashlib.sha256(result).hexdigest()
     return result, report

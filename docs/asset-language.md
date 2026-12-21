@@ -296,6 +296,464 @@ Use the unarmed image as a Studio input with the local textured D2 worker. For e
 
 For a Studio run that generated D1 itself, `--studio-run $run` replaces both file flags. It verifies the local Z-Image workflow, approved D1 bytes, exact D1 cutout and D2 seed, and TRELLIS.2 candidate against retained evidence. Set `$run` to the run folder containing `run.json`. Use `--iteration N` to examine a retained D2 attempt. Replaying an earlier candidate confers no approval. No image or geometry worker starts during replay.
 
+### Build two people from local prompts
+
+The [local cast](../examples/asset-language/local-transfer/duet.cast) starts from text. The [import test](../examples/asset-language/transfer/duet.cast) starts from two existing skins. Keep their inputs and receipts in separate directories. Both compile the same walk, sword cut, jump and hold. The body image excludes the sword and cape. The compiler attaches them after binding.
+
+Use the source checkout, local ComfyUI with Z-Image Turbo, the pose and face tasks, the configured TRELLIS.2 worker and the local motion library. Set `$posePython`, `$poseModel`, `$faceModel`, `$blender` and `$editor` to the installed tools and model files. The example uses PowerShell and a fresh output directory.
+
+```powershell
+$env:PYTHONPATH = "$PWD/src;$PWD/resources/training"
+$cast = "examples/asset-language/local-transfer/duet.cast"
+$score = "examples/asset-language/armour/plate-tracks.forge"
+python -m text2model_forge program cast $cast --score $score --out local-programs
+if ($LASTEXITCODE) { throw "Check the cast" }
+$id = "wayfarer"  # repeat separately with sentinel
+$program = "local-programs/$id.forge"
+python -m text2model_forge program construct $program --seed 42 --out "$id-drawing"
+if ($LASTEXITCODE) { throw "Inspect the construction receipt" }
+& $posePython resources/adapters/pose_landmarks.py "$id-drawing/construction.png" --pose-model $poseModel --face-model $faceModel --out "$id-pose.json"
+if ($LASTEXITCODE) { throw "Check both task files and the cutout" }
+python -m text2model_forge program inspect-pose "$id-drawing" --landmarks "$id-pose.json" --program $program --out "$id-screen.json"
+if ($LASTEXITCODE) { throw "Inspect the pose before spending GPU time" }
+$request = @("program", "reconstruct", $program, "--construction", "$id-drawing", "--landmarks", "$id-pose.json",
+    "--pipeline-type", "1024_cascade", "--faces", "180000", "--texture-size", "2048", "--cap-gib", "7", "--reserve-gib", "8")
+python -m text2model_forge @request --dry-run --out "$id-request"
+```
+
+Inspect the cutout for missing fingers, eyes, boots and holes in clothing. A wrist can have high detection confidence while the hand touches the hip. Silhouette strips cannot establish finger separation in depth. Use another seed for an occluded arm. Never transplant pose observations from a different image.
+
+Release the image model before reconstruction. Schedule one GPU job at a time. On a WSL system with a systemd user manager, add `"--memory-high-gib", "14", "--memory-max-gib", "19"` to the TRELLIS launcher command prefix to bound that worker's RAM and file cache. The two values are an example for this workload. The allocator cap controls PyTorch VRAM only. Leave the configured watchdog active. A safety stop requires human review.
+
+```powershell
+python -m text2model_forge @request --out "$id-geometry"
+if ($LASTEXITCODE) { throw "Check reconstruction.json and the worker log" }
+python -m text2model_forge program build-reference $program --reconstruction "$id-geometry" --cast $cast --refine front --correct-strain --out "$id-build"
+if ($LASTEXITCODE) { throw "Inspect checkpoint.json and review/comparison.png" }
+python -m text2model_forge program review-build "$id-build" --dense --blender $blender --out "$id-review"
+if ($LASTEXITCODE) { throw "Inspect the playback evidence" }
+& ./examples/asset-language/unity/Test-ForgeActions.ps1 -Build "$id-build" -Destination "$id-unity" -Editor $editor
+```
+
+`--reconstruction` checks the saved image, pose, construction receipt and static GLB. Use `--stop-after skin` for a first binding, then `--reuse-skin` on that folder with the same paint and body settings for subsequent builds. Changes to the body prompt require a new construction. Changes to motion can reuse the original snapshot. A dry run cannot supply a mesh. The commands create review artifacts and cannot approve a release.
+
+With `--cast`, the builder checks the planned grip and blade errors against the actor's limits before it spends time on cloth and strain. Inspect `score-preview.json` if it refuses the motion. After both runs, use the two `--take` arguments from the transfer example with the local cast path. This checks the exported motion and Unity receipts. Check the face, back, gripping fingers, blade path, feet and cape in playback. A passing movement check says nothing about the accuracy of an unseen back.
+
+The seed 42 baseline used the staged TRELLIS.2 worker. The integrated reconstruction command was checked with a dry run on these inputs. The left-handed traveler and right-handed ranger used the same 13 tracks. Grip path RMS error was 13.2 mm and 25.6 mm respectively. Blade direction RMS error was 1.25° and 1.18°. The socket stayed attached while the original fingers folded or missed the grip. Preserve those exports for comparison.
+
+### Fit the body, face and hands from saved inputs
+
+Start with the unarmed construction cutout, its pose observations and the native textured body. Use the original +Z front and +Y up orientation. Keep the same program, score and cast limits. The new options are explicit on the experimental reference path. Studio defaults stay unchanged.
+
+For an existing set of proposals skip generation. Otherwise review a dry run for each camera. Set `$comfy` to a numeric loopback ComfyUI URL serving the local Qwen Image Edit 2511 workflow. Run the live requests only in an authorized, guarded GPU session. Keep the safety stop in force outside that session. The commands submit to the named local server. They do not acquire a GPU reservation.
+
+```powershell
+foreach ($view in "right", "back") {
+    $proposal = @("program", "propose-view", "$id-drawing", "--view", $view,
+        "--seed", "42", "--steps", "25", "--comfy-url", $comfy)
+    python -m text2model_forge @proposal --dry-run --out "$id-requests/$view"
+    if ($LASTEXITCODE) { throw "Inspect the construction receipt and endpoint" }
+    # In the reserved session, submit the reviewed request to a fresh directory.
+    # python -m text2model_forge @proposal --out "$id-views/$view"
+}
+```
+
+Check pose, handedness, outfit and missing body parts before fitting. Keep each `view.json` beside its `view.png`. A generated profile can face the opposite direction. The fitter compares both cameras against the native mesh, records the observed direction and rejects ambiguous or duplicate sides. The traveler request for a right view produced a left profile. Keep its original filename and receipt. For measured RGBA views use `--fit-views reference` with the actual camera names.
+
+Run the following from the checkout with `$kit` set to the extracted comparison folder. Use a fresh output name for each experiment. For new bodies substitute the matching program, cast, mesh, landmarks and cutouts. The same options also work with `--reconstruction` in place of `--source`, `--image` and `--landmarks` for a validated integrated reconstruction.
+
+```powershell
+foreach ($id in "sentinel", "wayfarer") {
+    $body = "$kit/inputs/$id"
+    $build = @("program", "build-reference", "$kit/compiled/$id.forge",
+        "--source", "$body/body.glb", "--image", "$body/construction.png",
+        "--landmarks", "$body/pose/landmarks.json", "--cast", "$kit/score/duet.cast",
+        "--right-image", "$body/views/right/view.png", "--back-image", "$body/views/back/view.png",
+        "--fit-views", "generated", "--refine", "both", "--face-detail", "--fit-fingers", "--correct-strain")
+    python -m text2model_forge @build --stop-after hands --out "$id-hands"
+    if ($LASTEXITCODE) { throw "Inspect checkpoint.json, review/comparison.png and hand-contact.json" }
+    # Inspect hands-preview.glb. Run the following only for a candidate worth baking.
+    python -m text2model_forge @build --reuse-skin "$id-hands" --out "$id-fitted"
+    if ($LASTEXITCODE) { throw "Check the stage and blockers in checkpoint.json" }
+    python -m text2model_forge program review-build "$id-fitted" --dense --blender $blender --out "$id-fitted-review"
+    if ($LASTEXITCODE) { throw "Inspect the exported playback report" }
+    & ./examples/asset-language/unity/Test-ForgeActions.ps1 -Build "$id-fitted" -Destination "$id-fitted-unity" -Editor $editor
+    if ($LASTEXITCODE) { throw "Inspect both Unity imports" }
+}
+$measure = @("program", "cast", "$kit/score/duet.cast", "--score", "$kit/score/plate-tracks.forge",
+    "--take", "sentinel", "sentinel-fitted", "sentinel-fitted-review", "sentinel-fitted-unity",
+    "--take", "wayfarer", "wayfarer-fitted", "wayfarer-fitted-review", "wayfarer-fitted-unity")
+python -m text2model_forge @measure --out measured-fitted
+```
+
+The fit deforms the existing mesh with a bounded smooth field. Side outlines constrain depth. Registered front and rear views supply paint. Eye landmarks locate the face, and a visibility-aware texture solve preserves unobserved texels. Inspect the static surface and camera assignments in `review/review.json` before judging the moving export. Generated views supply plausible designs for hidden surfaces. They cannot establish the true back of the subject.
+
+The hand fit replaces the distal surface at the wrist and transfers skin weights and color from the donor. The thumb opposes the fingers around the handle. The free hand has a relaxed curve. Both poses stay fixed relative to the hand bones. The hands checkpoint tests moving hand surfaces before strain correction and cloth. Starting with the packaged inputs and rebuilding the skin on CPU took 34 seconds for the ranger and 30 seconds for the traveler. Both preview GLBs and contact reports matched the earlier runs byte for byte. These timings exclude image and mesh generation. Inspect `hand-contact.json`, then compare the post-bake `hand_contact` in the playback review. The check tests nonadjacent triangles within each hand at animation keys. Inspect contact against the handle, clothing and body separately.
+
+| Local replay | Front outline IoU | Side IoU | Rear IoU | Face RGB error | Grip path RMS / arm length | Blade RMS |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ranger, right hand | .903 → .927 | .811 → .889 | .914 → .945 | 20.7 → 11.8 | 4.95% | 1.40° |
+| Traveler, left hand | .911 → .938 | .863 → .903 | .901 → .934 | 23.2 → 10.3 | 2.79% | 1.25° |
+
+Outlines compare raw and fitted bodies with the supplied views before rigging. Facial error compares the baseline and fitted front textures against the original at matching cameras, in absolute channel levels from 0 to 255. All four hands passed 673 samples each on the exported clips. Socket drift stayed below 0.002 mm. The ranger cape reached 14.45% edge stretch and 36 mm pin offset over 2,011 collision samples. Both Unity playback modes passed headlessly. Inspect the wrist material transitions, glove, hair, rear straps, boots and cape seam before approval.
+
+### Describe an arbitrary skeleton
+
+Start `python -m scripts.handling_studio --port 8765` at the repository root and open [the joint inspector](http://127.0.0.1:8765/anatomy/). An optional actor manifest also enables Unity playback at the server root. The inspector shows the actual joint graph, local axes, used range and endpoint trace. Select a pose and a control, move the slider and press Update. Or enter `set grasp in close to 55%` on the three-digit claw and repeat the edit on the sliding gripper. Save keeps editable source. Save GLB exports the animated link model. Keep any observations JSON alongside the source.
+
+[The claw](../examples/asset-language/anatomy/claw.forge) and [the gripper](../examples/asset-language/anatomy/gripper.forge) use identical poses. The former has eight hinges. The latter has one hinge and two sliders. Each exposes two independent controls. A pose sets an endpoint, in seconds from the preceding pose. A control omitted from a pose holds its previous value. The first pose starts at zero. For example, this is the complete gripper program.
+
+```text
+asset 1 gripper "Opposed sliding jaws on a rotating pedestal"
+part body static - - "Rotary gripper" nickel
+skeleton body mm
+point base - 0,0,-52
+point hub base 0,0,0
+hinge hub roll normal(hub,jaw_r,base) -90 90 75
+point jaw_l hub -55,0,0
+point jaw_r hub 55,0,0
+slide jaw_l grasp along(jaw_l,jaw_r) 0 48 42
+slide jaw_r grasp along(jaw_r,jaw_l) 0 48 42
+point pad_l jaw_l -55,77,0
+point pad_r jaw_r 55,77,0
+clearance 20 jaw_l jaw_r
+pose close 1.2 grasp 0.75
+pose turn 0.8 roll 1
+pose release 0.9 grasp 0
+pose return 0.8 roll 0
+```
+
+| Form | Meaning |
+| --- | --- |
+| `point ID PARENT XYZ` | Absolute neutral position, Z up in mm. Declare one root with parent `-` and put parents first. Use `@marker` to read the position from frame zero or a matching bone. |
+| `chain PARENT NAME XYZ XYZ ...` | Creates `NAME.1`, `NAME.2` and so on, ending at `NAME.tip`. Reference all moving pivots as `NAME.*`. |
+| `hinge POINT CONTROL AXIS LOW HIGH GAIN` | Rotation in degrees. `slide` uses mm. Give a chain one common gain or a gain per pivot. Each independent axis at the same pivot acts in declaration order, in its preceding local frame. |
+| `along(A,B)`, `normal(A,B,C)` | Derive a unit vector from B−A or from (B−A) × (C−A) at rest. Swapping the endpoints or the last two plane points reverses the sign. Degenerate frames fail. Explicit `x`, `-y` and comma-separated vectors are also valid. |
+| `reach POSE TIP XYZ TOLERANCE` | Solve for an endpoint in mm, leaving explicitly set controls fixed. See [planar reach](../examples/asset-language/anatomy/reach.forge). |
+| `touch POSE CENTER RADIUS TOLERANCE TIP ...` | Solve all listed tips on one sphere. Test each upstream link against that sphere throughout the approach at the selected sample rate. See [three-way contact](../examples/asset-language/anatomy/sphere.forge). |
+| `clearance MM FIRST SECOND ...` | Require the first branch to stay at least MM from each listed branch, starting at the named pivots. Compare the closest points on every pair of straight links at every sample. To represent two capsules use the sum of their radii. |
+| `fit POINT CHILD ANCHOR ANCHOR ANCHOR ...` | Use observed pivots and child markers to estimate one hinge. Anchors are the names of tracked points fixed to the upstream segment. |
+| `follow POSE CONTROL forward` | Replay the measured timing of a fitted driver. Use `reverse` for the return. See [index motion](../examples/asset-language/anatomy/finger.forge). |
+
+For coordinate i the command is `q_i = gain_i × u_driver`. The driver range is the intersection of [−1,1] and every linked interval divided by its signed gain. The solver rejects impossible commands. At normalized phase time t the default blend is `10t³ − 15t⁴ + 6t⁵`. The target solver accumulates a Jacobian column per free driver across its ancestor axes. Rotation contributes axis × lever arm times gain in radians, translation contributes axis times gain in mm. A sphere constrains only the contact normal. The solver checks the actual sampled result after bounded damped least squares. An unreachable goal fails the build.
+
+#### Compile, edit and inspect
+
+```powershell
+$examples = "examples/asset-language/anatomy"
+python -m text2model_forge program ask "$examples/claw.forge" "set grasp in close to 55%" --out change.json
+python -m text2model_forge program edit "$examples/claw.forge" change.json --out edited.json
+python -m text2model_forge program anatomy edited.json --out claw-run
+python -m text2model_forge program audit-dof claw-run/rig.json claw-run/motion.npz
+python -m text2model_forge program anatomy "$examples/finger.forge" --observations "$examples/finger.json" --out recorded
+python -m text2model_forge program anatomy "$examples/scan.forge" --skin skinned.glb --out head-turn
+```
+
+Use new output paths. Exact requests and `rate close 0.8` work offline. A free-form request through `program ask` can use the configured model to propose one typed control edit. A patch starts with `from REVISION` followed by e.g. `drive close grasp 0.55`. A stale revision fails. Later poses depend on earlier endpoints. A clearance-only change reuses motion and invalidates contact checks.
+
+Each build writes `program.json`, `rig.json`, `motion.npz`, `asset.glb` and `anatomy.json` with digests, axes, control intervals, calibration and achieved targets. Inspect `passed` and `issues` from the independent joint audit. The visual status remains unreviewed. `program preview` also exports a quick GLB for programs with literal positions.
+
+For weighted mesh playback, supply one unanimated GLB skin with unique matching joint names, an unscaled TRS hierarchy and matching inverse binds. Use `@bone` at every point. A connected subtree is sufficient. [The head turn](../examples/asset-language/anatomy/scan.forge) uses only chest, neck and head. The compiler combines axes at coincident pivots into each original bone's local frame, preserves mesh, weights and materials, then decodes the GLB to compare world transforms. It rejects missing or ambiguous bones, skipped parents and changed bind frames. The resulting animation starts at bind. This path assumes the weights already exist.
+
+#### Capture an open hand or another joint family
+
+For a neutral, extended human hand, use the inspector's **Use landmark measurements** or run the following commands.
+
+```powershell
+python -m text2model_forge program landmark-hand capture.json --out hand.forge
+python -m text2model_forge program anatomy hand.forge --observations capture.json --fps 120 --out hand-run
+```
+
+The preset takes a side and 21 named 3D points. It estimates the palm basis and finger directions, adds a virtual forearm and two palm pivots, and exposes 24 axes through 11 controls. Gains, limits and the thumb path are editable assumptions. Regenerate the source if the reference frame or side changes. The source pins their digest. The inspector reads JSON supplied locally. It does not run a detector on photos.
+
+| JSON envelope | Frames |
+| --- | --- |
+| `format="named3d"` | `frames` is a list of objects mapping marker names to XYZ in metres or null for missing markers. Arbitrary creature names work directly. The hand preset also needs `side` and the names in `joint_observations.HAND_POINTS`. |
+| `format="openpose"` | Supply `side` as `left` or `right`, positive `meters_per_unit`, and a consistent `person` index for multiple people. Use [OpenPose 3D output](https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/doc/02_output.md) in each frame's `people` array. Each hand has 21 XYZ and reconstruction-flag groups. |
+| `format="mediapipe"` | Supply `side` plus [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/python) `hand_world_landmarks` and `handedness` in each frame. Use arrays of landmark objects and category arrays with `category_name` and `score`. World points are in metres. |
+
+Use consistent axes and units across the recording. A single image cannot determine hinge axes, axial twist or mechanical limits. For a measured hinge supply a complete rest frame, at least three more usable frames, three non-collinear upstream anchors and a marker moving rigidly with the downstream link. The solver registers the upstream points, fits an orbit plane, resolves the sign with the authored axis and checks withheld frames. A degenerate sweep or moving pivot fails. Observed travel is separate from permitted travel. For timing, use one monotonic sweep and optional increasing `times_s`. Project measured angles onto the gain vector and reject a shared timing curve if any hinge misses by over 5% of its gain.
+
+The [seven-frame calibration](../examples/asset-language/anatomy/calibration.json) is synthetic. [The recorded finger](../examples/asset-language/anatomy/finger.json) comes from exported animation, including virtual upstream markers. Use `python -m scripts.observe_joint_motion --help` to record a named GLB channel or surface point. Replay measures representation error. Independent captures are still needed to validate anatomical accuracy.
+
+The inspector handles one declared skeleton at a time. Generated humanoid handling supports independent finger timing along five fitted paths. Arbitrary measured axes from the inspector still require binding to the weighted hand. The general joint language does not automatically infer a creature's bone tree from an image, skin a fused hand, simulate grasp forces or certify continuous mesh collision freedom.
+
+### Write one continuous performance
+
+Use **Motion studio** to write a direction, transfer it to another equipped humanoid, inspect it in Unity and save it. Start with [directions.txt](../examples/asset-language/performance/directions.txt). **Check** expands the whole sentence without loading a model. **Show Forge** exposes every parameter. **Build in Unity** solves the motion and imports it into an isolated project. **Try on** copies the directions and keeps the receiving actor's fitted grip. **Reset** restores that actor's original. Save each wanted draft before refreshing.
+
+**Save motion score** writes the portable sequence. **Save grip score** writes the hand mechanics and exit direction. **Open score** accepts either. A shared sequence needs a compatible bound character on the recipient's machine. **Save GLB** exports the actual animated body, articulated hand, equipment and rack at the current settings. Motion transfer recompiles the sequence on a new binding. It does not swap a skin on an old skeleton.
+
+The following [editable score](../examples/asset-language/performance/right.forge) turns right, looks to the side and uses the authored jump. Change the sign of the turn to go left. Change `height` to set the rise above takeoff as a fraction of body height.
+
+```text
+performance 1
+prefer measured 0.8
+prefer authored 1 on vault
+require sole.slip 1 mm
+grip
+walk enter 1.6 steps 4
+track enter body head.yaw deg 0 0 0.5 -6 1 0
+turn pivot 2.4 -60 steps 6
+strike cut 1.35
+jump vault 1.6 height 0.12
+wait rest 0.5
+release
+```
+
+#### How the compiler resolves priorities
+
+1. The binding owns the skeleton, joint axes, measured limb lengths, weapon socket, grasp and rigid transform. Directions cannot change these. The support clock owns the step count and heading. The free hand counter-swings. The occupied hand follows a grip position and blade direction in a moving shoulder frame. The arm solver chooses a continuous elbow position. The contact solve plants the measured soles after the torso and weapon solve.
+2. **Prefer** chooses a soft timing target. Global weights are normalized by their sum. A single value supplies the complement. `prefer authored 1 on vault` sets the captured contribution to zero in that phase only. Phase overrides apply to walk, turn or jump. The default mix uses 0.8 measured and 0.2 authored. The [CPU capture fit](training-log.md) uses normalized stride and jump curves. A pivot reuses stride timing. A cut uses the weapon score. Captured jump channels that reverse the intended gesture revert to the authored drive. The measured hand, legs and tool never inherit donor joint angles.
+3. **Require** sets a hard maximum. Missing limits inherit the table below. A score may tighten each limit once. The compiler also checks joint bounds, ground support, grip and release contacts. A failed delivery writes evidence with status `blocked` and withholds the playable asset. A successful build remains `unreviewed` until visual inspection. An invalid source can fail earlier without creating an output folder.
+
+| Metric | Default ceiling | Measurement |
+| --- | --- | --- |
+| `sole.slip` | 3 mm | Largest horizontal displacement of the weighted sole centre from each planted anchor on the exported GLB, including midpoints |
+| `mount.drift` | 1 mm | Largest carried origin error against the fitted wrist transform |
+| `blade.rms` | 3 deg | Root mean square angular error from the requested blade direction in the solved carry |
+| `grip.rms` | 0.05 arm | Root mean square grip error divided by the actor's arm length |
+
+For a step clock `k`, the analytic counter-swing and weight transfer follow `−side cos(πk)` and `−side sin(πk)` with a smooth start and stop. Forward distance integrates the speed envelope. The path uses a circular arc with the straight and stationary pivot limits. Subsequent stances keep the final position and yaw. In a strike the rear boot supports the body while the lead boot advances and returns. Negative `stagger` selects the opposite side. A jump uses `g = 9.81 m/s²`, flight duration `D = sqrt(8H/g)` and root rise `g t (D − t)/2`. Each half of the sole trajectory uses `B s²(3 − 2s)`, with `B = H + tuck` in metres and `s` progressing from contact to apex. The solve reserves the maximum difference between these two curves as knee travel. The sole leaves and returns at zero speed.
+
+In a performance the release duration controls finger travel. The solver tests when the simulated rigid object can first leave without crossing the decoded moving hand. It tries candidate times at 120 Hz and checks the overlap at 240 Hz. Simulation continues through the drop interval. See `drop.detach_s` for clip time and `drop.first_contact_s` for elapsed flight time. A release-duration edit recomputes the fall. The simulated environment is a horizontal floor. The rack and release are part of this demonstration.
+
+#### Edit a whole-body gesture
+
+Open [drive.forge](../examples/asset-language/performance/drive.forge). Compare it with [right.forge](../examples/asset-language/performance/right.forge). Both use the same pivot, flight and measured limb geometry. This line changes the coordinated jump gesture.
+
+```text
+track vault body jump.drive ratio 0 0 0.24 0.75 0.48 -0.9 0.6 -0.7 0.8 0.5 1 0
+```
+
+Pairs are phase fraction and drive in [−1, 1]. Positive drive loads the torso and draws the free arm back. Negative drive extends it. Start and finish at zero. The compiler gives an explicit drive priority over captured timing and rejects a conflicting override. Change height and tuck separately to alter the ballistic rise and the feet.
+
+The [coordination table](../src/text2model_forge/asset_language/coordination.toml) maps a shared vector of phase signals to joint roles. Each row sums coefficient times signal to produce one anatomical angle. For example, free shoulder pitch in degrees is `8 + swing + 27 × drive`. The compiler mirrors signed terms, distributes torso twist over the available links, uses measured rest splay and applies joint bounds. These are tunable humanoid defaults. A new skeleton family needs its own role map, support model and tests.
+
+When editing a jump after a strike, the end of guard recovery also adjusts to match the new starting arm velocity. Compare this transition separately from the interior of the strike. Select **Let go** in the finger controls to inspect the first clear exit. Play forward from that time to see the object fall while the fingers continue opening.
+
+#### Authoring and replay
+
+Run the [local pair setup](#replay-the-local-pair) with `-Performance examples/asset-language/performance/duel.forge` on the PowerShell build command to enable this editor. Omit that option to reproduce the older handling test. For a saved build the following commands skip image generation, reconstruction and binding.
+
+```powershell
+$p = 'examples/asset-language/performance'
+python -m text2model_forge program perform "$p/directions.txt" --check
+python -m text2model_forge program perform "$p/duel.forge" --build replay/ember-body --out take-left
+python -m text2model_forge program perform "$p/right.forge" --build replay/tide-body --out take-right
+python -m scripts.check_handle_contact take-right --output take-right/carry.json
+python -m scripts.check_carried_body take-right --fps 60 --output take-right/body-contact.json
+```
+
+The last command is a slower offline check of the actual prop against all skinned body and hand triangles, plus floor clearance. Run it before handing off a take. Interactive builds use the faster support, finger, rigid mount and clearance checks. A sampled pass can miss contact between two samples.
+
+The text reader accepts ordered walk, turn, strike, jump and wait clauses with optional grip and release. It rejects an unknown clause as a whole. In Forge, name each action, provide seconds, and set step counts explicitly for turns. The body sequence may contain 1 to 16 actions with up to 20 seconds total. There must be at least 0.25 seconds per step, with at most 20° per transfer after the first. One turn may span up to 180°. Use `track ID body|weapon CHANNEL UNIT t value ...` after a phase and `beat` on a strike for finer control. Keep `perform 1` in the handling file for ballistic jumps. Pass `--handling` to supply a custom grip. Edit the score and recompile into a fresh directory.
+
+For an optional model draft, `python -m text2model_forge program perform request.txt --check --propose` sends text to the configured loopback planner. The command returns a draft or a validation error. It cannot build, select files or approve an animation. Compare the proposed actions, timing and constraints with the request before using the score. A valid draft can still misunderstand intent. The browser and ordinary CLI path work without a language model.
+
+Each take records `request.txt`, `performance.forge`, `handling.forge`, `program.json` and `handling.json`. Inspect `performance.route.prior` for training provenance and per-phase timing, `route.actions` for contact decisions, and `performance.constraints` for the measured values. The portable path currently requires one skinned humanoid with one verified rigid prop and a fitted hand. The joint inspector, drake route, flight, cloth and hinge solvers have separate entry points.
+
+### Bind one performance to different tools and clothing
+
+[Reproduction files](../examples/asset-language/performance/equipped) include the literal request, expanded performance and two declarations. Sentinel uses a right-hand axe and red cape. Wayfarer uses a left-hand mace. The examples reuse the original Z-Image construction, generated Qwen back and side views, MediaPipe landmarks and unrigged TRELLIS.2 body for each person. The rig, skin, surface transfer, grip, separate equipment, garment, action and engine import are recomputed. The two files under `pending` are unbuilt character proposals.
+
+Install the handling extra with `python -m pip install -e ".[handling]"` before running the examples. The recorded 21 December 2026 delivery used one 9.2-second body score in both 13.55-second takes. Unity 6 imported 1,627 samples per actor. Peak free wrist bend fell from 38.08° to 2.17° on Sentinel and from 29.96° to 2.19° on Wayfarer. The axe impact edge error was below 0.01°. The cape had no intersections in 815 sampled poses and its peak edge stretch was 14.2%. The live editor also compiled and imported a wind edit. The actual imported models, media and verification reports stay in the run output directories. These development measurements cover the saved pair. Fresh character reconstruction and visual release review are still pending.
+
+The local planner can be run without an existing server. Supply a GGUF file and a local llama.cpp executable. The worker binds to loopback with a temporary key, disables GPU offload and closes after returning a draft.
+
+```powershell
+$case = 'examples/asset-language/performance/equipped'
+$proposal = python -m text2model_forge program perform "$case/request.txt" --check --propose --cpu-gguf $weights --llama-server $server | ConvertFrom-Json
+if ($LASTEXITCODE -or $proposal.request_check -ne 'matched') { throw 'Review the exact wording and draft' }
+$proposal.score
+```
+
+Qwen3 4B Instruct 2507 Q4_K_M reproduced the saved score in 23.5 s on CPU in one replay. The 0.6B motion proposals failed. The parser checks ordered actions and explicit quantities where it can recover them from the request. A changed turn duration from 2.4 to 2.0 s failed after a retry. `needs_review` means the full instruction could not be verified. Compare the score to the request before authorizing a build. The model has no right to approve a take.
+
+For a replay from the local duet input tree, point `$inputs` at the directory containing the actor folders. Use a fresh `$run` and a shell with the project and motion dependencies. The same script accepts any matching saved input layout.
+
+```powershell
+$id = 'sentinel'
+$actor = "$case/$id.forge"
+$body = "$inputs/$id"
+$score = "$case/performance.forge"
+python -m text2model_forge program perform $score --check --actor $actor
+if ($LASTEXITCODE) { throw 'Invalid score or incompatible equipment' }
+python -m text2model_forge program perform $actor --prepare "$run-bind.forge"
+if ($LASTEXITCODE) { throw 'Check the actor declaration and destination' }
+python -m text2model_forge program build-reference "$run-bind.forge" --source "$body/body.glb" --image "$body/construction.png" --landmarks "$body/pose/landmarks.json" --back-image "$body/views/back/view.png" --right-image "$body/views/right/view.png" --fit-views generated --refine both --face-detail --blend-seams --fit-fingers --weights volume-layers --auto-strain --out "$run-body"
+if ($LASTEXITCODE) { throw 'Inspect the fit and deformation evidence' }
+python -m text2model_forge program perform $score --actor $actor --build "$run-body" --out "$run-take"
+if ($LASTEXITCODE -or !(Test-Path "$run-take/asset.glb")) { throw 'Read handling.json and preserve the last good take' }
+python -m scripts.check_handle_contact "$run-take" --output "$run-take/carry.json"
+if ($LASTEXITCODE) { throw 'Failed wrist or finger contact' }
+python -m scripts.check_carried_body "$run-take" --fps 60 --output "$run-take/body-contact.json"
+if ($LASTEXITCODE) { throw 'Failed held tool clearance' }
+```
+
+For batch Unity replay, add an `actor` field to every row in the [handling pair](../examples/asset-language/handling/Build-HandlingPair.ps1) input manifest. Supply the relative path to the actor declaration alongside `id`, `label`, `front`, `profile`, `back`, `source` and `landmarks`. Pass `-Performance` and omit `-Cast` and `-Motion`. The script verifies IDs and attachments before binding, calls the CPU Blender review, imports the resulting GLBs in Unity and produces `studio.json`. Launch `python -m scripts.handling_studio PATH/TO/studio.json --editor PATH/TO/Unity.exe --workspace FRESH_EDIT_FOLDER`. The live editor reopens the actor declaration by hash. A new hand, weapon or body requires a new binding. A wind, timing or cape paint change reuses the binding and solves the garment on the new clock.
+
+#### Physical quantities and their scope
+
+A performance can refer to `body`, `weapon` and `cape` even when the actor gives those parts different IDs. The neutral binding owns the body and one handheld tool. A cape is a cloth part attached to that body at `chest` with an RGB hex paint. Body motion, release physics and garment contact use the delivered handling timeline. The shoulder pins move in the chest frame. Wind is a local acceleration in m/s². Timed edits with a cape require another simulation.
+
+| Quantity | Meaning and verification |
+| --- | --- |
+| Tool load | Use the same convex pieces and uniform density for the canonical load estimate and the mesh-derived release. For a shaft of reference length L, the effective mass is m + (Ixx + Izz)/(2 L²) about the grip. Carry excursion scales by min(1, √(reference load / tool load)). This is a game proxy. A real steel head and wooden handle have different densities. |
+| `edge.max` in deg | For shaft unit vector a and wrist rotation R, compute v = (I − aaᵀ) Rᵀ d(tip − root)/dt. Each named impact contributes a normalized row. The leading right singular vector gives one fixed double-edge direction in the wrist frame. Choose its sign closest to the existing mount. Measure the largest arccos of the absolute dot product at impact. This optimizes mean squared alignment across cuts. A conflicting set can fail the maximum. A mace has no cutting edge. |
+| `wrist.free` in deg | Infer the open palm direction from unique skin points. Apply the shortest swing to the forearm in local bind coordinates, retain authored rotation deltas and project to joint limits. Measure the peak angle between these two axes on the exported body interval. This quantity excludes finger curl. |
+| `cloth.stretch` in pct | Bound peak edge stretch of the decoded garment. Separately verify collar movement, reconstruction error, floor clearance, and sampled intersections with body, tool, rack and other fabric triangles. A missing cape cannot satisfy a garment requirement. |
+| `sole.height` in mm | Maximum planted sole height error relative to the floor clearance. Lateral slip and elevation are separate limits. |
+
+For an equipped axe actor, insert `require edge.max 2 deg`, `require wrist.free 12 deg`, `require cloth.stretch 19 pct` and `require sole.height 3 mm` before `grip`. To add a gust, put `track forward cape cloth.back m/s2 0 0 .5 2 1 0` after the walk named `forward`. Unsupported requirements fail during binding. Missing measurements fail delivery. The common example omits the equipment-specific requirements so the exact same file also works on the mace.
+
+#### Relationship to other motion systems
+
+| Existing work | Overlap and practical difference |
+| --- | --- |
+| [Behavior Markup Language](https://projects.cs.ru.is/attachments/download/843/bml-standard-1.pdf) and [ProgMoGen](https://openaccess.thecvf.com/content/CVPR2024/papers/Liu_Programmable_Motion_Generation_for_Open-Set_Motion_Control_Tasks_CVPR_2024_paper.pdf) | Named synchronization events and programmable motion constraints have precedents. ProgMoGen optimizes a generative model using constraint programs. Forge compiles a bounded score against a concrete rig and measures the delivered geometry. |
+| [Kimodo](https://research.nvidia.com/labs/sil/projects/kimodo/docs/key_concepts/model.html) and [CHOIS](https://arxiv.org/abs/2312.03913) | Learned motion with kinematic constraints and joint human-object generation are relevant sources of candidate trajectories. A comparison should hold the scene, score, evaluator and cameras fixed. Neither system was benchmarked in this run. |
+| [ArtiMo](https://arxiv.org/abs/2608.20699) and [ArtLang](https://arxiv.org/abs/2608.15419) | These projects address agent-driven animation or language grounding for articulated objects. Forge still needs a shared capability description for arbitrary hinges, limbs and contact roles. |
+| [Meshy Animate](https://docs.meshy.ai/en/webapp/guides/animate) and [Unreal Full-Body IK](https://dev.epicgames.com/documentation/unreal-engine/control-rig-full-body-ik-in-unreal-engine) | Text to humanoid animation is available commercially. Engine solvers already support full-body goals. Forge's useful property here is access to the local declaration, score, measured grip, simulated garment, export hashes and replay errors in one editable run. |
+
+The comparison establishes overlapping methods. It gives no evidence of novelty, a visual lead, or generalization beyond the tested actors.
+
+### Walk and turn with the whole body
+
+Start the [local pair](#replay-the-local-pair) and choose **Walk & turn**. Start with `Walk, turn left, then walk again.` Select a different body, leave the text unchanged and choose **Build motion**. For people, **Carry the fitted weapon** reuses the measured hand and rigid mount. Clear it for the free-arm solve. The page serves an orbitable, downloadable GLB. The Unity player on the main page shows the longer handling sequence. The two previews use separate clips.
+
+The same directions can be compiled offline. Use a new output path for each run. Here `replay/ember-body` is one complete reference build.
+
+```powershell
+$routes = "examples/asset-language/locomotion"
+$words = "Walk forward 6 steps in 2.4 seconds, turn left 90 degrees in 8 steps over 3.2 seconds, then walk 6 steps in 2.4 seconds."
+python -m text2model_forge program draft "$words" --route "$routes/person.forge" --out walk.json
+python -m text2model_forge program preview walk.json --body replay/ember-body --carry --out pilot.glb
+python -m text2model_forge program preview walk.json --body replay/tide-body --carry --out fighter.glb
+python -m text2model_forge program draft "$words" --route "$routes/dragon.forge" --out drake.json
+python -m text2model_forge program preview drake.json --flight --out drake.glb
+python -m text2model_forge program ask walk.json "turn right 60 degrees in turn2" --out change.json
+python -m text2model_forge program edit walk.json change.json --out right.json
+python -m text2model_forge program preview right.json --body replay/ember-body --out free.glb
+```
+
+The scope of `draft --route` is a new ground sequence for a body template. Exact directions work without a model. With incomplete or more varied wording the CLI can ask the configured loopback model for ordered segments containing action, count, duration and angle. Unsupported instructions must return an unresolved reason. The browser takes exact instructions or these three Forge lines. It has no generation endpoint.
+
+```text
+walk enter body 2.4 steps 6 stride 0.54 lift 0.09 swing 18
+turn pivot body 3.2 90 steps 8 lift 0.08 swing 12
+walk exit body 2.4 steps 6 stride 0.54 lift 0.09 swing 18
+```
+
+The first three arguments name the phase, root skin and duration in seconds. A turn adds a signed angle in degrees and sets stride to zero. A moving arc uses `walk enter body 3 steps 8 turn -60`. To coordinate an existing reference walk, add `gait approach steps 5 stride 0.63 swing 19 lift 0.092` after its phase. Declare a gait on every walk in that score. Legacy phases without any gait retain the original donor walk. Use `set swing in approach to 14` or `set lead in approach to left` for a scoped edit. Rebuild from the saved skin after a gait edit.
+
+| Field | Meaning and bounds |
+| --- | --- |
+| `steps` | Load transfers, 3–32 and at most four per second. The drake requires an even count of at least four. |
+| `stride`, `lift` | Fractions of reach. Stride is 0–0.78 and peak lift is 0.04–0.18. A stationary pivot requires a nonzero heading change. |
+| `turn` | Signed heading change within ±180°. Left is positive. Allow at most 20° per transfer after the first. For a new pivot without a count, Forge chooses an even count that satisfies the limit. For example, `turn pivot body 3 90` uses six transfers. An explicit count or duration that is infeasible fails validation. |
+| `swing` | 0–36°. Free upper-arm amplitude around the resting posture. Scales neck and tail motion on the drake. |
+| `lead` | `left`, `right` or `auto`. Automatic selection accounts for the occupied side and step parity. |
+
+#### Motion contract and checks
+
+For phase fraction `u` and count `N`, use the same clock `k = N u` for every chain. Ramp the speed through the first and last steps. The integrated path length is `(N−1) × stride × reach`. The heading follows this clock through straight, circular and in-place travel. World yaw lives above the root joint so steering consumes no anatomical twist. During stance each foot keeps its world anchor. Over the unloaded fraction `v` the solver interpolates anchors by `10v³−15v⁴+6v⁵` and raises the foot by `16v²(1−v)² × lift × reach`. The vertical motion starts before substantial horizontal travel.
+
+On a biped, the enveloped cosine of `πk` drives reciprocal arm motion and opposing pelvis and chest yaw. Its quadrature controls load shift. The solve measures rest splay, bends the elbow about its hinge and stabilizes the head. A held hand follows a smaller path solved against the measured wrist, preserving the rigid grip. The dragon uses staggered rear and front contacts, folded wings, a head lead and a trailing tail. The two families share intent and contact math. New body plans still require explicit limb roles, joint limits and a validated solver.
+
+#### Preserve the tool path while moving the elbow
+
+For a coordinated score, first solve the grip and aim. Let `S, E, W` be the shoulder, elbow and wrist positions. For any rotation `R` around the unit vector `(W−S)/‖W−S‖`, a second solution is `E′ = S + R(E−S)`. Both limb lengths, the elbow angle and the position of W stay fixed. Turn the shoulder by R and apply the inverse at the wrist, each in its local frame. This also preserves the world orientation of the hand, so the sword and fingers keep their targets. A degenerate axis leaves the pose unchanged.
+
+The compiler chooses the angle from the measured shoulder and wrist rotations. It favors a smaller departure from neutral, penalizes changes from the scored pose, smooths over the shortest beat timescale and fades to zero at clip endpoints. It bounds the angle against both joints and the measured palm axis, reserving 0.25° below the 45° bend limit for resampling. The constraint holds at solved keys. Check interpolated transforms again in the delivered file. This solve has no knowledge of the garment surface.
+
+For two saved reference builds, run the following comparisons on an unchanged rig and score.
+
+```powershell
+python -m text2model_forge.asset_language.arm_sections before after --phase strike
+python -m text2model_forge.asset_language.arm_sections before after --phase strike --paired-motion
+```
+
+The first compares weights on exactly the same motion. The second measures the combined change in pose and binding and reports the maximum elbow and wrist differences. It requires matching phase boundaries, joint order and frame clock. Both select arm material from the original bind pose, require unchanged positions at every measured vertex, and report changes elsewhere in the body. Width error averages the absolute fractional change from rest over both transverse axes, sampled sections and selected frames. Inspect a close side view even when this number improves.
+
+* Inspect `locomotion.json` and `walk-contacts.json` for a coordinated reference build. The first catches a frozen free arm or missing opposition on a straight stride. The second checks actual planted soles between delivery keys.
+* For `preview --body`, compare `route.decoded_sole_centres` with `route`. The export check converts solved sole centers through the decoded navigation frame and compares them with planned anchors. Inspect `route.carry` for hand, angular error, body clearance, floor clearance and mount drift at keys and midpoints. The drake reports solved joint contacts. Neither measure certifies every mesh vertex.
+* `--carry` requires a verified single-prop reference build with one skin, a saved fitted grip and no motion-dependent mesh corrections. It reuses the closed grasp. Opening and release belong to the handling sequence. The ground route excludes attacks, cloth, mixed flight and ground phases and independent physical tracks. Use the [armed score](../examples/asset-language/locomotion/armed.forge) for straight travel, attack and jump.
+* Inspect `weapon-weights.json` for the pose and volume comparisons. With SciPy the solver compares transverse arm sections and oriented surface area. Without SciPy it records the fallback to harmonic weights. Check the actual raised sleeve at full reach. A low average error can hide a local fold.
+* Use `protect body closed_torso` only on a garment intended to cover the torso. The rear detector looks for an enclosed gap through which the opposite wall is visible. A matched skin ring follows the surrounding fabric. The solver recesses the return edge under the lining and records moved vertices and changed weight support in `shell.json` under `recessed_lips`. Compare the side and back views while moving. Intentional cutouts require a different coverage declaration.
+* Inspect `surface_fits` in the same file. For an anchored rear opening the compiler searches connected pieces of the surrounding texture atlas. It projects the liner onto each candidate, tests the footprint against the chart boundary and compares color at the rim with the visible garment just outside the opening. A candidate must improve both mean and 90th percentile linear RGB distance over the single-color fill, with variation consistent with the surrounding swatch. If the search lacks evidence, the report records a flat fill and a reason. Review the material in motion under side light. A low color error cannot establish continuity of a printed pattern or embroidery.
+
+### Drive an articulated grasp
+
+The [handling cast](../examples/asset-language/handling/duel.cast) pairs a left-handed pilot in gloves with a right-handed martial artist. The default pair replay uses [independent digit timing](../examples/asset-language/handling/digits.forge) and [the coordinated body score](../examples/asset-language/locomotion/armed.forge). The fitted wrist and grip determine the frame, scale and handedness. The solver emits editable bone channels, short skin corrections, a retracting support and a separate rigid sword in one continuous GLB. Keep [the surface-only score](../examples/asset-language/handling/draw.forge) and [version 2](../examples/asset-language/handling/power.forge) for comparison.
+
+Version 3 adds optional per-digit windows after `exit grip` and before `open`. For example, `digit index grip 0 0.55` and `digit thumb grip 0.55 1` close the index before the thumb. Reverse their order with `digit thumb release 0 0.45` and `digit index release 0.45 1`. Window bounds are phase fractions. Unspecified digits retain the coupled path. The player compares all 15 imported joints and the five opening controls against the delivered GLB. The version 2 reference below gives the shared parameters.
+
+```text
+handling 2
+links 0.45 0.32 0.23
+curl deg 7 12 17 22
+fan deg 4.5 1.5 -1.5 -4.5
+oppose deg 113 76 27
+couple 0.20 0.50
+exit grip 0 2 1
+open weapon 0.45
+grip weapon 0.85
+retract rack 0.45
+perform 1
+release weapon 0.80
+drop weapon 1.8
+```
+
+Each line is required, in order. Time is in seconds except for the dimensionless playback rate on `perform`. This example runs for 9.95 s with the 5.6 s body clip. The rack holds the sword while the hand is open. The hand closes before the rack lowers. A two-link leg solve plants a raised boot until the first step. The hand opens again before the free fall. Altering the release gesture changes the grip, while changing the drop length changes the simulation.
+
+| Control | Meaning |
+| --- | --- |
+| `links` | Three fractions of each digit's measured centerline arc length. The sum must equal 1. The four sampled points set the three rigid link vectors at bind. |
+| `curl`, `fan` | Open-hand resting flexion and spread along the handle, in degrees, in index, middle, ring, little order. The closed shape comes from the fitted handle. |
+| `oppose` | Thumb base direction, final direction and lateral spread in degrees in the measured grip frame. |
+| `couple` | Aperture when the four fingers start extending and aperture when the opposing thumb finishes. During closure this reverses. The first value must be strictly smaller than the second. |
+| `exit grip` | Desired separation vector in hand, shaft and outward coordinates. Shaft points toward the tip. The last component must be positive. Magnitude is normalized. |
+
+The aperture `a` runs from closed (0) to open (1). For phase fraction `u`, the smooth transition is `s(u) = 10u³ − 15u⁴ + 6u⁵`. Grip uses `1 − s` and release uses `s`. For coupling parameters `b,c`, drive the fingers with `clamp((a−b)/(1−b))` and the thumb with `clamp(a/c)`. This is a compact coordinated control inspired by [hand synergies](https://www.centropiaggio.unipi.it/pisaiit-softhand).
+
+For each link, fit the shortest rotation from the bind vector to the target direction. Compose rotations relative to the parent. Propagate fixed lengths by forward kinematics. For a vertex with blended skin transform `A x + t`, the corrective target at an aperture is `A⁻¹(x_target − t) − x_bind`. Each finger has three weighted joints under the wrist. The first ring keeps its wrist attachment. Adjacent correctives interpolate across eight intervals. Check the resulting mesh after glTF sampling, including self-contact. `hand_rig` records the joint excursions and the surface error that bone motion alone would leave.
+
+While held, the sword transform is `T_wrist(t) T_grip`. The compiler subdivides world-space motion until it follows that frame at intervening samples. On release, the preferred world velocity is the normalized exit vector scaled by `2 sqrt(g r)`, with grip radius `r`. Candidates are ordered by angular error. The solver rejects paths through the body or fingers, then records the chosen velocity and angle error. MuJoCo simulates the rigid mesh's convex components against a horizontal floor. The body provides collision rejection on the baked trajectory. A held mount is a kinematic constraint. These checks do not establish frictional [force closure](https://modernrobotics.northwestern.edu/nu-gm-book-resource/12-2-3-force-closure/) or resistance to a blow.
+
+#### Replay the local pair
+
+Use the local generation instructions above with `examples/asset-language/handling/duel.cast`, the same body score, and the two compiled programs. The staged run used Z-Image Turbo seeds 137 and 42 respectively, local Qwen views and a remeshed TRELLIS.2 1024 cascade with 180,000 requested faces and a 2048 texture. Keep the original front, landmarks, matching unanimated GLB, and accepted rear and right cutouts. The CPU replay expects an input manifest next to the saved files. Replace the relative paths with the actual paths under that directory.
+
+```json
+{"actors":[
+  {"id":"ember","label":"Ember","front":"ember/construction.png","profile":"ember/right.png","back":"ember/back.png","landmarks":"ember/landmarks.json","source":"ember/trellis2_candidate.glb"},
+  {"id":"tide","label":"Tide","front":"tide/construction.png","profile":"tide/right.png","back":"tide/back.png","landmarks":"tide/landmarks.json","source":"tide/trellis2_candidate.glb"}
+]}
+```
+
+Run from the checkout in PowerShell 7 with the local motion library, Blender and licensed Unity Editor with WebGL installed. Supply a new output folder. For a different group pass `-Cast path/to/group.cast` and supply one row per compiled actor id. For repeat motion tests add `"reuseSkin":"ember/binding"` to the corresponding row when a matching skin is available. Paths are relative to the input manifest. The builder checks the binding before reuse. A hand edit only needs the saved body directory.
+
+```powershell
+python -m pip install -e ".[handling]"
+$env:PYTHONPATH = "$PWD/src;$PWD/resources/training"
+$handling = "examples/asset-language/handling"
+& "$handling/Build-HandlingPair.ps1" -Inputs inputs.json -Destination replay -Editor $editor -Blender $blender
+python -m scripts.handling_studio replay/studio.json --editor $editor --port 8764
+```
+
+Open `http://127.0.0.1:8764/`. Select **Palm**, expand the finger table and step through the chapters. **Apply & play** previews a time change on the loaded Unity clip. Try changing `grip weapon 0.85` to `grip weapon 1.45`. **Build in Unity** compiles changed mechanics and imports them in a separate Editor project. Try `curl deg 10 14 18 24`. On failure the loaded model stays available. **Save GLB** exports a baked take. **Reset** restores the original. Omitting `--editor` keeps timing preview and GLB export available. This viewer starts from generated assets and has no GPU generation endpoint.
+
+```powershell
+python -m text2model_forge program handle "$handling/power.forge" --build replay/ember-body --out trial
+python -m scripts.check_handle_contact trial --output trial/carry.json
+& ./examples/asset-language/unity/Export-ForgeDesktop.ps1 -Editor $editor -Viewer replay/unity -Name ember,tide -Destination inspected
+```
+
+`--blend-seams` fits bilinear samples on matching smooth UV edges. `--weights volume-layers` identifies the lower body and forearms by surface connectivity, assigns loose islands to a branch, and fits a shared cubic B-spline weight field across thin sheets before limiting the number of influences. A descending A-pose with actual air gaps is required. `--auto-strain` screens the original animation before solving any corrective shapes. A failed correction or failed deformation screen stops the build. Inspect the static comparison, the dense body replay, the handled GLB and Unity separately. Hash checks tie a take to the original build, score and Unity bundle.
+
+Current coverage is a single fitted cylindrical grip, a supported start and one terminal drop. The free hand stays relaxed. The renderer can still reveal overlapping inner clothing inherited from reconstruction. Record local intersections and wrist gaps separately. A clean wrist check says nothing about the entire sleeve.
+
 ### Reject early and reuse the binding
 
 Run from the source checkout. The pose adapter needs an environment with MediaPipe, NumPy, Pillow and local pose and face task files. Set `$posePython`, `$poseModel` and `$faceModel` accordingly. Full motion builds use the repository's motion package and local clip library. SciPy is optional for sparse weight smoothing.
@@ -563,4 +1021,4 @@ To compare two recorded takes, run `python -m scripts.compare_retargets BUILD_A 
 
 ## Limits
 
-The box preview supports rigid geometry with X hinges and is intended for checking proportions and motion. The reference builder currently requires a registered humanoid construction view and has limited prop and cloth constructors. Arbitrary fused-part segmentation, multi-view reconstruction, finger articulation, complete cloth collision, further physical behaviors and native Unreal playback require more work. Plain material and explicit UV triangle edits are supported; ambiguous, overlapping or unbound regions require correspondence evidence before editing. The timing code accepts embedded GLBs with dense floating point pose and supported morph tracks. It cannot prove ground contact or grip quality from a description. The normal evidence, lineage and human review rules still apply.
+The box preview supports rigid geometry with X hinges and is intended for checking proportions and motion. The reference builder currently requires a registered humanoid construction view and has limited prop and cloth constructors. Arbitrary fused-part segmentation, reconstruction from uncalibrated views, finger articulation, complete cloth collision, further physical behaviors and native Unreal playback require more work. Plain material and explicit UV triangle edits are supported. Ambiguous, overlapping or unbound regions require correspondence evidence before editing. The timing code accepts embedded GLBs with dense floating point pose and supported morph tracks. It cannot prove ground contact or grip quality from a description. The normal evidence, lineage and human review rules still apply.

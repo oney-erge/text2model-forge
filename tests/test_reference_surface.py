@@ -19,7 +19,7 @@ from text2model_forge.asset_language.skin_import import (
     taper_weights,
 )
 from text2model_forge.asset_language.timing import _read
-from text2model_forge.asset_language.transfer import append_motion
+from text2model_forge.asset_language.transfer import append_motion, audit_body_tracks
 from text2model_forge.asset_language.walk_contact import plant_walk
 
 
@@ -200,6 +200,15 @@ def test_projection_preserves_geometry_and_ground_correction_uses_skin():
     data, report = append_motion(program, skinned, rig, repaired)
     assert _read(data, "fixture").grid[-1] == 1.0
     assert report["duration_seconds"] == 1.0
+    baked = _read(data, "fixture")
+    audit = audit_body_tracks(baked, rig)
+    assert audit["passed"] and audit["samples"] == 2*repaired.frames-1
+    # A downstream edit must be caught even when the pre-export clip passed.
+    foot = next(i for i, n in enumerate(baked.doc["nodes"]) if n.get("name") == "foot_l")
+    rig.joints[1] = rig.joints[1].model_copy(update={"kind": "fixed"})
+    baked.tracks[foot, "rotation"][1][-1] = [1., 0., 0., 0.]
+    changed = audit_body_tracks(baked, rig)
+    assert not changed["passed"] and changed["joints"][1]["first_bad_s"] < 1.
 
     turning = MotionClip.rest(rig, frames=2, fps=1.0)
     turning.rotations[-1, 0] = [0.0, np.sqrt(0.5), 0.0, np.sqrt(0.5)]

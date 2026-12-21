@@ -16,7 +16,8 @@ from pydantic import Field
 from ..schemas import StrictModel
 from .capsules import Capsules, fit_capsules, penetration
 from .contracts import ArticulationSpec, MotionProgram
-from .motion import matrix_to_quat, quat_angle, swing_twist
+from .dof import rotation_error, translation_error
+from .motion import matrix_to_quat, quat_angle
 
 RIGID_BEHAVIOURS = {"rigid_held", "rigid_mounted", "rigid_jointed"}
 
@@ -168,6 +169,7 @@ DEFAULT_THRESHOLDS = Thresholds(entries={name: ThresholdEntry(value=value) for n
     "ground_penetration": 0.02,           # / body height
     "floating": 0.2,                      # share of airborne frames not ballistic and not flying
     "joint_limit_excess": 0.12,           # radians beyond the joint's limit
+    "joint_translation_excess": 1e-6,     # metres beyond permitted local travel
     "pops": 8.0,                          # single-frame acceleration / its local median
     "jitter": 0.25,                       # share of joint-angle spectral energy above the cut-off
     "self_intersection": 0.03,            # capsule overlap growth / body height
@@ -494,11 +496,12 @@ def floating_signal(asset: AnimatedAsset, thresholds: Thresholds, effector_ids: 
                   details={"airborne_frames": int(airborne.sum())})
 
 
-def local_rotations(asset: AnimatedAsset) -> np.ndarray:
-    """(T, J, 4) rotation of each joint relative to its bind orientation, from world transforms."""
+def _local_deltas(asset: AnimatedAsset) -> tuple[np.ndarray, np.ndarray]:
+    """Recover both channels in one pass. Root travel is separate from joint motion."""
     index = {j.joint_id: i for i, j in enumerate(asset.spec.joints)}
     frames = asset.world.shape[0]
     result = np.zeros((frames, len(asset.spec.joints), 4))
+    offsets = np.zeros((frames, len(asset.spec.joints), 3))
     result[..., 3] = 1.0
     for i, joint in enumerate(asset.spec.joints):
         if joint.parent_id is None:
@@ -507,33 +510,53 @@ def local_rotations(asset: AnimatedAsset) -> np.ndarray:
             p = index[joint.parent_id]
             local = np.linalg.inv(asset.world[:, p]) @ asset.world[:, i]
             bind = np.linalg.inv(asset.rest_world[p]) @ asset.rest_world[i]
-            relative = np.linalg.inv(bind)[None, :3, :3] @ local[:, :3, :3]
+            delta = np.linalg.inv(bind) @ local
+            relative = delta[:, :3, :3]
+            offsets[:, i] = delta[:, :3, 3]
         result[:, i] = matrix_to_quat(relative)
-    return result
+    return result, offsets
+
+
+def local_rotations(asset: AnimatedAsset) -> np.ndarray:
+    """(T, J, 4) rotation of each joint relative to its bind orientation, from world transforms."""
+    return _local_deltas(asset)[0]
 
 
 def joint_limit_signal(asset: AnimatedAsset, thresholds: Thresholds, rotations: np.ndarray) -> Signal:
     excess = np.zeros(rotations.shape[:2])
     for i, joint in enumerate(asset.spec.joints):
-        q = rotations[:, i]
-        if joint.kind == "revolute" and joint.axis is not None:
-            swing, twist = swing_twist(q, np.asarray(joint.axis))
-            over = np.maximum(joint.lower - twist, 0) + np.maximum(twist - joint.upper, 0)
-            excess[:, i] = over + np.maximum(swing - 0.15, 0)
-        elif joint.kind == "ball" and joint.axis is not None and joint.swing_limit is not None:
-            swing, twist = swing_twist(q, np.asarray(joint.axis))
-            over = np.maximum(swing - joint.swing_limit, 0)
-            if joint.twist_lower is not None:
-                over = over + np.maximum(joint.twist_lower - twist, 0) + np.maximum(twist - joint.twist_upper, 0)
-            excess[:, i] = over
-        elif joint.kind == "fixed" and joint.parent_id is not None:
-            excess[:, i] = quat_angle(q)
+        excess[:, i] = rotation_error(joint, rotations[:, i])
     worst_joint = int(np.argmax(excess.max(axis=0))) if excess.size else 0
     entry = thresholds.get("joint_limit_excess")
     return Signal("joint_limit_excess", excess.max(axis=1), "radians", threshold=entry.value if entry else None,
                   calibrated=bool(entry and entry.calibrated),
                   details={"worst_joint": asset.spec.joints[worst_joint].joint_id,
                            "joints_over": [asset.spec.joints[i].joint_id for i in np.flatnonzero(excess.max(axis=0) > 0.05)][:12]})
+
+
+def joint_translation_signal(asset: AnimatedAsset, thresholds: Thresholds,
+                             offsets: np.ndarray | None = None) -> Signal | None:
+    """Recover local offsets in the bind frame, excluding global travel.
+
+    The world transforms cannot separate a root slider from actor travel.
+    The source clip audit checks both channels independently.
+    """
+    if offsets is None:
+        _, offsets = _local_deltas(asset)
+    errors = {}
+    for i, joint in enumerate(asset.spec.joints):
+        if joint.parent_id is None:
+            continue
+        excess = translation_error(joint, offsets[:, i])
+        if joint.kind == "prismatic" or excess.max() > 1.e-7:
+            errors[joint.joint_id] = excess
+    if not errors:
+        return None
+    entry = thresholds.get("joint_translation_excess")
+    return Signal("joint_translation_excess", np.maximum.reduce(list(errors.values())), "metres",
+                  threshold=entry.value if entry else None, calibrated=bool(entry and entry.calibrated),
+                  details={"worst_joint": max(errors, key=lambda name: errors[name].max()),
+                           "joints_over": [name for name, values in errors.items() if values.max() > 1.e-7]})
 
 
 def smoothness_signals(asset: AnimatedAsset, thresholds: Thresholds, rotations: np.ndarray, *,
@@ -653,7 +676,7 @@ def measure(asset: AnimatedAsset, *, program: MotionProgram | None = None, thres
                     effector_ids = list(predicate.effector_ids)
     if flying is None:
         flying = bool(program and any(p.kind == "flight" for p in program.predicates))
-    rotations = local_rotations(asset)
+    rotations, offsets = _local_deltas(asset)
     signals: list[Signal] = []
     signals += rigidity_signals(asset, thresholds)
     signals += stretch_signals(asset, thresholds)
@@ -665,6 +688,9 @@ def measure(asset: AnimatedAsset, *, program: MotionProgram | None = None, thres
     if floating is not None:
         signals.append(floating)
     signals.append(joint_limit_signal(asset, thresholds, rotations))
+    translation = joint_translation_signal(asset, thresholds, offsets)
+    if translation is not None:
+        signals.append(translation)
     signals += smoothness_signals(asset, thresholds, rotations)
     intersection = self_intersection_signal(asset, thresholds, capsules)
     if intersection is not None:

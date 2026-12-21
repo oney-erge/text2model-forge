@@ -11,24 +11,58 @@ from .controls import PERFORMANCE, combined_range, evaluate, tangents
 
 from .program import Beat, Program
 
+# The arm solver and the delivered-path evaluator share the same units of loss.
+GRIP_SCALE_ARM = .05
+AIM_SCALE_DEG = 5.
+
+
+def path_loss(distance_arms, degrees):
+    """Dimensionless position and direction errors at each sample."""
+    return (distance_arms / GRIP_SCALE_ARM)**2 + (degrees / AIM_SCALE_DEG)**2
+
+
 COLUMNS = {"grip.out": 0, "grip.forward": 1, "grip.up": 2,
            "body.turn": 6, "body.drop": 7, "body.lean": 8}
 
 
 @lru_cache
-def _library(kind):
+def _library(kind, shape):
     from .syntax import _beat, _rows
+    from .weapon_mechanics import REFERENCE, carry_gain
+
     source = Path(__file__).with_name(f"{kind}.forge").read_text(encoding="utf-8")
-    poses = []
+    poses = {}
+    gain = carry_gain(shape)
     for _, op, args in _rows(source):
+        if op == "inherit" and args == [REFERENCE] and kind != REFERENCE and not poses:
+            # Transfer the complete arc, correcting for the handle's angle
+            # across the palm. Keep user-authored role overrides absolute.
+            closure = PERFORMANCE["closure_deg"]
+            rise = np.tan(np.radians(closure[kind]-closure[REFERENCE]))
+            for beat in _library(REFERENCE, REFERENCE):
+                aim = np.asarray(beat.aim) + [0., 0., rise]
+                poses[beat.phase, beat.name] = beat.model_copy(update={
+                    "aim": tuple(aim/np.linalg.norm(aim)),
+                })
+            continue
         if op != "beat":
-            raise ValueError("the motion library accepts beats only")
-        poses.append(_beat(args))
-    return tuple(poses)
+            raise ValueError("expected a beat or an initial reference arc")
+        b = _beat(args)
+        poses[b.phase, b.name] = b
+    if gain == 1.:
+        return tuple(poses.values())
+    # Share forward drive between trunk and arm. Normalize contributions
+    # (1, gain) to the reference pair (1, 1). Keep the strike heading.
+    trunk = 2./(1.+gain)
+    ready = np.array(poses["ready", "start"].grip)
+    for key, b in poses.items():
+        grip = ready + gain*(b.grip-ready) if b.phase == "walk" else b.grip
+        poses[key] = Beat.model_validate(dict(b.model_dump(), grip=tuple(grip), lean=trunk*b.lean))
+    return tuple(poses.values())
 
 
-def defaults(kind):
-    return [PERFORMANCE, [b.model_dump(mode="json") for b in _library(kind)]]
+def defaults(kind, shape=None):
+    return [PERFORMANCE, [b.model_dump(mode="json") for b in _library(kind, shape or kind)]]
 
 
 def profile(program: Program) -> str:
@@ -49,16 +83,29 @@ def _values(b):
 def resolve_beats(program: Program) -> dict[str, list[Beat]]:
     """Fill sparse edits by name. Adjacent phases share their boundary poses."""
     kind = profile(program)
-    poses = _library(kind)
+    part = next(p for p in program.parts if p.id == program.motion.part)
+    poses = _library(kind, part.shape)
     ready, = (b for b in poses if b.phase == "ready")
     result = {}
     previous = None
     for phase in program.phases:
         by_name = {n: ready.model_copy(update={"phase": phase.id, "name": n, "t": t})
                    for n, t in (("start", 0.), ("end", 1.))}
-        for pose in poses:
-            if pose.phase == phase.action:
-                by_name[pose.name] = pose.model_copy(update={"phase": phase.id})
+        if phase.gait:
+            from .locomotion import walking_beats
+
+            from .weapon_mechanics import carry_gain
+
+            gain = carry_gain(part.shape)
+            for b in walking_beats(phase, part, ready):
+                if gain != 1.:
+                    origin = np.asarray(ready.grip)
+                    b = b.model_copy(update={"grip": tuple(origin+gain*(b.grip-origin))})
+                by_name[b.name] = b
+        else:
+            for pose in poses:
+                if pose.phase == phase.action:
+                    by_name[pose.name] = pose.model_copy(update={"phase": phase.id})
         by_name.update({b.name: b for b in program.motion.beats if b.phase == phase.id})
         beats = sorted(by_name.values(), key=lambda b: b.t)
         if by_name["start"].t != 0 or by_name["end"].t != 1:

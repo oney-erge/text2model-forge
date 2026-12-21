@@ -1,0 +1,6 @@
+asset 1 tide "A powerfully built adult East Asian martial artist"
+part body skin - - "Broad muscular mature man with shaved head and short black goatee, strong jaw and calm face. Sleeveless indigo martial arts tunic with copper trim and a fitted red waist sash. Exposed muscular forearms, loose navy trousers tucked into tan leather boots. Bare empty hands facing the camera well away from his hips, five individual fingers. Detailed realistic game character" reference
+protect body left_eye
+protect body right_eye
+protect body closed_torso
+part weapon rigid_held body hand_r sword steel

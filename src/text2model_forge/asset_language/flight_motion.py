@@ -280,16 +280,21 @@ def _leg(upper, lower, target, bend):
 
 
 def pose(t: float, phases: list[Phase], *, walk_cycles: int | None = None,
-         trajectory: FlightPath | None = None) -> dict[str, np.ndarray]:
+         trajectory: FlightPath | None = None, grounded=None) -> dict[str, np.ndarray]:
     """Absolute joint frames at playback time t, holding the endpoints outside the clip."""
-    validate(phases)
+    if grounded is None:
+        validate(phases)
     if not isfinite(t):
         raise ValueError("nonfinite playback time")
     if walk_cycles is not None and (
         type(walk_cycles) is not int or walk_cycles < 1 or len(phases) != 1 or phases[0][0] != "walk"
     ):
         raise ValueError("cycle override requires one walk and a positive cycle count")
-    p = _sample(t, phases, walk_cycles=walk_cycles, trajectory=trajectory)
+    if grounded is None:
+        p = _sample(t, phases, walk_cycles=walk_cycles, trajectory=trajectory)
+        anticipation = 0.
+    else:
+        p, goals, anticipation = grounded
     body = np.eye(4)
     body[:3, :3] = _rz(-0.031 * p.sway) @ _rx(p.pitch)
     body[:3, 3] = _REST["body"] + (0.041 * p.sway, p.height, p.z)
@@ -309,13 +314,19 @@ def pose(t: float, phases: list[Phase], *, walk_cycles: int | None = None,
     for suffix, side in (("_l", 1), ("_r", -1)):
         for front, chain in ((True, ("front", "elbow", "wrist")), (False, ("rear", "knee", "ankle"))):
             hip, knee, foot = (name + suffix for name in chain)
-            y, z, toe = _foot(p, front, side == 1)
-            delta = _REST[foot] + (0, y, z) - pivot(hip)
+            if grounded is None:
+                y, z, toe = _foot(p, front, side == 1)
+                delta = _REST[foot] + (0, y, z) - pivot(hip)
+                pad = _rx(toe)
+            else:
+                target, heading = goals[foot]
+                delta = target-pivot(hip)
+                pad = _ry(heading)
             first, second = _leg(_REST[knee] - _REST[hip], _REST[foot] - _REST[knee],
                                  delta, 1 if front else -1)
             joint(hip, first)
             joint(knee, second)
-            joint(foot, _rx(toe))
+            joint(foot, pad)
 
         # Fold the elbow back and the carpus forward. The distal wing trails the shoulder.
         sky = _ease((p.lift - 0.32) / 0.59)
@@ -337,13 +348,13 @@ def pose(t: float, phases: list[Phase], *, walk_cycles: int | None = None,
         nod = p.walk * sin(2 * tau * p.step - 0.26 * j)
         pitch = (0.24, 0.42, 0.34, 0.04)[j] * _ease(p.lift) + 0.025 * nod + 0.45 * p.pitch
         yaw = 0.045 * p.walk * sin(tau * p.step - j * 0.12) + 0.038 * p.spread * sin(p.beat / 3)
-        joint(name, _ry(yaw) @ _rx(pitch))
+        joint(name, _ry(yaw + anticipation*(j+1)/4) @ _rx(pitch))
     for j in range(9):
         yaw = 0.21 * p.walk * sin(tau * p.step - j * 0.38)
         yaw += 0.14 * p.spread * sin(p.beat / 2 - j * 0.32)
         pitch = 0.065 * p.walk * sin(2 * tau * p.step - j * 0.33)
         pitch += p.spread * (0.07 + 0.085 * sin(p.beat - j * 0.37))
-        joint(f"tail{j}", _ry(yaw) @ _rx(pitch))
+        joint(f"tail{j}", _ry(yaw - anticipation*(j+1)/9) @ _rx(pitch))
     if p.heading or p.bank or p.x:
         # Apply the same rigid transform to the solved legs, wings and spine.
         center = _REST["body"] + (0, p.height, p.z)

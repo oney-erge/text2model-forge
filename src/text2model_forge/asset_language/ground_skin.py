@@ -133,7 +133,7 @@ def _jump_evidence(phases, duration, fps, soles, clearance):
     return records
 
 
-def ground_skin(data, rig, clip, program, *, clearance=0.001, subsamples=2):
+def ground_skin(data, rig, clip, program, *, clearance=0.001, subsamples=2, constrain=None):
     """Correct delivered skin clearance at keys and intermediate rotation samples."""
     if subsamples not in (1, 2, 4):
         raise ValueError("floor subsamples must be 1, 2 or 4")
@@ -152,6 +152,10 @@ def ground_skin(data, rig, clip, program, *, clearance=0.001, subsamples=2):
             from .walk_contact import refine_support
 
             clip = refine_support(data, rig, source, clip, subsamples, clearance)
+        # A SLERP between two legal ball rotations can leave the reachable
+        # cone. Constrain inserted keys before computing the floor response.
+        if constrain is not None:
+            clip = constrain(rig, clip)
     floor, _ = measure_floor(data, rig, clip)
     phases, duration = program.motion_phases()
     if abs((clip.frames - 1) / clip.fps - duration) > 1e-5:

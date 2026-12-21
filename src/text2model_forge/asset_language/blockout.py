@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from typing import Annotated, Literal
 
 import numpy as np
@@ -11,7 +12,7 @@ from pydantic import Field, StrictFloat
 from trimesh.creation import box
 
 from ..schemas import StrictModel
-from .controls import PERFORMANCE, control
+from .controls import PERFORMANCE, Track, evaluate
 from .material import linear_rgb
 from .program import Box, Id, Phase, Piece, Program, Text
 from .timing import _pack_glb, _unpack_glb
@@ -26,8 +27,42 @@ class Beat(StrictModel):
     words: Text
 
 
-class BoxDesign(StrictModel):
-    """The model describes shape and movement. Code places the hinge and computes its travel."""
+def _affirmed(request: str, words: str) -> bool:
+    """Match a short English constraint unless the same clause negates it."""
+    prefix = r"\b(?:not|never|no|without|avoid|\w+n['’]t)(?:\s+(?!(?:but|and|then)\b)\w+){0,4}[\s-]+$"
+    return any(
+        not re.search(prefix, request[:match.start()], re.I)
+        for match in re.finditer(rf"\b(?:{words})\b", request, re.I)
+    )
+
+
+def _lidless(request: str) -> bool:
+    return _affirmed(
+        request,
+        r"lidless|open-top|(?:no|without|omit|remove|(?:do not|don['’]t) (?:add|include))"
+        r"\s+(?:(?:a|any|the)\s+)?lid",
+    )
+
+
+def static_request(request: str) -> bool:
+    """The lid is the only actuator this constructor can create."""
+    if _lidless(request) or _affirmed(
+        request, r"(?:no|without|(?:do not|don['’]t) (?:add|include|want))\s+(?:any\s+)?"
+        r"(?:movements?|motions?|animations?|moving parts?)"
+        r"|non[ -]?animated|unanimated|motionless",
+    ):
+        return True
+    # A static support can still carry an explicitly animated part.
+    return _affirmed(
+        request, r"static|stationary|(?:do not|don['’]t|must not|should not|shouldn['’]t)\s+(?:animate|move)",
+    ) and not _affirmed(
+        request, r"(?:open|close|raise|lift|lower|rotate)\s+(?:it|the|its|a|lid)"
+        r"|opens|closes|rotates|moving lid|animated lid",
+    )
+
+
+class StaticBoxDesign(StrictModel):
+    """A geometry-only response schema. No action tokens can be generated."""
 
     asset: Id
     kind: Literal["box", "hinged_box", "unsupported"]
@@ -37,9 +72,11 @@ class BoxDesign(StrictModel):
     thickness_m: Dimension
     base_color: Color
     lid_color: Color
-    actions: list[Beat] = Field(max_length=16)
 
     def program(self, request: str) -> Program:
+        return self._build(request, [], fixed=True)
+
+    def _build(self, request: str, actions: list[Beat], *, fixed: bool) -> Program:
         if self.kind == "unsupported":
             raise ValueError("choose a static box or a box with a hinged lid")
         w, h, d, t = self.width_m, self.height_m, self.depth_m, self.thickness_m
@@ -52,17 +89,25 @@ class BoxDesign(StrictModel):
                 box=Box(pivot=(0, 0, 0), centre=(0, h / 2, 0), size=(w, h, d)),
             )
         ]
-        # An explicit opening or closing action requires a hinge even if the shape was called a box.
-        if self.kind == "hinged_box" or any(b.action in {"open", "close"} for b in self.actions):
+        # A static request may describe a visible lid, but never a moving joint.
+        lid = self.kind == "hinged_box"
+        if fixed:
+            lidless = _lidless(request)
+            if lidless:
+                pieces[0].shape = "open box"
+            lid = not lidless and _affirmed(request, r"lid|hinged")
+        elif any(b.action in {"open", "close"} for b in actions):
+            lid = True
+        if lid:
             if t >= h:
                 raise ValueError("lid thickness must be smaller than base height")
             pieces[0].shape = "open box"
             pieces.append(
                 Piece(
                     id="lid",
-                    kind="rigid_jointed",
+                    kind="rigid_mounted" if fixed else "rigid_jointed",
                     parent="base",
-                    socket="hinge",
+                    socket="top" if fixed else "hinge",
                     shape="lid",
                     paint=self.lid_color,
                     box=Box(pivot=(0, h, -d / 2), centre=(0, t / 2, d / 2), size=(w, t, d)),
@@ -70,9 +115,20 @@ class BoxDesign(StrictModel):
             )
         phases = [
             Phase(id=f"step_{i}", action=b.action, target="lid", seconds=b.seconds, words=b.words)
-            for i, b in enumerate(self.actions, 1)
+            for i, b in enumerate(actions, 1)
         ]
         return Program(version=1, asset=self.asset, brief=request, parts=pieces, phases=phases)
+
+
+class BoxDesign(StaticBoxDesign):
+    """The model describes movement. Code places the hinge and computes its travel."""
+
+    actions: list[Beat] = Field(max_length=16)
+
+    def program(self, request: str) -> Program:
+        if static_request(request):
+            return super().program(request)
+        return self._build(request, self.actions, fixed=False)
 
 
 def _geometry(piece):
@@ -105,6 +161,13 @@ def validate_hinges(program: Program):
             if bool(start) == opening:
                 raise ValueError("hinge already at requested limit")
             end = float(PERFORMANCE["hinge"][phase.action])
+            if _affirmed(phase.words, r"gentle|gently|smooth(?:ly)?|softly|ease[ -]in[ -]out"):
+                # The two-key Hermite interpolant starts and ends at rest. Derive it
+                # after explicit tracks so a later edit to the opening angle carries through.
+                curves[phase.id] = Track(
+                    phase=phase.id, part=phase.target, channel="hinge.angle", unit="deg",
+                    keys=((0., start), (1., end)),
+                )
         else:
             values = [v for _, v in curve.keys]
             if abs(values[0] - start) > 1e-8:
@@ -203,7 +266,7 @@ def preview(program: Program) -> tuple[bytes, dict]:
                 # Subdivide every cubic separately so even off-grid waypoints survive GLB slerp.
                 knots = [t for t, _ in curve.keys]
                 u = np.concatenate([np.linspace(a, b, 65)[1:] for a, b in zip(knots, knots[1:])])
-                angles = control(program, phase.id, phase.target, "hinge.angle", u)
+                angles = evaluate(curve, u)
                 times.extend((start + u * duration).tolist())
             else:
                 angles = [PERFORMANCE["hinge"].get(phase.action, 0)]
@@ -226,8 +289,11 @@ def preview(program: Program) -> tuple[bytes, dict]:
         doc["animations"] = [{"name": program.asset, "samplers": samplers, "channels": channels,
                               "extras": {"program_revision": program.revision,
                                          "motion_phases": [phase.model_dump(mode="json") for phase in program.motion_phases()[0]]}}]
-        if curves:
+        if program.tracks:
             doc["animations"][0]["extras"]["tracks"] = [t.model_dump(mode="json") for t in program.tracks]
+        inferred = [curve.model_dump(mode="json") for curve in curves.values() if curve not in program.tracks]
+        if inferred:
+            doc["animations"][0]["extras"]["inferred_tracks"] = inferred
     doc["buffers"] = [{"byteLength": len(buf)}]
     result = _pack_glb(doc, buf)
     decoded, binary = _unpack_glb(result)

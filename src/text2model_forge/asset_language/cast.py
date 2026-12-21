@@ -73,6 +73,23 @@ def _engines(program, build, folder, digest, socket, cloth):
     return max(slips)
 
 
+def _path_metrics(path):
+    metrics = {"grip.rms": path["rms_grip_error_m"] / path["arm_m"],
+               "blade.rms": path["rms_aim_error_deg"]}
+    if not all(math.isfinite(v) and v >= 0 for v in metrics.values()):
+        raise ValueError("invalid path result")
+    return metrics
+
+
+def screen_path(script, actor, path):
+    """Check only observable path limits before the expensive cloth and skin solves."""
+    actors, limits = declarations(script.read_text(encoding="utf-8-sig"))
+    if actor not in actors:
+        raise ValueError(f"cast has no actor {actor}")
+    metrics = _path_metrics(path)
+    return evaluate(actor, metrics, {k: v for k, v in limits.items() if k[1] in metrics})
+
+
 def _measure(program, build, review, unity):
     from .weapon_trace import read_path
 
@@ -103,8 +120,7 @@ def _measure(program, build, review, unity):
     if "max_slip_m" not in contacts or not math.isfinite(contacts["max_slip_m"]):
         raise ValueError("cast measurements require verified support windows")
     metrics = {
-        "grip.rms": path["rms_grip_error_m"] / path["arm_m"],
-        "blade.rms": path["rms_aim_error_deg"],
+        **_path_metrics(path),
         "mount.drift": 1000 * playback["max_grip_drift_m"],
         "sole.slip": 1000 * max(slip, contacts["max_slip_m"]),
     }

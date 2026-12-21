@@ -33,6 +33,13 @@ def _jump(times, heights, roots, height, *, requested_height=None, tuck=None):
     if not len(start) or not len(end):
         raise ValueError("jump needs both a takeoff and a landing")
     middle = (times[start[-1]] + times[peak + end[0]]) / 2
+    return ballistic(times, middle, height, requested_height=requested_height, tuck=tuck, roots=roots)
+
+
+def ballistic(times, middle, height, *, requested_height, tuck=None, roots=None, continuous_soles=False):
+    """One gravity law for measured takeoff timing and a scored apex."""
+    if len(times) < 5 or height <= 0 or (requested_height is None and roots is None):
+        raise ValueError("jump needs measured height, rise and enough samples for a full arc")
     gravity = 9.81
     half_fraction = JUMP["max_air_fraction"] / 2
     budget = (times[-1] - times[0]) * half_fraction
@@ -83,6 +90,19 @@ def _jump(times, heights, roots, height, *, requested_height=None, tuck=None):
     # Retain some knee flexion when force peaks. Preserve the whole airborne
     # parabola by applying the same offset from lift-off through touchdown.
     reserve = min(JUMP["flexion_reserve_height"] * height, 0.2 * float(arc.max()))
+    if continuous_soles:
+        # Gravity governs the pelvis in flight. The shoe leaves a stationary
+        # contact and must not inherit the pelvis velocity instantaneously.
+        # Minimum integrated squared acceleration between stationary
+        # contact and stationary peak tuck gives B s²(3-2s) on each half.
+        # Extra reach A s(2-s) - B s²(3-2s) peaks at s=A/(3B). Allocate
+        # that much knee travel before takeoff and keep it through landing.
+        rise = gravity * duration**2 / 8
+        peak = rise + tuck_height * height
+        s = np.minimum(t, duration - t) * 2 / duration
+        feet = peak * s**2 * (3 - 2 * s)
+        extreme = rise / (3 * peak)
+        reserve += rise * extreme * (1 - extreme / 3)
     ramp = min(margin - load, 0.3)
     ready = _smooth(np.minimum(times - times[0], times[-1] - times) / ramp)
     record = {
@@ -182,6 +202,7 @@ def _brace(program, times, phases, duration, leg, contacts, roots, boot_centres)
         if (
             i
             and phases[i - 1].intent.action == "walk"
+            and not program.phases[i-1].gait
             and first
             and contacts[first - 1, lead]
         ):
@@ -263,13 +284,51 @@ def plan(
     roots[:, 2] = clearance - 0.015 * height + body
     bind = rest_world(rig)
     lookup = {joint.joint_id: i for i, joint in enumerate(rig.joints)}
+    from .locomotion import coordinated, schedule, swing_fraction, transfer
+
+    coupled = coordinated(program)
+    foot_lift = np.zeros_like(heights)
+    progress = np.zeros_like(heights)
+    toe = np.zeros_like(heights)
+    if coupled:
+        # Keep centreline, weight shift and boot anchors separate. A planted
+        # sole does not slide sideways with the pelvis.
+        roots[:, :2] = 0.
+        shift = np.zeros(clip.frames)
+        for phase, mask, first, (k, distance, signal, weight, envelope) in schedule(program, times):
+            g = phase.gait
+            advance = leg*g.stride*distance
+            roots[mask, 1] -= advance
+            roots[np.flatnonzero(mask)[-1]+1:, 1] -= leg*g.stride*(g.steps-1)
+            shift[mask] = .052*leg*weight
+            # Rise at passing, sink at double support.
+            roots[mask, 2] -= leg*envelope*(.019+.024*np.cos(2*np.pi*k))
+            for side, foot in enumerate(feet):
+                parity = 0 if (foot.name == "foot_l") == (first > 0) else 1
+                u = swing_fraction((k-parity) % 2)
+                active = (u>0) & (u<1)
+                contacts[mask,side] = ~active
+                progress[mask,side], window = transfer(u)
+                foot_lift[mask,side] = leg*g.lift*window
+                toe[mask,side] = .55*window*(1.-2.*u)
     paths = []
     for foot in feet:
         rest = foot.points[foot.sole, :2].mean(axis=0)
         knee = rig.joint(foot.name).parent_id
         hip = rig.joint(knee).parent_id
         offset = bind[lookup[hip], :2, 3] - bind[lookup[foot.name], :2, 3]
-        paths.append(clip.root_translation[:, :2] + rest + [0, offset[1]])
+        if coupled:
+            hip_point = bind[lookup[hip], :2, 3]
+            # Preserve the measured ankle-to-sole offset. Placing the toe box
+            # directly below the hip pushes the ankle back and forces a squat.
+            ankle = bind[lookup[foot.name], :2, 3]
+            centre = hip_point + (rest-ankle)
+            centre[0] += .27*(ankle[0]-hip_point[0])
+            paths.append(roots[:, :2] + centre)
+        else:
+            paths.append(clip.root_translation[:, :2] + rest + [0, offset[1]])
+    if coupled:
+        roots[:, 0] += shift
     stagger = None
     if program.motion is not None:
         stagger = _brace(
@@ -286,6 +345,10 @@ def plan(
             # transition. Center the anchor between both reach extremes.
             path = neutral[interval]
             anchor = (path.min(axis=0) + path.max(axis=0)) * 0.5
+            if coupled and interval[0] == 0:
+                anchor = path[0].copy()
+            if coupled and interval[-1] == clip.frames-1:
+                anchor = path[-1].copy()
             if stagger is not None:
                 brace = interval[np.isfinite(stagger[interval, side])]
                 if len(brace):
@@ -302,7 +365,8 @@ def plan(
             end = min(int(interval[-1]) + 1, clip.frames - 1)
             u = (interval - start) / max(1, end - start)
             a, b = desired[[start, end], side, :2]
-            desired[interval, side, :2] = a + _smooth(u)[:, None] * (b - a)
+            travel = progress[interval, side] if coupled and walking[interval].all() else _smooth(u)
+            desired[interval, side, :2] = a + travel[:, None] * (b - a)
             if not jump_lift[interval].any():
                 # A boot travels only while unloaded, with zero velocity at
                 # each plant. Partial swings can start or end the recording.
@@ -310,7 +374,14 @@ def plan(
                     u = (1 + u) / 2
                 if interval[-1] == clip.frames - 1:
                     u = u / 2
-                desired[interval, side, 2] += STANCE["step_height"] * height * np.sin(np.pi * u) ** 2
+                if coupled and walking[interval].all():
+                    desired[interval, side, 2] += foot_lift[interval, side]
+                else:
+                    desired[interval, side, 2] += STANCE["step_height"] * height * np.sin(np.pi * u) ** 2
 
     candidate = _neutral_legs(rig, replace(clip, root_translation=roots), feet)
+    if coupled:
+        from ..articulation.motion import axis_angle_to_quat
+        for side, foot in enumerate(feet):
+            candidate.rotations[:, clip.joint_ids.index(foot.name)] = axis_angle_to_quat([1,0,0],toe[:,side])
     return candidate, desired, contacts, jumps

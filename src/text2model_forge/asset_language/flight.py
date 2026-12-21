@@ -145,7 +145,13 @@ def _animate(scene, motion_phases, path):
             np.linspace(duration, end, math.ceil((end - duration) * frequency - 1e-8) + 1)[1:]
         )
         duration = end
-    frames = [pose(t, phases, trajectory=path) for t in times]
+    route = None
+    if any(p.gait for p in scene.program.phases):
+        from .navigation import quadruped
+
+        frames, route = quadruped(scene.program, np.array(times))
+    else:
+        frames = [pose(t, phases, trajectory=path) for t in times]
     world = {name: np.stack([frame[name] for frame in frames]) for name in rest()}
     tracks = {}
     for name, parent in parents().items():
@@ -166,6 +172,8 @@ def _animate(scene, motion_phases, path):
     intent = [phase.model_dump(mode="json") for phase in motion_phases]
     scene.doc["animations"][0]["extras"] = {"intervals": intervals, "motion_phases": intent,
                                             "program_revision": scene.program.revision}
+    if route:
+        scene.doc["animations"][0]["extras"]["gaits"] = {p.id:p.gait.model_dump() for p in scene.program.phases}
     report = {
         "intervals": intervals,
         "motion_phases": intent,
@@ -187,6 +195,8 @@ def _animate(scene, motion_phases, path):
             horizontal_path_m=float(np.linalg.norm(np.diff(root, axis=0), axis=1).sum()),
             final_heading_deg=float(np.degrees(path.values[-1, 2])),
         )
+    if route:
+        report["route"] = route
     return report
 
 
@@ -196,9 +206,9 @@ def preview(program: Program, source: bytes | None = None):
     parts = _parts(program)
     motion_phases = program.motion_phases()[0] if program.phases else []
     phases = [(beat.intent.action, beat.intent.seconds, beat.intent.rate) for beat in motion_phases]
-    if phases:
+    if phases and not any(p.gait for p in program.phases):
         validate(phases)
-    path = trajectory(program)
+    path = None if any(p.gait for p in program.phases) else trajectory(program)
     scene = Scene(program, _palette(parts))
     if source is None:
         if program.reference_sha256:

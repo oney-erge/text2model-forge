@@ -20,6 +20,19 @@ SCRIPT = EXAMPLES / "transfer" / "duet.cast"
 SCORE = EXAMPLES / "armour" / "plate-tracks.forge"
 
 
+def test_rehearsal_catches_cast_miss_before_cloth_or_unity(tmp_path):
+    from text2model_forge.asset_language.cast import screen_path
+
+    path = tmp_path / "two.cast"
+    path.write_text("cast 1\nperform hero\nlimit all grip.rms 0.05 arm\n"
+                    "limit hero blade.rms 3 deg\nlimit all sole.slip 3 mm\n")
+    sample = dict(arm_m=.5, rms_grip_error_m=.0251, rms_aim_error_deg=2.)
+    checks = screen_path(path, "hero", sample)
+    assert [(c["metric"], c["passed"]) for c in checks] == [("grip.rms", False), ("blade.rms", True)]
+    with pytest.raises(ValueError, match="no actor"):
+        screen_path(path, "other", sample)
+
+
 def test_cast_preserves_the_whole_score_on_separate_actors(tmp_path):
     folder = tmp_path / "cast"
     assert main(["program", "cast", str(SCRIPT), "--score", str(SCORE), "--out", str(folder)]) == 0

@@ -6,11 +6,13 @@ import json
 import numpy as np
 
 from ..articulation.motion import ArticulationSpec, MotionClip, clip_world, quat_to_matrix
-from .motion_score import PERFORMANCE, profile, resolve_beats, sample_program
+from .motion_score import PERFORMANCE, path_loss, profile, resolve_beats, sample_program
 from .program import Program
 
 
 def describe(program):
+    from .weapon_mechanics import describe_load
+
     phases, duration = program.motion_phases()
     beats = resolve_beats(program)
     rows = []
@@ -20,7 +22,8 @@ def describe(program):
             line = " ".join(map(str, ("beat", b.phase, b.name, b.t, "grip", *b.grip,
                                       "aim", *b.aim, "turn", b.turn, "sink", b.sink, "lean", b.lean)))
             rows.append(dict(**b.model_dump(mode="json"), time_s=t*duration, line=line))
-    extra = {}
+    part = next(p for p in program.parts if p.id == program.motion.part)
+    extra = {"mechanics": describe_load(part.shape)}
     if program.tracks:
         extra["tracks"] = [t.line() for t in program.tracks]
         targets = sample_program(program, [row["time_s"] for row in rows])
@@ -30,28 +33,73 @@ def describe(program):
             "seconds": duration, "beats": rows, "axes": ["out", "forward", "up"]}
 
 
-def cutting_edge(program, wrist, root, times, offset, shaft, length):
-    """One fixed roll for the whole performance. Fit the edge to the transverse cut velocity."""
+def _sweep(program, wrist, root, times, offset, shaft, length):
+    """Transverse velocity in wrist space, independent of root translation."""
     basis = wrist[:, :3, :3]
     tip = wrist[:, :3, 3] + basis @ (offset + shaft*length) - root
     velocity = np.gradient(tip, times, axis=0)
     plane = np.einsum("tji,tj->ti", basis, velocity) @ (np.eye(3) - np.outer(shaft, shaft))
     phases, duration = program.motion_phases()
     beats = resolve_beats(program)
-    samples = np.zeros(len(times), bool)
     for p in phases:
         if p.intent.action == "swing":
             centre = next(b.t for b in beats[p.name] if b.name == PERFORMANCE["contact"]["event"])
             t = (times/duration - p.start_fraction)/(p.end_fraction-p.start_fraction)
-            samples |= abs(t-centre) <= PERFORMANCE["contact"]["half_width"]
-    if not samples.any() or np.linalg.norm(plane[samples]) < 1e-6:
+            event = np.array([np.interp(centre, t, column) for column in plane.T])
+            yield p.name, event, plane[abs(t-centre) <= PERFORMANCE["contact"]["half_width"]]
+
+
+def cutting_edge(program, wrist, root, times, offset, shaft, length):
+    """One fixed roll for the whole performance. Fit the edge to the transverse cut velocity."""
+    basis = wrist[:, :3, :3]
+    samples = [v for _, _, v in _sweep(program, wrist, root, times, offset, shaft, length)]
+    if not samples or np.linalg.norm(np.concatenate(samples)) < 1e-6:
         # No cut. Align to a vertical cut plane in the carry pose.
         up = basis[0].T @ [0., 0., 1.]
         edge = up - shaft*(shaft @ up)
         if np.linalg.norm(edge) < .01:
             edge = np.cross(shaft, basis[0].T @ [1., 0., 0.])
         return edge/np.linalg.norm(edge)
-    return np.linalg.svd(plane[samples], full_matrices=False)[2][0]
+    return np.linalg.svd(np.concatenate(samples), full_matrices=False)[2][0]
+
+
+def impact_frame(program, rig, world, times, part, node, length):
+    """Fit a single rigid roll about the grip for a new sequence of cuts.
+
+    Examine the named impact on each arc. Opposite edge directions are
+    equivalent on a double-edged tool. Radial heads have no preferred roll.
+    """
+    from .weapon_mechanics import EDGED
+
+    rotation = quat_to_matrix(np.asarray(node.get("rotation", [0., 0., 0., 1.])))
+    edge, shaft = rotation[:, 0], rotation[:, 1]
+    if part.shape not in EDGED:
+        return rotation, {}
+    ids = [j.joint_id for j in rig.joints]
+    wrist = world[:, ids.index(part.socket)]
+    root = world[:, next(i for i,j in enumerate(rig.joints) if not j.parent_id), :3, 3]
+    offset = np.asarray(node.get("translation", [0., 0., 0.]))
+    arcs = list(_sweep(program, wrist, root, times, offset, shaft, length))
+    if not arcs:
+        return rotation, {}
+    projected = np.stack([v for _, v, _ in arcs])
+    speeds = np.linalg.norm(projected, axis=1)
+    if np.any(speeds < 1.e-6):
+        raise ValueError("edge-on strike requires transverse motion at contact")
+    directions = projected/speeds[:, None]
+    fitted = np.linalg.svd(directions, full_matrices=False)[2][0]
+    if fitted @ edge < 0.:
+        fitted = -fitted
+    # Do not let numerical drift change the shaft or the measured aperture.
+    fitted -= (fitted @ shaft)*shaft
+    fitted /= np.linalg.norm(fitted)
+
+    def errors(axis):
+        return np.degrees(np.arccos(abs(directions @ axis).clip(0., 1.)))
+
+    report = {name: dict(edge_error_deg=float(angle), transverse_speed_m_s=float(speed))
+              for (name, _, _), angle, speed in zip(arcs, errors(edge), speeds)}
+    return np.column_stack((fitted, shaft, np.cross(fitted, shaft))), report
 
 
 def measure(program, rig, world, times, offset, shaft, length, *, dense=False):
@@ -75,9 +123,7 @@ def measure(program, rig, world, times, offset, shaft, length, *, dense=False):
     degrees = np.degrees(np.arccos((aim*goal["aim"]).sum(axis=1).clip(-1, 1)))
     relative = tip-world[:, next(i for i, j in enumerate(rig.joints) if not j.parent_id), :3, 3]
     speed = np.linalg.norm(np.gradient(relative, times, axis=0), axis=1)
-    # Dimensionless loss. Each residual is normalized to the same 5% arm
-    # length / five-degree scale, independent of rig height and mesh density.
-    cost = (distance/.05)**2 + (degrees/5)**2
+    cost = path_loss(distance, degrees)
     if not np.isfinite(cost).all() or not np.isfinite(speed).all():
         raise ValueError("invalid weapon transforms")
     reasons = []
@@ -110,6 +156,7 @@ def read_path(program, source, *, dense=False):
     from .hand_fit import _animation, _component_boxes
     from .props import rigid_node
     from .timing import _unpack_glb
+    from .weapon_mechanics import measure_load
 
     profile(program)
     part = next(p for p in program.parts if p.id == program.motion.part)
@@ -124,6 +171,9 @@ def read_path(program, source, *, dense=False):
     length = boxes[:, 1, 1].max()*node.get("scale", [1])[0]
     report = measure(program, rig, world, times, np.asarray(node.get("translation", [0, 0, 0])),
                      shaft, length, dense=dense)
+    report["mechanics"]["observed"] = measure_load(doc, blob, node).report()
+    _, contacts = impact_frame(program, rig, world, times, part, node, length)
+    report["mechanics"]["contacts"] = contacts
     return dict(report, source_sha256=sha256(source).hexdigest(), evidence="exported GLB")
 
 

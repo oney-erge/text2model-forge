@@ -105,12 +105,17 @@ def fingerprint(program: Program) -> str:
 
 def retarget(score: Program, target: Program) -> Program:
     """Keep the target's geometry, mounts, materials and reference. Replace its performance."""
+    from .weapon_mechanics import LOAD_CLASS
+
     expected = fingerprint(score)
     source_roles, target_roles = roles(score), roles(target)
+    source = next(part for part in score.parts if part.id == source_roles["weapon"])
     weapon = next(part for part in target.parts if part.id == target_roles["weapon"])
     target_profile = profile(target) if target.motion else SHAPE_PROFILE[weapon.shape]
     if profile(score) != target_profile:
-        raise ValueError("retarget requires the same effective weapon profile")
+        raise ValueError("retarget requires the same effective weapon profile on both supported weapons")
+    if LOAD_CLASS.get(source.shape, source.shape) != LOAD_CLASS.get(weapon.shape, weapon.shape):
+        raise ValueError("exact retarget requires the same load class, recompile the performance for this tool")
     by_id = {part: name for name, part in source_roles.items()}
 
     def mapped(part):

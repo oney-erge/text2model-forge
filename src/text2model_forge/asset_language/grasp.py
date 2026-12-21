@@ -86,10 +86,8 @@ def _relax(xyz, moved, edges, centre, mobile, radius):
     return x[back], float(np.quantile(abs(ratio - 1), .99))
 
 
-def _pose(xyz, strength, edges, palm, tip, width, shaft_sign, radius, *, thumb_release=1., guides=None):
-    # Longitudinal, across the knuckles, palm normal. The thumb extends
-    # along the shaft, opposite the fingers that wrap around it.
-    s, y, z = xyz.T
+def _grip_center(palm, tip, radius):
+    """Same handle line for measured surface curls and fitted fingers."""
     s0 = tip * .47
     y0 = np.median(palm[:, 1])
     band = palm[(palm[:, 0] > .42 * tip) & (palm[:, 0] < .68 * tip)]
@@ -97,7 +95,17 @@ def _pose(xyz, strength, edges, palm, tip, width, shaft_sign, radius, *, thumb_r
         raise ValueError("missing knuckle surface")
     z0 = np.quantile(band[:, 2], .35)
     arc = np.clip(tip * .2, radius + .013, .05)
-    centre = np.array([s0, y0, z0 + arc])
+    return np.array([s0, y0, z0 + arc])
+
+
+def _pose(xyz, strength, edges, palm, tip, width, shaft_sign, radius, *, thumb_release=1., guides=None):
+    # Longitudinal, across the knuckles, palm normal. The thumb extends
+    # along the shaft, opposite the fingers that wrap around it.
+    s, y, z = xyz.T
+    centre = _grip_center(palm, tip, radius)
+    s0, y0 = centre[:2]
+    arc = np.clip(tip * .2, radius + .013, .05)
+    z0 = centre[2] - arc
     thumb = _smooth((shaft_sign * (y - y0) / width - .1) / .21) * _smooth((z - centre[2] + .006) / .018)
     t = np.clip((s - s0) / (tip - s0), 0, 1.1)
     end_z = np.median(palm[palm[:, 0] > .85 * tip, 2])
@@ -168,7 +176,52 @@ def _update_surface(source, vertices, faces, changed, socket, frame):
     return _pack_glb(doc, binary)
 
 
-def close_grip_hand(source, rig, clip, part, program):
+def _palm_basis(delta, forward, side):
+    """Use the wrist solver's longitudinal axis, even on a wide or cupped hand.
+
+    On a short visible palm the largest variance can be *across* the
+    knuckles. An independent PCA there rotates the shaft into the fingers.
+    Measure spread only in the plane perpendicular to wrist-to-fingers.
+    """
+    transverse = delta - (delta @ forward)[:, None] * forward
+    values, vectors = np.linalg.eigh(np.cov(transverse.T))
+    if values[-1] <= 1e-12:
+        raise ValueError("no measurable palm width")
+    normal = np.cross(forward, vectors[:, -1])
+    # Rest palms face inward. For a perfectly frontal A-pose or a
+    # palms-down T-pose, use front (-Y) and then down (-Z) to break ties.
+    inward = normal[0] * side
+    orientation = next(v for v in (inward, normal[1], normal[2]) if abs(v) > 1e-8)
+    normal *= -np.sign(orientation)
+    return np.column_stack([forward, np.cross(normal, forward), normal])
+
+
+def fit_unoccupied(source, rig, socket):
+    """Fit the free hand without introducing a second weapon frame."""
+    from .anatomical_hand import fit_free
+    from .hand_fit import _palm
+    from .hand_surface import bind_hand
+    from .timing import _unpack_glb
+
+    points, joints, weights, faces = _body_triangles(source, rig)
+    doc, _ = _unpack_glb(source)
+    node = next(n for n in doc["nodes"] if n.get("skin") == 0 and "mesh" in n)
+    prim = doc["meshes"][node["mesh"]]["primitives"][0]
+    count = doc["accessors"][prim["attributes"]["POSITION"]]["count"]
+    triangles = doc["accessors"][prim["indices"]]["count"] // 3
+    points = points[:count, :3]
+    palm = _palm(rig, socket, points, joints[:count], weights[:count])
+    wrist = rest_world(rig)[palm.hand, :3, 3]
+    sign = 1 if socket == "hand_l" else -1
+    basis = _palm_basis(points[palm.strength >= .65] - wrist, palm.direction, sign)
+    fitted = fit_free(points, faces[:triangles], palm.strength, wrist, basis, palm.height, sign)
+    if set(fitted["digits"]) != set(range(6)):
+        raise ValueError("incomplete relaxed hand")
+    frame = {"hand_axis": palm.direction.tolist()}
+    return bind_hand(source, socket, frame, fitted, held=False), fitted["report"]
+
+
+def close_grip_hand(source, rig, clip, part, program, *, anatomical=False):
     """Correct only distinct fingers. Return explicit evidence for early rejection."""
     from .hand_fit import _palm, _unit
 
@@ -177,11 +230,8 @@ def close_grip_hand(source, rig, clip, part, program):
     wrist = rest_world(rig)[palm.hand, :3, 3]
     hand = palm.strength >= .65
     delta = points[hand, :3] - wrist
-    basis = np.linalg.eigh(np.cov(delta.T))[1][:, ::-1]
-    basis[:, 0] *= np.sign(basis[:, 0] @ palm.forearm)
     sign = 1 if part.socket == "hand_l" else -1
-    basis[:, 2] *= -sign * np.sign(basis[0, 2])
-    basis[:, 1] *= np.sign(np.linalg.det(basis))
+    basis = _palm_basis(delta, palm.direction, sign)
     coords = delta @ basis
     tip = np.quantile(coords[:, 0], .986)
     width = np.ptp(np.quantile(coords[:, 1], [.03, .97]))
@@ -190,8 +240,9 @@ def close_grip_hand(source, rig, clip, part, program):
     triangles = np.searchsorted(np.flatnonzero(region), faces[region[faces].all(axis=1)])
     edges = _edges(xyz, triangles)
     count = _branches(xyz[edges[0]], edges[2], edges[3], tip, width)
-    report = {"finger_branches": count, "finger_closure": "unverified"}
-    if count < 3 or not .035 < tip / palm.height < .16 or width < .035:
+    report = {"finger_branches": count, "finger_closure": "unverified",
+              "tip_m": float(tip), "width_m": float(width)}
+    if (count < 3 and not anatomical) or not .035 < tip / palm.height < .16 or width < .035:
         return source, clip, report
 
     phases, duration = program.motion_phases()
@@ -206,6 +257,7 @@ def close_grip_hand(source, rig, clip, part, program):
     axis = _unit(carry.T @ goal)
     shaft_sign = np.sign(basis[:, 1] @ axis)
     shaft = basis[:, 1] * shaft_sign
+    report["carry_alignment"] = float(shaft @ axis)
     if abs(shaft @ axis) < .4:
         return source, clip, report
     thumb_release = 1.
@@ -236,21 +288,37 @@ def close_grip_hand(source, rig, clip, part, program):
 
     doc, _ = _unpack_glb(source)
     guides = {k: v @ basis for k, v in hand_guides(doc, part.socket).items()}
-    moved, centre, strain = _pose(xyz, palm.strength[region], edges, coords, tip, width, shaft_sign,
-                                  radius, thumb_release=thumb_release, guides=guides)
-    report["finger_edge_strain_p99"] = strain
-    if strain > .35:
-        return source, clip, report
-    vertices = points[:, :3].copy()
-    vertices[region] = wrist + moved @ basis.T
-    free = "hand_r" if part.socket == "hand_l" else "hand_l"
-    other = hand_guides(doc, free)
-    if other:
-        from .digits import relax_other
+    if anatomical:
+        from .anatomical_hand import fit
+        from .hand_surface import bind_hand
 
-        relax_other(vertices, _palm(rig, free, points, joints, weights), rig, other)
-    report.update(opposed_thumb=bool(guides), relaxed_free_fingers=bool(other))
-    changed = np.linalg.norm(vertices - points[:, :3], axis=1) > 1e-7
+        if guides:
+            raise ValueError("preserve existing articulated hands instead of replacing their grip")
+        centre = _grip_center(coords, tip, radius)
+        fitted = fit(points[:, :3], faces, palm.strength, wrist, basis, centre, shaft_sign, radius, palm.height)
+        report.update(source_finger_branches=count, anatomy=fitted["report"],
+                      corrected_vertices=len(fitted["vertices"]), relaxed_free_fingers=False)
+        count = len(set(fitted["digits"]) - {0})
+        if set(fitted["digits"]) != set(range(6)):
+            raise ValueError("incomplete anatomical grip")
+        report.update(finger_branches=count, opposed_thumb=True)
+    else:
+        moved, centre, strain = _pose(xyz, palm.strength[region], edges, coords, tip, width, shaft_sign,
+                                      radius, thumb_release=thumb_release, guides=guides)
+        report["finger_edge_strain_p99"] = strain
+        if strain > .35:
+            return source, clip, report
+        vertices = points[:, :3].copy()
+        vertices[region] = wrist + moved @ basis.T
+        free = "hand_r" if part.socket == "hand_l" else "hand_l"
+        other = hand_guides(doc, free)
+        if other:
+            from .digits import relax_other
+
+            relax_other(vertices, _palm(rig, free, points, joints, weights), rig, other)
+        changed = np.linalg.norm(vertices - points[:, :3], axis=1) > 1e-7
+        report.update(opposed_thumb=bool(guides), relaxed_free_fingers=bool(other),
+                      corrected_vertices=int(changed.sum()))
     frame = {"offset_m": (basis @ centre).tolist(), "shaft": shaft.tolist(),
              "hand_axis": palm.direction.tolist(), "finger_branches": count}
     if program.motion is not None:
@@ -265,8 +333,14 @@ def close_grip_hand(source, rig, clip, part, program):
         posed = replace(clip, rotations=rotations)
         posed, swings = articulate_swings(rig, posed, program, part, frame)
     report["swings"] = swings
-    updated = _update_surface(source, vertices, faces, changed, part.socket, frame)
-    report.update(finger_closure="surface curl, review required", grip_frame=frame,
-                  corrected_vertices=int(changed.sum()),
+    if anatomical:
+        frame["finger_closure"] = "fitted fixed grip, review required"
+        updated = bind_hand(source, part.socket, frame, fitted)
+        free = "hand_r" if part.socket == "hand_l" else "hand_l"
+        updated, free_fit = fit_unoccupied(updated, rig, free)
+        report.update(relaxed_free_fingers=True, free_hand=free_fit)
+    else:
+        updated = _update_surface(source, vertices, faces, changed, part.socket, frame)
+    report.update(finger_closure=frame.get("finger_closure", "surface curl, review required"), grip_frame=frame,
                   max_wrist_bend_deg=float(palm.bend(clip_world(rig, posed)).max()))
     return updated, posed, report

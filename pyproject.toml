@@ -34,6 +34,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+handling = [
+  "mujoco>=3.4,<4",
+  "scipy>=1.13,<2",
+]
 local-ai = [
   # Required by resources/adapters/install_qwen_image_edit_models.py. Keep heavyweight
   # ComfyUI/PyTorch dependencies in ComfyUI's own isolated environment.
@@ -45,6 +49,7 @@ motion = [
   "torchvision>=0.21,<1",
 ]
 dev = [
+  "text2model-forge[handling]",
   "build>=1.3,<2",
   "matplotlib>=3.8,<4",
   "pip-audit>=2.10,<3",

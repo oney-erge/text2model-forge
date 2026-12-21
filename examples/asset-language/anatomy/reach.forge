@@ -1,0 +1,12 @@
+asset 1 reach "A two-link arm follows positions instead of angle keys"
+part body static - - "Planar reach" ceramic
+skeleton body mm
+point base - 0,-18,0
+chain base arm 0,0,0 100,0,0 165,0,0
+hinge arm.1 yaw z -135 135 135
+hinge arm.2 flex z 0 155 155
+pose pick 1.1
+reach pick arm.tip 115,65,0 0.1
+pose place 1.25
+reach place arm.tip -40,140,0 0.1
+pose retract 1.15 yaw 0 flex 0
