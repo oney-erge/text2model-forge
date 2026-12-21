@@ -8,11 +8,21 @@ side of the WSL2 boundary a given worker runs on.
 
 Grounded against the official TRELLIS.2 README example
 (https://github.com/microsoft/TRELLIS.2) as of 2026-07-12: pipeline import
-path, `Trellis2ImageTo3DPipeline.from_pretrained(...).cuda()`, `pipeline.run(image)`,
-and the `o_voxel.postprocess.to_glb(...)` export call are all taken verbatim
-from that example. The README does not document a per-call seed/generator
-parameter, so this worker approximates reproducibility with a global torch
-seed pending confirmation of a real per-call parameter.
+path, pipeline setup and `o_voxel.postprocess.to_glb(...)` export follow that
+example. The qualified pipeline calls torch.manual_seed(seed) inside run(),
+so pass the seed directly. Leave pipeline_type to the loaded checkpoint
+unless the request explicitly selects a resolution.
+
+Optional request parameters:
+  staged=true loads only the current stage's weights into host RAM and
+  enables the native low_vram GPU transfers. A cascade can use two flows.
+  torch_cap_gib limits this process's PyTorch allocator. reserve_gib
+  defaults to the request's GPU safety margin. Other CUDA allocations
+  (including mesh baking) and concurrent jobs are outside this limit.
+  Managed WSL jobs also need Windows powershell.exe and nvidia-smi.exe
+  (or its WSL path in TEXT2MODEL_FORGE_HOST_SMI) for host RAM and VRAM.
+  A machine with gpu_safety_hook installed requires GPU_SAFETY=1 before
+  interpreter startup. The worker never starts or clears a stopped guard.
 
 Background removal (found by reading trellis2/pipelines/trellis2_image_to_3d.py
 directly after a live smoke test failed): `preprocess_image()` uses the input
@@ -35,14 +45,230 @@ input).
 from __future__ import annotations
 
 import argparse
+import gc
+import inspect
 import json
+import math
 import os
+import platform
+import shutil
+import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 
 SOURCE_REVISION_ENV = "TEXT2MODEL_FORGE_TRELLIS2_SOURCE_REVISION"
+PIPELINE_TYPES = ("512", "1024", "1024_cascade", "1536_cascade")
+GIB = 1024 ** 3
+# A 4B model can hold both a half-precision checkpoint and the module
+# receiving its weights. Check the host before each load, including WSL.
+HOST_RAM_FLOOR_GIB = 16
+
+
+def _wsl():
+    return bool(os.environ.get("WSL_DISTRO_NAME")) or "microsoft" in platform.release().lower()
+
+
+def _windows_tool(name):
+    # Machine bindings often replace PATH with the Linux CUDA tools only.
+    executable = shutil.which(name)
+    if executable or not _wsl():
+        return executable
+    system32 = Path("/mnt/c/Windows/System32")
+    if name == "powershell.exe":
+        system32 /= "WindowsPowerShell/v1.0"
+    fallback = system32 / name
+    return fallback.as_posix() if fallback.is_file() else None
+
+
+def _host_ram_gib():
+    if _wsl() or sys.platform == "win32":
+        shell = _windows_tool("powershell.exe")
+        if not shell:
+            raise RuntimeError("Windows host RAM check requires powershell.exe on PATH")
+        kib = subprocess.check_output([
+            shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            "(Get-CimInstance Win32_OperatingSystem -Property FreePhysicalMemory).FreePhysicalMemory",
+        ], text=True, timeout=10)
+        return int(kib.strip()) / 1024**2
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) / 1024**2
+    raise RuntimeError("Cannot determine available host RAM")
+
+
+def _check_stop(directory):
+    if (directory / "STOP").exists():
+        raise RuntimeError(f"GPU guard STOP at {directory}. Human review required before restarting GPU work.")
+
+
+def _guard_policy():
+    """Never import a hook late. The startup hook owns registration and monitoring."""
+    hook = sys.modules.get("gpu_safety_hook")
+    active = getattr(hook, "GUARD_DIR", None)
+    if active is not None:
+        _check_stop(active)
+    configured = os.environ.get("GPU_GUARD_DIR")
+    directory = Path(configured) if configured else active or Path.home() / ".gpu_guard"
+    if not (hook or configured or directory.is_dir() or os.environ.get("GPU_SAFETY") == "1"):
+        return None, {}
+    _check_stop(directory)
+    if active is None or active.resolve() != directory.resolve():
+        raise RuntimeError(
+            "Missing or inactive GPU guard. Install its hook and set GPU_SAFETY=1 "
+            "before starting Python with the registered GPU_GUARD_DIR."
+        )
+    policy = json.loads((directory / "policy.json").read_text(encoding="utf-8"))
+    if not isinstance(policy, dict):
+        raise ValueError("Invalid GPU guard policy")
+    for name in ("warn_ram_free_gib", "min_job_gib", "max_job_gib", "reserve_gib"):
+        value = policy.get(name, 0)
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise ValueError(f"Invalid GPU guard policy limit {name}")
+    return directory, policy
+
+
+class _MemoryBudget:
+    """A worker runs one job. Limit its allocator before loading the first model."""
+
+    def __init__(self, request):
+        self.guard, policy = _guard_policy()
+        params = request.get("parameters", {})
+        self.staged = params.get("staged", False)
+        if not isinstance(self.staged, bool):
+            raise ValueError("staged must be a boolean")
+        self.cap = params.get("torch_cap_gib")
+        self.reserve = params.get("reserve_gib", 0)
+        requested_margin = request.get("gpu_safety_margin_gb", 0.75)
+        self.managed = bool(self.guard or self.staged or self.cap is not None)
+        self.min_host_ram = max(HOST_RAM_FLOOR_GIB, policy.get("warn_ram_free_gib", 0))
+        self.host_min_seen = None
+        self.host_smi = None
+        if self.cap is None and "reserve_gib" in params:
+            raise ValueError("reserve_gib requires torch_cap_gib")
+        for name, value in (("torch_cap_gib", self.cap), ("reserve_gib", self.reserve),
+                            ("gpu_safety_margin_gb", requested_margin)):
+            if name == "torch_cap_gib" and value is None:
+                continue
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative finite number")
+        if self.cap == 0:
+            raise ValueError("torch_cap_gib must be positive")
+        self.reserve = max(self.reserve, requested_margin, policy.get("reserve_gib", 0))
+        self.max_job = policy.get("max_job_gib", math.inf)
+        self.min_job = policy.get("min_job_gib", 0)
+        if self.cap is not None and not self.min_job <= self.cap <= self.max_job:
+            raise ValueError("torch_cap_gib outside the registered GPU guard policy")
+        self.auto_cap = self.cap is None and self.managed and _wsl()
+        if self.managed and _wsl():
+            self.host_smi = os.environ.get("TEXT2MODEL_FORGE_HOST_SMI") or _windows_tool("nvidia-smi.exe")
+            if not self.host_smi:
+                raise RuntimeError("Managed WSL jobs need Windows nvidia-smi.exe on PATH or TEXT2MODEL_FORGE_HOST_SMI")
+        self._check_host("startup")
+
+    def _check_host(self, stage):
+        if not self.managed:
+            return
+        if self.guard:
+            _check_stop(self.guard)
+        available = _host_ram_gib()
+        if available < self.min_host_ram:
+            raise RuntimeError(
+                f"{stage}: {available:.2f} GiB host RAM free, need at least {self.min_host_ram} GiB. "
+                "Wait for other jobs to finish before retrying."
+            )
+        if self.host_min_seen is None or available < self.host_min_seen:
+            self.host_min_seen = available
+
+    def bind(self, cuda):
+        self.cuda = cuda
+        if self.auto_cap:
+            # The hook sees the guest's CUDA reading. Narrow the allocation
+            # to the actual Windows headroom even for a default D2 request.
+            free, total = self._vram()
+            self.cap = min(free / GIB - self.reserve, self.max_job)
+            if self.cap <= 0 or self.cap < self.min_job:
+                raise RuntimeError("Host GPU memory below reserve")
+        if self.cap is not None:
+            _, total = cuda.mem_get_info()
+            if self.cap * GIB > total:
+                raise ValueError("torch_cap_gib exceeds device capacity")
+            cuda.set_per_process_memory_fraction(self.cap * GIB / total, 0)
+
+    def _vram(self):
+        free, total = self.cuda.mem_get_info()
+        if self.host_smi:
+            # CUDA in WSL can report nearly the whole GPU as free even when
+            # Windows is training. Take the smallest reading for safety if
+            # host and guest use different GPU ordering.
+            rows = subprocess.check_output(
+                [self.host_smi, "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                text=True, timeout=10,
+            )
+            free = min(free, min(int(row) for row in rows.splitlines() if row.strip()) * 1024 ** 2)
+        return free, total
+
+    def check(self, stage):
+        if not self.managed:
+            return
+        gc.collect()
+        self.cuda.empty_cache()
+        self._check_host(stage)
+        if self.cap is None:
+            return
+        free, total = self._vram()
+        reserved = self.cuda.memory_reserved()
+        if self.auto_cap:
+            # CUDA contexts and native kernels allocate outside PyTorch.
+            # Tighten an inferred cap when that happens. Never enlarge it.
+            headroom = (free + reserved) / GIB - self.reserve
+            if 0 < headroom < self.cap and headroom >= self.min_job and headroom * GIB >= reserved:
+                self.cap = headroom
+                self.cuda.set_per_process_memory_fraction(self.cap * GIB / total, 0)
+        remaining = max(0, self.cap * GIB - reserved)
+        required = remaining + self.reserve * GIB
+        if free < required:
+            raise RuntimeError(f"{stage}: {free / GIB:.2f} GiB free, need {required / GIB:.2f} GiB including reserve")
+
+
+class _StagedModels(Mapping):
+    """Load a module on first access and release the prior cache reference.
+
+    The native sampler holds its own references to both flows in a cascade.
+    Membership checks never cause a load.
+    """
+
+    def __init__(self, weights, names, budget):
+        self.weights, self.names, self.budget = weights, names, budget
+        self.current = self.model = None
+
+    def __iter__(self):
+        return iter(self.names)
+
+    def __len__(self):
+        return len(self.names)
+
+    def __contains__(self, name):
+        return name in self.names
+
+    def __getitem__(self, name):
+        if self.current != name:
+            import torch
+            from trellis2 import models
+
+            path = self.names[name]
+            if path.startswith("ckpts/"):
+                path = f"{self.weights}/{path}"
+            self.current = self.model = None
+            self.budget.check(name)
+            # Module construction initializes random CPU parameters before
+            # reading weights. Keep these draws out of the sampler's stream.
+            with torch.random.fork_rng(devices=[]):
+                self.model = models.from_pretrained(path).eval()
+            self.current = name
+        return self.model
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -121,6 +347,12 @@ def _dinov3_extract_features_compat(self, image):
 
 
 def _run(request: dict) -> tuple[Path, dict]:
+    parameters = request.get("parameters", {})
+    pipeline_type = parameters.get("pipeline_type")
+    if pipeline_type is not None and pipeline_type not in PIPELINE_TYPES:
+        raise ValueError(f"pipeline_type must be one of {PIPELINE_TYPES}")
+
+    budget = _MemoryBudget(request)
     import torch
 
     source = Path(os.environ["TEXT2MODEL_FORGE_TRELLIS2_SOURCE"]).resolve()
@@ -162,7 +394,6 @@ def _run(request: dict) -> tuple[Path, dict]:
     with Image.open(image_path) as source:
         image = source.convert("RGBA")
 
-    parameters = request.get("parameters", {})
     seed = int(parameters.get("seed", 42))
     decimation_target = int(parameters.get("decimation_target", 1_000_000))
     texture_size = int(parameters.get("texture_size", 4096))
@@ -176,10 +407,46 @@ def _run(request: dict) -> tuple[Path, dict]:
     torch.cuda.manual_seed_all(seed)
     torch.cuda.reset_peak_memory_stats()
 
-    pipeline = Trellis2ImageTo3DPipeline.from_pretrained(weights)
-    pipeline.cuda()
-    mesh = pipeline.run(image)[0]
+    budget.bind(torch.cuda)
+    budget.check("load")
+    if budget.staged:
+        class StagedPipeline(Trellis2ImageTo3DPipeline):
+            model_names_to_load = ()
 
+        pipeline = StagedPipeline.from_pretrained(weights)
+        if pipeline.models:
+            raise RuntimeError("Installed TRELLIS.2 does not support deferred module loading")
+        pipeline.low_vram = True
+        pipeline.models = _StagedModels(weights, pipeline._pretrained_args["models"], budget)
+    else:
+        pipeline = Trellis2ImageTo3DPipeline.from_pretrained(weights)
+    # Check compatibility before sampling. Never retry a failed run with
+    # different settings, even if the sampler itself raises TypeError.
+    signature = inspect.signature(pipeline.run)
+    options = {}
+    try:
+        signature.bind_partial(image, seed=seed)
+    except TypeError as exc:
+        if "seed" in parameters:
+            raise ValueError("Installed TRELLIS.2 run() does not support seed") from exc
+    else:
+        options["seed"] = seed
+    if pipeline_type is not None:
+        try:
+            signature.bind_partial(image, pipeline_type=pipeline_type)
+        except TypeError as exc:
+            raise ValueError("Installed TRELLIS.2 run() does not support pipeline_type") from exc
+        options["pipeline_type"] = pipeline_type
+    budget.check("sample")
+    pipeline.cuda()
+    mesh = pipeline.run(image, **options)[0]
+
+    effective_type = pipeline_type or getattr(pipeline, "default_pipeline_type", None)
+    low_vram = getattr(pipeline, "low_vram", None)
+    if budget.staged:
+        # Drop the last decoder and DINO weights before baking the mesh.
+        del pipeline
+    budget.check("bake")
     glb = o_voxel.postprocess.to_glb(
         vertices=mesh.vertices,
         faces=mesh.faces,
@@ -193,6 +460,7 @@ def _run(request: dict) -> tuple[Path, dict]:
         remesh=remesh,
     )
 
+    budget._check_host("export")
     output_root = Path(request["output_directory"]).resolve()
     output_root.mkdir(parents=True, exist_ok=True)
     output_path = output_root / "trellis2_candidate.glb"
@@ -205,6 +473,10 @@ def _run(request: dict) -> tuple[Path, dict]:
     diagnostics = {
         "peak_vram_bytes": int(torch.cuda.max_memory_allocated()),
         "seed": seed,
+        "per_call_seed": "seed" in options,
+        "pipeline_type": effective_type,
+        "staged": budget.staged,
+        "low_vram": low_vram,
         "decimation_target": decimation_target,
         "texture_size": texture_size,
         "remesh": remesh,
@@ -212,6 +484,14 @@ def _run(request: dict) -> tuple[Path, dict]:
         "weights": weights,
         "background_removal": "owned_rgba_alpha_passthrough_no_rmbg",
     }
+    if budget.managed:
+        diagnostics["peak_reserved_bytes"] = int(torch.cuda.max_memory_reserved())
+        diagnostics["min_sampled_host_ram_gib"] = budget.host_min_seen
+        diagnostics["host_ram_floor_gib"] = budget.min_host_ram
+        diagnostics["guard_active"] = budget.guard is not None
+    if budget.cap is not None:
+        diagnostics.update(torch_cap_gib=budget.cap, reserve_gib=budget.reserve,
+                           host_vram_check=bool(budget.host_smi))
     return output_path, diagnostics
 
 
@@ -242,10 +522,10 @@ def main() -> int:
             "warnings": [
                 "Generated bodies remain topology targets until the D2b retopology sub-stage "
                 "and deformation-ready fitting pass.",
-                "pipeline.run() reproducibility surface is approximated with a global torch seed "
-                "pending live confirmation of a per-call generator parameter.",
             ],
         }
+        if not diagnostics["per_call_seed"]:
+            response["warnings"].append("Legacy run() accepted only the global torch seed.")
     except Exception as exc:
         response = {
             "schema_version": 1,

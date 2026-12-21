@@ -120,3 +120,82 @@ def test_translate_response_paths_is_a_noop_when_response_missing(tmp_path) -> N
     missing = tmp_path / "response.json"
     namespace["_translate_response_paths_in_place"](missing)
     assert not missing.exists()
+
+
+def test_guard_marker_and_host_path_reach_wsl_before_worker_start(tmp_path, monkeypatch):
+    namespace = _load_adapter_namespace()
+    guard = tmp_path / "guard with spaces"
+    guard.mkdir()
+    monkeypatch.setenv("GPU_GUARD_DIR", str(guard))
+    monkeypatch.setenv("GPU_SAFETY", "1")
+    request = tmp_path / "request.json"
+    request.write_text("{}")
+    commands = []
+
+    def launch(cmd):
+        commands.append(cmd)
+        return namespace["subprocess"].CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(namespace["subprocess"], "run", launch)
+    assert namespace["main"]([
+        "--request", str(request), "--response", str(tmp_path / "resp.json"),
+        "--distro", "test", "--wsl-python", "/bin/python", "--wsl-script", "/worker.py",
+        "--env", "GPU_SAFETY=0", "--env", "GPU_GUARD_DIR=/other", "--env", "OTHER=1",
+    ]) == 0
+    cmd, = commands
+    env = cmd[cmd.index("env") + 1:cmd.index("/bin/python")]
+    assert "OTHER=1" in env
+    assert [v for v in env if v.startswith("GPU_SAFETY=")] == ["GPU_SAFETY=1"]
+    expected = namespace["windows_path_to_wsl"](str(guard))
+    assert [v for v in env if v.startswith("GPU_GUARD_DIR=")] == [f"GPU_GUARD_DIR={expected}"]
+
+
+def _worker_args(tmp_path):
+    request = tmp_path / "request.json"
+    request.write_text("{}")
+    return [
+        "--request", str(request), "--response", str(tmp_path / "response.json"),
+        "--distro", "test", "--wsl-python", "/bin/python", "--wsl-script", "/worker.py",
+        "--env", "GPU_SAFETY=1",
+    ]
+
+
+@pytest.mark.parametrize("limits", [[], ["--memory-high-gib", "14", "--memory-max-gib", "19"]])
+def test_wsl_memory_scope_wraps_only_worker_and_preserves_status(tmp_path, monkeypatch, limits):
+    namespace = _load_adapter_namespace()
+    commands = []
+
+    def launch(cmd):
+        commands.append(cmd)
+        return namespace["subprocess"].CompletedProcess(cmd, 75)
+
+    monkeypatch.setattr(namespace["subprocess"], "run", launch)
+    assert namespace["main"](_worker_args(tmp_path) + limits) == 75
+    cmd, = commands
+    scope = [
+        "systemd-run", "--user", "--scope", "-p", "MemoryHigh=14G", "-p", "MemoryMax=19G",
+    ] if limits else []
+    assert cmd[:cmd.index("env")] == ["wsl.exe", "-d", "test", "--exec", *scope]
+    assert "GPU_SAFETY=1" in cmd[cmd.index("env") + 1:cmd.index("/bin/python")]
+    assert cmd[cmd.index("/bin/python") + 1] == "/worker.py"
+    assert cmd[-3].endswith("/request.wsl.json")
+    assert cmd[-1].endswith("/response.json")
+
+
+@pytest.mark.parametrize("limits", [
+    ["--memory-high-gib", "14"],
+    ["--memory-max-gib", "19"],
+    ["--memory-high-gib", "0", "--memory-max-gib", "19"],
+    ["--memory-high-gib", "-1", "--memory-max-gib", "19"],
+    ["--memory-high-gib", "14", "--memory-max-gib", "-2"],
+    ["--memory-high-gib", "14", "--memory-max-gib", "14"],
+    ["--memory-high-gib", "20", "--memory-max-gib", "19"],
+    ["--memory-high-gib", "14.5", "--memory-max-gib", "19"],
+])
+def test_invalid_wsl_memory_scope_never_launches(tmp_path, monkeypatch, limits):
+    namespace = _load_adapter_namespace()
+    monkeypatch.setattr(namespace["subprocess"], "run", lambda command: pytest.fail("worker started"))
+    with pytest.raises(SystemExit) as error:
+        namespace["main"](_worker_args(tmp_path) + limits)
+    assert error.value.code == 2
+    assert not (tmp_path / "request.wsl.json").exists()

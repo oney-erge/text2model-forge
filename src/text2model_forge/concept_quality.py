@@ -59,8 +59,8 @@ def crop_to_subject(path: Path, out: Path, *, pad: float = 0.04) -> Path:
     return out
 
 
-def backdrop_coloured_share(source: Path, cutout: Path) -> float:
-    """How much of the kept subject has the backdrop's colour (chromaticity near the frame edge's median)."""
+def backdrop_coloured_share(source: Path, cutout: Path, *, key: str | None = None) -> float:
+    """Measure both close chromaticity and strong use of the actual screen key."""
     with Image.open(source) as picture:
         small = (max(1, picture.width // 4), max(1, picture.height // 4))
         rgb = np.asarray(picture.convert("RGB").resize(small, Image.Resampling.BILINEAR), dtype=np.float32)
@@ -71,7 +71,21 @@ def backdrop_coloured_share(source: Path, cutout: Path) -> float:
     subject = chroma[alpha > 127]
     if not len(subject):
         return 0.0
-    return float((np.linalg.norm(subject - np.median(edge, axis=0), axis=1) < _NEAR_BACKDROP).mean())
+    screen = np.median(edge, axis=0)
+    near = np.linalg.norm(subject - screen, axis=1) < _NEAR_BACKDROP
+    # Preserving a sleeve during flood fill does not establish that the
+    # entire subject is safe against that screen. Reject strong key colours
+    # even across differences in saturation, while retaining cream and grey.
+    channels = {"green": ((1,), (0, 2)), "blue": ((2,), (0, 1)), "magenta": ((0, 2), (1,))}
+    if key in channels:
+        high, low = channels[key]
+
+        def dominant(values):
+            return values[..., high].min(axis=-1) - values[..., low].max(axis=-1) > _NEAR_BACKDROP
+
+        if dominant(screen):
+            near |= dominant(subject)
+    return float(near.mean())
 
 
 def keyed_subject_share(source: Path, cutout: Path) -> float:
@@ -177,10 +191,10 @@ def assess_concept_image(
                 f"the cut-out removed {keyed_share:.0%} of the subject: its colour is too close to the {backdrop} "
                 f"backdrop. Describe it in a colour other than {backdrop}"
             )
-        backdrop_share = backdrop_coloured_share(source, alpha_source)
+        backdrop_share = backdrop_coloured_share(source, alpha_source, key=backdrop)
         if backdrop_share > _MAXIMUM_SUBJECT_IN_BACKDROP_COLOUR:
             reasons.append(
-                f"{backdrop_share:.0%} of the subject is the {backdrop} of the backdrop: draw it in another colour")
+                f"{backdrop_share:.0%} of the subject is too close to the {backdrop} backdrop. Use another colour.")
         if border_touch_fraction > 0.08:
             reasons.append("foreground touches too much of the image border and may be cropped")
         if center_offset > 0.35:

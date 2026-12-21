@@ -1199,7 +1199,10 @@ def test_run_page_embeds_the_polling_script_only_while_busy(studio):
     injected once a run is idle at a human gate."""
     _post(studio, "/runs", {"csrf": studio.csrf, "description": DESCRIPTION, "profile": "simple"})
     run_id = _only_run_id(studio)
-    run = wait_for(studio.store, run_id, "awaiting_review")
+    wait_for(studio.store, run_id, "awaiting_review")
+    # The worker persists the review state before its completion callback
+    # clears busy(). Check the page only once both conditions hold.
+    _wait_until_coordinator_idle(studio, run_id)
     status, body, _ = _get(studio, f"/run/{run_id}")
     assert status == HTTPStatus.OK
     assert f'data-run-id="{run_id}"' in body

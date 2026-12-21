@@ -956,6 +956,27 @@ def _keyed_pixels(rgb: np.ndarray, key: str) -> np.ndarray:
     return (green >= blue * 1.20) & (green >= red * 0.95)
 
 
+def _screen_pixels(rgb: np.ndarray, key: str, tolerance: int) -> np.ndarray:
+    """Constrain the broad key by the actual screen hue, independently of exposure.
+
+    Cream fabric can satisfy the green/blue rule, and dark leather can
+    satisfy the magenta rule. A flood entering either can sever the limb.
+    Estimate the observed envelope on the four borders before the fill.
+    """
+    candidate = _keyed_pixels(rgb, key)
+    peak = rgb.max(axis=2)
+    candidate &= peak > 0
+    chroma = rgb.astype(np.float32) * (255.0 / peak.clip(1).astype(np.float32))[:, :, None]
+    edge = np.zeros_like(candidate)
+    edge[[0, -1], :] = True
+    edge[:, [0, -1]] = True
+    samples = chroma[candidate & edge]
+    if not len(samples):
+        return np.zeros_like(candidate)
+    lo, hi = np.quantile(samples, [.01, .99], axis=0)
+    return candidate & np.all((chroma >= lo - tolerance) & (chroma <= hi + tolerance), axis=2)
+
+
 def make_chroma_alpha(
     source: Path,
     output: Path,
@@ -987,7 +1008,7 @@ def make_chroma_alpha(
         # Edge connectivity is the safety mechanism, not a detail: a real knight render had strongly green
         # bounce-light on the armour -- (20,79,2) and (50,68,21) -- which a per-pixel test would cut holes through.
         rgb = np.asarray(image)
-        greenish = _keyed_pixels(rgb, key)
+        greenish = _screen_pixels(rgb, key, tolerance)
         labels = _components(greenish)
         border = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
         removed = np.isin(labels, border[border > 0])

@@ -1100,6 +1100,28 @@ def test_numeric_history_stays_bounded_after_many_iterations() -> None:
     assert len(_history(stage)) < 12_000
 
 
+@pytest.mark.parametrize(
+    "key,screen,cloth",
+    [
+        ("green", (38, 170, 85), (226, 216, 158)),
+        ("magenta", (212, 29, 212), (40, 25, 41)),
+    ],
+)
+def test_chroma_alpha_preserves_fabric_touching_screen(tmp_path, key, screen, cloth):
+    source, output = tmp_path / "input.png", tmp_path / "cutout.png"
+    image = Image.new("RGB", (100, 100), screen)
+    # A dimmer area of the same backdrop and a sleeve both touch the screen.
+    image.paste(tuple(v // 2 for v in screen), (0, 60, 100, 100))
+    image.paste((106, 74, 30), (40, 12, 60, 88))
+    image.paste(cloth, (15, 28, 40, 77))
+    image.save(source)
+    make_chroma_alpha(source, output, key=key)
+    with Image.open(output) as result:
+        for row in (35, 68):
+            assert result.getpixel((5, row))[3] == 0
+            assert result.getpixel((24, row)) == (*cloth, 255)
+
+
 def test_chroma_alpha_removes_only_edge_connected_green(tmp_path: Path) -> None:
     source = tmp_path / "source.png"
     output = tmp_path / "rgba.png"
