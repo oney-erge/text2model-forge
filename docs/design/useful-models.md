@@ -30,6 +30,8 @@ than what a person hands it.
   motion model. This is why the raw score on new sentences stays near 50% while the score through the reader is 94%.
 - The loss is the flow's velocity error plus a foot-contact term. Nothing ties the joint rotations to the joint
   positions, and no exam measures foot slide or jitter, so a clip can pass its action rule and still slide.
+- **Its samples shake** (measured 21 December): jerk is 1.9 times a real clip's limit for people and over 100 times for
+  spiders. Settled in delivery (section 4.5).
 - Validation loss still falls (0.167 at 10,000 steps, 0.113 at 40,000, 0.087 at 130,000). From 40,000 to 130,000 steps
   the gain was 11 raw sentences and 5 through the reader. Longer training helps a little. It is not the lever.
 
@@ -118,9 +120,10 @@ Not planned: a new text encoder inside T2. The reader is where language is under
 
 ### 4.5 Delivery
 
-Three tries, T3 picks one (section 5). A foot clean-up after sampling: planted feet are held with the existing IK
-solver. L0: the movement band with and without it on the saved tries. Go when the share inside the band rises and no
-action rule is lost.
+Three tries, T3 picks one (section 5). Planted feet are held with the existing IK solver, then the clip is smoothed over
+time no more than it needs (`movement.settle`, in the product since 21 December). Measured on the coverage tries: T2's
+samples shake, only 54% move like real clips (jerk, not foot slide); after settling 94% do and the rules pass as before
+(74.9% to 75.2%). Left for the model: a smoothness term in training, only if settling is ever not enough.
 
 ### 4.6 The long run and the confirmation
 
