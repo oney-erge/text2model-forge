@@ -59,7 +59,8 @@ def test_the_head_names_unseen_sentences_and_only_among_the_actions_offered(tmp_
 
 def test_it_answers_where_the_language_model_does_so_read_request_runs_on_it(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(R, "embed", fake_embed)
-    reader = _reader(tmp_path)
+    R.train(ROWS + [("humanoid", "block", "block")] * 4, [], tmp_path, steps=400, embedder=fake_embed, log=lambda _: None)
+    reader = R.SmallReader.load(tmp_path, encoder="unused")                      # "block" alone is a sentence it knows
     steps = read_request("Swing the sword twice, then raise the shield and block.", "humanoid", ask=reader.ask)
     assert [(s.action, s.times) for s in steps] == [("attack_strike", 2), ("block", 1)]
     assert set(steps[0].holding) == {"sword", "shield"}
@@ -121,3 +122,30 @@ def test_the_exams_sentences_are_held_out_of_what_the_reader_learns(tmp_path) ->
     rows = R.written_rows({"humanoid|jump": ["leave the ground.", "hop up"], "humanoid|turn": ["Pivot on one heel."]}, held)
     assert rows == [("humanoid", "hop up", "jump")]
     assert R.exam_sentences(tmp_path / "missing.json") == set()
+
+
+def test_and_cuts_a_request_only_where_its_two_sides_name_different_actions(tmp_path, monkeypatch) -> None:
+    # 21 December: on the forty everyday requests the reader read 27 (the 9B 38-40), mostly missing "do this and that".
+    monkeypatch.setattr(R, "embed", fake_embed)
+    turns = [("humanoid", t, "turn") for t in ("turn around", "he turns around", "spin around", "turn on the spot")]
+    backs = [("humanoid", t, "walk_backward") for t in ("walk back", "step back", "go back", "walks back")]
+    R.train(ROWS + turns + backs, [], tmp_path, steps=600, embedder=fake_embed, log=lambda _: None)
+    reader = R.SmallReader.load(tmp_path, encoder="unused")
+    offered = ["attack_strike", "block", "walk_forward", "turn", "walk_backward"]
+    schema = {"properties": {"steps": {"items": {"properties": {"action": {"enum": offered}}}}}}
+    two = reader.ask("", "Body: humanoid. Request: swing the sword and walk ahead", schema)["steps"]
+    assert [s["action"] for s in two] == ["attack_strike", "walk_forward"]
+    one = reader.ask("", "Body: humanoid. Request: swing the sword and slash at the foe", schema)["steps"]
+    assert [s["action"] for s in one] == ["attack_strike"]                        # one action said twice is one step
+    sure = R.AND_SURE
+    monkeypatch.setattr(R, "AND_SURE", 1.01)                                        # a side that is not sure never cuts
+    assert reader.split_at_and("humanoid", "swing the sword and walk ahead", offered) == ["swing the sword and walk ahead"]
+    monkeypatch.setattr(R, "AND_SURE", sure)
+    back = reader.ask("", "Body: humanoid. Request: turn around, then walk back", schema)["steps"]
+    assert [s["action"] for s in back] == ["turn", "walk_forward"]
+    plain = reader.ask("", "Body: humanoid. Request: walk back", schema)["steps"]
+    assert [s["action"] for s in plain] == ["walk_backward"]                      # without a turn it is backward
+    away = reader.ask("", "Body: humanoid. Request: walk back away", schema)["steps"]
+    assert [s["action"] for s in away] == ["walk_backward"]                       # "back" decides, not the word "away"
+    gone = R.AWAY.search("then walk away"), R.AWAY.search("walks away slowly"), R.AWAY.search("walk back")
+    assert gone[0] and gone[1] and not gone[2]

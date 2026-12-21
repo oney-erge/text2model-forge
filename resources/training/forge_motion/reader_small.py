@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import functools
 import json
 import os
 import re
@@ -38,6 +39,10 @@ CUT = re.compile(r"\s*(?:,?\s+and\s+then\s+|,?\s+then\s+|,?\s+after\s+that\s+|,?
                  re.IGNORECASE)
 TIMES = re.compile(r"\b(?:(once|twice|thrice)|(\d+|one|two|three|four|five)\s*(?:times|x))\b", re.IGNORECASE)
 LEAST_SURE = 0.30           # a part whose best action is less likely than this names no action (a "slowly", a "please")
+AND = re.compile(r"\s+and\s+", re.IGNORECASE)
+AND_SURE = 0.50             # "and" cuts a part only where both sides name an action this surely, and not the same one
+BACK = re.compile(r"\b(?:walk|walks|go|goes|come|comes|head|heads)\s+back\b", re.IGNORECASE)
+AWAY = re.compile(r"\b(?:walk|walks|head|heads|stroll|strolls|march|marches)\s+away\b", re.IGNORECASE)   # forward, not backward
 
 
 def split_request(text: str) -> list[str]:
@@ -58,13 +63,19 @@ def items_in(text: str) -> list[str]:
     return [item for item in ITEMS if re.search(rf"\b{item}s?\b", text, re.IGNORECASE)]
 
 
+@functools.lru_cache(maxsize=2)
+def _encoder(where: str):
+    """The tokenizer and encoder, loaded once: loading them again for every request took longer than reading it."""
+    from transformers import AutoModel, AutoTokenizer
+
+    return AutoTokenizer.from_pretrained(where), AutoModel.from_pretrained(where).eval()
+
+
 def embed(texts: list[str], encoder: str | Path | None = None) -> np.ndarray:
     """Unit vectors of the sentences' mean-pooled encoder states (one row each)."""
     import torch
-    from transformers import AutoModel, AutoTokenizer
 
-    where = str(encoder or os.environ.get("FORGE_READER_ENCODER") or ENCODER)
-    tokenizer, model = AutoTokenizer.from_pretrained(where), AutoModel.from_pretrained(where).eval()
+    tokenizer, model = _encoder(str(encoder or os.environ.get("FORGE_READER_ENCODER") or ENCODER))
     out = []
     with torch.no_grad():
         for start in range(0, len(texts), 256):
@@ -108,6 +119,24 @@ class SmallReader:
         best = chance.argmax(-1)
         return [(self.actions[int(i)], float(chance[n, i])) for n, i in enumerate(best)]
 
+    def split_at_and(self, family: str, part: str, allowed: list[str] | None = None) -> list[str]:
+        """``part`` cut at "and" where the two sides name different actions: "turn around and wave" is two, "raise the
+        shield and block" is one. A side that names none surely stays with its neighbour."""
+        pieces = [p.strip(" ,") for p in AND.split(part) if p.strip(" ,")]
+        if len(pieces) < 2:
+            return [part]
+        joined, actions = [pieces[0]], [self.classify(family, [pieces[0]], allowed)[0]]
+        for piece in pieces[1:]:
+            action, chance = self.classify(family, [piece], allowed)[0]
+            before, sure = actions[-1]
+            if chance >= AND_SURE and sure >= AND_SURE and action != before:
+                joined.append(piece)
+                actions.append((action, chance))
+            else:
+                joined[-1] = f"{joined[-1]} and {piece}"
+                actions[-1] = self.classify(family, [joined[-1]], allowed)[0]
+        return joined
+
     def ask(self, system: str, user: str, schema: dict) -> dict:
         """What ``direct.ask_ollama`` returns for ``direct.read_request``: the held items and the steps. ``user`` is
         "Body: FAMILY. Request: TEXT"; the schema's action list says which actions may be chosen."""
@@ -116,10 +145,14 @@ class SmallReader:
         found = re.match(r"Body:\s*(.+?)\.\s*Request:\s*(.*)", user, re.DOTALL)
         family, text = (found.group(1).strip(), found.group(2).strip()) if found else ("", user)
         allowed = schema["properties"]["steps"]["items"]["properties"]["action"].get("enum")
-        parts = split_request(text)
+        parts = [piece for part in split_request(text) for piece in self.split_at_and(family, part, allowed)]
         steps = []
         for part, (action, chance) in zip(parts, self.classify(family, parts, allowed)):
             if chance >= LEAST_SURE:
+                # After turning around, "walk back" is walking forward again (the 9B is told the same); so is "walk away".
+                if action == "walk_backward" and (AWAY.search(part)
+                                                  or (BACK.search(part) and any(step["action"] == "turn" for step in steps))):
+                    action = "walk_forward"
                 steps.append({"action": action, "times": times_in(part), "manner": part if style_of(part) != "neutral" else ""})
         if not steps:                                                         # no part names one: the whole request does
             action, _ = self.classify(family, [text], allowed)[0]
