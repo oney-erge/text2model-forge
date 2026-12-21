@@ -7,6 +7,45 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 16:20: interim check of all three models (exams, data, method). T1's test was wrong; creatures have one
+example an action; the pick test asks what the rules already know.** The changes are in
+[the plan](design/useful-models.md), section 2A.
+
+- **T1's truth labels are wrong** (drawn: `t2mf-p5/teacher/truth-vs-masks.png`, `truth-masks-t1.png`). They were made
+  with coordinate planes. Both knights' and the skeleton's shields are left as body, and the wizards' sleeves and the
+  knight's forearm are counted as weapon. So "weapon found" was low for a correct answer and "body taken" high for a
+  correct shield. **Every T1 score before today is withdrawn**, including "about 11 of 14" and "6 of 9". The pass bar
+  was also half a weapon (50% found, 10% of the body).
+- **Masks in place of boxes, first try** (`teacher/masks.py`, `lift.py`; rule fixed before the result). The 92 saved
+  boxes of the picture model were given to SAM 2.1 large (Apache-2.0) on the same drawings: 92 masks in 371 s on the CPU,
+  each about a fifth of its box. A vertex is the item when it is in the mask in at least half of the views that see it.
+  **By eye right on 9 of 10 characters**: every sword, staff, axe, dagger and both shields whole, including the four T1
+  scores lowest on (two knights' and wizards' thin items). The tenth is the skeleton, a mesh in pieces: sword and shield
+  right, rib fragments taken too (one view was enough to vote; the next version asks for two). Against the old labels
+  the same answers score 3 of 10 at a 90% bar, which is how the labels were found out. Two fresh characters (w6-dwarf,
+  w6-knight) were left out: their saved meshes are not in the frame of their drawings.
+- **T2's data, counted** (`cache-falls`, training rows): people 21,000 windows from about 6,000 performances. Real
+  performances of creatures: bird 9, dragon 11, serpent 5, arthropod 10, on one or two skeletons a family, and almost
+  every action once (a bird's walk, turn, glide, dive, hit and death: one clip each). **417 creature clips with CC BY 4.0
+  objects sit on disk unconverted** (UniML3D's Objaverse part: 262 quadruped, 100 bird, 38 insect, 14 marine, 3 serpent,
+  129 objects); 26 Objaverse performances are in the cache.
+- **Fine-tunes from the reference, 8,000 steps** (coverage, of 267 judged sentences): reference 236, control 237,
+  cell power 1.0: 233. The same cells stay under 70% (cell power 1.0 trades a dragon's and a quadruped's hit reaction for
+  a bird's dive and glide). Sampling weights are not the lever. The mirrored arm and the second control are still
+  running.
+- **The coverage exam itself**: 207 of the 267 judged sentences are people's. A creature cell is one sentence on one
+  rig with three tries, so "passes" there is one draw. 57 of 113 cells have no rule, among them every creature's idle.
+- **T2's share in the product**: in the 40 everyday requests of 17 December (before settling) T2 supplied 3 of 80
+  steps, stored clips 77.
+- **T3**: on the coverage tries a random try passes its rule 75% of the time, T3's pick 80 to 82%, any of the three 88%.
+  The product applies the rule itself, so T3 adds nothing where a rule exists. On smoothed tries it picks as on raw ones
+  (69 to 72% of differing cases). Its action list lacks trot.
+- **Read online** (not reproduced here): clean-motion prediction halves a flow model's jerk; no any-skeleton model
+  with text has weights free for commercial use; BONES-SEED's licence bars generative motion models; the strongest 3D
+  part segmenters are non-commercial or territory-limited, SAM 2.1 and GeoSAM2 are Apache-2.0.
+- **Decision.** Tonight the GPU makes T1's test characters (40 briefs, ten added: shields, two items, bows, capes, empty
+  hands), then T3's 30,000-step runs. The reference long run of T2 goes last and waits for the clean-motion run.
+
 **21 December, 14:45: T2 asked for every offered action for the first time; why its motion is not smooth, and the fix.**
 
 - **Coverage exam, T2 at 40,000 steps** (`coverage.json`): 236 of 267 judged sentences give a passing clip within three
