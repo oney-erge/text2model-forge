@@ -28,8 +28,9 @@ from text2model_forge.learn.synth.judge import JudgeLimits, judge
 from text2model_forge.learn.synth.rigs import body_scale
 
 from .animate import animate, library_recipes, library_references
-from .deliver import finish_for_delivery
+from .deliver import finish_for_delivery, retime
 from .exam_rules import score
+from .mirror import mirror_clip, partners
 
 # What each action looks like, in the reader's words.
 MEANS = {
@@ -66,6 +67,8 @@ class Step:
     times: int = 1
     holding: tuple[str, ...] = field(default_factory=tuple)
     style: str = "neutral"                    # a taxonomy style (sneaky, tired, ...), "neutral" for none
+    direction: str = ""                       # "left" or "right" (the character's own) for a turn or a side step, if said
+    speed: str = ""                           # "slow" or "fast", if said
 
 
 @dataclass
@@ -87,6 +90,89 @@ def actions_for(family: str) -> list[str]:
 def style_of(text: str) -> str:
     """The taxonomy style a few words name ("sneakily", "like a zombie"), or "neutral"."""
     return next((name for name, (pattern, _) in T.STYLES.items() if text and re.search(pattern, text, re.I)), "neutral")
+
+
+# Which way and how fast (21 December): both were dropped between the request and the clip, so "turn left" could turn right.
+# They are read from the words in code, whichever reader names the actions.
+SIDED = ("turn", "strafe")
+_LEFT, _RIGHT = re.compile(r"\b(?:left(?!\s+(?:hand|arm|foot|leg|fist|side of))|leftwards?|counter-?clockwise|anti-?clockwise)\b", re.I), re.compile(
+    r"(?<!counter-)(?<!anti-)\b(?:right(?!\s+(?:hand|arm|foot|leg|fist|away|now|side of))|rightwards?|clockwise)\b", re.I)
+_SLOW, _FAST = re.compile(r"\b(?:slow(?:ly)?|unhurried(?:ly)?)\b", re.I), re.compile(r"\b(?:fast|quick(?:ly)?|rapid(?:ly)?|swift(?:ly)?)\b", re.I)
+_PIECES = re.compile(r"\s*(?:[,;.]|\bthen\b|\band\b|\bbefore\b|\bafter that\b)\s*", re.I)
+SPEED_TIME = {"slow": 1.35, "fast": 0.75}                                     # how much longer or shorter the clip lasts
+OWN_PACE = ("jump", "fall", "die", "hit_react", "dive", "take_off", "land")   # gravity or a blow sets their pace
+WRONG_WAY_PENALTY, MIRROR_PENALTY = 2.0, 0.1
+
+
+def one_of(first: re.Pattern, second: re.Pattern, words: tuple[str, str], text: str) -> str:
+    """The word whose pattern ``text`` holds, or "" when it holds neither or both."""
+    a, b = bool(first.search(text)), bool(second.search(text))
+    return words[0] if a and not b else words[1] if b and not a else ""
+
+
+def names(piece: str, action: str) -> bool:
+    """Whether these words name the action (the taxonomy's own words for it, or the action's name)."""
+    words = T.ACTIONS[FORMS.get(action, action)].keywords
+    return any(re.search(p, piece, re.I) for p in words) or re.search(rf"\b{action.split('_')[0]}", piece, re.I) is not None
+
+
+def with_way_and_speed(text: str, steps: list[Step]) -> list[Step]:
+    """The steps with the direction and speed the request gives them. A piece of the request belongs to the next step whose
+    action its words name; with one step, the whole request is its piece."""
+    if len(steps) == 1:
+        pairs = [(steps[0], text)]
+    else:
+        pairs, at = [], 0
+        for piece in filter(None, _PIECES.split(text)):
+            named = next((n for n in range(at, len(steps)) if names(piece, steps[n].action)), None)
+            if named is None:
+                if pairs and one_of(_LEFT, _RIGHT, ("left", "right"), piece) + one_of(_SLOW, _FAST, ("slow", "fast"), piece):
+                    pairs[-1] = (pairs[-1][0], f"{pairs[-1][1]} {piece}")      # "turn, slowly, to the left"
+                continue
+            pairs.append((steps[named], piece))
+            at = named + 1
+    for step, piece in pairs:
+        if step.action in SIDED:
+            step.direction = one_of(_LEFT, _RIGHT, ("left", "right"), piece)
+        step.speed = one_of(_SLOW, _FAST, ("slow", "fast"), piece)
+    return steps
+
+
+def both_ways(text: str, action: str) -> bool:
+    """"Turn left, then turn right": two steps, not one step twice."""
+    return action in SIDED and bool(_LEFT.search(text)) and bool(_RIGHT.search(text))
+
+
+def way_of(spec: ArticulationSpec, action: str, clip: MotionClip) -> str:
+    """Which way a turn or side step goes, "left" or "right" as the character sees it, or "" when it hardly does."""
+    at = facing(spec, clip, 0)
+    if action == "turn":
+        change = np.unwrap([facing(spec, clip, n) for n in range(0, clip.frames, 3)] + [facing(spec, clip, clip.frames - 1)])
+        moved, least = float(change[-1] - change[0]), np.radians(20)
+    else:
+        path = (clip.root_translation[-1] - clip.root_translation[0])[:2] / body_scale(spec)
+        moved = float(path @ np.array([np.cos(at), np.sin(at)]))                 # its left: +x when it faces -y
+        least = 0.1
+    return "" if abs(moved) < least else "left" if moved > 0 else "right"
+
+
+def the_way_asked(spec: ArticulationSpec, step: Step, option: Candidate) -> Candidate:
+    """The option turned the way the step asks: as it is, in a mirror, or marked and held back when neither can be had."""
+    if not step.direction or option.how.get("shows", step.action) not in SIDED:
+        return option
+    # Read on the seconds the step will use: a captured side step goes left for a while, then back.
+    way = way_of(spec, option.how.get("shows", step.action), shaped(step, option.clip, spec)[0])
+    if way and way != step.direction:
+        pair = partners(spec)
+        turned_round = mirror_clip(spec, option.clip, pair) if pair is not None else None
+        if turned_round is not None and way_of(spec, step.action, shaped(step, turned_round, spec)[0]) == step.direction:
+            option.clip, way = turned_round, step.direction
+            option.how["mirrored"] = True
+            option.penalty += MIRROR_PENALTY
+    option.how["way"] = way
+    if way != step.direction:
+        option.penalty += WRONG_WAY_PENALTY
+    return option
 
 
 def ask_ollama(system: str, user: str, schema: dict, *, model: str = "qwen3.5:9b", url: str = "http://127.0.0.1:11434",
@@ -124,13 +210,13 @@ def read_request(text: str, family: str, *, holding: tuple[str, ...] = (), ask: 
             continue
         step = Step(s["action"], max(1, int(s.get("times", 1))), held, style_of(s.get("manner", "")))
         last = steps[-1] if steps else None
-        if last is not None and (last.action, last.style) == (step.action, step.style):
+        if last is not None and (last.action, last.style) == (step.action, step.style) and not both_ways(text, step.action):
             steps[-1] = Step(last.action, min(5, last.times + step.times), held, last.style)    # "punch twice" read as two punches
         else:
             steps.append(step)
     if not steps:
         raise ValueError(f"no action found in {text!r}")
-    return steps
+    return with_way_and_speed(text, steps)
 
 
 def known_sentence(family: str, action: str, style: str = "neutral") -> str:
@@ -403,6 +489,9 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
                                          on_rig=on_rig, sample=sample, critic=critic):
                     option.penalty += extra
                     option.how["shows"] = action
+                    option = the_way_asked(spec, step, option)
+                    if step.speed and action not in OWN_PACE:
+                        option.clip = retime(option.clip, SPEED_TIME[step.speed])
                     options.append(option)
         if not options:
             record.append({"action": step.action, "times": step.times, "made": False})
@@ -421,6 +510,8 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
         own_clean = (best.how.get("source") == "library" and step.action in LOOPS) or not rough(spec, pieces[0], step.action, jerk=False)
         joins = ([(before, pieces[0])] if before is not None else []) + list(zip(pieces, pieces[1:]))
         record.append({"action": step.action, "times": step.times, "style": step.style, "made": True,
+                       **({"direction": step.direction, "right_way": best.how.get("way") == step.direction} if step.direction else {}),
+                       **({"speed": step.speed} if step.speed else {}),
                        "seconds": round(sum(p.frames for p in pieces) / best.clip.fps, 2), "choices": len(options), "cost": round(cost, 3),
                        "smooth_alone": bool(own_smooth), "glitch_free_alone": bool(own_clean),
                        "joins_smooth": not any(seam_rough(spec, x, y, step.action) for x, y in joins), **best.how})

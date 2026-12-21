@@ -114,10 +114,52 @@ def mirrored_row(clip: dict, file: str) -> dict:
             "props": [{**p, "hand": hands.get(p.get("hand"), p.get("hand"))} for p in clip.get("props", [])]}
 
 
-def build(cache: Path, out: Path, actions: set[str], *, family: str = "humanoid", device: str = "cpu", log=print) -> dict:
-    """A copy of ``cache`` in ``out`` with mirrored training windows of ``actions`` for ``family``."""
+def copy_with_sentences(cache: Path, out: Path, index: dict, clips: list[dict], sentences: set[str], census: dict, *,
+                        device: str = "cpu") -> int:
+    """Write ``out`` as ``cache`` with ``clips`` in its index and embeddings for the ``sentences`` it lacks; how many were new.
+    ``census`` goes into the index: what was changed, under its own name."""
     from .data import embed_text_tokens, embed_texts
 
+    out.mkdir(parents=True, exist_ok=True)
+    if (out / "index.json").exists():
+        raise ValueError(f"{out} holds a cache already; name a new folder")
+    # The pooled vector and the token states of each new sentence.
+    with np.load(cache / "captions.npz", allow_pickle=False) as known:
+        texts, vectors = [str(t) for t in known["texts"]], known["embeddings"].astype(np.float32)
+    new = sorted(sentences - set(texts))
+    if new:
+        vectors = np.concatenate([vectors, embed_texts(new, device).astype(np.float32)])
+    np.savez(out / "captions.npz", texts=np.array(texts + new, dtype=str), embeddings=vectors)
+    if (cache / "caption_tokens.npy").exists():
+        states = np.load(cache / "caption_tokens.npy", mmap_mode="r")
+        lengths = np.load(cache / "caption_token_lengths.npy")
+        if new:
+            more, counts = embed_text_tokens(new, device)
+            width = max(states.shape[1], more.shape[1])
+            every = np.lib.format.open_memmap(out / "caption_tokens.npy", mode="w+", dtype=states.dtype,
+                                              shape=(len(states) + len(new), width, states.shape[2]))
+            every[:len(states), :states.shape[1]] = states
+            every[len(states):, :more.shape[1]] = more.astype(states.dtype)
+            every.flush()
+            del every
+            np.save(out / "caption_token_lengths.npy", np.concatenate([lengths, counts.astype(lengths.dtype)]))
+        else:
+            shutil.copyfile(cache / "caption_tokens.npy", out / "caption_tokens.npy")
+            shutil.copyfile(cache / "caption_token_lengths.npy", out / "caption_token_lengths.npy")
+    for name in ("joint_names.npz", "recaption.json", *(p.name for p in cache.glob("stats*.npz"))):
+        if (cache / name).exists():
+            shutil.copyfile(cache / name, out / name)
+    # Skeleton files may be named relative to the old cache: keep them reachable from the new one.
+    skeletons = {k: ({**v, "file": str((cache / v["file"]).resolve())} if "file" in v else v) for k, v in index["skeletons"].items()}
+    clips = [{**c, "file": str((cache / c["file"]).resolve())} for c in clips]
+    for change in census.values():
+        change["new_sentences"] = len(new)
+    (out / "index.json").write_text(json.dumps({**index, "clips": clips, "skeletons": skeletons, **census}), encoding="utf-8")
+    return len(new)
+
+
+def build(cache: Path, out: Path, actions: set[str], *, family: str = "humanoid", device: str = "cpu", log=print) -> dict:
+    """A copy of ``cache`` in ``out`` with mirrored training windows of ``actions`` for ``family``."""
     cache, out = Path(cache), Path(out)
     if out.exists() and any(out.iterdir()):
         raise ValueError(f"{out} is not empty; name a new folder")
@@ -145,39 +187,9 @@ def build(cache: Path, out: Path, actions: set[str], *, family: str = "humanoid"
         name = out / f"mirror_{hashlib.sha1(clip['row_id'].encode()).hexdigest()[:16]}.npy"
         np.save(name, clip_features(spec, flipped).astype(np.float32))
         made.append(mirrored_row(clip, str(name.resolve())))
-    # Sentences that are new (a left that became a right) need their embeddings, the pooled vector and the token states.
-    with np.load(cache / "captions.npz", allow_pickle=False) as known:
-        texts, vectors = [str(t) for t in known["texts"]], known["embeddings"].astype(np.float32)
-    have = set(texts)
-    new = sorted({t for row in made for t in (row["caption"], *row["paraphrases"], *row["persona_captions"])} - have)
-    if new:
-        vectors = np.concatenate([vectors, embed_texts(new, device).astype(np.float32)])
-    np.savez(out / "captions.npz", texts=np.array(texts + new, dtype=str), embeddings=vectors)
-    if (cache / "caption_tokens.npy").exists():
-        states = np.load(cache / "caption_tokens.npy", mmap_mode="r")
-        lengths = np.load(cache / "caption_token_lengths.npy")
-        if new:
-            more, counts = embed_text_tokens(new, device)
-            width = max(states.shape[1], more.shape[1])
-            every = np.lib.format.open_memmap(out / "caption_tokens.npy", mode="w+", dtype=states.dtype,
-                                              shape=(len(states) + len(new), width, states.shape[2]))
-            every[:len(states), :states.shape[1]] = states
-            every[len(states):, :more.shape[1]] = more.astype(states.dtype)
-            every.flush()
-            del every
-            np.save(out / "caption_token_lengths.npy", np.concatenate([lengths, counts.astype(lengths.dtype)]))
-        else:
-            shutil.copyfile(cache / "caption_tokens.npy", out / "caption_tokens.npy")
-            shutil.copyfile(cache / "caption_token_lengths.npy", out / "caption_token_lengths.npy")
-    for name in ("joint_names.npz", "recaption.json", *(p.name for p in cache.glob("stats*.npz"))):
-        if (cache / name).exists():
-            shutil.copyfile(cache / name, out / name)
-    # Skeleton files may be named relative to the old cache: keep them reachable from the new one.
-    skeletons = {k: ({**v, "file": str((cache / v["file"]).resolve())} if "file" in v else v) for k, v in index["skeletons"].items()}
-    clips = [{**c, "file": str((cache / c["file"]).resolve())} for c in index["clips"]] + made
-    census = {"mirrored": len(made), "new_sentences": len(new), **skipped,
-              "by_action": {a: sum(r["action"] == a for r in made) for a in sorted(actions)}}
-    (out / "index.json").write_text(json.dumps({**index, "clips": clips, "skeletons": skeletons, "mirror": census}), encoding="utf-8")
+    census = {"mirrored": len(made), **skipped, "by_action": {a: sum(r["action"] == a for r in made) for a in sorted(actions)}}
+    sentences = {t for row in made for t in (row["caption"], *row["paraphrases"], *row["persona_captions"])}
+    census["new_sentences"] = copy_with_sentences(cache, out, index, index["clips"] + made, sentences, {"mirror": census}, device=device)
     log(json.dumps(census))
     return census
 

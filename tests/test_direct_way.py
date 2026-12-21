@@ -1,0 +1,96 @@
+"""Which way and how fast (21 December): "turn left" kept neither, so it could turn right."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("torch")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
+
+from forge_motion import direct as D  # noqa: E402
+from forge_motion.deliver import retime  # noqa: E402
+from test_direct import _clip  # noqa: E402
+from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
+
+SPEC = make_rig("humanoid", "L2", seed=1)
+
+
+def sideways(metres: float, frames: int = 60):
+    clip = _clip(SPEC, frames)
+    clip.root_translation[:, 0] += np.linspace(0, metres, frames)           # the character faces -y: +x is its left
+    return clip
+
+
+@pytest.mark.parametrize(("text", "actions", "expect"), [
+    ("Turn left", "turn", [("left", "")]),
+    ("Turn around", "turn", [("", "")]),
+    ("Spin counterclockwise quickly", "turn", [("left", "fast")]),
+    ("Turn around clockwise", "turn", [("right", "")]),
+    ("Turn to the left or the right", "turn", [("", "")]),                                       # says both: says neither
+    ("Strafe to the left, then block.", "strafe block", [("left", ""), ("", "")]),
+    ("Turn left, then turn right slowly", "turn turn", [("left", ""), ("right", "slow")]),
+    ("Turn, slowly, to the left, and wave", "turn wave", [("left", "slow"), ("", "")]),
+    ("Raise your right hand and wave, then turn to the left", "wave turn", [("", ""), ("left", "")]),   # a hand is not a way
+    ("Turn around with the left arm raised", "turn", [("", "")]),
+    ("Punch with the left fist, then turn right away", "punch turn", [("", ""), ("", "")]),
+    ("Run fast, then slowly turn around", "run turn", [("", "fast"), ("", "slow")]),
+])
+def test_the_words_give_each_step_its_way_and_speed(text, actions, expect) -> None:
+    steps = D.with_way_and_speed(text, [D.Step(action) for action in actions.split()])
+    assert [(s.direction, s.speed) for s in steps] == expect
+
+
+def test_turning_left_then_right_stays_two_steps_and_turning_twice_stays_one() -> None:
+    ask = lambda *_: {"holding": [], "steps": [{"action": "turn", "times": 1}, {"action": "turn", "times": 1}]}        # noqa: E731
+    assert [s.direction for s in D.read_request("Turn left, then turn right.", "humanoid", ask=ask)] == ["left", "right"]
+    twice = D.read_request("Turn around twice.", "humanoid", ask=ask)
+    assert [(s.times, s.direction) for s in twice] == [(2, "")]
+
+
+def test_the_way_a_clip_goes_is_the_characters_own_left_whichever_way_it_faces() -> None:
+    assert D.way_of(SPEC, "strafe", sideways(1.0)) == "left" and D.way_of(SPEC, "strafe", sideways(-1.0)) == "right"
+    assert D.way_of(SPEC, "strafe", sideways(0.01)) == ""
+    for angle in (90.0, 180.0, 250.0):                                       # the same side step after the character has turned
+        assert D.way_of(SPEC, "strafe", D.turned(SPEC, sideways(1.0), np.radians(angle))) == "left", angle
+    assert D.way_of(SPEC, "turn", _clip(SPEC, turn_deg=90.0)) == "left" and D.way_of(SPEC, "turn", _clip(SPEC, turn_deg=-200.0)) == "right"
+    assert D.way_of(SPEC, "turn", _clip(SPEC)) == ""
+
+
+@pytest.mark.parametrize("asked", ["left", "right"])
+def test_a_clip_that_goes_the_other_way_is_mirrored_and_a_clip_that_goes_nowhere_is_held_back(monkeypatch, asked) -> None:
+    monkeypatch.setattr(D, "candidates", lambda *a, **k: [D.Candidate(_clip(SPEC, turn_deg=90.0), {"source": "library"})])
+    out = D.direct(SPEC, [D.Step("turn", direction=asked)], references={})
+    step = out["steps"][0]
+    assert D.way_of(SPEC, "turn", out["clip"]) == asked and step["right_way"] is True and step.get("mirrored", False) is (asked == "right")
+    both = [D.Candidate(_clip(SPEC), {"source": "library", "name": "still"}), D.Candidate(_clip(SPEC, turn_deg=90.0), {"source": "capture", "name": "turns"}, 1.0)]
+    monkeypatch.setattr(D, "candidates", lambda *a, **k: both)
+    assert D.direct(SPEC, [D.Step("turn", direction=asked)], references={})["steps"][0]["name"] == "turns"
+
+
+def test_a_side_step_is_judged_on_the_seconds_that_are_used(monkeypatch) -> None:
+    back = _clip(SPEC, 120)                                                  # right for two seconds, then further left
+    back.root_translation[:, 0] += np.concatenate([np.linspace(0, -1.0, 60), np.linspace(-1.0, 3.0, 60)])
+    monkeypatch.setattr(D, "candidates", lambda *a, **k: [D.Candidate(back, {"source": "capture"})])
+    out = D.direct(SPEC, [D.Step("strafe", direction="left")], references={})
+    assert D.way_of(SPEC, "strafe", out["clip"]) == "left" and out["steps"][0]["mirrored"] is True
+
+
+def test_a_step_with_no_way_asked_keeps_its_clip_as_it_is(monkeypatch) -> None:
+    monkeypatch.setattr(D, "candidates", lambda *a, **k: [D.Candidate(_clip(SPEC, turn_deg=-90.0), {"source": "library"})])
+    step = D.direct(SPEC, [D.Step("turn")], references={})["steps"][0]
+    assert "direction" not in step and "mirrored" not in step and "speed" not in step
+
+
+def test_slow_lasts_longer_over_the_same_ground_and_gravity_keeps_its_own_pace(monkeypatch) -> None:
+    clip = _clip(SPEC, 60, ahead=1.0)
+    slow = retime(clip, 1.35)
+    assert slow.frames == 81 and np.allclose(slow.root_translation[-1], clip.root_translation[-1])
+    seen = {}
+    monkeypatch.setattr(D, "candidates", lambda *a, **k: [D.Candidate(_clip(SPEC, 60, ahead=1.0), {"source": "library"})])
+    monkeypatch.setattr(D, "shaped", lambda step, clip, spec: seen.setdefault((step.action, step.speed), clip.frames) and [clip])
+    for action, speed in (("walk_forward", "slow"), ("walk_forward", "fast"), ("walk_forward", ""), ("jump", "slow")):
+        D.direct(SPEC, [D.Step(action, speed=speed)], references={})
+    assert seen == {("walk_forward", "slow"): 81, ("walk_forward", "fast"): 45, ("walk_forward", ""): 60, ("jump", "slow"): 60}

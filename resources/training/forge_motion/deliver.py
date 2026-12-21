@@ -295,7 +295,11 @@ def retime_for_size(clip: MotionClip, height_m: float | None, *, reference_heigh
         return clip
     from text2model_forge.learn.motion_qualities import froude_retime
 
-    factor = froude_retime(height_m, reference_height_m)
+    return retime(clip, froude_retime(height_m, reference_height_m))
+
+
+def retime(clip: MotionClip, factor: float) -> MotionClip:
+    """The same movement over the same ground in ``factor`` times the time."""
     frames = max(2, round(clip.frames * factor))
     if frames == clip.frames:
         return clip
