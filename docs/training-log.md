@@ -7,6 +7,17 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 17:00: three claims of the interim check withdrawn.** They came from counting files without reading the
+data plan.
+
+- **"417 cleared creature clips sit unconverted" is wrong.** The CC BY label on the 129 objects is the uploader's, and many
+  are game or film characters (Digimon, Pokémon, Dota 2, League of Legends, Metroid, Transformers). The review of 16
+  December read them one by one, tried 29 and left the rest out (data plan, section 15). None is converted now.
+- **"Creatures on one or two skeletons a family" is wrong.** Training rows cover 131 bird, 175 dragon, 247 serpent, 31
+  arthropod and 201 quadruped skeletons. What is thin is the source: almost every creature action is one animation.
+- **"KayKit's other clips are missing" is wrong as a gap.** Its thin actions were taken on purpose; its walks, runs and
+  punches were left out because our captures are better.
+
 **21 December, 16:20: interim check of all three models (exams, data, method). T1's test was wrong; creatures have one
 example an action; the pick test asks what the rules already know.** The changes are in
 [the plan](design/useful-models.md), section 2A.
@@ -25,9 +36,9 @@ example an action; the pick test asks what the rules already know.** The changes
   the same answers score 3 of 10 at a 90% bar, which is how the labels were found out. Two fresh characters (w6-dwarf,
   w6-knight) were left out: their saved meshes are not in the frame of their drawings.
 - **T2's data, counted** (`cache-falls`, training rows): people 21,000 windows from about 6,000 performances. Real
-  performances of creatures: bird 9, dragon 11, serpent 5, arthropod 10, on one or two skeletons a family, and almost
-  every action once (a bird's walk, turn, glide, dive, hit and death: one clip each). **417 creature clips with CC BY 4.0
-  objects sit on disk unconverted** (UniML3D's Objaverse part: 262 quadruped, 100 bird, 38 insect, 14 marine, 3 serpent,
+  performances of creatures: bird 9, dragon 11, serpent 5, arthropod 10, ("one or two skeletons a family" stood here and was wrong, see 17:00), and almost
+  every action once (a bird's walk, turn, glide, dive, hit and death: one clip each). (Withdrawn at 17:00: **417 creature clips with CC BY 4.0
+  objects sit on disk unconverted**) (UniML3D's Objaverse part: 262 quadruped, 100 bird, 38 insect, 14 marine, 3 serpent,
   129 objects); 26 Objaverse performances are in the cache.
 - **Fine-tunes from the reference, 8,000 steps** (coverage, of 267 judged sentences): reference 236, control 237,
   cell power 1.0: 233. The same cells stay under 70% (cell power 1.0 trades a dragon's and a quadruped's hit reaction for

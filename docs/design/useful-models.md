@@ -65,8 +65,8 @@ order of work. Pictures and numbers are in [the training log](../training-log.md
 
 | Finding | Evidence | What changes |
 | --- | --- | --- |
-| **Creatures were trained on one example of each action.** Bird: 9 real performances, dragon 11, serpent 5, arthropod 10, each family on one or two skeletons. Almost every creature action has exactly one | counted in `cache-falls/index.json` | Data first (section 4.2). No recipe or sampler setting can stand in for it |
-| **417 cleared creature clips were never converted.** The Objaverse part of UniML3D on disk holds 1,064 creature clips; 515 have ids whose licence can be read, and 417 of those are CC BY 4.0 (262 quadruped, 100 bird, 38 insect, 14 marine, 3 serpent, 129 objects, each its own skeleton; 285 are long enough to use). 26 Objaverse performances are in the cache | `t2-objaverse-creatures-v1/creature-rights.json`, which holds nothing but the rights | Converted, gated and reviewed first (section 4.2) |
+| **Creatures were trained on one example of each action.** Bird: 9 real performances, dragon 11, serpent 5, arthropod 10, the rest procedural. Almost every creature action has exactly one source animation, carried onto 16 to 56 generated skeletons (31 to 247 a family) | counted in `cache-falls/index.json` | Data first (section 4.2). No recipe or sampler setting can stand in for it |
+| **Withdrawn on 21 December, 17:00: "417 cleared creature clips were never converted".** The CC BY label on those 129 objects is the uploader's. Many are Digimon, Pokémon, Dota 2, League of Legends, Metroid and Transformers models that an uploader cannot license. The review of 16 December read them one by one, tried 29 and left out franchise characters, converted game files and unclear origins | [data plan](../data-curation-plan.md), section 15; `packs-v1/scripts/build.py`; `learn/sources.py`, `sketchfab-creatures` | Nothing is converted. Creature actions need new sources (section 4.2) |
 | **The coverage score is a score of people.** 207 of 267 judged sentences are people's. A creature cell is one sentence on one rig, three tries | `exam/coverage.json` | At least 12 tries a cell, three rigs a creature family (held-out rigs from the new clips), people and creatures reported apart |
 | **Half the offer has no rule, and many of those are easy.** 57 of 113 cells, among them every creature's idle and death, and people's sit, lie, crouch, jog, strafe, get up | the same file | Rules for the cells that joint paths decide (about 35), each checked both ways on real clips. A picture judge for the rest (section 5) |
 | **In the product T2 is hardly used.** Of 80 steps in the 40 everyday requests T2 supplied 3; stored clips did 77 | `director-trial/everyday-2/report.json` (17 December, before settling) | T2 is measured where stored clips cannot go: bodies without a library, styles, variety. One table says for every cell who serves it: T2, a stored clip, or nobody (4.4) |
@@ -133,18 +133,16 @@ Target: **no cell of people under 20 distinct performances, no creature cell und
 
 | Source | What it adds | Kind | First short run |
 | --- | --- | --- | --- |
-| **Cleared creature clips on disk** (21 December): 417 clips of the Objaverse part of UniML3D with CC BY 4.0 objects, each on its own skeleton (262 quadruped, 100 bird, 38 insect, 14 marine, 3 serpent). Then the ids of the other 549 creature clips, if their source can be resolved | Measured before any conversion (`t2mf-p5/creatures/count.py`): 285 clips long enough to use, on 96 new skeletons. Flying on 14 bird skeletons (45 clips; 3 performances today), walking on 7 insect skeletons (11; 1 today), 173 quadruped clips on 46 skeletons (standing up, tail swings, claws and lying down are new). **It widens the skeletons far more than the actions**: nothing for dragons, 3 clips for serpents, and a bird's hit reaction or a spider's turn stay at one or two | data worker to the runbook, reviewer pass and boards as for every source | L0: convert, gate, name each clip's action with the reader, count per cell. L1 on the creature cells with the new exam of 4.1 |
-| The rest of KayKit's character animations (CC0; 50 performances are in, the pack lists 161 with hits, deaths, blocks and dodges) | Hit reaction, die, block, dodge of people | data worker | L0: count what is new |
-| Skeleton variants of creature clips: bone lengths, an extra or a missing joint in tails, necks and legs, another rest pose | One clip on one skeleton becomes the same motion on twenty | builder | L1 on held-out creature rigs |
+| **Creature animations under a licence the author can give**: Sketchfab's CC BY and CC0 animals by their own makers (hundreds of wolves, horses, dragons), without NoAI tags or Mixamo rigs, each read by a person or the reviewer as on 16 December | The one route to a second and third source animation for a creature's action | the owner's Sketchfab API token, then data worker and reviewer | L0: 50 animals through the filters; count what survives and which actions it fills. L1 on those cells |
+| Variants of the one source animation: tempo, reach, strength, side, head carriage, start pose. (Skeleton variants are already in: every creature action is on 16 or more skeletons) | More than one way to do an action | builder | L1 on the thin creature cells |
 | Distinct variants of real performances: mirror left and right (captions and prop hands corrected), tempo 85% to 115%, upper body of one clip on the legs of another (block while walking), curved paths | Two to six times the performances in every cell without a new source | builder | L1: one arm each, judged on the thin cells |
 | Authored recipes for combat (block, dodge, thrust, cast, hit, die), judged by rule and by T3 | The cells no cleared set holds | reviewer for recipes | L1, with their share of a cell's draws capped at one half |
 | T2's own tries that pass the rule, the movement band and T3, for cells still under five performances | A way out of single-performance cells | builder | L1, capped at 30% of a cell's draws, watched for copies |
 
-Creatures, said plainly: after the cleared clips a creature still has few actions with more than a handful of examples
-(walk, fly, idle, turn, stand up, a few attacks). The published any-skeleton models get their range from Truebones and
-Mixamo, which are closed to us. So the reader's offer for creatures shrinks to what passes (4.4), the model card says
-so, and the remaining ways up are skeleton variants, authored recipes, the public UniML3D release (10,355 clips against
-the 7,575 on disk: download again and repeat the rights pass) and the 549 creature clips whose ids are not yet resolved.
+Creatures, said plainly: almost every creature action has one source animation, so the model can only repeat it. The
+published any-skeleton models get their range from Truebones and Mixamo, which are closed to us, and the Objaverse
+animals on disk have been read and used as far as their rights allow. So the reader's offer for creatures shrinks to
+what passes (4.4), the model card says so, and the ways up are makers' own CC BY animals, variants and authored recipes.
 
 Combat is the weak spot, said plainly: no cleared motion-capture set holds sword and shield fighting. The owner's own
 capture is the one open way to change that (section 9).
@@ -260,9 +258,9 @@ character 8 to 16) and are estimates. The gates are fixed, the dates move with t
 | --- | --- | --- | --- | --- |
 | **21 Dec**, to about 18:30 | The last T2 short runs: second control, people's share, two sampler settings | 2 | Exam that can tell creatures from luck (12 tries a cell, three rigs a family). Direction and speed in the request step | 4.1, 4.3 |
 | **Night 1**, to about 05:00 | T1's 40 test characters | 5 to 11 | Rules for about 35 unjudged cells, each checked both ways on real clips | 6, 4.1 |
-| then to about 09:00 | T2 predicting the clean motion, two runs, with coverage and movement | 4.5 | 285 cleared creature clips converted and gated, labels reviewed. KayKit's missing clips counted | 4.3, 4.2 |
+| then to about 09:00 | T2 predicting the clean motion, two runs, with coverage and movement | 4.5 | Variants of the one source animation for thin creature cells | 4.3, 4.2 |
 | **22 Dec**, to about 14:00 | T3 at 30,000 steps, two seeds and a control | 4 to 5 | Truth labels and sheets of the 40 characters. The better teacher, step by step (more views, hand close-ups, second box source, graph cut, GeoSAM2), with "nothing held" and "not sure" | 5, 6 |
-| **22 Dec**, afternoon | T2 with the creature clips, then with skeleton variants (short runs). Picture judge checked on the ruled cells. Eight tries in place of three | 3 | Table of who serves which cell. Action, style, direction and speed tokens. 300 pairs for T3 | 4.2, 4.1, 5 |
+| **22 Dec**, afternoon | T2 with the creature variants (short run). Picture judge checked on the ruled cells. Eight tries in place of three | 3 | Table of who serves which cell. Action, style, direction and speed tokens. 300 pairs for T3 | 4.2, 4.1, 5 |
 | **Night 2** | The long T2 run, on the prediction target and the data that passed. If neither passed, the reference recipe | 7 | Teacher labels for the student's training characters | 4.6, 6 |
 | **23 Dec** | Student T1, with and without rig and brief inputs. New T2 tries for T3. Confirmation once: reserved sentences, rigs never trained on, the 40 characters | 6 | The combined T1 answer wired into `welds.carried_pieces`, one live strike checked | 6, 5, 4.6 |
 | | **Still to run** | **about 32 to 39** | | |
