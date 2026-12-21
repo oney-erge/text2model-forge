@@ -7,7 +7,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from scipy.spatial.transform import Rotation
 
 pytest.importorskip("torch")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
@@ -22,6 +21,14 @@ FRAMES, FPS = 90, 30.0
 RAMP = np.clip((np.arange(FRAMES) - 20) / 40, 0, 1)            # still, then the change, then still
 
 
+def about(axis: str, degrees) -> np.ndarray:
+    """Quaternions (x, y, z, w) of turns about one axis."""
+    half = np.radians(np.asarray(degrees, dtype=float)) / 2
+    out = np.zeros((*half.shape, 4))
+    out[..., "xyz".index(axis)], out[..., 3] = np.sin(half), np.cos(half)
+    return out
+
+
 def held(spec, *, tip=None, drop=None, travel=(0.0, 0.0)) -> MotionClip:
     """The rest pose, its root tipped forward by ``tip`` degrees and lowered by ``drop`` of its height over time."""
     root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
@@ -30,7 +37,7 @@ def held(spec, *, tip=None, drop=None, travel=(0.0, 0.0)) -> MotionClip:
     rotations = np.tile([0.0, 0.0, 0.0, 1.0], (FRAMES, len(spec.joints), 1))
     move = np.zeros((FRAMES, 3))
     if tip is not None:
-        rotations[:, root] = Rotation.from_euler("x", np.broadcast_to(tip, FRAMES)[:, None], degrees=True).as_quat()
+        rotations[:, root] = about("x", np.broadcast_to(tip, FRAMES))
     if drop is not None:
         move[:, 2] = -np.broadcast_to(drop, FRAMES) * height
     move[:, :2] = np.outer(np.arange(FRAMES) / FPS, travel) * body_scale(spec)
@@ -76,7 +83,7 @@ def test_steps_are_counted_by_the_second_so_a_short_loop_counts_as_a_long_one() 
     legs_up = 25.0 * np.sin(np.arange(FRAMES) / FPS * 2 * np.pi)              # one lift a second
     for n, joint in enumerate(dog.joints):
         if joint.joint_id.startswith(("front_upper_leg", "back_thigh")):
-            long.rotations[:, n] = Rotation.from_euler("x", legs_up[:, None], degrees=True).as_quat()
+            long.rotations[:, n] = about("x", legs_up)
     short = MotionClip(fps=FPS, joint_ids=long.joint_ids, rotations=long.rotations[:30], root_translation=long.root_translation[:30], name="x",
                        source="test", licence="commercial")
     a, b = posture_numbers(dog, long), posture_numbers(dog, short)

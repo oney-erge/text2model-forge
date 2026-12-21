@@ -7,7 +7,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from scipy.spatial.transform import Rotation
 
 pytest.importorskip("torch")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
@@ -21,11 +20,19 @@ from text2model_forge.learn.synth.rigs import body_scale, make_rig  # noqa: E402
 PERSON = make_rig("humanoid", "L2", seed=1)
 
 
+def about(axis: str, degrees) -> np.ndarray:
+    """Quaternions (x, y, z, w) of turns about one axis."""
+    half = np.radians(np.asarray(degrees, dtype=float)) / 2
+    out = np.zeros((*half.shape, 4))
+    out[..., "xyz".index(axis)], out[..., 3] = np.sin(half), np.cos(half)
+    return out
+
+
 def turning(degrees: float, frames: int = 60) -> MotionClip:
     rest = MotionClip.rest(PERSON)
     rotations = np.repeat(rest.rotations[:1], frames, axis=0).copy()
     root = next(n for n, joint in enumerate(PERSON.joints) if joint.parent_id is None)
-    rotations[:, root] = Rotation.from_euler("z", np.linspace(0, degrees, frames)[:, None], degrees=True).as_quat()
+    rotations[:, root] = about("z", np.linspace(0, degrees, frames))
     return MotionClip(fps=30, joint_ids=list(rest.joint_ids), rotations=rotations, root_translation=np.repeat(rest.root_translation[:1], frames, axis=0), name="t")
 
 
