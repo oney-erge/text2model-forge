@@ -7,6 +7,29 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 14:45: T2 asked for every offered action for the first time; why its motion is not smooth, and the fix.**
+
+- **Coverage exam, T2 at 40,000 steps** (`coverage.json`): 236 of 267 judged sentences give a passing clip within three
+  tries (88%; line 90%). 56 cells have a rule, **57 have none**. Under 70%: hit reaction in people (7 of 36 tries), birds,
+  dragons and quadrupeds; turns in birds and spiders; a dragon's sit and trot (no training performance at all). The
+  people's hit reaction fails because the head barely jolts (median 6 times its usual speed, the rule asks 20): the model
+  under-learned a sharp event it has 10 performances of.
+- **The shake, measured** (movement band): only **54% of T2's tries move like real clips**, and the failing number is jerk
+  (median 1.9 times a real clip's limit for people, 7 for birds, over 100 for spiders); foot slide is inside. This is what
+  was seen as motion that is not smooth.
+- **Fix, in the product** (938c3bd): delivery now smooths a sampled clip over time after its feet are planted, no more than
+  it needs to come inside the band (0, 0.7, 1.0 or 1.5 frames) and never if that loses the action's rule. On the coverage
+  tries: **inside the band 54% to 94%, rules passed 74.9% to 75.2%** (on the whole delivery step, a third of the tries:
+  53% to 93%, rules 78.3% to 79.4%). A model-side cure (a smoothness term in training) stays an option; this one costs
+  nothing and loses nothing.
+- **Reader exam, 156 new sentences** (two of three tries · within three): 9B at guidance 3: 125 · 146; at 4.5: 128 · 147;
+  at 2: 107 · 143; the stand-alone reader: 120 · 137; the 20,000-step checkpoint: 98 · 126. Guidance stays 3.
+- **T3 on the coverage tries** (76 cases where tries disagree, rigs no critic saw): the caption output picks a passing
+  try in 79% (swaps only), 75% (with tries), 76% (with the action output); on the unseen actions 77, 65 and 81%. With the
+  129 release-exam cases that is about 73, 70 and 73% overall: **the three arms cannot be told apart**; the 30,000-step
+  runs decide. Against the rules, the action output's share of the asked action separates passes from failures at 0.81,
+  and names the asked action in only 7% of tries on the 57 cells with no rule (being checked on a smoothed copy).
+
 **21 December, 13:30: T3's three short runs (8,000 steps each), pick test on T2's saved tries.**
 
 | Arm | Pick where the tries disagree (129 cases, a random try 53%) | On turn, wave, land, trot (no tries of them in training) | Failing tries scored worse (AUROC) |
