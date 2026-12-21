@@ -7,6 +7,21 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 13:30: T3's three short runs (8,000 steps each), pick test on T2's saved tries.**
+
+| Arm | Pick where the tries disagree (129 cases, a random try 53%) | On turn, wave, land, trot (no tries of them in training) | Failing tries scored worse (AUROC) |
+| --- | --- | --- | --- |
+| Two outputs, swapped captions only | caption output 69% | 55% | 0.50 |
+| The same plus T2's own judged tries | caption 67% | 50% | 0.79 |
+| The same plus an action output | **caption 70%**, action output 57% | **69%** (action output 37%) | 0.81 |
+
+The action output names the action of 81% of real validation windows (the plan's line is 85%) and picks worse than the
+caption output itself, so it does not judge; but training it beside the others lifts the caption output on the actions
+with no tries. The plan's L1 lines: tries arm at 65% met; action arm at 75% and 85% not met; held-out above 65% met.
+With 129 cases, differences of a few points are noise, so a pick test on the coverage exam's tries (several times more
+cases, rigs no critic trained on) is queued for all three. Queued after tonight's T2 run: the action arm at 30,000 steps
+with two seeds, and the swaps-only control at 30,000 (L2: both seeds must beat it). The director reads the caption output.
+
 **21 December, 13:00: resumed (owner: "continue"); the queue waits on the guard's stop now; the reader and the critic reach the director.**
 
 - **Resume.** The PC restarted at 12:09. The stop in place was one set by hand at 23:28 on 20 December ("Owner requested
