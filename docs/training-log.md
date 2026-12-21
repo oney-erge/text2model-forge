@@ -7,6 +7,24 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 17:20: 24 actions judged for the first time, T1's labels corrected. All on the CPU.**
+
+- **Posture rules** (`exam_posture.py`): written on real training windows and read on the val and test windows, up to 60 a cell. Of
+  the right clips they accept 87 to 100% in training; on the held-back ones 93% or more for all but a quadruped's idle (75%: a
+  grazing bison and a sprawled iguana) and an arthropod's (60%: one clip whose legs keep moving). The held-back windows were seen
+  while the last changes were made, so they are not an untouched check. Lookalikes that still pass: claws and blocks as a sit
+  or crouch, a fast walk as a jog.
+- **Saved exams judged again, 366 requests** (delivered within three tries): reference 316, control 317, second control 307, cell power
+  1.0 315, mirrored 317. The two controls differ by 10, so no pilot differs from chance. Reference: people 241 of 276, creatures
+  75 of 90. Newly seen as weak: a person's strafe (26 of 48 tries), jog (24 of 48), lie (10 of 24). People's sit, crouch, die and get
+  up are sound. No creature walks in place well: it has no training clip.
+- **A fault in the product, found by a rule**: the stored dragon walk in place never lifts a foot (0.001 to 0.011 body heights; its
+  forward walk 0.11 to 0.18). To be remade from the forward walk.
+- **T1's labels corrected** (`unseen/relabel.py`): on three wizards and two knights the grip's hand, sleeve or forearm was labelled weapon.
+  Shields were always labelled held; the 16:20 entry said otherwise and was wrong. Eleven characters, every held item, passes at 90%
+  found and 3% body: T1 version 6 7, boxes 5, masks 10, masks two views must agree on 8, those joined with T1 10. Worst body taken:
+  masks 34% (the skeleton in pieces), two views 1.6%. Chosen on these eleven; the 40 decide.
+
 **21 December, 17:00: three claims of the interim check withdrawn.** They came from counting files without reading the
 data plan.
 

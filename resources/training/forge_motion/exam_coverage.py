@@ -10,7 +10,7 @@ commonest training captions, three tries each:
 The exam's rule judges a try where it has one. A try no rule reads is kept unjudged (``None``); every clip is saved
 under ``RUN/exam/coverage/``, so a critic can judge those and be compared with the rules on the rest. Each cell is
 reported with the number of distinct performances training holds for it. Results are saved after each rig and action,
-and a rerun with the same settings continues."""
+and a rerun with the same settings continues. ``--rescore`` judges the saved clips again with today's rules, without the model."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from text2model_forge.articulation.contracts import ArticulationSpec
+from text2model_forge.articulation.motion import MotionClip
 
 from .baseline import load_exam_set
 from .direct import actions_for, known_sentence
@@ -157,9 +158,33 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
     return final
 
 
+def rescore(run: Path, name: str = "coverage", *, log=print) -> dict:
+    """Judge the saved clips of an exam again with today's rules (no model, no GPU). The first result stays as it was; the new one
+    goes to ``NAME-rescored.json``, so two runs are compared under the same rules."""
+    exam, rigs, refused = load_exam_set(data_root() / "train" / "exam-set-v1")
+    if refused:
+        raise ValueError(f"Frozen rigs changed: {refused}")
+    saved = json.loads((run / "exam" / f"{name}.json").read_text(encoding="utf-8"))
+    specs = {key: ArticulationSpec.model_validate_json(p.read_text(encoding="utf-8")) for key, p in rigs.items()}
+    rows = []
+    for row in saved["rows"]:
+        verdicts = [score(specs[row["rig"]], row["family"], row["action"], MotionClip.load(run / "exam" / name / file)) for file in row["files"]]
+        rows.append({**row, "rule": next((v["rule"] for v in verdicts if v.get("rule")), None),
+                     "by_seed": [None if v["pass"] is None else bool(v["pass"]) for v in verdicts]})
+    cells = {tuple(key.split(" ", 1)): cell for key, cell in saved["summary"]["cells"].items()}
+    final = {**saved, "rows": rows, "summary": summarise(rows, cells), "rescored_from": f"{name}.json"}
+    (run / "exam" / f"{name}-rescored.json").write_text(json.dumps(final, indent=1), encoding="utf-8")
+    s = final["summary"]
+    log(f"{run.name} rescored: {s['sentences_delivered']} of {s['sentences_judged']} judged sentences delivered, {s['judged_cells']} cells "
+        f"judged, {len(s['unjudged_cells'])} without a rule; under 70%: {', '.join(s['cells_under_70']) or 'none'}")
+    return final
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--run", type=Path, required=True)
+    parser.add_argument("--rescore", nargs="?", const="coverage", metavar="NAME",
+                        help="judge the saved clips of this exam again with today's rules; no model runs")
     parser.add_argument("--checkpoint")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
@@ -168,6 +193,9 @@ def main() -> None:
     parser.add_argument("--cfg", type=float, default=3.0, help="guidance strength of the sampler (3 is the usual)")
     parser.add_argument("--steps", type=int, default=40, help="sampler steps (40 is the usual)")
     args = parser.parse_args()
+    if args.rescore:
+        rescore(args.run, args.rescore)
+        return
     run_coverage_exam(args.run, seeds=tuple(args.seeds), device=args.device, checkpoint=args.checkpoint,
                       sentences=args.sentences, only=args.rigs, cfg=args.cfg, steps=args.steps)
 

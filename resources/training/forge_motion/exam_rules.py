@@ -457,6 +457,12 @@ def score(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) ->
     positions = joint_positions(clip_world(spec, clip))
     m = profile_d21.measure(spec, positions, body_scale(spec), clip.fps)
     ruled = profile_d21.rule_passes(action, m)
+    if ruled is None:
+        from .exam_posture import posture_rule
+
+        posture = posture_rule(spec, family, action, clip)
+        if posture is not None:
+            return {**posture, "numbers": _plain(posture["numbers"])}
     out: dict[str, Any] = {"rule": "d2.1" if ruled is not None else None, "pass": ruled, "numbers": _plain(m)}
     if ruled is None:
         verdict = judge(spec, clip, action=action, in_place=action in IN_PLACE_ACTIONS)

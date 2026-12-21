@@ -192,7 +192,8 @@ def test_a_dive_is_not_a_landing_and_the_rules_follow_the_families() -> None:
     assert score(spec, "bird", "dive", dive)["pass"] is True and score(spec, "bird", "land", dive)["pass"] is False
     human = make_rig("humanoid", seed=11)
     walk = synthesize(parse(E["humanoid"][0])[0], human)[0]
-    assert score(human, "humanoid", "sit", walk)["rule"] is None             # no creature rule for a human sit
+    sit = score(human, "humanoid", "sit", walk)                              # a person has its own rule, not the creatures'
+    assert sit["rule"] == "posture-v1" and sit["pass"] is False
     assert score(spec, "bird", "trot", dive)["rule"] != "creature-v2"        # trot is for four-legged families
 
 
