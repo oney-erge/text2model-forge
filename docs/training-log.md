@@ -43,6 +43,15 @@ example an action; the pick test asks what the rules already know.** The changes
 - **Read online** (not reproduced here): clean-motion prediction halves a flow model's jerk; no any-skeleton model
   with text has weights free for commercial use; BONES-SEED's licence bars generative motion models; the strongest 3D
   part segmenters are non-commercial or territory-limited, SAM 2.1 and GeoSAM2 are Apache-2.0.
+- **What the cleared creature clips would add** (`t2mf-p5/creatures/count.py`, actions read from their captions by the
+  stand-alone reader, nothing converted yet): 285 of the 417 are 45 frames or longer, on 96 skeletons. Bird 71 clips on 18
+  skeletons (flying 45), arthropod 28 on 20 (walking 11), quadruped 173 on 46 (standing up 47, walk 21, jump 20, tail
+  swing 17, idle 16, claw 10, turn 10, lie 7), marine 10, serpent 3, dragon none. More skeletons, few new actions. The
+  reader misreads some captions ("sways in place" as a turn), so the labels need a reviewer pass.
+- **Mirrored copies, 8,000 steps**: 234 of 267 sentences, 610 of 801 tries (reference 236 and 600, control 237 and 595).
+  No gain that can be told from chance; most of its target actions have no rule to be seen by.
+- **Correction to the plan**: the trainer already draws the flow's time from a bell curve (`FlowT2.loss`); the plan said
+  it did not.
 - **Decision.** Tonight the GPU makes T1's test characters (40 briefs, ten added: shields, two items, bows, capes, empty
   hands), then T3's 30,000-step runs. The reference long run of T2 goes last and waits for the clean-motion run.
 
