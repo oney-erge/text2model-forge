@@ -40,7 +40,16 @@ with two seeds, and the swaps-only control at 30,000 (L2: both seeds must beat i
 - **The director takes a critic** (aa68a99, 1f48047): with `--critic RUN` every seed is tried and the critic's best is taken
   among the clips the action's rule allows (and among all where no rule reads the action); it never brings back a clip a
   rule failed. It reads the caption output by default, the one that picked 69% in the first pilot. With `--reader-model DIR`
-  the request is read without the 9B. Not yet run on a real request.
+  the request is read without the 9B.
+- **First end-to-end run of that path, on the CPU** (13:35, warrior rig, "Swing the sword twice, then raise the shield and
+  block.", T2 40,000 steps, T3 with the action output, the stand-alone reader): read as a strike twice and a block, both
+  made, all checks pass, 4.9 s of motion. It found a bug my unit test had missed (the new argument hid the function that
+  checks the joined clip; fixed, d45a7db). Both steps took the library's clip: T2's chosen try is one candidate among
+  them and the join cost decides. 4 minutes on the CPU. Guidance 2 instead of 3 is worse on the reader exam (107 against
+  125 of 156 sentences on two of three tries): 3 stays.
+- **Thin cells and recipes:** of the offered cells with under five training performances, 42 have an authored recipe (usually
+  one, so one performance) and 27 have none (mostly creatures: bite, claw, eat, lie, sleep, roar, gallop or trot for birds,
+  dragons and snakes). Variants of one recipe cannot make those cells rich; they need new recipes or a cleared source.
 
 **20 December, 18:00: the GPU guard stopped GPU work; paused for the day (owner: "pause for today").**
 
