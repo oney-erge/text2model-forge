@@ -24,6 +24,14 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   queue's own check reads memory in use, not the guard's STOP). Its TRELLIS worker in WSL was ended by the guard's hook
   and the probe's first character failed at geometry; the probe exited at the PAUSE. To do: make `p5_queue` wait while
   the guard's STOP exists.
+- **The picture teacher, L0 on the CPU** (the local qwen3-vl 8B names the box of each held item in eight drawings of the
+  character; a point counts when it is inside the box in 60% of the views that have one, and outside the body's
+  envelope; rule fixed before the first result). On the 10 test characters that hold something (dev 2, held-out 6, fresh 2;
+  version 6 for T1): **held-out passes T1 3 of 6, teacher alone 4 of 6, T1 and teacher 4 of 6 with the weapon found 79% on
+  average (T1 56%) and the body wrongly taken at most 2.9%**; all three together 5 of 6 but one body at 11.4% (from the
+  rig rule). The teacher alone finds the broken skeleton's sword (100%, T1 0%) and the wizard's staff (42%, T1 27%); the
+  knight's thin sword stays low (26%, 43% with T1). Over all 10: T1 7, T1 and teacher 8. This is not yet the plan's go (12
+  of 14), on 10 characters with the rule untried elsewhere; the 30-character test set decides it.
 - Built and committed while waiting: movement band (ca67555), stand-alone reader (f46bd5f), the critic's coverage judge
   (6981d41), sampler steps for the coverage exam (98479dd). The queue (reordered, frozen checkouts p5-small, p5-t3d, p5-cov2,
   p5-mov) holds the rest of the evening's short runs; nothing ran after 17:52.
