@@ -50,8 +50,9 @@ example an action; the pick test asks what the rules already know.** The changes
   reader misreads some captions ("sways in place" as a turn), so the labels need a reviewer pass.
 - **Mirrored copies, 8,000 steps**: 234 of 267 sentences, 610 of 801 tries (reference 236 and 600, control 237 and 595).
   No gain that can be told from chance; most of its target actions have no rule to be seen by.
-- **Correction to the plan**: the trainer already draws the flow's time from a bell curve (`FlowT2.loss`); the plan said
-  it did not.
+- **The flow's time draw**: the trainer can draw it from a bell curve, but T2's recipe sets
+  `uniform_timestep_fraction` to 1.0, so every draw is even (read in `t2-falls-0/meta.json`). The bell curve has not
+  been tried on T2.
 - **Decision.** Tonight the GPU makes T1's test characters (40 briefs, ten added: shields, two items, bows, capes, empty
   hands), then T3's 30,000-step runs. The reference long run of T2 goes last and waits for the clean-motion run.
 
