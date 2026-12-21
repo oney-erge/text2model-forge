@@ -53,8 +53,17 @@ example an action; the pick test asks what the rules already know.** The changes
 - **The flow's time draw**: the trainer can draw it from a bell curve, but T2's recipe sets
   `uniform_timestep_fraction` to 1.0, so every draw is even (read in `t2-falls-0/meta.json`). The bell curve has not
   been tried on T2.
+- **Clean-motion prediction, built** (23690e4): `FlowT2(predicts="clean")` outputs the clean motion; its velocity is the
+  way to it over the time left, the loss is the velocity's error with the time left held at 0.05 or more on both sides,
+  and the sampler's last step lands on the model's own clean answer. Also a placed bell curve for the flow's time and an
+  acceleration term on the clean estimate. Default behaviour is unchanged (pinned by a test). 8 new tests, each shown to
+  fail without its piece (11 removals, all caught); 115 pass with the related suites. Not run on the GPU yet.
 - **Decision.** Tonight the GPU makes T1's test characters (40 briefs, ten added: shields, two items, bows, capes, empty
-  hands), then T3's 30,000-step runs. The reference long run of T2 goes last and waits for the clean-motion run.
+  hands). Then two T2 runs of 40,000 steps beside `t2-falls-0`: `t2-clean-0` (the clean motion, nothing else changed) and
+  `t2-cleanbell-0` (also 10% even time draws and the rest from a bell curve at -0.8, width 0.8, acceleration term 1),
+  each with coverage and the movement score. Target, written before the runs: without settling 85% of tries move like
+  real clips (54% for the reference) and coverage not below 236 of 267 by more than the two controls differ. Then T3's
+  30,000-step runs. The reference long run of T2 goes last and waits for these.
 
 **21 December, 14:45: T2 asked for every offered action for the first time; why its motion is not smooth, and the fix.**
 

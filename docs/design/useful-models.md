@@ -153,7 +153,7 @@ capture is the one open way to change that (section 9).
 
 | Change | Why | First short run | Go when |
 | --- | --- | --- | --- |
-| **Predict the clean motion, not the flow's velocity** (21 December), with the velocity-space weighting kept, the flow's time drawn from a bell curve, and losses on acceleration and on positions computed from the rotations | The shake is in the model, and settling only hides it. Published runs halve the jerk this way | No fine-tune can test it. One run from scratch at 40,000 steps beside `t2-falls-0` (same data, same length), 2.7 hours | Without settling 85% of tries move like real clips (54% today), and coverage is not lower. Then the long run uses it |
+| **Predict the clean motion, not the flow's velocity** (21 December), with the velocity-space weighting kept, the flow's time drawn from a bell curve, and losses on acceleration and on positions computed from the rotations | The shake is in the model, and settling only hides it. Published runs halve the jerk this way | Built on 21 December (`go t2-any --predict clean`, with `--uniform-time`, `--time-mean`, `--time-sd`, `--accel-loss`). No fine-tune can test it. Two runs from scratch at 40,000 steps beside `t2-falls-0` (same data, same length, 2.7 hours each): the clean motion alone, then with the bell-curve time draw and the acceleration term | Without settling 85% of tries move like real clips (54% today), and coverage is not lower. Then the long run uses it |
 | **Tell the model the action, the style, the direction and the speed as tokens beside the sentence.** The reader already produces them; today they are flattened back into a sentence for CLIP | A closed list cannot be misread. It also gives people controls: slower, to the left, sneaky | L1 from the reference with the new inputs starting at zero | Coverage through tokens beats coverage through known sentences by more than the band |
 | **Tie rotations to positions**: a loss on the joint positions computed from the predicted rotations, and on the speed of planted feet | Sliding turns, feet that drift | Inside the run above | Share inside the movement band rises, action pass rate holds |
 | **Flow settings**: guidance 2 to 4.5 (measured: 3 stays), 20 to 80 steps (running), a second-order step. The trainer can draw the flow's time from a bell curve, but T2's recipe draws it evenly (`uniform_timestep_fraction` 1.0). A bell curve centred toward noise is tried together with clean-motion prediction, where the published runs found it helps | Cheap, standard | L0 for the sampler | Any setting that beats today's on both exams |
@@ -274,8 +274,8 @@ not the lever, and the clean-motion run may replace its recipe.
 | When | Runs | GPU hours |
 | --- | --- | --- |
 | 21 Dec, to about 19:30 | The fine-tunes already queued (mirror, second control, people's share), two sampler settings | 3 |
-| Night of 21 Dec | T1's 40 test characters. Then T3 at 30,000 steps, two seeds and a control | 6 to 10, then 5 |
-| 22 Dec | T2 predicting the clean motion, 40,000 steps (2.7). The creature clips converted on the CPU, then T2 from the reference with them (L1). The teacher's steps on the 40 (L0). Rules for the unjudged cells (CPU) | 5 |
+| Night of 21 Dec | T1's 40 test characters. Then T2 predicting the clean motion, two runs with coverage and the movement score. Then T3 at 30,000 steps, two seeds and a control | 6 to 10, then 6, then 5 |
+| 22 Dec | The creature clips converted on the CPU, then T2 from the reference with them (L1). The teacher's steps on the 40 (L0). Rules for the unjudged cells (CPU) | 3 |
 | Night of 22 Dec | The long T2 run on the recipe and data that passed | 6 to 9 |
 | 23 Dec | The student T1 on teacher labels. Picture judge and the 300 pairs for T3. Confirmation once | 6 |
 
