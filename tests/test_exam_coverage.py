@@ -104,3 +104,23 @@ def test_the_exam_judges_by_rule_keeps_unruled_tries_and_continues_a_stopped_run
     assert set(steps_asked) == {40}
     C.run_coverage_exam(tmp_path / "run", seeds=(1, 2), sentences=2, steps=80, only=["warrior"], log=lambda _: None)
     assert steps_asked[-1] == 80 and (tmp_path / "run/exam/coverage-warrior-seeds12-steps80.json").is_file()
+
+
+def test_the_creatures_exam_adds_two_bodies_a_family_and_refuses_one_training_holds(tmp_path, monkeypatch) -> None:
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    exam = {"rigs": [{"id": "warrior", "family": "humanoid"}, {"id": "bird-0", "family": "bird"}, {"id": "snake-0", "family": "serpent"}]}
+    specs = {"warrior": make_rig("humanoid", seed=1), "bird-0": make_rig("bird", seed=1), "snake-0": make_rig("serpent", seed=1)}
+
+    def index(body) -> dict:
+        np.savez(tmp_path / "s.npz", spec_json=np.array(body.model_dump_json()))
+        return {"clips": [{"family": "bird", "skeleton": "a"}, {"family": "humanoid", "skeleton": "gone"}],
+                "skeletons": {"a": {"file": str(tmp_path / "s.npz")}, "gone": {"file": str(tmp_path / "missing.npz")}}}
+
+    wide, bodies = C.creature_set(exam, specs, index(make_rig("bird", seed=5)))
+    assert [(rig["id"], rig["family"]) for rig in wide["rigs"]] == [
+        ("bird-0", "bird"), ("snake-0", "serpent"), ("new-bird-90001", "bird"), ("new-bird-90002", "bird"),
+        ("new-serpent-90001", "serpent"), ("new-serpent-90002", "serpent")]
+    assert set(bodies) == {rig["id"] for rig in wide["rigs"]} and "warrior" not in bodies
+    with pytest.raises(ValueError, match="new-bird-90002 is a training skeleton"):
+        C.creature_set(exam, specs, index(make_rig("bird", seed=90002)))

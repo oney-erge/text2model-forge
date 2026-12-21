@@ -10,7 +10,11 @@ commonest training captions, three tries each:
 The exam's rule judges a try where it has one. A try no rule reads is kept unjudged (``None``); every clip is saved
 under ``RUN/exam/coverage/``, so a critic can judge those and be compared with the rules on the rest. Each cell is
 reported with the number of distinct performances training holds for it. Results are saved after each rig and action,
-and a rerun with the same settings continues. ``--rescore`` judges the saved clips again with today's rules, without the model."""
+and a rerun with the same settings continues. ``--rescore`` judges the saved clips again with today's rules, without the model.
+
+``--creatures`` is the creatures' own exam (21 December): the exam above gives a creature's action one sentence on one rig, so
+three draws decide it. Here every action is asked in the product's sentence on three bodies a family, the frozen one and two
+new ones checked against every training skeleton, four tries each: twelve draws a cell, in ``coverage-creatures.json``."""
 
 from __future__ import annotations
 
@@ -20,15 +24,18 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import numpy as np
+
 from text2model_forge.articulation.contracts import ArticulationSpec
 from text2model_forge.articulation.motion import MotionClip
+from text2model_forge.learn.synth.rigs import make_rig
 
 from .baseline import load_exam_set
 from .direct import actions_for, known_sentence
 from .exam_rules import score
 from .features import features_to_clip
 from .manifest import data_root
-from .release import _name
+from .release import _name, skeleton_key
 
 
 def training_cells(index: dict) -> dict[tuple[str, str], dict]:
@@ -65,6 +72,29 @@ def coverage_cases(exam: dict, cells: dict[tuple[str, str], dict], sentences: in
     return cases
 
 
+NEW_BODY_SEEDS = (90001, 90002)          # far from the seeds data was made with; each body is still checked against training
+
+
+def creature_set(exam: dict, specs: dict[str, ArticulationSpec], index: dict) -> tuple[dict, dict[str, ArticulationSpec]]:
+    """The frozen creature rigs and two new bodies for each of their families, none on a skeleton training holds."""
+    frozen = [rig for rig in exam["rigs"] if rig["family"] != "humanoid"]
+    families = list(dict.fromkeys(rig["family"] for rig in frozen))
+    used = {clip["skeleton"] for clip in index["clips"] if clip["family"] in families}
+    trained = set()
+    for key in used:
+        with np.load(index["skeletons"][key]["file"], allow_pickle=False) as data:
+            trained.add(skeleton_key(str(data["spec_json"])))
+    rigs, out = list(frozen), {rig["id"]: specs[rig["id"]] for rig in frozen}
+    for family in families:
+        for seed in NEW_BODY_SEEDS:
+            spec, name = make_rig(family, seed=seed), f"new-{family}-{seed}"
+            if skeleton_key(spec.model_dump_json()) in trained:
+                raise ValueError(f"{name} is a training skeleton")
+            rigs.append({"id": name, "family": family})
+            out[name] = spec
+    return {**exam, "rigs": rigs}, out
+
+
 def summarise(rows: list[dict], cells: dict[tuple[str, str], dict]) -> dict:
     """By family and action: tries, judged tries and passes, sentences that pass within their tries, and what training
     holds. Then the totals over judged cells, and the cells no rule reads."""
@@ -95,7 +125,8 @@ def summarise(rows: list[dict], cells: dict[tuple[str, str], dict]) -> dict:
 
 
 def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: str = "cpu", checkpoint: str | None = None,
-                      sentences: int = 4, only: list[str] | None = None, cfg: float = 3.0, steps: int = 40, log=print) -> dict:
+                      sentences: int = 4, only: list[str] | None = None, cfg: float = 3.0, steps: int = 40, creatures: bool = False,
+                      log=print) -> dict:
     from .train import generate_batch, load_generator
 
     root = data_root() / "train"
@@ -105,9 +136,12 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
     model, meta, stats, path = load_generator(run, checkpoint, device)
     index = json.loads((Path(meta["cache"]) / "index.json").read_text(encoding="utf-8"))
     cells = training_cells(index)
-    cases = coverage_cases(exam, cells, sentences)
     specs = {key: ArticulationSpec.model_validate_json(p.read_text(encoding="utf-8")) for key, p in rigs.items()}
-    partial = "" if not only and len(seeds) == 3 else f"-{'+'.join(only or ['all'])}-seeds{''.join(map(str, seeds))}"
+    if creatures:
+        exam, specs = creature_set(exam, specs, index)
+        sentences, seeds = 1, (1, 2, 3, 4)
+    cases = coverage_cases(exam, cells, sentences)
+    partial = "-creatures" if creatures and not only else "" if not only and len(seeds) == 3 else f"-{'+'.join(only or ['all'])}-seeds{''.join(map(str, seeds))}"
     guided = ("" if cfg == 3.0 else f"-cfg{cfg:g}") + ("" if steps == 40 else f"-steps{steps}")
     name = f"coverage{partial}{guided}"
     out, clips = run / "exam" / f"{name}.json", run / "exam" / name
@@ -119,6 +153,10 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
         if {k: saved.get(k) for k in settings} == settings:
             rows = saved["rows"]
     done = {(row["rig"], row["action"]) for row in rows}
+    if creatures:
+        (clips / "rigs").mkdir(parents=True, exist_ok=True)
+        for key, spec in specs.items():
+            (clips / "rigs" / f"{key}.json").write_text(spec.model_dump_json(), encoding="utf-8")
     groups: dict[tuple, list[dict]] = {}
     for case in cases:
         if (not only or case["rig"] in only) and (case["rig"], case["action"]) not in done:
@@ -166,6 +204,8 @@ def rescore(run: Path, name: str = "coverage", *, log=print) -> dict:
         raise ValueError(f"Frozen rigs changed: {refused}")
     saved = json.loads((run / "exam" / f"{name}.json").read_text(encoding="utf-8"))
     specs = {key: ArticulationSpec.model_validate_json(p.read_text(encoding="utf-8")) for key, p in rigs.items()}
+    for path in sorted((run / "exam" / name / "rigs").glob("*.json")):       # an exam with bodies of its own keeps them beside its clips
+        specs[path.stem] = ArticulationSpec.model_validate_json(path.read_text(encoding="utf-8"))
     rows = []
     for row in saved["rows"]:
         verdicts = [score(specs[row["rig"]], row["family"], row["action"], MotionClip.load(run / "exam" / name / file)) for file in row["files"]]
@@ -189,6 +229,7 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
     parser.add_argument("--sentences", type=int, default=4, help="sentences a cell: the product's and its commonest captions")
+    parser.add_argument("--creatures", action="store_true", help="the creatures' own exam: three bodies a family, twelve tries an action")
     parser.add_argument("--rigs", nargs="+", help="only these frozen rigs")
     parser.add_argument("--cfg", type=float, default=3.0, help="guidance strength of the sampler (3 is the usual)")
     parser.add_argument("--steps", type=int, default=40, help="sampler steps (40 is the usual)")
@@ -197,7 +238,7 @@ def main() -> None:
         rescore(args.run, args.rescore)
         return
     run_coverage_exam(args.run, seeds=tuple(args.seeds), device=args.device, checkpoint=args.checkpoint,
-                      sentences=args.sentences, only=args.rigs, cfg=args.cfg, steps=args.steps)
+                      sentences=args.sentences, only=args.rigs, cfg=args.cfg, steps=args.steps, creatures=args.creatures)
 
 
 if __name__ == "__main__":
