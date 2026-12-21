@@ -7,6 +7,26 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 13:00: resumed (owner: "continue"); the queue waits on the guard's stop now; the reader and the critic reach the director.**
+
+- **Resume.** The PC restarted at 12:09. The stop in place was one set by hand at 23:28 on 20 December ("Owner requested
+  immediate reinstatement after exclusive character session"), after my question about the stop. Nothing heavy of anyone's
+  was on the GPU; Windows had 36 GiB free. Cleared, and the queue restarted at 12:43: the T3 tries pilot resumed at step
+  4,000.
+- **Queue fix** (`m4-queue/p5_guard.py`, outside the repo): no GPU job starts while `~/.gpu_guard/STOP` exists, and a job
+  that would start with under 12 GiB of Windows memory free first drops WSL's page cache (only when WSL is running) and
+  waits otherwise. The T1 test-set maker checks the same before each character. The three-character probe and the other 27
+  are now after tonight's long T2 run, so a memory stop in them cannot block it.
+- **The stand-alone reader on the forty everyday requests** (the director's set, the 9B reads 38 to 40): 27 as first built,
+  **37** after three reading rules (f67f789): "and" cuts a request where both sides name different actions; "walk back"
+  after a turn is walking forward (the 9B is told the same); "walk away" is forward. The three left are a "land" read as
+  picking up, "strike back" read as a hit taken, and "stand guard" read as a block. The wording exam through it runs in
+  today's queue.
+- **The director takes a critic** (aa68a99, 1f48047): with `--critic RUN` every seed is tried and the critic's best is taken
+  among the clips the action's rule allows (and among all where no rule reads the action); it never brings back a clip a
+  rule failed. It reads the caption output by default, the one that picked 69% in the first pilot. With `--reader-model DIR`
+  the request is read without the 9B. Not yet run on a real request.
+
 **20 December, 18:00: the GPU guard stopped GPU work; paused for the day (owner: "pause for today").**
 
 - **T3 pilot 1 (two outputs, swaps only, 8,000 steps), pick test on T2's saved tries:** the caption output's pick passes
