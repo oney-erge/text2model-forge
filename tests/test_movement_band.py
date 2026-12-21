@@ -99,3 +99,71 @@ def test_the_band_is_the_95th_percentile_of_its_family_and_of_an_action_with_eno
     assert M.inside_band({**slide, "foot_slide": 3.6}, band, "humanoid", "wave") is False
     assert M.inside_band({"foot_slide": None, "jerk": 3.0, "jitter": 0.0}, band, "serpent") is True
     assert M.inside_band(slide, band, "dragon") is None                      # no band for a family nothing was measured on
+
+
+def test_settle_smooths_a_shaking_clip_no_more_than_it_needs_and_leaves_a_quiet_one_alone() -> None:
+    spec = make_rig("humanoid", seed=2)
+    quiet, shaky = _clip(spec), _clip(spec, shake=0.004)
+    limits = M.movement_numbers(spec, M.smooth_clip(shaky, 0.7))                  # inside needs at least 0.7 frames
+    band = {"humanoid": {"foot_slide": None, "jitter": None, "jerk": limits["jerk"] / M.MARGIN * 1.02, "actions": {}}}
+    anything = lambda *a: {"pass": None}                                          # no rule reads this action
+    same, used = M.settle(spec, "walk", quiet, band=band, rule=anything)
+    assert used == 0.0 and same is quiet
+    smoothed, used = M.settle(spec, "walk", shaky, band=band, rule=anything)
+    assert used == 0.7 and M.inside_band(M.movement_numbers(spec, smoothed), band, "humanoid") is True
+    assert M.movement_numbers(spec, shaky)["jerk"] > 3 * M.movement_numbers(spec, smoothed)["jerk"]
+    hard = {"humanoid": {"foot_slide": None, "jitter": None, "jerk": 1e-6, "actions": {}}}
+    most, used = M.settle(spec, "walk", shaky, band=hard, rule=anything)
+    assert used == M.SETTLE_SIGMAS[-1]                                            # never inside: the strongest is taken
+    assert M.settle(spec, "walk", shaky, band={}, rule=anything) == (shaky, 0.0)        # no band for the body: untouched
+
+
+def test_settle_never_smooths_away_the_action(monkeypatch) -> None:
+    spec = make_rig("humanoid", seed=2)
+    shaky = _clip(spec, shake=0.004)
+    band = {"humanoid": {"foot_slide": None, "jitter": None, "jerk": 1e-6, "actions": {}}}
+    # The rule passes the sample and anything smoothed with a light filter, not a heavy one.
+    strength = {id(shaky): 0.0}
+    real = M.smooth_clip
+
+    def smoothing(clip, sigma):
+        out = real(clip, sigma)
+        strength[id(out)] = sigma
+        return out
+
+    monkeypatch.setattr(M, "smooth_clip", smoothing)
+    rule = lambda spec, family, action, clip: {"pass": strength[id(clip)] <= 1.0}
+    _, used = M.settle(spec, "attack_strike", shaky, band=band, rule=rule)
+    assert used == 1.0
+    never = lambda spec, family, action, clip: {"pass": clip is shaky}
+    kept, used = M.settle(spec, "attack_strike", shaky, band=band, rule=never)
+    assert used == 0.0 and kept is shaky                                           # every filter would lose it
+    failing = lambda spec, family, action, clip: {"pass": False}
+    assert M.settle(spec, "attack_strike", shaky, band=band, rule=failing)[1] == M.SETTLE_SIGMAS[-1]
+
+
+def test_the_shipped_band_covers_every_family_and_delivery_uses_it(monkeypatch) -> None:
+    band = M.load_band()
+    assert band is not None and {"humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod"} <= set(band)
+    from forge_motion import deliver
+
+    calls: list = []
+    monkeypatch.setattr(M, "settle", lambda spec, action, clip, **k: (calls.append((action, clip)), (clip, 0.0))[1])
+    spec = make_rig("humanoid", seed=2)
+    deliver.finish_for_delivery(spec, "idle", _clip(spec))
+    assert [action for action, _ in calls] == ["idle"]
+
+
+def test_smoothing_reads_a_quaternion_and_its_negative_as_one_turn() -> None:
+    from text2model_forge.articulation.motion import axis_angle_to_quat
+
+    spec = make_rig("humanoid", seed=2)
+    still = _clip(spec, frames=20)
+    turning = still.rotations.copy()
+    turning[:, 3] = axis_angle_to_quat(np.tile([0.0, 0.0, 1.0], (20, 1)), np.linspace(0.0, 1.5, 20))      # one joint turns
+    expected = turning.copy()
+    turning[10:] *= -1                                                 # the same poses; the sign changes half way
+    clip = MotionClip(fps=30, joint_ids=list(still.joint_ids), rotations=turning, root_translation=still.root_translation, name="f")
+    out = M.smooth_clip(clip, 1.0).rotations
+    agreement = np.abs(np.sum(out[2:-2, 3] * expected[2:-2, 3], axis=-1))
+    assert agreement.min() > 0.999                                     # the same turn all the way, no jolt at the change

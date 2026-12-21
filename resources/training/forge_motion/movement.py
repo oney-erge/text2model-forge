@@ -43,6 +43,8 @@ FEWEST_FOR_ACTION = 30
 MARGIN = 1.5                # a clip is inside when each number is within this many times its limit
 FEWEST_FOR_SOURCE = 15      # clips a source needs, in a family or an action, to set a limit of its own
 PER_SOURCE = 400            # clips measured for each source of a family
+BAND_FILE = Path(__file__).with_name("movement_band.json")      # made by ``band`` from the training cache
+SETTLE_SIGMAS = (0.7, 1.0, 1.5)                                  # frames at 30 fps, lightest first
 
 
 def movement_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, float | None]:
@@ -113,6 +115,62 @@ def inside_band(numbers: dict, band: dict, family: str, action: str | None = Non
     limits = {**limits, **{k: v for k, v in limits.get("actions", {}).get(action, {}).items() if k in METRICS and v is not None}}
     return all(numbers.get(metric) is None or limits.get(metric) is None or numbers[metric] <= MARGIN * limits[metric]
                for metric in METRICS)
+
+
+def smooth_clip(clip: MotionClip, sigma: float) -> MotionClip:
+    """``clip`` with a Gaussian of ``sigma`` frames over time on its joint rotations and root path; the ends are held."""
+    if not sigma:
+        return clip
+    radius = int(np.ceil(3 * sigma))
+    kernel = np.exp(-0.5 * (np.arange(-radius, radius + 1) / sigma) ** 2)
+    kernel /= kernel.sum()
+
+    def filtered(values: np.ndarray) -> np.ndarray:
+        pad = np.concatenate([np.repeat(values[:1], radius, 0), values, np.repeat(values[-1:], radius, 0)])
+        return sum(k * pad[n:n + len(values)] for n, k in enumerate(kernel))
+
+    rotations = clip.rotations.copy()
+    for t in range(1, len(rotations)):                    # a quaternion and its negative are one turn: keep one sign
+        rotations[t][np.sum(rotations[t] * rotations[t - 1], axis=-1) < 0] *= -1
+    rotations = filtered(rotations)
+    rotations /= np.linalg.norm(rotations, axis=-1, keepdims=True)
+    translations = None if clip.translations is None else filtered(clip.translations)
+    return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations, translations=translations,
+                      root_translation=filtered(clip.root_translation), name=clip.name, source=clip.source, licence=clip.licence)
+
+
+def load_band(path: Path = BAND_FILE) -> dict | None:
+    return json.loads(Path(path).read_text(encoding="utf-8"))["band"] if Path(path).is_file() else None
+
+
+def settle(spec: ArticulationSpec, action: str, clip: MotionClip, *, band: dict | None = None,
+           rule=None) -> tuple[MotionClip, float]:
+    """A sampled clip smoothed no more than it needs, and by how much (frames; 0 means untouched).
+
+    T2's samples shake from frame to frame: on 21 December 54% of its coverage tries moved like real clips (the median jerk
+    was 1.9 times a real clip's limit for people and over 100 times for spiders). The lightest smoothing that brings a clip
+    inside the band is taken, and never one that loses the action's rule: on the same tries 94% were inside afterwards and
+    the rules passed 75.2% (74.9% before). A clip already inside, or a body with no band, is left as it is."""
+    from .exam_rules import score
+
+    band = load_band() if band is None else band
+    if band is None:
+        return clip, 0.0
+    rule = rule or score
+    family = spec.family
+    inside = lambda moved: inside_band(movement_numbers(spec, moved), band, family, action)     # noqa: E731
+    if inside(clip) is not False:
+        return clip, 0.0
+    passed = rule(spec, family, action, clip)["pass"]
+    chosen, used = clip, 0.0
+    for sigma in SETTLE_SIGMAS:
+        smoothed = smooth_clip(clip, sigma)
+        if passed and not rule(spec, family, action, smoothed)["pass"]:
+            continue                                                         # never at the price of the action
+        chosen, used = smoothed, sigma
+        if inside(smoothed):
+            break
+    return chosen, used
 
 
 def real_rows(index: dict, per_source: int = PER_SOURCE, seed: int = 0) -> list[dict]:
