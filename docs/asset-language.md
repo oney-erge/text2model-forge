@@ -324,7 +324,7 @@ python -m text2model_forge program compare "$work/sprites/knight" "$work/sprites
 
 `compare.png` shows them side by side at their true sizes on the same ground. `compare.json` gives lightness, contrast, colour strength, fine detail and the share of head and shoulders for each, and names those that fall outside the rest.
 
-The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with cell sizes, pivots, rates, contact frames and, for a shot, where the arrow leaves (`launch_m`), or for a blow where the far end of the weapon is as it lands (`tip_m`). The pivot is the point on the ground under the figure. A program without `sheet` lines, such as a set, gives one still picture. A figure that leaves the view stops the command with a message, so nothing is cut off without notice.
+The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with cell sizes, pivots, rates, contact frames and, for a shot, where the arrow leaves (`launch_m`), or for a blow where the far end of the weapon is as it lands (`tip_m`). The pivot is the point on the ground under the figure. A program without `sheet` lines, such as a set, gives one still picture. For a set, `placed` lists where each `place` and `scatter` copy is in that picture, foot and top in pixels, so a game can light the lamps you drew. A figure that leaves the view stops the command with a message, so nothing is cut off without notice.
 
 ## The editable character
 

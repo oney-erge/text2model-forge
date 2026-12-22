@@ -117,4 +117,7 @@ def set_piece(scene, program, piece, parent, art: Path, half, road_half, rng):
         else:
             node["mesh"] = mesh
             scene.bindings[piece.id].append({"node": name, "mesh": mesh, "primitive": 0, "finish": "painted"})
-    return {"part": piece.id, "copies": len(spots), "triangles": len(coat.faces), **coat.report}
+    # Where each copy stands and how high it reaches, for a game that lights the lamps or lets somebody climb the wall.
+    high = float(np.asarray(vertices)[:, 1].max())
+    stands = [[round(float(x), 3), round(float(z), 3), round(high * float(scale), 3)] for x, z, _, scale in spots]
+    return {"part": piece.id, "copies": len(spots), "triangles": len(coat.faces), "stands": stands, **coat.report}

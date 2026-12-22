@@ -135,6 +135,19 @@ def pack(frames: list[Image.Image], pivot: tuple[float, float], limits: tuple[in
     }
 
 
+def _placed(report: dict, camera, pivot: tuple[float, float], yaw: float) -> dict:
+    """Where every set piece of a scene is in the picture: its foot and its top, in pixels from the top left corner."""
+    turn, tilt = math.radians(yaw), math.radians(camera.elevation)
+    spots = []
+    for piece in report.get("generated", []):
+        for x, z, height in piece.get("stands", []):
+            right, near = x * math.cos(turn) + z * math.sin(turn), z * math.cos(turn) - x * math.sin(turn)
+            foot = [pivot[0] + right * camera.pixels, pivot[1] + near * math.sin(tilt) * camera.pixels]
+            top = [foot[0], foot[1] - height * math.cos(tilt) * camera.pixels]
+            spots.append({"part": piece["part"], "foot": [round(v, 1) for v in foot], "top": [round(v, 1) for v in top]})
+    return {"placed": spots} if spots else {}
+
+
 def _body(joints: dict) -> dict:
     """The figure without its weapon. The shares let a set be compared, whatever the size of each figure."""
     height = joints["height"]
@@ -187,7 +200,7 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         if program.sheets:
             image, facts = pack(frames, pivot, limits)
         else:
-            image, facts = frames[0], {"cell": size, "columns": 1, "pivot": [round(p, 3) for p in pivot]}
+            image, facts = frames[0], {"cell": size, "columns": 1, "pivot": [round(p, 3) for p in pivot], **_placed(report, camera, pivot, YAW[turn])}
         image.save(out / name, optimize=True)
         return {
             "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],

@@ -26,6 +26,7 @@ period, minor versions may change experimental worker and UI contracts.
   report. New `--diorama` and `--emblem` kits build a set or an icon from code.
 - **Game sprites from a program.** `camera` and `sheet` lines with `program sprites` render one, four or eight
   directions in Blender and pack sheets with pivots, contact frames and launch points.
+  A set's manifest lists where every placed part is in the picture.
 - **Sets that belong together.** `setting`, `dress`, `tone`, `light` and `glow` lines shared through `include`, and
   `program compare` to measure a finished set and name the odd one out. `picture ... scene` paints a full page.
 - **Interface frames.** `frame` lines and `program frames` cut panels, buttons and bars out of drawn materials.

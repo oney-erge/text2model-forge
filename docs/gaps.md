@@ -242,6 +242,13 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** `trail #RRGGBB` draws the streak from the weapon's own path, for all directions, and keeps it apart from the figure's outline. Code: `Trail` in `render_program_sprites.py`. Test: `test_program_sprites.py`.
 - **Still open:** `picture PART effect` draws fire, lightning, smoke or a shock wave with its brightness as its opacity, one still picture each. Moving effects would need looping sheets the way `sprites` gives actions.
 
+### G34. A finished set did not say where its lamps are
+
+**Status: Closed.**
+
+- **Seen:** the program placed seven fire baskets, and the game needed the same seven spots to light them. They were typed in a second time by hand, and were wrong as soon as a basket moved.
+- **Done:** the manifest of a set lists the foot and the top of every `place` and `scatter` copy in pixels of the finished picture, for each direction (`placed`). Code: `_placed` in `spriting.py`. Test: `test_scenery.py`.
+
 ### G19. Seeds had to be edited by hand to compare drawings
 
 **Status: Closed.**
