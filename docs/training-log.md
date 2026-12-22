@@ -7,6 +7,23 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**22 December, 11:20: T3 where it never trained, the walking styles, and the first eleven new T1 characters. (Resumed 10:58.)**
+
+- **T3 on the 24 cells it had no tries of** (`t3-use/pick_new.py`, now on the GPU, 495 sentences, 160 where the tries differ). `t3-act-p-final`: the action
+  output picks a passing try in 63%, a random try passes 57%, AUROC 0.70. That clears the 5-point bar by one point on 160 cases, so it is a weak pass. **The
+  caption output is at chance** (51%, AUROC 0.50; the two versions without an action output 59% and 52%): where T3 judges, the action output is the one to use.
+  First of its three deciding tests.
+- **Walking styles can be asked for** (`forge_motion/ways.py`, plan R3): 52 of the 100 ways of 100STYLE are read from everyday words and passed to T2 as the phrase
+  and token it was taught, and to the stored clips by caption. Stored clips show 99 ways but only 30 of them walking forward, so T2 serves the rest. A picture
+  sheet of twelve is queued (`t2-ways-sheet`); no claim for them until it is looked at. Found on the way: a plain "walk" could be answered with a
+  hands-on-hips clip at no penalty; fixed.
+- **A walk is on the spot only where the request says so**, whichever reader answers. The small reader now names both actions in 8 of the 10 "at once" requests (5 before);
+  3 of the 8 follow each other instead of being made together. The ten have been used for fixing, so they no longer count as a fresh test.
+- **T1's characters 4 to 14 all have a usable mesh with a clear held item** ("exit 1" was the 7-minute budget ending in later stages). Marked by hand before the
+  finder saw them.
+- The whole suite passes (1,934), now in ten parts side by side, 3 minutes in place of 14. That showed that `test_release_relabel.py` loaded only when another
+  file ran first; fixed.
+
 **21 December, 23:00: first short steps of "not known" (R1) and two things at once (R2). CPU, no training of T2.**
 
 - **R1, the small reader with a class for untaught actions** (`t2mf-p5/open-requests/not_known.py`, `other_actions.py`: 134 actions for people and 34 for animals that

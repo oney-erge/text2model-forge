@@ -110,6 +110,7 @@ _SLOW, _FAST = re.compile(r"\b(?:slow(?:ly)?|unhurried(?:ly)?)\b", re.I), re.com
 _PIECES = re.compile(r"\s*(?:[,;.]|\bthen\b|\band\b|\bbefore\b|\bafter that\b)\s*", re.I)
 SPEED_TIME = {"slow": 1.35, "fast": 0.75}                                     # how much longer or shorter the clip lasts
 OWN_PACE = ("jump", "fall", "die", "hit_react", "dive", "take_off", "land")   # gravity or a blow sets their pace
+_ON_THE_SPOT = re.compile(r"\bin (?:one )?place\b|\bon the spot\b|\btread\s?mill\b|\bwithout (?:moving|going)\b", re.I)
 WRONG_WAY_PENALTY, MIRROR_PENALTY = 2.0, 0.1
 
 
@@ -236,6 +237,10 @@ def read_request(text: str, family: str, *, holding: tuple[str, ...] = (), ask: 
             steps.append(step)
     if not steps:
         raise ValueError(f"no action found in {text!r}")
+    if not _ON_THE_SPOT.search(text):                                 # "wave while walking" goes somewhere: nobody said on the spot
+        for step in steps:
+            step.action = FORMS.get(step.action, step.action)
+            step.meanwhile = FORMS.get(step.meanwhile, step.meanwhile)
     steps = with_way_and_speed(text, steps)
     if family != "humanoid":                                          # the ways are a person's
         for step in steps:

@@ -185,3 +185,11 @@ def test_a_walk_on_the_spot_is_also_made_from_the_forward_walk_without_its_trave
     got = D.candidates(spec, D.Step("walk_in_place"), references={}, rng=np.random.default_rng(0), on_rig={})
     assert [c.how["recipe"] for c in got] == ["walk_forward on the spot"]
     assert np.ptp(got[0].clip.root_translation[:, :2], axis=0).max() < 0.05 and np.ptp(walk.root_translation[:, 1]) > 0.9
+
+
+def test_a_walk_is_on_the_spot_only_where_the_request_says_so():
+    # 22 December: the small reader read "wave while walking" as walking on the spot, 3 of its 5 misses on two things at once.
+    ask = lambda system, user, schema: {"holding": [], "steps": [{"action": "walk_in_place", "times": 1, "meanwhile": "wave"}]}  # noqa: E731
+    action = lambda text: [(s.action, s.meanwhile) for s in D.read_request(text, "humanoid", ask=ask)]  # noqa: E731
+    assert action("wave while walking") == [("walk_forward", "wave")]
+    assert action("wave while walking in place") == action("walk on the spot and wave") == [("walk_in_place", "wave")]
