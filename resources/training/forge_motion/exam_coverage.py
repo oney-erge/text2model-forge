@@ -31,7 +31,7 @@ from text2model_forge.articulation.motion import MotionClip
 from text2model_forge.learn.synth.rigs import make_rig
 
 from .baseline import load_exam_set
-from .direct import actions_for, known_sentence
+from .direct import actions_for, as_asked, known_sentence
 from .exam_rules import score
 from .features import features_to_clip
 from .manifest import data_root
@@ -182,6 +182,7 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
             for k, seed in enumerate(seeds):
                 clip = features_to_clip(spec, features[n * len(seeds) + k], name=case["prompt"], source=f"forge-t2:{path.name}",
                                         licence=meta["licence"]["use"])
+                clip = as_asked(case["family"], action, clip) if case["kind"] == "product" else clip
                 verdict = score(spec, case["family"], action, clip)
                 rule = verdict.get("rule") or rule
                 got.append(None if verdict["pass"] is None else bool(verdict["pass"]))

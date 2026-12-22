@@ -137,3 +137,19 @@ def test_the_way_asked_reaches_the_models_sentence(monkeypatch) -> None:
     monkeypatch.setattr(D, "CAPTURED_ACTIONS", set())
     D.direct(SPEC, [D.Step("strafe", direction="right"), D.Step("turn", direction="left")], sample=lambda *a: None, references={})
     assert asked == ["A person steps sideways to the right.", "A person turns around, turning left."]
+
+
+def test_a_creatures_walk_on_the_spot_is_its_walk_forward_without_the_travel(monkeypatch) -> None:
+    from forge_motion import exam_coverage as C
+
+    dog = make_rig("quadruped", seed=11)
+    walk = _clip(dog, 60, ahead=1.0)
+    asked = []
+    monkeypatch.setattr(D, "recipes_holding", lambda *a, **k: [])
+    monkeypatch.setattr(D, "animate", lambda spec, family, action, prompt, *, sample, **k: asked.append((prompt, sample(spec, prompt, 1))) or {"clip": None})
+    D.candidates(dog, D.Step("walk_in_place"), references={}, rng=np.random.default_rng(0), on_rig={}, sample=lambda *a: walk)
+    D.candidates(dog, D.Step("walk_forward"), references={}, rng=np.random.default_rng(0), on_rig={}, sample=lambda *a: walk)
+    (sentence, made), (same, plain) = asked
+    assert sentence == same == D.known_sentence("quadruped", "walk_forward") and plain is walk
+    assert np.ptp(made.root_translation[:, :2], axis=0).max() < 0.05 < np.ptp(walk.root_translation[:, 1]) and C.as_asked is D.as_asked
+    assert D.known_sentence("humanoid", "walk_in_place") == "A person walks in place." and D.as_asked("humanoid", "walk_in_place", walk) is walk

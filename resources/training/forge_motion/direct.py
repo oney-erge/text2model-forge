@@ -230,6 +230,8 @@ def known_sentence(family: str, action: str, style: str = "neutral", direction: 
     """The sentence the motion model learned for the action. ``direction``: "left" or "right" for a turn or a side step; where the
     model only knows the action with a side and none is asked, it is the left."""
     if action == "walk_in_place":
+        if family != "humanoid":                              # no creature was taught it: its walk is asked for (``as_asked``)
+            return known_sentence(family, "walk_forward", style)
         return f"{T.FAMILY_SUBJECT.get(family, 'A creature')} walks in place."          # the caption the training data has
     if action == "strafe":
         return T.caption(family, action, style=style, direction=f"to the {direction or 'left'}")
@@ -241,6 +243,12 @@ def known_sentence(family: str, action: str, style: str = "neutral", direction: 
         return T.caption(family, action, style=style, verb=TAUGHT[family, action])
     moves = T.ACTIONS[action].locomotion
     return T.caption(family, action, style=style, direction="" if action == "walk_backward" or not moves else "forward")
+
+
+def as_asked(family: str, action: str, clip: MotionClip) -> MotionClip:
+    """The model's clip for ``known_sentence`` as the action asks for it: a creature's walk on the spot is its walk forward with the
+    travel taken out (asked for in words, it stood still on every body; the walk forward passes 12 of 12)."""
+    return in_place(clip) if action == "walk_in_place" and family != "humanoid" else clip
 
 
 # What counts as the same thing in the hand: a dagger's stab is a sword's stab; a club swings like an axe.
@@ -369,6 +377,7 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
                 if sum(c.how["source"] == "capture" for c in out) >= per_source:
                     break
     if sample is not None:
+        ask, sample = sample, lambda spec, sentence, seed: as_asked(family, step.action, ask(spec, sentence, seed))
         got = animate(spec, family, step.action, known_sentence(family, step.action, step.style, step.direction, step.holding), sample=sample,
                       seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False,
                       judge=critic)                                   # with a critic: the best of the tries, not the first
