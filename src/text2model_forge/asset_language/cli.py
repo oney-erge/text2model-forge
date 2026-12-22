@@ -125,6 +125,7 @@ def register(subparsers) -> None:
         kit.add_argument(f"--{name}", action="store_true", help=f"compile with the {name} kit first, as preview does")
     draw.add_argument("--art", type=Path, help="sculpted parts from program sculpt")
     draw.add_argument("--blender", type=Path, help="Blender executable, default from the configured worker")
+    draw.add_argument("--only", action="append", default=[], metavar="SHEET", help="render just this sheet for a quick look; repeat for more")
     draw.add_argument("--out", type=Path, required=True, help="folder for the model, frames, sheets and sprites.json")
     match = verbs.add_parser("compare", help="put finished sprite sets side by side at one scale and name the ones that do not match")
     match.add_argument("sprites", type=Path, nargs="+", help="output folders of program sprites")
@@ -662,7 +663,7 @@ def _run(args):
         from .spriting import sprites
 
         program = read(args.program)
-        return sprites(program, *_kit(program, args), args.out, blender=args.blender)
+        return sprites(program, *_kit(program, args), args.out, blender=args.blender, only=args.only)
     if args.verb == "frames":
         from .framing import frames
 

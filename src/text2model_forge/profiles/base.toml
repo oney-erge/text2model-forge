@@ -360,6 +360,7 @@ image_timeout_seconds = 600
 geometry_timeout_seconds = 1800
 
 [sprites]                             # WIRED -- program sprites, see src/text2model_forge/asset_language/spriting.py
+graphics = ["vulkan", "opengl"]       # Blender starts with the first that works; OpenGL can take a minute to start and stop
 supersample = 2                       # frames are rendered larger and shrunk, for clean edges
 samples = 16
 shadow_steps = 12                     # along each shadow ray; fewer let light through where a shadow is thin

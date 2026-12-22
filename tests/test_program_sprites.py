@@ -177,6 +177,37 @@ def test_eight_directions_with_contact_and_launch_point(tmp_path, blender):
         spriting.sprites(program, data, report, tmp_path / "notes", blender="blender")
 
 
+def test_one_action_can_be_looked_at_on_its_own(tmp_path, blender):
+    program = parse(BASE + VIEWS)
+    data, report = biped.preview(program)
+    made = spriting.sprites(program, data, report, tmp_path / "s", blender="blender", only=["attack"])
+    manifest = json.loads((tmp_path / "s" / "sprites.json").read_text())
+    assert {s["sheet"] for s in manifest["sheets"]} == {"attack"} and manifest["missing"] == ["idle", "walk", "death"]
+    # One row for each direction and one column for each moment, with the body in all of them.
+    with Image.open(made["look"]) as look:
+        rows = [np.asarray(row) for row in np.array_split(np.asarray(look), 8)]
+        assert look.width % 10 == 0 and all((row != spriting.BACKDROP).any(axis=2).any(axis=0).sum() >= 10 * 20 for row in rows)
+    with pytest.raises(ValueError, match="no sheet jump; it has idle, walk, attack, death"):
+        spriting.sprites(program, data, report, tmp_path / "s", blender="blender", only=["jump"])
+
+
+def test_a_card_without_vulkan_gets_opengl(tmp_path, blender, monkeypatch):
+    program = parse('asset 1 bolt "A bolt"\npart emblem static - - bolt #FFCC33\ncamera 0 100 1.2 1.2 outline 2\n')
+    data, report = emblem.preview(program)
+    render, asked = spriting.subprocess.run, []
+
+    def run(command, **options):
+        asked.append(command[command.index("--gpu-backend") + 1])
+        return render(command, **options) if asked[-1] == "opengl" else subprocess.CompletedProcess(command, 1, "", "no Vulkan here")
+
+    monkeypatch.setattr(spriting.sys, "platform", "linux")
+    monkeypatch.setattr(spriting.subprocess, "run", run)
+    assert spriting.sprites(program, data, report, tmp_path / "s", blender="blender")["sheets"] == 1 and asked == ["vulkan", "opengl"]
+    monkeypatch.setattr(spriting.subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 1, "", "out of memory"))
+    with pytest.raises(ValueError, match="out of memory"):
+        spriting.sprites(program, data, report, tmp_path / "s", blender="blender")
+
+
 def test_a_camera_without_a_size_fits_every_action(tmp_path, blender):
     fitted = VIEWS.replace("camera 30 40 6 6 up 0.8", "camera 30 40")
     program = parse(BASE + fitted)

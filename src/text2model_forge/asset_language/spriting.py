@@ -13,9 +13,12 @@ import json
 import math
 import shutil
 import subprocess
+import sys
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageFilter
 
 from ..paths import resource_root
@@ -29,6 +32,7 @@ TURNS = {1: ("south",), 4: ("south", "east", "north", "west"), 8: tuple(YAW)}
 TRAVEL = ("walk", "run", "march")
 OUTLINE = (26, 18, 16)
 VISIBLE = 8
+BACKDROP = (58, 56, 46)  # behind a quick look
 
 
 def times(phase: dict, sheet: Sheet) -> list[float]:
@@ -183,9 +187,36 @@ def _body(joints: dict) -> dict:
     return {"body_m": height, "proportions": {"head": round(1 - joints["neck"][0] / height, 4), "shoulders": round(2 * joints["shoulder"][0] / height, 4)}}
 
 
-def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender: Path | None = None) -> dict:
-    """Render and pack `model`, which was compiled from `program`. `out` must be new or a folder this command made."""
+def _look(out: Path, sheets: list[dict]) -> Path:
+    """One picture of these sheets: a row for each direction, the frames side by side with the feet on one line."""
+    rows = []
+    for sheet in sheets:
+        cells = np.array([[*cell[:4], *map(round, cell[4:])] for cell in sheet["cells"]])
+        left, above = cells[:, 4].max(), cells[:, 5].max()
+        size = int(left + (cells[:, 2] - cells[:, 4]).max()), int(above + (cells[:, 3] - cells[:, 5]).max())
+        row = Image.new("RGB", (size[0] * len(cells), size[1]), BACKDROP)
+        with Image.open(out / sheet["file"]) as image:
+            for i, (x, y, width, height, foot, ground) in enumerate(cells.tolist()):
+                frame = image.crop((x, y, x + width, y + height)).convert("RGBA")
+                row.paste(frame, (i * size[0] + int(left) - foot, int(above) - ground), frame)
+        rows.append(row)
+    picture, y = Image.new("RGB", (max(r.width for r in rows), sum(r.height for r in rows)), BACKDROP), 0
+    for row in rows:
+        picture.paste(row, (0, y))
+        y += row.height
+    picture.save(out / "look.png")
+    return out / "look.png"
+
+
+def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender: Path | None = None, only: Sequence[str] = ()) -> dict:
+    """Render and pack `model`, which was compiled from `program`. `out` must be new or a folder this command made.
+
+    `only` names the sheets to render while an action is worked on. The manifest then says that the others are missing."""
     job = plan(program, report)
+    if unknown := sorted(set(only) - {entry["name"] for entry in job}):
+        raise ValueError(f"the program has no sheet {', '.join(unknown)}; it has {', '.join(entry['name'] for entry in job)}")
+    missing = [entry["name"] for entry in job if only and entry["name"] not in only]
+    job = [entry for entry in job if entry["name"] not in missing]
     settings, camera = resolve_settings(), program.camera
     manifest = out / "sprites.json"
     # The manifest comes last. After a failure, the job and the model tell whose folder it is.
@@ -214,10 +245,15 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     from .build_review import _blender
 
     script = resource_root() / "blender" / "render_program_sprites.py"
-    done = subprocess.run(
-        [str(blender or _blender()), "-b", "--factory-startup", "--python-exit-code", "1", "-P", str(script), "--", str(out.resolve())],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=settings.get("sprites.timeout_seconds"),
-    )
+    # A Mac has only Metal.
+    for graphics in [[]] if sys.platform == "darwin" else [["--gpu-backend", name] for name in settings.get("sprites.graphics")]:
+        done = subprocess.run(
+            [str(blender or _blender()), "-b", *graphics, "--factory-startup", "--python-exit-code", "1", "-P", str(script), "--", str(out.resolve())],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=settings.get("sprites.timeout_seconds"),
+        )
+        # After its first picture a failure has another reason.
+        if not done.returncode or any((out / "frames").glob("*")):
+            break
     (out / "render.log").write_text(done.stdout + done.stderr, encoding="utf-8")
     if done.returncode:
         raise ValueError(f"Blender failed, see {out / 'render.log'}: {(done.stderr or done.stdout).strip()[-300:]}")
@@ -268,9 +304,10 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         "schema_version": 2, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(),
         "status": "needs_review", "blender": seen["blender"], "pixels_per_metre": camera.pixels, "elevation": camera.elevation,
         # Without the weapon, for a name plate or a health bar.
-        **(_body(report["joints"]) if "joints" in report else {}), "sheets": sheets,
+        **(_body(report["joints"]) if "joints" in report else {}), **({"missing": missing} if missing else {}), "sheets": sheets,
     }
     manifest.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     # The sheets hold every finished frame. The raw ones take hundreds of megabytes for one fighter.
     shutil.rmtree(out / "frames")
-    return {k: v for k, v in result.items() if k != "sheets"} | {"sheets": len(sheets), "manifest": str(manifest)}
+    look = {"look": str(_look(out, sheets))} if only else {}
+    return {k: v for k, v in result.items() if k != "sheets"} | {"sheets": len(sheets), "manifest": str(manifest), **look}
