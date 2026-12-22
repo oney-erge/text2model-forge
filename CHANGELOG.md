@@ -17,6 +17,20 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **Fighters and sets from words.** The asset language has `style`, `sculpt`, `landmark`, `picture`, `place`,
+  `scatter` and `include`. `program sculpt` draws each part with the local image model and models it with TripoSG 1.5B on an 8 GB
+  card. `program preview --armour|--diorama PROGRAM --art FOLDER` measures the body's joints, paints it with its own
+  drawings, binds it and animates it. The GLB uses an ordinary texture.
+- **Armed combat for the armour kit.** Lighter and larger bodies, bows and off-hand weapons, eleven named strikes
+  (`strike PHASE NAME`), `march`, `stagger`, block, hit, shoot and fall, with the contact time of every attack in the
+  report. New `--diorama` and `--emblem` kits build a set or an icon from code.
+- **Game sprites from a program.** `camera` and `sheet` lines with `program sprites` render one, four or eight
+  directions in Blender and pack sheets with pivots, contact frames and launch points.
+- **[Gaps](docs/gaps.md)** lists everything one full production run was missing, what was changed and what is open.
+- Binding with volume weights takes seconds instead of minutes on the CPU (Dijkstra on the solid cells, equal results).
+- **TripoSG is no longer cleared for release by itself.** One source file every run uses carries the Tencent Hunyuan
+  Community License, so the candidate and worker are `review_required`.
+
 - **The run checklist now steers the whole run.** Requirements keep positions ("on the front", "around the middle"),
   your words correct the model's list, and two system rows (one object, nothing floating) are added. The judge no longer
   sees the whole brief, counts by locating parts, judges small colors and materials on a crop, and keeps verdicts per

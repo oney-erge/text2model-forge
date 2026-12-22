@@ -8,6 +8,9 @@ import sys
 from pathlib import Path
 
 
+KITS = ("armour", "diorama", "emblem")
+
+
 def _reference_options(parser):
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--source", type=Path, help="static GLB, requires --image")
@@ -106,6 +109,22 @@ def register(subparsers) -> None:
     construct.add_argument("--comfy-url", help="numeric loopback ComfyUI endpoint, default from local settings")
     construct.add_argument("--dry-run", action="store_true", help="write the local request without submitting it")
     construct.add_argument("--out", type=Path, required=True)
+    carve = verbs.add_parser("sculpt", help="draw and model the sculpted parts of a program with local models")
+    carve.add_argument("program", type=Path)
+    carve.add_argument("--part", action="append", help="only this part, repeatable")
+    carve.add_argument("--stop-after", choices=("drawing", "geometry"), default="geometry")
+    carve.add_argument("--tries", type=int, default=0, metavar="N", help="only draw N seeds from the program's up, to pick one")
+    carve.add_argument("--comfy-url", help="numeric loopback ComfyUI endpoint, default from local settings")
+    carve.add_argument("--dry-run", action="store_true", help="show the prompts and settings without using the GPU")
+    carve.add_argument("--out", type=Path, required=True, help="folder that caches one subfolder per part")
+    draw = verbs.add_parser("sprites", help="render a program's camera and sheet lines to directional game sprites")
+    draw.add_argument("program", type=Path)
+    kit = draw.add_mutually_exclusive_group(required=True)
+    for name in KITS:
+        kit.add_argument(f"--{name}", action="store_true", help=f"compile with the {name} kit first, as preview does")
+    draw.add_argument("--art", type=Path, help="sculpted parts from program sculpt")
+    draw.add_argument("--blender", type=Path, help="Blender executable, default from the configured worker")
+    draw.add_argument("--out", type=Path, required=True, help="folder for the model, frames, sheets and sprites.json")
     camera = verbs.add_parser("propose-view", help="generate an extra view with local Qwen Image Edit")
     camera.add_argument("construction", type=Path)
     camera.add_argument("--view", choices=("right", "left", "back"), required=True)
@@ -335,6 +354,9 @@ def register(subparsers) -> None:
             kits.add_argument("--flight", action="store_true", help="animate the experimental winged quadruped")
             kits.add_argument("--flight-base", type=Path, metavar="REST_GLB", help="reuse a referenced flight rest GLB")
             kits.add_argument("--armour", action="store_true", help="build with the armoured biped kit")
+            command.add_argument("--art", type=Path, help="sculpted parts from program sculpt, in place of the kit's shapes")
+            kits.add_argument("--diorama", action="store_true", help="build a still set: ground, road, forest, camp and gatehouse")
+            kits.add_argument("--emblem", action="store_true", help="build one object for an icon, pickup or projectile")
             kits.add_argument("--robed", type=Path, metavar="HEAD_DATA", help="build a robed adult with a pinned head mesh")
         if verb in ("preview", "execute"):
             command.add_argument("--out", type=Path, required=True, help="new GLB preview")
@@ -427,6 +449,23 @@ def draft_program(request: str, backend: str = "generic", *, static: bool = Fals
     if backend == "blockout":
         preview(doc)
     return doc
+
+
+def _kit(program, args):
+    """Compile with the chosen kit, from its own shapes or from sculpted parts."""
+    if args.armour and args.art:
+        from .embody import preview
+
+        return preview(program, args.art)
+    if args.armour:
+        from .biped import preview
+    elif args.diorama:
+        from .diorama import preview
+
+        return preview(program, args.art)
+    else:
+        from .emblem import preview
+    return preview(program)
 
 
 def _run(args):
@@ -604,6 +643,16 @@ def _run(args):
 
         return generate_construction(read(args.program), args.out, seed=args.seed,
                                      comfy_url=args.comfy_url, dry_run=args.dry_run)
+    if args.verb == "sculpt":
+        from .sculpting import sculpt
+
+        return sculpt(read(args.program), args.out, parts=args.part, stop_after=args.stop_after, comfy_url=args.comfy_url,
+                      dry_run=args.dry_run, tries=args.tries)
+    if args.verb == "sprites":
+        from .spriting import sprites
+
+        program = read(args.program)
+        return sprites(program, *_kit(program, args), args.out, blender=args.blender)
     if args.verb == "reconstruct":
         from .local_reconstruction import reconstruct
 
@@ -883,11 +932,11 @@ def _run(args):
             data, report = humanoid(program, args.body, carry=args.carry)
             _write(args.out, data)
             return report
-        if program.anatomy and not (args.flight or args.flight_base or args.robed or args.armour):
+        if program.anatomy and not (args.flight or args.flight_base or args.robed or args.armour or args.diorama or args.emblem):
             from .anatomy_motion import build
             return build(program, args.out, glb_only=True)
         backend = ("flight" if args.flight or args.flight_base else "robed" if args.robed
-                   else "armour" if args.armour else "blockout")
+                   else "armour" if args.armour else "diorama" if args.diorama else "emblem" if args.emblem else "blockout")
         program.require_unscored(backend)
         if args.robed:
             from .robed import build
@@ -901,14 +950,15 @@ def _run(args):
             data, report = preview(program, args.flight_base.read_bytes())
             _write(args.out, data)
             return report
-        if args.flight:
-            from .flight import preview
-        elif args.armour:
-            from .biped import preview
+        if any(getattr(args, name) for name in KITS):
+            data, report = _kit(program, args)
         else:
-            from .blockout import preview
+            if args.flight:
+                from .flight import preview
+            else:
+                from .blockout import preview
 
-        data, report = preview(program)
+            data, report = preview(program)
     else:
         binding = BINDING.validate_json(args.binding.read_bytes())
         patch = parse_patch(args.patch.read_text(encoding="utf-8-sig")) if args.patch else None

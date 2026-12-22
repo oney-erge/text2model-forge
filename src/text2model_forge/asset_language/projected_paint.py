@@ -1,0 +1,207 @@
+"""Paint a reconstructed mesh with the drawings it came from.
+
+Surfaces a drawing shows use that drawing as their texture. The rest, mostly the sides, take the colour
+of the painted surface around them and store it in small cells of the same texture. The result is one
+ordinary textured mesh, which needs no special shader.
+"""
+
+from __future__ import annotations
+
+import io
+from dataclasses import dataclass
+
+import numpy as np
+from PIL import Image
+
+CELL = 4  # pixels along one side of a cell, which holds one triangle
+
+
+@dataclass(frozen=True)
+class Coat:
+    """A texture and the mesh corners that read it. `source` names the original vertex of every new one."""
+
+    source: np.ndarray
+    faces: np.ndarray
+    uv: np.ndarray
+    image: Image.Image
+    report: dict
+
+
+def _sample(image, x, y):
+    h, w = image.shape[:2]
+    x, y = np.clip(x, 0, w - 1.001), np.clip(y, 0, h - 1.001)
+    i, j = x.astype(int), y.astype(int)
+    a, b = (x - i)[:, None], (y - j)[:, None]
+    return (image[j, i] * (1 - a) + image[j, i + 1] * a) * (1 - b) + (image[j + 1, i] * (1 - a) + image[j + 1, i + 1] * a) * b
+
+
+def normals(vertices, faces):
+    corner = vertices[faces]
+    flat = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
+    total = np.zeros_like(vertices)
+    for i in range(3):
+        np.add.at(total, faces[:, i], flat)
+    return total / np.maximum(np.linalg.norm(total, axis=1, keepdims=True), 1e-12)
+
+
+@dataclass(frozen=True)
+class _View:
+    colour: np.ndarray
+    trust: np.ndarray
+    overlap: float
+    at: np.ndarray  # pixel of every vertex
+    picture: np.ndarray  # paint grown past its outline, so filtering never reads the backdrop
+
+
+def _view(vertices, faces, facing, image, side, mirrored):
+    """What one drawing says about every vertex. `side` is +1 for the front and -1 for the back."""
+    from scipy.ndimage import binary_erosion, distance_transform_edt
+
+    from .appearance_audit import _first_hit
+
+    rgba = np.asarray(image.convert("RGBA"), np.float32)
+    if mirrored:
+        rgba = rgba[:, ::-1]
+    h, w = rgba.shape[:2]
+    x = side * vertices[:, 0]
+    low, high = x.min(), x.max()
+    y0, y1 = vertices[:, 1].min(), vertices[:, 1].max()
+    px = (x - low) / (high - low) * (w - 1)
+    py = (y1 - vertices[:, 1]) / (y1 - y0) * (h - 1)
+    depth = side * vertices[:, 2]
+    nearest, _, _ = _first_hit(np.column_stack([px, py]), depth, faces, (h, w))
+    drawn = rgba[:, :, 3] >= 200
+    body = np.isfinite(nearest)
+    overlap = float((drawn & body).sum() / max(1, (drawn | body).sum()))
+    # The rim of a drawing carries backdrop light, so paint starts a few pixels inside it.
+    inside = binary_erosion(drawn, iterations=max(2, round(0.004 * h)))
+    if not inside.any():
+        raise ValueError("the drawing is empty")
+    seen = depth >= nearest[np.clip(np.rint(py).astype(int), 0, h - 1), np.clip(np.rint(px).astype(int), 0, w - 1)] - 0.012 * (y1 - y0)
+    facing = np.clip((side * facing[:, 2] - 0.12) / 0.5, 0, 1)
+    cover = _sample(inside[:, :, None].astype(float), px, py)[:, 0]
+    rows, columns = distance_transform_edt(~inside, return_distances=False, return_indices=True)
+    grown = rgba[rows, columns, :3]
+    return _View(_sample(grown, px, py), facing * seen * cover, overlap, np.column_stack([px, py]), grown)
+
+
+def _spread(faces, colour, trust):
+    """Let colour run along the surface into vertices no drawing shows. Observed paint stays as drawn."""
+    from scipy.sparse import coo_matrix, diags
+
+    n = len(colour)
+    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    graph = coo_matrix((np.ones(2 * len(edges)), (np.r_[edges[:, 0], edges[:, 1]], np.r_[edges[:, 1], edges[:, 0]])), shape=(n, n)).tocsr()
+    graph.data[:] = 1
+    graph = diags(1 / np.maximum(np.asarray(graph.sum(axis=1)).ravel(), 1)) @ graph
+    hold = np.clip(trust / 0.5, 0, 1)[:, None]
+    drawn = colour.copy()
+    for _ in range(24):
+        colour = hold * drawn + (1 - hold) * (graph @ colour)
+    return colour
+
+
+def paint(vertices, faces, front: Image.Image, back: Image.Image | None) -> Coat:
+    """Texture a mesh that was reconstructed from `front`. Without a back, as on flat equipment, the front is used twice."""
+    from scipy.spatial import cKDTree
+
+    facing = normals(vertices, faces)
+    views = [_view(vertices, faces, facing, front, 1, False)]
+    report = {"front_overlap": round(views[0].overlap, 4)}
+    if back is None:
+        views.append(_view(vertices, faces, facing, front, -1, True))
+    else:
+        # A model sometimes draws the back as a mirror image. The body's own outline says which way it goes.
+        options = [_view(vertices, faces, facing, back, -1, flip) for flip in (False, True)]
+        flip = int(options[1].overlap > options[0].overlap + 0.004)
+        views.append(options[flip])
+        report.update(back_overlap=round(options[flip].overlap, 4), back_mirrored=bool(flip))
+    colour = sum(v.colour * v.trust[:, None] for v in views)
+    total = sum(v.trust for v in views)
+    known = total > 0.25
+    if known.sum() < 0.15 * len(vertices):
+        raise ValueError("the drawings do not cover the mesh")
+    colour[known] /= total[known, None]
+    if not known.all():
+        near, index = cKDTree(vertices[known]).query(vertices[~known], k=min(6, int(known.sum())))
+        near, index = near.reshape(len(near), -1), index.reshape(len(index), -1)
+        weight = 1 / np.maximum(near, 1e-5) ** 2
+        colour[~known] = np.einsum("ij,ijk->ik", weight / weight.sum(axis=1, keepdims=True), colour[known][index])
+    colour = np.clip(_spread(faces, colour, total), 0, 255)
+    report["painted_fraction"] = round(float(known.mean()), 4)
+    return _atlas(vertices, faces, views, colour, report)
+
+
+def _atlas(vertices, faces, views, colour, report):
+    trust = np.stack([v.trust[faces].min(axis=1) for v in views])
+    best = trust.argmax(axis=0)
+    drawn = trust.max(axis=0) > 0.3
+    heights = [v.picture.shape[0] for v in views]
+    widths = [v.picture.shape[1] for v in views]
+    blank = np.flatnonzero(~drawn)
+    height = max(256, *heights)
+    # Neighbouring triangles get neighbouring cells, so a blurred lookup still reads a related colour.
+    centre = vertices[faces[blank]].mean(axis=1)
+    order = np.lexsort((np.arctan2(centre[:, 2], centre[:, 0]), np.floor(centre[:, 1] / max(1e-9, np.ptp(vertices[:, 1])) * 64))) if len(blank) else blank
+    blank = blank[order]
+    rows = height // CELL
+    columns = int(np.ceil(len(blank) / rows))
+    width = sum(widths) + columns * CELL
+    image = np.zeros((height, width, 3), np.float32)
+    source, corner, uv, count = [], np.zeros_like(faces), [], 0
+    left = 0
+    for k, view in enumerate(views):
+        h, w = view.picture.shape[:2]
+        image[:h, left:left + w] = view.picture
+        image[h:, left:left + w] = view.picture[-1:]
+        mine = drawn & (best == k)
+        used, inverse = np.unique(faces[mine], return_inverse=True)
+        corner[mine] = inverse.reshape(-1, 3) + count
+        source.append(used)
+        uv.append((view.at[used] + 0.5 + (left, 0)) / (width, height))
+        count += len(used)
+        left += w
+    if len(blank):
+        i, j = np.divmod(np.arange(len(blank)), rows)
+        origin = np.column_stack([left + i * CELL, j * CELL])
+        three = colour[faces[blank]]
+        y, x = np.mgrid[0:CELL, 0:CELL]
+        a, b = x / (CELL - 2), y / (CELL - 2)
+        block = np.clip(three[:, 0, None, None] * (1 - a - b)[None, ..., None] + three[:, 1, None, None] * a[None, ..., None]
+                        + three[:, 2, None, None] * b[None, ..., None], 0, 255)
+        # Beyond its own corners a cell repeats its nearest colour instead of running past it.
+        low, high = three.min(axis=1)[:, None, None], three.max(axis=1)[:, None, None]
+        image[origin[:, 1, None, None] + y, origin[:, 0, None, None] + x] = np.clip(block, low, high)
+        spots = np.array([(0.5, 0.5), (CELL - 1.5, 0.5), (0.5, CELL - 1.5)])
+        corner[blank] = np.arange(3 * len(blank)).reshape(-1, 3) + count
+        source.append(faces[blank].ravel())
+        uv.append(((origin[:, None] + spots) / (width, height)).reshape(-1, 2))
+    source = np.concatenate(source)
+    report = {**report, "drawn_faces": round(float(drawn.mean()), 4), "texture": [width, height]}
+    return Coat(source, corner, np.concatenate(uv), Image.fromarray(np.rint(image).astype(np.uint8)), report)
+
+
+def paint_mesh(scene, node, vertices, coat: Coat, extra=None, name=None):
+    """Attach a painted mesh to a node and return its index, so copies can share it."""
+    stream = io.BytesIO()
+    coat.image.save(stream, "PNG", optimize=True)
+    texture = scene.image(stream.getvalue(), "image/png")
+    owner = scene.doc["nodes"][scene.ids[node]]["extras"]["part_id"]
+    index = len(scene.doc["meshes"])
+    scene.bindings[owner].append({"node": node, "mesh": index, "primitive": 0, "finish": "painted"})
+    scene.doc["nodes"][scene.ids[node]]["mesh"] = index
+    scene.doc["materials"].append({"name": name or node + "_paint", "pbrMetallicRoughness": {
+        "baseColorTexture": {"index": texture}, "metallicFactor": 0.0, "roughnessFactor": 0.75}})
+    scene.doc["meshes"].append({"name": node, "primitives": [{
+        "attributes": {
+            "POSITION": scene.store(vertices[coat.source], "VEC3", 34962), "NORMAL": scene.store(_shared_normals(vertices, coat), "VEC3", 34962),
+            "TEXCOORD_0": scene.store(coat.uv, "VEC2", 34962), **(extra or {}),
+        },
+        "indices": scene.store(coat.faces.ravel(), "SCALAR", 34963, 5125), "material": len(scene.doc["materials"]) - 1, "extras": {"part_id": owner},
+    }]})
+    return index
+
+
+def _shared_normals(vertices, coat):
+    """Smooth normals across the corners that the texture split."""
+    return normals(vertices, coat.source[coat.faces])[coat.source]

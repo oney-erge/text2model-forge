@@ -1,0 +1,238 @@
+# Gaps found while producing a full game set
+
+On 21 December 2026 the language was used for a complete job for the first time: seven animated fighters, a battlefield, a gatehouse in three states and eight icons for a mobile strategy game, on one 8 GB laptop card. This page lists everything that was missing or wrong, what was changed in this repository, and what still needs work. It is written for the next person or agent who picks one up.
+
+Rules for working on this list:
+
+- Fix the shared cause in the engine or the language. Do not add a script, a prompt exception or a branch for one asset.
+- A gap closes with a test that fails without the fix, and with rendered pictures when it is about shape or motion.
+- Keep the number when a gap is solved, so other pages can link to it. Order of work belongs in the [plan](plan.md).
+
+Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed, not a guess.
+
+## What to do next
+
+| Order | Gap | Why first |
+| --- | --- | --- |
+| 1 | [G1](#g1-the-only-open-image-to-3d-model-that-fits-8-gb-has-a-licence-limit) Licence of the geometry step | It decides where results may be released |
+| 2 | [G9](#g9-bodies-have-no-hands-that-open-or-hold) Hands | The most visible flaw at close range |
+| 3 | [G5](#g5-surfaces-neither-drawing-shows) Sides without paint | Limits use beyond small sprites |
+| 4 | [G13](#g13-attacks-come-from-hand-written-curves) Motion from words | Every new attack still needs code |
+| 5 | [G11](#g11-no-check-looks-at-a-generated-picture-or-fighter) Automatic review | People still look at every picture |
+
+## From words to shape
+
+### G1. The only open image-to-3D model that fits 8 GB has a licence limit
+
+**Status: Open. Needs a decision by a person.**
+
+- **Seen:** the registry called TripoSG 1.5B plain MIT and cleared it for release. Its weights and most of its code are MIT. The file every run uses, `triposg/models/transformers/triposg_transformer.py`, carries the Tencent Hunyuan Community License. That territory excludes the European Union, and section 5(c) covers outputs. `triposg/LICENSE` holds similar terms for the FlashVDM decoder, which the worker never calls.
+- **Done:** the candidate and worker are now `review_required`, the notes name the file, and `test_manifests.py` holds the stricter value.
+- **Still open:** pick one of these.
+  1. Write the transformer again from the paper and from diffusers' own Apache-2.0 blocks, without using the Tencent file, load the MIT weights and compare outputs on fixed seeds.
+  2. Qualify another small model whose code and weights are both permissive.
+  3. Accept the territory limit for a given release and record it in its lineage.
+
+### G2. No route from words to a fighter that looks drawn
+
+**Status: Closed.**
+
+- **Seen:** the armour kit builds every shape from code. The results were clean but looked like toys, and more code per creature did not change that. The reference route (`construct`, `reconstruct`, `build-reference`) needs about 24 GB, gated weights and many manual steps.
+- **Done:** the language has `style`, `sculpt` and `landmark`. `program sculpt` draws and models each part with local models and `program preview --art` compiles them with the same slots, strikes and timing as before. Code: `sculpting.py`, `embody.py`, `projected_paint.py`. Tests: `test_sculpted_fighter.py`.
+
+### G3. Generated parts had no size, grip or shared look
+
+**Status: Closed.**
+
+- **Seen:** a picture has no scale. Swords came out as long as their owner, hands held blades, and each part had its own painting style.
+- **Done:** `sculpt` takes metres, `grip` and `roll`. `style` is one line for the whole program.
+- **Watch for:** `style` reaches weapons and trees too. With "big hands and feet" in it, every shield was drawn with a person behind it. Words about bodies belong in the body's own line. The docs say so, but nothing checks it.
+
+### G4. The style line could not be shared between programs
+
+**Status: Closed.**
+
+- **Seen:** seven fighters and a set need the same `style` text, copied into every file. One edit means eight edits and eight chances to drift.
+- **Done:** `include "FILE"` puts the lines of another file in place. The revision covers the lines themselves, so moving them to a shared file changes nothing and needs no new drawings. Pasted source in Studio cannot include files.
+
+### G5. Surfaces neither drawing shows
+
+**Status: Partly closed.**
+
+- **Seen:** TripoSG returns shape without colour. Painting each vertex gave soft, blurry results on large objects: 60,000 faces on a 7 m building leave about 5 cm between samples. It also needed a special shader in every engine.
+- **Done:** the front and back drawings are now the texture itself, and what they do not show is stored in small cells of the same picture. The GLB is ordinary and needs no custom shader.
+- **Still open:** the sides only repeat the colours around them. Their share is `1 - drawn_faces` in the report. A third drawing from the side, or the existing `propose-view` and `multiview_fit.py` steps, could supply real paint. There is no clean UV layout, so the texture is hard to edit by hand.
+
+### G6. A single picture can disagree with the shape
+
+**Status: Partly closed.**
+
+- **Seen:** the back view is sometimes drawn as a mirror image of the front, and the outline of the drawn back never matches the model exactly.
+- **Done:** the painter compares both directions with the body's outline and reports `front_overlap`, `back_overlap` and `back_mirrored`.
+- **Still open:** no local correction of misaligned paint. `multiview_fit.fit_multiview` already moves pictures onto shapes for the reference route and could be reused.
+
+### G7. Specks of backdrop become objects
+
+**Status: Closed.**
+
+- **Seen:** a gap of a few pixels inside a closed fist kept its green backdrop. The geometry model turned it into a dagger. The old test only looked for strong backdrop colour and missed washed-out pink.
+- **Done:** `close_gaps` compares hue and ignores strength. Dark cloth of a similar hue stays. A test covers both.
+
+### G8. Meshes are heavy and have no lower levels of detail
+
+**Status: Open.**
+
+- **Seen:** the extractor returns about 1.2 million faces for a body. They are reduced to 120,000 (`[sculpt].body_faces`). That is right for baking sprites and far too much for hundreds of real-time characters.
+- **Suggested:** connect the existing retopology workers, bake the drawings onto the new surface, and write two or three levels into one file.
+
+## Rig and motion
+
+### G9. Bodies have no hands that open or hold
+
+**Status: Open.**
+
+- **Seen:** the drawing asks for closed fists, because open hands came out with fused or missing fingers. The weapon's grip passes through the fist instead of being wrapped by it. No sculpted body can point, throw or let go.
+- **Suggested:** replace the generated hand with the editable hand of the character route (`anatomical_hand.py`, `grasp.py`), scaled to the measured wrist and painted from the drawing.
+
+### G10. Joint finding was trained on ordinary people
+
+**Status: Closed for upright bodies with two arms and two legs. Open for everything else.**
+
+- **Seen:** the pose detector failed on closed helmets and goblins.
+- **Done:** `embody.measure` reads joints from cross-sections of the A-pose. It has no training data and works on helmets, goblins and ogres. `landmark` lines correct it. A body whose arms touch it is refused with a reason.
+- **Found later and fixed:** the body's middle line came from the median vertex. Generated meshes put more vertices on the detailed side, so whole skeletons sat 6 to 11 cm off centre and the weight solver treated a hand as part of the hip. The middle now comes from cross-sections, which do not depend on mesh density.
+- **Still open:** four legs, wings and tails. `anatomy.py` can describe them, but nothing measures them from a generated mesh.
+
+### G11. No check looks at a generated picture or fighter
+
+**Status: Open.**
+
+- **Seen:** the command reports `needs_review` for everything. A wrong drawing (a person behind a shield, red skin, a string on a bare bow) is only caught when someone looks.
+- **Suggested:** run the local reviewer model on each drawing with questions made from the part's own words, before any time is spent on geometry. Then render eight directions of each phase and check for detached pieces, stretched skin and feet below the ground.
+
+### G12. The weight solver was slow and leaked across gaps
+
+**Status: Closed.**
+
+- **Seen:** binding one body took 280 s on the CPU. 240 s went into `geodesic_field`, which swept the whole voxel box about ninety times for each of twenty joints. A first separate solver written for sculpted bodies was faster, but pulled the skirt and belt pouch along with the hands.
+- **Done:** distances come from Dijkstra's method on the solid cells only, equal to the old ones bit for bit. A whole fighter now compiles in about 15 s. The separate solver was deleted: `solve_weights` was taken out of `bind_skin`, and sculpted bodies use it with `volume-local`. The leaks went away. Blender's Python has no SciPy and keeps the slow path.
+
+### G13. Attacks come from hand-written curves
+
+**Status: Partly closed.**
+
+- **Seen:** the weapon chose one of five attacks and a program could not ask for another. There was no way to show a fighter losing balance, and the old walk took small stiff steps.
+- **Done:** `strike PHASE NAME` offers eleven attacks. `stagger` and `march` are new actions. Sculpted bodies have a waist, and the hips lead the shoulders. All of it is solved from targets for hands and feet, so one attack fits a goblin and an ogre.
+- **Still open:** every attack is a list of poses in `combat.py`. A new one needs code. Two better ways: let a program write the poses itself (`key PHASE TIME hand right X Y Z ...`), or let a motion model propose them and keep the solver for contact. The learned models described in the plan do not make armed attacks yet. Authored `motion` and `beat` lines also do not drive this kit.
+
+### G14. No cloth on sculpted bodies
+
+**Status: Open.**
+
+- **Seen:** capes are refused. Skirts and tabards are part of the body's surface and bend with the thighs like rubber.
+- **Suggested:** generate the cape as its own `cloth` part and hang it on the existing cape joints.
+
+### G15. Fighters do not react to each other
+
+**Status: Open.**
+
+- **Seen:** a strike ends where its curve ends, whether or not something is there. Contact time is reported (`contact_s`), so a game can line up effects, but shields do not move on impact.
+
+### G25. Skin over a wrist was twisted like a rigid part
+
+**Status: Closed.**
+
+- **Seen:** the armour kit's hands are rigid pieces, so its attacks turn them by as much as 170 degrees. On a sculpted body the skin between hand and forearm collapsed into a thin strand.
+- **Done:** a sculpted fist stops at what a wrist can do, and the weapon turns inside the fist for the rest. Aim and contact stay the same. Tests cover both.
+- **Still open:** the handle can slide a little inside the fist at the extremes. G9 would hide that.
+
+### G26. A shield sat at a guessed distance from the arm
+
+**Status: Closed.**
+
+- **Seen:** fists went through the shield on wide bodies, and it floated on thin ones.
+- **Done:** the compiler measures the forearm and fist and moves the shield out until its inner side is clear.
+
+## Sets and pictures
+
+### G16. A set could only hold shapes from code
+
+**Status: Closed.**
+
+- **Seen:** the diorama kit had one kind of forest and one camp.
+- **Done:** any static part can be sculpted and then placed with `place` or `scatter`. Copies share one mesh. `picture ... surface` paints the ground, and the road is blended into it. Code: `scenery.py`. Tests: `test_scenery.py`.
+
+### G17. A set is always one straight road
+
+**Status: Open.**
+
+- **Seen:** the ground is a fixed 12 by 38 m strip and the road's path is a formula in `diorama.py`.
+- **Suggested:** `size WIDTH LENGTH` and `path road X Z X Z ...` in the language, with `scatter` measuring from that path.
+
+### G18. No way to make a damaged version of the same building
+
+**Status: Open.**
+
+- **Seen:** intact, damaged and destroyed gatehouses are three drawings from similar words and the same seed. They resemble each other, but towers and doors do not line up exactly.
+- **Suggested:** a `variant` line that sends the first drawing through the local image editor already used by `propose-view`, then models the edited picture.
+
+### G27. Things are drawn with what usually comes with them
+
+**Status: Closed for bows. Open in general.**
+
+- **Seen:** a bow always came with a string and an arrow, whatever the words said. Asking for "a bare stave" or "a crescent of wood" gave horns and scythes. A "tower shield" came with a tower, and some shields came with a warrior behind them. The drawing model takes no negative prompt.
+- **Done:** a `recurve` part is drawn as an ordinary bow. `without_lines` then removes everything thinner than a stave, and the kit adds its own string and arrow, which move.
+- **Still open:** the general form is choosing one object out of a drawing by name. A local segmentation model could cut out "the shield" and drop the rest. Until then, describe the look and avoid names that carry a scene with them.
+
+### G28. A repeating surface has marks that show the repeat
+
+**Status: Open.**
+
+- **Seen:** `picture ... surface` is asked for an even spread, but one leaf, stone or cart track is enough to show every tile. Seams are blended; the content is not checked.
+- **Suggested:** measure how much one part of the tile differs from the rest and redraw above a limit, or mix two seeds with noise when the ground is painted.
+
+### G19. Seeds had to be edited by hand to compare drawings
+
+**Status: Closed.**
+
+- **Done:** `program sculpt --tries N` draws N seeds beside the chosen picture without replacing it.
+
+## Running it
+
+### G20. Setup of the small geometry model was undocumented
+
+**Status: Partly closed.**
+
+- **Seen:** the TripoSG environment had been removed, its manifest said so, and the listed requirements had never been run. No page explained how to build it.
+- **Done:** the environment was rebuilt and measured on an 8 GB card ([record](../resources/qualifications/triposg-1.5b_windows_rtx3080_laptop_8gb.json)). The exact versions are in `resources/environments`, and [setup](setup.md#triposg-on-an-8-gb-windows-card) lists every command.
+- **Still open:** the launcher does not install it. Studio does not offer `sculpt` at all; it is a command-line feature.
+
+### G21. Two large models share one small card
+
+**Status: Partly closed.**
+
+- **Seen:** the drawing model and the geometry model do not fit in 8 GB together.
+- **Done:** `sculpt` makes all drawings first. Before each model it checks the free memory, asks ComfyUI to unload if there is too little, and waits until the memory is really back. Before this, a run that reused its drawings never asked, and a run that did ask was refused two seconds too early.
+- **Still open:** each part starts a new worker process and loads the weights again. One process for all parts of a program would save most of that time.
+
+### G22. The forge ended at a GLB
+
+**Status: Closed for sprites.**
+
+- **Seen:** the older sprite renderer cannot read a program's phases or contact times. The game had its own Blender scripts for eight directions, contact frames, sheets, lights and camera, and they had to be kept in step with this repository by hand.
+- **Done:** the language has `camera` and `sheet`, and `program sprites` renders and packs. The consuming project only copies files and writes its own manifest. Code: `spriting.py` and `resources/blender/render_program_sprites.py`. Tests: `test_program_sprites.py`.
+- **Still open:** Blender starts once for each program and draws every frame of every direction, about four minutes for a fighter with seven actions in eight directions on a laptop card. Left and right views of a fighter without a shield could share frames. There are no normal maps, no shared atlas over several actions, and only one light setup.
+
+### G23. One test needed a folder outside the repository
+
+**Status: Closed.**
+
+- **Seen:** `test_direct.py::test_walking_on_the_spot...` reads `~/t2mf-native`, so it failed on other machines.
+- **Done:** it still checks how the request is read everywhere, and skips the clip itself with a reason where the exported clips are missing.
+
+### G24. The skin importer needs a newer trimesh than the package allows
+
+**Status: Open.**
+
+- **Seen:** `pyproject.toml` allows trimesh 4.4, but skin binding relies on behaviour from version 5.
+- **Suggested:** raise the lower bound, or add a test that runs on the oldest allowed version.

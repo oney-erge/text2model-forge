@@ -4,6 +4,8 @@ I want to describe a character, change its clothes or equipment and tell it how 
 
 **Start here for motion.** Use the [continuous performance editor](asset-language.md#write-one-continuous-performance) on the saved pair. Run both [the original](../examples/asset-language/performance/duel.forge) and [the opposite turn](../examples/asset-language/performance/right.forge) unchanged on each body. Keep the [four-action regression](asset-language.md#repeat-the-armed-humanoid-test), [measured baseline](design/editable-assets.md#four-action-replay) and the rejected mage, orc, surveyor and fox as controls. Reuse saved inputs for every reproducible defect. Keep the knight out of the reserved evaluation set.
 
+**Start here for generated game sets.** [Gaps](gaps.md) lists what one full production run was missing, what was changed and what is open. Its first open item, the license of the geometry step, needs a decision before release.
+
 Run the [editable sword test](asset-language.md#edit-a-sword-swing) on the same input. Change the blade elevation at the cut to 40°, rebuild from the saved skin and measure the angle on the exported animation. Compare the [grip and tip paths](design/editable-assets.md#weapon-path-and-grip) against the previous clip. Check that an unreachable grip fails before export. Repeat with the other hand and a different weapon on a new body before making this the Studio default.
 
 1. Inspect the weapon hand from the side at full reach, both feet at landing, armor at peak strain and the rear surface. Reject new wrist, cloth, sole or silhouette defects even if all automatic checks pass.

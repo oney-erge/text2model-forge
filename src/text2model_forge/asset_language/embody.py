@@ -1,0 +1,439 @@
+"""Give a kit fighter a generated body and generated equipment.
+
+The program keeps its slots, attack styles and timing. This module replaces the geometry: it measures
+the joints of a body reconstructed in an A-pose, paints it with its front and back drawings, binds it
+to the kit's joints and hands the result to the same motion solver. Lengths in metres, +Y up, +Z front.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from ..articulation.motion import dense_to_sparse
+from ..articulation.skeletons import fit_template, template
+from ..articulation.volume_weights import voxelize
+from . import biped, combat, folk
+from .armour import STEEL
+from .folk import Build
+from .kit_mesh import Scene
+from .program import Program
+from .projected_paint import paint, paint_mesh
+from .rig_import import BASIS
+from .skin_import import solve_weights
+
+SIDES = (("right", -1), ("left", 1))
+BONES = ("body", "chest", "head", *(f"{part}_{side}" for side, _ in SIDES for part in ("arm", "forearm", "hand", "thigh", "shin", "foot")))
+# The weight solver works on the humanoid template. Its finer spine folds into the kit's three trunk joints.
+TEMPLATE = {
+    "pelvis": "body", "spine_01": "body", "spine_02": "chest", "chest": "chest", "neck": "head", "head": "head",
+    "clavicle": "chest", "upper_arm": "arm", "lower_arm": "forearm", "hand": "hand", "thigh": "thigh", "calf": "shin", "foot": "foot",
+}
+# Slots a generated prop can fill and the joint that carries it.
+PROPS = {"weapon": "hand_right", "offhand": "hand_left", "bow": "hand_left", "shield": "forearm_left"}
+GRIP = combat._r(np.pi / 2 - 0.35, 0)  # the hand's frame in the forearm's: a hanging fist holds a haft level, pointing forward
+MOUNT = 1.06  # slope of a shield against the forearm that carries it
+BEND, TWIST = np.radians(45), np.radians(55)  # how far a fist follows its weapon
+
+
+@dataclass(frozen=True)
+class Joints:
+    """Measured on the body in metres and made symmetric. `landmark` lines correct them as fractions of the height."""
+
+    height: float
+    hip: float
+    hips: float
+    ankle: tuple[float, float, float]  # out, up, forward
+    chest: float
+    shoulder: tuple[float, float, float]
+    wrist: tuple[float, float, float]
+    neck: tuple[float, float]  # up, forward
+
+
+def _load(path: Path):
+    import trimesh
+
+    mesh = trimesh.load(path, force="mesh", process=False)
+    mesh.merge_vertices()
+    vertices, faces = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64)
+    # Reconstruction leaves crumbs that belong to nothing.
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]]])
+    _, label = connected_components(coo_matrix((np.ones(len(edges)), edges.T), shape=(len(vertices),) * 2), directed=False)
+    size = np.bincount(label)
+    keep = size[label] >= 0.004 * size.max()
+    faces = faces[keep[faces].all(axis=1)]
+    used, inverse = np.unique(faces, return_inverse=True)
+    return vertices[used], inverse.reshape(-1, 3)
+
+
+def _slices(vertices, faces, resolution=128):
+    """Connected cross-sections of the solid body, from the floor up: (height, [(area, centre x, centre z, left, right)])."""
+    from scipy.ndimage import label
+
+    grid = voxelize(vertices, faces, resolution, close=1)
+    solid, origin, size = grid["solid"], grid["origin"], grid["size"]
+    rows = []
+    for j in range(solid.shape[1]):
+        marks, count = label(solid[:, j, :])
+        parts = []
+        for k in range(1, count + 1):
+            i, z = np.nonzero(marks == k)
+            if len(i) < 6:
+                continue
+            x = origin[0] + (i + 0.5) * size
+            parts.append((len(i), float(x.mean()), float((origin[2] + (z + 0.5) * size).mean()), float(x.min()), float(x.max())))
+        rows.append((float(origin[1] + (j + 0.5) * size), parts))
+    return rows
+
+
+def measure(vertices, faces, height: float, hints: dict[str, tuple] | None = None):
+    """Stand the body on the floor at the given height and find its joints from its cross-sections.
+
+    An A-pose keeps each arm clear of the trunk below the armpit. That separation, not a detector
+    trained on people, locates the hands and shoulders, so it also reads goblins and ogres.
+    """
+    v = vertices - vertices.min(axis=0)
+    v = v * (height / v[:, 1].max())
+    rows = _slices(v, faces)
+    # Every slice through hands, hips or feet has its middle on the body's own axis. The median of them all ignores a
+    # quiver or a horn. Counting vertices instead would lean towards the side with the finer mesh.
+    spans = [(min(p[3] for p in parts) + max(p[4] for p in parts)) / 2 for _, parts in rows if parts]
+    axis = float(np.median(spans))
+    v[:, 0] -= axis
+    rows = [(y, [(area, x - axis, z, left - axis, right - axis) for area, x, z, left, right in parts]) for y, parts in rows]
+    arms = {}
+    for side, s in SIDES:
+        track = []
+        for y, parts in rows:
+            if not 0.18 * height < y < 0.85 * height or len(parts) < 2:
+                continue
+            outer = max(parts, key=lambda p: s * p[1])
+            trunk = max(parts, key=lambda p: p[0])
+            if outer is not trunk and s * outer[1] > 0.12 * height:
+                track.append((y, outer[1], outer[2]))
+        if len(track) < 6:
+            raise ValueError(f"the {side} arm touches the body; draw it further away")
+        # Keep the longest unbroken run, so a pouch or a spike on the hip is not taken for a hand.
+        track = np.array(track)
+        breaks = np.flatnonzero(np.diff(track[:, 0]) > 0.03 * height)
+        runs = np.split(track, breaks + 1)
+        arms[side] = max(runs, key=len)
+    bottom = np.mean([run[0, 0] for run in arms.values()])
+    armpit = np.mean([run[-1, 0] for run in arms.values()])
+    length = armpit - bottom
+    hand = 0.30 * length
+
+    def arm_at(y):
+        points = [(abs(np.interp(y, run[:, 0], run[:, 1])), np.interp(y, run[:, 0], run[:, 2])) for run in arms.values()]
+        return np.mean(points, axis=0)
+
+    wrist_y = bottom + hand
+    wrist = arm_at(wrist_y)
+    inner = arm_at(bottom + 0.75 * length)
+    # Follow the arm past the armpit to the joint inside the shoulder.
+    shoulder_y = armpit + 0.055 * height
+    slope = (inner[0] - wrist[0]) / max(1e-6, 0.75 * length - hand)
+    shoulder_x = max(0.09 * height, inner[0] + slope * (shoulder_y - (bottom + 0.75 * length)) * 0.6)
+    feet = []
+    for y, parts in rows:
+        if 0.05 * height < y < 0.16 * height:
+            for s in (-1, 1):
+                near = [p for p in parts if s * p[1] > 0.02 * height]
+                if near:
+                    best = max(near, key=lambda p: p[0])
+                    feet.append((y, abs(best[1]), best[2]))
+    if not feet:
+        raise ValueError("no separate feet; draw the legs apart")
+    feet = np.array(feet)
+    ankle = (float(np.median(feet[:, 1])), 0.075 * height, float(np.median(feet[:, 2])))
+    trunk = [max(parts, key=lambda p: p[0]) for y, parts in rows if 0.45 * height < y < 0.6 * height and parts]
+    middle = float(np.median([p[2] for p in trunk]))
+    # The neck is the narrowest slice between the shoulders and the middle of the head.
+    neck_rows = [(max(parts, key=lambda p: p[0]), y) for y, parts in rows if shoulder_y + 0.02 * height < y < 0.93 * height and parts]
+    widths = np.array([p[4] - p[3] for p, _ in neck_rows])
+    ys = np.array([y for _, y in neck_rows])
+    low = ys < shoulder_y + 0.55 * (height - shoulder_y)
+    if low.any():
+        index = int(np.flatnonzero(low)[np.argmin(widths[low])])
+        neck = (float(ys[index]), float(neck_rows[index][0][2]))
+    else:
+        neck = (0.8 * height, middle)
+    found = Joints(
+        height=height, hip=0.46 * height, hips=min(0.6 * ankle[0], 0.09 * height), ankle=ankle, chest=0.58 * height,
+        shoulder=(float(shoulder_x), float(shoulder_y), float(inner[1])), wrist=(float(wrist[0]), float(wrist_y), float(wrist[1])), neck=neck,
+    )
+    if hints:
+        unknown = set(hints) - set(Joints.__dataclass_fields__)
+        if unknown:
+            raise ValueError(f"unknown landmarks: {', '.join(sorted(unknown))}")
+        # Fractions of the height survive a change of size.
+        shapes = {"ankle": 3, "shoulder": 3, "wrist": 3, "neck": 2}
+        scaled = {k: tuple(height * x for x in ((out, up, front) if shapes[k] == 3 else (up, front))) if k in shapes else height * (out if k == "hips" else up)
+                  for k, (out, up, front) in hints.items()}
+        found = replace(found, **scaled)
+    v[:, 2] -= middle
+    shift = lambda p: (p[0], p[1], p[2] - middle)  # noqa: E731
+    return v, replace(found, ankle=shift(found.ankle), shoulder=shift(found.shoulder), wrist=shift(found.wrist), neck=(found.neck[0], found.neck[1] - middle))
+
+
+# Skeleton
+
+
+def _between(a, b):
+    a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
+    v, c = np.cross(a, b), float(np.dot(a, b))
+    k = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + k + k @ k / (1 + c)
+
+
+def build_for(joints: Joints, posture: Build) -> Build:
+    """The kit's proportions for this body, with the posture of the shape its program names.
+
+    Arms and legs are straight in an A-pose, so their middle joint is halfway."""
+    arm = np.linalg.norm(np.subtract(joints.wrist, joints.shoulder))
+    ankle = np.array([joints.ankle[0], joints.ankle[1], 0.0])
+    leg = np.linalg.norm(ankle - (joints.hips, joints.hip, 0.0)) / 2
+    return Build(
+        # Standing has the legs a little closer together than the A-pose, so the hips sit slightly higher.
+        hip=joints.ankle[1] + 2 * leg * 0.995, ankle=joints.ankle[1], leg=float(leg), hips=joints.hips,
+        shoulder=(joints.shoulder[0], joints.shoulder[1] - joints.hip), upper=float(arm * 0.5), fore=float(arm * 0.5),
+        neck=(0, joints.neck[0] - joints.hip, joints.neck[1]), step=0.9 * float(leg),
+        lean=posture.lean, sway=posture.sway,
+    )
+
+
+def _skeleton(scene, joints: Joints, build: Build):
+    """Kit joints for the body and the world transforms they have in the A-pose it was sculpted in."""
+    rise = joints.chest - joints.hip
+    scene.node("body", "body", at=(0, build.hip, 0))
+    scene.node("chest", "body", "body", (0, rise, 0))
+    scene.node("head", "head", "chest", (0, build.neck[1] - rise, build.neck[2]))
+    bind = {"body": (np.array([0, joints.hip, 0.0]), np.eye(3))}
+    bind["chest"] = (np.array([0, joints.chest, 0.0]), np.eye(3))
+    bind["head"] = (np.array([0, joints.neck[0], joints.neck[1]]), np.eye(3))
+    down = np.array([0, -1.0, 0])
+    for side, s in SIDES:
+        scene.node("thigh_" + side, "body", "body", (build.hips * s, 0, 0))
+        scene.node("shin_" + side, "body", "thigh_" + side, (0, -build.leg, 0))
+        scene.node("foot_" + side, "body", "shin_" + side, (0, -build.leg, 0))
+        hip = np.array([s * joints.hips, joints.hip, 0.0])
+        ankle = np.array([s * joints.ankle[0], joints.ankle[1], 0.0])
+        turn = _between(down, ankle - hip)
+        bind["thigh_" + side] = (hip, turn)
+        bind["shin_" + side] = ((hip + ankle) / 2, turn)
+        bind["foot_" + side] = (ankle, np.eye(3))
+        x, y = build.shoulder
+        scene.node("arm_" + side, "body", "chest", (x * s, y - rise, joints.shoulder[2]))
+        scene.node("forearm_" + side, "body", "arm_" + side, (0, -build.upper, 0))
+        scene.node("hand_" + side, "body", "forearm_" + side, (0, -build.fore, 0))
+        top = np.array([s * joints.shoulder[0], joints.shoulder[1], joints.shoulder[2]])
+        wrist = np.array([s * joints.wrist[0], joints.wrist[1], joints.wrist[2]])
+        turn = _between(down, wrist - top)
+        bind["arm_" + side] = (top, turn)
+        bind["forearm_" + side] = ((top + wrist) / 2, turn)
+        # A hanging fist holds a haft level, pointing forward. The kit's hand frame has that haft along +Y.
+        bind["hand_" + side] = (wrist, turn @ GRIP)
+    return bind
+
+
+def _weights(vertices, faces, joints: Joints, bind, resolution=128):
+    """Bind with the forge's own volume solver, then fold its joints into the kit's."""
+    at = {name: position for name, (position, _) in bind.items()}
+    top = np.array([0, joints.shoulder[1], joints.shoulder[2]])
+    marks = {
+        "pelvis": at["body"], "spine_01": at["body"] + 0.3 * (top - at["body"]), "spine_02": at["chest"],
+        "chest": at["chest"] + 0.5 * (top - at["chest"]), "neck": at["head"],
+        "head": at["head"] + (0, 0.35 * (joints.height - joints.neck[0]), 0),
+    }
+    for side, _ in SIDES:
+        s = side[0]
+        shoulder = at["arm_" + side]
+        marks.update({
+            f"clavicle_{s}": (shoulder + top) / 2, f"upper_arm_{s}": shoulder, f"lower_arm_{s}": at["forearm_" + side],
+            f"hand_{s}": at["hand_" + side], f"thigh_{s}": at["thigh_" + side], f"calf_{s}": at["shin_" + side], f"foot_{s}": at["foot_" + side],
+        })
+    rig, _ = fit_template(template("humanoid", "L1"), {k: BASIS @ np.asarray(v, float) for k, v in marks.items()},
+                          source_sha256=hashlib.sha256(vertices.tobytes()).hexdigest(), family="humanoid", level="L1")
+    method = "volume-local"
+    try:
+        dense, report = solve_weights(vertices @ BASIS.T, faces, rig, method=method, resolution=resolution)
+    except ValueError as reason:
+        # A sleeve or a fist that merges with the skirt leaves no surface to separate.
+        method = "volume-taper"
+        dense, report = solve_weights(vertices @ BASIS.T, faces, rig, method=method, resolution=resolution)
+        report["arms_not_separated"] = str(reason)
+    folded = np.zeros((len(vertices), len(BONES)))
+    for column, joint in enumerate(rig.joints):
+        base, _, side = joint.joint_id.rpartition("_")
+        name = TEMPLATE.get(joint.joint_id) or TEMPLATE.get(base)
+        if name is None:
+            raise ValueError(f"no kit joint for {joint.joint_id}")
+        if name not in BONES:
+            name += "_right" if side == "r" else "_left"
+        folded[:, BONES.index(name)] += dense[:, column]
+    order, values = dense_to_sparse(folded, 4)
+    return order, values, {"method": method, **report}
+
+
+# Scene
+
+
+def painted_prop(folder: Path, length: float, grip: float, roll: float):
+    """A painted prop with its grip at the origin and its length along +Y."""
+    vertices, faces = _load(folder / "mesh.glb")
+    with Image.open(folder / "front.png") as image:
+        coat = paint(vertices, faces, image, None)
+    low, high = vertices.min(axis=0), vertices.max(axis=0)
+    v = (vertices - (low + high) / 2) * (length / (high[1] - low[1]))
+    v[:, 1] += length * (0.5 - grip)
+    return v @ combat._r(np.radians(roll), 1).T, coat
+
+
+def _bow(folder: Path):
+    """A bow drawn from the side with its tips to the right, fitted to the kit's string and arrow."""
+    vertices, faces = _load(folder / "mesh.glb")
+    with Image.open(folder / "front.png") as image:
+        coat = paint(vertices, faces, image, None)
+    y, z = folk.BOW_TIP
+    low, high = vertices.min(axis=0), vertices.max(axis=0)
+    size = 2.06 * y / (high[1] - low[1])
+    tall = (vertices[:, 1] - (low[1] + high[1]) / 2) * size
+    # The belly rests in the fist and both tips meet the ends of the string.
+    ends = np.abs(tall) > 0.95 * y
+    grip = np.abs(tall) < 0.1 * y
+    back, belly = np.median(vertices[ends, 0]), np.median(vertices[grip, 0])
+    deep = (vertices[:, 0] - belly) * z / (back - belly)
+    flat = (vertices[:, 2] - (low[2] + high[2]) / 2) * size
+    v = np.column_stack([flat, tall, deep])
+    if np.linalg.det(np.array([[0, 0, size], [0, size, 0], [z / (back - belly), 0, 0]])) < 0:
+        coat = replace(coat, faces=coat.faces[:, ::-1])
+    return v, coat
+
+
+def _wrists(scene, held):
+    """Keep fists within what a wrist can do. What an attack asks for beyond that, the weapon turns inside the fist,
+    so its aim stays exact. Rigid kit hands need no such limit, but skin over a wrist tears."""
+    fixed = {slot: combat.matrix(scene.doc["nodes"][scene.ids[slot]].get("rotation", (0, 0, 0, 1))) for slot in held.values() if slot}
+
+    def settle(pose):
+        for side, slot in held.items():
+            key = "hand_" + side, "rotation"
+            if key not in pose:
+                continue
+            asked = combat.matrix(pose[key])
+            turned = asked @ GRIP.T
+            x, y, z, w = combat.quaternion(turned)
+            twist = 2 * np.arctan2(y, w)
+            bent = turned @ combat._r(twist, 1).T
+            angle = float(np.arccos(np.clip((np.trace(bent) - 1) / 2, -1, 1)))
+            # Sines stay smooth when a turn passes through half a circle and changes its sign.
+            if angle > 1e-6:
+                bent = combat.matrix(combat.slerp(np.array([0, 0, 0, 1.0]), combat.quaternion(bent), BEND * np.sin(angle) / angle))
+            fist = bent @ combat._r(TWIST * np.sin(twist), 1) @ GRIP
+            pose[key] = combat.quaternion(fist)
+            if slot:
+                pose[slot, "rotation"] = combat.quaternion(fist.T @ asked @ fixed[slot])
+        return pose
+
+    return settle
+
+
+def _equip(scene, joints: Joints, slot, spec, folder, forearm):
+    """Mount one painted prop. `forearm` holds the skin of the left forearm and fist in that joint's frame."""
+    # The fist's middle is a little past the wrist, in the hand's own frame.
+    reach = 0.055 * joints.height
+    parent = PROPS[slot]
+    if slot == "shield":
+        fore = np.linalg.norm(np.subtract(joints.wrist, joints.shoulder)) / 2
+        at = np.array([0.075 * joints.height * 0.6, -0.8 * fore, 0.0])
+        v, coat = painted_prop(folder, spec.size, spec.grip, spec.roll)
+        # Push the shield out along its own face until its inner side clears the arm and the fist behind it.
+        tilt = combat._r(MOUNT, 0)
+        behind = (forearm - at) @ tilt
+        middle = np.abs(v[:, :2]) < 0.25 * np.ptp(v[:, :2], axis=0)
+        covers = (np.abs(behind[:, :2]) < 0.5 * np.ptp(v[:, :2], axis=0)).all(axis=1)
+        gap = behind[covers, 2].max() - v[middle.all(axis=1), 2].min() if covers.any() else 0.05 * joints.height
+        scene.node(slot, slot, parent, tuple(float(x) for x in at + tilt[:, 2] * gap))
+        biped._turn(scene, slot, MOUNT, 0)
+    else:
+        # Undo the grip angle used when the hand was bound: the fist hangs along the forearm.
+        out = GRIP.T @ (0, -reach, 0)
+        scene.node(slot, slot, parent, tuple(float(x) for x in out))
+    if slot == "bow":
+        v, coat = _bow(folder)
+        biped._size(scene, "bow", spec.size / (2 * folk.BOW_TIP[0]))
+    elif slot != "shield":
+        v, coat = painted_prop(folder, spec.size, spec.grip, spec.roll)
+    paint_mesh(scene, slot, v, coat)
+    return {"slot": slot, "length_m": spec.size, "triangles": len(coat.faces), **coat.report}
+
+
+def preview(program: Program, art: Path):
+    """Compile an armour kit program whose body and equipment were sculpted into `art`. Returns GLB bytes and a report."""
+    program.require_unscored("armour")
+    parts = biped._validate(program)
+    body = parts["body"]
+    if not body.sculpt:
+        raise ValueError("sculpt the body, or leave out --art to use the kit's own shapes")
+    plain = [p.id for p in program.parts if p.id in PROPS and not p.sculpt]
+    if plain:
+        raise ValueError(f"kit shapes do not match a sculpted body; add a sculpt line for {', '.join(plain)}")
+    height = body.sculpt.size
+    raw, faces = _load(art / "body" / "mesh.glb")
+    vertices, joints = measure(raw, faces, height, body.landmarks)
+    with Image.open(art / "body" / "front.png") as front, Image.open(art / "body" / "back.png") as back:
+        coat = paint(vertices, faces, front, back)
+    build = build_for(joints, folk.BUILDS.get(body.shape, folk.PLATE))
+    if "bow" in parts:
+        build = replace(build, gear=parts["bow"].sculpt.size / (2 * folk.BOW_TIP[0]))
+    # The string and arrow of a bow are the only kit shapes left, so only they need finishes.
+    scene = Scene(program, {"timber": ("#6E4A2E", 0.0, 0.76), "quiver": ("#B9C2CC", 0.0, 0.7), STEEL: ("#C9D3DC", 0.3, 0.4), "ivory": ("#E9DFC6", 0.0, 0.6)})
+    bind = _skeleton(scene, joints, build)
+    order, weights, bound = _weights(vertices, faces, joints, bind)
+    inverse = []
+    for name in BONES:
+        world = np.eye(4)
+        world[:3, 3], world[:3, :3] = bind[name]
+        inverse.append(np.linalg.inv(world).T.ravel())
+    scene.node("figure", "body", "body")
+    index = scene.ids["figure"]
+    # Skinned geometry follows its joints only.
+    scene.doc["nodes"][0]["children"].remove(index)
+    scene.doc["scenes"][0]["nodes"].append(index)
+    scene.doc["skins"] = [{"name": "figure", "joints": [scene.ids[b] for b in BONES], "skeleton": 0, "inverseBindMatrices": scene.store(inverse, "MAT4")}]
+    scene.doc["nodes"][index]["skin"] = 0
+    paint_mesh(scene, "figure", vertices, coat, {
+        "JOINTS_0": scene.store(order[coat.source], "VEC4", 34962, 5123), "WEIGHTS_0": scene.store(weights[coat.source], "VEC4", 34962),
+    })
+    elbow, turn = bind["forearm_left"]
+    arm = np.isin(order, [BONES.index("forearm_left"), BONES.index("hand_left")])
+    forearm = (vertices[(weights * arm).sum(axis=1) > 0.5] - elbow) @ turn
+    equipment = [_equip(scene, joints, slot, parts[slot].sculpt, art / slot, forearm) for slot in PROPS if slot in parts]
+    if "bow" in parts:
+        _bowstring(scene)
+    held = {"right": "weapon" if "weapon" in parts else None, "left": next((s for s in ("bow", "offhand") if s in parts), None)}
+    intervals = biped._motion(scene, program, build, _wrists(scene, held))
+    data = scene.pack()
+    return data, {
+        "revision": program.revision, "source_sha256": hashlib.sha256(data).hexdigest(), "status": "unreviewed preview",
+        "kit": "embody-v1", "parts": dict(scene.bindings), "intervals": intervals, "clip": program.asset if intervals else None,
+        "triangles": len(faces) + sum(e["triangles"] for e in equipment),
+        "joints": {k: v if isinstance(v, float) else list(v) for k, v in joints.__dict__.items()},
+        "paint": coat.report, "binding": bound, "equipment": equipment,
+    }
+
+
+def _bowstring(scene):
+    """The kit's own string and arrow, which the shooting action bends and looses."""
+    y, z = folk.BOW_TIP
+    for name, end in (("string_upper", y), ("string_lower", -y)):
+        scene.node(name, "bow", "bow", (0, end, z)).bar("ivory", (0, 0, 0), (0, 1, 0), 0.006, sides=5)
+    folk.arrow(scene.node("arrow", "bow", "bow", (0, 0, y)))
+    scene.meshes()

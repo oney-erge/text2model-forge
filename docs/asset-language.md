@@ -104,6 +104,122 @@ python -m pytest tests/test_armour_warrior.py tests/test_robed.py tests/test_del
 
 Try changing the last color on the mage's `part cape` line to `#B31935` in a copy. Preview it under a new filename. The staff must stay attached to the right hand. The robed preview supports walk and wait, requires the body, head and hood and accepts an optional beard, cape and staff. Its cape moves on animated joints. See the [comparison](design/character-integration.md#warrior-and-mage) for what Blender playback established.
 
+## Fighters and still sets
+
+The armoured biped kit also builds lighter and larger bodies and gives them combat actions. The [ranger](../examples/asset-language/armour/ranger.forge) draws a bow and the [raider](../examples/asset-language/armour/raider.forge) fights with two daggers. Everything comes from code in this repository, so no model licence applies to the result.
+
+```powershell
+python -m text2model_forge program preview --armour examples/asset-language/armour/ranger.forge --out "$work/ranger.glb"
+python -m text2model_forge program preview --armour examples/asset-language/armour/raider.forge --out "$work/raider.glb"
+python -m pytest tests/test_armour_combat.py -q
+```
+
+| Slot | Shapes for fighters |
+| --- | --- |
+| Body | `leather`, `scrap` (short and hunched), `hide` and `siege` (ogres), besides `plate` and `bulwark` |
+| Head | `hood`, `goblin`, `ogre`. A hood takes no helmet. |
+| Helmet | `mohawk` |
+| Weapon | `dagger`, `club`, `maul` |
+| Left arm | One of a `shield` (`tower`, `plank`), an `offhand` dagger or a `recurve` bow. A `quiver` needs the bow. |
+| Cape | `half` ends at the waist |
+
+| Action | Target | Seconds | Motion |
+| --- | --- | --- | --- |
+| `idle` | body | 0.8 to 12 | Breathes on guard and loops |
+| `run` | body | 0.8 to 12 | Moves forward in whole cycles. The report gives the number of `cycles`. |
+| `march` | body | 0.8 to 16 | A heavy advance on guard with one foot always down, also in whole `cycles` |
+| `swing` | weapon | 0.35 to 3 | A slash, chop, two-handed smash or pair of cuts, chosen by the weapon |
+| `shoot` | bow | 0.5 to 4 | Draws, looses and lowers the bow |
+| `block` | shield or weapon | 0.35 to 3 | Takes a blow on the guard |
+| `hit` | body | 0.25 to 2 | Flinches and recovers |
+| `stagger` | body | 0.6 to 4 | Loses the guard, steps back twice, sways and recovers |
+| `fall` | body | 0.6 to 4 | Collapses. It must be the last phase. |
+
+The weapon chooses the attack unless the program names one after its phase, as in `strike heavy slam`.
+
+| Strike | Needs | Motion |
+| --- | --- | --- |
+| `slash`, `chop`, `smash`, `flurry` | a weapon, and an `offhand` for `flurry` | The attacks a weapon chooses by itself |
+| `thrust` | weapon | Coils behind the hip and lunges with the point |
+| `sweep` | weapon | A wide low cut with the whole body, for hitting several |
+| `slam` | weapon | Rises with the weapon overhead, hangs there and drops it into the ground |
+| `leap` | weapon | Crouches, springs and comes down behind the blade |
+| `bash` | `shield` | Drives the shoulder and shield through the opponent |
+| `shoot`, `power` | `bow` | A quick shot, or a deeper draw held before it goes |
+
+The report gives `contact_s` for the actions that land a blow or loose an arrow, so a game can show the impact on that frame. The poses are authored curves solved with two-segment limbs. They are not physics, and a strike does not react to what it hits.
+
+A diorama program describes a set that does not move. The [war road](../examples/asset-language/diorama/war-road.forge) has a meadow, a road, a forest border and a raider camp. The [gatehouse](../examples/asset-language/diorama/gatehouse.forge) is `intact`, `damaged` or `destroyed` on one footprint. Scenery is placed at random from a seed made of the asset name, so a program always gives the same set.
+
+```powershell
+python -m text2model_forge program preview --diorama examples/asset-language/diorama/war-road.forge --out "$work/road.glb"
+```
+
+An emblem program describes one object for an icon, a pickup or a projectile. The [bolt](../examples/asset-language/emblem/bolt.forge) is one of `ember`, `fireball`, `meteor`, `bolt`, `arrow`, `volley`, `gear`, `swords` and `shield`. Each shape faces the camera, is centred and is about a metre across, so one camera setup frames them all.
+
+```powershell
+python -m text2model_forge program preview --emblem examples/asset-language/emblem/bolt.forge --out "$work/bolt.glb"
+```
+
+## Sculpt a fighter or a set from words
+
+The kits above build every shape from code, which is quick and free of model licences but looks simple. A `sculpt` line gives the same slot a body or an object drawn and modelled from words by local models. The slots, strikes, timing and motion of the program stay the same. The [sentinel](../examples/asset-language/sculpt/sentinel.forge) is a fighter and the [forest road](../examples/asset-language/sculpt/forest-road.forge) is a set.
+
+```powershell
+$art = "$work/sentinel"
+python -m text2model_forge program sculpt examples/asset-language/sculpt/sentinel.forge --out $art --dry-run
+python -m text2model_forge program sculpt examples/asset-language/sculpt/sentinel.forge --out $art
+python -m text2model_forge program preview --armour examples/asset-language/sculpt/sentinel.forge --art $art --out "$work/sentinel.glb"
+```
+
+`sculpt` needs a running ComfyUI with Z-Image Turbo and a configured [TripoSG worker](setup.md#triposg-on-an-8-gb-windows-card). On an 8 GB laptop card a drawing takes 40 to 75 seconds and a model 60 to 90. Every part is kept with its words, seed and settings, so a second run only redoes what changed. `preview` runs on the CPU in about 15 seconds.
+
+| Line | Meaning |
+| --- | --- |
+| `style "WORDS"` | How everything is drawn and painted. It also applies to weapons and trees, so leave words about bodies out of it. |
+| `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. |
+| `sculpt PART METRES "WORDS" [seed N] [grip FRACTION] [roll DEGREES]` | The look and real size of a part. `grip` is where the hand holds it, from its lower end. `roll` turns it about its length. |
+| `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest` |
+| `picture PART surface METRES "WORDS" [seed N]` | A ground texture seen from above that covers that many metres |
+| `picture PART icon METRES "WORDS"`, `picture PART object METRES "WORDS"` | A square painting, or one thing cut out. Both stop at the drawing. |
+| `place PART X Z [TURN] [SCALE]` | One copy of a set piece at that spot |
+| `scatter PART COUNT NEAR FAR [SCALE]` | Copies along both sides of the road, between two distances from its edge |
+
+Look at the drawings before you spend time on models. `--stop-after drawing` stops there, `--part weapon` limits the run and `--tries 4` draws four seeds into `<part>/tries/<seed>` so you can pick one and write its number into the program.
+
+A body is drawn from the front and the back in one picture. The front view becomes geometry. Its joints are measured from cross-sections of the A-pose, which also works for goblins, ogres and closed helmets, and the volume solver binds it to the kit's skeleton. The drawings themselves are the texture. Sides that neither drawing shows take the colours around them.
+
+Describe a bow as an ordinary bow: its drawn string and arrow are taken off before modelling, because the kit adds its own that move.
+
+A sculpted fighter has no cape, separate head or helmet, since the body is one surface. Its fists stay closed. What is still missing is in [the list of gaps](gaps.md). Check the result from several sides before you use it: the status stays `needs_review` whatever the command prints.
+
+## Draw a program as game sprites
+
+A `camera` line fixes the view and `sheet` lines say which phases to draw. `program sprites` compiles the program, renders it with the Blender from your [worker configuration](setup.md) and packs the frames.
+
+```text
+camera 30 128 5 5 up 0.8 directions 8 outline 2
+sheet idle idle 8 6 loop
+sheet walk move 8 12 loop
+sheet attack attack 12 20 contact 4
+sheet death death 10 14
+```
+
+```powershell
+python -m text2model_forge program sprites examples/asset-language/sculpt/sentinel.forge --armour --art $art --out "$work/sprites"
+```
+
+| Line | Meaning |
+| --- | --- |
+| `camera ELEVATION PIXELS WIDTH HEIGHT` | Degrees above the horizon, pixels for one metre, and the size of the view in metres. Use the same first two numbers in every program of a game, so sizes stay true. |
+| `up METRES` | Height of the point in the middle of the picture |
+| `directions 1`, `4` or `8` | South faces the camera, north shows the back. The figure turns and the light stays, so every direction is lit alike. |
+| `outline PIXELS` | A dark rim around the silhouette |
+| `sheet NAME PHASE FRAMES FPS [loop]` | One action. A walk is drawn as one closed cycle from its middle. |
+| `contact FRAME` | The frame, counted from 0, on which the blow lands or the arrow leaves |
+
+The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with cell sizes, pivots, rates, contact frames and, for a shot, where the arrow leaves. The pivot is the point on the ground under the figure. A program without `sheet` lines, such as a set, gives one still picture. A figure that leaves the view stops the command with a message, so nothing is cut off without notice.
+
 ## The editable character
 
 The [program](../examples/asset-language/armour/start.forge) describes an armoured dwarf with a sword, shield and blue cape. The [requests](../examples/asset-language/armour/requests.json) change one property or action at a time. The source and all five edits are included. The examples use PowerShell 7 from a checkout with the development environment active.

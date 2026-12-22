@@ -337,6 +337,31 @@ timeout_seconds = 900
 # by the skeleton of the chain's cleaned copy; otherwise the chain's repaint. "painted": always the repaint.
 surface = "auto"
 
+[sculpt]                              # WIRED -- program sculpt, see src/text2model_forge/asset_language/sculpting.py
+geometry = "triposg.1.5b"             # image-to-3D worker for sculpted parts; its licence decides who may ship the result
+sheet_width = 1536                    # front and back of a body share one picture, so both views agree
+sheet_height = 1152
+object_width = 832                    # equipment
+object_height = 1216
+set_piece_side = 1152                 # buildings, trees and rocks
+steps = 50
+guidance = 7.0
+dense_octree_depth = 8
+octree_depth = 9                      # 512 cells along the longest side; 8 loses fingers and helmet slits
+body_faces = 120000
+held_faces = 30000
+set_faces = 60000                     # copies share one mesh
+image_timeout_seconds = 600
+geometry_timeout_seconds = 1800
+
+[sprites]                             # WIRED -- program sprites, see src/text2model_forge/asset_language/spriting.py
+supersample = 2                       # frames are rendered larger and shrunk, for clean edges
+samples = 16
+largest_render = 8192                 # pixels along one side
+preferred_sheet = 2048
+largest_sheet = 4096                  # what older phones can still load as one texture
+timeout_seconds = 1800
+
 # -- Adapter CLI defaults ----------------------------------------------------
 # These mirror the argparse defaults of standalone scripts under resources/adapters/,
 # invoked by hand (see docs/worker-guide.md). The D0-D10 pipeline

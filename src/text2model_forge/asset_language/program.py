@@ -51,6 +51,32 @@ class Box(StrictModel):
         return self
 
 
+Looks = Annotated[str, Field(min_length=1, max_length=900, pattern=r"\S")]
+
+
+class Sculpt(StrictModel):
+    """Words a local image and geometry model turn into this part, and the numbers a picture cannot give."""
+
+    looks: Looks
+    size: Annotated[StrictFloat, Field(ge=0.05, le=40, allow_inf_nan=False)] = Field(
+        description="Metres. Height of a body or set piece, length of held equipment")
+    seed: Annotated[int, Field(ge=0, lt=2**32, strict=True)] = 42
+    grip: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = Field(
+        0.5, description="Where a hand holds it, as a fraction of the length from the lower end")
+    roll: Annotated[StrictFloat, Field(ge=-180, le=180, allow_inf_nan=False)] = Field(
+        0.0, description="Degrees about its own length. At zero the drawn side faces the actor's heading")
+
+
+class Picture(StrictModel):
+    """Words a local image model paints for this part, with no geometry of its own."""
+
+    use: Literal["surface", "icon", "object"] = Field(
+        description="surface: ground seen from above. icon: a painting that fills its square. object: one thing cut out")
+    looks: Looks
+    size: Annotated[StrictFloat, Field(ge=0.05, le=100, allow_inf_nan=False)] = Field(description="Metres the picture covers")
+    seed: Annotated[int, Field(ge=0, lt=2**32, strict=True)] = 42
+
+
 class Piece(StrictModel):
     id: Id
     kind: Kind
@@ -60,9 +86,30 @@ class Piece(StrictModel):
     paint: Text
     protect: list[Id] = Field(default_factory=list, max_length=16)
     box: Box | None = None
+    sculpt: Sculpt | None = None
+    picture: Picture | None = None
+    landmarks: dict[Id, Vector] = Field(default_factory=dict, max_length=16)
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        # Revisions hash the exact v1 dictionary, so an unused field must not appear.
+        data = handler(self)
+        if self.sculpt is None:
+            data.pop("sculpt", None)
+        if self.picture is None:
+            data.pop("picture", None)
+        if not self.landmarks:
+            data.pop("landmarks", None)
+        return data
 
     @model_validator(mode="after")
     def valid(self) -> Self:
+        if self.sculpt and (self.box or self.kind not in {"skin", "static", "rigid_held", "rigid_mounted"}):
+            raise ValueError("only a body, a set piece or rigid equipment without a box can be sculpted")
+        if self.picture and (self.sculpt or self.box or self.kind != "static"):
+            raise ValueError("a picture belongs to a static part that is not sculpted")
+        if self.landmarks and not self.sculpt:
+            raise ValueError("landmarks correct a sculpted part")
         if (self.parent is None) != (self.socket is None):
             raise ValueError("a mounted part needs a parent and socket")
         if not self.parent and self.kind not in {"static", "skin"}:
@@ -99,6 +146,13 @@ class Phase(StrictModel):
     words: Text
     commands: dict[Id, Command] = Field(default_factory=dict, max_length=192)
     gait: Gait | None = None
+    strike: Id | None = Field(None, description="Named attack for a swing or shot. The weapon chooses one if omitted")
+
+    @model_validator(mode="after")
+    def attacks(self) -> Self:
+        if self.strike and self.action not in {"swing", "shoot"}:
+            raise ValueError("a strike belongs to a swing or a shot")
+        return self
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -107,6 +161,8 @@ class Phase(StrictModel):
             data.pop("commands", None)
         if self.gait is None:
             data.pop("gait", None)
+        if self.strike is None:
+            data.pop("strike", None)
         return data
 
 
@@ -166,16 +222,70 @@ class WeaponMotion(StrictModel):
         return self
 
 
+class Place(StrictModel):
+    """One copy of a set piece on the ground: right, forward, heading in degrees, scale."""
+
+    part: Id
+    x: Scalar
+    z: Scalar
+    turn: Scalar = 0.0
+    scale: Annotated[StrictFloat, Field(ge=0.05, le=20, allow_inf_nan=False)] = 1.0
+
+
+class Scatter(StrictModel):
+    """Copies of a set piece along both sides of the road, between two distances from its edge in metres."""
+
+    part: Id
+    count: Annotated[int, Field(ge=1, le=200, strict=True)]
+    near: Scalar
+    far: Scalar
+    scale: Annotated[StrictFloat, Field(ge=0.05, le=20, allow_inf_nan=False)] = 1.0
+
+
+class Camera(StrictModel):
+    """How sprites are drawn: degrees above the horizon, pixels for one metre and the size of the view in metres."""
+
+    elevation: Annotated[StrictFloat, Field(ge=0, le=85, allow_inf_nan=False)]
+    pixels: Annotated[int, Field(ge=8, le=1024, strict=True)]
+    width: Annotated[StrictFloat, Field(gt=0, le=200, allow_inf_nan=False)]
+    height: Annotated[StrictFloat, Field(gt=0, le=200, allow_inf_nan=False)]
+    up: Scalar = 0.0
+    directions: Literal[1, 4, 8] = 1
+    outline: Annotated[int, Field(ge=0, le=16, strict=True)] = 0
+
+
+class Sheet(StrictModel):
+    """One row of sprites: which phase to show, in how many frames and how fast. The blow lands on frame `contact`."""
+
+    id: Id
+    phase: Id
+    frames: Annotated[int, Field(ge=1, le=64, strict=True)]
+    fps: Annotated[StrictFloat, Field(gt=0, le=120, allow_inf_nan=False)]
+    loop: bool = False
+    contact: Annotated[int, Field(ge=1, le=62, strict=True)] | None = None
+
+    @model_validator(mode="after")
+    def in_range(self) -> Self:
+        if self.contact is not None and (self.loop or self.contact > self.frames - 2):
+            raise ValueError("a contact frame needs a frame after it and cannot loop")
+        return self
+
+
 class Program(StrictModel):
     version: Literal[1]
     asset: Id
     brief: Text
     reference_sha256: Hash | None = None
+    style: Looks | None = Field(None, description="Art direction shared by every sculpted part")
     parts: list[Piece] = Field(min_length=1, max_length=64)
     phases: list[Phase] = Field(default_factory=list, max_length=16)
     motion: WeaponMotion | None = None
     anatomy: Anatomy | None = None
     tracks: list[Track] = Field(default_factory=list, max_length=128)
+    places: list[Place] = Field(default_factory=list, max_length=256)
+    scatters: list[Scatter] = Field(default_factory=list, max_length=32)
+    camera: Camera | None = None
+    sheets: list[Sheet] = Field(default_factory=list, max_length=32)
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -187,11 +297,24 @@ class Program(StrictModel):
             data.pop("anatomy", None)
         if not self.tracks:
             data.pop("tracks", None)
+        if self.style is None:
+            data.pop("style", None)
+        if not self.places:
+            data.pop("places", None)
+        if not self.scatters:
+            data.pop("scatters", None)
+        if self.camera is None:
+            data.pop("camera", None)
+        if not self.sheets:
+            data.pop("sheets", None)
         return data
 
     @model_validator(mode="after")
     def validate_program(self) -> Self:
         parts = {p.id: p for p in self.parts}
+        for place in [*self.places, *self.scatters]:
+            if place.part not in parts or parts[place.part].kind != "static":
+                raise ValueError(f"only a static part can be placed, not {place.part}")
         if len(parts) != len(self.parts) or sum(p.parent is None for p in self.parts) != 1:
             raise ValueError("unique part IDs and exactly one root required")
         for p in self.parts:
@@ -218,6 +341,10 @@ class Program(StrictModel):
             raise ValueError("pose controls require a skeleton")
         if len(phase_ids) != len(self.phases):
             raise ValueError("duplicate phase")
+        if self.sheets and not self.camera:
+            raise ValueError("sheets need a camera")
+        if len({s.id for s in self.sheets}) != len(self.sheets) or any(s.phase not in phase_ids for s in self.sheets):
+            raise ValueError("every sheet needs its own name and an existing phase")
         for s in self.phases:
             if s.target not in parts:
                 raise ValueError("unknown action target")
@@ -227,6 +354,8 @@ class Program(StrictModel):
                 "close": {"rigid_jointed"},
                 "raise": {"rigid_held", "rigid_mounted"},
                 "swing": {"rigid_held"},
+                "shoot": {"rigid_held"},
+                "block": {"rigid_held", "rigid_mounted"},
                 "wait": set(BEHAVIOUR_PART_KIND),
             }
             if parts[s.target].kind not in allowed.get(s.action, {"skin"}):
@@ -314,6 +443,29 @@ class SetPart(StrictModel):
     value: Text
 
 
+class SetSculpt(StrictModel):
+    op: Literal["sculpt"]
+    part: Id
+    sculpt: Sculpt
+
+
+class SetPicture(StrictModel):
+    op: Literal["picture"]
+    part: Id
+    picture: Picture
+
+
+class SetStyle(StrictModel):
+    op: Literal["style"]
+    value: Looks
+
+
+class SetStrike(StrictModel):
+    op: Literal["strike"]
+    phase: Id
+    value: Id
+
+
 class Put(StrictModel):
     op: Literal["put"]
     part: Piece
@@ -365,7 +517,8 @@ class Sequence(StrictModel):
     phases: list[Phase] = Field(max_length=16)
 
 
-Operation = Annotated[SetPart | Put | Remove | Retime | SetBeat | SetTrack | DeleteTrack | Sequence | SetDrive | SetGait, Field(discriminator="op")]
+Operation = Annotated[SetPart | Put | Remove | Retime | SetBeat | SetTrack | DeleteTrack | Sequence | SetDrive | SetGait
+                      | SetSculpt | SetPicture | SetStyle | SetStrike, Field(discriminator="op")]
 
 
 class Patch(StrictModel):
@@ -417,6 +570,21 @@ def apply(program: Program, patch: Patch) -> Program:
             parts[edit.part.id] = edit.part.model_dump()
         elif isinstance(edit, Sequence):
             phases = [s.model_dump() for s in edit.phases]
+        elif isinstance(edit, SetStyle):
+            data["style"] = edit.value
+        elif isinstance(edit, SetStrike):
+            phase = next((s for s in phases if s["id"] == edit.phase), None)
+            if phase is None:
+                raise ValueError("unknown phase")
+            phase["strike"] = edit.value
+        elif isinstance(edit, SetSculpt):
+            if edit.part not in parts:
+                raise ValueError("unknown part")
+            parts[edit.part]["sculpt"] = edit.sculpt.model_dump()
+        elif isinstance(edit, SetPicture):
+            if edit.part not in parts:
+                raise ValueError("unknown part")
+            parts[edit.part]["picture"] = edit.picture.model_dump()
         elif isinstance(edit, SetGait):
             phase = next((s for s in phases if s["id"] == edit.phase), None)
             if not phase or phase["action"] != "walk":
@@ -485,6 +653,13 @@ CHECKS = {
     "swing": ["windup", "tip speed peak", "follow through", "grip maintained"],
     "open": ["hinge opens", "pivot fixed", "base still"],
     "close": ["hinge closes", "pivot fixed", "base still"],
+    "march": ["speed", "alternating support", "weight over the stance foot"],
+    "idle": ["breathing", "feet planted", "loop closes"],
+    "shoot": ["draw", "release", "recovery"],
+    "block": ["guard set before contact", "recoil absorbed"],
+    "hit": ["recoil", "balance recovered"],
+    "stagger": ["recoil", "guard drops", "balance recovered"],
+    "fall": ["descending root", "settles on ground"],
 }
 
 
@@ -499,7 +674,8 @@ def recipes(program: Program) -> dict[str, str]:
     ref = emit("concept", program.brief, program.reference_sha256)
     root = next(p for p in program.parts if not p.parent)
     for p in program.parts:
-        shape = emit("shape/" + p.id, ref, p.shape, p.box.model_dump() if p.box else None)
+        words = [program.style, p.sculpt.model_dump(), p.landmarks] if p.sculpt else [program.style, p.picture.model_dump()] if p.picture else []
+        shape = emit("shape/" + p.id, ref, p.shape, p.box.model_dump() if p.box else None, *words)
         emit("paint/" + p.id, shape, p.paint, p.protect)
     skeleton = [program.anatomy.model_dump(mode="json", exclude={"targets", "follow", "clearances"})] if program.anatomy else []
     rig = emit("rig/" + root.id, jobs["shape/" + root.id], root.kind, *skeleton)
@@ -519,6 +695,8 @@ def recipes(program: Program) -> dict[str, str]:
         inputs = [rig, mounts[phase.target], phase.action, phase.words]
         if phase.gait:
             inputs.extend([phase.gait.model_dump(), phase.seconds])
+        if phase.strike:
+            inputs.append(phase.strike)
         if program.anatomy:
             # Unspecified controls continue from the preceding endpoint.
             inputs.extend([phase.commands, actions[-1] if actions else None,
@@ -546,6 +724,8 @@ def recipes(program: Program) -> dict[str, str]:
             if p.kind in {"cloth", "rod"}:
                 forces = [t.line() for t in program.tracks if t.part == p.id]
                 emit("simulate/" + p.id, contact, mounts[p.id], *forces)
+    if program.places or program.scatters:
+        emit("placement", [p.model_dump() for p in [*program.places, *program.scatters]])
     emit("export", dict(jobs))
     emit("inspect", jobs["export"])
     return jobs

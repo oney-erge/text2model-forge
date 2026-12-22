@@ -1,0 +1,25 @@
+asset 1 sentinel "Human sentinel"
+style "Stylized hand-painted fantasy strategy game art. Chunky readable shapes, large simple color areas with painted light and shadow, worn metal, few small details, limited palette, strong silhouette. Grim, rugged and mature, not cute"
+part body skin - - plate #2E7D6B
+sculpt body 1.85 "Exaggerated heroic proportions, big hands and feet. Broad shoulders. Closed steel helm with a dark visor slit, large rounded steel pauldrons with bronze rims, steel breastplate over a deep teal tabard with bronze trim, brown belt with a bronze buckle, steel gauntlets and greaves, heavy dark boots" seed 32
+part head skin body neck visor #8FA7C4
+part weapon rigid_held body hand_right sword #E4EEF7
+sculpt weapon 1.25 "A broad steel longsword with a thick double-edged blade pointing up, a wide bronze crossguard, a dark leather grip and a round pommel at the bottom" seed 31 grip 0.12
+part shield rigid_mounted body forearm_left round #2E7D6B
+sculpt shield 0.95 "A large kite shield seen from the front, teal face with a simple bronze tower emblem and a thick bronze rim, point at the bottom" seed 31
+phase idle idle body 2.4 1 "breathe on guard"
+phase move march body 5 1 "advance"
+phase attack swing weapon 0.62 1 "quick cut"
+phase heavy swing weapon 0.95 1 "shield bash"
+strike heavy bash
+phase defend block shield 0.6 1 "take the blow on the guard"
+phase stagger stagger body 1.2 1 "guard broken, reeling"
+phase death fall body 1.2 1 "collapse backwards"
+camera 30 128 5 5 up 0.8 directions 8 outline 2
+sheet idle idle 8 6 loop
+sheet walk move 8 12 loop
+sheet attack attack 12 20 contact 4
+sheet heavy heavy 12 16 contact 4
+sheet defend defend 6 14
+sheet stagger stagger 10 10
+sheet death death 10 14

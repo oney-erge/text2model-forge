@@ -1,0 +1,316 @@
+"""Combat actions keep feet on the ground, weapons in hand and phases joined, on every body."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from text2model_forge.asset_language.biped import SLOTS, preview
+from text2model_forge.asset_language.combat import matrix
+from text2model_forge.asset_language.syntax import parse, read
+from text2model_forge.asset_language.timing import _accessor, _unpack_glb
+
+BODY = {
+    "knight": ["part body skin - - plate #2F62C9", "part head skin body neck visor #8FA7C4",
+               "part weapon rigid_held body hand_right sword #E4EEF7", "part shield rigid_mounted body forearm_left round #2F62C9",
+               "part cape cloth body shoulders pleated #2348A8"],
+    "warden": ["part body skin - - bulwark #27488C", "part head skin body neck war_mask #5E7FAF",
+               "part weapon rigid_held body hand_right mace #D9E4EE", "part shield rigid_mounted body forearm_left tower #2F62C9"],
+    "ranger": ["part body skin - - leather #3C8B4A", "part head skin body neck hood #2E7D46",
+               "part bow rigid_held body hand_left recurve #A9642F", "part quiver rigid_mounted body back arrows #D8412F"],
+    "raider": ["part body skin - - scrap #6A3FA0", "part head skin body neck goblin #E08A35", "part helmet rigid_mounted head crown mohawk #8E35C9",
+               "part weapon rigid_held body hand_right dagger #DCE4EC", "part offhand rigid_held body hand_left dagger #DCE4EC"],
+    "ogre": ["part body skin - - hide #7C3B2B", "part head skin body neck ogre #C98B5E", "part weapon rigid_held body hand_right club #5B6070"],
+    "siege": ["part body skin - - siege #7D2424", "part head skin body neck ogre #8C8FA3", "part helmet rigid_mounted head crown horned #4A4E5E",
+              "part weapon rigid_held body hand_right maul #5A2020"],
+}
+
+
+def program(name, *phases):
+    lines = [f'asset 1 {name} "A fighter"', *BODY[name]]
+    lines += [f'phase p{i} {a} {t} {s} 1 "{a}"' for i, (a, t, s) in enumerate(phases)]
+    return parse("\n".join(lines) + "\n")
+
+
+class Clip:
+    def __init__(self, program):
+        data, self.report = preview(program)
+        self.doc, buf = _unpack_glb(data)
+        self.nodes = self.doc["nodes"]
+        self.ids = {n["name"]: i for i, n in enumerate(self.nodes)}
+        self.parent = {c: i for i, n in enumerate(self.nodes) for c in n.get("children", [])}
+        (clip,) = self.doc["animations"]
+        self.tracks = {}
+        for c in clip["channels"]:
+            sampler = clip["samplers"][c["sampler"]]
+            kind = "VEC4" if c["target"]["path"] == "rotation" else "VEC3"
+            self.tracks[c["target"]["node"], c["target"]["path"]] = _accessor(self.doc, buf, sampler["output"], kind)
+            self.times = _accessor(self.doc, buf, sampler["input"], "SCALAR").ravel()
+
+    def world(self, name, frame):
+        m, i = np.eye(4), self.ids[name]
+        while i is not None:
+            node = self.nodes[i]
+            get = lambda prop, rest, i=i, node=node: (  # noqa: E731
+                self.tracks[i, prop][frame] if (i, prop) in self.tracks else node.get(prop, rest)
+            )
+            local = np.eye(4)
+            local[:3, :3] = matrix(get("rotation", (0, 0, 0, 1))) @ np.diag(get("scale", (1, 1, 1)))
+            local[:3, 3] = get("translation", (0, 0, 0))
+            m, i = local @ m, self.parent.get(i)
+        return m
+
+    def points(self, name, local=(0, 0, 0)):
+        return np.array([(self.world(name, f) @ (*local, 1))[:3] for f in range(len(self.times))])
+
+    def at(self, seconds):
+        return int(np.argmin(abs(self.times - seconds)))
+
+
+STRIKES = [("knight", 0.94), ("warden", 0.78), ("raider", 0.48), ("ogre", 0.7), ("siege", 0.63)]
+
+
+@pytest.mark.parametrize(("name", "tip"), STRIKES)
+def test_strike_peaks_at_contact_with_planted_feet(name, tip):
+    clip = Clip(program(name, ("swing", "weapon", 0.8)))
+    (phase,) = clip.report["intervals"]
+    path = clip.points("weapon", (0, tip, 0))
+    speed = np.linalg.norm(np.diff(path, axis=0), axis=1) * 60
+    contact = clip.at(phase["contact_s"])
+    # The weapon is fastest just before it lands and is in front of the body when it does.
+    assert contact - 8 <= np.argmax(speed) <= contact + 5
+    assert path[contact, 2] > path[0, 2] + 0.25 and path[contact, 2] > clip.points("body")[contact, 2] + 0.4
+    assert speed.max() > 5 * np.median(speed[-6:])
+    for side in ("left", "right"):
+        ankle = clip.points("foot_" + side)
+        assert ankle[:, 1].min() == pytest.approx(ankle[0, 1], abs=2e-3)
+    # One foot carries the weight at every instant.
+    low = np.minimum(*(clip.points("foot_" + s)[:, 1] for s in ("left", "right")))
+    assert low.max() < low[0] + 4e-3
+
+
+NAMED = [("knight", "slash", 0.94), ("knight", "chop", 0.94), ("knight", "thrust", 0.94), ("knight", "sweep", 0.94), ("warden", "slam", 0.78),
+         ("raider", "flurry", 0.48), ("raider", "leap", 0.48), ("ogre", "smash", 0.7), ("ogre", "sweep", 0.7), ("siege", "slam", 0.63)]
+
+
+@pytest.mark.parametrize(("name", "strike", "tip"), NAMED)
+def test_named_strikes_land_at_their_contact(name, strike, tip):
+    source = program(name, ("idle", "body", 1), ("swing", "weapon", 1.0), ("idle", "body", 1))
+    source.phases[1].strike = strike
+    clip = Clip(source)
+    phase = clip.report["intervals"][1]
+    assert phase["strike"] == strike
+    path = clip.points("weapon", (0, tip, 0))
+    first, last, contact = clip.at(phase["start_s"]), clip.at(phase["end_s"]), clip.at(phase["contact_s"])
+    speed = np.linalg.norm(np.diff(path, axis=0), axis=1) * 60
+    assert contact - 12 <= first + np.argmax(speed[first:last]) <= contact + 6
+    # The blow lands ahead of where the body started, and the actor returns to that place.
+    assert path[contact, 2] > clip.points("body")[first, 2] + 0.45
+    np.testing.assert_allclose(path[last], path[first], atol=0.03)
+    lowest = min(clip.points("foot_" + side)[:, 1].min() for side in ("left", "right"))
+    assert lowest == pytest.approx(clip.points("foot_left")[0, 1], abs=3e-3)
+
+
+def test_march_keeps_one_foot_down_and_its_stance_foot_still():
+    clip = Clip(program("knight", ("march", "body", 5)))
+    (phase,) = clip.report["intervals"]
+    period = 5 / phase["cycles"]
+    steady = slice(clip.at(period), clip.at(5 - period))
+    feet = [clip.points("foot_" + s)[steady] for s in ("left", "right")]
+    down = [f[:, 1] < clip.points("foot_left")[0, 1] + 2e-3 for f in feet]
+    # It never leaves the ground, and both feet are on it for part of every step.
+    assert np.all(down[0] | down[1]) and np.any(down[0] & down[1])
+    for foot, contact in zip(feet, down, strict=True):
+        held = contact[1:] & contact[:-1]
+        assert np.abs(np.diff(foot[:, 2])[held]).max() < 0.012
+    assert clip.points("body")[-1, 2] == pytest.approx(phase["end_z"], abs=1e-6)
+
+
+def test_leap_leaves_the_ground_and_a_bash_leads_with_the_shield():
+    source = program("raider", ("swing", "weapon", 1.0))
+    source.phases[0].strike = "leap"
+    clip = Clip(source)
+    ankles = np.stack([clip.points("foot_" + side)[:, 1] for side in ("left", "right")])
+    contact = clip.at(clip.report["intervals"][0]["contact_s"])
+    assert ankles.min(axis=0).max() > ankles[:, 0].max() + 0.1
+    assert np.allclose(ankles[:, contact], ankles[:, 0], atol=0.02)
+    source = program("knight", ("swing", "weapon", 1.0))
+    source.phases[0].strike = "bash"
+    clip = Clip(source)
+    contact = clip.at(clip.report["intervals"][0]["contact_s"])
+    shield, sword = clip.points("shield")[contact], clip.points("weapon")[contact]
+    assert shield[2] > clip.points("shield")[0, 2] + 0.2 and shield[2] > sword[2] + 0.2
+
+
+def test_stagger_gives_ground_drops_the_guard_and_recovers():
+    clip = Clip(program("knight", ("idle", "body", 1), ("stagger", "body", 1.2)))
+    phase = clip.report["intervals"][1]
+    first, last = clip.at(phase["start_s"]), clip.at(phase["end_s"])
+    hips, hand = clip.points("body"), clip.points("hand_right")
+    assert hips[first:last, 2].min() < hips[first, 2] - 0.1
+    assert hand[first:last, 1].min() < hand[first, 1] - 0.1
+    np.testing.assert_allclose(hips[last], hips[first], atol=0.01)
+    np.testing.assert_allclose(hand[last], hand[first], atol=0.02)
+    with pytest.raises(ValueError, match="not a swing strike"):
+        wrong = program("knight", ("swing", "weapon", 1.0))
+        wrong.phases[0].strike = "shoot"
+        preview(wrong)
+
+
+def test_a_drawn_power_shot_is_held_longer_than_a_quick_one():
+    times = {}
+    for strike in ("shoot", "power"):
+        source = program("ranger", ("shoot", "bow", 1.0))
+        source.phases[0].strike = strike
+        clip = Clip(source)
+        node = clip.ids["arrow"]
+        shown = clip.tracks[node, "scale"][:, 0] > 0.5
+        gone = clip.times[np.argmin(shown)]
+        assert gone == pytest.approx(clip.report["intervals"][0]["contact_s"], abs=0.03)
+        times[strike] = gone
+    assert times["power"] > times["shoot"] + 0.05
+
+
+def test_two_handed_smash_keeps_both_hands_on_the_haft():
+    clip = Clip(program("siege", ("swing", "weapon", 1.2)))
+    frames = range(clip.at(0.25), clip.at(0.85))
+    for f in frames:
+        haft = clip.world("weapon", f)
+        axis = haft[:3, 1] / np.linalg.norm(haft[:3, 1])
+        off = clip.world("hand_left", f)[:3, 3] - haft[:3, 3]
+        assert np.linalg.norm(off - np.dot(off, axis) * axis) < 0.09
+
+
+def test_every_joined_action_starts_where_the_last_one_ended():
+    actions = {
+        "knight": [("idle", "body", 2), ("walk", "body", 2), ("swing", "weapon", 0.8), ("block", "shield", 0.6), ("hit", "body", 0.5), ("jump", "body", 1), ("fall", "body", 1)],
+        "ranger": [("idle", "body", 2), ("run", "body", 2), ("shoot", "bow", 0.9), ("hit", "body", 0.5), ("walk", "body", 2), ("fall", "body", 1)],
+        "ogre": [("walk", "body", 3), ("swing", "weapon", 1), ("block", "weapon", 0.7), ("idle", "body", 2), ("fall", "body", 1.2)],
+    }
+    for name, phases in actions.items():
+        clip = Clip(program(name, *phases))
+        assert np.all(np.diff(clip.times) > 0)
+        ends = [clip.at(i["end_s"]) for i in clip.report["intervals"][:-1]]
+        for (node, prop), values in clip.tracks.items():
+            assert len(values) == len(clip.times)
+            if prop == "scale":
+                continue
+            for end in ends:
+                a, b = values[end], values[end + 1]
+                gap = min(np.abs(a - b).max(), np.abs(a + b).max()) if prop == "rotation" else np.abs(a - b).max()
+                assert gap < 0.06, (name, clip.nodes[node]["name"], prop, float(clip.times[end]), gap)
+
+
+def test_idle_loops_without_moving_the_feet():
+    clip = Clip(program("ogre", ("idle", "body", 2)))
+    for values in clip.tracks.values():
+        np.testing.assert_allclose(values[0], values[-1], atol=1e-6)
+    for side in ("left", "right"):
+        ankle = clip.points("foot_" + side)
+        assert np.ptp(ankle, axis=0).max() < 1e-5
+    assert np.ptp(clip.points("head")[:, 1]) > 0.01
+
+
+def test_run_has_flight_and_holds_its_stance_foot():
+    clip = Clip(program("raider", ("run", "body", 3)))
+    (phase,) = clip.report["intervals"]
+    period = 3 / phase["cycles"]
+    steady = slice(clip.at(period), clip.at(3 - period))
+    feet = [clip.points("foot_" + s)[steady] for s in ("left", "right")]
+    down = [f[:, 1] < f[:, 1].min() + 1e-5 for f in feet]
+    assert not np.any(down[0] & down[1]) and np.any(~down[0] & ~down[1])
+    for foot, contact in zip(feet, down, strict=True):
+        together = contact[1:] & contact[:-1]
+        slip = np.abs(np.diff(foot[:, 2]))[together]
+        # A tenth of a millimetre per frame against a body moving at over a metre per second.
+        assert len(slip) > 5 and slip.max() < 1e-4
+    assert phase["end_z"] / 3 > 1
+    assert clip.points("body")[-1, 2] == pytest.approx(phase["end_z"], abs=1e-6)
+
+
+def test_bowstring_meets_the_nock_until_the_arrow_leaves():
+    clip = Clip(program("ranger", ("shoot", "bow", 1.0)))
+    (phase,) = clip.report["intervals"]
+    release = clip.at(phase["contact_s"])
+    nock = clip.points("arrow")
+    for name in ("string_upper", "string_lower"):
+        np.testing.assert_allclose(clip.points(name, (0, 1, 0)), nock, atol=1e-6)
+    scale = clip.tracks[clip.ids["arrow"], "scale"][:, 0]
+    assert np.all(scale[: release - 1] == 1) and np.all(scale[release + 1 :] < 0.01)
+    # Full draw puts the string hand at the nock, with the arrow pointing at the target.
+    drawn = release - 2
+    assert np.linalg.norm(clip.points("hand_right")[drawn] - nock[drawn]) < 0.02
+    heading = clip.world("arrow", drawn)[:3, 2]
+    assert heading[2] / np.linalg.norm(heading) > 0.95
+
+
+def test_block_turns_the_shield_to_the_front():
+    for name in ("knight", "warden"):
+        clip = Clip(program(name, ("block", "shield", 0.6)))
+        face = clip.world("shield", clip.at(clip.report["intervals"][0]["contact_s"]))[:3, 2]
+        assert face[2] / np.linalg.norm(face) > 0.75
+
+
+def test_fall_ends_on_the_ground_and_ends_the_clip():
+    for name in BODY:
+        clip = Clip(program(name, ("fall", "body", 1.1)))
+        head = clip.points("head")
+        assert head[-1, 1] < 0.45 * head[0, 1] and head[-1, 1] > 0
+        assert np.linalg.norm(head[-1] - head[-4]) < 0.02
+    with pytest.raises(ValueError, match="last phase"):
+        preview(program("ogre", ("fall", "body", 1), ("wait", "body", 1)))
+
+
+def test_stock_actions_need_no_new_tracks():
+    clip = Clip(program("knight", ("walk", "body", 2)))
+    assert (clip.ids["body"], "rotation") not in clip.tracks
+    assert not any(prop == "scale" for _, prop in clip.tracks)
+
+
+def test_equipment_that_cannot_share_a_mount_is_refused():
+    bow = "part bow rigid_held body hand_left recurve #A9642F"
+    cases = [
+        ("knight", [bow], "only one of"),
+        ("siege", ["part pauldrons rigid_mounted body shoulders ram #99253A"], "do not fit"),
+        ("ranger", ["part helmet rigid_mounted head crown plain #99253A"], "no room"),
+        ("ogre", ["part quiver rigid_mounted body back arrows #99253A"], "needs a bow"),
+    ]
+    for name, extra, message in cases:
+        source = "\n".join([f'asset 1 {name} "A fighter"', *BODY[name], *extra]) + "\n"
+        with pytest.raises(ValueError, match=message):
+            preview(parse(source))
+    with pytest.raises(ValueError, match="swing needs weapon"):
+        preview(program("ogre", ("swing", "weapon", 9)))
+
+
+def test_paint_reaches_skin_and_the_furnace_glows():
+    clip = Clip(program("siege", ("idle", "body", 1)))
+    materials = {m["name"]: m for m in clip.doc["materials"]}
+    glow = [n for n, m in materials.items() if "emissiveFactor" in m]
+    assert "ember" in glow and "body" not in glow
+    assert max(materials["ember"]["emissiveFactor"]) <= 1
+    used = {shape for parts in BODY.values() for line in parts for shape in [line.split()[-2]]}
+    offered = {s for slot in ("body", "head", "weapon", "shield") for s in SLOTS[slot][3]}
+    # Every body added with the combat actions is exercised above.
+    assert {"leather", "scrap", "hide", "siege", "hood", "goblin", "ogre", "dagger", "club", "maul", "tower"} <= used & offered
+
+
+def test_capes_end_where_their_shape_says():
+    hem = {}
+    for shape in ("half", "pleated", "flared"):
+        text = "\n".join(['asset 1 knight "A fighter"', *BODY["knight"]]).replace("pleated", shape)
+        doc, buf = _unpack_glb(preview(parse(text + "\n"))[0])
+        cape = next(n for n in doc["nodes"] if n["name"] == "cape")
+        hem[shape] = min(
+            _accessor(doc, buf, p["attributes"]["POSITION"], "VEC3")[:, 1].min()
+            for p in doc["meshes"][cape["mesh"]]["primitives"]
+        )
+    # A half cape leaves the legs in view from behind, which the others cover.
+    assert hem["flared"] < hem["pleated"] < 0.35 < 0.6 < hem["half"] < 0.75
+
+
+def test_example_fighters_build():
+    for name in ("ranger", "raider"):
+        path = Path(__file__).parents[1] / "examples" / "asset-language" / "armour" / f"{name}.forge"
+        clip = Clip(read(path))
+        assert [i["phase"] for i in clip.report["intervals"]] == [p.id for p in read(path).phases]

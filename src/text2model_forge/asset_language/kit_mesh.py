@@ -177,6 +177,19 @@ class Scene:
         self.doc["accessors"].append(acc)
         return len(self.doc["accessors"]) - 1
 
+    def image(self, data, media_type):
+        """Store an encoded picture inside the file and return its texture index."""
+        for key in ("images", "samplers", "textures"):
+            self.doc.setdefault(key, [])
+        self.doc["images"].append({"bufferView": len(self.doc["bufferViews"]), "mimeType": media_type})
+        self.doc["bufferViews"].append({"buffer": 0, "byteOffset": len(self.binary), "byteLength": len(data)})
+        self.binary.extend(data)
+        self.binary.extend(b"\0" * (-len(self.binary) % 4))
+        # Clamped edges and mipmaps
+        self.doc["samplers"].append({"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071})
+        self.doc["textures"].append({"source": len(self.doc["images"]) - 1, "sampler": len(self.doc["samplers"]) - 1})
+        return len(self.doc["textures"]) - 1
+
     def node(self, name, owner, parent=None, at=(0, 0, 0)):
         if name in self.ids or bool(self.ids) != bool(parent):
             raise ValueError("expected unique name and one root")
@@ -194,19 +207,21 @@ class Scene:
     def material(self, name):
         if name not in self.mats:
             self.mats[name] = len(self.mats)
-            color, metal, rough = self.palette[name]
+            color, metal, rough, *glow = self.palette[name]
             pbr = {
                 "baseColorFactor": [*linear_rgb(color), 1],
                 "metallicFactor": metal,
                 "roughnessFactor": rough,
             }
-            self.doc["materials"].append(
-                {
-                    "name": name,
-                    "pbrMetallicRoughness": pbr,
-                    "doubleSided": name.startswith("cloth"),
-                }
-            )
+            material = {
+                "name": name,
+                "pbrMetallicRoughness": pbr,
+                "doubleSided": name.startswith("cloth"),
+            }
+            if glow:
+                # Core glTF caps emission at one, so a stronger glow only saturates it.
+                material["emissiveFactor"] = [min(1.0, glow[0] * c) for c in linear_rgb(color)]
+            self.doc["materials"].append(material)
         return self.mats[name]
 
     def meshes(self, skin=None):

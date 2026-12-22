@@ -13,20 +13,30 @@ from .locomotion import Gait, gait_fields, new_gait
 from .program import (
     Beat,
     Box,
+    Camera,
     DeleteTrack,
     Patch,
     Phase,
+    Picture,
     Piece,
+    Place,
     Program,
     Put,
     Remove,
     Retime,
+    Scatter,
+    Sculpt,
     Sequence,
     SetBeat,
     SetDrive,
     SetGait,
     SetPart,
+    SetPicture,
+    SetSculpt,
+    SetStrike,
+    SetStyle,
     SetTrack,
+    Sheet,
     WeaponMotion,
 )
 
@@ -41,6 +51,64 @@ def _piece(tokens):
         shape=shape,
         paint=paint,
     )
+
+
+def _options(tokens, allowed):
+    if len(tokens) % 2 or len(set(tokens[::2])) != len(tokens) // 2:
+        raise ValueError("expected each option once, as NAME VALUE")
+    values = dict(zip(tokens[::2], tokens[1::2]))
+    if extra := set(values) - set(allowed):
+        raise ValueError(f"unknown option {', '.join(sorted(extra))}; use {', '.join(allowed)}")
+    return {k: int(v) if k in ("seed", "directions", "outline") else float(v) for k, v in values.items()}
+
+
+def _sculpt(tokens) -> tuple[str, Sculpt]:
+    if len(tokens) < 3:
+        raise ValueError('expected sculpt PART METRES "LOOKS" [seed N] [grip FRACTION] [roll DEGREES]')
+    part, size, looks, *options = tokens
+    return part, Sculpt(looks=looks, size=float(size), **_options(options, ("seed", "grip", "roll")))
+
+
+def _picture(tokens) -> tuple[str, Picture]:
+    if len(tokens) < 4:
+        raise ValueError('expected picture PART surface|icon|object METRES "LOOKS" [seed N]')
+    part, use, size, looks, *options = tokens
+    return part, Picture(use=use, looks=looks, size=float(size), **_options(options, ("seed",)))
+
+
+def _scatter(tokens) -> Scatter:
+    part, count, *values = tokens
+    if not 2 <= len(values) <= 3:
+        raise ValueError("expected scatter PART COUNT NEAR FAR [SCALE]")
+    return Scatter(part=part, count=int(count), **dict(zip(("near", "far", "scale"), map(float, values))))
+
+
+def _place(tokens) -> Place:
+    part, *values = tokens
+    if not 2 <= len(values) <= 4:
+        raise ValueError("expected place PART X Z [TURN] [SCALE]")
+    return Place(part=part, **dict(zip(("x", "z", "turn", "scale"), map(float, values))))
+
+
+def _camera(tokens) -> Camera:
+    if len(tokens) < 4:
+        raise ValueError("expected camera ELEVATION PIXELS_PER_METRE WIDTH HEIGHT [up METRES] [directions 1|4|8] [outline PIXELS]")
+    elevation, pixels, width, height, *options = tokens
+    return Camera(elevation=float(elevation), pixels=int(pixels), width=float(width), height=float(height),
+                  **_options(options, ("up", "directions", "outline")))
+
+
+def _sheet(tokens) -> Sheet:
+    match tokens:
+        case [name, phase, frames, fps]:
+            how = {}
+        case [name, phase, frames, fps, "loop"]:
+            how = {"loop": True}
+        case [name, phase, frames, fps, "contact", frame]:
+            how = {"contact": int(frame)}
+        case _:
+            raise ValueError("expected sheet NAME PHASE FRAMES FPS [loop | contact FRAME]")
+    return Sheet(id=name, phase=phase, frames=int(frames), fps=float(fps), **how)
 
 
 def _phase(tokens):
@@ -93,6 +161,11 @@ def parse(text: str) -> Program:
     motion = None
     beats = []
     tracks = []
+    places = []
+    scatters = []
+    camera = None
+    sheets = []
+    style = None
     for n, op, args in _rows(text):
         try:
             if op == "asset" and design is None:
@@ -104,6 +177,37 @@ def parse(text: str) -> Program:
                 raise ValueError("start with asset 1")
             elif op == "reference" and reference is None:
                 (reference,) = args
+            elif op == "style" and style is None:
+                (style,) = args
+            elif op == "sculpt":
+                who, sculpt = _sculpt(args)
+                if parts[who].sculpt:
+                    raise ValueError("a part is sculpted once")
+                parts[who].sculpt = sculpt
+            elif op == "landmark":
+                who, name, *values = args
+                if len(values) != 3 or name in parts[who].landmarks:
+                    raise ValueError("expected landmark PART NAME OUT UP FORWARD once, as fractions of the height")
+                parts[who].landmarks[name] = tuple(map(float, values))
+            elif op == "picture":
+                who, picture = _picture(args)
+                if parts[who].picture:
+                    raise ValueError("a part has one picture")
+                parts[who].picture = picture
+            elif op == "place":
+                places.append(_place(args))
+            elif op == "scatter":
+                scatters.append(_scatter(args))
+            elif op == "camera" and camera is None:
+                camera = _camera(args)
+            elif op == "sheet":
+                sheets.append(_sheet(args))
+            elif op == "strike":
+                name, attack = args
+                match = next((p for p in phases if p.id == name), None)
+                if not match or match.strike:
+                    raise ValueError("strike needs a preceding phase and can be declared only once")
+                match.strike = attack
             elif op == "part":
                 part = _piece(args)
                 if part.id in parts:
@@ -165,12 +269,35 @@ def parse(text: str) -> Program:
         phases=phases,
         anatomy=skeleton.build() if skeleton else None,
         tracks=tracks,
+        style=style,
+        places=places,
+        scatters=scatters,
+        camera=camera,
+        sheets=sheets,
         motion=WeaponMotion(part=motion[0], profile=motion[1], beats=beats) if motion else None,
     )
 
 
+def _included(text: str, folder: Path) -> str:
+    """Put the lines of `include "FILE"` in place, so a set of programs can share them. The program itself keeps no trace of it."""
+    rows = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.split(None, 1)[:1] != ["include"]:
+            rows.append(line)
+            continue
+        _, *names = shlex.split(line)
+        if len(names) != 1:
+            raise ValueError(f'line {n}: expected include "FILE"')
+        shared = (folder / names[0]).read_text(encoding="utf-8-sig")
+        if any(row.split(None, 1)[:1] in (["include"], ["asset"]) for row in shared.splitlines()):
+            raise ValueError(f"line {n}: {names[0]} holds shared lines only, no asset or include line")
+        rows.extend(shared.splitlines())
+    return "\n".join(rows)
+
+
 def read(path: Path) -> Program:
-    return parse(path.read_text(encoding="utf-8-sig"))
+    text = path.read_text(encoding="utf-8-sig")
+    return parse(text if text.lstrip().startswith("{") else _included(text, path.parent))
 
 
 def expanded_source(program: Program, *, sparse: bool = False) -> str:
@@ -183,11 +310,20 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     rows = [line("asset", program.version, program.asset, program.brief)]
     if program.reference_sha256:
         rows.append(line("reference", program.reference_sha256))
+    if program.style:
+        rows.append(line("style", program.style))
     for part in program.parts:
         rows.append(line("part", part.id, part.kind, part.parent or "-", part.socket or "-", part.shape, part.paint))
         rows.extend(line("protect", part.id, name) for name in part.protect)
         if part.box:
             rows.append(line("box", part.id, *part.box.pivot, *part.box.centre, *part.box.size))
+        if s := part.sculpt:
+            rows.append(line("sculpt", part.id, s.size, s.looks, "seed", s.seed, "grip", s.grip, "roll", s.roll))
+            rows.extend(line("landmark", part.id, name, *at) for name, at in part.landmarks.items())
+        if s := part.picture:
+            rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed))
+    rows.extend(line("place", p.part, p.x, p.z, p.turn, p.scale) for p in program.places)
+    rows.extend(line("scatter", p.part, p.count, p.near, p.far, p.scale) for p in program.scatters)
     if program.anatomy:
         rows.extend(program.anatomy.lines())
     for p in program.phases:
@@ -198,6 +334,8 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
             rows.append(line("phase", p.id, p.action, p.target, p.seconds, p.rate, p.words, *values))
         if p.gait:
             rows.append(line("gait", p.id, *p.gait.fields()))
+        if p.strike:
+            rows.append(line("strike", p.id, p.strike))
     if program.motion is not None:
         report = describe(program)
         rows.append(line("motion", program.motion.part, program.motion.profile))
@@ -209,6 +347,10 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         else:
             rows.extend(b["line"] for b in report["beats"])
     rows.extend(track.line() for track in program.tracks)
+    if c := program.camera:
+        rows.append(line("camera", c.elevation, c.pixels, c.width, c.height, "up", c.up, "directions", c.directions, "outline", c.outline))
+    for s in program.sheets:
+        rows.append(line("sheet", s.id, s.phase, s.frames, s.fps, *(["loop"] if s.loop else ["contact", s.contact] if s.contact else [])))
     text = "\n".join(rows)+"\n"
     parse(text)
     return text
@@ -238,6 +380,18 @@ def parse_patch(text: str) -> Patch:
             elif op == "gait":
                 name, *params = args
                 edits.append(SetGait(op="gait", phase=name, gait=new_gait(params)))
+            elif op == "sculpt":
+                part, sculpt = _sculpt(args)
+                edits.append(SetSculpt(op="sculpt", part=part, sculpt=sculpt))
+            elif op == "picture":
+                part, picture = _picture(args)
+                edits.append(SetPicture(op="picture", part=part, picture=picture))
+            elif op == "style":
+                (value,) = args
+                edits.append(SetStyle(op="style", value=value))
+            elif op == "strike":
+                phase, value = args
+                edits.append(SetStrike(op="strike", phase=phase, value=value))
             elif op == "drive":
                 phase, control, value = args
                 edits.append(SetDrive(op="drive", phase=phase, control=control, value=float(value)))

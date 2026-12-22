@@ -6,6 +6,8 @@ Build a local 3D asset from a text brief or a reference image. Studio shows the 
 
 The [Forge language examples](docs/asset-language.md) let you change equipment on a character or adjust a dragon's flight. Open **Editable assets** in Studio to build, save and reopen revisions, preview separate animations and export them for a game. The [project plan](docs/plan.md#work-queue) covers adapting the same instructions to new bodies.
 
+The language can also [make a fighter or a whole set from words](docs/asset-language.md#sculpt-a-fighter-or-a-set-from-words) on an 8 GB card, give it armed attacks, and [render it as sprites](docs/asset-language.md#draw-a-program-as-game-sprites) in eight directions. The [list of gaps](docs/gaps.md) says what is still missing.
+
 ## Try Studio
 
 From a checkout containing this preview, run `./run.sh` on Linux or macOS, or `.\run.bat` on Windows. In Studio, choose **Try sample project** to explore a completed synthetic build and rotate its GLB without downloading any models.

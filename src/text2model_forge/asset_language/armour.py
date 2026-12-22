@@ -16,6 +16,8 @@ CAPE_TOP, CAPE_LENGTH = 1.225, 0.94
 
 
 def palette(parts):
+    from .folk import BUILDS, HEADS, finishes
+
     result = {
         GOLD: ("#F8B94B", 0.58, 0.33),
         "light": ("#FFE097", 0.44, 0.29),
@@ -37,6 +39,8 @@ def palette(parts):
         "cloth_trim": ("#F4B34C", 0.27, 0.47),
         "brocade": ("#A31E35", 0.03, 0.58),
     }
+    if parts["body"].shape in BUILDS or parts["head"].shape in HEADS:
+        result.update(finishes(parts["body"].paint, parts["head"].paint))
     for part in parts.values():
         result["cloth" if part.kind == "cloth" else part.id] = (
             part.paint,

@@ -1,0 +1,698 @@
+"""Whole-body combat actions for the armoured biped.
+
+Each action is a short list of poses for the hands, feet and torso. A pose names where a hand is and
+where the weapon points, so one swing fits every body, and the elbows and knees are solved from it.
+Hand positions are in arm lengths from the middle of the shoulders: +X left, +Y up, +Z forward.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from math import acos, atan2, cos, pi, sin
+
+import numpy as np
+
+from .folk import BOW_TIP
+
+SIDES = (("right", -1), ("left", 1))
+# Fraction of the phase at which the weapon meets its target, the arrow leaves or the shield is set.
+CONTACT = {"slash": 0.40, "chop": 0.44, "smash": 0.46, "flurry": 0.36, "thrust": 0.42, "bash": 0.40, "sweep": 0.50, "slam": 0.56, "leap": 0.62,
+           "shoot": 0.60, "power": 0.68, "block": 0.30, "parry": 0.30, "hit": 0.20, "stagger": 0.08, "fall": 0.70}
+STYLE = {"sword": "slash", "flamberge": "slash", "dagger": "slash", "mace": "chop", "club": "chop", "axe": "smash", "maul": "smash"}
+# Attacks a program can name on a phase, the action they belong to and a part they need.
+STRIKES = {
+    "slash": ("swing", None), "chop": ("swing", None), "smash": ("swing", None), "flurry": ("swing", "offhand"), "thrust": ("swing", None),
+    "bash": ("swing", "shield"), "sweep": ("swing", None), "slam": ("swing", None), "leap": ("swing", None),
+    "shoot": ("shoot", "bow"), "power": ("shoot", "bow"),
+}
+# Attacks that put the left hand on the haft when it is free.
+TWO_HANDED = {"smash", "slam", "sweep"}
+
+# u, then only the channels that change. Channels missing from a key pass through it.
+# right/left: hand position. aim: weapon direction. turn/lean/roll: torso, radians.
+# nod/look: head. sink/ahead: hips in leg lengths. rf/lf: foot (out, forward, up) in leg lengths.
+SCORES = {
+    "slash": [
+        (0.24, dict(right=(-0.52, 0.52, -0.34), aim=(-0.45, 0.75, -0.55), left=(0.32, -0.28, 0.62), turn=-0.62, lean=-0.06,
+                    sink=0.10, ahead=-0.10, rf=(0.1, -0.32, 0), lf=(0.1, 0.12, 0.10), look=0.4)),
+        (0.34, dict(right=(-0.42, 0.42, 0.45), aim=(-0.30, 0.80, 0.35), turn=-0.10, lean=0.10, ahead=0.16, lf=(0.1, 0.46, 0.04))),
+        (0.40, dict(right=(0.02, 0.0, 0.88), aim=(0.15, 0.05, 1.0), left=(0.45, -0.35, 0.10), turn=0.36, lean=0.22, sink=0.20,
+                    ahead=0.34, rf=(0.1, -0.36, 0.0), lf=(0.1, 0.56, 0), look=-0.1)),
+        (0.50, dict(right=(0.50, -0.42, 0.52), aim=(0.95, -0.35, 0.25), left=(0.50, -0.42, -0.22), turn=0.74, lean=0.24, sink=0.22, ahead=0.36)),
+        (0.66, dict(right=(0.42, -0.45, 0.50), aim=(0.85, -0.40, 0.30), turn=0.62, lean=0.18, sink=0.18, ahead=0.30, lf=(0.1, 0.56, 0), rf=(0.1, -0.34, 0))),
+    ],
+    "chop": [
+        (0.28, dict(right=(-0.42, 0.72, -0.20), aim=(-0.15, 0.45, -0.88), left=(0.35, -0.20, 0.60), turn=-0.42, lean=-0.20,
+                    sink=0.02, ahead=-0.12, rf=(0.1, -0.30, 0), lf=(0.1, 0.10, 0.18), nod=-0.12, look=0.25)),
+        (0.37, dict(right=(-0.30, 0.66, 0.52), aim=(-0.05, 0.86, 0.50), turn=-0.02, lean=0.12, ahead=0.18, lf=(0.1, 0.44, 0.05))),
+        (0.44, dict(right=(-0.08, -0.22, 0.86), aim=(0.05, -0.22, 0.97), left=(0.48, -0.35, -0.05), turn=0.30, lean=0.42, sink=0.30,
+                    ahead=0.36, rf=(0.1, -0.34, 0), lf=(0.1, 0.56, 0), nod=-0.18, look=-0.1)),
+        (0.54, dict(right=(0.02, -0.40, 0.76), aim=(0.10, -0.42, 0.90), turn=0.36, lean=0.46, sink=0.34, ahead=0.36)),
+        (0.68, dict(right=(0.0, -0.36, 0.74), aim=(0.10, -0.30, 0.92), turn=0.30, lean=0.36, sink=0.26, ahead=0.32, lf=(0.1, 0.56, 0), rf=(0.1, -0.32, 0))),
+    ],
+    "smash": [
+        (0.30, dict(right=(-0.30, 0.80, -0.06), aim=(-0.10, 0.30, -0.95), turn=-0.34, lean=-0.26, sink=0.0, ahead=-0.14,
+                    rf=(0.16, -0.30, 0), lf=(0.16, 0.12, 0.22), nod=-0.10, look=0.2)),
+        (0.39, dict(right=(-0.16, 0.74, 0.50), aim=(0.0, 0.92, 0.38), turn=-0.05, lean=0.10, ahead=0.16, lf=(0.16, 0.44, 0.06))),
+        (0.46, dict(right=(-0.10, -0.26, 0.80), aim=(0.02, -0.18, 0.98), turn=0.10, lean=0.48, sink=0.34, ahead=0.34,
+                    rf=(0.16, -0.36, 0), lf=(0.16, 0.56, 0), nod=-0.25, look=0.0)),
+        (0.55, dict(right=(-0.08, -0.44, 0.70), aim=(0.02, -0.40, 0.92), turn=0.14, lean=0.54, sink=0.40, ahead=0.34)),
+        (0.70, dict(right=(-0.08, -0.40, 0.70), aim=(0.02, -0.30, 0.95), turn=0.10, lean=0.42, sink=0.30, ahead=0.30, lf=(0.16, 0.56, 0), rf=(0.16, -0.34, 0))),
+    ],
+    # Coil behind the hip, then drive the point forward in one long lunge.
+    "thrust": [
+        (0.28, dict(right=(-0.50, -0.12, -0.30), aim=(0.04, 0.10, 1.0), left=(0.30, -0.02, 0.66), turn=-0.78, lean=-0.04, sink=0.16, ahead=-0.16,
+                    rf=(0.1, -0.36, 0), lf=(0.1, 0.10, 0.08), look=0.5)),
+        (0.42, dict(right=(0.04, 0.06, 1.02), aim=(0.0, 0.02, 1.0), left=(0.50, -0.30, -0.20), turn=0.46, lean=0.30, sink=0.30, ahead=0.44,
+                    rf=(0.1, -0.46, 0), lf=(0.1, 0.70, 0), look=-0.2)),
+        (0.54, dict(right=(0.02, 0.02, 0.98), turn=0.42, lean=0.28, sink=0.30, ahead=0.44)),
+        (0.74, dict(right=(-0.28, -0.20, 0.40), aim=(-0.10, 0.45, 0.88), turn=-0.10, lean=0.10, sink=0.18, ahead=0.20, lf=(0.1, 0.62, 0), rf=(0.1, -0.40, 0))),
+    ],
+    # Shoulder and shield go through the opponent together. The weapon hand stays back for balance.
+    "bash": [
+        (0.26, dict(guard=0.85, right=(-0.60, -0.10, -0.05), aim=(-0.50, 0.80, -0.20), turn=0.55, lean=0.10, sink=0.26, ahead=-0.20,
+                    rf=(0.14, -0.20, 0), lf=(0.12, 0.16, 0.10), look=-0.35, nod=0.10)),
+        (0.40, dict(guard=1.0, right=(-0.62, -0.02, -0.42), aim=(-0.60, 0.70, -0.40), turn=-0.62, lean=0.36, sink=0.24, ahead=0.52,
+                    rf=(0.14, -0.44, 0), lf=(0.1, 0.74, 0), look=0.45, nod=0.05)),
+        (0.52, dict(guard=1.0, turn=-0.66, lean=0.34, sink=0.26, ahead=0.54)),
+        (0.74, dict(guard=0.7, right=(-0.55, -0.12, 0.05), turn=-0.30, lean=0.14, sink=0.16, ahead=0.28, rf=(0.14, -0.34, 0), lf=(0.1, 0.60, 0))),
+    ],
+    # A wide, low cut from far behind one side to far behind the other. The whole body turns through it.
+    "sweep": [
+        (0.22, dict(right=(-0.66, 0.10, -0.10), aim=(-0.90, 0.35, -0.30), turn=-0.70, lean=0.10, sink=0.20, ahead=-0.10, rf=(0.2, -0.24, 0), lf=(0.16, 0.10, 0), look=0.5)),
+        (0.36, dict(right=(-0.70, 0.16, -0.36), aim=(-0.78, 0.20, -0.64), turn=-1.0, lean=0.14, sink=0.30, ahead=-0.14, rf=(0.2, -0.28, 0), lf=(0.16, 0.14, 0.10), look=0.7)),
+        (0.44, dict(right=(-0.52, -0.02, 0.50), aim=(-0.72, 0.02, 0.70), turn=-0.35, lean=0.24, sink=0.32, ahead=0.14, lf=(0.18, 0.46, 0.04))),
+        (0.50, dict(right=(-0.04, -0.10, 0.86), aim=(0.05, -0.04, 1.0), turn=0.22, lean=0.30, sink=0.34, ahead=0.28, rf=(0.2, -0.36, 0), lf=(0.18, 0.58, 0), look=0.0)),
+        (0.58, dict(right=(0.56, -0.10, 0.52), aim=(0.92, 0.05, 0.38), turn=0.82, lean=0.26, sink=0.32, ahead=0.30, look=-0.4)),
+        (0.68, dict(right=(0.62, -0.02, 0.20), aim=(0.86, 0.20, -0.46), turn=1.05, lean=0.20, sink=0.28, ahead=0.28, look=-0.6)),
+        (0.82, dict(right=(0.10, -0.30, 0.56), aim=(0.30, 0.60, 0.74), turn=0.45, lean=0.12, sink=0.16, ahead=0.16, lf=(0.18, 0.54, 0), rf=(0.2, -0.32, 0), look=-0.2)),
+    ],
+    # Rise onto the toes with the weapon overhead, hang there, then drop everything into the ground.
+    "slam": [
+        (0.20, dict(right=(-0.34, -0.36, 0.40), aim=(-0.30, 0.30, 0.90), turn=-0.20, lean=0.30, sink=0.30, ahead=-0.04, rf=(0.18, -0.24, 0), lf=(0.18, 0.12, 0), nod=0.10)),
+        (0.38, dict(right=(-0.16, 0.96, 0.06), aim=(-0.05, 0.62, -0.78), turn=-0.24, lean=-0.30, sink=-0.06, ahead=-0.08, rf=(0.18, -0.26, 0.05), lf=(0.18, 0.14, 0.12), nod=-0.25)),
+        (0.47, dict(right=(-0.14, 0.98, 0.02), aim=(-0.04, 0.50, -0.86), turn=-0.26, lean=-0.34, sink=-0.08, ahead=-0.08, lf=(0.18, 0.20, 0.26), nod=-0.28)),
+        (0.56, dict(right=(-0.06, -0.46, 0.72), aim=(0.02, -0.52, 0.85), turn=0.10, lean=0.66, sink=0.50, ahead=0.30, rf=(0.2, -0.38, 0), lf=(0.2, 0.50, 0), nod=-0.30)),
+        (0.68, dict(right=(-0.06, -0.50, 0.70), aim=(0.02, -0.56, 0.82), turn=0.10, lean=0.68, sink=0.52, ahead=0.30, nod=-0.30)),
+        (0.84, dict(right=(-0.14, -0.40, 0.58), aim=(-0.05, 0.20, 0.96), turn=0.04, lean=0.36, sink=0.28, ahead=0.18, lf=(0.18, 0.46, 0), rf=(0.18, -0.34, 0), nod=-0.1)),
+    ],
+    # Crouch, spring, and come down behind the blade.
+    "leap": [
+        (0.20, dict(right=(-0.56, -0.20, -0.20), aim=(-0.50, 0.60, -0.60), left=(0.52, -0.20, 0.10), turn=-0.30, lean=0.42, sink=0.52, ahead=-0.12,
+                    rf=(0.12, -0.22, 0), lf=(0.12, 0.12, 0), nod=-0.30)),
+        (0.40, dict(right=(-0.40, 0.80, -0.10), aim=(-0.20, 0.62, -0.76), left=(0.40, 0.70, 0.10), left_aim=(0.20, 0.62, -0.76), turn=-0.20, lean=-0.10, sink=-0.72, ahead=0.24,
+                    rf=(0.14, -0.22, 0.66), lf=(0.14, 0.40, 0.86), nod=0.10)),
+        (0.52, dict(right=(-0.30, 0.84, 0.16), aim=(-0.10, 0.80, -0.50), left=(0.30, 0.76, 0.26), left_aim=(0.10, 0.80, -0.50), turn=-0.05, lean=0.10, sink=-0.58, ahead=0.46,
+                    rf=(0.14, 0.04, 0.58), lf=(0.14, 0.66, 0.56))),
+        (0.62, dict(right=(-0.06, -0.30, 0.86), aim=(0.05, -0.40, 0.92), left=(0.22, -0.26, 0.80), left_aim=(-0.05, -0.40, 0.92), turn=0.14, lean=0.52, sink=0.46, ahead=0.56,
+                    rf=(0.14, 0.10, 0), lf=(0.14, 0.84, 0), nod=-0.30)),
+        (0.74, dict(right=(-0.10, -0.42, 0.72), left=(0.24, -0.38, 0.66), turn=0.14, lean=0.54, sink=0.50, ahead=0.56)),
+        (0.88, dict(right=(-0.36, -0.36, 0.40), aim=(-0.20, 0.50, 0.84), left=(0.40, -0.30, 0.40), left_aim=(0.20, 0.50, 0.84), turn=0.0, lean=0.24, sink=0.22, ahead=0.30,
+                    rf=(0.12, 0.02, 0), lf=(0.12, 0.56, 0), nod=-0.1)),
+    ],
+    # Two short weapons: the right leads and the left follows through the same opening.
+    "flurry": [
+        (0.20, dict(right=(-0.58, 0.34, -0.30), aim=(-0.60, 0.55, -0.55), left=(0.42, -0.05, 0.55), left_aim=(0.40, 0.60, 0.65),
+                    turn=-0.60, lean=0.10, sink=0.20, ahead=-0.06, rf=(0.12, -0.34, 0), lf=(0.12, 0.10, 0.12), look=0.4)),
+        (0.36, dict(right=(0.10, 0.0, 0.92), aim=(0.30, 0.0, 0.95), left=(0.62, 0.30, -0.24), left_aim=(0.60, 0.55, -0.55), turn=0.55,
+                    lean=0.32, sink=0.28, ahead=0.40, rf=(0.12, -0.38, 0), lf=(0.12, 0.62, 0), look=-0.3)),
+        (0.52, dict(right=(0.10, -0.42, 0.34), aim=(0.70, -0.30, 0.50), left=(-0.12, -0.05, 0.92), left_aim=(-0.35, 0.0, 0.93), turn=-0.50,
+                    lean=0.34, sink=0.30, ahead=0.46, look=0.3)),
+        (0.68, dict(right=(-0.40, -0.35, 0.36), aim=(-0.20, 0.60, 0.75), left=(-0.05, -0.38, 0.60), left_aim=(-0.60, -0.15, 0.70), turn=-0.30,
+                    lean=0.26, sink=0.24, ahead=0.34, lf=(0.12, 0.62, 0), rf=(0.12, -0.34, 0))),
+    ],
+    "shoot": [
+        (0.16, dict(left=(0.08, 0.08, 0.84), left_aim=(0.0, 1.0, 0.0), right=(0.04, 0.08, 0.55), turn=-0.85, look=0.85, lean=0.0, sink=0.06,
+                    rf=(0.1, -0.30, 0.0), lf=(0.0, 0.28, 0.0))),
+        (0.48, dict(left=(0.0, 0.20, 0.99), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.20, 0.10), turn=-1.10, look=1.0, lean=-0.05, sink=0.10,
+                    ahead=0.02, nod=0.02)),
+        (0.60, dict(left=(0.0, 0.20, 1.0), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.20, 0.07), turn=-1.13, look=1.02, lean=-0.06, sink=0.11)),
+        (0.66, dict(left=(0.02, 0.17, 0.98), left_aim=(-0.05, 0.92, 0.38), right=(-0.30, 0.22, -0.24), turn=-1.20, look=1.06, lean=-0.02, ahead=-0.03)),
+        (0.80, dict(left=(0.06, 0.08, 0.94), left_aim=(-0.02, 0.96, 0.25), right=(-0.40, 0.02, -0.10), turn=-1.0, look=0.92, sink=0.08,
+                    rf=(0.1, -0.30, 0), lf=(0.0, 0.28, 0))),
+    ],
+    # The same shot from a lower stance, drawn past the ear and held before it goes.
+    "power": [
+        (0.14, dict(left=(0.10, -0.04, 0.80), left_aim=(0.0, 1.0, 0.0), right=(0.04, -0.04, 0.52), turn=-0.80, look=0.80, lean=0.06, sink=0.16,
+                    rf=(0.1, -0.42, 0.0), lf=(0.0, 0.34, 0.0))),
+        (0.42, dict(left=(0.0, 0.24, 0.99), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.22, 0.06), turn=-1.14, look=1.04, lean=-0.12, sink=0.26, ahead=-0.06)),
+        (0.68, dict(left=(0.0, 0.24, 1.0), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.22, 0.02), turn=-1.20, look=1.08, lean=-0.15, sink=0.30, ahead=-0.08)),
+        (0.74, dict(left=(0.04, 0.20, 0.96), left_aim=(-0.05, 0.84, 0.54), right=(-0.48, 0.26, -0.40), turn=-1.34, look=1.16, lean=-0.04, sink=0.22, ahead=-0.16)),
+        (0.88, dict(left=(0.08, 0.04, 0.90), left_aim=(-0.02, 0.94, 0.32), right=(-0.44, -0.02, -0.14), turn=-1.0, look=0.92, sink=0.12, ahead=-0.06,
+                    rf=(0.1, -0.40, 0), lf=(0.0, 0.32, 0))),
+    ],
+    # guard: how far the shield arm has closed in front of the body.
+    "block": [
+        (0.30, dict(guard=1.0, right=(-0.55, -0.05, -0.05), aim=(-0.45, 0.85, 0.15), turn=-0.28, lean=0.16, sink=0.22, ahead=0.06,
+                    nod=0.10, look=0.2, rf=(0.14, -0.36, 0), lf=(0.1, 0.30, 0))),
+        (0.42, dict(guard=0.86, turn=-0.22, lean=0.04, sink=0.26, ahead=-0.10)),
+        (0.62, dict(guard=1.0, turn=-0.28, lean=0.15, sink=0.20, ahead=0.04, rf=(0.14, -0.36, 0), lf=(0.1, 0.30, 0))),
+    ],
+    # Without a shield the weapon is held across the body.
+    "parry": [
+        (0.30, dict(right=(-0.22, 0.16, 0.60), aim=(0.88, 0.42, 0.22), turn=0.10, lean=0.10, sink=0.20, nod=0.10, rf=(0.14, -0.36, 0), lf=(0.1, 0.30, 0))),
+        (0.42, dict(right=(-0.22, 0.14, 0.46), lean=-0.04, sink=0.26, ahead=-0.12)),
+        (0.62, dict(right=(-0.22, 0.16, 0.58), turn=0.10, lean=0.08, sink=0.18, ahead=0.0, rf=(0.14, -0.36, 0), lf=(0.1, 0.30, 0))),
+    ],
+    "hit": [
+        (0.20, dict(turn=0.42, lean=-0.34, roll=0.10, sink=0.14, ahead=-0.26, nod=-0.34, look=-0.2, right=(-0.62, -0.15, 0.34), aim=(-0.70, 0.60, 0.25),
+                    left=(0.66, -0.10, 0.30), rf=(0.1, -0.34, 0), lf=(0.1, 0.04, 0.08))),
+        (0.48, dict(turn=0.20, lean=0.12, roll=0.0, sink=0.16, ahead=-0.20, nod=0.18, rf=(0.1, -0.34, 0), lf=(0.1, 0.06, 0))),
+    ],
+    # The guard is gone: thrown back, two steps to stay up, then swaying until the head clears.
+    "stagger": [
+        (0.08, dict(turn=0.55, lean=-0.44, roll=0.14, sink=0.12, ahead=-0.24, nod=-0.45, look=-0.30, right=(-0.78, 0.05, 0.10), aim=(-0.85, 0.50, 0.10),
+                    left=(0.80, 0.10, 0.10), rf=(0.1, -0.44, 0.10), lf=(0.1, 0.02, 0))),
+        (0.20, dict(turn=0.20, lean=-0.10, roll=-0.06, sink=0.26, ahead=-0.42, nod=0.20, rf=(0.12, -0.62, 0), lf=(0.12, -0.10, 0.12), right=(-0.70, -0.40, 0.10), aim=(-0.70, 0.10, 0.60),
+                    left=(0.70, -0.40, 0.10))),
+        (0.32, dict(turn=-0.22, lean=0.34, roll=-0.14, sink=0.30, ahead=-0.46, nod=0.50, look=0.20, rf=(0.14, -0.62, 0), lf=(0.16, -0.22, 0), right=(-0.46, -0.80, 0.24), aim=(-0.30, -0.45, 0.84),
+                    left=(0.46, -0.80, 0.20))),
+        (0.50, dict(turn=0.14, lean=0.38, roll=0.12, sink=0.28, ahead=-0.42, nod=0.52, look=-0.22, right=(-0.40, -0.84, 0.28), aim=(-0.20, -0.50, 0.84), left=(0.50, -0.80, 0.24))),
+        (0.68, dict(turn=-0.12, lean=0.34, roll=-0.09, sink=0.26, ahead=-0.40, nod=0.44, look=0.18, right=(-0.48, -0.80, 0.28), aim=(-0.30, -0.40, 0.86), left=(0.44, -0.80, 0.26))),
+        (0.86, dict(turn=0.06, lean=0.12, roll=0.0, sink=0.14, ahead=-0.24, nod=0.02, look=0.0, rf=(0.12, -0.44, 0), lf=(0.12, -0.06, 0))),
+    ],
+}
+
+# Hands follow the torso here, so they stay beside it on the way down.
+FALL = [
+    (0.0, dict(turn=0.0, lean=0.0, roll=0.0, height=1.0, ahead=0.0, nod=0.0)),
+    (0.16, dict(turn=0.40, lean=-0.30, height=0.92, ahead=-0.20, nod=-0.35, rf=(0.1, -0.30, 0), lf=(0.1, 0.10, 0.10))),
+    (0.36, dict(turn=0.30, lean=-0.42, roll=0.12, height=0.66, ahead=-0.34, nod=0.30, rf=(0.2, -0.22, 0), lf=(0.2, 0.42, 0.0))),
+    (0.56, dict(turn=0.14, lean=-1.02, roll=0.10, height=0.36, ahead=-0.55, nod=0.25, lf=(0.3, 0.70, 0.18))),
+    (0.70, dict(turn=0.08, lean=-1.50, roll=0.05, height=0.20, ahead=-0.70, nod=-0.10, rf=(0.35, 0.10, 0.0), lf=(0.35, 0.80, 0.10))),
+    (0.80, dict(lean=-1.42, height=0.25, ahead=-0.72, nod=0.12)),
+    (0.90, dict(lean=-1.50, roll=0.05, height=0.20, ahead=-0.72, nod=-0.06, lf=(0.35, 0.78, 0.0))),
+    (1.0, dict(turn=0.08, lean=-1.50, roll=0.05, height=0.20, ahead=-0.72, nod=-0.06, rf=(0.35, 0.10, 0.0), lf=(0.35, 0.78, 0.0))),
+]
+
+
+def _r(a, i):
+    c, s = cos(a), sin(a)
+    j, k = (i + 1) % 3, (i + 2) % 3
+    m = np.eye(3)
+    m[j, j] = m[k, k] = c
+    m[j, k], m[k, j] = -s, s
+    return m
+
+
+def _unit(v):
+    v = np.asarray(v, float)
+    return v / np.linalg.norm(v)
+
+
+def matrix(q):
+    x, y, z, w = q
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ])
+
+
+def quaternion(m):
+    """glTF order, x y z w."""
+    t = np.trace(m)
+    if t > 0:
+        s = 2 * (t + 1) ** 0.5
+        q = [(m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s, s / 4]
+    else:
+        i = int(np.argmax(np.diag(m)))
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = 2 * max(1e-12, 1 + m[i, i] - m[j, j] - m[k, k]) ** 0.5
+        q = [0.0] * 4
+        q[i], q[j], q[k], q[3] = s / 4, (m[j, i] + m[i, j]) / s, (m[k, i] + m[i, k]) / s, (m[k, j] - m[j, k]) / s
+    q = np.array(q)
+    return q / np.linalg.norm(q)
+
+
+def slerp(a, b, t):
+    d = float(np.dot(a, b))
+    if d < 0:
+        b, d = -b, -d
+    if d > 0.9995:
+        q = a + t * (b - a)
+    else:
+        angle = acos(d)
+        q = (sin((1 - t) * angle) * a + sin(t * angle) * b) / sin(angle)
+    return q / np.linalg.norm(q)
+
+
+def upright_to(aim):
+    """Axes of a held object pointing along `aim`. The shortest turn from upright keeps a blade's flat,
+    or the front of a bow, towards the actor's heading."""
+    w = _unit(aim)
+    if w[1] < -0.9999:
+        return _r(pi, 0)
+    k = np.array([w[2], 0.0, -w[0]])
+    skew = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + skew + skew @ skew / (1 + w[1])
+
+
+def _curve(times, values, u):
+    """Monotone cubic through the keys. It passes through each pose without overshooting it."""
+    x, y = np.asarray(times, float), np.asarray(values, float).reshape(len(times), -1)
+    if u <= x[0] or len(x) == 1:
+        return y[0]
+    if u >= x[-1]:
+        return y[-1]
+    h = np.diff(x)[:, None]
+    d = np.diff(y, axis=0) / h
+    m = np.zeros_like(y)
+    if len(x) > 2:
+        a, b = d[:-1], d[1:]
+        w1, w2 = 2 * h[1:] + h[:-1], h[1:] + 2 * h[:-1]
+        same = a * b > 0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            m[1:-1] = np.where(same, (w1 + w2) / (w1 / a + w2 / b), 0.0)
+    i = int(np.searchsorted(x, u, side="right")) - 1
+    t = (u - x[i]) / h[i, 0]
+    return (
+        (1 + 2 * t) * (1 - t) ** 2 * y[i] + t * (1 - t) ** 2 * h[i] * m[i]
+        + t * t * (3 - 2 * t) * y[i + 1] + t * t * (t - 1) * h[i] * m[i + 1]
+    )
+
+
+def _smooth(t):
+    t = min(1.0, max(0.0, t))
+    return t * t * (3 - 2 * t)
+
+
+class Actor:
+    """Joint measurements and the rest pose, read from the assembled scene."""
+
+    def __init__(self, scene, build, rest):
+        self.build = build
+        self.ids = scene.ids
+        nodes = scene.doc["nodes"]
+        self.at = {n: np.array(nodes[i]["translation"], float) for n, i in scene.ids.items()}
+        self.fixed = {n: matrix(nodes[i]["rotation"]) if "rotation" in nodes[i] else np.eye(3) for n, i in scene.ids.items()}
+        self.rest = rest
+        self.keys = []
+        self.arms = {}
+        # A body with a separate chest twists at the waist. Its arms hang from the chest.
+        self.waist = self.at.get("chest")
+        for side, _ in SIDES:
+            socket = "shoulder_" + side
+            offset, turn = (self.at[socket], self.fixed[socket]) if socket in self.ids else (self.at["arm_" + side], np.eye(3))
+            if self.waist is not None:
+                offset = offset + self.waist
+            upper = -self.at["forearm_" + side][1]
+            fore = -self.at["hand_" + side][1]
+            self.arms[side] = (offset, turn, upper, fore)
+        self.slouch = 0.05 * build.leg if build.lean or build.sway else 0.0
+        self.reach = self.arms["right"][2] + self.arms["right"][3]
+        self.chest = np.array([0, self.arms["right"][0][1], 0])
+        self.held = {"right": "weapon" if "weapon" in self.ids else None}
+        self.held["left"] = next((n for n in ("bow", "offhand") if n in self.ids), None)
+        self.neutral = {}
+        for side, _ in SIDES:
+            offset, turn, upper, fore = self.arms[side]
+            a = turn @ matrix(rest["arm_" + side, "rotation"])
+            f = a @ matrix(rest["forearm_" + side, "rotation"])
+            h = f @ matrix(rest["hand_" + side, "rotation"])
+            p = offset + a @ (0, -upper, 0) + f @ (0, -fore, 0)
+            self.neutral[side] = ((p - self.chest) / self.reach, self.grip(side, h)[:, 1])
+
+    def grip(self, side, hand):
+        """World axes of the thing in this hand, or of the hand itself."""
+        name = self.held[side]
+        return hand @ self.fixed[name] if name else hand
+
+    def key(self, name):
+        if name not in self.ids:
+            raise ValueError(f"this action needs the {name} part")
+
+    def leg(self, pose, side, s, body, frame, target, yaw=0.0, pitch=0.0):
+        """Two-bone leg in the turned torso's frame. The sole keeps its heading and pitch on the ground."""
+        hip = body + frame @ self.at["thigh_" + side]
+        v = frame.T @ (np.asarray(target, float) - hip)
+        length = self.build.leg
+        d = float(np.clip(np.linalg.norm(v), 0.25 * length, 1.9999 * length))
+        v = _unit(v)
+        knee = 2 * acos(d / (2 * length))
+        # Aim the leg, then open the knee along the foot's heading.
+        side_angle = atan2(v[0], -v[1]) if v[1] < 0 else 0.0
+        swing = _r(side_angle, 2)
+        local = swing.T @ v
+        swing = swing @ _r(atan2(-local[2], -local[1]), 0)
+        thigh = swing @ _r(-knee / 2, 0)
+        shin = _r(knee, 0)
+        sole = _r(yaw, 1) @ _r(pitch, 0)
+        pose["thigh_" + side, "rotation"] = quaternion(thigh)
+        pose["shin_" + side, "rotation"] = quaternion(shin)
+        pose["foot_" + side, "rotation"] = quaternion((frame @ thigh @ shin).T @ sole)
+        return knee
+
+    def arm(self, pose, side, s, hand, held, blend):
+        """Two-bone arm. The hand and the axes of what it holds are in the torso's frame."""
+        offset, turn, upper, fore = self.arms[side]
+        v = turn.T @ (hand - offset)
+        d = float(np.clip(np.linalg.norm(v), abs(upper - fore) + 0.02, 0.9995 * (upper + fore)))
+        v = _unit(v)
+        # The elbow hangs down, outward and slightly behind the line from shoulder to hand.
+        pole = turn.T @ np.array([0.55 * s, -0.75, -0.42])
+        across = pole - np.dot(pole, v) * v
+        if np.linalg.norm(across) < 0.05:
+            across = np.array([s, 0, 0]) - np.dot([s, 0, 0], v) * v
+        across = _unit(across)
+        x = (upper**2 - fore**2 + d**2) / (2 * d)
+        elbow = x * v + max(0.0, upper**2 - x * x) ** 0.5 * across
+        a, f = _unit(elbow), _unit(d * v - elbow)
+        hinge = np.cross(f, a)
+        hinge = _unit(hinge) if np.linalg.norm(hinge) > 1e-6 else np.array([1.0, 0, 0])
+        upper_frame = np.column_stack([hinge, -a, np.cross(hinge, -a)])
+        fore_frame = np.column_stack([hinge, -f, np.cross(hinge, -f)])
+        name = self.held[side]
+        fist = held @ self.fixed[name].T if name else held
+        for joint, m in (("arm_", upper_frame), ("forearm_", upper_frame.T @ fore_frame), ("hand_", (turn @ fore_frame).T @ fist)):
+            pose[joint + side, "rotation"] = slerp(np.array(self.rest[joint + side, "rotation"], float), quaternion(m), blend)
+
+
+    def both_hands(self, right, frame, spacing):
+        """Put the left hand further up the haft, bringing the weapon in until that arm reaches it."""
+        hand, aim = np.asarray(right[0], float) * self.reach, _unit(right[1])
+        offset, _, upper, fore = self.arms["left"]
+        shoulder = frame @ (offset - self.chest)
+        for _ in range(3):
+            span = hand + spacing * aim - shoulder
+            over = np.linalg.norm(span) - 0.985 * (upper + fore)
+            if over <= 0:
+                break
+            hand = hand - _unit(span) * over
+        return {"right": (hand / self.reach, aim), "left": ((hand + spacing * aim) / self.reach, aim)}
+
+    def guard(self, pose, frame, amount):
+        """Close the shield arm. The forearm keeps the slope at which a mounted shield faces forward."""
+        raised, slope = -1.2, -1.06
+        for joint, m in (("arm_left", frame.T @ _r(-0.42, 1) @ _r(raised, 0)), ("forearm_left", _r(slope - raised, 0))):
+            pose[joint, "rotation"] = slerp(np.array(self.rest[joint, "rotation"], float), quaternion(m), amount)
+
+
+def score(actor, action, strike=None):
+    """The pose list for an action. A named strike replaces the one the weapon would choose."""
+    shapes = actor.shapes
+    if strike:
+        if strike not in STRIKES or STRIKES[strike][0] != action:
+            names = ", ".join(sorted(k for k, v in STRIKES.items() if v[0] == action))
+            raise ValueError(f"{strike} is not a {action} strike; use {names}")
+        if (needs := STRIKES[strike][1]) and needs not in shapes:
+            raise ValueError(f"{strike} needs a {needs}")
+        return strike
+    if action == "block" and "shield" not in shapes:
+        return "parry"
+    if action != "swing":
+        return action
+    style = STYLE[shapes["weapon"]]
+    if "offhand" in shapes:
+        return "flurry"
+    # A smash needs both hands on the haft.
+    return "chop" if style == "smash" and ("shield" in shapes or "bow" in shapes) else style
+
+
+def _channels(actor, keys):
+    """Collect the keyed values of each channel. Everything starts and ends in the rest pose."""
+    right, left = actor.neutral["right"], actor.neutral["left"]
+    zero = {"turn": 0.0, "lean": 0.0, "roll": 0.0, "nod": 0.0, "look": 0.0, "sink": 0.0, "ahead": 0.0,
+            "right": right[0], "aim": right[1], "left": left[0], "left_aim": left[1], "guard": 0.0, "rf": (0, 0, 0), "lf": (0, 0, 0)}
+    return {
+        name: ([0.0, *(u for u, k in keys if name in k), 1.0], [rest, *(k[name] for _, k in keys if name in k), rest])
+        for name, rest in zero.items()
+        if any(name in k for _, k in keys)
+    }
+
+
+def _swept(actor, name, u):
+    keys = _channels(actor, SCORES[name])
+    return {channel: _curve(*track, u) for channel, track in keys.items()}
+
+
+def _cloth(pose, actor, lean, flap):
+    if "cape" not in actor.ids:
+        return
+    # Cloth hangs, so a forward lean closes it onto the back and a fast turn or lunge opens it.
+    # Someone lying down is on top of it, which leaves it flat.
+    hang = max(0.08, 0.295 - 0.55 * max(lean, -0.3)) * (1 - 0.8 * _smooth((-lean - 0.4) / 0.9))
+    for i in range(7):
+        x = hang + 0.34 * flap if i == 0 else -0.033 + flap * (0.24 if i < 3 else 0.12)
+        pose[f"mantle_{i}", "rotation"] = np.array([sin(x / 2), 0.0, 0.0, cos(x / 2)])
+
+
+def _string(pose, actor, nock, loaded):
+    """Bend the bowstring to the nock and keep the arrow on it until release."""
+    y, z = BOW_TIP
+    for name, s in (("string_upper", 1), ("string_lower", -1)):
+        tip = np.array([0, s * y, z])
+        span = np.array([0, 0, nock]) - tip
+        pose[name, "rotation"] = np.array([sin(atan2(span[2], span[1]) / 2), 0, 0, cos(atan2(span[2], span[1]) / 2)])
+        pose[name, "scale"] = np.array([1.0, float(np.linalg.norm(span)), 1.0])
+    pose["arrow", "translation"] = np.array([0, 0, nock])
+    pose["arrow", "scale"] = np.full(3, 1.0 if loaded else 0.001)
+
+
+def body_frame(turn, lean, roll):
+    return _r(turn, 1) @ _r(lean, 0) @ _r(roll, 2)
+
+
+def _waist(actor, pose, chest, hips):
+    """Turn the hips less than the chest when the body has a waist. Returns the frame that carries the legs."""
+    if actor.waist is None:
+        return chest
+    pose["chest", "rotation"] = quaternion(hips.T @ chest)
+    return hips
+
+
+def pose(actor, action, u, seconds, start, cycles=0, strike=None):
+    """Joint rotations for one instant of idle, run, swing, shoot, block, hit, stagger or fall."""
+    b, leg = actor.build, actor.build.leg
+    out = {}
+    name = score(actor, action, strike)
+    # A body with a posture of its own stands slightly bent, and every action starts and ends there.
+    stand = np.array([0, b.hip - actor.slouch, start])
+    nock = BOW_TIP[1]
+    loaded = True
+
+    if name in STRIDES:
+        return _stride(actor, name, u, start, cycles)
+    if name == "idle":
+        breath = sin(2 * pi * u) if seconds < 3 else sin(2 * pi * round(seconds / 2) * u)
+        sway = sin(2 * pi * u)
+        body = stand + (0.006 * sway, -0.5 * (1 - cos(2 * pi * u)) * 0.028 * leg / 0.335, 0)
+        angles = (0.03 * sway, b.lean + 0.018 * (1 - cos(2 * pi * u)), 0)
+        frame = body_frame(*angles)
+        right, left = actor.neutral["right"], actor.neutral["left"]
+        lift = np.array([0, 0.018 * (1 - cos(2 * pi * u)), 0])
+        targets = {"right": (right[0] + lift, right[1] + (0, 0, 0.05 * breath)), "left": (left[0] + lift, left[1])}
+        feet = {s: (0, 0, 0) for _, s in SIDES}
+        nod, look, blend, lean, flap = -0.02 * breath - 0.7 * b.lean, 0.04 * sway, 0.0, 0.0, 0.05 * (1 + breath)
+        body_space = False
+        base = True
+    elif name == "fall":
+        keys = {}
+        for channel in ("turn", "lean", "roll", "height", "ahead", "nod", "rf", "lf"):
+            rows = [(t, k[channel]) for t, k in FALL if channel in k]
+            if channel in ("rf", "lf"):
+                rows.insert(0, (0.0, (0, 0, 0)))
+            keys[channel] = _curve([t for t, _ in rows], [v for _, v in rows], u)
+        turn, lean, roll = (float(keys[c][0]) for c in ("turn", "lean", "roll"))
+        upright = 1 - _smooth(u / 0.3)
+        lean += b.lean * upright
+        angles = (turn, lean, roll)
+        frame = body_frame(*angles)
+        body = np.array([0, stand[1] * float(keys["height"][0]), start + leg * float(keys["ahead"][0])])
+        feet = {-1: keys["rf"], 1: keys["lf"]}
+        out_u = _smooth(u / 0.7)
+        right, left = actor.neutral["right"], actor.neutral["left"]
+        targets = {
+            "right": (right[0] + out_u * (np.array([-0.92, 0.1, 0.10]) - right[0]), right[1] + out_u * (np.array([-0.8, 0.55, 0.12]) - right[1])),
+            "left": (left[0] + out_u * (np.array([0.9, -0.22, 0.12]) - left[0]), left[1] + out_u * (np.array([0.75, 0.6, 0.1]) - left[1])),
+        }
+        nod, look, blend = float(keys["nod"][0]) - 0.7 * b.lean * upright, 0.0, _smooth(u / 0.15)
+        flap = 0.8 * sin(pi * min(1, u / 0.7)) ** 2
+        body_space, base = True, False
+        loaded = u < 0.2
+    else:
+        now = _swept(actor, name, u)
+        before = _swept(actor, name, max(0.0, u - 0.07))
+        get = lambda k, default=0.0: float(now[k][0]) if k in now else default  # noqa: E731
+        turn, lean, roll = get("turn"), get("lean") + b.lean, get("roll")
+        frame = body_frame(turn, lean, roll)
+        # Power comes from the ground up: the hips reach each pose a moment before the shoulders.
+        lead = _swept(actor, name, min(1.0, u + 0.05))
+        angles = tuple(float(lead[k][0]) + base_angle if k in lead else base_angle for k, base_angle in (("turn", 0.0), ("lean", b.lean), ("roll", 0.0)))
+        body = stand + (0, -leg * get("sink"), leg * get("ahead"))
+        feet = {-1: now.get("rf", (0, 0, 0)), 1: now.get("lf", (0, 0, 0))}
+        targets = {}
+        for side, _ in SIDES:
+            rest = actor.neutral[side]
+            aim = now.get("aim" if side == "right" else "left_aim", rest[1])
+            targets[side] = (now.get(side, rest[0]), aim)
+        if name in TWO_HANDED and "shield" not in actor.shapes and actor.held["left"] is None:
+            targets = actor.both_hands(targets["right"], frame, 0.20 * b.gear)
+        nod, look = get("nod") - 0.7 * b.lean, get("look")
+        blend = _smooth(u / 0.14) * _smooth((1 - u) / 0.2)
+        moved = {k: float(now[k][0] - before[k][0]) for k in ("turn", "ahead", "lean") if k in now}
+        flap = min(0.8, 0.7 * abs(moved.get("turn", 0)) + 1.6 * max(0, moved.get("ahead", 0)) + 0.4 * abs(moved.get("lean", 0)))
+        body_space, base = False, False
+        if action == "shoot":
+            release = CONTACT[name]
+            loaded = u < release
+            start_draw = SCORES[name][0][0]
+            draw = _smooth((u - start_draw) / (SCORES[name][1][0] - start_draw)) if u < release else 0.0
+            nock = BOW_TIP[1] - draw * 0.36
+            if u >= release:
+                # The string settles in two damped swings.
+                t = (u - release) / 0.16
+                nock += 0.035 * np.exp(-3 * t) * sin(4 * pi * t) if t < 1 else 0
+            else:
+                # The string hand travels on the nock from the moment it takes the string.
+                hand, aim = targets["left"]
+                on = np.asarray(hand, float) + upright_to(aim) @ (0, 0, nock * b.gear) / actor.reach
+                taken = _smooth((u - start_draw + 0.10) / 0.10)
+                targets["right"] = (targets["right"][0] + taken * (on - targets["right"][0]), targets["right"][1])
+
+    # Lying down is one straight line. Everything else coils and leans from the waist.
+    share = (0.95, 0.95, 0.95) if name == "fall" else (0.42, 0.45, 0.5)
+    hips = _waist(actor, out, frame, body_frame(*(k * a for k, a in zip(share, angles))))
+    guarded = {} if base or name == "fall" else now
+    out["body", "translation"] = body
+    out["body", "rotation"] = quaternion(hips)
+    out["head", "rotation"] = quaternion(_r(look, 1) @ _r(nod - 0.045, 0))
+    for side, s in SIDES:
+        foot = np.asarray(feet[s], float) * leg
+        splay = s * min(0.5, 1.1 * abs(foot[0]) / leg)
+        out_x = s * (actor.at["thigh_left"][0] + foot[0])
+        actor.leg(out, side, s, body, hips, (out_x, b.ankle + foot[2], start + foot[1]), splay)
+        if base:
+            for joint in ("arm_", "forearm_", "hand_"):
+                q = np.array(actor.rest[joint + side, "rotation"], float)
+                out[joint + side, "rotation"] = q
+            tilt = 0.03 * (1 - cos(2 * pi * u)) * (1 if s < 0 else 0.8)
+            out["arm_" + side, "rotation"] = quaternion(matrix(out["arm_" + side, "rotation"]) @ _r(-tilt, 0))
+            continue
+        hand, aim = targets[side]
+        hand, held = np.asarray(hand, float) * actor.reach, upright_to(aim)
+        if not body_space:
+            # Targets keep the actor's heading, so a turning torso does not drag the weapon off its line.
+            hand, held = frame.T @ hand, frame.T @ held
+        actor.arm(out, side, s, actor.chest + hand, held, blend)
+        if side == "left" and "guard" in guarded:
+            actor.guard(out, frame, float(guarded["guard"][0]))
+    _cloth(out, actor, lean, flap)
+    if "bow" in actor.ids:
+        _string(out, actor, nock, loaded)
+    return out
+
+
+@dataclass(frozen=True)
+class Stride:
+    """How a body covers ground. Lengths are in legs, times in cycles and angles in radians."""
+
+    duty: float  # share of a cycle each foot is down; under a half leaves the ground
+    stride: float
+    bounce: float  # positive falls onto each stance leg, negative rises over it
+    sink: float
+    lean: float
+    turn: float
+    roll: float
+    lift: float
+    heel: float  # toe-up angle when the foot lands
+    push: float  # heel-up angle when it leaves
+    pump: float  # travel of the hands
+    hand: tuple[float, float, float]
+    aim: tuple[float, float, float]
+    cycles: float  # per second for the plate body
+
+
+STRIDES = {
+    # Both feet leave the ground and the weapon is carried low.
+    "run": Stride(0.36, 1.5, 0.13, 0.10, 0.24, 0.20, 0.0, 0.62, 0.0, 0.55, 0.42, (0.46, -0.52, 0.16), (0.55, 0.35, 0.75), 1.9),
+    # A heavy advance on guard. One foot is always down, the body rises over it and the shoulders roll.
+    "march": Stride(0.60, 1.18, -0.045, 0.13, 0.12, 0.17, 0.055, 0.30, 0.30, 0.50, 0.17, (0.50, -0.50, 0.26), (0.32, 0.78, 0.54), 1.15),
+}
+
+
+def _stride(actor, name, u, start, cycles):
+    """Alternating steps. Stance feet move back at the speed of the body, so they hold still on the ground
+    once it is up to speed. The first and last half cycles blend from and to standing.
+    """
+    b, leg, g = actor.build, actor.build.leg, STRIDES[name]
+    out = {}
+    phase = u * cycles
+    ramp = _smooth(min(phase, cycles - phase) / 0.5)
+    duty, stride = g.duty, g.stride * leg
+    body_z = start + travel(actor, u, cycles, name)
+    bounce = g.bounce * leg * ramp * cos(4 * pi * (phase - duty / 2 - 0.25))
+    lean = b.lean + ramp * g.lean
+    turn = ramp * g.turn * sin(2 * pi * (phase - duty / 2) + pi / 2)
+    tilt = ramp * (0.6 * b.sway + g.roll) * sin(2 * pi * phase)
+    frame = body_frame(turn, lean, tilt)
+    # The hips swing with the leading leg, against the shoulders.
+    hips = _waist(actor, out, frame, body_frame(-0.7 * turn, 0.45 * lean, tilt))
+    body = np.array([0, b.hip - actor.slouch * (1 - ramp) - g.sink * leg * ramp + bounce, body_z])
+    for side, s in SIDES:
+        p = (phase + (0.0 if s < 0 else 0.5)) % 1.0
+        if p < duty:
+            z, lift = stride * (0.5 - p / duty), 0.0
+            pitch = g.push * max(0, p / duty - 0.6) / 0.4 - g.heel * max(0, 1 - p / duty / 0.2)
+        else:
+            t = (p - duty) / (1 - duty)
+            z = stride * (-0.5 + _smooth(t))
+            lift = g.lift * leg * sin(pi * t) ** 1.4
+            pitch = g.push + 0.45 * sin(pi * t) - (g.push + g.heel if g.heel else 0.75) * t
+        actor.leg(out, side, s, body, hips,
+                  (s * actor.at["thigh_left"][0], b.ankle + ramp * lift, body_z + ramp * z), 0.0, ramp * pitch)
+        # Arms pump against the legs.
+        swing = cos(2 * pi * (p - duty / 2)) * ramp
+        rest = actor.neutral[side]
+        hand = np.array([s * g.hand[0], g.hand[1], g.hand[2] - g.pump * swing])
+        aim = np.array([s * g.aim[0], g.aim[1], g.aim[2] - 0.83 * g.pump * swing])
+        if side == "left" and "bow" in actor.ids:
+            aim = np.array([0.25, 0.75, 0.6])
+        hand = rest[0] + ramp * (hand - rest[0])
+        aim = rest[1] + ramp * (aim - rest[1])
+        actor.arm(out, side, s, actor.chest + frame.T @ (hand * actor.reach), frame.T @ upright_to(aim), ramp)
+    out["body", "translation"] = body
+    out["body", "rotation"] = quaternion(hips)
+    out["head", "rotation"] = quaternion(_r(-turn, 1) @ _r(-0.045 - 0.7 * lean, 0))
+    _cloth(out, actor, b.lean + 0.35 * (lean - b.lean), ramp * (0.85 + 0.12 * sin(4 * pi * phase)))
+    if "bow" in actor.ids:
+        _string(out, actor, BOW_TIP[1], True)
+    return out
+
+
+def travel(actor, u, cycles, name="run"):
+    """Integrate the speed. One cycle at full speed covers stride / duty."""
+    full = STRIDES[name].stride * actor.build.leg / STRIDES[name].duty
+
+    def ramped(x):  # Integral of the smoothstep over the first half cycle.
+        t = min(1.0, x / 0.5)
+        return 0.5 * (t**3 - t**4 / 2) + max(0.0, x - 0.5)
+
+    phase = u * cycles
+    if phase <= cycles / 2:
+        return full * ramped(phase)
+    return full * (2 * ramped(cycles / 2) - ramped(cycles - phase))
+
+
+def posture(actor, pose, start, roll=0.0):
+    """Give the stock walk or stance a body's own lean and roll, with the feet left where they were."""
+    b = actor.build
+    if not (b.lean or b.sway):
+        return
+    body = np.array(pose["body", "translation"], float)
+    feet = {}
+    for side, s in SIDES:
+        hip = body + (s * b.hips, 0, 0)
+        thigh = matrix(pose["thigh_" + side, "rotation"])
+        shin = thigh @ matrix(pose["shin_" + side, "rotation"])
+        feet[side] = hip + thigh @ (0, -b.leg, 0) + shin @ (0, -b.leg, 0)
+    body[0] -= 0.35 * roll * b.leg
+    body[1] -= actor.slouch
+    frame = body_frame(-0.8 * roll, b.lean, roll)
+    frame = _waist(actor, pose, frame, body_frame(0.6 * roll, 0.45 * b.lean, roll))
+    pose["body", "translation"] = body
+    pose["body", "rotation"] = quaternion(frame)
+    head = matrix(pose["head", "rotation"])
+    pose["head", "rotation"] = quaternion(_r(0.6 * roll, 1) @ _r(-0.7 * b.lean, 0) @ _r(-0.6 * roll, 2) @ head)
+    for side, s in SIDES:
+        actor.leg(pose, side, s, body, frame, feet[side])
