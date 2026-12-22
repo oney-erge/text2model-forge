@@ -10,7 +10,11 @@ commonest training captions, three tries each:
 The exam's rule judges a try where it has one. A try no rule reads is kept unjudged (``None``); every clip is saved
 under ``RUN/exam/coverage/``, so a critic can judge those and be compared with the rules on the rest. Each cell is
 reported with the number of distinct performances training holds for it. Results are saved after each rig and action,
-and a rerun with the same settings continues. ``--rescore`` judges the saved clips again with today's rules, without the model.
+and a rerun with the same settings continues.
+
+The GPU only samples (``--sample-only``, 22 December): ``--rescore`` then judges the saved clips on the processor, side by side,
+each as the product hands it over (feet planted, settled) and by today's rules, whose version is written into the result. A
+request is answered when one of its tries passes; the share of single tries, and both by skeleton, stand beside it.
 
 ``--creatures`` is the creatures' own exam (21 December): the exam above gives a creature's action one sentence on one rig, so
 three draws decide it. Here every action is asked in the product's sentence on three bodies a family, the frozen one and two
@@ -20,8 +24,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -32,8 +38,7 @@ from text2model_forge.learn.synth.rigs import make_rig
 
 from .baseline import load_exam_set
 from .direct import actions_for, as_asked, known_sentence
-from .exam_rules import score
-from .features import features_to_clip
+from .exam_rules import RULES_VERSION, score
 from .manifest import data_root
 from .release import _name, skeleton_key
 
@@ -123,8 +128,18 @@ def summarise(rows: list[dict], cells: dict[tuple[str, str], dict]) -> dict:
         entry["delivered_rate"] = (round(entry["sentences_delivered"] / entry["sentences_judged"], 3)
                                    if entry["sentences_judged"] else None)
     judged = {name: entry for name, entry in table.items() if entry["judged"]}
+    rigs: dict[str, dict] = {}
+    for row in rows:
+        verdicts = [verdict for verdict in row["by_seed"] if verdict is not None]
+        if verdicts:
+            rig = rigs.setdefault(row["rig"], {"family": row["family"], "tries": 0, "passed": 0, "requests": 0, "answered": 0})
+            rig["tries"] += len(verdicts)
+            rig["passed"] += sum(verdicts)
+            rig["requests"] += 1
+            rig["answered"] += any(verdicts)
+    tries, passed = sum(rig["tries"] for rig in rigs.values()), sum(rig["passed"] for rig in rigs.values())
     asked = sum(entry["sentences_judged"] for entry in judged.values())
-    return {"cells": dict(sorted(table.items())),
+    return {"cells": dict(sorted(table.items())), "by_rig": rigs, "tries_judged": tries, "tries_passed": passed,
             "judged_cells": len(judged), "unjudged_cells": sorted(set(table) - set(judged)),
             "sentences_delivered": sum(entry["sentences_delivered"] for entry in judged.values()), "sentences_judged": asked,
             "delivered_rate": round(sum(e["sentences_delivered"] for e in judged.values()) / asked, 3) if asked else None,
@@ -134,8 +149,9 @@ def summarise(rows: list[dict], cells: dict[tuple[str, str], dict]) -> dict:
 
 def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: str = "cpu", checkpoint: str | None = None,
                       sentences: int = 4, only: list[str] | None = None, cfg: float = 3.0, steps: int = 40, creatures: bool = False,
-                      early_cfg: float | None = None, actions: list[str] | None = None, log=print) -> dict:
-    from .train import generate_batch, load_generator
+                      early_cfg: float | None = None, actions: list[str] | None = None, judge: bool = True, log=print) -> dict:
+    from .core_body import sample_clips
+    from .train import load_generator
 
     root = data_root() / "train"
     exam, rigs, refused = load_exam_set(root / "exam-set-v1")
@@ -173,21 +189,20 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
     started = time.monotonic()
 
     def result() -> dict:
-        return {**settings, "summary": summarise(rows, cells), "rows": rows, "seconds": round(time.monotonic() - started, 1)}
+        return {**settings, "rules": RULES_VERSION if judge else None, "judged": "as sampled" if judge else "not yet", "summary": summarise(rows, cells), "rows": rows, "seconds": round(time.monotonic() - started, 1)}
 
     for (rig, action), mine in groups.items():
         spec = specs[rig]
         requests = [dict(spec=spec, prompt=case["prompt"], seed=seed, action=action) for case in mine for seed in seeds]
-        features = generate_batch(model, meta, stats, requests, frames=int(index["window"]), device=device,
-                                  text_cache=text_cache, cfg=cfg, steps=steps, **({} if early_cfg is None else {"early_cfg": early_cfg}))
+        sampled = sample_clips(model, meta, stats, requests, source=f"forge-t2:{path.name}", frames=int(index["window"]), device=device,
+                               text_cache=text_cache, cfg=cfg, steps=steps, **({} if early_cfg is None else {"early_cfg": early_cfg}))
         (clips / rig).mkdir(parents=True, exist_ok=True)
         for n, case in enumerate(mine):
             got, files, rule = [], [], None
             for k, seed in enumerate(seeds):
-                clip = features_to_clip(spec, features[n * len(seeds) + k], name=case["prompt"], source=f"forge-t2:{path.name}",
-                                        licence=meta["licence"]["use"])
+                clip = sampled[n * len(seeds) + k]
                 clip = as_asked(case["family"], action, clip) if case["kind"] == "product" else clip
-                verdict = score(spec, case["family"], action, clip)
+                verdict = score(spec, case["family"], action, clip) if judge else {"pass": None}
                 rule = verdict.get("rule") or rule
                 got.append(None if verdict["pass"] is None else bool(verdict["pass"]))
                 files.append(f"{rig}/{action}_{case['sentence']}_{seed}.npz")
@@ -207,27 +222,56 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
     return final
 
 
-def rescore(run: Path, name: str = EXAM, *, log=print) -> dict:
-    """Judge the saved clips of an exam again with today's rules (no model, no GPU). The first result stays as it was; the new one
-    goes to ``NAME-rescored.json``, so two runs are compared under the same rules."""
+_SPECS: dict[str, ArticulationSpec] = {}          # a judging process keeps the skeletons it has read
+
+
+def _judge(job: tuple[str, str, str, str, bool]) -> tuple[bool | None, str | None]:
+    """One saved clip's verdict and its rule: (skeleton as JSON, family, action, file, as delivered)."""
+    spec_json, family, action, file, delivered = job
+    spec = _SPECS.get(spec_json)
+    if spec is None:
+        spec = _SPECS[spec_json] = ArticulationSpec.model_validate_json(spec_json)
+    clip = MotionClip.load(Path(file))
+    if delivered:
+        from .deliver import finish_for_delivery
+
+        clip = finish_for_delivery(spec, action, clip)
+    verdict = score(spec, family, action, clip)
+    return None if verdict["pass"] is None else bool(verdict["pass"]), verdict.get("rule")
+
+
+def rescore(run: Path, name: str = EXAM, *, delivered: bool = True, workers: int | None = None, log=print) -> dict:
+    """Judge the saved clips of an exam with today's rules (no model, no GPU), as they are delivered. The first result stays as it
+    was; the new one goes to ``NAME-rescored.json`` with the rules' version, and two runs are compared only under the same one."""
     exam, rigs, refused = load_exam_set(data_root() / "train" / "exam-set-v1")
     if refused:
         raise ValueError(f"Frozen rigs changed: {refused}")
     saved = json.loads((run / "exam" / f"{name}.json").read_text(encoding="utf-8"))
-    specs = {key: ArticulationSpec.model_validate_json(p.read_text(encoding="utf-8")) for key, p in rigs.items()}
+    specs = {key: p.read_text(encoding="utf-8") for key, p in rigs.items()}
     for path in sorted((run / "exam" / name / "rigs").glob("*.json")):       # an exam with bodies of its own keeps them beside its clips
-        specs[path.stem] = ArticulationSpec.model_validate_json(path.read_text(encoding="utf-8"))
+        specs[path.stem] = path.read_text(encoding="utf-8")
+    jobs = [(specs[row["rig"]], row["family"], row["action"], str(run / "exam" / name / file), delivered)
+            for row in saved["rows"] for file in row["files"]]
+    workers = max(1, min(12, (os.cpu_count() or 2) - 2)) if workers is None else workers
+    if workers > 1 and len(jobs) > 50:
+        with ProcessPoolExecutor(workers) as pool:
+            verdicts = iter(list(pool.map(_judge, jobs, chunksize=8)))
+    else:
+        verdicts = iter([_judge(job) for job in jobs])
     rows = []
     for row in saved["rows"]:
-        verdicts = [score(specs[row["rig"]], row["family"], row["action"], MotionClip.load(run / "exam" / name / file)) for file in row["files"]]
-        rows.append({**row, "rule": next((v["rule"] for v in verdicts if v.get("rule")), None),
-                     "by_seed": [None if v["pass"] is None else bool(v["pass"]) for v in verdicts]})
+        got = [next(verdicts) for _ in row["files"]]
+        rows.append({**row, "rule": next((rule for _, rule in got if rule), None), "by_seed": [passed for passed, _ in got]})
     cells = {tuple(key.split(" ", 1)): cell for key, cell in saved["summary"]["cells"].items()}
-    final = {**saved, "rows": rows, "summary": summarise(rows, cells), "rescored_from": f"{name}.json"}
+    final = {**saved, "rows": rows, "summary": summarise(rows, cells), "rescored_from": f"{name}.json",
+             "rules": RULES_VERSION, "judged": "as delivered" if delivered else "as sampled"}
     (run / "exam" / f"{name}-rescored.json").write_text(json.dumps(final, indent=1), encoding="utf-8")
     s = final["summary"]
-    log(f"{run.name} rescored: {s['sentences_delivered']} of {s['sentences_judged']} judged sentences delivered, {s['judged_cells']} cells "
-        f"judged, {len(s['unjudged_cells'])} without a rule; under 70%: {', '.join(s['cells_under_70']) or 'none'}")
+    log(f"{run.name} {name}, rules {RULES_VERSION}: {s['sentences_delivered']} of {s['sentences_judged']} requests answered, "
+        f"{s['tries_passed']} of {s['tries_judged']} tries, {s['judged_cells']} cells judged, {len(s['unjudged_cells'])} without a rule; "
+        f"under 70%: {', '.join(s['cells_under_70']) or 'none'}")
+    for rig, r in s["by_rig"].items():
+        log(f"  {rig}: {r['answered']} of {r['requests']} requests, {r['passed']} of {r['tries']} tries ({r['passed'] / r['tries']:.0%})")
     return final
 
 
@@ -236,6 +280,8 @@ def main() -> None:
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--rescore", nargs="?", const=EXAM, metavar="NAME",
                         help="judge the saved clips of this exam again with today's rules; no model runs")
+    parser.add_argument("--as-sampled", action="store_true", help="with --rescore: judge the raw samples, not what is delivered")
+    parser.add_argument("--sample-only", action="store_true", help="only sample and save; judge afterwards with --rescore, off the GPU")
     parser.add_argument("--checkpoint")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
@@ -248,11 +294,11 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=40, help="sampler steps (40 is the usual)")
     args = parser.parse_args()
     if args.rescore:
-        rescore(args.run, args.rescore)
+        rescore(args.run, args.rescore, delivered=not args.as_sampled)
         return
     run_coverage_exam(args.run, seeds=tuple(args.seeds), device=args.device, checkpoint=args.checkpoint,
                       sentences=args.sentences, only=args.rigs, cfg=args.cfg, steps=args.steps, creatures=args.creatures,
-                      early_cfg=args.early_cfg, actions=args.actions)
+                      early_cfg=args.early_cfg, actions=args.actions, judge=not args.sample_only)
 
 
 if __name__ == "__main__":

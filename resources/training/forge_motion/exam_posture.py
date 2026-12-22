@@ -54,7 +54,9 @@ def posture_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]:
     p = joint_positions(clip_world(spec, clip)) / scale
     rest = joint_positions(rest_world(spec)) / scale
     rest = rest[0] if rest.ndim == 3 else rest
-    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+    top = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+    found = _find(spec, "pelvis", "hips")
+    root = top if found is None else found          # not a bone on the floor (22 December)
     fps, k = clip.fps, max(1, int(0.5 * clip.fps))
     ground, floor = float(np.percentile(p[..., 2], 1)), float(rest[:, 2].min())
     seconds = max(len(p) - 1, 1) / fps
@@ -66,7 +68,7 @@ def posture_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]:
     r, rest_root = share(root)
     out: dict[str, Any] = {"root_start_x": float(r[:k].mean()), "root_end_x": float(r[-k:].mean()), "root_med_x": float(np.median(r)),
                            "root_min_x": float(r.min()), "root_max_x": float(r.max()), "rest_root_h": rest_root, "head_start_x": None, "head_end_x": None,
-                           "head_med_x": None, "head_min_x": None, "head_down_s": None, "air_s": None, "lifts": None, "fewest_lifts": None, "steps_s": None}
+                           "head_med_x": None, "head_min_x": None, "head_down_s": None, "air_s": None, "lifts": None, "fewest_lifts": None, "steps_s": None, "stride_h": None}
     out["root_low_s"] = _longest(r <= LOW_ROOT) / fps
     head = _find(spec, "head", "jaw")
     if head is not None:
@@ -89,7 +91,8 @@ def posture_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]:
     if len(feet) >= 2:
         up = p[:, feet, 2] - np.percentile(p[:, feet, 2], 5, axis=0)
         lifts = [profile_d21._lift_events(up[:, n]) for n in range(len(feet))]
-        out.update(air_s=_longest((p[:, feet, 2] - np.percentile(p[:, feet, 2], 5) > FEET_UP).all(axis=1)) / fps, lifts=int(sum(lifts)), fewest_lifts=int(min(lifts)), steps_s=float(np.mean(lifts)) / seconds)
+        out.update(air_s=_longest((p[:, feet, 2] - np.percentile(p[:, feet, 2], 5) > FEET_UP).all(axis=1)) / fps, lifts=int(sum(lifts)), fewest_lifts=int(min(lifts)), steps_s=float(np.mean(lifts)) / seconds,
+                   stride_h=float(np.median(np.linalg.norm(np.ptp(p[:, feet, :2] - p[:, root, :2][:, None], axis=0), axis=-1))))
     return out
 
 
@@ -202,7 +205,7 @@ def _walk_in_place(n):
 
 @_rule("arthropod", "walk_in_place")
 def _walk_in_place_many(n):
-    return _ok(n, "steps_s") and n["range_h"] <= 0.2 and n["steps_s"] >= 0.6
+    return _ok(n, "steps_s", "stride_h") and n["range_h"] <= 0.2 and n["steps_s"] >= 0.6 and n["stride_h"] >= 0.21      # thin legs lift in a shake too, and reach 0.20
 
 
 def posture_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any] | None:

@@ -22,8 +22,7 @@ from pathlib import Path
 from text2model_forge.articulation.contracts import ArticulationSpec
 
 from .baseline import load_exam_set
-from .exam_rules import score
-from .features import features_to_clip
+from .exam_rules import RULES_VERSION, score
 from .manifest import data_root
 from .release import _name
 
@@ -102,7 +101,9 @@ def unload_reader(url: str = "http://127.0.0.1:11434") -> None:
 def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = (1, 2, 3), device: str = "cpu",
                      wording_file: Path | None = None, checkpoint: str | None = None, only: list[str] | None = None,
                      reader: bool = False, ask=None, cfg: float = 3.0, reader_model: Path | None = None, log=print) -> dict:
-    from .train import generate_batch, load_generator
+    from .core_body import sample_clips
+    from .deliver import finish_for_delivery
+    from .train import load_generator
 
     if reader_model is not None:                  # the stand-alone reader (reader_small) in place of the 9B
         from .reader_small import SmallReader
@@ -126,6 +127,7 @@ def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = 
     kind = "-small" if reader_model is not None else "-reader2" if reader else ""
     out = run / "exam" / f"wording-{split}{partial}{kind}{guided}.json"
     settings = {"run": run.name, "checkpoint": path.name, "split": split, "wording_version": wording["version"],
+                "rules": RULES_VERSION, "judged": "as delivered",
                 "seeds": list(seeds), "rigs": only, "device": device, "distinct_training_sentences": len(seen),
                 **({"reader": "small:" + Path(reader_model).name if reader_model is not None else "any-step-v2"} if reader else {}),
                 **({"cfg": cfg} if cfg != 3.0 else {})}
@@ -148,12 +150,11 @@ def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = 
         spec = specs[rig]
         said = [readings.get((case["family"], case["prompt"]), {"sentence": case["prompt"]}) for case in mine]
         requests = [dict(spec=spec, prompt=read["sentence"], seed=seed) for read in said for seed in seeds]
-        features = generate_batch(model, meta, stats, requests, frames=int(index["window"]), device=device, text_cache=text_cache,
-                                  cfg=cfg)
+        sampled = sample_clips(model, meta, stats, requests, source=f"forge-t2:{path.name}", frames=int(index["window"]), device=device,
+                               text_cache=text_cache, cfg=cfg)
         for n, case in enumerate(mine):
-            got = [bool(score(spec, case["family"], action, features_to_clip(
-                spec, features[n * len(seeds) + k], name=case["prompt"], source=f"forge-t2:{path.name}",
-                licence=meta["licence"]["use"]))["pass"]) for k in range(len(seeds))]
+            got = [bool(score(spec, case["family"], action, finish_for_delivery(spec, action, sampled[n * len(seeds) + k]))["pass"])
+                   for k in range(len(seeds))]                       # as delivered, by today's rules (22 December)
             rows.append({**case, "passes": sum(got), "by_seed": got,
                          **({"read_as": said[n]["read_as"], "sent": said[n]["sentence"],
                              "steps": said[n].get("steps")} if reader else {})})

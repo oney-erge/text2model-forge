@@ -73,17 +73,15 @@ def load_rig(rig: str) -> ArticulationSpec:
 
 def model_sampler(run: Path, device: str = "cuda", cfg: float = 3.0):
     """Sample an unmodified clip from a trained T2 run."""
-    from .features import features_to_clip
-    from .train import generate_batch, load_generator
+    from .core_body import sample_clips
+    from .train import load_generator
 
     model, meta, stats, path = load_generator(run, "best", device)
     cache: dict = {}
 
     def sample(spec: ArticulationSpec, prompt: str, seed: int, action: str = "", props: list[dict] | None = None) -> MotionClip:
-        feature, = generate_batch(model, meta, stats, [dict(spec=spec, prompt=prompt, seed=seed, props=props, loop=False)],
-                                  frames=120, cfg=cfg, device=device, text_cache=cache)
-        clip = features_to_clip(spec, feature, name=prompt, source=f"forge-t2:{run.name}/{path.name}",
-                                licence=meta["licence"]["use"])
+        clip, = sample_clips(model, meta, stats, [dict(spec=spec, prompt=prompt, seed=seed, props=props, loop=False)],
+                             source=f"forge-t2:{run.name}/{path.name}", frames=120, cfg=cfg, device=device, text_cache=cache)
         return clip
 
     return sample

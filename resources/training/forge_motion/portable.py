@@ -64,14 +64,10 @@ class Sampler:
         self.text_cache: dict = {}
 
     def sample_batch(self, requests: list[dict], cfg: float = 3.0) -> list[MotionClip]:
-        from .features import features_to_clip
-        from .train import generate_batch
+        from .core_body import sample_clips
 
-        features = generate_batch(self.model, self.config, self.stats, requests, frames=self.config["window"],
-                                  cfg=cfg, device=self.device, text_cache=self.text_cache)
-        return [features_to_clip(req["spec"], sample, name=req["prompt"], source="forge-t2",
-                                 licence=self.config["licence"]["use"])
-                for req, sample in zip(requests, features, strict=True)]
+        return sample_clips(self.model, self.config, self.stats, requests, source="forge-t2", frames=self.config["window"],
+                            cfg=cfg, device=self.device, text_cache=self.text_cache)
 
     def animate(self, spec: ArticulationSpec, prompt: str, action: str, seeds: tuple[int, ...]) -> dict:
         from .animate import animate

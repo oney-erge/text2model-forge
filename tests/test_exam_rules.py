@@ -33,7 +33,9 @@ def _clip(family: str, example: dict, seed: int = 11):
     # where every library bite moves 1.0 h/s or more (bite-v1, 16 December). It passed the old any-end rule by travelling.
     ("quadruped", E["quadruped"][1], "bite", "bite-v1", False),
     ("quadruped", E["quadruped"][2], "bite", "bite-v1", False),  # a dog standing idle is not
-    ("arthropod", E["arthropod"][0], "walk_forward", "d2.1", True),
+    # The engine's spider takes steps of 0.17 body heights, 8 frames each: no wider and no slower than legs that only shake. Real
+    # windows step 0.21 and more (22 December). It passed while a walk needed no step at all.
+    ("arthropod", E["arthropod"][0], "walk_forward", "d2.1", False),
     ("humanoid", E["humanoid"][0], "walk_forward", "m1", True),
     ("humanoid", E["humanoid"][0], "idle", "m1", False),
 ])
