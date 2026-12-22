@@ -149,3 +149,17 @@ def test_and_cuts_a_request_only_where_its_two_sides_name_different_actions(tmp_
     assert [s["action"] for s in away] == ["walk_backward"]                       # "back" decides, not the word "away"
     gone = R.AWAY.search("then walk away"), R.AWAY.search("walks away slowly"), R.AWAY.search("walk back")
     assert gone[0] and gone[1] and not gone[2]
+
+
+def test_two_things_at_once_are_one_step_with_a_second_action_where_both_sides_name_one(tmp_path, monkeypatch) -> None:
+    # 21 December: of ten open requests of this kind ("wave while walking") the reader returned one action or made them follow each other.
+    monkeypatch.setattr(R, "embed", fake_embed)
+    waves = [("humanoid", t, "wave") for t in ("wave", "waves a hand", "wave hello", "he waves")]
+    R.train(ROWS + waves, [], tmp_path, steps=600, embedder=fake_embed, log=lambda _: None)
+    reader = R.SmallReader.load(tmp_path, encoder="unused")
+    offered = ["attack_strike", "block", "walk_forward", "wave"]
+    schema = {"properties": {"steps": {"items": {"properties": {"action": {"enum": offered}}}}}}
+    both = reader.ask("", "Body: humanoid. Request: wave while walking ahead", schema)["steps"]
+    assert [(s["action"], s.get("meanwhile")) for s in both] == [("wave", "walk_forward")]
+    one = reader.ask("", "Body: humanoid. Request: walk ahead while it rains", schema)["steps"]
+    assert [(s["action"], s.get("meanwhile")) for s in one] == [("walk_forward", None)]               # a side that names no action adds none

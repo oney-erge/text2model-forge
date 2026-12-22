@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import time
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -28,6 +29,8 @@ from text2model_forge.learn.synth.judge import JudgeLimits, judge
 from text2model_forge.learn.synth.rigs import body_scale
 
 from .animate import animate, library_recipes, library_references
+from .splice import LEAD_S, arm_chains, arms_alone, spliced
+from .ways import PHRASES, way_in, way_of_caption
 from .deliver import finish_for_delivery, in_place, retime
 from .exam_rules import score
 from .mirror import mirror_clip, partners
@@ -55,10 +58,14 @@ STAND_IN = {"fall": "die", "jog": "run", "lie": "sleep",  # the nearest action t
             "stand_up": "get_up", "trot": "walk_forward"}                          # (the reader says "stand up"; the captured motion is called get_up)
                                                          # (an animal's sleep lies down; there is no lie recipe for one)
 STAND_IN_PENALTY = 0.5
+WAY_MISSED_PENALTY = 1.0      # a clip that does the action but not in the way asked: taken only where nothing shows the way
 LOOPS = {"idle", "walk_forward", "walk_in_place", "walk_backward", "run", "jog", "strafe", "crawl", "swim", "dance", "trot", "gallop",
          "fly_flap", "glide", "slither", "eat", "sleep"}
 LOOP_S = {"idle": 1.2, "sleep": 3.0, "dance": 4.0}     # how long one pass of a repeating action lasts (others 2 s)
 MODEL_TRIES = 8                                        # a known sentence passes on about 6 tries in 10
+# What the legs or the whole body do. Two of these cannot be done at once by taking an arm from one clip (splice.py): they follow each other.
+LEGS = LOOPS | {"turn", "jump", "sit", "stand_up", "get_up", "lie", "crouch", "kick", "dodge", "fall", "die", "climb", "hit_react", "take_off", "land",
+                "dive"}
 
 
 @dataclass
@@ -69,6 +76,8 @@ class Step:
     style: str = "neutral"                    # a taxonomy style (sneaky, tired, ...), "neutral" for none
     direction: str = ""                       # "left" or "right" (the character's own) for a turn or a side step, if said
     speed: str = ""                           # "slow" or "fast", if said
+    way: str = ""                             # a 100STYLE way of moving (ways.py: march, akimbo, ...), if said; it says more than the style
+    meanwhile: str = ""                       # a second action the arms do at the same time ("wave while walking"), if said
 
 
 @dataclass
@@ -135,6 +144,7 @@ def with_way_and_speed(text: str, steps: list[Step]) -> list[Step]:
         if step.action in SIDED:
             step.direction = one_of(_LEFT, _RIGHT, ("left", "right"), piece)
         step.speed = one_of(_SLOW, _FAST, ("slow", "fast"), piece)
+        step.way = way_in(piece)
     return steps
 
 
@@ -193,14 +203,16 @@ def read_request(text: str, family: str, *, holding: tuple[str, ...] = (), ask: 
         "holding": {"type": "array", "items": {"type": "string", "enum": items}},
         "steps": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "required": ["action", "times"], "properties": {
             "action": {"type": "string", "enum": known}, "times": {"type": "integer", "minimum": 1, "maximum": 5},
-            "manner": {"type": "string"}}}}}}
+            "manner": {"type": "string"}, "meanwhile": {"type": "string", "enum": [*known, ""]}}}}}}
     system = ("You direct an animator. Turn the request into the actions to animate, in the order they happen. Choose only from this list:\n"
               + "\n".join(f"- {name}: {MEANS[name]}" for name in known)
               + "\nOne movement is one step; a request with several movements has several steps, and one movement described in several words is "
                 "one step. Add nothing that was not asked for. After turning around, 'walk back', 'go back' or 'come back' is walking "
                 "forward again (the character already faces the way back); walk_backward is stepping backwards without turning. "
                 "'manner' is how a step is done in one or two words when the request says so "
-                "(sneakily, angrily, tired, drunk, like a zombie, proudly), else empty. 'holding' lists the items the character has in hand. "
+                "(sneakily, angrily, tired, drunk, like a zombie, proudly), else empty. 'meanwhile' is a second listed action that the "
+                "arms do at the same time as the step (wave while walking: action walk_forward, meanwhile wave), else empty; two movements "
+                "one after the other are two steps. 'holding' lists the items the character has in hand. "
                 "Answer with JSON.")
     answer = ask(system, f"Body: {family}. Request: {text}", schema)
     held = tuple(dict.fromkeys([*holding, *answer.get("holding", [])]))
@@ -209,14 +221,26 @@ def read_request(text: str, family: str, *, holding: tuple[str, ...] = (), ask: 
         if s["action"] not in known:
             continue
         step = Step(s["action"], max(1, int(s.get("times", 1))), held, style_of(s.get("manner", "")))
+        also = s.get("meanwhile") or ""
+        also = also if also in known and also != step.action else ""
+        if also and step.action not in LEGS and also in LEGS:
+            step.action, also = also, step.action                     # "wave while walking": the walk carries the wave, however it was read
         last = steps[-1] if steps else None
-        if last is not None and (last.action, last.style) == (step.action, step.style) and not both_ways(text, step.action):
+        if last is not None and (last.action, last.style) == (step.action, step.style) and not (also or last.meanwhile) \
+                and not both_ways(text, step.action):
             steps[-1] = Step(last.action, min(5, last.times + step.times), held, last.style)    # "punch twice" read as two punches
+        elif also and also in LEGS:
+            steps += [step, Step(also, 1, held, step.style)]         # two things the legs do ("kick while turning") follow each other
         else:
+            step.meanwhile = also
             steps.append(step)
     if not steps:
         raise ValueError(f"no action found in {text!r}")
-    return with_way_and_speed(text, steps)
+    steps = with_way_and_speed(text, steps)
+    if family != "humanoid":                                          # the ways are a person's
+        for step in steps:
+            step.way = ""
+    return steps
 
 
 # Where the action's plain sentence is not one the model was taught (21 December, three versions of T2, 36 or 9 tries a sentence): "steps
@@ -226,7 +250,7 @@ TAUGHT = {("humanoid", "lie"): "lies asleep", ("humanoid", "stand_up"): "stands 
 GUNS = ("pistol", "rifle")
 
 
-def known_sentence(family: str, action: str, style: str = "neutral", direction: str = "", holding: tuple[str, ...] = ()) -> str:
+def known_sentence(family: str, action: str, style: str = "neutral", direction: str = "", holding: tuple[str, ...] = (), way: str = "") -> str:
     """The sentence the motion model learned for the action. ``direction``: "left" or "right" for a turn or a side step; where the
     model only knows the action with a side and none is asked, it is the left."""
     if action == "walk_in_place":
@@ -234,15 +258,15 @@ def known_sentence(family: str, action: str, style: str = "neutral", direction: 
             return known_sentence(family, "walk_forward", style)
         return f"{T.FAMILY_SUBJECT.get(family, 'A creature')} walks in place."          # the caption the training data has
     if action == "strafe":
-        return T.caption(family, action, style=style, direction=f"to the {direction or 'left'}")
+        return T.caption(family, action, style=style, phrase=PHRASES.get(way, ""), direction=f"to the {direction or 'left'}")
     if action == "turn" and (direction or family != "humanoid"):
-        return T.caption(family, action, style=style, turn_deg=-90.0 if direction == "right" else 90.0)
+        return T.caption(family, action, style=style, phrase=PHRASES.get(way, ""), turn_deg=-90.0 if direction == "right" else 90.0)
     if action == "shoot":
         return T.caption(family, action, style=style, verb=f"aims and fires a {next((g for g in GUNS if g in holding), GUNS[0])}")
     if (family, action) in TAUGHT:
         return T.caption(family, action, style=style, verb=TAUGHT[family, action])
     moves = T.ACTIONS[action].locomotion
-    return T.caption(family, action, style=style, direction="" if action == "walk_backward" or not moves else "forward")
+    return T.caption(family, action, style=style, phrase=PHRASES.get(way, ""), direction="" if action == "walk_backward" or not moves else "forward")
 
 
 def as_asked(family: str, action: str, clip: MotionClip) -> MotionClip:
@@ -311,6 +335,20 @@ def captured_rows() -> list[dict]:
     return _CAPTURED
 
 
+def arm_part(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.random.Generator, on_rig: dict, sample=None,
+             critic=None) -> tuple[MotionClip | None, dict]:
+    """The clip whose arms do ``step.meanwhile``, trimmed to the action, and where it came from; None with the reason where no source's
+    arms show the action on a still body (a sword swing lives in the trunk) or the body has no arms."""
+    if not arm_chains(spec):
+        return None, {"why": "the body has no arms"}
+    for option in candidates(spec, Step(step.meanwhile, 1, step.holding, step.style), references=references, rng=rng, on_rig=on_rig,
+                             sample=sample, critic=critic):
+        part = active_part(spec, option.clip)
+        if score(spec, spec.family, step.meanwhile, arms_alone(spec, part))["pass"] is not False:      # passes, or no rule reads the action
+            return part, {"source": option.how.get("source")}
+    return None, {"why": "no clip's arms alone show it"}
+
+
 def end_pose_cost(spec: ArticulationSpec, before: MotionClip | None, part: MotionClip) -> float:
     """How far apart the last pose and the next first pose are: mean joint turn (radians) plus twice the hips' height change in body
     heights. Facing and place are not counted: the join turns and moves the next step to fit."""
@@ -358,7 +396,8 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
 
         adverb = T.STYLES[step.style][1] if step.style in T.STYLES else ""
         travels = step.action not in FORMS and T.ACTIONS[step.action].locomotion
-        pool = [r for r in captured_rows() if r["action"] == step.action and (not adverb or adverb in r["caption"])
+        shows = (lambda r: way_of_caption(r["caption"]) == step.way) if step.way else (lambda r: not adverb or adverb in r["caption"])
+        pool = [r for r in captured_rows() if r["action"] == step.action and shows(r)
                 and not (travels and " in place" in r["caption"])]          # a run asked for goes somewhere
         tried = 0
         for k in rng.permutation(len(pool))[:4 * per_source]:
@@ -371,18 +410,25 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
                 continue
             if moved is not None and rule_ok(moved):
                 held = 0.4 if step.holding and step.action in WEAPON_ACTIONS else 0.0
-                extra = 0.15 if step.style == "neutral" and "," in row["caption"] else 0.0       # a manner nobody asked for
-                out.append(Candidate(moved, {"source": "capture", "caption": row["caption"], "credit": row["credit"], "licence": row["licence"]},
+                extra = 0.15 if step.style == "neutral" and not step.way and ("," in row["caption"] or way_of_caption(row["caption"])) else 0.0       # a manner nobody asked for
+                out.append(Candidate(moved, {"source": "capture", "caption": row["caption"], "credit": row["credit"], "licence": row["licence"],
+                                             **({"way_shown": True} if step.way else {})},
                                      held + extra))
                 if sum(c.how["source"] == "capture" for c in out) >= per_source:
                     break
     if sample is not None:
         ask, sample = sample, lambda spec, sentence, seed: as_asked(family, step.action, ask(spec, sentence, seed))
-        got = animate(spec, family, step.action, known_sentence(family, step.action, step.style, step.direction, step.holding), sample=sample,
+        got = animate(spec, family, step.action, known_sentence(family, step.action, step.style, step.direction, step.holding, step.way), sample=sample,
                       seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False,
                       judge=critic)                                   # with a critic: the best of the tries, not the first
         if got["clip"] is not None and got.get("checked"):
-            out.append(Candidate(got["clip"], {"source": "model", "seed": got.get("seed"), "credit": "Text2Model Forge T2"}, 0.1))
+            out.append(Candidate(got["clip"], {"source": "model", "seed": got.get("seed"), "credit": "Text2Model Forge T2",
+                                                **({"way_shown": "asked"} if step.way else {})}, 0.1))        # asked of the model, not checked by a rule
+    if step.way:
+        for option in out:
+            if not option.how.get("way_shown"):
+                option.how["way_shown"] = False
+                option.penalty += WAY_MISSED_PENALTY
     return out
 
 
@@ -539,10 +585,15 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
     rng = np.random.default_rng(seed)
     parts, record, on_rig = [], [], {}
     for step in steps:
-        options = []
+        options, arm, arm_how, asked_times = [], None, {}, step.times
+        if step.meanwhile:
+            arm, arm_how = arm_part(spec, step, references=references, rng=rng, on_rig=on_rig, sample=sample, critic=critic)
+            if arm is not None and step.action in LOOPS:          # the repeating action runs as long as the arm needs
+                need = math.ceil((arm.frames / arm.fps + 2 * LEAD_S) / LOOP_S.get(step.action, 2.0))
+                step = replace(step, times=max(step.times, need))
         for action, extra in ((step.action, 0.0), (STAND_IN.get(step.action), STAND_IN_PENALTY)):
             if action:                       # the stand-in competes: a clean death beats a fall that spins as it drops
-                for option in candidates(spec, Step(action, step.times, step.holding, step.style, step.direction), references=references, rng=rng,
+                for option in candidates(spec, Step(action, step.times, step.holding, step.style, step.direction, way=step.way), references=references, rng=rng,
                                          on_rig=on_rig, sample=sample, critic=critic):
                     option.penalty += extra
                     option.how["shows"] = action
@@ -551,7 +602,7 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
                         option.clip = retime(option.clip, SPEED_TIME[step.speed])
                     options.append(option)
         if not options:
-            record.append({"action": step.action, "times": step.times, "made": False})
+            record.append({"action": step.action, "times": asked_times, "made": False})
             continue
         before = parts[-1] if parts else None
         scored = []
@@ -561,14 +612,18 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
             scored.append((option.penalty + end_pose_cost(spec, before, part) + roughness(spec, before, part, step.action, own=own), option))
         cost, best = min(scored, key=lambda item: item[0])
         pieces = shaped(step, best.clip, spec)
+        if arm is not None:
+            pieces = [spliced(spec, pieces[0], arm), *pieces[1:]]
         own_smooth = best.how.get("source") == "library" or not rough(spec, pieces[0], step.action)
         # A library gait was accepted with its own fast feet (a 9-frame gallop turns a foot over a radian a frame, every stride):
         # that is the gait, not a glitch. Anything else that passes the limit on its own frames is one.
         own_clean = (best.how.get("source") == "library" and step.action in LOOPS) or not rough(spec, pieces[0], step.action, jerk=False)
         joins = ([(before, pieces[0])] if before is not None else []) + list(zip(pieces, pieces[1:]))
-        record.append({"action": step.action, "times": step.times, "style": step.style, "made": True,
+        record.append({"action": step.action, "times": asked_times, "style": step.style, "made": True,
+                       **({"meanwhile": step.meanwhile, "meanwhile_made": arm is not None, **{f"meanwhile_{k}": v for k, v in arm_how.items()}}
+                          if step.meanwhile else {}),
                        **({"direction": step.direction, "right_way": best.how.get("way") == step.direction} if step.direction else {}),
-                       **({"speed": step.speed} if step.speed else {}),
+                       **({"speed": step.speed} if step.speed else {}), **({"way_asked": step.way} if step.way else {}),
                        "seconds": round(sum(p.frames for p in pieces) / best.clip.fps, 2), "choices": len(options), "cost": round(cost, 3),
                        "smooth_alone": bool(own_smooth), "glitch_free_alone": bool(own_clean),
                        "joins_smooth": not any(seam_rough(spec, x, y, step.action) for x, y in joins), **best.how})
@@ -584,7 +639,8 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
     checks["smooth"] = checks["smooth"] or all(r["smooth_alone"] and r["joins_smooth"] for r in made)
     checks["no_glitch"] = checks["no_glitch"] or all(r["glitch_free_alone"] and r["joins_smooth"] for r in made)
     credits = sorted({r["credit"] for r in record if r.get("made") and r.get("credit")})
-    return {"clip": clip, "steps": record, "complete": all(r["made"] for r in record), "checks": checks, "credits": credits}
+    return {"clip": clip, "steps": record, "complete": all(r["made"] and r.get("meanwhile_made", True) for r in record), "checks": checks,
+            "credits": credits}
 
 
 def main() -> None:

@@ -20,6 +20,18 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   the wave rule fails "wave while walking" although the sheet shows the walk and the raised, waving arm, and block, throw and gesture have no rule. **By eye
   5 or 6 of the 7 show what was asked.** A sword swing while jumping does not: the swing lives in the trunk. Decision: build it for the arm actions that pass
   their rule on a still body carrying only the arms, and judge the arm part there.
+- **R2 built into the director (23:10).** A step may carry a second action (`Step.meanwhile`); the 9B is asked for it, the small reader reads it at "while",
+  and `forge_motion/splice.py` puts the acting arm on the moving action's clip. Two leg actions follow each other, and a second action whose arms alone do
+  not pass its rule is reported as not made. Through the director on the mannequin (`open-requests/at_once.py`, library and stored clips, CPU): **7 of the 10
+  made at once, every check clean** (0 of 10 were even read before). The sword swing while jumping is now made from a two-handed strike whose arms show it
+  (looked at). Not served: crouch and walk, run looking scared (a mood, not a second action), kick while turning. T2 is not asked yet for the arm part on the
+  GPU; tonight's `open-requests-9b` job still runs the code frozen before this change.
+- **The small reader after the change** reads 5 of the 10 "at once" requests (0 before). Still wrong: a plain "walking" is read as walking on the spot (3 of the 5
+  misses), "with the shield raised" is not seen as a second action, "looking scared" is a mood it does not know.
+- **Styles the reader cannot pass on (counted, not yet tried).** The training windows for people carry 118 style tokens (march, tiptoe, dragging a leg, robot, bent
+  forward, ...). The reader keeps 14 styles and the token chooser adds a character's main style, so most of the 100STYLE walks cannot be asked for in words.
+  Each has its own phrase in `taxonomy.STYLE_PHRASES_100STYLE`, so R3 starts there: name the style from the request, ask T2 with that phrase and token.
+- **Paused by the owner at 23:01.** T3 on cells it never had tries of was stopped without a result after about 170 CPU minutes: too slow there, it goes to the GPU.
 
 **21 December, 22:40: the reach check. What a person can ask, and where it ends.** No training run. Plan: `docs/design/useful-models.md` sections 2B, 3A, 8.
 

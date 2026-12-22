@@ -42,6 +42,7 @@ LEAST_SURE = 0.30           # a part whose best action is less likely than this 
 AND = re.compile(r"\s+and\s+", re.IGNORECASE)
 AND_SURE = 0.50             # "and" cuts a part only where both sides name an action this surely, and not the same one
 BACK = re.compile(r"\b(?:walk|walks|go|goes|come|comes|head|heads)\s+back\b", re.IGNORECASE)
+WHILE = re.compile(r"\s+while\s+|\s+as\s+(?:he|she|it|they|you)\s+", re.IGNORECASE)      # two things at once: "wave while walking"
 AWAY = re.compile(r"\b(?:walk|walks|head|heads|stroll|strolls|march|marches)\s+away\b", re.IGNORECASE)   # forward, not backward
 
 
@@ -148,6 +149,13 @@ class SmallReader:
         parts = [piece for part in split_request(text) for piece in self.split_at_and(family, part, allowed)]
         steps = []
         for part, (action, chance) in zip(parts, self.classify(family, parts, allowed)):
+            sides = [side.strip(" ,") for side in WHILE.split(part, maxsplit=1)]
+            if len(sides) == 2 and all(sides):
+                (first, sure), (second, also_sure) = self.classify(family, sides, allowed)
+                if min(sure, also_sure) >= AND_SURE and first != second:           # both sides name an action: one step, two actions at once
+                    steps.append({"action": first, "times": times_in(part), "manner": part if style_of(part) != "neutral" else "",
+                                  "meanwhile": second})
+                    continue
             if chance >= LEAST_SURE:
                 # After turning around, "walk back" is walking forward again (the 9B is told the same); so is "walk away".
                 if action == "walk_backward" and (AWAY.search(part)
