@@ -7,6 +7,18 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 21:55: part of what T2 "could not do" was asked in words it was never taught.**
+
+- **The product's sentences against the training captions.** For a side step it asked "A person steps sideways forward.": 9 of 36 tries (three versions of T2
+  pooled), where "to the left" passes 25 and "to the right" 26. No creature was ever captioned as turning without its side, and every creature was asked to
+  "turn around": from the coverage exams, a four-legged animal 2 of 9 that way and 8 to 9 of 9 with a side, a snake 4 and 9, a dragon 6 and 9. "Lies
+  down" 5 of 36, "lies asleep" 25. Fixed in `direct.known_sentence` (cc82cb4); an exam now lists every question whose words its cell was never taught.
+- **Asked again, the reference on the creatures' exam's bodies** (CPU, still running at 21:51): dragon 4 of 4 (6 of 12 before), serpent 4 of 4 (3 of 12), quadruped 6
+  of 8 (6 of 12), arthropod 1 of 4 (0 of 12), **bird 0 of 4** (0 of 12): the bird's turn is the model's own failure.
+- **A creature's walk on the spot** is now its walk forward with the travel taken out (ad310f9): the walk passes 12 of 12 in every family, and the words were never taught.
+- **T1's answer key** (`teacher/truth.py`): items marked by hand as capsules and boxes on plain drawings, without the teacher's answer. First two new
+  characters: katana 94% found and 0.0% of the body, broad sword 100% and 0.6%. Both pass.
+
 **21 December, 21:30: the action token fails its bar; T1's answer reaches the rig and stops the bending; T3's data is brought up to date.**
 
 - **Action token, 8,000 steps beside the control**: creatures 451 of 696 tries (controls 465 and 459), people 237 of 276 requests (reference and
