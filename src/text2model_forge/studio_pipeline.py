@@ -540,6 +540,16 @@ def cleanup_component_policy(deformable: bool, isosurface: bool, largest_fractio
     return "drop_fragments" if isosurface else "none"
 
 
+MOST_OF_BODY_SHARE = 0.5   # keeping only the largest piece must keep at least this share of the faces
+
+
+def allowed_component_policy(policy: str, largest_fraction: float) -> str:
+    """The policy that was asked for, unless it would throw most of the mesh away. The optimizer asked for the largest piece alone
+    of a samurai that came as 1,073 shells; the largest held 1% of the faces, and a scrap of cloth went on as the character
+    (21 December). Specks are dropped instead."""
+    return "drop_fragments" if policy == "keep_largest" and largest_fraction < MOST_OF_BODY_SHARE else policy
+
+
 @dataclass
 class _Measured:
     """A stage's measured checks: failures reject without asking the model."""
@@ -4790,9 +4800,10 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         # saves the failed attempts it otherwise takes to discover that.
         isosurface = str(run.stage("D2").metrics.get("backend") or "") in _ISOSURFACE_BACKENDS
         component_policy = str(settings.get("component_policy", "auto"))
+        largest_fraction = float(run.stage("D2").metrics.get("largest_component_fraction") or 1.0)
         if component_policy == "auto":
-            component_policy = cleanup_component_policy(
-                deformable, isosurface, float(run.stage("D2").metrics.get("largest_component_fraction") or 1.0))
+            component_policy = cleanup_component_policy(deformable, isosurface, largest_fraction)
+        component_policy = allowed_component_policy(component_policy, largest_fraction)
         if component_policy not in {"none", "drop_fragments", "keep_largest"}:
             raise ValueError("D3 component_policy must be auto, none, drop_fragments, or keep_largest")
         manifold_policy = str(settings.get("manifold_policy", "auto"))

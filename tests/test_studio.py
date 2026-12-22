@@ -4004,6 +4004,36 @@ def test_a_character_in_real_pieces_keeps_them_from_the_first_try() -> None:
     assert 24 <= CHARACTER_PIECES < 1000          # a skeleton's 24 bones pass; fragment soup (thousands) does not
 
 
+def test_keeping_the_largest_piece_is_refused_when_it_is_not_most_of_the_body():
+    # A samurai came as 54,997 shells and the optimizer asked for the largest alone: 0.9% of him went on (21 December).
+    from text2model_forge.studio_pipeline import allowed_component_policy
+
+    assert allowed_component_policy("keep_largest", 0.0093) == "drop_fragments"
+    assert allowed_component_policy("keep_largest", 0.338) == "drop_fragments"
+    assert allowed_component_policy("keep_largest", 0.972) == "keep_largest"        # a body and what lies beside it: asked for, done
+    assert allowed_component_policy("none", 0.0093) == "none" and allowed_component_policy("drop_fragments", 0.0093) == "drop_fragments"
+
+
+def test_cleanup_asks_whether_the_policy_is_allowed_whoever_chose_it(tmp_path: Path, monkeypatch):
+    from text2model_forge import studio_pipeline
+
+    asked = []
+    monkeypatch.setattr(studio_pipeline, "allowed_component_policy", lambda policy, share: asked.append((policy, share)) or "none")
+    store, worker = StudioStore(tmp_path), FakeWorkerExecutor()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(), worker_executor=worker,
+                                        executor=executor)
+        store.create("d3-policy", DESCRIPTION)
+        coordinator.submit("d3-policy")
+        first = wait_for(store, "d3-policy", "awaiting_review")
+        candidate = next(item for item in first.stage("D1").evidence if item.metrics.get("selectable") is True)
+        store.decide("d3-policy", "D1", "approve", "Looks good.", candidate.evidence_id)
+        coordinator.submit("d3-policy")
+        _wait_for_stage_settled(store, "d3-policy", "D3")
+    repair = next(item for item in worker.requests if item.operation_id == "blender.repair")
+    assert asked and asked[0] == ("keep_largest", 1.0) and repair.parameters["component_policy"] == "none"
+
+
 def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_sprite_step_runs(tmp_path, monkeypatch) -> None:
     """Sprites were required of every character: the slowest step of a make (46 seconds to 6 minutes), and the only
     pictures delivery showed. With D9 ``sprites`` off the character's own file is measured in motion, shown action by
