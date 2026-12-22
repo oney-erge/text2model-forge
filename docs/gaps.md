@@ -301,7 +301,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 **Status: Closed.**
 
 - **Seen:** `deep 1` on two states of a gate left two towers with nothing between them. The wall with the door stands back from the towers, further than the cut, and the rest was then painted as if it were the whole gate.
-- **Done:** a cut stays behind everything the front view shows. A loss of up to 2% of that view is allowed, for what is only seen between two battlements. Good cuts of six gates lost 0 to 3.4%, the broken ones most of the gate. Tests: `test_scenery.py`.
+- **Done:** a cut stays behind everything the front view shows. A loss of up to 2% of that view is allowed, for what is only seen between two battlements. Good cuts of six gates lost 0 to 3.4%, the two broken ones 41% and 47%. Tests: `test_scenery.py`.
 - **Seen beside it:** `--tries` together with `--review` drew, skipped the model and left the old one in place without a word. It is refused now, with a reason.
 - **Still open:** the size on a `sculpt` line is the height, and the width follows from the drawing. Over five seeds one low gate came out between 1.2 and 1.8 times as wide as high. The line could name both, and a drawing that is far off could be drawn again, as for a sword with two ends.
 
