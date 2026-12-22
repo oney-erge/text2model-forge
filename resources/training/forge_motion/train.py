@@ -963,7 +963,7 @@ def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *
 
 def generate_batch(model: FlowT2, meta: dict, stats: dict, requests: list[dict], *, frames: int = 60, cfg: float = 3.0,
                    steps: int = 40, device: str = "cuda", text_cache: dict | None = None,
-                   max_batch: int = 64) -> list[np.ndarray]:
+                   max_batch: int = 64, early_cfg: float | None = None) -> list[np.ndarray]:
     """Features (frames, J, 12) for each request (``spec``, ``prompt``, ``seed``, optional ``loop``, ``prefix``,
     ``props``, ``prop_joints``), sampled together: requests on one rig with the same inputs' shape share a batch, and
     each starts from the noise its own seed gives a sample of one. Sampling one prompt at a time ran 80 batch-one forward
@@ -988,7 +988,7 @@ def generate_batch(model: FlowT2, meta: dict, stats: dict, requests: list[dict],
                                for n in chunk])
             rest_between_batches()
             with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
-                x = model.sample(batch, steps=steps, cfg=cfg, noise=noise)
+                x = model.sample(batch, steps=steps, cfg=cfg, noise=noise, early_cfg=early_cfg)
             x = x.float().cpu().numpy()
             for row, n in enumerate(chunk):
                 spec = requests[n]["spec"]

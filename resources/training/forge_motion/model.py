@@ -316,6 +316,7 @@ class FlowT2(nn.Module):
 
     V2_INPUTS = ("text_tokens", "text_token_mask", "family", "loop", "prop_category", "prop_hand", "style")
     PREDICTS = ("velocity", "clean")
+    EARLY = 0.2                 # until here the right sentence lowers the error by 28 to 109%, after half way by 3 to 6% (21 December)
     CLEAN_FLOOR = 0.05          # in training the clean estimate's error is divided by no less than this much of 1 - t
 
     def __init__(self, predicts: str = "velocity", **kwargs):
@@ -426,8 +427,9 @@ class FlowT2(nn.Module):
     @torch.no_grad()
     def sample(self, batch: dict, *, steps: int = 40, cfg: float = 3.0, generator: torch.Generator | None = None,
                keep: torch.Tensor | None = None, keep_values: torch.Tensor | None = None,
-               noise: torch.Tensor | None = None) -> torch.Tensor:
+               noise: torch.Tensor | None = None, early_cfg: float | None = None) -> torch.Tensor:
         """Euler integration with classifier-free guidance; ``keep`` pins entries (in-betweening, editing).
+        ``early_cfg`` is the guidance until ``EARLY`` of the way, where the sentence decides the action; ``cfg`` after it.
 
         v2 batches may carry ``known`` (B, T) and ``known_x`` (B, T, J, 12): those frames are held at ``known_x`` through
         the whole flow (continuation; a loop's ends), and the model fills the rest."""
@@ -444,15 +446,16 @@ class FlowT2(nn.Module):
         frame_mask = None if bool(batch["frame_mask"].min() >= 1.0) else batch["frame_mask"]     # full windows need no mask
         for k in range(steps):
             t = torch.full((shape[0],), k / steps, device=x.device)
+            scale = early_cfg if early_cfg is not None and k / steps < self.EARLY else cfg
             kwargs = dict(skeleton=batch["skeleton"], names=batch["names"], graph=batch["graph"],
                           joint_mask=batch["joint_mask"], frame_mask=frame_mask, text=batch["text"], **extra)
             # A clean-motion model's last step lands on its own clean estimate (1 - t is never below 1 / steps here).
             conditional = self.velocity(self.net(x, t, has_text=ones, **kwargs), x, t, 1e-4)
-            if cfg != 1.0:
+            if scale != 1.0:
                 if "style" in kwargs:                    # guidance moves away from no prompt and no style
                     kwargs = {**kwargs, "style": torch.zeros_like(kwargs["style"])}
                 unconditional = self.velocity(self.net(x, t, has_text=0 * ones, **kwargs), x, t, 1e-4)
-                velocity = unconditional + cfg * (conditional - unconditional)
+                velocity = unconditional + scale * (conditional - unconditional)
             else:
                 velocity = conditional
             x = x + velocity / steps

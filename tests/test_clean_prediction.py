@@ -86,6 +86,20 @@ def test_sampling_a_clean_model_ends_on_its_own_answer(cfg) -> None:
     assert torch.allclose(moved, noise + target, atol=1e-5)
 
 
+def test_the_early_guidance_acts_on_the_first_fifth_alone_and_none_is_the_guidance_as_before() -> None:
+    batch = {k: v for k, v in make_batch().items() if k not in ("x", "known")}
+    model = model_of("velocity")
+    told = []
+    model.net.forward = lambda x, t, has_text, **_: told.append(float(t[0])) or torch.full_like(x, 1.0) * has_text[:, None, None, None]
+    noise = torch.zeros(make_batch()["x"].shape)
+    # With a sentence the velocity is 1, without it 0: guidance g moves by g / steps a step.
+    assert model.sample(batch, steps=10, cfg=3.0, noise=noise).unique().tolist() == pytest.approx([3.0])
+    assert model.sample(batch, steps=10, cfg=3.0, early_cfg=8.0, noise=noise).unique().tolist() == pytest.approx([2 * 0.8 + 8 * 0.3])
+    told.clear()
+    assert model.sample(batch, steps=10, cfg=1.0, early_cfg=8.0, noise=noise).unique().tolist() == pytest.approx([2 * 0.8 + 8 * 0.1])
+    assert len(told) == 2 * 2 + 8                                            # one pass a step where there is no guidance
+
+
 def test_the_acceleration_term_sees_shake_that_a_frame_by_frame_error_cannot() -> None:
     frames = torch.arange(8, dtype=torch.float32)[None, :, None, None]
     real = (0.1 * frames).expand(1, 8, 3, 12)

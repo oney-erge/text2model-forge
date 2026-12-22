@@ -126,7 +126,7 @@ def summarise(rows: list[dict], cells: dict[tuple[str, str], dict]) -> dict:
 
 def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: str = "cpu", checkpoint: str | None = None,
                       sentences: int = 4, only: list[str] | None = None, cfg: float = 3.0, steps: int = 40, creatures: bool = False,
-                      log=print) -> dict:
+                      early_cfg: float | None = None, log=print) -> dict:
     from .train import generate_batch, load_generator
 
     root = data_root() / "train"
@@ -142,11 +142,11 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
         sentences, seeds = 1, (1, 2, 3, 4)
     cases = coverage_cases(exam, cells, sentences)
     partial = "-creatures" if creatures and not only else "" if not only and len(seeds) == 3 else f"-{'+'.join(only or ['all'])}-seeds{''.join(map(str, seeds))}"
-    guided = ("" if cfg == 3.0 else f"-cfg{cfg:g}") + ("" if steps == 40 else f"-steps{steps}")
+    guided = ("" if cfg == 3.0 else f"-cfg{cfg:g}") + ("" if early_cfg is None else f"-early{early_cfg:g}") + ("" if steps == 40 else f"-steps{steps}")
     name = f"coverage{partial}{guided}"
     out, clips = run / "exam" / f"{name}.json", run / "exam" / name
     settings = {"run": run.name, "checkpoint": path.name, "seeds": list(seeds), "rigs": only, "sentences": sentences,
-                "device": device, **({"cfg": cfg} if cfg != 3.0 else {}), **({"steps": steps} if steps != 40 else {})}
+                "device": device, **({"cfg": cfg} if cfg != 3.0 else {}), **({"early_cfg": early_cfg} if early_cfg is not None else {}), **({"steps": steps} if steps != 40 else {})}
     rows = []
     if out.exists():
         saved = json.loads(out.read_text(encoding="utf-8"))
@@ -171,7 +171,7 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
         spec = specs[rig]
         requests = [dict(spec=spec, prompt=case["prompt"], seed=seed) for case in mine for seed in seeds]
         features = generate_batch(model, meta, stats, requests, frames=int(index["window"]), device=device,
-                                  text_cache=text_cache, cfg=cfg, steps=steps)
+                                  text_cache=text_cache, cfg=cfg, steps=steps, **({} if early_cfg is None else {"early_cfg": early_cfg}))
         (clips / rig).mkdir(parents=True, exist_ok=True)
         for n, case in enumerate(mine):
             got, files, rule = [], [], None
@@ -232,13 +232,15 @@ def main() -> None:
     parser.add_argument("--creatures", action="store_true", help="the creatures' own exam: three bodies a family, twelve tries an action")
     parser.add_argument("--rigs", nargs="+", help="only these frozen rigs")
     parser.add_argument("--cfg", type=float, default=3.0, help="guidance strength of the sampler (3 is the usual)")
+    parser.add_argument("--early-cfg", type=float, help="guidance strength while the sentence decides the action (the first fifth)")
     parser.add_argument("--steps", type=int, default=40, help="sampler steps (40 is the usual)")
     args = parser.parse_args()
     if args.rescore:
         rescore(args.run, args.rescore)
         return
     run_coverage_exam(args.run, seeds=tuple(args.seeds), device=args.device, checkpoint=args.checkpoint,
-                      sentences=args.sentences, only=args.rigs, cfg=args.cfg, steps=args.steps, creatures=args.creatures)
+                      sentences=args.sentences, only=args.rigs, cfg=args.cfg, steps=args.steps, creatures=args.creatures,
+                      early_cfg=args.early_cfg)
 
 
 if __name__ == "__main__":
