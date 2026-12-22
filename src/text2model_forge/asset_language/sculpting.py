@@ -128,7 +128,7 @@ def figures(rgba: Image.Image, count: int) -> list[Image.Image]:
 
 
 def close_gaps(view: Image.Image, key: str, limit: float = 0.002) -> Image.Image:
-    """Paint over specks of backdrop seen through a fist or a buckle.
+    """Paint over specks of backdrop seen through a fist or a buckle, and cut away a glow painted onto the backdrop.
 
     A geometry model reads such a speck as an object. One gap inside a closed fist came back as a dagger.
     Larger openings, such as the space between arm and body, are real and stay open.
@@ -149,6 +149,17 @@ def close_gaps(view: Image.Image, key: str, limit: float = 0.002) -> Image.Image
     sizes = np.bincount(marks.ravel(), minlength=count + 1)
     small = (sizes >= 6) & (sizes < limit * height * width)
     small[0] = False
+    # Around a flame or a gem the backdrop is drawn lighter or darker, too far from its own colour for the key.
+    outside = binary_dilation(np.pad(~solid, 1, constant_values=True), iterations=2)[1:-1, 1:-1]
+    halo = np.bincount(marks[outside], minlength=count + 1) > 0
+    halo &= ~small
+    halo[0] = False
+    glow = halo[marks]
+    if glow.any() and glow.sum() < 0.35 * solid.sum():
+        solid = solid & ~glow
+        away = ~binary_dilation(solid, iterations=2)
+        pixels[glow | away, 3] = 0
+        pixels[glow | away, :3] = 255
     fill = binary_dilation(small[marks], iterations=2) & solid
     if fill.any() and not fill.all():
         nearest = distance_transform_edt(fill | ~solid, return_distances=False, return_indices=True)
@@ -177,8 +188,7 @@ def without_lines(view: Image.Image, thin: float = 0.012) -> Image.Image:
     keep = binary_propagation(core, mask=near & solid)[1:-1, 1:-1]
     pixels[~keep, 3] = 0
     pixels[~keep, :3] = 255
-    rows, cols = np.nonzero(keep)
-    return Image.fromarray(pixels[rows.min():rows.max() + 1, cols.min():cols.max() + 1])
+    return _trim(Image.fromarray(pixels))
 
 
 def square(view: Image.Image, margin: float = 0.08) -> Image.Image:
@@ -188,11 +198,15 @@ def square(view: Image.Image, margin: float = 0.08) -> Image.Image:
     return canvas
 
 
+def _trim(view: Image.Image) -> Image.Image:
+    return view.crop(view.getchannel("A").point(lambda a: 255 * (a >= 128)).getbbox())
+
+
 def cut(source: Path, out: Path, key: str, views: tuple[str, ...], lines: bool = True) -> dict:
     """One trimmed cutout per view, and the square geometry input made from the first. `lines` keeps thin lines such as a bowstring."""
     metrics = make_chroma_alpha(source, out / "cutout.png", key=key)
     with Image.open(out / "cutout.png") as image:
-        parts = [close_gaps(p, key) for p in figures(image, len(views))]
+        parts = [_trim(close_gaps(p, key)) for p in figures(image, len(views))]
     if not lines:
         parts = [without_lines(p) for p in parts]
     for name, part in zip(views, parts):

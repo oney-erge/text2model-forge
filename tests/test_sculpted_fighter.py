@@ -228,6 +228,20 @@ def test_backdrop_seen_through_a_fist_is_painted_over():
     assert np.array_equal(closed[200:281, 20:181], np.asarray(view)[200:281, 20:181])
 
 
+def test_a_glow_painted_onto_the_backdrop_is_cut_away():
+    view = Image.new("RGBA", (300, 300), (255, 255, 255, 0))
+    draw = ImageDraw.Draw(view)
+    draw.ellipse((65, 45, 235, 255), fill=(80, 150, 70, 255))  # backdrop lit by the gem
+    draw.rectangle((90, 60, 210, 240), fill=(230, 90, 20, 255))
+    gem = sculpting.close_gaps(view, "green")
+    alpha = np.asarray(gem)[:, :, 3]
+    assert (alpha[60:241, 90:211] == 255).all() and (alpha > 0).sum() < 1.06 * 181 * 121
+    # A subject in the colour of the backdrop is the subject, not a glow.
+    leaf = Image.new("RGBA", (300, 300), (255, 255, 255, 0))
+    ImageDraw.Draw(leaf).ellipse((20, 20, 280, 280), fill=(80, 150, 70, 255))
+    assert np.array_equal(np.asarray(sculpting.close_gaps(leaf, "green")), np.asarray(leaf))
+
+
 def test_a_drawn_bow_loses_its_string_and_arrow():
     view = Image.new("RGBA", (400, 800), (255, 255, 255, 0))
     draw = ImageDraw.Draw(view)

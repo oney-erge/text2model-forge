@@ -77,6 +77,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** a gap of a few pixels inside a closed fist kept its green backdrop. The geometry model turned it into a dagger. The old test only looked for strong backdrop colour and missed washed-out pink.
 - **Done:** `close_gaps` compares hue and ignores strength. Dark cloth of a similar hue stays. A test covers both.
+- **Found later and fixed:** a flame or a gem lights the backdrop around it, and that glow stayed as a green halo. The same step now cuts it away, unless the subject itself has the colour of the backdrop.
 
 ### G8. Meshes are heavy and have no lower levels of detail
 
