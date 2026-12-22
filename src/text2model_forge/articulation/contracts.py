@@ -237,7 +237,8 @@ ActionPredicate = Annotated[
 ]
 
 
-AuthoredAction = Literal["walk", "run", "stop", "jump", "raise", "swing", "open", "close", "wait", "takeoff", "fly", "land", "pose"]
+AuthoredAction = Literal["walk", "run", "stop", "jump", "raise", "swing", "open", "close", "wait", "takeoff", "fly", "land", "pose",
+                         "idle", "march", "shoot", "block", "hit", "stagger", "fall"]
 
 
 class PhaseIntent(StrictModel):

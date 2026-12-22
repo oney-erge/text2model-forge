@@ -206,6 +206,48 @@ def localize_influences(vertices, faces, rig, dense):
     return result
 
 
+def solve_weights(vertices, faces, rig, *, method="volume", resolution=64, smoothing_iterations=None):
+    """Dense joint weights for one Z-up surface, in the rig's joint order, with the solver's report."""
+    bind = rest_world(rig)
+    positions = bind[:, :3, 3]
+    if method in {"volume", "volume-smooth", "volume-taper", "volume-local", "volume-layers"}:
+        children = rig.children()
+        index = {j.joint_id: i for i, j in enumerate(rig.joints)}
+        segments = []
+        for j, position in zip(rig.joints, positions):
+            kids = children[j.joint_id]
+            end = positions[[index[k] for k in kids]].mean(axis=0) if kids else position
+            segments.append([position, end])
+        dense, report = segment_weights(
+            vertices, faces, np.asarray(segments), resolution=resolution
+        )
+        if method in {"volume-smooth", "volume-taper", "volume-local", "volume-layers"}:
+            iterations = smoothing_iterations or (
+                32 if method == "volume-smooth" else 256
+            )
+            dense = smooth_weights(vertices, faces, dense, iterations=iterations)
+            report["surface_smoothing_iterations"] = iterations
+        if method in {"volume-taper", "volume-local", "volume-layers"}:
+            if method in {"volume-local", "volume-layers"}:
+                local = localize_influences(vertices, faces, rig, dense)
+                report["localized_vertices"] = int(np.count_nonzero(np.max(abs(local-dense), axis=1) > 1.e-5))
+                dense = local
+            if method == "volume-layers":
+                from .layer_weights import smooth_layers
+
+                dense = smooth_layers(vertices, faces, local)
+                report["layer_smoothed_vertices"] = int(np.count_nonzero(np.max(abs(dense-local), axis=1) > 1.e-5))
+            dense = anchor_distal_weights(vertices, rig, taper_weights(dense))
+            report["continuous_influence_taper"] = True
+            report["distal_anchors"] = True
+    elif method == "proximity":
+        dense = proximity_weights(rig, bind, vertices)
+        report = {}
+    else:
+        raise ValueError("unknown weight method")
+    return dense, report
+
+
 def bind_skin(
     source, rig, *, method="volume", resolution=64, smoothing_iterations=None
 ):
@@ -262,43 +304,8 @@ def bind_skin(
             surfaces.append((primitive, slice(first, first + len(xyz))))
             first += len(xyz)
     vertices, faces = np.concatenate(vertices), np.concatenate(faces)
-    bind = rest_world(rig)
-    positions = bind[:, :3, 3]
-    if method in {"volume", "volume-smooth", "volume-taper", "volume-local", "volume-layers"}:
-        children = rig.children()
-        index = {j.joint_id: i for i, j in enumerate(rig.joints)}
-        segments = []
-        for j, position in zip(rig.joints, positions):
-            kids = children[j.joint_id]
-            end = positions[[index[k] for k in kids]].mean(axis=0) if kids else position
-            segments.append([position, end])
-        dense, report = segment_weights(
-            vertices, faces, np.asarray(segments), resolution=resolution
-        )
-        if method in {"volume-smooth", "volume-taper", "volume-local", "volume-layers"}:
-            iterations = smoothing_iterations or (
-                32 if method == "volume-smooth" else 256
-            )
-            dense = smooth_weights(vertices, faces, dense, iterations=iterations)
-            report["surface_smoothing_iterations"] = iterations
-        if method in {"volume-taper", "volume-local", "volume-layers"}:
-            if method in {"volume-local", "volume-layers"}:
-                local = localize_influences(vertices, faces, rig, dense)
-                report["localized_vertices"] = int(np.count_nonzero(np.max(abs(local-dense), axis=1) > 1.e-5))
-                dense = local
-            if method == "volume-layers":
-                from .layer_weights import smooth_layers
-
-                dense = smooth_layers(vertices, faces, local)
-                report["layer_smoothed_vertices"] = int(np.count_nonzero(np.max(abs(dense-local), axis=1) > 1.e-5))
-            dense = anchor_distal_weights(vertices, rig, taper_weights(dense))
-            report["continuous_influence_taper"] = True
-            report["distal_anchors"] = True
-    elif method == "proximity":
-        dense = proximity_weights(rig, bind, vertices)
-        report = {}
-    else:
-        raise ValueError("unknown weight method")
+    dense, report = solve_weights(vertices, faces, rig, method=method, resolution=resolution,
+                                  smoothing_iterations=smoothing_iterations)
     joints, weights = dense_to_sparse(dense, 4)
     if joints.shape[1] < 4:
         padding = 4 - joints.shape[1]
