@@ -91,18 +91,39 @@ def _trail(program: Program) -> dict:
     return {"trail": {"parts": parts, "color": linear_rgb(program.trail.paint), "seconds": program.trail.seconds, "strength": program.trail.strength}}
 
 
-def _finish(path: Path, size: tuple[int, int], outline: int) -> Image.Image:
-    with Image.open(path) as image:
-        image = image.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
+def _grid(size: list[int], directions: int, largest: int, most: int) -> tuple[int, int]:
+    """How many directions stand side by side and one above the other in one picture."""
+    width, height = size
+    across = max(1, min(2 ** math.ceil(math.log2(directions) / 2), largest // width))
+    down = max(1, min(math.ceil(directions / across), largest // height))
+    while across * down > 1 and across * down * width * height > most:
+        across, down = (across, down - 1) if down >= across else (across - 1, down)
+    return across, down
+
+
+def _finish(layers: list[Image.Image], size: tuple[int, int], outline: int) -> Image.Image:
+    """Shrink the figure, draw its outline and lay the streak of its blade over it."""
+    frame, grow = Image.new("RGBA", size), layers[0].width // size[0]
+    boxes = [box for layer in layers if (box := layer.getbbox())]
+    if not boxes:
+        return frame
+    # Most of a frame is empty. The work is done where something shows, with room for the outline and the filters.
+    # The part is square, because Pillow shrinks a tall one in another order, with slightly different edges.
+    room = outline + 8
+    left, top, right, low = (pick(box[i] for box in boxes) // grow for i, pick in enumerate((min, min, max, max)))
+    left, top = max(0, left - room), max(0, top - room)
+    side = max(right - left, low - top) + 1 + room
+    part = min(side, size[0] - left), min(side, size[1] - top)
+    shown = [grow * v for v in (left, top, left + part[0], top + part[1])]
+    image, *above = [layer.crop(shown).resize(part, Image.Resampling.LANCZOS) for layer in layers]
     if outline:
-        rim = Image.new("RGBA", size, (*OUTLINE, 255))
+        rim = Image.new("RGBA", part, (*OUTLINE, 255))
         rim.putalpha(image.getchannel("A").filter(ImageFilter.MaxFilter(2 * outline + 1)).filter(ImageFilter.GaussianBlur(0.5)))
         image = Image.alpha_composite(rim, image)
-    streak = path.with_name(f"{path.stem}_trail.png")
-    if streak.is_file():
-        with Image.open(streak) as above:
-            image = Image.alpha_composite(image, above.convert("RGBA").resize(size, Image.Resampling.LANCZOS))
-    return image
+    for streak in above:
+        image = Image.alpha_composite(image, streak)
+    frame.paste(image, (left, top))
+    return frame
 
 
 def pack(frames: list[Image.Image], pivot: tuple[float, float], limits: tuple[int, ...]) -> tuple[Image.Image, dict]:
@@ -172,10 +193,11 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         old.unlink()
     (out / "model.glb").write_bytes(model)
     (out / "model.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    turns = TURNS[camera.directions]
+    turns, light, large = TURNS[camera.directions], _lamps(program, settings), [s * grow for s in size]
+    grid = _grid(large, len(turns), settings.get("sprites.largest_render"), settings.get("sprites.picture_pixels"))
     (out / "job.json").write_text(json.dumps({
-        "size": [s * grow for s in size], "pixels": camera.pixels * grow, "elevation": camera.elevation, "up": camera.up,
-        "samples": settings.get("sprites.samples"), "light": _lamps(program, settings), "turns": {name: YAW[name] for name in turns}, **_trail(program), "sheets": job,
+        "size": large, "pixels": camera.pixels * grow, "elevation": camera.elevation, "up": camera.up,
+        "samples": settings.get("sprites.samples"), "shadow_steps": settings.get("sprites.shadow_steps"), "light": light, "turns": {name: YAW[name] for name in turns}, "grid": grid, **_trail(program), "sheets": job,
     }, indent=2) + "\n", encoding="utf-8")
     from .build_review import _blender
 
@@ -193,9 +215,16 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     limits = (settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet"))
     (out / "sheets").mkdir(exist_ok=True)
 
-    def sheet(task):
-        entry, turn = task
-        frames = [_finish(out / "frames" / entry["name"] / turn / f"{i:03}.png", tuple(size), camera.outline) for i in range(len(entry["times"]))]
+    def finish(pictures):
+        """One moment from every direction. A streak is a second picture, with the same directions in it."""
+        files = {}
+        for name in {name for cells in pictures for name, *_ in cells.values()}:
+            with Image.open(out / "frames" / name) as image:
+                files[name] = image.convert("RGBA")
+        cut = lambda name, x, y: files[name].crop((x, y, x + large[0], y + large[1]))  # noqa: E731
+        return {turn: _finish([cut(*cells[turn]) for cells in pictures], tuple(size), camera.outline) for turn in turns}
+
+    def sheet(entry, turn, frames):
         name = f"sheets/{entry['name']}_{turn}.png"
         if program.sheets:
             image, facts = pack(frames, pivot, limits)
@@ -208,8 +237,11 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         }
 
     # Pillow lets go of the interpreter while it shrinks and compresses, so threads are enough.
+    sheets = []
     with ThreadPoolExecutor() as pool:
-        sheets = list(pool.map(sheet, [(entry, turn) for entry in job for turn in turns]))
+        for entry in job:
+            moments = list(pool.map(finish, seen["frames"][entry["name"]]))
+            sheets += pool.map(lambda turn: sheet(entry, turn, [moment[turn] for moment in moments]), turns)  # noqa: B023
     result = {
         "schema_version": 1, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(),
         "status": "needs_review", "blender": seen["blender"], "pixels_per_metre": camera.pixels, "elevation": camera.elevation,

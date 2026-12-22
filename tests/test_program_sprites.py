@@ -1,16 +1,21 @@
 """Camera and sheet lines, frame timing and packing. Blender is replaced, since these rules do not depend on it."""
 
+import ast
 import json
 import math
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from text2model_forge.asset_language import biped, emblem, spriting
 from text2model_forge.asset_language.syntax import expanded_source, parse
+from text2model_forge.settings import resolve_settings
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASE = """asset 1 squire "A squire"
 part body skin - - plate #2255AA
@@ -68,6 +73,14 @@ def test_frames_follow_the_measured_clock():
         spriting.plan(still, report)
 
 
+def _function(path, name):
+    """One function from a Blender script, without importing bpy."""
+    node = next(item for item in ast.parse(path.read_text(encoding="utf-8")).body if isinstance(item, ast.FunctionDef) and item.name == name)
+    namespace = {"math": math}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
+    return namespace[name]
+
+
 def _dot(x, y, size=(100, 80)):
     image = Image.new("RGBA", size)
     ImageDraw.Draw(image).rectangle((x, y, x + 9, y + 19), fill=(200, 30, 30, 255))
@@ -93,17 +106,27 @@ import json, sys
 from pathlib import Path
 from PIL import Image, ImageDraw
 folder = Path(sys.argv[-1]); job = json.loads((folder / "job.json").read_text())
+(w, h), (across, down), turns, frames = job["size"], job["grid"], list(job["turns"]), {}
+(folder / "frames").mkdir()
+def shoot(name, box, paint):
+    # The last direction does not fit beside the others and has a picture of its own.
+    found, together, alone = {}, Image.new("RGBA", (across * w, down * h)), Image.new("RGBA", (w, h))
+    for i, turn in enumerate(turns):
+        own = i == len(turns) - 1
+        x, y = (0, 0) if own else (i % across * w, i // across * h)
+        ImageDraw.Draw(alone if own else together).rectangle([v + (x, y)[k % 2] for k, v in enumerate(box)], fill=(*paint, 128) if len(name) > 12 else (90, 90, 200 + i, 255))
+        found[turn] = [name + "_1.tif" if own else name + "_0.tif", x, y]
+    together.save(folder / "frames" / (name + "_0.tif")); alone.save(folder / "frames" / (name + "_1.tif"))
+    return found
 for sheet in job["sheets"]:
-    for turn in job["turns"]:
-        for i in range(len(sheet["times"])):
-            image = Image.new("RGBA", job["size"]); w, h = job["size"]
-            ImageDraw.Draw(image).rectangle((w // 2 - 20, h // 2 - 40, w // 2 + 20, h // 2 + 40), fill=(90, 90, 200, 255))
-            path = folder / "frames" / sheet["name"] / turn / f"{i:03}.png"
-            path.parent.mkdir(parents=True, exist_ok=True); image.save(path)
-            if "swing" in sheet and i == sheet["contact"]:
-                image = Image.new("RGBA", job["size"]); ImageDraw.Draw(image).rectangle((w // 2 + 40, h // 2, w // 2 + 60, h // 2 + 8), fill=(255, 220, 120, 128))
-                image.save(path.with_name(path.stem + "_trail.png"))
-(folder / "rendered.json").write_text(json.dumps({"blender": "test", "launch_m": {}, "tip_m": {"attack": {t: [0.1, 1.2] for t in job["turns"]}}}))
+    frames[sheet["name"]] = []
+    for i in range(len(sheet["times"])):
+        name = f"{sheet['name']}_{i:03}"
+        pictures = [shoot(name, (w // 2 - 20, h // 2 - 40, w // 2 + 20, h // 2 + 40), None)]
+        if "swing" in sheet and i == sheet["contact"]:
+            pictures.append(shoot(name + "_trail", (w // 2 + 40, h // 2, w // 2 + 60, h // 2 + 8), (255, 220, 120)))
+        frames[sheet["name"]].append(pictures)
+(folder / "rendered.json").write_text(json.dumps({"blender": "test", "frames": frames, "launch_m": {}, "tip_m": {"attack": {t: [0.1, 1.2] for t in turns}}}))
 """
 
 
@@ -124,6 +147,10 @@ def test_eight_directions_with_contact_and_launch_point(tmp_path, blender):
     assert attack[0]["tip_m"] == [0.1, 1.2] and "tip_m" not in made["sheets"][0] and "launch_m" not in attack[0]
     assert all((out / s["file"]).is_file() for s in made["sheets"])
     assert json.loads((out / "job.json").read_text())["turns"]["northwest"] == -135
+    # Every direction comes from its own place in the large picture.
+    for i, entry in enumerate(attack):
+        with Image.open(out / entry["file"]) as sheet:
+            assert sheet.convert("RGBA").getpixel((round(entry["pivot"][0]), 20)) == (90, 90, 200 + i, 255)
     # A second run replaces its own output, and nobody else's.
     spriting.sprites(program, data, report, out, blender="blender")
     (tmp_path / "notes").mkdir()
@@ -148,6 +175,48 @@ def test_a_blade_leaves_a_streak_without_an_outline(tmp_path, blender):
     yellow = (np.abs(pixels - (255, 220, 120, 128)).max(axis=2) < 6)
     shown = {row // height * attack["columns"] + column // width for row, column in zip(*np.nonzero(yellow))}
     assert shown == {4} and yellow.sum() > 10
+
+
+@pytest.mark.parametrize(("size", "directions", "grid"), [
+    ((960, 960), 8, (4, 2)), ((960, 960), 4, (2, 2)), ((960, 960), 1, (1, 1)), ((1344, 1344), 8, (2, 2)), ((4096, 3000), 8, (1, 1)),
+    ((400, 5000), 8, (4, 1)),
+])
+def test_one_picture_holds_as_many_directions_as_fit(size, directions, grid):
+    assert spriting._grid(size, directions, 8192, 8_000_000) == grid
+
+
+@pytest.mark.parametrize("mood", ["day", "overcast", "dusk", "night"])
+def test_no_copy_stands_in_the_shadow_of_another(mood):
+    apart = _function(ROOT / "resources/blender/render_program_sprites.py", "apart")
+    light, tilt = resolve_settings().get(f"sprites.light.{mood}"), math.radians(30)
+    axes = np.array([(1, 0, 0), (0, math.sin(tilt), math.cos(tilt)), (0, -math.cos(tilt), math.sin(tilt))])
+    rays = [axes @ np.array(light[name]["towards"]) / np.linalg.norm(light[name]["towards"]) for name in ("key", "fill", "rim")]
+    places = [(5.0 * column, -5.0 * row) for row in range(2) for column in range(4)]
+    for reach in (3.0, 5.0):
+        behind = apart(places, rays, reach)
+        assert min(behind) == 0 and max(behind) <= 10 * reach
+        spots = [np.array((*place, -depth)) for place, depth in zip(places, behind)]
+        gaps = [np.linalg.norm(np.cross(a - b, ray)) for i, a in enumerate(spots) for b in spots[:i] for ray in rays]
+        assert min(gaps) >= reach - 1e-6
+    # A lamp behind the camera throws every shadow straight back, where no other copy stands.
+    assert apart(places, [(0.0, 0.0, 1.0)], 7.0) == [0.0] * 8 and apart([(0.0, 0.0)], rays, 9.0) == [0.0]
+
+
+def test_a_frame_is_finished_only_where_it_shows_something():
+    rng = np.random.default_rng(1)
+    pixels = np.zeros((400, 600, 4), np.uint8)
+    pixels[60:330, 250:340] = rng.integers(0, 256, (270, 90, 4))
+    figure, streak = Image.fromarray(pixels), Image.new("RGBA", (600, 400))
+    ImageDraw.Draw(streak).polygon([(100, 90), (300, 20), (320, 60)], fill=(255, 220, 120, 90))
+    size = (300, 200)
+    whole = figure.resize(size, Image.Resampling.LANCZOS)
+    rim = Image.new("RGBA", size, (*spriting.OUTLINE, 255))
+    rim.putalpha(whole.getchannel("A").filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(0.5)))
+    whole = Image.alpha_composite(Image.alpha_composite(rim, whole), streak.resize(size, Image.Resampling.LANCZOS))
+    made = spriting._finish([figure, streak], size, 2)
+    a, b = (np.asarray(image).astype(int) for image in (whole, made))
+    assert made.size == size and np.array_equal(a[..., 3], b[..., 3]) and np.array_equal(a[a[..., 3] > 0], b[a[..., 3] > 0])
+    assert spriting._finish([Image.new("RGBA", (600, 400))], size, 2).getbbox() is None
 
 
 def test_a_still_program_gives_one_picture(tmp_path, blender):

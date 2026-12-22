@@ -295,8 +295,17 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** the older sprite renderer cannot read a program's phases or contact times. The game had its own Blender scripts for eight directions, contact frames, sheets, lights and camera, and they had to be kept in step with this repository by hand.
 - **Done:** the language has `camera` and `sheet`, and `program sprites` renders and packs. The consuming project only copies files and writes its own manifest. Code: `spriting.py` and `resources/blender/render_program_sprites.py`. Tests: `test_program_sprites.py`.
 - **Done later:** `light` offers four sets of lamps.
-- **Done later:** the camera and the lamps go around the figure and Blender keeps its render data, so nothing about the figure changes between two directions. Together this brought a picture from about 0.42 to 0.29 seconds. Sheets are finished and packed in threads, 7 seconds instead of 22 for a fighter with seven actions.
-- **Still open:** Blender starts once for each program. The card is mostly idle while it draws, about 30 W, and the first direction of a moment takes as long as the others. So most of the time is probably a fixed cost of each picture on the processor, which several directions in one picture would share. Left and right views of a fighter without a shield could share frames. There are no normal maps and no shared atlas over several actions.
+- **Found later and fixed:** every direction of every moment was a picture of its own. About 0.22 seconds of each is a fixed cost, even when the picture is empty. Now one picture shows the figure from all its directions, side by side. The copies stand at different depths where a lamp would throw the shadow of one on another. A figure that leaves its place gets a picture of its own, so a view that is too small still stops the command.
+
+  | Measured on an RTX 3080 Laptop, 22 December 2026, other jobs beside it | One picture for each direction | One for all |
+  | --- | --- | --- |
+  | A bowman's attack, 96 frames, with the start of Blender | 41 s | 14 s |
+  | A swordsman's attack with its streak, 168 frames | 87 s | 27 s |
+  | Finishing and packing 64 sheets | 10 s | 5 s |
+
+  The sheets have the same cells, pivots and contact points as before. Their colors differ by 0.7 of 255 on average. The old picture differs from one with eight times the samples by as much. `sprites.shadow_steps` went from 6 to 12, because light leaked through thin shadows in the deeper scene. `sprites.picture_pixels` limits the size of a picture. Eight directions of 960 by 960 pixels take about 1.8 GB on the card.
+- **Tried and left out:** Blender's Vulkan backend took 1 to 2 seconds for a picture. Fewer samples, smaller shadow maps and leaving out the compositor saved little.
+- **Still open:** Blender starts once for each program. A drawing or geometry job beside it can hold up the first picture for 15 to 45 seconds. Left and right views of a fighter without a shield could share frames. There are no normal maps and no shared atlas over several actions.
 
 ### G23. Two tests only passed on one machine
 

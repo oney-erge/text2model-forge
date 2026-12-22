@@ -361,7 +361,9 @@ geometry_timeout_seconds = 1800
 [sprites]                             # WIRED -- program sprites, see src/text2model_forge/asset_language/spriting.py
 supersample = 2                       # frames are rendered larger and shrunk, for clean edges
 samples = 16
+shadow_steps = 12                     # along each shadow ray; fewer let light through where a shadow is thin
 largest_render = 8192                 # pixels along one side
+picture_pixels = 8000000              # one picture shows a figure from as many directions as fit
 preferred_sheet = 2048
 largest_sheet = 4096                  # what older phones can still load as one texture
 timeout_seconds = 1800
