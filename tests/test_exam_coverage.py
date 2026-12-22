@@ -124,3 +124,14 @@ def test_the_creatures_exam_adds_two_bodies_a_family_and_refuses_one_training_ho
     assert set(bodies) == {rig["id"] for rig in wide["rigs"]} and "warrior" not in bodies
     with pytest.raises(ValueError, match="new-bird-90002 is a training skeleton"):
         C.creature_set(exam, specs, index(make_rig("bird", seed=90002)))
+
+
+def test_a_question_training_never_put_that_way_is_named(monkeypatch) -> None:
+    # "A bird turns around." was asked for weeks; every turn in training names its side (21 December).
+    monkeypatch.setattr(C, "actions_for", lambda family: ["jump", "block", "dodge"])
+    monkeypatch.setattr(C, "known_sentence", lambda family, action: {"jump": "A person jumps.", "block": "A person parries.", "dodge": "A person dodges."}[action])
+    cells = C.training_cells({"clips": CLIPS})
+    cases = C.coverage_cases({"rigs": [{"id": "warrior", "family": "humanoid"}]}, cells, sentences=2)
+    assert {(c["action"], c["prompt"]) for c in cases if c["untaught"]} == {("block", "A person parries.")}      # a dodge has no training at all: not the words' fault
+    rows = [{**c, "rule": None, "by_seed": [None], "files": []} for c in cases]
+    assert C.summarise(rows, cells)["asked_in_untaught_words"] == ["humanoid block: A person parries."]

@@ -219,10 +219,26 @@ def read_request(text: str, family: str, *, holding: tuple[str, ...] = (), ask: 
     return with_way_and_speed(text, steps)
 
 
-def known_sentence(family: str, action: str, style: str = "neutral") -> str:
-    """The sentence the motion model learned for the action."""
+# Where the action's plain sentence is not one the model was taught (21 December, three versions of T2, 36 or 9 tries a sentence): "steps
+# sideways forward" passed 9 of 36, "to the left" and "to the right" 25 and 26; "lies down" 5, "lies asleep" 25. No creature was ever
+# captioned as turning without its side: "turns around" passed 2 of 9 for a four-legged animal and 4 for a snake, with a side 8 and 9.
+TAUGHT = {("humanoid", "lie"): "lies asleep", ("humanoid", "stand_up"): "stands up from the ground", ("humanoid", "swim"): "swims"}
+GUNS = ("pistol", "rifle")
+
+
+def known_sentence(family: str, action: str, style: str = "neutral", direction: str = "", holding: tuple[str, ...] = ()) -> str:
+    """The sentence the motion model learned for the action. ``direction``: "left" or "right" for a turn or a side step; where the
+    model only knows the action with a side and none is asked, it is the left."""
     if action == "walk_in_place":
         return f"{T.FAMILY_SUBJECT.get(family, 'A creature')} walks in place."          # the caption the training data has
+    if action == "strafe":
+        return T.caption(family, action, style=style, direction=f"to the {direction or 'left'}")
+    if action == "turn" and (direction or family != "humanoid"):
+        return T.caption(family, action, style=style, turn_deg=-90.0 if direction == "right" else 90.0)
+    if action == "shoot":
+        return T.caption(family, action, style=style, verb=f"aims and fires a {next((g for g in GUNS if g in holding), GUNS[0])}")
+    if (family, action) in TAUGHT:
+        return T.caption(family, action, style=style, verb=TAUGHT[family, action])
     moves = T.ACTIONS[action].locomotion
     return T.caption(family, action, style=style, direction="" if action == "walk_backward" or not moves else "forward")
 
@@ -353,7 +369,7 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
                 if sum(c.how["source"] == "capture" for c in out) >= per_source:
                     break
     if sample is not None:
-        got = animate(spec, family, step.action, known_sentence(family, step.action, step.style), sample=sample,
+        got = animate(spec, family, step.action, known_sentence(family, step.action, step.style, step.direction, step.holding), sample=sample,
                       seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False,
                       judge=critic)                                   # with a critic: the best of the tries, not the first
         if got["clip"] is not None and got.get("checked"):
@@ -517,7 +533,7 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
         options = []
         for action, extra in ((step.action, 0.0), (STAND_IN.get(step.action), STAND_IN_PENALTY)):
             if action:                       # the stand-in competes: a clean death beats a fall that spins as it drops
-                for option in candidates(spec, Step(action, step.times, step.holding, step.style), references=references, rng=rng,
+                for option in candidates(spec, Step(action, step.times, step.holding, step.style, step.direction), references=references, rng=rng,
                                          on_rig=on_rig, sample=sample, critic=critic):
                     option.penalty += extra
                     option.how["shows"] = action

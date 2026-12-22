@@ -68,7 +68,10 @@ def coverage_cases(exam: dict, cells: dict[tuple[str, str], dict], sentences: in
                 if _name(caption) not in {_name(text) for text in texts}:
                     texts.append(caption)
             cases += [{"rig": rig["id"], "family": family, "action": action, "prompt": text,
-                       "kind": "product" if n == 0 else "training", "sentence": n} for n, text in enumerate(texts)]
+                       "kind": "product" if n == 0 else "training", "sentence": n,
+                       # The action is taught, but never in this sentence: a failure may be the question's (21 December).
+                       "untaught": bool(cell["captions"]) and _name(text) not in {_name(caption) for caption in cell["captions"]}}
+                      for n, text in enumerate(texts)]
     return cases
 
 
@@ -121,12 +124,13 @@ def summarise(rows: list[dict], cells: dict[tuple[str, str], dict]) -> dict:
             "judged_cells": len(judged), "unjudged_cells": sorted(set(table) - set(judged)),
             "sentences_delivered": sum(entry["sentences_delivered"] for entry in judged.values()), "sentences_judged": asked,
             "delivered_rate": round(sum(e["sentences_delivered"] for e in judged.values()) / asked, 3) if asked else None,
+            "asked_in_untaught_words": sorted({f"{row['family']} {row['action']}: {row['prompt']}" for row in rows if row.get("untaught")}),
             "cells_under_70": sorted(name for name, entry in judged.items() if entry["delivered_rate"] < 0.7)}
 
 
 def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: str = "cpu", checkpoint: str | None = None,
                       sentences: int = 4, only: list[str] | None = None, cfg: float = 3.0, steps: int = 40, creatures: bool = False,
-                      early_cfg: float | None = None, log=print) -> dict:
+                      early_cfg: float | None = None, actions: list[str] | None = None, log=print) -> dict:
     from .train import generate_batch, load_generator
 
     root = data_root() / "train"
@@ -142,7 +146,7 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
         sentences, seeds = 1, (1, 2, 3, 4)
     cases = coverage_cases(exam, cells, sentences)
     partial = "-creatures" if creatures and not only else "" if not only and len(seeds) == 3 else f"-{'+'.join(only or ['all'])}-seeds{''.join(map(str, seeds))}"
-    guided = ("" if cfg == 3.0 else f"-cfg{cfg:g}") + ("" if early_cfg is None else f"-early{early_cfg:g}") + ("" if steps == 40 else f"-steps{steps}")
+    guided = ("" if cfg == 3.0 else f"-cfg{cfg:g}") + ("" if early_cfg is None else f"-early{early_cfg:g}") + ("" if not actions else f"-{'+'.join(actions)}") + ("" if steps == 40 else f"-steps{steps}")
     name = f"coverage{partial}{guided}"
     out, clips = run / "exam" / f"{name}.json", run / "exam" / name
     settings = {"run": run.name, "checkpoint": path.name, "seeds": list(seeds), "rigs": only, "sentences": sentences,
@@ -159,7 +163,7 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
             (clips / "rigs" / f"{key}.json").write_text(spec.model_dump_json(), encoding="utf-8")
     groups: dict[tuple, list[dict]] = {}
     for case in cases:
-        if (not only or case["rig"] in only) and (case["rig"], case["action"]) not in done:
+        if (not actions or case["action"] in actions) and (not only or case["rig"] in only) and (case["rig"], case["action"]) not in done:
             groups.setdefault((case["rig"], case["action"]), []).append(case)
     text_cache: dict = {}
     started = time.monotonic()
@@ -190,6 +194,8 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(final, indent=1), encoding="utf-8")
     summary = final["summary"]
+    if summary["asked_in_untaught_words"]:
+        log(f"asked in words training never had: {'; '.join(summary['asked_in_untaught_words'])}")
     log(f"coverage: {summary['sentences_delivered']} of {summary['sentences_judged']} judged sentences delivered within "
         f"{len(seeds)} tries, {summary['judged_cells']} cells judged, {len(summary['unjudged_cells'])} without a rule, "
         f"{len(summary['cells_under_70'])} judged cells under 70%")
@@ -232,6 +238,7 @@ def main() -> None:
     parser.add_argument("--creatures", action="store_true", help="the creatures' own exam: three bodies a family, twelve tries an action")
     parser.add_argument("--rigs", nargs="+", help="only these frozen rigs")
     parser.add_argument("--cfg", type=float, default=3.0, help="guidance strength of the sampler (3 is the usual)")
+    parser.add_argument("--actions", nargs="+", help="only these actions")
     parser.add_argument("--early-cfg", type=float, help="guidance strength while the sentence decides the action (the first fifth)")
     parser.add_argument("--steps", type=int, default=40, help="sampler steps (40 is the usual)")
     args = parser.parse_args()
@@ -240,7 +247,7 @@ def main() -> None:
         return
     run_coverage_exam(args.run, seeds=tuple(args.seeds), device=args.device, checkpoint=args.checkpoint,
                       sentences=args.sentences, only=args.rigs, cfg=args.cfg, steps=args.steps, creatures=args.creatures,
-                      early_cfg=args.early_cfg)
+                      early_cfg=args.early_cfg, actions=args.actions)
 
 
 if __name__ == "__main__":

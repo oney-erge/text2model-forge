@@ -79,7 +79,7 @@ def read_sentences(cases: list[dict], ask=None) -> dict[tuple[str, str], dict]:
         try:
             steps = read_request(case["prompt"], case["family"], ask=ask)
             step = next((s for s in steps if s.action == case["action"]), steps[0])
-            out[key] = {"read_as": step.action, "sentence": known_sentence(case["family"], step.action, step.style),
+            out[key] = {"read_as": step.action, "sentence": known_sentence(case["family"], step.action, step.style, step.direction, step.holding),
                         "steps": [s.action for s in steps]}
         except (ValueError, KeyError) as error:
             out[key] = {"read_as": None, "sentence": case["prompt"], "reader_error": str(error)[:200]}

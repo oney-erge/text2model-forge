@@ -116,3 +116,24 @@ def test_a_rig_whose_first_bone_never_turns_still_faces_where_its_hips_do(monkey
     plain = D.join(SPEC, [_clip(SPEC, turn_deg=180.0), _clip(SPEC, ahead=1.0)])
     assert np.allclose(path[:2], (plain.root_translation[-1] - plain.root_translation[turns.frames])[:2], atol=0.02)
     assert np.degrees(abs(D.headings(rig, whole)[-1])) == pytest.approx(180.0, abs=2.0)
+
+
+@pytest.mark.parametrize(("family", "action", "options", "sentence"), [
+    ("humanoid", "strafe", {}, "A person steps sideways to the left."), ("humanoid", "strafe", {"direction": "right"}, "A person steps sideways to the right."),
+    ("humanoid", "turn", {}, "A person turns around."), ("humanoid", "turn", {"direction": "right"}, "A person turns around, turning right."),
+    ("bird", "turn", {}, "A bird turns around, turning left."), ("serpent", "turn", {"direction": "right"}, "A snake turns around, turning right."),
+    ("humanoid", "lie", {}, "A person lies asleep."), ("humanoid", "swim", {}, "A person swims."), ("humanoid", "stand_up", {}, "A person stands up from the ground."),
+    ("humanoid", "shoot", {"holding": ("rifle",)}, "A person aims and fires a rifle."), ("humanoid", "shoot", {}, "A person aims and fires a pistol."),
+    ("humanoid", "walk_forward", {}, "A person walks forward."), ("dragon", "bite", {}, D.known_sentence("dragon", "bite")),
+])
+def test_the_model_is_asked_in_words_it_was_taught(family, action, options, sentence) -> None:
+    assert D.known_sentence(family, action, **options) == sentence and "sideways forward" not in sentence
+
+
+def test_the_way_asked_reaches_the_models_sentence(monkeypatch) -> None:
+    asked = []
+    monkeypatch.setattr(D, "animate", lambda spec, family, action, prompt, **k: asked.append(prompt) or {"clip": None})
+    monkeypatch.setattr(D, "recipes_holding", lambda *a, **k: [])
+    monkeypatch.setattr(D, "CAPTURED_ACTIONS", set())
+    D.direct(SPEC, [D.Step("strafe", direction="right"), D.Step("turn", direction="left")], sample=lambda *a: None, references={})
+    assert asked == ["A person steps sideways to the right.", "A person turns around, turning left."]
