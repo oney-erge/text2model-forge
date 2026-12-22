@@ -54,6 +54,7 @@ class _View:
     overlap: float
     at: np.ndarray  # pixel of every vertex
     picture: np.ndarray  # paint grown past its outline, so filtering never reads the backdrop
+    shown: np.ndarray | None = None  # trust in every triangle, where a view knows more than its corners do
 
 
 def turned(vectors, turn, tilt=0.0):
@@ -103,7 +104,7 @@ def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0, outline=None
     (low, y0, _), (high, y1, _) = around.min(axis=0), around.max(axis=0)
     px = (x - low) / (high - low) * (w - 1)
     py = (y1 - y) / (y1 - y0) * (h - 1)
-    nearest, _, _ = _first_hit(np.column_stack([px, py]), depth, faces, (h, w))
+    nearest, ids, _ = _first_hit(np.column_stack([px, py]), depth, faces, (h, w))
     drawn = rgba[:, :, 3] >= 200
     body = np.isfinite(nearest)
     overlap = float((drawn & body).sum() / max(1, (drawn | body).sum()))
@@ -112,13 +113,18 @@ def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0, outline=None
     if not inside.any():
         raise ValueError("the drawing is empty")
     seen = depth >= nearest[np.clip(np.rint(py).astype(int), 0, h - 1), np.clip(np.rint(px).astype(int), 0, w - 1)] - 0.012 * (y1 - y0)
-    towards = turned(facing, turn, tilt)[:, 2]
-    # A view from above is the one the camera has. It is right for everything it sees, also at a flat angle.
-    facing = np.clip((towards - 0.05) / 0.2, 0, 1) * (1 + towards) if tilt else np.clip((towards - 0.12) / 0.5, 0, 1)
+    facing = np.clip((turned(facing, turn, tilt)[:, 2] - 0.12) / 0.5, 0, 1)
     cover = _sample(inside[:, :, None].astype(float), px, py)[:, 0]
     rows, columns = distance_transform_edt(~inside, return_distances=False, return_indices=True)
     grown = rgba[rows, columns, :3]
-    return _View(_sample(grown, px, py), facing * seen * cover, overlap, np.column_stack([px, py]), grown)
+    shown = None
+    if tilt:
+        # A view from above is the one the camera has. It is right for every triangle it sees, also at a flat angle and where
+        # something stands in front of a part of it.
+        corner = np.column_stack([x, y, depth])[faces]
+        normal = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
+        shown = np.where(np.isin(np.arange(len(faces)), ids), 1 + np.abs(normal[:, 2]) / np.maximum(np.linalg.norm(normal, axis=1), 1e-12), 0)
+    return _View(_sample(grown, px, py), facing * seen * cover, overlap, np.column_stack([px, py]), grown, shown)
 
 
 def _alike(vertices, faces, turn) -> float:
@@ -192,7 +198,7 @@ def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image],
 
 
 def _atlas(vertices, faces, views, colour, report):
-    trust = np.stack([v.trust[faces].min(axis=1) for v in views])
+    trust = np.stack([v.trust[faces].min(axis=1) if v.shown is None else v.shown for v in views])
     best = trust.argmax(axis=0)
     drawn = trust.max(axis=0) > 0.3
     heights = [v.picture.shape[0] for v in views]
