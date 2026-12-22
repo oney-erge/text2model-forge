@@ -22,16 +22,16 @@
       "display_name": "TripoSG 1.5B",
       "capability": "image_to_3d_shape",
       "source_url": "https://github.com/VAST-AI-Research/TripoSG",
-      "license_id": "MIT weights and code; Tencent-Hunyuan-Community transformer source",
+      "license_id": "MIT weights; network code written in this repository",
       "license_url": "https://github.com/VAST-AI-Research/TripoSG/blob/main/LICENSE",
       "priority": "open_source_first",
       "research_allowed": true,
       "release_eligibility": "review_required",
       "min_vram_gb": 8,
       "notes": [
-        "VAST-AI/TripoSG weights and most of the code are MIT. The transformer source file carries the Tencent Hunyuan Community License, whose territory excludes the European Union and whose section 5(c) covers outputs. Review before release.",
+        "VAST-AI/TripoSG weights are MIT. Its transformer source carries the Tencent Hunyuan Community License, whose territory excludes the European Union and whose section 5(c) covers outputs. Text2Model does not load that source; resources/adapters/triposg_network.py is a second implementation with equal output. Review before release.",
         "Text2Model requires a pre-masked RGBA input and does not download the non-commercial BRIA RMBG dependency.",
-        "Windows uses the repository's CPU marching-cubes path because compiled DiSo is unavailable.",
+        "The surface comes from marching cubes on the CPU, so the compiled DiSo extractor is not needed.",
         "Rebuilt 2026-12-21 on Python 3.12 and measured on an 8 GB laptop card; see resources/qualifications/triposg-1.5b_windows_rtx3080_laptop_8gb.json."
       ]
     },

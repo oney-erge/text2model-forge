@@ -33,8 +33,7 @@
   "license_gate": "review_required",
   "sessions": true,
   "blockers": [
-    "The weights and most of the code are MIT, but triposg_transformer.py, which every run uses, carries the Tencent Hunyuan Community License: its territory excludes the European Union and its section 5(c) covers outputs too. Decide this before releasing anything made with it there.",
-    "The FlashVDM decoder has its own Tencent licence and is never called. The DiSo extractor it needs is replaced by a shim that fails closed.",
+    "Only the MIT weights of TripoSG are used. Its network source carries the Tencent Hunyuan Community License (no European Union, and section 5(c) covers outputs), so resources/adapters/triposg_network.py was written without it. A person has to confirm this before a release. Models made before 22 December 2026 used the Tencent file.",
     "Inputs must contain a valid alpha mask; BRIA RMBG is intentionally excluded.",
     "Results are unreviewed candidates: geometry only, no texture, UV map or low-polygon topology."
   ]

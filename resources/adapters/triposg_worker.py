@@ -1,4 +1,8 @@
-"""Text2Model external-worker wrapper for MIT TripoSG without BRIA RMBG or DiSo."""
+"""A picture into a shape with the MIT weights of TripoSG 1.5B.
+
+Only the weights are TripoSG's. The networks are in triposg_network.py, so its Tencent-licensed files, the BRIA background
+remover and the DiSo extractor are not needed.
+"""
 from __future__ import annotations
 
 import argparse
@@ -8,8 +12,10 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 
+# The version of TripoSG whose results this worker reproduces.
 SOURCE_REVISION = "fc5c40990181e2a756c4e0b1c2f4d6b5202faf8c"
 WEIGHTS_REVISION = "2c1c516d22d58db486a058d98d31bb6177344e06"
 
@@ -40,13 +46,19 @@ def _valid_alpha(path: Path) -> bool:
 _loaded: dict = {}
 
 
-def _pipeline(weights: Path):
-    import torch
-    from triposg.pipelines.pipeline_triposg import TripoSGPipeline
-
+def _models(weights: Path) -> SimpleNamespace:
     if weights not in _loaded:
+        import torch
+        import triposg_network as network
+        from transformers import BitImageProcessor, Dinov2Model
+
         # The weights stay in main memory. Each stage brings its own model to the card, see _on_card.
-        _loaded[weights] = TripoSGPipeline.from_pretrained(str(weights), local_files_only=True, torch_dtype=torch.float16)
+        _loaded[weights] = SimpleNamespace(
+            sizes=BitImageProcessor.from_pretrained(weights / "feature_extractor_dinov2", local_files_only=True),
+            eyes=Dinov2Model.from_pretrained(weights / "image_encoder_dinov2", local_files_only=True, torch_dtype=torch.float16),
+            flow=network.load(network.Flow, weights / "transformer"),
+            surface=network.load(network.Surface, weights / "vae"),
+        )
     return _loaded[weights]
 
 
@@ -71,21 +83,40 @@ def _on_card(*modules):
         torch.cuda.empty_cache()
 
 
-def _latents(pipeline, image, seed: int, steps: int, guidance: float):
-    """The shape as latents. The same steps as TripoSG's own pipeline, which cannot stop before it decodes them."""
+def _picture(path: Path):
+    """The subject on white with a tenth of its size left free around it, as TripoSG was trained."""
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(path) as opened:
+        pixels = np.asarray(opened, np.float32) * np.float32(1 / 255)
+    cover = pixels[..., 3:]
+    rows, columns = (np.flatnonzero(cover[..., 0].any(axis)) for axis in (1, 0))
+    seen = (pixels[..., :3] * cover + (1 - cover))[rows[0]:rows[-1] + 1, columns[0]:columns[-1] + 1]
+    height, width = seen.shape[:2]
+    side = max(height, width)
+    above, left = (int(int(side * 0.1) + (side - size) / 2) for size in (height, width))
+    square = np.ones((height + 2 * above, width + 2 * left, 3), np.float32)
+    square[above:above + height, left:left + width] = seen
+    return Image.fromarray((square * 255).astype(np.uint8))
+
+
+def _latents(models, picture, seed: int, steps: int, guidance: float):
+    """The shape as latents: noise that follows the flow in even steps, pushed away from what no picture would give."""
     import torch
 
-    with _on_card(pipeline.image_encoder_dinov2):
-        seen, blank = pipeline.encode_image(image, "cuda", 1)
-    size = (1, 2048, pipeline.transformer.config.in_channels)
-    latents = torch.randn(size, generator=torch.Generator(device="cuda").manual_seed(seed), device="cuda", dtype=seen.dtype)
-    pipeline.scheduler.set_timesteps(steps, device="cuda")
-    both = torch.cat([blank, seen])
-    with _on_card(pipeline.transformer):
-        for moment in pipeline.scheduler.timesteps:
-            away, towards = pipeline.transformer(
-                torch.cat([latents] * 2), moment.expand(2), encoder_hidden_states=both, return_dict=False)[0].chunk(2)
-            latents = pipeline.scheduler.step(away + guidance * (towards - away), moment, latents, return_dict=False)[0]
+    pixels = models.sizes(picture, return_tensors="pt").pixel_values
+    with _on_card(models.eyes):
+        seen = models.eyes(pixels.to("cuda", torch.float16)).last_hidden_state
+    both = torch.cat([torch.zeros_like(seen), seen])
+    latents = torch.randn(
+        (1, 2048, models.flow.channels), generator=torch.Generator(device="cuda").manual_seed(seed), device="cuda", dtype=seen.dtype)
+    left = 1 - torch.arange(steps + 1, dtype=torch.float64) / steps
+    left = left.to("cuda", torch.float32)
+    with _on_card(models.flow):
+        for now, after in zip(left, left[1:]):
+            away, towards = models.flow(torch.cat([latents] * 2), (now * 1000).expand(2), both).chunk(2)
+            latents = (latents.float() + (now - after) * (away + guidance * (towards - away))).to(seen.dtype)
         # Wait here, so the time of this stage is not counted in the next one.
         torch.cuda.synchronize()
     return latents
@@ -96,18 +127,12 @@ FIRST_DEPTH = 7
 BOUND = 1.005  # half the side of the cube that TripoSG models in
 
 
-def _decoder(vae, latents):
-    """TripoSG's decoder as a function of points. It works the shape out once and keeps it between calls."""
+def _decoder(surface, latents):
+    """The field of this shape as a function of points."""
     import torch
 
-    shape, kept = vae.post_quant(latents), None
-
-    def ask(points):
-        nonlocal kept
-        values, kept = vae.decoder(shape, vae.embedder(points[None]), kept)
-        return values[0, :, 0].to(torch.float16)
-
-    return ask
+    shape = surface.shape(latents)
+    return lambda points: surface(points[None], shape)[0, :, 0].to(torch.float16)
 
 
 def _near_surface(grid, unsure: float, reach: int):
@@ -189,14 +214,9 @@ def _run(request: dict) -> tuple[Path, dict]:
     import torch
     import trimesh
 
-    source = Path(os.environ["TEXT2MODEL_FORGE_TRIPOSG_SOURCE"]).resolve()
     weights = Path(os.environ["TEXT2MODEL_FORGE_TRIPOSG_WEIGHTS"]).resolve()
-    compat = Path(os.environ["TEXT2MODEL_FORGE_TRIPOSG_COMPAT"]).resolve()
-    if not source.is_dir() or not weights.is_dir() or not compat.is_dir():
-        raise FileNotFoundError("TripoSG source, weights, or compatibility directory is missing")
-    sys.path[:0] = [p for p in (str(compat), str(source), str(source / "scripts")) if p not in sys.path]
-
-    from image_process import prepare_image
+    if not weights.is_dir():
+        raise FileNotFoundError("the TripoSG weights are missing")
 
     inputs = request.get("inputs", [])
     input_paths = request.get("input_paths", {})
@@ -226,15 +246,13 @@ def _run(request: dict) -> tuple[Path, dict]:
 
     torch.cuda.reset_peak_memory_stats()
     clock = [time.monotonic()]
-    prepared = prepare_image(str(image_path), bg_color=np.array([1.0, 1.0, 1.0]), rmbg_net=None)
-    pipeline = _pipeline(weights)
+    models = _models(weights)
     clock.append(time.monotonic())
     with torch.no_grad():
-        latents = _latents(pipeline, prepared, seed, steps, guidance)
+        latents = _latents(models, _picture(image_path), seed, steps, guidance)
         clock.append(time.monotonic())
-        # Shapes are only decoded here, so the encoder half stays off the card.
-        with _on_card(pipeline.vae.embedder, pipeline.vae.post_quant, pipeline.vae.decoder):
-            field, asked = _field(_decoder(pipeline.vae, latents), min(dense_depth, FIRST_DEPTH), hierarchical_depth)
+        with _on_card(models.surface):
+            field, asked = _field(_decoder(models.surface, latents), min(dense_depth, FIRST_DEPTH), hierarchical_depth)
             field = field.cpu().numpy()
     clock.append(time.monotonic())
     mesh = trimesh.Trimesh(*_surface(field))

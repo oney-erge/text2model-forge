@@ -47,9 +47,7 @@ command_prefix = [
   "C:/path/to/text2model-forge/resources/adapters/triposg_worker.py",
 ]
 [workers."triposg.1.5b".environment]
-TEXT2MODEL_FORGE_TRIPOSG_SOURCE = "C:/path/to/TripoSG"
-TEXT2MODEL_FORGE_TRIPOSG_WEIGHTS = "C:/path/to/TripoSG/pretrained_weights/TripoSG"
-TEXT2MODEL_FORGE_TRIPOSG_COMPAT = "C:/path/to/text2model-forge/resources/compat/diso"
+TEXT2MODEL_FORGE_TRIPOSG_WEIGHTS = "C:/path/to/TripoSG/weights"
 
 [workers."canonical.short_biped"]
 command_prefix = [

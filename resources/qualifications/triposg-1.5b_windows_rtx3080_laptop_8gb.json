@@ -4,7 +4,7 @@
   "worker_id": "triposg.1.5b",
   "source_revision": "fc5c40990181e2a756c4e0b1c2f4d6b5202faf8c",
   "weights_revision": "2c1c516d22d58db486a058d98d31bb6177344e06",
-  "code_license": "MIT, except triposg/models/transformers/triposg_transformer.py: Tencent Hunyuan Community License",
+  "code_license": "MIT: this repository's triposg_network.py. The recorded run of 2026-12-21 still used triposg_transformer.py (Tencent Hunyuan Community License)",
   "weights_license": "MIT",
   "tested_at": "2026-12-21T20:26:24-06:00",
   "host_gpu": "NVIDIA GeForce RTX 3080 Laptop GPU, 8 GB",
@@ -45,14 +45,38 @@
   },
   "excluded_dependencies": [
     "briaai/RMBG-1.4: non-commercial weights; not downloaded and not used",
-    "diso: compiled extension unavailable; fail-closed shim prevents accidental flash-decoder use",
-    "FlashVDM decoder: Tencent license that also excludes the United Kingdom and South Korea; never called"
+    "triposg/models/transformers/triposg_transformer.py: Tencent Hunyuan Community License; not loaded since 2026-12-22",
+    "diso and the FlashVDM decoder: Tencent license that also excludes the United Kingdom and South Korea; not loaded since 2026-12-22"
   ],
   "known_risks": [
-    "The transformer source file carries the Tencent Hunyuan Community License. Its territory excludes the European Union and its section 5(c) covers outputs. Decide before release.",
+    "A person has not yet confirmed that the new network source settles the licence question.",
     "The card also ran the desktop and other programs during the measurement, so the time is an upper bound.",
     "The mesh is not watertight after its faces are reduced.",
     "The output is geometry only. program sculpt paints it with the drawing it was made from.",
     "This is one recorded run, not a comparison with other generators."
-  ]
+  ],
+  "later_check": {
+    "tested_at": "2026-12-22",
+    "change": "The networks were replaced by resources/adapters/triposg_network.py. Nothing of TripoSG's source is loaded.",
+    "worker_sha256": "fa2447008355a2105d1484b5c9b696c68c2d21524086a357f5d7d6b44bff2402",
+    "network_sha256": "f371f8f5f59d915ac12aae703e7aa48e604eddd498caf9183688dc18c0c46c54",
+    "result": "Two drawings at 50 steps and 512 cells gave the same GLB files, byte for byte, as the worker before the change.",
+    "mesh_sha256": [
+      "1a6a70d4a0207ed45f934b23f011180e45090b095760912da927c0e9625790fb",
+      "dfccd5623e86f8394731afe1b957c316212b8718144a17b730185d76821d7394"
+    ],
+    "peak_vram_bytes": 3243300352,
+    "seconds": {
+      "load": 5.9,
+      "generate": 30.1,
+      "decode": [
+        16.8,
+        6.8
+      ],
+      "mesh": [
+        8.1,
+        2.3
+      ]
+    }
+  }
 }

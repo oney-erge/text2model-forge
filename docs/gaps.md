@@ -14,7 +14,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 | Order | Gap | Why first |
 | --- | --- | --- |
-| 1 | [G1](#g1-the-only-open-image-to-3d-model-that-fits-8-gb-has-a-licence-limit) Licence of the geometry step | It decides where results may be released |
+| 1 | [G1](#g1-the-geometry-step-used-a-file-with-a-territory-limit) Licence of the geometry step | The file is replaced. A person has to clear the release |
 | 2 | [G9](#g9-bodies-have-no-hands-that-open-or-hold) Hands | The most visible flaw at close range |
 | 3 | [G14](#g14-no-cloth-on-sculpted-bodies) Cloth | Skirts and coats bend with the legs like rubber |
 | 4 | [G11](#g11-no-check-looks-at-a-generated-picture-or-fighter) Review of the finished fighter | Drawings are checked, the model and its motion are not |
@@ -22,16 +22,15 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ## From words to shape
 
-### G1. The only open image-to-3D model that fits 8 GB has a licence limit
+### G1. The geometry step used a file with a territory limit
 
-**Status: Open. Needs a decision by a person.**
+**Status: Partly closed. Needs a decision by a person.**
 
-- **Seen:** the registry called TripoSG 1.5B plain MIT and cleared it for release. Its weights and most of its code are MIT. The file every run uses, `triposg/models/transformers/triposg_transformer.py`, carries the Tencent Hunyuan Community License. That territory excludes the European Union, and section 5(c) covers outputs. `triposg/LICENSE` holds similar terms for the FlashVDM decoder, which the worker never calls.
-- **Done:** the candidate and worker are now `review_required`, the notes name the file, and `test_manifests.py` holds the stricter value.
-- **Still open:** pick one of these.
-  1. Write the transformer again from the paper and from diffusers' own Apache-2.0 blocks, without using the Tencent file, load the MIT weights and compare outputs on fixed seeds.
-  2. Qualify another small model whose code and weights are both permissive.
-  3. Accept the territory limit for a given release and record it in its lineage.
+- **Seen:** the registry called TripoSG 1.5B plain MIT and cleared it for release. Its weights and most of its code are MIT. The file every run used, `triposg/models/transformers/triposg_transformer.py`, carries the Tencent Hunyuan Community License. That territory excludes the European Union, and section 5(c) covers outputs. The autoencoder is MIT but takes its blocks from the same file, and it also loads code of the FlashVDM decoder, which has similar terms.
+- **Not a way out:** the other open models with permissive code and weights that were looked at need more than 8 GB.
+- **Done:** `resources/adapters/triposg_network.py` holds both networks, written from the paper, the names and shapes of the MIT weights and the MIT files. The Tencent file was run to compare results and its source was not read. The worker loads the weights and nothing else of TripoSG, so nine packages, the checkout of its repository and the stand-in for DiSo are gone from the setup.
+- **Checked:** in full precision on the CPU the output of both networks equals the original's in every value. On the card two drawings with the same seeds gave the same mesh files, byte for byte, in the same time. The prepared picture was the same for 60 drawings. Tests: `test_triposg_contract.py`; the ones that need torch are skipped where it is missing.
+- **Still open:** a person has to confirm that this settles it, so candidate and worker stay `review_required` and `test_manifests.py` holds that value. Models made before 22 December 2026 used the old file.
 
 ### G2. No route from words to a fighter that looks drawn
 
