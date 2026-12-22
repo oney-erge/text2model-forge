@@ -1,0 +1,113 @@
+"""The held-item finder (21 December) on a drawn figure with a blade in its hand, with stand-ins for its two models: what it carries from
+pictures back to the surface, and what it refuses to be sure of."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("scipy")
+trimesh = pytest.importorskip("trimesh")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "adapters"))
+
+import held_item_finder as F  # noqa: E402
+
+from text2model_forge.articulation import welds  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def figure(tmp_path_factory):
+    """A slab of a body and a thin blade beside it, as one glTF mesh (y up): its path, and which vertices are the blade."""
+    body = trimesh.creation.box((0.5, 1.8, 0.3)).subdivide().subdivide().subdivide().subdivide()       # a blade is a small share of it
+    blade = trimesh.creation.box((0.06, 0.9, 0.03)).subdivide().subdivide().subdivide()
+    blade.apply_translation((-0.45, 0.4, 0.1))
+    mesh = trimesh.util.concatenate([body, blade])
+    path = tmp_path_factory.mktemp("figure") / "figure.glb"
+    mesh.export(path)
+    vertices, faces, sample = F.surface(path)
+    return path, vertices, faces, sample, vertices[:, 0] < -0.4
+
+
+def models(figure, *, boxed=range(F.VIEWS), wrong=(), blind=False):
+    """A picture model and a segmenter that see the blade where it is drawn. ``boxed``: the first views it is boxed in; ``wrong``: first
+    views whose mask is the body; ``blind``: every second look marks the body."""
+    _, vertices, faces, sample, blade = figure
+    points = sample(200_000)[0]
+    centre, scale = F.frame(points)
+    turn = {"k": -1}
+
+    def ask(picture, item):
+        turn["k"] += 1
+        k = turn["k"] % F.VIEWS
+        u, v, _ = F.project(points[points[:, 0] < -0.4], 2 * np.pi * k / F.VIEWS, 0.0, centre, scale)
+        return [1000 * u.min(), 1000 * v.min(), 1000 * u.max(), 1000 * v.max()] if k in boxed else None
+
+    def mask(picture, box):
+        size = picture.shape[0]
+        out = np.zeros((size, size), bool)
+        x1, y1, x2, y2 = (int(np.clip(v, 0, size - 1)) for v in box)
+        ink = (picture != 245).any(axis=2)
+        out[y1:y2 + 1, x1:x2 + 1] = ink[y1:y2 + 1, x1:x2 + 1]
+        first = size == F.SIZE
+        return ink & ~out if (first and turn["k"] % F.VIEWS in wrong) or (not first and blind) else out
+
+    return ask, mask
+
+
+def test_a_view_sees_the_front_surface_and_not_the_one_behind_it() -> None:
+    rng = np.random.default_rng(0)
+    wall = np.column_stack([rng.random(40_000), np.zeros(40_000), rng.random(40_000)])
+    front, behind = wall - [0, 0.5, 0], wall
+    centre, scale = F.frame(np.concatenate([front, behind]))
+    vertices = np.concatenate([front[:200], behind[:200]])
+    seen = F.seen_at(vertices, np.concatenate([front, behind]), 0.0, 0.0, centre, scale, 256)[2]           # azimuth 0 looks from -y
+    from_behind = F.seen_at(vertices, np.concatenate([front, behind]), np.pi, 0.0, centre, scale, 256)[2]
+    assert seen[:200].all() and seen[200:].mean() < 0.05 and from_behind[200:].all() and from_behind[:200].mean() < 0.05
+
+
+def test_the_blade_is_carried_back_whole_and_the_body_left(figure) -> None:
+    _, vertices, faces, sample, blade = figure
+    labels, report = F.find(vertices, faces, sample, ["longsword"], *models(figure), log=lambda _: None)
+    assert report["longsword"]["verdict"] == "found" and report["longsword"]["views_with_a_box"] == 8 and report["longsword"]["looks_that_agreed"] >= 8
+    assert (labels[blade] == 1).mean() > 0.95 and (labels[~blade] == 1).mean() < 0.05
+
+
+def test_two_wrong_masks_among_eight_do_not_carry_the_body_away(figure) -> None:
+    _, vertices, faces, sample, blade = figure
+    labels, report = F.find(vertices, faces, sample, ["longsword"], *models(figure, wrong=(2,)), log=lambda _: None)
+    assert (labels[blade] == 1).mean() > 0.95 and (labels[~blade] == 1).mean() < 0.05, report
+
+
+def test_nothing_boxed_is_nothing_held_and_little_seen_is_not_sure_and_neither_is_labelled(figure) -> None:
+    _, vertices, faces, sample, _ = figure
+    for options, answer in ((dict(boxed=()), "nothing held"), (dict(boxed=(0, 4)), "not sure"), (dict(blind=True), "not sure")):
+        labels, report = F.find(vertices, faces, sample, ["longsword"], *models(figure, **options), log=lambda _: None)
+        assert report["longsword"]["verdict"] == answer and not labels.any(), (options, report)
+        assert report["longsword"]["looks_that_agreed"] == 0 or "blind" not in options            # a look that marks something else has no vote
+
+
+@pytest.mark.parametrize(("seen", "answer"), [
+    ((8, 12, 0.95, 0.05), "found"), ((3, 4, 0.70, 0.35), "found"), ((0, 0, 0.0, 0.0), "nothing held"),
+    ((2, 12, 0.95, 0.05), "not sure"), ((8, 3, 0.95, 0.05), "not sure"), ((8, 12, 0.69, 0.05), "not sure"), ((8, 12, 0.95, 0.45), "not sure"),
+])
+def test_the_verdict_is_the_rule_written_before_the_test_characters_were_made(seen, answer) -> None:
+    assert F.verdict(*seen) == answer
+
+
+def test_a_box_is_read_from_the_models_words() -> None:
+    assert F.first_box('```json\n[{"bbox_2d": [255, 43.5, 305, 415], "label": "sword"}]\n```') == [255.0, 43.5, 305.0, 415.0]
+    assert F.first_box("[]") is None and F.first_box("I see no sword.") is None and F.first_box("[300, 40, 200, 90]") is None
+
+
+def test_the_files_are_what_the_rig_reads(figure, tmp_path, monkeypatch) -> None:
+    path, vertices, _, _, blade = figure
+    ask, mask = models(figure)
+    monkeypatch.setattr(F, "boxer", lambda *a, **k: ask)
+    monkeypatch.setattr(F, "masker", lambda *a, **k: mask)
+    assert F.main(["--mesh", str(path), "--items", "longsword", "--weights", str(tmp_path), "--output-directory", str(tmp_path / "out")]) == 0
+    found = welds.read_found(tmp_path / "out/held_items.npz")
+    assert found["names"] == ["longsword"] and (found["labels"][blade] == 1).mean() > 0.95 and np.ptp(found["points"][:, 2]) == pytest.approx(1.8, abs=0.01)
+    assert json.loads((tmp_path / "out/held_items.json").read_text(encoding="utf-8"))["items"]["longsword"]["verdict"] == "found"

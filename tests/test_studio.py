@@ -3876,6 +3876,77 @@ def test_d4_builds_the_rig_on_measured_landmarks_when_asked_and_falls_back_when_
     assert run.stage("D4").state == "awaiting_review", run.stage("D4").error
 
 
+@pytest.mark.parametrize(("verdicts", "exit_code", "marked", "guess"), [
+    ({"arming sword": "found", "broad shield": "found"}, 0, True, False),            # both marked: nothing is left to guess at
+    ({"arming sword": "found", "broad shield": "not sure"}, 0, True, True),          # the guess stays for the shield
+    ({"arming sword": "nothing held", "broad shield": "nothing held"}, 0, False, False),      # empty hands: nothing to tear off
+    ({}, 1, False, True),                                                            # the finder failed: as before it existed
+])
+def test_the_rig_takes_what_the_finder_marked_and_guesses_only_where_it_is_unsure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verdicts: dict, exit_code: int, marked: bool, guess: bool
+) -> None:
+    """21 December: the guess took half of a knight's shield, and it bent by a quarter of its length in a strike."""
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    monkeypatch.setattr("text2model_forge.studio_pipeline.StudioCoordinator._motion_command_prefix", staticmethod(lambda: ["motion-python"]))
+    (tmp_path / "sam").mkdir()
+
+    class Finder(FakeScriptRunner):
+        def __call__(self, command, **kwargs):
+            if any(str(part).endswith("held_item_finder.py") for part in command):
+                self.commands.append(list(command))
+                out = Path(self._argument(command, "--output-directory"))
+                out.mkdir(parents=True, exist_ok=True)
+                if exit_code == 0:
+                    (out / "held_items.json").write_text(json.dumps({"items": {name: {"verdict": v} for name, v in verdicts.items()}}), encoding="utf-8")
+                    (out / "held_items.npz").write_bytes(b"points")
+                return subprocess.CompletedProcess(command, exit_code, stdout="", stderr="no vision model")
+            return super().__call__(command, **kwargs)
+
+    store = StudioStore(tmp_path)
+    scripts, worker = Finder(), FakeWorkerExecutor()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(), worker_executor=worker,
+                                        script_runner=scripts, executor=executor)
+        store.create("held-v1", DESCRIPTION, overrides={"stage_parameters": {"D4": {"held_items": "finder", "held_items_weights": str(tmp_path / "sam")}}})
+        coordinator.submit("held-v1")
+        _approve_gate(store, coordinator, "held-v1", "D1")
+        run = _wait_for_stage_settled(store, "held-v1", "D4")
+        coordinator_error = run.stage("D4").error
+    rig = next(item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig")
+    assert rig.parameters["find_carried"] is guess, coordinator_error
+    assert ("held_items" in rig.parameters) is marked and (not marked or rig.parameters["held_items"].endswith("held_items.npz"))
+    asked = next(cmd for cmd in scripts.commands if any(str(part).endswith("held_item_finder.py") for part in cmd))
+    assert asked[0] == "motion-python" and asked[asked.index("--items") + 1:] == [i.equipment_id.replace("_", " ") for i in run.spec.equipment
+                                                                                if i.category in {"weapon", "shield"}]
+    events = [json.loads(line) for line in (store.run_root("held-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["payload"]["reason"] for e in events if e["event_type"] == "held_items_fallback"] == (["no vision model"] if exit_code else [])
+    again = coordinator._held_items(run, Path(scripts._argument(asked, "--mesh")), store.run_root("held-v1") / "D4_structure/iteration-02",
+                                    {"held_items": "finder", "held_items_weights": str(tmp_path / "sam")})
+    assert again[1] is guess and sum("held_item_finder.py" in " ".join(map(str, c)) for c in scripts.commands) == (2 if exit_code else 1)      # the same mesh is not looked at twice
+
+
+def test_the_finder_is_not_run_unless_asked_and_says_why_it_cannot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    store = StudioStore(tmp_path)
+    scripts, worker = FakeScriptRunner(), FakeWorkerExecutor()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(), worker_executor=worker,
+                                        script_runner=scripts, executor=executor)
+        store.create("plain-v1", DESCRIPTION)
+        coordinator.submit("plain-v1")
+        _approve_gate(store, coordinator, "plain-v1", "D1")
+        run = _wait_for_stage_settled(store, "plain-v1", "D4")
+    rig = next(item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig")
+    assert rig.parameters["find_carried"] is True and "held_items" not in rig.parameters
+    assert not any("held_item_finder.py" in " ".join(map(str, cmd)) for cmd in scripts.commands)
+    assert "held_items_fallback" not in (store.run_root("plain-v1") / "events.jsonl").read_text(encoding="utf-8")
+    mesh = tmp_path / "mesh.glb"
+    mesh.write_bytes(b"glb")
+    assert coordinator._held_items(run, mesh, store.run_root("plain-v1") / "D4_structure/iteration-09", {"held_items": "finder"}) == (None, True)
+    events = (store.run_root("plain-v1") / "events.jsonl").read_text(encoding="utf-8")
+    assert "held_items_weights names no folder" in events
+
+
 def test_a_run_that_did_not_ask_for_a_learned_rigger_never_starts_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     store = StudioStore(tmp_path)

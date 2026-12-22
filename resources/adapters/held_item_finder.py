@@ -1,0 +1,261 @@
+"""Which part of a fused character is the sword? Marks the items a brief names on the generated mesh, for the rig to move whole.
+
+Image-to-3D returns a character and what it holds as one surface. The rig's own guess (``welds.carried_pieces``) takes what lies farther from the
+bones than the body reaches: it cut a knight's sword in two, took half of his shield, and lost a wizard's staff where it runs along the arm.
+A picture model knows a sword when it sees one, so this asks one:
+
+1. draw the character from eight sides and have the local vision model box each item the brief names;
+2. turn each box into a pixel mask with a segmenter (SAM 2.1, Apache-2.0) and carry the masks back to the surface: a vertex is the item when at
+   least two views, and half of those that see it, say so;
+3. look again from twelve new angles, box the first answer's own outline, and let those masks vote in its place.
+
+Each item comes back ``found``, ``not sure`` or ``nothing held``. Only found items are written for the rig. The rule for that was fixed on 21
+December, before the characters it is tested on were made (docs/design/useful-models.md, section 6).
+
+    python held_item_finder.py --mesh CHARACTER.glb --items longsword "round shield" --weights SAM2_FOLDER --output-directory OUT
+
+Runs in an environment with torch and transformers (the motion worker's); nothing here imports the pipeline."""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import math
+import re
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+
+VIEWS, SIZE = 8, 768                    # the first look: eight sides at eye level
+LOOK_SIZE = 1024
+LOOKS = [(math.radians(22.5 + 45 * k), 0.0) for k in range(8)] + [(math.radians(90 * k), math.radians(35)) for k in range(4)]
+NEAR = 0.01                             # a vertex this close (of the picture's scale) behind the nearest surface is seen
+SHARE, FEWEST = 0.5, 2                  # of the views that see a vertex, and at least so many, for it to be the item
+ROUNDS = 3                              # of majority over mesh edges, to tidy the edge
+SMALLEST_LOOK = 20                      # vertices of the first answer an angle must see to vote
+
+
+def verdict(boxed: int, looks: int, agreement: float, share: float) -> str:
+    """``boxed``: first views with a box, of 8; ``looks``: second angles that agreed, of 12; ``agreement``: mean share of masks behind the
+    vertices taken; ``share``: of the surface. A broken character's fragments come out as an item over a third of it."""
+    if boxed == 0:
+        return "nothing held"
+    return "not sure" if boxed < 3 or looks < 4 or agreement < 0.70 or share > 0.35 else "found"
+
+
+# --------------------------------------------------------------------------- drawing
+
+def surface(glb: Path):
+    """The mesh turned z up and facing -y (as Blender holds it): vertices, faces, and a sampler of coloured surface points."""
+    import trimesh
+
+    mesh = trimesh.load(glb, force="mesh")
+    turn = lambda p: np.stack([p[:, 0], -p[:, 2], p[:, 1]], axis=1)                              # noqa: E731  (glTF is y up)
+    vertices, faces = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64)
+    visual = mesh.visual
+    colours = np.asarray((visual if hasattr(visual, "vertex_colors") else visual.to_color()).vertex_colors)[:, :3].astype(np.float32)
+    if len(colours) != len(vertices):
+        colours = np.full((len(vertices), 3), 150.0, np.float32)
+    area, normals = mesh.area_faces, np.asarray(mesh.face_normals)
+
+    def sample(count: int, seed: int = 0):
+        rng = np.random.default_rng(seed)
+        face = rng.choice(len(faces), count, p=area / area.sum())
+        a, b = rng.random(count), rng.random(count)
+        a, b = np.where(a + b > 1, 1 - a, a), np.where(a + b > 1, 1 - b, b)
+        w = np.stack([1 - a - b, a, b], axis=1)
+        return turn(np.einsum("nk,nkd->nd", w, vertices[faces[face]])), np.einsum("nk,nkd->nd", w, colours[faces[face]]), turn(normals[face])
+
+    return turn(vertices), faces, sample
+
+
+def frame(points: np.ndarray) -> tuple[np.ndarray, float]:
+    low, high = points.min(axis=0), points.max(axis=0)
+    return (low + high) / 2, 1.1 * float((high - low).max())
+
+
+def project(points: np.ndarray, azimuth: float, elevation: float, centre: np.ndarray, scale: float):
+    """Picture coordinates (right and down, 0 to 1) and depth (larger is nearer). Azimuth 0 looks at the character's front."""
+    right = np.array([math.cos(azimuth), math.sin(azimuth), 0.0])
+    toward = math.cos(elevation) * np.array([math.sin(azimuth), -math.cos(azimuth), 0.0]) + math.sin(elevation) * np.array([0.0, 0.0, 1.0])
+    offset = points - centre
+    return offset @ right / scale + 0.5, 0.5 - offset @ np.cross(toward, right) / scale, offset @ toward
+
+
+def draw(points, colours, normals, azimuth: float, elevation: float, centre, scale: float, size: int) -> np.ndarray:
+    towards = np.array([math.sin(azimuth), -math.cos(azimuth), 0.5 if elevation == 0 else 0.3])
+    light = 0.30 + 0.70 * np.abs(normals @ (towards / np.linalg.norm(towards)))
+    shade = np.clip(colours * light[:, None] * 1.25, 0, 255).astype(np.uint8)
+    u, v, depth = project(points, azimuth, elevation, centre, scale)
+    x, y = pixels(u, v, size)
+    order = np.argsort(depth)                                              # far first, near drawn last
+    image = np.full((size, size, 3), 245, np.uint8)
+    for dx in (0, 1):                                                      # two pixels a point close the gaps
+        for dy in (0, 1):
+            image[np.clip(y[order] + dy, 0, size - 1), np.clip(x[order] + dx, 0, size - 1)] = shade[order]
+    return image
+
+
+def pixels(u, v, size: int):
+    return np.clip((u * size).astype(int), 0, size - 1), np.clip((v * size).astype(int), 0, size - 1)
+
+
+def seen_at(vertices, points, azimuth: float, elevation: float, centre, scale: float, size: int):
+    """Each vertex's pixel, and whether the nearest surface there is its own."""
+    from scipy import ndimage
+
+    u, v, depth = project(points, azimuth, elevation, centre, scale)
+    x, y = pixels(u, v, size)
+    nearest = np.full((size, size), -np.inf)
+    np.maximum.at(nearest, (y, x), depth)
+    nearest = ndimage.maximum_filter(nearest, size=3)
+    u, v, depth = project(vertices, azimuth, elevation, centre, scale)
+    x, y = pixels(u, v, size)
+    return x, y, depth >= nearest[y, x] - NEAR * scale
+
+
+# --------------------------------------------------------------------------- the two models
+
+def boxer(url: str, model: str, *, cpu: bool = False, timeout: float = 900):
+    """``ask(image, item)`` -> [x1, y1, x2, y2] in thousandths of the picture, or None."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    def ask(image: np.ndarray, item: str) -> list[float] | None:
+        buffer = BytesIO()
+        Image.fromarray(image).save(buffer, "PNG")
+        text = (f"Locate the {item} that the character holds in this picture. Report the bounding box of the whole {item} (its tip to its handle) "
+                "in JSON: [{\"bbox_2d\": [x1, y1, x2, y2], \"label\": \"...\"}]. If it is not visible answer [].")
+        body = {"model": model, "stream": False, "keep_alive": "2m",
+                "messages": [{"role": "user", "content": text, "images": [base64.b64encode(buffer.getvalue()).decode()]}],
+                "options": {"temperature": 0, "num_ctx": 4096, **({"num_gpu": 0} if cpu else {})}}
+        request = urllib.request.Request(f"{url}/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
+            return first_box(json.loads(reply.read())["message"]["content"])
+
+    return ask
+
+
+def first_box(answer: str) -> list[float] | None:
+    number = r"\s*(-?\d+(?:\.\d+)?)\s*"
+    found = re.search(rf"\[{number},{number},{number},{number}\]", answer)
+    box = [float(v) for v in found.groups()] if found else None
+    return box if box and box[2] > box[0] and box[3] > box[1] else None
+
+
+def masker(weights: Path, device: str):
+    """``mask(image, box in pixels)`` -> a boolean picture."""
+    import torch
+    from transformers import Sam2Model, Sam2Processor
+
+    processor = Sam2Processor.from_pretrained(weights)
+    model = Sam2Model.from_pretrained(weights, use_safetensors=True).eval().to(device)
+
+    def mask(image: np.ndarray, box: list[float]) -> np.ndarray:
+        inputs = processor(images=image, input_boxes=[[[float(v) for v in box]]], return_tensors="pt")
+        with torch.no_grad():
+            out = model(**{k: (v.to(device) if hasattr(v, "to") else v) for k, v in inputs.items()}, multimask_output=False)
+        return np.asarray(processor.post_process_masks(out.pred_masks.cpu(), inputs["original_sizes"])[0]).reshape(-1, *image.shape[:2])[0].astype(bool)
+
+    return mask
+
+
+# --------------------------------------------------------------------------- from pictures to the surface
+
+def edges(count: int, faces: np.ndarray):
+    from scipy import sparse
+
+    a, b = np.concatenate([faces[:, [0, 1, 2]].ravel(), faces[:, [1, 2, 0]].ravel()]), np.concatenate([faces[:, [1, 2, 0]].ravel(), faces[:, [0, 1, 2]].ravel()])
+    links = sparse.coo_matrix((np.ones(len(a)), (a, b)), shape=(count, count)).tocsr()
+    links.data[:] = 1.0
+    return links + sparse.identity(count, format="csr")
+
+
+def vote(seen: np.ndarray, hit: np.ndarray, links, spread: int) -> np.ndarray:
+    """Per vertex: is it the item. One view alone decides nothing: such a vertex, and one no view sees, asks its neighbours."""
+    value = np.where(seen >= FEWEST, np.where(hit >= FEWEST, hit / np.maximum(seen, 1), 0.0), np.nan)
+    known = ~np.isnan(value)
+    for _ in range(spread):
+        total, weight = links @ np.nan_to_num(value), links @ (~np.isnan(value)).astype(float)
+        value = np.where(known, value, np.where(weight > 0, total / np.maximum(weight, 1), np.nan))
+    label = np.nan_to_num(value) >= SHARE
+    degree = np.asarray(links.sum(axis=1)).ravel()
+    for _ in range(ROUNDS):
+        label = (links @ label.astype(float)) / degree >= 0.5
+    return label
+
+
+def find(vertices, faces, sample, items: list[str], ask, mask, *, log=print) -> tuple[np.ndarray, dict]:
+    """Labels (0 body, k item k; found items only) and what was seen of each item."""
+    from scipy import ndimage
+
+    few, dense = sample(200_000), sample(600_000)
+    centre, scale = frame(few[0])
+    pictures = [draw(*few, 2 * math.pi * k / VIEWS, 0.0, centre, scale, SIZE) for k in range(VIEWS)] if items else []
+    middle, wide = frame(dense[0])
+    links = edges(len(vertices), faces)
+    labels, report = np.zeros(len(vertices), np.int64), {}
+    for number, item in enumerate(items, 1):
+        started = time.monotonic()
+        seen, hit, boxed = np.zeros(len(vertices)), np.zeros(len(vertices)), 0
+        for k, picture in enumerate(pictures):
+            box = ask(picture, item)
+            if box is None:
+                continue
+            boxed += 1
+            inside = ndimage.binary_dilation(mask(picture, [v / 1000 * SIZE for v in box]), iterations=1)
+            x, y, visible = seen_at(vertices, dense[0], 2 * math.pi * k / VIEWS, 0.0, middle, wide, SIZE)
+            seen += visible
+            hit += visible & inside[y, x]
+        first = vote(seen, hit, links, spread=5) if boxed else np.zeros(len(vertices), bool)
+        seen, hit, looks = np.zeros(len(vertices)), np.zeros(len(vertices)), 0
+        for azimuth, elevation in LOOKS if first.sum() >= SMALLEST_LOOK else ():
+            x, y, visible = seen_at(vertices, dense[0], azimuth, elevation, middle, wide, LOOK_SIZE)
+            shown = first & visible
+            if shown.sum() < SMALLEST_LOOK:
+                continue
+            (x1, x2), (y1, y2) = np.percentile(x[shown], [1, 99]), np.percentile(y[shown], [1, 99])
+            again = mask(draw(*dense, azimuth, elevation, middle, wide, LOOK_SIZE), [x1 - 6, y1 - 6, x2 + 6, y2 + 6])
+            if again[y[shown], x[shown]].mean() < 0.5:                     # it took something else: this angle does not vote
+                continue
+            looks += 1
+            seen += visible
+            hit += visible & ndimage.binary_dilation(again, iterations=1)[y, x]
+        taken = vote(seen, hit, links, spread=8) if looks else first
+        agreement = float(np.mean((hit / np.maximum(seen, 1))[taken])) if looks and taken.any() else 0.0
+        share = float(taken.mean())
+        answer = verdict(boxed, looks, agreement, share) if taken.any() or not boxed else "not sure"
+        report[item] = {"verdict": answer, "views_with_a_box": boxed, "looks_that_agreed": looks, "agreement": round(agreement, 3),
+                        "share_of_surface": round(share, 4), "seconds": round(time.monotonic() - started, 1)}
+        if answer == "found":
+            labels[taken & (labels == 0)] = number
+        log(f"{item}: {json.dumps(report[item])}")
+    return labels, report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--mesh", type=Path, required=True)
+    parser.add_argument("--items", nargs="+", required=True, help="what the brief puts in the character's hands and on its arms")
+    parser.add_argument("--weights", type=Path, required=True, help="a local folder with SAM 2.1's safetensors")
+    parser.add_argument("--output-directory", type=Path, required=True)
+    parser.add_argument("--model", default="qwen3-vl:8b-instruct", help="the vision model that draws the boxes, in Ollama")
+    parser.add_argument("--ollama", default="http://127.0.0.1:11434")
+    parser.add_argument("--device", default="cuda", help="for the segmenter")
+    parser.add_argument("--cpu", action="store_true", help="run both models on the CPU")
+    args = parser.parse_args(argv)
+    vertices, faces, sample = surface(args.mesh)
+    labels, report = find(vertices, faces, sample, args.items, boxer(args.ollama, args.model, cpu=args.cpu),
+                          masker(args.weights, "cpu" if args.cpu else args.device), log=lambda line: print(line, flush=True))
+    args.output_directory.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(args.output_directory / "held_items.npz", points=vertices, labels=labels, names=np.array(args.items))
+    (args.output_directory / "held_items.json").write_text(json.dumps({"items": report, "model": args.model}, indent=1) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

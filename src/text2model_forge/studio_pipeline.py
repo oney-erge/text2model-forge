@@ -3988,6 +3988,52 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                                      "rigger_joints": saved.get("joints")})
         return saved["landmarks"]
 
+    @staticmethod
+    def _motion_command_prefix() -> list[str]:
+        """The Python of the motion environment (torch and transformers), or [] when this machine names none."""
+        try:
+            binding = worker_binding(load_local_config(), "motion")
+        except (OSError, ValueError):
+            return []
+        return [str(part) for part in binding.command_prefix[:1]] if binding is not None else []
+
+    def _held_items(self, run: StudioRun, source: Path, attempt_root: Path, settings: dict[str, Any]) -> tuple[Path | None, bool]:
+        """What the character holds, marked on its mesh for the rig (D4 setting ``held_items = "finder"``), and whether the rig should
+        still guess at pieces. The guess stays for an item the finder is not sure of, and whenever the finder cannot run; a character
+        found holding nothing has no piece to guess at (a knight whose brief says sword and shield came with empty hands)."""
+        if not carries_drawn(run.spec, self._equipment_apart(run)):
+            return None, False
+        if str(settings.get("held_items", "guess")) != "finder":
+            return None, True
+        digest, folder, answer = sha256_file(source), attempt_root / "held_items", None
+        for earlier in sorted(attempt_root.parent.glob("iteration-*/held_items/mesh.sha256"), reverse=True):
+            if earlier.read_text(encoding="utf-8").strip() == digest:       # a retry of the same mesh does not look again
+                folder, answer = earlier.parent, "kept"
+                break
+        if answer is None:
+            weights = str(settings.get("held_items_weights") or "")
+            names = [item.equipment_id.replace("_", " ") for item in run.spec.equipment if item.category in {"weapon", "shield"}]
+            python = self._motion_command_prefix()
+            reason = "held_items_weights names no folder" if not weights or not Path(weights).is_dir() else "" if python else "no motion environment"
+            if not reason:
+                self._progress(run, "D4", 0.08, "The vision model is marking what the character holds.")
+                command = [*python, str(resource_root() / "adapters" / "held_item_finder.py"), "--mesh", str(source), "--weights", weights,
+                           "--model", str(settings.get("held_items_model", "qwen3-vl:8b-instruct")), "--output-directory", str(folder), "--items", *names]
+                completed = self._run_script(command, timeout=float(settings.get("held_items_timeout_seconds", 900)))
+                if completed.returncode != 0 or not (folder / "held_items.json").is_file() or not (folder / "held_items.npz").is_file():
+                    output = (getattr(completed, "stderr", "") or "") + (getattr(completed, "stdout", "") or "")
+                    reason = output.strip()[-500:] or f"exit {completed.returncode}"
+            if reason:
+                self.store.event(run, "held_items_fallback", {"stage_id": "D4", "wanted": "finder", "used": "guess", "reason": reason})
+                return None, True
+            (folder / "mesh.sha256").write_text(digest + "\n", encoding="utf-8")
+        verdicts = {name: entry["verdict"] for name, entry in json.loads((folder / "held_items.json").read_text(encoding="utf-8"))["items"].items()}
+        self.store.evidence(run, "D4", folder / "held_items.json", evidence_id=f"d4-i{run.stage('D4').iteration:02d}-held-items",
+                            label="What the character holds", media_type="application/json",
+                            metrics={"iteration": run.stage("D4").iteration, "selectable": False, "role": "held_items", **verdicts})
+        found = any(answer == "found" for answer in verdicts.values())
+        return (folder / "held_items.npz") if found else None, any(answer == "not sure" for answer in verdicts.values())
+
     def _deliver_sprites(self, run: StudioRun, stage: StudioStageState) -> None:
         """D9 for a character with sprites: directional sheets rendered and packaged from the surface master, and reviewed."""
         self._progress(run, "D9", 0.08, "Rendering and packaging directional motion sprites from one surface master.")
@@ -5055,6 +5101,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             # attempt must still send {}/[] so an unrelated stale correction
             # from a much earlier iteration can never resurface.
             measured = self._measured_landmarks(run, source, attempt_root, d4_settings)
+            held, guess = self._held_items(run, source, attempt_root, d4_settings)
             request = ExternalWorkerRequest(
                 job_id=f"studio.{run.run_id}.d4.i{stage.iteration:02d}",
                 run_id=run.run_id,
@@ -5067,7 +5114,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                     # Only a character that carries something has a piece to find: on an empty-handed farmer the finder
                     # took part of her dress, where her hand touches it, and the dress tore when the arm moved (19 December).
                     # Props made apart are joined at delivery, so their body carries nothing here either.
-                    "find_carried": carries_drawn(run.spec, self._equipment_apart(run)),
+                    "find_carried": guess,
+                    **({"held_items": str(held)} if held is not None else {}),
                     "render_size": stage_overrides.get("render_size", d4_settings.get("render_size", 512)),
                     "maximum_material_change_fraction": stage_overrides.get(
                         "maximum_material_change_fraction",

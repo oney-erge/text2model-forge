@@ -275,6 +275,17 @@ render_size = 512
 maximum_material_change_fraction = 0.03
 maximum_bone_influences = 4
 timeout_seconds = 1200
+# WIRED. How the rig learns which part of a fused character is the sword, for a character that was drawn holding something:
+#   "guess"  -- what lies farther from the bones than the body reaches (articulation/welds.py);
+#   "finder" -- the local vision model boxes each item the brief names, a segmenter (SAM 2.1) cuts it out, and each item found goes
+#               whole to the hand that holds it (resources/adapters/held_item_finder.py). An item it is not sure of is left to the
+#               guess, and nothing is torn from a character it finds holding nothing. Needs held_items_weights, the vision model in
+#               Ollama and the motion environment ([workers.motion] in config.local.toml: torch and transformers).
+held_items = "guess"
+# WIRED. A local folder with facebook/sam2.1-hiera-large's config and safetensors (Apache-2.0).
+held_items_weights = ""
+held_items_model = "qwen3-vl:8b-instruct"
+held_items_timeout_seconds = 900
 
 [stages.D7]                           # WIRED -- motion (timeout only)
 timeout_seconds = 3600
