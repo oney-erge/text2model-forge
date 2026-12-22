@@ -16,15 +16,13 @@ def load(path):
     # The importer adds a display shape for bones, which would otherwise be rendered.
     for thing in [o for o in bpy.data.objects if o.name.startswith("Icosphere")]:
         bpy.data.objects.remove(thing, do_unlink=True)
-    table, ground = (bpy.data.objects.new(name, None) for name in ("Turntable", "Ground"))
-    for thing in (table, ground):
-        bpy.context.scene.collection.objects.link(thing)
     # The ground slides back under a walking figure, so the figure stays over the pivot.
-    ground.parent = table
-    for thing in bpy.data.objects:
-        if thing.parent is None and thing is not table:
-            thing.parent = ground
-    return table, ground
+    figure = [thing for thing in bpy.data.objects if thing.parent is None]
+    ground = bpy.data.objects.new("Ground", None)
+    bpy.context.scene.collection.objects.link(ground)
+    for thing in figure:
+        thing.parent = ground
+    return ground
 
 
 def where(name):
@@ -47,6 +45,8 @@ def stage(job):
     if hasattr(scene, "eevee"):
         scene.eevee.taa_render_samples = job["samples"]
     render = scene.render
+    # Without this every picture evaluates and uploads the whole figure again, also when only the view has changed.
+    render.use_persistent_data = True
     render.resolution_x, render.resolution_y = job["size"]
     render.resolution_percentage = 100
     render.film_transparent = True
@@ -62,13 +62,17 @@ def stage(job):
     sky.inputs[0].default_value = (*job["light"]["sky"]["color"], 1.0)
     sky.inputs[1].default_value = job["light"]["sky"]["strength"]
     scene.world = world
-    # Lamps stay in place while the figure turns, so every direction is lit from the same side of the screen.
+    # The camera and the lamps go around the figure together, so every direction is lit from the same side of the screen.
+    # A turning figure would look the same, but its skin would have to be bent again for every direction.
+    orbit = bpy.data.objects.new("Orbit", None)
+    scene.collection.objects.link(orbit)
     for lamp in job["light"]["suns"]:
         data = bpy.data.lights.new("Sun", "SUN")
         data.energy, data.color, data.angle = lamp["strength"], lamp["color"], math.radians(6)
         light = bpy.data.objects.new("Sun", data)
         scene.collection.objects.link(light)
         light.rotation_euler = (-Vector(lamp["towards"])).to_track_quat("-Z", "Y").to_euler()
+        light.parent = orbit
     tilt = math.radians(job["elevation"])
     data = bpy.data.cameras.new("Sprites")
     data.type = "ORTHO"
@@ -79,31 +83,30 @@ def stage(job):
     back = Vector((0.0, -math.cos(tilt), math.sin(tilt)))
     camera.location = Vector((0.0, 0.0, job["up"])) + back * 100.0
     camera.rotation_euler = (-back).to_track_quat("-Z", "Y").to_euler()
+    camera.parent = orbit
     scene.camera = camera
-    return scene, tilt
+    return scene, orbit, tilt
 
 
 def main(folder):
     job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
-    table, ground = load(folder / "model.glb")
-    scene, tilt = stage(job)
+    ground = load(folder / "model.glb")
+    scene, orbit, tilt = stage(job)
     hips, bow, launch = where("body"), where("bow"), {}
     for sheet in job["sheets"]:
-        for turn, yaw in job["turns"].items():
-            table.rotation_euler = (0.0, 0.0, math.radians(yaw))
-            for index, time in enumerate(sheet["times"]):
-                frame = time * scene.render.fps
-                ground.location = (0.0, 0.0, 0.0)
-                scene.frame_set(math.floor(frame), subframe=frame - math.floor(frame))
-                bpy.context.view_layer.update()
-                # Forward is -Y after import. An action on the spot keeps its own lunge and stagger.
-                gone = -(table.matrix_world.inverted() @ hips()).y if sheet["travel"] else sheet["start_z"]
-                ground.location = (0.0, gone, 0.0)
+        for index, time in enumerate(sheet["times"]):
+            frame = time * scene.render.fps
+            ground.location = (0.0, 0.0, 0.0)
+            scene.frame_set(math.floor(frame), subframe=frame - math.floor(frame))
+            # Forward is -Y after import. An action on the spot keeps its own lunge and stagger.
+            ground.location = (0.0, -hips().y if sheet["travel"] else sheet["start_z"], 0.0)
+            for turn, yaw in job["turns"].items():
+                orbit.rotation_euler = (0.0, 0.0, -math.radians(yaw))
                 scene.render.filepath = str(folder / "frames" / sheet["name"] / turn / f"{index:03}.png")
                 bpy.ops.render.render(write_still=True)
                 if bow and sheet["action"] == "shoot" and index == sheet["contact"]:
                     # Where the arrow leaves, in metres right of and above the feet as the camera sees them.
-                    at = bow()
+                    at = orbit.matrix_world.inverted() @ bow()
                     launch.setdefault(sheet["name"], {})[turn] = [round(at.x, 4), round(at.y * math.sin(tilt) + at.z * math.cos(tilt), 4)]
     (folder / "rendered.json").write_text(json.dumps({"blender": bpy.app.version_string, "launch_m": launch}), encoding="utf-8")
 

@@ -13,6 +13,7 @@ import json
 import math
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image, ImageFilter
@@ -163,20 +164,24 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     pivot = (size[0] / 2, size[1] / 2 + camera.up * math.cos(math.radians(camera.elevation)) * camera.pixels)
     limits = (settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet"))
     (out / "sheets").mkdir(exist_ok=True)
-    sheets = []
-    for entry in job:
-        for turn in turns:
-            frames = [_finish(out / "frames" / entry["name"] / turn / f"{i:03}.png", tuple(size), camera.outline) for i in range(len(entry["times"]))]
-            name = f"sheets/{entry['name']}_{turn}.png"
-            if program.sheets:
-                image, facts = pack(frames, pivot, limits)
-            else:
-                image, facts = frames[0], {"cell": size, "columns": 1, "pivot": [round(p, 3) for p in pivot]}
-            image.save(out / name, optimize=True)
-            sheets.append({
-                "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
-                "contact": entry["contact"], **facts, **({"launch_m": seen["launch_m"][entry["name"]][turn]} if entry["name"] in seen["launch_m"] else {}),
-            })
+
+    def sheet(task):
+        entry, turn = task
+        frames = [_finish(out / "frames" / entry["name"] / turn / f"{i:03}.png", tuple(size), camera.outline) for i in range(len(entry["times"]))]
+        name = f"sheets/{entry['name']}_{turn}.png"
+        if program.sheets:
+            image, facts = pack(frames, pivot, limits)
+        else:
+            image, facts = frames[0], {"cell": size, "columns": 1, "pivot": [round(p, 3) for p in pivot]}
+        image.save(out / name, optimize=True)
+        return {
+            "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
+            "contact": entry["contact"], **facts, **({"launch_m": seen["launch_m"][entry["name"]][turn]} if entry["name"] in seen["launch_m"] else {}),
+        }
+
+    # Pillow lets go of the interpreter while it shrinks and compresses, so threads are enough.
+    with ThreadPoolExecutor() as pool:
+        sheets = list(pool.map(sheet, [(entry, turn) for entry in job for turn in turns]))
     result = {
         "schema_version": 1, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(),
         "status": "needs_review", "blender": seen["blender"], "pixels_per_metre": camera.pixels, "elevation": camera.elevation,
