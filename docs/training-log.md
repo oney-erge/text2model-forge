@@ -7,6 +7,35 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 19:50: why T2 fails its rare actions; T1's teacher passes eleven of eleven old characters.**
+
+- **T2 answers a rare action by standing still.** On the eleven creature cells that never pass, a bird asked to turn moves 0.3 degrees and
+  a four-legged animal asked to eat keeps its head up, though training holds 142 such windows with the same sentence. Nothing in the
+  inputs differs from the cells that pass. **The sentence only decides at the start of the flow.** With the right sentence in place of the
+  idle one, the model's error falls by 61, 97, 109, 42, 47 and 28% at flow times 0.01, 0.03, 0.06, 0.1, 0.15 and 0.2, by 12% at 0.3, 6% at
+  0.5 and 3% at 0.8 (four cells, four windows each, `rules/early.py`). The recipe draws its times evenly, so 10% of training falls below 0.1
+  and half of it above 0.5. The published bell curve (-0.8, width 0.8) queued for `t2-cleanbell-0` would have put 5% there; it now
+  runs with -1.5, width 1.2 and a quarter even draws (24% below 0.1).
+- **Stronger guidance while the sentence decides** (`--early-cfg 6`, the first fifth of the steps), creatures' exam: 482 of 696 tries against
+  465, never-pass cells 8 against 11. Turns gain (dragon 6 to 12 of 12, serpent 3 to 9, bird 0 to 3), hit reactions and eating pass for the
+  first time (3 of 12), deaths are lost (dragon 10 to 0, quadruped 12 to 3). Mixed over the tries it is worth having: four plain and
+  four strong tries would deliver 85% against 81% for eight plain ones (computed from the two exams, not run).
+- **Guidance 4.5 and 80 steps** over the whole flow, coverage under today's rules: 321 of 366 and 298 of 341 against 316 of 366. No gain
+  beyond the controls' band of 10.
+- **Left and right**: asked 256 times, the reference goes the opposite way 10 times, the control 9, the fine-tune on corrected captions
+  4. The wrong captions did little harm. 48 of the "neither" are one body: its first bone lies on the floor and never turns.
+- **That bone was a fault in the product**: facing was read from a rig's first bone, so on game-engine rigs a step after a turn set off the
+  old way. Facing and joins use the hips now (267b56e).
+- **T1's teacher, a second look** (`teacher/lift4.py`): the first answer is seen from twelve new angles, the segmenter redraws the item in
+  each, all vote. Rule fixed before the run. Eleven old characters, corrected labels: **11 of 11 at 90% found and 3% body** (worst 95% and
+  1.7%), against 8 for the first look and 7 for T1 alone. About a minute an item on the CPU.
+- **T1's new characters**: the first three took 21 minutes. The 3D generator lost one knight's shins (kept as a broken case). The optimizer's
+  cleanup kept the largest of a samurai's 54,997 shells, 0.9% of him; cleanup now refuses that (e316cdb). The test reads the last
+  cleanup that did not fail. The maker stops after cleanup (7 minutes), so these characters have no rig yet.
+- **Who serves which cell**, 113 offered: T2 or a stored clip serves 96. Neither did for a dragon's trot, sit and walk in place and an
+  arthropod's turn; the walk in place is now made from the forward walk (12 of 12 on three bodies) and the trot is offered as a walk.
+  13 more have no clip and no rule.
+
 **21 December, 17:45: 1,060 captions named the wrong side of a turn; the creatures' own exam; direction and speed kept.**
 
 - **Wrong sides in the training captions.** Curation read a turn from its first and last pose, so past 180 degrees the side came out
