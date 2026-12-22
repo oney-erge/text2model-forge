@@ -260,6 +260,17 @@ def test_a_pack_delivers_a_figure_whole(tmp_path, blender):
     assert three["outside"] == json.loads((tmp_path / "work/compare/compare.json").read_text(encoding="utf-8"))["outside"] and (tmp_path / "work/compare/compare.png").is_file()
 
 
+def test_the_line_endings_of_a_checkout_are_no_change(tmp_path):
+    for name, text in {"unix": b"one = 1\ntwo = 2\n", "windows": b"one = 1\r\ntwo = 2\r\n", "other": b"one = 1\ntwo = 3\n"}.items():
+        (tmp_path / name / "code").mkdir(parents=True)
+        (tmp_path / name / "code" / "render.py").write_bytes(text)
+    unix, windows, other = (tmp_path / name for name in ("unix", "windows", "other"))
+    # Git gives the same file other line endings on another machine. Neither a sheet nor a model is made again for that.
+    sheets = [spriting._made_from({"view": 1}, b"model", folder / "code" / "render.py") for folder in (unix, windows, other)]
+    assert sheets[0] == sheets[1] != sheets[2]
+    assert packing._folders([unix]) == packing._folders([windows]) != packing._folders([other])
+
+
 def test_what_is_made_of_the_same_things_is_not_modelled_again(tmp_path, blender, monkeypatch):
     squire = BASE + "kit armour\n" + VIEWS
     pack = _pack(tmp_path, 'deliver "squire.forge" to "Units/*"\ndeliver "arrow.forge" to "Art/arrow.png"\n', squire=squire, arrow=ARROW)

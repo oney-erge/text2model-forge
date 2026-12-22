@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ..paths import resource_root
+from ..paths import as_written, resource_root
 from ..settings import resolve_settings
 from .finishing import outlined, portrait
 from .material import linear_rgb
@@ -242,7 +242,7 @@ def _look(out: Path, sheets: list[dict]) -> Path:
 
 def _made_from(job: dict, model: bytes, script: Path) -> str:
     """Everything a set of sheets depends on: what Blender is asked, the model, and the code that renders and packs."""
-    code = [script.read_bytes(), Path(__file__).read_bytes(), Path(__file__).with_name("finishing.py").read_bytes()]
+    code = [as_written(script), as_written(Path(__file__)), as_written(Path(__file__).with_name("finishing.py"))]
     return hashlib.sha256(b"".join(hashlib.sha256(piece).digest() for piece in (json.dumps(job, sort_keys=True).encode(), model, *code))).hexdigest()
 
 

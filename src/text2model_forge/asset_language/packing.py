@@ -26,7 +26,7 @@ from time import monotonic
 
 from PIL import Image
 
-from ..paths import resource_root
+from ..paths import as_written, resource_root
 from ..settings import resolve_settings
 from .finishing import encoded, finished
 from .program import Program, key
@@ -145,15 +145,20 @@ def _still(folder: Path, program: Program) -> tuple[Image.Image, dict]:
     return picture, facts
 
 
+def _folders(roots) -> str:
+    """Every file under these folders as one number."""
+    digest = hashlib.sha256()
+    for root in roots:
+        for path in sorted(root.rglob("*"), key=lambda found: found.relative_to(root).as_posix()):
+            if path.is_file() and "__pycache__" not in path.parts:
+                digest.update(path.relative_to(root).as_posix().encode() + as_written(path))
+    return digest.hexdigest()
+
+
 @cache
 def _forge() -> str:
     """This forge as one number: its code, its profiles and everything it hands to other programs."""
-    digest = hashlib.sha256()
-    for root in (Path(__file__).resolve().parents[1], resource_root()):
-        for path in sorted(root.rglob("*")):
-            if path.is_file() and "__pycache__" not in path.parts:
-                digest.update(path.relative_to(root).as_posix().encode() + path.read_bytes())
-    return digest.hexdigest()
+    return _folders((Path(__file__).resolve().parents[1], resource_root()))
 
 
 def made_of(program: Program, art: Path | None) -> str:
