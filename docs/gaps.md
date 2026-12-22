@@ -84,6 +84,13 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Found later and fixed:** a flame or a gem lights the backdrop around it, and that glow stayed as a green halo. The same step now cuts it away, unless the subject itself has the colour of the backdrop.
 - **Found later and fixed:** a tree on a magenta screen came back with magenta leaves deep inside its crown. `without_spill` lowers the backdrop's own colour channels to the level of the others everywhere on the subject, and opens the places where the backdrop itself shows, such as between the spokes of a wheel.
 
+### G36. Crumbs of the reconstruction moved what a hand holds
+
+**Status: Closed.**
+
+- **Seen:** a crumb ten centimetres long floated in front of a pike. It counted as part of the outline that the grip is measured from, so the pike hung 25 cm beside both hands in every frame.
+- **Done:** a loose piece that is further from the rest than it is long is dropped. Separate pieces that belong together, such as the plates of a shield or two gravestones, lie closer than that. Code: `_belonging` in `embody.py`. Test: `test_sculpted_fighter.py`.
+
 ### G8. Meshes are heavy and have no lower levels of detail
 
 **Status: Open.**
@@ -242,6 +249,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** on small sprites a fast blow is over in two frames. The game laid one fixed arc over every heavy attack, whatever the blade did.
 - **Done:** `trail #RRGGBB` draws the streak from the weapon's own path, for all directions, and keeps it apart from the figure's outline. Code: `Trail` in `render_program_sprites.py`. Test: `test_program_sprites.py`.
+- **Found later and fixed:** the streak of one thrust swept over the fighter's head. A rotation can be written with two signs, and the exporter changed the sign between two keys. Blender blends the numbers, so any frame that fell between those keys could show a wild pose. Tracks now keep their sign (`animate` in `kit_mesh.py`).
 - **Still open:** `picture PART effect` draws fire, lightning, smoke or a shock wave with its brightness as its opacity, one still picture each. Moving effects would need looping sheets the way `sprites` gives actions.
 
 ### G34. A finished set did not say where its lamps are
@@ -256,7 +264,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 **Status: Closed for paint. Partly closed for depth.**
 
 - **Seen:** a set piece was painted with its front drawing only. Under a camera 30 degrees above the ground the roofs of the gatehouse, the tops of its walls and the ends of turned fences were a blur of the colours around them. The model had also added a second pair of towers behind the drawn one.
-- **Done:** `sculpt` paints a set piece from the height of the program's `camera`, once for each way it is placed, on a picture of the model itself. It is the step that already painted the sides of a body ([G5](#g5-surfaces-neither-drawing-shows)), so it needs no new words. `sculpt ... deep METRES` says how far a building goes back. Code: `views` in `sculpting.py`. Tests: `test_scenery.py`.
+- **Done:** `sculpt` paints a set piece from the height of the program's `camera`, once for each way it is placed, on a picture of the model itself. It is the step that already painted the sides of a body ([G5](#g5-surfaces-neither-drawing-shows)), so it needs no new words. That picture has the camera's own view, so it is used for everything it shows, and the front drawing for the rest. `sculpt ... deep METRES` says how far a building goes back. Code: `views` in `sculpting.py`. Tests: `test_scenery.py`.
 - **Still open:** `deep` cuts, it does not reshape. A piece that is guessed too shallow stays shallow, and nothing measures the guess.
 
 ### G19. Seeds had to be edited by hand to compare drawings

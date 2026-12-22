@@ -142,8 +142,9 @@ def test_a_set_piece_is_painted_from_where_the_camera_looks(art, tmp_path, monke
     centre = np.abs(corner.mean(axis=1))
     top, front = (normal[:, 1] > 0.9) & (centre[:, [0, 2]] < 0.15).all(axis=1), (normal[:, 2] > 0.9) & (centre[:, 0] < 0.15) & (centre[:, 1] < 0.4)
     assert np.abs(paint[top] - snow).max() < 12
-    # What the front drawing shows stays as it was drawn.
-    assert np.abs(paint[front] - BARK).max() < 12
+    # The camera sees the front as well, and what it sees comes from the picture of its own view. The back stays as it was drawn.
+    back = (normal[:, 2] < -0.9) & (centre[:, 0] < 0.15) & (centre[:, 1] < 0.4)
+    assert np.abs(paint[front] - snow).max() < 12 and np.abs(paint[back] - BARK).max() < 12
     # Told where the building ends, the painter sees it without the rest. A model that is cut later needs a new picture.
     cut = hut.model_copy(update={"sculpt": hut.sculpt.model_copy(update={"deep": 0.4})})
     with pytest.raises(ValueError, match="before its depth changed"):
@@ -168,9 +169,9 @@ def test_a_building_is_cut_off_behind_its_front(art):
         spot = doc["accessors"][mesh["primitives"][0]["attributes"]["POSITION"]]
         return np.subtract(spot["max"], spot["min"])
 
-    # The box is one metre deep. The triangles of its sides are 6 cm long, and whoever reaches into the front part stays.
+    # The cut is straight, also through the middle of a triangle.
     assert depth(whole) == pytest.approx([1, 2, 1], abs=0.01)
-    assert depth(cut)[:2] == pytest.approx([1, 2], abs=0.01) and 0.4 <= depth(cut)[2] < 0.55
+    assert depth(cut) == pytest.approx([1, 2, 0.4], abs=0.01)
 
 
 @pytest.mark.parametrize(("change", "message"), [

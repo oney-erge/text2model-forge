@@ -418,6 +418,15 @@ def test_bowstring_meets_the_nock_until_the_arrow_leaves():
     assert heading[2] / np.linalg.norm(heading) > 0.95
 
 
+def test_turns_take_the_short_way_between_keys():
+    """Blender blends the four numbers of a rotation. A pike whose sign changed between two keys swept over its bearer's head."""
+    for name, *phases in (("knight", ("swing", "weapon", 0.8), ("block", "shield", 0.6), ("fall", "body", 1)), ("ogre", ("walk", "body", 3), ("swing", "weapon", 1))):
+        clip = Clip(program(name, *phases))
+        for (node, prop), values in clip.tracks.items():
+            if prop == "rotation":
+                assert ((values[1:] * values[:-1]).sum(axis=1) >= 0).all(), clip.nodes[node]["name"]
+
+
 def test_block_turns_the_shield_to_the_front():
     for name in ("knight", "warden"):
         clip = Clip(program(name, ("block", "shield", 0.6)))

@@ -272,6 +272,11 @@ class Scene:
         for (joint, prop), values in tracks.items():
             if len(values) != len(times):
                 raise ValueError("incomplete track")
+            if prop == "rotation":
+                # q and -q are one rotation, but whoever blends the four numbers runs through a wild pose between them.
+                values = np.asarray(values, float)
+                turned = np.cumsum((values[1:] * values[:-1]).sum(axis=1) < 0) % 2
+                values = np.concatenate([values[:1], np.where(turned[:, None], -values[1:], values[1:])])
             channels.append(
                 {
                     "sampler": len(samplers),

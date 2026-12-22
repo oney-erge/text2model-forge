@@ -71,7 +71,7 @@ def look(vertices, faces, coat: Coat, turn: float, height: int, tilt: float = 0.
     from .appearance_audit import _first_hit
 
     seen = turned(vertices, turn, tilt)
-    low, high = seen[faces].min(axis=(0, 1)), seen[faces].max(axis=(0, 1))
+    low, high = seen.min(axis=0), seen.max(axis=0)
     scale = (height - 1) / (high[1] - low[1])
     shape = height, int(np.ceil((high[0] - low[0]) * scale)) + 1
     _, ids, inner = _first_hit(np.column_stack([seen[:, 0] - low[0], high[1] - seen[:, 1]]) * scale, seen[:, 2], faces, shape)
@@ -87,8 +87,8 @@ def look(vertices, faces, coat: Coat, turn: float, height: int, tilt: float = 0.
     return Image.fromarray(out)
 
 
-def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0):
-    """What one drawing says about every vertex."""
+def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0, outline=None):
+    """What one drawing says about every vertex. `outline` holds the vertices it was drawn around, if they are not these."""
     from scipy.ndimage import binary_erosion, distance_transform_edt
 
     from .appearance_audit import _first_hit
@@ -98,8 +98,8 @@ def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0):
         rgba = rgba[:, ::-1]
     h, w = rgba.shape[:2]
     x, y, depth = turned(vertices, turn, tilt).T
-    low, high = x[faces].min(), x[faces].max()
-    y0, y1 = y[faces].min(), y[faces].max()
+    around = turned(vertices if outline is None else outline, turn, tilt)
+    (low, y0, _), (high, y1, _) = around.min(axis=0), around.max(axis=0)
     px = (x - low) / (high - low) * (w - 1)
     py = (y1 - y) / (y1 - y0) * (h - 1)
     nearest, _, _ = _first_hit(np.column_stack([px, py]), depth, faces, (h, w))
@@ -111,7 +111,9 @@ def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0):
     if not inside.any():
         raise ValueError("the drawing is empty")
     seen = depth >= nearest[np.clip(np.rint(py).astype(int), 0, h - 1), np.clip(np.rint(px).astype(int), 0, w - 1)] - 0.012 * (y1 - y0)
-    facing = np.clip((turned(facing, turn, tilt)[:, 2] - 0.12) / 0.5, 0, 1)
+    towards = turned(facing, turn, tilt)[:, 2]
+    # A view from above is the one the camera has. It is right for everything it sees, also at a flat angle.
+    facing = np.clip((towards - 0.05) / 0.2, 0, 1) * (1 + towards) if tilt else np.clip((towards - 0.12) / 0.5, 0, 1)
     cover = _sample(inside[:, :, None].astype(float), px, py)[:, 0]
     rows, columns = distance_transform_edt(~inside, return_distances=False, return_indices=True)
     grown = rgba[rows, columns, :3]
@@ -134,27 +136,28 @@ def _spread(faces, colour, trust):
     return colour
 
 
-def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image], kept=None) -> Coat:
+def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image], whole=None) -> Coat:
     """Texture a mesh that was reconstructed from the drawing at turn 0. Without a back, as on flat equipment, the front is used twice.
 
-    A drawing is filed under its turn, or under its turn and tilt. One with a tilt shows the `kept` triangles only."""
+    A drawing is filed under its turn, or under its turn and tilt. The first ones show the `whole` model, of which this mesh
+    may be a piece. One with a tilt was painted on this mesh."""
     from scipy.spatial import cKDTree
 
     facing = normals(vertices, faces)
-    views = [_view(vertices, faces, facing, drawings[0], 0, False)]
+    views = [_view(vertices, faces, facing, drawings[0], 0, False, outline=whole)]
     report = {"front_overlap": round(views[0].overlap, 4)}
     if 180 not in drawings:
-        views.append(_view(vertices, faces, facing, drawings[0], 180, True))
+        views.append(_view(vertices, faces, facing, drawings[0], 180, True, outline=whole))
     else:
         # A model sometimes draws the back as a mirror image. The body's own outline says which way it goes.
-        options = [_view(vertices, faces, facing, drawings[180], 180, flip) for flip in (False, True)]
+        options = [_view(vertices, faces, facing, drawings[180], 180, flip, outline=whole) for flip in (False, True)]
         flip = int(options[1].overlap > options[0].overlap + 0.004)
         views.append(options[flip])
         report.update(back_overlap=round(options[flip].overlap, 4), back_mirrored=bool(flip))
     for place, picture in drawings.items():
         turn, tilt = place if isinstance(place, tuple) else (place, 0.0)
         if tilt or turn % 180:
-            views.append(_view(vertices, faces if kept is None or not tilt else faces[kept], facing, picture, turn, False, tilt))
+            views.append(_view(vertices, faces, facing, picture, turn, False, tilt, None if tilt else whole))
     colour = sum(v.colour * v.trust[:, None] for v in views)
     total = sum(v.trust for v in views)
     known = total > 0.25

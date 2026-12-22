@@ -567,6 +567,19 @@ def test_sides_are_painted_over_a_picture_of_the_model(art, tmp_path, monkeypatc
         embody.painted(folder)
 
 
+def test_a_crumb_that_floats_beside_a_pike_does_not_move_it(tmp_path):
+    """The reconstruction left ten centimetres of nothing half a metre in front of a pike. Its outline, and with it the grip, moved by half of that."""
+    def shaft(size, at):
+        box = trimesh.creation.box(size).subdivide().subdivide()
+        box.apply_translation(at)
+        return box
+
+    pike, langet, crumb = shaft((0.04, 2, 0.04), (0, 0, 0)), shaft((0.02, 0.5, 0.02), (0.05, 0.6, 0)), shaft((0.02, 0.1, 0.02), (0.05, 0.6, 0.5))
+    trimesh.util.concatenate([pike, langet, crumb]).export(tmp_path / "mesh.glb")
+    vertices, faces = embody._load(tmp_path / "mesh.glb")
+    assert np.ptp(vertices, axis=0) == pytest.approx([0.08, 2, 0.04], abs=1e-6) and len(faces) == len(pike.faces) + len(langet.faces)
+
+
 def test_a_model_of_an_earlier_drawing_is_refused(art, tmp_path):
     folder = Path(shutil.copytree(art / "shield", tmp_path / "shield"))
     Image.open(folder / "front.png").save(folder / "geometry.png")
