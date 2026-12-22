@@ -51,14 +51,15 @@ def test_with_the_reader_the_exam_sends_its_sentence_and_keeps_its_own_file(tmp_
     sent: list[str] = []
     monkeypatch.setattr(W, "data_root", lambda: tmp_path)
     monkeypatch.setattr(W, "load_exam_set", lambda _: (exam, {"warrior": tmp_path / "rig.json"}, []))
-    monkeypatch.setattr(W, "ArticulationSpec", SimpleNamespace(model_validate_json=lambda _: SimpleNamespace()))
+    monkeypatch.setattr(W, "ArticulationSpec", SimpleNamespace(model_validate_json=lambda _: SimpleNamespace(family="stand-in")))
     monkeypatch.setattr("forge_motion.train.load_generator", lambda run, checkpoint, device: (
         None, {"cache": str(tmp_path / "cache"), "licence": {"use": "test"}}, None, Path("latest.pt")))
     guidance: list[float] = []
     monkeypatch.setattr("forge_motion.train.generate_batch", lambda model, meta, stats, requests, **kw: (
         sent.extend(r["prompt"] for r in requests), guidance.append(kw["cfg"]), np.zeros((len(requests), 4, 1, 12)))[2])
     monkeypatch.setattr("forge_motion.train.features_to_clip", lambda *a, **k: None, raising=False)
-    monkeypatch.setattr(W, "features_to_clip", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr("forge_motion.features.features_to_clip", lambda *a, **k: None)
+    monkeypatch.setattr("forge_motion.deliver.finish_for_delivery", lambda spec, action, clip: clip)
     monkeypatch.setattr(W, "score", lambda spec, family, action, clip: {"pass": True})
     result = W.run_wording_exam(tmp_path / "run", seeds=(1,), reader=True, ask=lambda *a: _answer("turn"), log=lambda _: None)
     assert set(sent) == {known_sentence("humanoid", "turn")}
@@ -93,12 +94,13 @@ def test_the_stand_alone_reader_stands_in_for_the_9b_and_keeps_its_own_file(tmp_
     sent: list[str] = []
     monkeypatch.setattr(W, "data_root", lambda: tmp_path)
     monkeypatch.setattr(W, "load_exam_set", lambda _: (exam, {"warrior": tmp_path / "rig.json"}, []))
-    monkeypatch.setattr(W, "ArticulationSpec", SimpleNamespace(model_validate_json=lambda _: SimpleNamespace()))
+    monkeypatch.setattr(W, "ArticulationSpec", SimpleNamespace(model_validate_json=lambda _: SimpleNamespace(family="stand-in")))
     monkeypatch.setattr("forge_motion.train.load_generator", lambda run, checkpoint, device: (
         None, {"cache": str(tmp_path / "cache"), "licence": {"use": "test"}}, None, Path("latest.pt")))
     monkeypatch.setattr("forge_motion.train.generate_batch", lambda model, meta, stats, requests, **kw: (
         sent.extend(r["prompt"] for r in requests), np.zeros((len(requests), 4, 1, 12)))[1])
-    monkeypatch.setattr(W, "features_to_clip", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr("forge_motion.features.features_to_clip", lambda *a, **k: None)
+    monkeypatch.setattr("forge_motion.deliver.finish_for_delivery", lambda spec, action, clip: clip)
     monkeypatch.setattr(W, "score", lambda spec, family, action, clip: {"pass": True})
     asked: list[str] = []
     monkeypatch.setattr(reader_small.SmallReader, "load", classmethod(lambda cls, folder: SimpleNamespace(

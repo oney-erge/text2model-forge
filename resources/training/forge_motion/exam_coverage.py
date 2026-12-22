@@ -148,7 +148,7 @@ def summarise(rows: list[dict], cells: dict[tuple[str, str], dict]) -> dict:
 
 
 def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: str = "cpu", checkpoint: str | None = None,
-                      sentences: int = 4, only: list[str] | None = None, cfg: float = 3.0, steps: int = 40, creatures: bool = False,
+                      sentences: int = 4, only: list[str] | None = None, cfg: float = 3.0, steps: int | None = None, creatures: bool = False,
                       early_cfg: float | None = None, actions: list[str] | None = None, judge: bool = True, log=print) -> dict:
     from .core_body import sample_clips
     from .train import load_generator
@@ -158,6 +158,7 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
     if refused:
         raise ValueError(f"Frozen rigs changed: {refused}")
     model, meta, stats, path = load_generator(run, checkpoint, device)
+    sampler = {"steps": getattr(model, "STEPS", None), "shift": getattr(model, "SHIFT", None), "guided_until": getattr(model, "GUIDED_UNTIL", None)}
     index = json.loads((Path(meta["cache"]) / "index.json").read_text(encoding="utf-8"))
     cells = training_cells(index)
     specs = {key: ArticulationSpec.model_validate_json(p.read_text(encoding="utf-8")) for key, p in rigs.items()}
@@ -166,11 +167,11 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
         sentences, seeds = 1, (1, 2, 3, 4)
     cases = coverage_cases(exam, cells, sentences)
     partial = "-creatures" if creatures and not only else "" if not only and len(seeds) == 3 else f"-{'+'.join(only or ['all'])}-seeds{''.join(map(str, seeds))}"
-    guided = ("" if cfg == 3.0 else f"-cfg{cfg:g}") + ("" if early_cfg is None else f"-early{early_cfg:g}") + ("" if not actions else f"-{'+'.join(actions)}") + ("" if steps == 40 else f"-steps{steps}")
+    guided = ("" if cfg == 3.0 else f"-cfg{cfg:g}") + ("" if early_cfg is None else f"-early{early_cfg:g}") + ("" if not actions else f"-{'+'.join(actions)}") + ("" if steps is None else f"-steps{steps}")
     name = f"{EXAM}{partial}{guided}"
     out, clips = run / "exam" / f"{name}.json", run / "exam" / name
     settings = {"run": run.name, "checkpoint": path.name, "seeds": list(seeds), "rigs": only, "sentences": sentences,
-                "device": device, **({"cfg": cfg} if cfg != 3.0 else {}), **({"early_cfg": early_cfg} if early_cfg is not None else {}), **({"steps": steps} if steps != 40 else {})}
+                "device": device, **({"cfg": cfg} if cfg != 3.0 else {}), **({"early_cfg": early_cfg} if early_cfg is not None else {}), "sampler": sampler if steps is None else {**sampler, "steps": steps}}
     rows = []
     if out.exists():
         saved = json.loads(out.read_text(encoding="utf-8"))
@@ -291,7 +292,7 @@ def main() -> None:
     parser.add_argument("--cfg", type=float, default=3.0, help="guidance strength of the sampler (3 is the usual)")
     parser.add_argument("--actions", nargs="+", help="only these actions")
     parser.add_argument("--early-cfg", type=float, help="guidance strength while the sentence decides the action (the first fifth)")
-    parser.add_argument("--steps", type=int, default=40, help="sampler steps (40 is the usual)")
+    parser.add_argument("--steps", type=int, help="sampler steps (default: the model's own, FlowT2.STEPS)")
     args = parser.parse_args()
     if args.rescore:
         rescore(args.run, args.rescore, delivered=not args.as_sampled)

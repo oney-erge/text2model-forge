@@ -86,6 +86,19 @@ def test_sampling_a_clean_model_ends_on_its_own_answer(cfg) -> None:
     assert torch.allclose(moved, noise + target, atol=1e-5)
 
 
+def test_the_usual_sampler_takes_28_passes_its_first_steps_are_the_small_ones_and_it_ends_where_forty_do() -> None:
+    batch = {k: v for k, v in make_batch().items() if k not in ("x", "known")}
+    model = model_of("velocity")
+    told = []
+    model.net.forward = lambda x, t, has_text, **_: told.append((float(t[0]), bool(has_text[0]))) or torch.full_like(x, 1.0)
+    out = model.sample(batch, cfg=3.0, noise=torch.zeros(make_batch()["x"].shape))
+    assert out.unique().tolist() == pytest.approx([1.0])                     # the steps add up to the whole way
+    times = [t for t, right in told if right]
+    gaps = [b - a for a, b in zip([*times], [*times[1:], 1.0])]
+    assert len(times) == 16 and gaps == sorted(gaps) and gaps[0] < 1 / 40 < gaps[-1]
+    assert len(told) == 28 and max(t for t, right in told if not right) < 0.5
+
+
 def test_the_early_guidance_acts_on_the_first_fifth_alone_and_none_is_the_guidance_as_before() -> None:
     batch = {k: v for k, v in make_batch().items() if k not in ("x", "known")}
     model = model_of("velocity")
@@ -93,10 +106,10 @@ def test_the_early_guidance_acts_on_the_first_fifth_alone_and_none_is_the_guidan
     model.net.forward = lambda x, t, has_text, **_: told.append(float(t[0])) or torch.full_like(x, 1.0) * has_text[:, None, None, None]
     noise = torch.zeros(make_batch()["x"].shape)
     # With a sentence the velocity is 1, without it 0: guidance g moves by g / steps a step.
-    assert model.sample(batch, steps=10, cfg=3.0, noise=noise).unique().tolist() == pytest.approx([3.0])
-    assert model.sample(batch, steps=10, cfg=3.0, early_cfg=8.0, noise=noise).unique().tolist() == pytest.approx([2 * 0.8 + 8 * 0.3])
+    assert model.sample(batch, steps=10, shift=1.0, guided_until=1.0, cfg=3.0, noise=noise).unique().tolist() == pytest.approx([3.0])
+    assert model.sample(batch, steps=10, shift=1.0, guided_until=1.0, cfg=3.0, early_cfg=8.0, noise=noise).unique().tolist() == pytest.approx([2 * 0.8 + 8 * 0.3])
     told.clear()
-    assert model.sample(batch, steps=10, cfg=1.0, early_cfg=8.0, noise=noise).unique().tolist() == pytest.approx([2 * 0.8 + 8 * 0.1])
+    assert model.sample(batch, steps=10, shift=1.0, guided_until=1.0, cfg=1.0, early_cfg=8.0, noise=noise).unique().tolist() == pytest.approx([2 * 0.8 + 8 * 0.1])
     assert len(told) == 2 * 2 + 8                                            # one pass a step where there is no guidance
 
 

@@ -431,12 +431,21 @@ class FlowT2(nn.Module):
         weight = batch["loop"][:, None, None] * whole[:, None, None] * batch["joint_mask"][:, :, None] * channels
         return (seam.square() * weight).sum() / weight.sum().clamp(min=1)
 
+    # How T2 is sampled (22 December, 198 tries on the three bodies like the product's, the exam's noise). 40 even steps guided all
+    # the way take 80 passes of the network. The sentence decides the action early, so the early steps are the ones to make small, and
+    # guidance changes nothing in the second half: 16 steps that begin three times finer, guided to half way, take 28 passes and 40 J a
+    # clip in place of 115, answer 147 tries (40 steps 149 and 150) and land nearly as close to an 80-step answer (0.020 body heights,
+    # 40 steps 0.015). 20 even steps answer 132.
+    STEPS, SHIFT, GUIDED_UNTIL = 16, 3.0, 0.5
+
     @torch.no_grad()
-    def sample(self, batch: dict, *, steps: int = 40, cfg: float = 3.0, generator: torch.Generator | None = None,
+    def sample(self, batch: dict, *, steps: int = STEPS, cfg: float = 3.0, generator: torch.Generator | None = None,
+               shift: float = SHIFT, guided_until: float = GUIDED_UNTIL,
                keep: torch.Tensor | None = None, keep_values: torch.Tensor | None = None,
                noise: torch.Tensor | None = None, early_cfg: float | None = None) -> torch.Tensor:
         """Euler integration with classifier-free guidance; ``keep`` pins entries (in-betweening, editing).
-        ``early_cfg`` is the guidance until ``EARLY`` of the way, where the sentence decides the action; ``cfg`` after it.
+        ``early_cfg`` is the guidance until ``EARLY`` of the way, where the sentence decides the action; ``cfg`` after it, and none
+        from ``guided_until`` on. ``shift`` above 1 makes the early steps finer: the first is about ``shift`` times shorter.
 
         v2 batches may carry ``known`` (B, T) and ``known_x`` (B, T, J, 12): those frames are held at ``known_x`` through
         the whole flow (continuation; a loop's ends), and the model fills the rest."""
@@ -451,12 +460,15 @@ class FlowT2(nn.Module):
             extra.update(known=batch["known"], known_x=batch["known_x"])
             x = torch.where(pinned, batch["known_x"], x)
         frame_mask = None if bool(batch["frame_mask"].min() >= 1.0) else batch["frame_mask"]     # full windows need no mask
+        even = [k / steps for k in range(steps + 1)]
+        times = [u / (u + shift * (1.0 - u)) for u in even]
         for k in range(steps):
-            t = torch.full((shape[0],), k / steps, device=x.device)
-            scale = early_cfg if early_cfg is not None and k / steps < self.EARLY else cfg
+            now = times[k]
+            t = torch.full((shape[0],), now, device=x.device)
+            scale = 1.0 if now >= guided_until else early_cfg if early_cfg is not None and now < self.EARLY else cfg
             kwargs = dict(skeleton=batch["skeleton"], names=batch["names"], graph=batch["graph"],
                           joint_mask=batch["joint_mask"], frame_mask=frame_mask, text=batch["text"], **extra)
-            # A clean-motion model's last step lands on its own clean estimate (1 - t is never below 1 / steps here).
+            # A clean-motion model's last step lands on its own clean estimate (1 - t is never 0 here).
             conditional = self.velocity(self.net(x, t, has_text=ones, **kwargs), x, t, 1e-4)
             if scale != 1.0:
                 if "style" in kwargs:                    # guidance moves away from no prompt and no style
@@ -467,11 +479,11 @@ class FlowT2(nn.Module):
                 velocity = unconditional + scale * (conditional - unconditional)
             else:
                 velocity = conditional
-            x = x + velocity / steps
+            x = x + velocity * (times[k + 1] - now)
             if pinned is not None:
                 x = torch.where(pinned, batch["known_x"], x)
             if keep is not None:
-                tt = (k + 1) / steps
+                tt = times[k + 1]
                 noise = torch.randn_like(x)
                 x = torch.where(keep, (1 - tt) * noise + tt * keep_values, x)
         return x

@@ -81,7 +81,7 @@ def test_every_sampled_batch_starts_at_the_safe_point(monkeypatch) -> None:
     monkeypatch.setattr(T, "_prompt_inputs", lambda *a, **k: None)
     monkeypatch.setattr(T, "_request_batch", lambda *a, **k: {"skeleton": np.zeros((1, 3, 4), np.float32), "_root": 0})
     monkeypatch.setattr(T, "denormalize", lambda x, stats, root, family: x)
-    model = types.SimpleNamespace(sample=lambda batch, steps, cfg, noise: noise)
+    model = types.SimpleNamespace(sample=lambda batch, cfg, noise, early_cfg=None: noise)
     spec = types.SimpleNamespace(family="humanoid")
     requests = [dict(spec=spec, prompt="a walk", seed=n) for n in range(5)]
     out = T.generate_batch(model, {"root_mode": "world"}, {}, requests, frames=4, device="cpu", max_batch=2)

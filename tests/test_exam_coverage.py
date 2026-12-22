@@ -56,7 +56,7 @@ def test_the_exam_judges_by_rule_keeps_unruled_tries_and_continues_a_stopped_run
     monkeypatch.setattr(C, "known_sentence", lambda family, action: f"A person does a {action}.")
     monkeypatch.setattr(C, "data_root", lambda: tmp_path)
     monkeypatch.setattr(C, "load_exam_set", lambda _: (exam, {"warrior": tmp_path / "rig.json"}, []))
-    monkeypatch.setattr(C, "ArticulationSpec", SimpleNamespace(model_validate_json=lambda _: SimpleNamespace()))
+    monkeypatch.setattr(C, "ArticulationSpec", SimpleNamespace(model_validate_json=lambda _: SimpleNamespace(family="stand-in")))
     monkeypatch.setattr("forge_motion.train.load_generator", lambda run, checkpoint, device: (
         None, {"cache": str(tmp_path / "cache"), "licence": {"use": "test"}}, None, Path("latest.pt")))
     batches: list[list[tuple[str, int]]] = []
@@ -70,7 +70,7 @@ def test_the_exam_judges_by_rule_keeps_unruled_tries_and_continues_a_stopped_run
         made.append(name)
         return SimpleNamespace(name=name, order=len(made), save=lambda path: Path(path).write_bytes(b"clip"))
 
-    monkeypatch.setattr(C, "features_to_clip", clip_of)
+    monkeypatch.setattr("forge_motion.features.features_to_clip", clip_of)
     # A jump passes on its first try of each sentence; no rule reads a block; a wave never passes.
     monkeypatch.setattr(C, "score", lambda spec, family, action, clip: {
         "rule": None if action == "block" else "m1",
@@ -101,7 +101,7 @@ def test_the_exam_judges_by_rule_keeps_unruled_tries_and_continues_a_stopped_run
     folder = tmp_path / f"run/exam/{C.EXAM}-all-seeds12"
     assert all((folder / name).is_file() for row in result["rows"] for name in row["files"])       # every clip is kept
     assert rows[("block", 1)]["files"] == ["warrior/block_1_1.npz", "warrior/block_1_2.npz"]
-    assert set(steps_asked) == {40}
+    assert set(steps_asked) == {None}                                        # the model's own sampler
     C.run_coverage_exam(tmp_path / "run", seeds=(1, 2), sentences=2, steps=80, only=["warrior"], log=lambda _: None)
     assert steps_asked[-1] == 80 and (tmp_path / f"run/exam/{C.EXAM}-warrior-seeds12-steps80.json").is_file()
 
