@@ -200,7 +200,7 @@ python -m text2model_forge program sculpt examples/asset-language/sculpt/sentine
 python -m text2model_forge program preview --armour examples/asset-language/sculpt/sentinel.forge --art $art --out "$work/sentinel.glb"
 ```
 
-`sculpt` needs a running ComfyUI with Z-Image Turbo and a configured [TripoSG worker](setup.md#triposg-on-an-8-gb-windows-card). On an 8 GB laptop card a drawing takes 40 to 75 seconds and a model 60 to 90. Every part is kept with its words, seed and settings, so a second run only redoes what changed. `preview` runs on the CPU in about 15 seconds.
+`sculpt` needs a running ComfyUI with Z-Image Turbo and a configured [TripoSG worker](setup.md#triposg-on-an-8-gb-windows-card). On an 8 GB laptop card a drawing takes 40 to 75 seconds and a model 35 to 50. Every part is kept with its words, seed and settings, so a second run only redoes what changed. `preview` runs on the CPU in about 15 seconds.
 
 | Line | Meaning |
 | --- | --- |

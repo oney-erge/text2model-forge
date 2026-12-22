@@ -248,7 +248,19 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Found later and fixed:** a drawing that ran out of time stayed in ComfyUI's queue, held the card and made the next ones run out of time too. The client now takes back its own job.
 - **Found later and fixed:** while ComfyUI loads a model it may not answer for more than 15 seconds. One such pause ended a drawing that was going well. A slow answer now only counts against the job's own time limit.
 - **Watch for:** other programs that draw on the same card. A game editor importing textures or one busy browser page made a drawing take 4 to 15 minutes instead of one.
-- **Still open:** each part starts a new worker process and loads the weights again. One process for all parts of a program would save most of that time.
+- **Done later:** all parts of one program share one worker process, which loads the weights once.
+- **Found later and fixed:** the worker held all three TripoSG models on the card at once. With a desktop and an image server beside it the card ran over, and Windows moved part of the work to main memory without an error. The sign is a card that reports full use but draws about 57 W instead of 97 W. Now one model is on the card at a time.
+- **Found later and fixed:** the surface was looked for in far more places than it needs. The search now starts from 128 cells a side and follows the surface. Every cell that shapes the mesh holds the same value as before, so kept meshes stay valid. Tests: `test_triposg_contract.py`.
+
+  | Measured on an RTX 3080 Laptop, 8 GB, 22 December 2026 | Before | After |
+  | --- | --- | --- |
+  | Surface of a body, card shared with other programs | 122 s and 266 s | 7 s and 10 s |
+  | Surface of the first body, card free | 32 s | 7 s |
+  | Surface of a bow, card shared | 31 s | 3 s |
+  | Peak memory of torch | 5.6 GB | 3.3 GB |
+  | Free memory the worker asks for, without its margin | 5.4 GB | 3.5 GB |
+
+- **Still open:** drawings of one size take between 31 and 66 seconds to sample. In the slow ones the card has under 300 MB free and waits in the same way. ComfyUI's `--reserve-vram` does not keep that much free here. `--vram-headroom 0.5` is meant for this and has not been tried yet. Changing models between drawings is not the problem: the text encoder takes 1.5 seconds.
 
 ### G22. The forge ended at a GLB
 
@@ -257,7 +269,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** the older sprite renderer cannot read a program's phases or contact times. The game had its own Blender scripts for eight directions, contact frames, sheets, lights and camera, and they had to be kept in step with this repository by hand.
 - **Done:** the language has `camera` and `sheet`, and `program sprites` renders and packs. The consuming project only copies files and writes its own manifest. Code: `spriting.py` and `resources/blender/render_program_sprites.py`. Tests: `test_program_sprites.py`.
 - **Done later:** `light` offers four sets of lamps.
-- **Still open:** Blender starts once for each program and draws every frame of every direction, about four minutes for a fighter with seven actions in eight directions on a laptop card. Left and right views of a fighter without a shield could share frames. There are no normal maps and no shared atlas over several actions.
+- **Done later:** the camera and the lamps go around the figure and Blender keeps its render data, so nothing about the figure changes between two directions. Together this brought a picture from about 0.42 to 0.29 seconds. Sheets are finished and packed in threads, 7 seconds instead of 22 for a fighter with seven actions.
+- **Still open:** Blender starts once for each program. The card is mostly idle while it draws, about 30 W, and the first direction of a moment takes as long as the others. So most of the time is probably a fixed cost of each picture on the processor, which several directions in one picture would share. Left and right views of a fighter without a shield could share frames. There are no normal maps and no shared atlas over several actions.
 
 ### G23. Two tests only passed on one machine
 
