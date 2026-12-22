@@ -321,8 +321,6 @@ def model(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str
 
 def _make_room(url: str, manifest, settings) -> None:
     """Ask the image server to give its memory back, also when an earlier run made the drawings, and wait until it has."""
-    from urllib.request import Request, urlopen
-
     if not manifest.capability.gpu_memory:
         return
     needed = manifest.capability.gpu_memory.peak_vram_gb
@@ -333,10 +331,9 @@ def _make_room(url: str, manifest, settings) -> None:
     except GpuMemoryAdmissionError:
         pass
     try:
-        body = json.dumps({"unload_models": True, "free_memory": True}).encode()
-        urlopen(Request(url + "/free", data=body, headers={"Content-Type": "application/json"}), timeout=15).close()
+        StudioComfyClient(url, timeout=15, opener=build_opener(ProxyHandler({}), _NoRedirect())).free_memory()
         wait_for_free_vram(needed, safety_margin_gb=margin, timeout_seconds=settings.get("studio.gpu_unload_timeout_seconds"))
-    except (OSError, GpuMemoryAdmissionError):
+    except (StudioComfyError, GpuMemoryAdmissionError):
         pass  # the worker's own admission says what is still holding the card
 
 

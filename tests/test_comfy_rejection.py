@@ -13,6 +13,7 @@ import pytest
 
 from text2model_forge.sprites.comfy import ComfyClient
 from text2model_forge.sprites.core import ForgeError
+from text2model_forge.studio_comfy import StudioComfyClient, StudioComfyError
 
 # The shape ComfyUI returns for a workflow that names a model it does not have.
 MISSING_CONTROLNET = {
@@ -83,3 +84,23 @@ def test_a_refusal_that_is_not_json_still_shows_what_came_back() -> None:
 def test_a_refusal_with_no_body_is_unchanged() -> None:
     text = str(_submit_to(400, b""))
     assert text.endswith("HTTP Error 400: Bad Request")
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_a_job_that_timed_out_is_taken_back(monkeypatch, tmp_path, running):
+    """Left in the queue it kept the card busy, and the next jobs timed out behind it."""
+    asked = []
+
+    def answer(self, path, payload=None):
+        asked.append((path, payload))
+        if path == "/prompt":
+            return {"prompt_id": "mine"}
+        if path == "/queue" and payload is None:
+            mine, other = [7, "mine", {}, {}, []], [3, "other", {}, {}, []]
+            return {"queue_running": [mine if running else other], "queue_pending": [] if running else [mine]}
+        return {}
+
+    monkeypatch.setattr(StudioComfyClient, "_json", answer)
+    with pytest.raises(StudioComfyError, match="timed out"):
+        StudioComfyClient("http://127.0.0.1:8188").generate(workflow={}, destination=tmp_path, timeout_seconds=0)
+    assert asked[-1] == (("/interrupt", {"prompt_id": "mine"}) if running else ("/queue", {"delete": ["mine"]}))

@@ -215,6 +215,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** the drawing model and the geometry model do not fit in 8 GB together.
 - **Done:** `sculpt` makes all drawings first. Before each model it checks the free memory, asks ComfyUI to unload if there is too little, and waits until the memory is really back. Before this, a run that reused its drawings never asked, and a run that did ask was refused two seconds too early.
+- **Found later and fixed:** a drawing that ran out of time stayed in ComfyUI's queue, held the card and made the next ones run out of time too. The client now takes back its own job.
+- **Watch for:** other programs that draw on the same card. A game editor importing textures or one busy browser page made a drawing take 4 to 15 minutes instead of one.
 - **Still open:** each part starts a new worker process and loads the weights again. One process for all parts of a program would save most of that time.
 
 ### G22. The forge ended at a GLB

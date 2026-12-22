@@ -693,6 +693,17 @@ class StudioComfyClient:
         with trace.span("comfy", "generate", **trace.comfy_workflow_summary(workflow)) as span:
             return self._generate(workflow, destination, timeout_seconds, span)
 
+    def _abandon(self, prompt_id: str) -> None:
+        """Take back a job nobody waits for. Left alone it holds the card, and every later job times out behind it."""
+        try:
+            queue = self._json("/queue") or {}
+            if any(prompt_id in job for job in queue.get("queue_running", [])):
+                self._json("/interrupt", {"prompt_id": prompt_id})
+            else:
+                self._json("/queue", {"delete": [prompt_id]})
+        except StudioComfyError:
+            pass
+
     def _generate(self, workflow: dict[str, Any], destination: Path, timeout_seconds: float, span: dict[str, Any]) -> list[Path]:
         submitted = self._json("/prompt", {"prompt": workflow})
         if not isinstance(submitted, dict) or submitted.get("node_errors"):
@@ -714,6 +725,7 @@ class StudioComfyClient:
                     break
             time.sleep(0.25)
         if history is None:
+            self._abandon(str(prompt_id))
             raise StudioComfyError(f"ComfyUI timed out after {timeout_seconds}s")
         span.update(trace.comfy_history_timing(history))
         destination.mkdir(parents=True, exist_ok=True)
