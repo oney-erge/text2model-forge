@@ -363,6 +363,7 @@ geometry_timeout_seconds = 1800
 graphics = ["vulkan", "opengl"]       # Blender starts with the first that works; OpenGL can take a minute to start and stop
 supersample = 2                       # frames are rendered larger and shrunk, for clean edges
 samples = 16
+mask_scale = 0.5                      # masks are smaller than their sheet; they only say where a color goes
 shadow_steps = 12                     # along each shadow ray; fewer let light through where a shadow is thin
 largest_render = 8192                 # pixels along one side
 picture_pixels = 8000000              # one picture shows a figure from as many directions as fit

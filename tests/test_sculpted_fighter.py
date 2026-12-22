@@ -591,6 +591,19 @@ def test_a_program_can_say_only_what_differs_from_another(tmp_path):
         read(knight)
 
 
+def test_what_lies_on_the_ground_is_not_asked_to_stand():
+    """Asked for a flat spike board that stands perfectly vertical, the model planted a tall pole in the middle of it."""
+    row = 'asset 1 kit "Things"\npart trap static - - spikes #8C97A3\npicture trap object 1 "A spike board"'
+    flat, plain = parse(row + " view above\n"), parse(row + "\n")
+    assert parse(expanded_source(flat)) == flat and "view" not in plain.parts[0].picture.model_dump()
+    words, _ = sculpting.prompt(flat, flat.parts[0])
+    assert "vertical" not in words and "lying flat, seen from in front and a little above" in words
+    assert "standing perfectly vertical" in sculpting.prompt(plain, plain.parts[0])[0]
+    for wrong in (row.replace("object", "icon") + " view above\n", row + " turn 40 view above\n"):
+        with pytest.raises(ValueError, match="only an object can be seen from above"):
+            parse(wrong)
+
+
 def test_an_object_is_cut_out_ready_to_show(tmp_path):
     """Pictures of things kept the shadow they were drawn with, and everything stood upright."""
     row = 'asset 1 kit "Things"\npart blade static - - sword #E4EEF7\npicture blade object 1 "A sword"'

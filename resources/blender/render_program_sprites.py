@@ -133,6 +133,45 @@ class Trail:
         return thing
 
 
+class Marks:
+    """Shows every part of the figure in the flat color that marks it."""
+
+    def __init__(self, colors, figure):
+        self.paint = bpy.data.materials.new("Marks")
+        self.paint.use_nodes = True
+        nodes, links = self.paint.node_tree.nodes, self.paint.node_tree.links
+        nodes.clear()
+        mark, light, out = (nodes.new(f"ShaderNode{kind}") for kind in ("Attribute", "Emission", "OutputMaterial"))
+        mark.attribute_name = "mark"
+        links.new(mark.outputs["Color"], light.inputs[0])
+        links.new(light.outputs[0], out.inputs[0])
+
+        def color(thing):
+            """Its own, or that of what it hangs from. It is an object of a rigid figure or a bone of a skinned one."""
+            while thing and thing.name not in colors:
+                thing = thing.parent
+            return colors[thing.name] if thing else (0.0, 0.0, 0.0)
+
+        for thing in [o for o in figure.objects if o.type == "MESH"]:
+            shape = thing.data
+            marks = np.ones((len(shape.vertices), 4), np.float32)
+            rig = next((m.object for m in thing.modifiers if m.type == "ARMATURE"), None)
+            if rig:
+                bones = [color(rig.data.bones.get(group.name)) for group in thing.vertex_groups]
+                for row, vertex in zip(marks, shape.vertices):
+                    held = [(g.weight, bones[g.group]) for g in vertex.groups]
+                    whole = sum(weight for weight, _ in held) or 1.0
+                    row[:3] = [sum(weight * bone[i] for weight, bone in held) / whole for i in range(3)]
+            else:
+                marks[:, :3] = color(thing)
+            shape.attributes.new("mark", "FLOAT_COLOR", "POINT").data.foreach_set("color", marks.ravel())
+
+    def show(self, on):
+        bpy.context.view_layer.material_override = self.paint if on else None
+        # These are shares and not colors for the eye.
+        bpy.context.scene.view_settings.view_transform = "Raw" if on else "Standard"
+
+
 def grid(size, directions, largest, most):
     """How many directions stand side by side and one above the other in one picture."""
     width, height = size
@@ -166,45 +205,50 @@ def apart(places, rays, reach):
     return [nearest - spot[2] for spot in spots]
 
 
+def light(job):
+    """The renderer and the lamps, which are the same for every camera."""
+    scene = bpy.context.scene
+    try:
+        scene.render.engine = "BLENDER_EEVEE_NEXT"
+    except TypeError:
+        scene.render.engine = "BLENDER_EEVEE"
+    if hasattr(scene, "eevee"):
+        scene.eevee.taa_render_samples = job["samples"]
+        scene.eevee.shadow_step_count = job["shadow_steps"]
+    render = scene.render
+    # Without this every picture uploads the whole figure again, also the parts that have not moved.
+    render.use_persistent_data = True
+    render.resolution_percentage = 100
+    render.film_transparent = True
+    # These pictures are read once and deleted, so packing them tightly would only cost time.
+    render.image_settings.file_format = "TIFF"
+    render.image_settings.color_mode = "RGBA"
+    render.image_settings.color_depth = "8"
+    render.image_settings.tiff_codec = "PACKBITS"
+    # The painted colors come out as they are. The default filmic curve greys them.
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.look = "None"
+    world = bpy.data.worlds.new("Sprites")
+    world.use_nodes = True
+    sky = world.node_tree.nodes["Background"]
+    sky.inputs[0].default_value = (*job["light"]["sky"]["color"], 1.0)
+    sky.inputs[1].default_value = job["light"]["sky"]["strength"]
+    scene.world = world
+    for lamp in job["light"]["suns"]:
+        data = bpy.data.lights.new("Sun", "SUN")
+        data.energy, data.color, data.angle = lamp["strength"], lamp["color"], math.radians(6)
+        sun = bpy.data.objects.new("Sun", data)
+        scene.collection.objects.link(sun)
+        sun.rotation_euler = (-Vector(lamp["towards"])).to_track_quat("-Z", "Y").to_euler()
+
+
 class Stage:
-    """The camera, the lamps and a copy of the figure for every cell of the picture."""
+    """One camera and a copy of the figure for every cell of its picture."""
 
     def __init__(self, job, figure):
         self.job, self.figure, self.turns, self.pixels = job, figure, job["turns"], job["pixels"]
         self.needs = (0, 0, 0)
         self.scene = scene = bpy.context.scene
-        try:
-            scene.render.engine = "BLENDER_EEVEE_NEXT"
-        except TypeError:
-            scene.render.engine = "BLENDER_EEVEE"
-        if hasattr(scene, "eevee"):
-            scene.eevee.taa_render_samples = job["samples"]
-            scene.eevee.shadow_step_count = job["shadow_steps"]
-        render = scene.render
-        # Without this every picture uploads the whole figure again, also the parts that have not moved.
-        render.use_persistent_data = True
-        render.resolution_percentage = 100
-        render.film_transparent = True
-        # These pictures are read once and deleted, so packing them tightly would only cost time.
-        render.image_settings.file_format = "TIFF"
-        render.image_settings.color_mode = "RGBA"
-        render.image_settings.color_depth = "8"
-        render.image_settings.tiff_codec = "PACKBITS"
-        # The painted colors come out as they are. The default filmic curve greys them.
-        scene.view_settings.view_transform = "Standard"
-        scene.view_settings.look = "None"
-        world = bpy.data.worlds.new("Sprites")
-        world.use_nodes = True
-        sky = world.node_tree.nodes["Background"]
-        sky.inputs[0].default_value = (*job["light"]["sky"]["color"], 1.0)
-        sky.inputs[1].default_value = job["light"]["sky"]["strength"]
-        scene.world = world
-        for lamp in job["light"]["suns"]:
-            data = bpy.data.lights.new("Sun", "SUN")
-            data.energy, data.color, data.angle = lamp["strength"], lamp["color"], math.radians(6)
-            light = bpy.data.objects.new("Sun", data)
-            scene.collection.objects.link(light)
-            light.rotation_euler = (-Vector(lamp["towards"])).to_track_quat("-Z", "Y").to_euler()
         tilt = math.radians(job["elevation"])
         # The camera's own axes. The last one points back at it.
         self.right, self.above = Vector((1.0, 0.0, 0.0)), Vector((0.0, math.sin(tilt), math.cos(tilt)))
@@ -223,13 +267,18 @@ class Stage:
         camera = bpy.data.objects.new("Sprites", data)
         scene.collection.objects.link(camera)
         camera.rotation_euler = (-self.back).to_track_quat("-Z", "Y").to_euler()
-        scene.camera = camera
+        self.camera = camera
         self.copies = []
         for _ in self.turns:
             copy = bpy.data.objects.new("Copy", None)
             copy.instance_type, copy.instance_collection = "COLLECTION", figure
             scene.collection.objects.link(copy)
             self.copies.append(copy)
+
+    def leave(self):
+        """Another camera is next, and it would see these copies."""
+        for copy in self.copies:
+            copy.hide_render = True
 
     def seen(self, points):
         """Metres right of and above the feet as the camera sees them, for every direction the figure turns to."""
@@ -293,7 +342,8 @@ class Stage:
         points = self.points()
         (width, height), feet = self.cell(points)
         eye = (feet[1] - height / 2) / self.pixels
-        self.scene.camera.location = self.above * eye + self.back * 100.0
+        self.scene.camera = self.camera
+        self.camera.location = self.above * eye + self.back * 100.0
         several, groups = self.groups(points, (width, height), eye)
         found = {}
         for number, group in enumerate(groups):
@@ -311,7 +361,7 @@ class Stage:
                 found[turn] = [file.name, column * width, row * height, width, height, *feet]
             render = self.scene.render
             render.resolution_x, render.resolution_y = columns * width, rows * height
-            view = self.scene.camera.data
+            view = self.camera.data
             view.ortho_scale = max(columns * width, rows * height) / self.pixels
             view.clip_end = 400.0 + max(depth for *_, depth in group.values())
             render.filepath = str(file)
@@ -322,19 +372,27 @@ class Stage:
 def main(folder):
     job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
     figure, ground = load(folder / "model.glb")
-    stage = Stage(job, figure)
+    light(job)
+    stages = {}
     hips, bow, weapon = where("body"), where("bow"), tip("weapon")
     frames, launch, tips = {}, {}, {}
     trail = Trail(job["trail"], figure) if job.get("trail") else None
+    marks, masks = Marks(job["masks"], figure) if job.get("masks") else None, {}
     solid = [o for o in figure.objects if o.type == "MESH"]
 
-    def marked(point):
-        return {turn: [round(v, 4) for v in place] for turn, place in zip(job["turns"], stage.seen(point).tolist())}
+    def marked(stage, point):
+        return {turn: [round(v, 4) for v in place] for turn, place in zip(stage.turns, stage.seen(point).tolist())}
 
     if trail:
         trail.follow(job["sheets"], ground)
     for sheet in job["sheets"]:
-        moments, stage.needs = frames.setdefault(sheet["name"], []), (0, 0, 0)
+        for other in stages.values():
+            other.leave()
+        view = sheet.get("view")
+        if (name := json.dumps(view)) not in stages:
+            stages[name] = Stage({**job, **view} if view else job, figure)
+        stage, moments = stages[name], frames.setdefault(sheet["name"], [])
+        stage.needs = (0, 0, 0)
         for index, time in enumerate(sheet["times"]):
             path = folder / "frames" / f"{sheet['name']}_{index:03}"
             ground.location = (0.0, 0.0, 0.0)
@@ -345,9 +403,13 @@ def main(folder):
             if index == sheet["contact"]:
                 # Where the arrow leaves, or the far end of the weapon when its blow lands or its spell goes out.
                 if bow and sheet["action"] == "shoot":
-                    launch[sheet["name"]] = marked(bow())
+                    launch[sheet["name"]] = marked(stage, bow())
                 elif weapon and sheet["action"] == "swing":
-                    tips[sheet["name"]] = marked(weapon[0].matrix_world @ weapon[1])
+                    tips[sheet["name"]] = marked(stage, weapon[0].matrix_world @ weapon[1])
+            if marks:
+                marks.show(True)
+                masks.setdefault(sheet["name"], []).append(stage.shoot(path.with_name(path.name + "_mask")))
+                marks.show(False)
             if trail and (strip := trail.strip(sheet, time)):
                 # Pictures of their own, so the figure keeps its outline and still covers what is behind it.
                 for thing in solid:
@@ -358,7 +420,7 @@ def main(folder):
                 bpy.data.objects.remove(strip, do_unlink=True)
             moments.append(pictures)
     (folder / "rendered.json").write_text(
-        json.dumps({"blender": bpy.app.version_string, "frames": frames, "launch_m": launch, "tip_m": tips}), encoding="utf-8")
+        json.dumps({"blender": bpy.app.version_string, "frames": frames, "masks": masks, "launch_m": launch, "tip_m": tips}), encoding="utf-8")
 
 
 main(Path(sys.argv[sys.argv.index("--") + 1]))

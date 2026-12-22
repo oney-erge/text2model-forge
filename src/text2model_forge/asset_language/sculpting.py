@@ -96,8 +96,11 @@ def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[
             f"{looks}. One single bow alone, seen exactly from the side, standing perfectly upright, its curved limbs on the left and one thin "
             f"straight string on the right, centered with a margin on every side. {style}. Soft even light, no arrow, no hand, {ground}", key)
     if kind in ("held", "object"):
+        # Something flat cannot stand upright. Asked for both, the model plants a pole in the middle of it. A word for the ground gets it painted.
+        lies = kind == "object" and piece.picture.view == "above"
+        angle = "lying flat, seen from in front and a little above, so it is wider than it is high" if lies else "straight front view, standing perfectly vertical"
         return (
-            f"{looks}. One single object alone, straight front view, standing perfectly vertical, centered with a margin on every side. "
+            f"{looks}. One single object alone, {angle}, centered with a margin on every side. "
             f"{style}. Soft even light, no hand, {ground}", key)
     angle = "straight front view, symmetrical perspective" if "front" in views else "seen from high above so that its upper surfaces show"
     return (

@@ -90,18 +90,19 @@ class Picture(StrictModel):
     seed: Annotated[int, Field(ge=0, lt=2**32, strict=True)] = 42
     turn: Annotated[StrictFloat, Field(ge=-180, le=180, allow_inf_nan=False)] | None = Field(
         None, description="Degrees the finished object leans to the right. Things are drawn upright; a sword fills a square better at a slant")
+    view: Literal["above"] | None = Field(
+        None, description="above: the object lies on the ground, like a trap or a puddle, and is seen from in front and above. Upright and from the front if omitted")
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
-        data = handler(self)
-        if self.turn is None:
-            data.pop("turn", None)
-        return data
+        return {name: value for name, value in handler(self).items() if value is not None}
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         if self.turn is not None and self.use != "object":
             raise ValueError("only an object can be turned. The other pictures fill their page")
+        if self.view is not None and (self.use != "object" or self.turn is not None):
+            raise ValueError("only an object can be seen from above, and it lies on the ground, so it is not turned")
         return self
 
 
@@ -404,6 +405,14 @@ class Sheet(StrictModel):
     fps: Annotated[StrictFloat, Field(gt=0, le=120, allow_inf_nan=False)]
     loop: bool = False
     contact: Annotated[int, Field(ge=1, le=62, strict=True)] | None = None
+    view: Camera | None = Field(None, description="A camera of its own, for a page that shows the figure large. The program's camera if omitted")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.view is None:
+            data.pop("view", None)
+        return data
 
     @model_validator(mode="after")
     def in_range(self) -> Self:
@@ -438,6 +447,13 @@ class Trail(StrictModel):
     paint: Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
     seconds: Annotated[StrictFloat, Field(ge=0.02, le=0.5, allow_inf_nan=False)] = Field(0.09, description="How long it hangs in the air")
     strength: Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)] = Field(0.7, description="How little shows through it")
+
+
+class Mask(StrictModel):
+    """Marks parts of a figure in one color of a second sheet, so that a game can color what somebody wears without a drawing of its own."""
+
+    channel: Literal["red", "green", "blue"]
+    parts: list[Id] = Field(min_length=1, max_length=16)
 
 
 class Light(StrictModel):
@@ -487,6 +503,7 @@ class Program(StrictModel):
     stance: Id | None = Field(None, description="How an armed figure stands and walks. The kit's own carriage if omitted")
     temper: Temper | None = Field(None, description="How it moves in everything it does")
     trail: Trail | None = None
+    masks: list[Mask] = Field(default_factory=list, max_length=3)
     facts: list[Text] = Field(default_factory=list, max_length=8, description="What every drawing has to show")
     parts: list[Piece] = Field(min_length=1, max_length=64)
     phases: list[Phase] = Field(default_factory=list, max_length=16)
@@ -518,6 +535,8 @@ class Program(StrictModel):
         for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "temper", "trail"):
             if getattr(self, name) is None:
                 data.pop(name, None)
+        if not self.masks:
+            data.pop("masks", None)
         if not self.facts:
             data.pop("facts", None)
         if not self.places:
@@ -578,6 +597,11 @@ class Program(StrictModel):
                     raise ValueError(f"a frame is cut from parts with a picture surface line, not {name}")
         if self.sheets and not self.camera:
             raise ValueError("sheets need a camera")
+        marked = [name for mask in self.masks for name in mask.parts]
+        if len({m.channel for m in self.masks}) != len(self.masks) or len(set(marked)) != len(marked):
+            raise ValueError("every color of a mask is used once, and a part has one color")
+        if unknown := sorted(set(marked) - set(parts)):
+            raise ValueError(f"a mask names an unknown part: {', '.join(unknown)}")
         if len({s.id for s in self.sheets}) != len(self.sheets) or any(s.phase not in phase_ids for s in self.sheets):
             raise ValueError("every sheet needs its own name and an existing phase")
         for s in self.phases:

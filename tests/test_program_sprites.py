@@ -114,10 +114,10 @@ import json, math, sys
 from pathlib import Path
 from PIL import Image, ImageDraw
 folder = Path(sys.argv[-1]); job = json.loads((folder / "job.json").read_text())
-(across, down), turns, frames = (4, 2), list(job["turns"]), {}
+(across, down), turns, frames, masks = (4, 2), list(job["turns"]), {}, {}
 def view(i):
     # The size of one direction and its feet. Without a size of its own every moment here has another one.
-    if "size" in job:
+    if job["size"]:
         (w, h), up = job["size"], job["up"] * math.cos(math.radians(job["elevation"])) * job["pixels"]
         return w, h, w / 2, h / 2 + up
     return 120 + 20 * i, 180 + 10 * i, 60 + 10 * i, 130 + 10 * i
@@ -128,21 +128,27 @@ def shoot(name, box, paint, w, h, *feet):
     for i, turn in enumerate(turns):
         own = i == len(turns) - 1
         x, y = (0, 0) if own else (i % across * w, i // across * h)
-        ImageDraw.Draw(alone if own else together).rectangle([v + (x, y)[k % 2] for k, v in enumerate(box)], fill=(*paint, 128) if len(name) > 12 else (90, 90, 200 + i, 255))
+        ImageDraw.Draw(alone if own else together).rectangle([v + (x, y)[k % 2] for k, v in enumerate(box)], fill=(*paint, 255 if "mask" in name else 128) if paint else (90, 90, 200 + i, 255))
         found[turn] = [name + "_1.tif" if own else name + "_0.tif", x, y, w, h, *feet]
     together.save(folder / "frames" / (name + "_0.tif")); alone.save(folder / "frames" / (name + "_1.tif"))
     return found
-for sheet in job["sheets"]:
+whole = job
+for sheet in whole["sheets"]:
     frames[sheet["name"]] = []
+    job = {**whole, **sheet.get("view", {})}
+    turns = list(job["turns"])
     for i in range(len(sheet["times"])):
         name = f"{sheet['name']}_{i:03}"
         w, h, x, y = view(i)
         foot = round(y)
         pictures = [shoot(name, (w // 2 - 20, foot - 80, w // 2 + 20, foot), None, w, h, x, y)]
+        if "masks" in job:
+            # The upper half of the figure is marked.
+            masks.setdefault(sheet["name"], []).append(shoot(name + "_mask", (w // 2 - 20, foot - 80, w // 2 + 20, foot - 40), (255, 0, 0), w, h, x, y))
         if "swing" in sheet and i == sheet["contact"]:
             pictures.append(shoot(name + "_trail", (w // 2 + 40, foot - 40, w // 2 + 60, foot - 32), (255, 220, 120), w, h, x, y))
         frames[sheet["name"]].append(pictures)
-(folder / "rendered.json").write_text(json.dumps({"blender": "test", "frames": frames, "launch_m": {}, "tip_m": {"attack": {t: [0.1, 1.2] for t in turns}}}))
+(folder / "rendered.json").write_text(json.dumps({"blender": "test", "frames": frames, "masks": masks, "launch_m": {}, "tip_m": {"attack": {t: [0.1, 1.2] for t in whole["turns"]}}}))
 """
 
 
@@ -220,7 +226,7 @@ def test_a_camera_without_a_size_fits_every_action(tmp_path, blender):
     data, report = biped.preview(program)
     spriting.sprites(program, data, report, tmp_path / "s", blender="blender")
     job = json.loads((tmp_path / "s" / "job.json").read_text())
-    assert "size" not in job and "up" not in job and job["room"] > job["grow"] / 2
+    assert job["size"] is None and job["room"] > job["grow"] / 2
     # Every moment has a view of its own size here, and the feet still stand in one place.
     for entry in json.loads((tmp_path / "s" / "sprites.json").read_text())["sheets"]:
         with Image.open(tmp_path / "s" / entry["file"]) as sheet:
@@ -245,6 +251,49 @@ def test_a_blade_leaves_a_streak_without_an_outline(tmp_path, blender):
     yellow = (np.abs(pixels - (255, 220, 120, 128)).max(axis=2) < 6)
     shown = {i for i, (x, y, width, height, *_) in enumerate(attack["cells"]) if yellow[y:y + height, x:x + width].any()}
     assert shown == {4} and yellow.sum() > 10
+
+
+def test_one_sheet_can_have_a_camera_of_its_own(tmp_path, blender):
+    """A page where a player dresses one soldier shows him from the front and five times as large as the battlefield does."""
+    program = parse(BASE + VIEWS + "sheet page idle 3 6 loop\nview page 8 200 directions 1\n")
+    assert parse(expanded_source(program)) == program and "view" not in parse(BASE + VIEWS).model_dump()["sheets"][0]
+    for wrong in ("view page 8 200\n", "sheet page idle 3 6\nview page 8 200\nview page 8 300\n"):
+        with pytest.raises(ValueError, match="preceding sheet"):
+            parse(BASE + VIEWS + wrong)
+    data, report = biped.preview(program)
+    spriting.sprites(program, data, report, tmp_path / "s", blender="blender")
+    job = json.loads((tmp_path / "s" / "job.json").read_text())
+    assert job["pixels"] == 80 and [s["name"] for s in job["sheets"] if "view" in s] == ["page"]
+    assert (job["sheets"][-1]["view"]["pixels"], job["sheets"][-1]["view"]["turns"]) == (400, {"south": 0})
+    made = json.loads((tmp_path / "s" / "sprites.json").read_text())
+    pages = [s for s in made["sheets"] if s["sheet"] == "page"]
+    assert [s["direction"] for s in pages] == ["south"] and (pages[0]["pixels_per_metre"], pages[0]["elevation"]) == (200, 8.0)
+    assert len(made["sheets"]) == 33 and made["pixels_per_metre"] == 40 and "elevation" not in made["sheets"][0]
+
+
+def test_masks_lie_where_their_frames_do(tmp_path, blender):
+    """A game that colors a sword by what it is worth needs to know which pixels are the sword."""
+    program = parse(BASE + "mask red weapon\nmask green head\n" + VIEWS)
+    assert parse(expanded_source(program)) == program and "masks" not in parse(BASE).model_dump()
+    # A piece of skin is part of the skin it hangs from. What is held is not, so it stays black unless it is named.
+    marked = spriting._masks(parse(BASE + "mask blue body\n" + VIEWS))["masks"]
+    assert marked == {"body": [0.0, 0.0, 1.0], "head": [0.0, 0.0, 1.0], "weapon": [0.0, 0.0, 0.0]}
+    # Several lines can add to one color, for example one in a shared file and one in the program.
+    assert parse(BASE + "mask blue body\nmask blue weapon\n") == parse(BASE + "mask blue body weapon\n")
+    for wrong, reason in (("mask red cape", "unknown part"), ("mask red", "expected mask"), ("mask red head\nmask blue head", "one color"), ("mask pink head", "red")):
+        with pytest.raises(ValueError, match=reason):
+            parse(BASE + wrong + "\n")
+    data, report = biped.preview(program)
+    spriting.sprites(program, data, report, tmp_path / "s", blender="blender")
+    made = json.loads((tmp_path / "s" / "sprites.json").read_text())
+    assert made["masks"] == {"red": ["weapon"], "green": ["head"]}
+    for entry in made["sheets"]:
+        with Image.open(tmp_path / "s" / entry["mask"]) as mask, Image.open(tmp_path / "s" / entry["file"]) as sheet:
+            assert mask.width < 0.6 * sheet.width and not any(side % 4 for side in mask.size)
+            red, solid = np.asarray(mask.convert("RGB").resize(sheet.size, Image.Resampling.NEAREST))[..., 0], np.asarray(sheet.convert("RGBA"))[..., 3]
+        for x, y, width, height, *_ in entry["cells"]:
+            mine, cell = red[y:y + height, x:x + width] > 128, solid[y:y + height, x:x + width] == 255
+            assert mine.sum() == pytest.approx(cell.sum() / 2, rel=0.2) and (mine & ~cell).sum() < 0.12 * cell.sum()
 
 
 @pytest.mark.parametrize(("size", "directions", "grid"), [

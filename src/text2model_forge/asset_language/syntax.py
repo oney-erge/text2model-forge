@@ -22,6 +22,7 @@ from .program import (
     Frame,
     Glow,
     Light,
+    Mask,
     Patch,
     Phase,
     Picture,
@@ -71,7 +72,7 @@ def _options(tokens, allowed):
     values = dict(zip(tokens[::2], tokens[1::2]))
     if extra := set(values) - set(allowed):
         raise ValueError(f"unknown option {', '.join(sorted(extra))}; use {', '.join(allowed)}")
-    return {k: int(v) if k in ("seed", "directions", "outline") else v if k in ("figure", "dress") else float(v) for k, v in values.items()}
+    return {k: int(v) if k in ("seed", "directions", "outline") else v if k in ("figure", "dress", "view") else float(v) for k, v in values.items()}
 
 
 def _sculpt(tokens) -> tuple[str, Sculpt]:
@@ -90,9 +91,9 @@ def _base(tokens) -> tuple[str, Base]:
 
 def _picture(tokens) -> tuple[str, Picture]:
     if len(tokens) < 4:
-        raise ValueError('expected picture PART surface|icon|scene|object|effect METRES "LOOKS" [seed N] [turn DEGREES]')
+        raise ValueError('expected picture PART surface|icon|scene|object|effect METRES "LOOKS" [seed N] [turn DEGREES] [view above]')
     part, use, size, looks, *options = tokens
-    return part, Picture(use=use, looks=looks, size=float(size), **_options(options, ("seed", "turn")))
+    return part, Picture(use=use, looks=looks, size=float(size), **_options(options, ("seed", "turn", "view")))
 
 
 def _scatter(tokens) -> Scatter:
@@ -170,6 +171,13 @@ def _glow(tokens) -> Glow:
 
 def _temper(tokens) -> Temper:
     return Temper(**_options(tokens, ("weight", "fury", "crouch")))
+
+
+def _mask(tokens, before: Mask | None = None) -> Mask:
+    """A shared file can mark the body and a program its own shield in the same color."""
+    if len(tokens) < 2:
+        raise ValueError("expected mask red|green|blue PART ...")
+    return Mask(channel=tokens[0], parts=[*(before.parts if before else ()), *tokens[1:]])
 
 
 def _trail(tokens) -> Trail:
@@ -285,6 +293,7 @@ def parse(text: str) -> Program:
     scatters = []
     camera = None
     sheets = []
+    masks = {}
     frames = []
     attacks = {}
     shared = {}
@@ -340,6 +349,14 @@ def parse(text: str) -> Program:
                 camera = _camera(args)
             elif op == "sheet":
                 sheets.append(_sheet(args))
+            elif op == "view":
+                name, *values = args
+                at = next((i for i, s in enumerate(sheets) if s.id == name and not s.view), None)
+                if at is None:
+                    raise ValueError("view needs a preceding sheet and can be declared only once")
+                sheets[at] = Sheet.model_validate({**sheets[at].model_dump(), "view": _camera(values).model_dump()})
+            elif op == "mask":
+                masks[args[0] if args else ""] = _mask(args, masks.get(args[0]) if args else None)
             elif op == "frame":
                 frames.append(_frame(args))
             elif op == "attack":
@@ -422,6 +439,7 @@ def parse(text: str) -> Program:
         anatomy=skeleton.build() if skeleton else None,
         tracks=tracks,
         **shared,
+        masks=[m.model_dump() for m in masks.values()],
         facts=facts,
         attacks=[a.model_dump() for a in attacks.values()],
         frames=[f.model_dump() for f in frames],
@@ -453,7 +471,7 @@ def _resolved(line: str, folder: Path) -> str:
 
 
 # What two lines have to share before one of them replaces the other. Of most kinds it is the first name.
-SAME = {"landmark": 2, "beat": 2, "track": 3} | dict.fromkeys((*OWN, "like"), 0) | dict.fromkeys(("must", "place", "scatter"), 99)
+SAME = {"landmark": 2, "beat": 2, "track": 3} | dict.fromkeys((*OWN, "like"), 0) | dict.fromkeys(("must", "mask", "place", "scatter"), 99)
 
 
 def _blocks(rows: list[str]) -> dict[tuple[str, ...], list[str]]:
@@ -557,6 +575,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         rows.append(line("glow", g.paint, "strength", g.strength, "reach", g.reach))
     if t := program.trail:
         rows.append(line("trail", t.paint, "seconds", t.seconds, "strength", t.strength))
+    rows.extend(line("mask", m.channel, *m.parts) for m in program.masks)
     rows.extend(line("must", "all", fact) for fact in program.facts)
     for part in program.parts:
         rows.append(line("part", part.id, part.kind, part.parent or "-", part.socket or "-", part.shape, part.paint))
@@ -567,7 +586,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
             rows.append(line("sculpt", part.id, s.size, s.looks, "seed", s.seed, "grip", s.grip, "roll", s.roll, *(("deep", s.deep) if s.deep else ())))
             rows.extend(line("landmark", part.id, name, *at) for name, at in part.landmarks.items())
         if s := part.picture:
-            rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed, *(("turn", s.turn) if s.turn is not None else ())))
+            rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed, *(w for name in ("turn", "view") if getattr(s, name) is not None for w in (name, getattr(s, name)))))
         if b := part.base:
             rows.append(line("base", part.id, b.looks, "seed", b.seed, "keep", b.keep, *(w for name in ("figure", "dress") if getattr(b, name) for w in (name, getattr(b, name)))))
         rows.extend(line("must", part.id, fact) for fact in part.facts)
@@ -600,11 +619,16 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         else:
             rows.extend(b["line"] for b in report["beats"])
     rows.extend(track.line() for track in program.tracks)
-    if c := program.camera:
-        view = [c.width, c.height, "up", c.up] if c.width else []
-        rows.append(line("camera", c.elevation, c.pixels, *view, "directions", c.directions, "outline", c.outline))
+
+    def seen(c):
+        return c.elevation, c.pixels, *([c.width, c.height, "up", c.up] if c.width else []), "directions", c.directions, "outline", c.outline
+
+    if program.camera:
+        rows.append(line("camera", *seen(program.camera)))
     for s in program.sheets:
         rows.append(line("sheet", s.id, s.phase, s.frames, s.fps, *(["loop"] if s.loop else ["contact", s.contact] if s.contact else [])))
+        if s.view:
+            rows.append(line("view", s.id, *seen(s.view)))
     text = "\n".join(rows)+"\n"
     parse(text)
     return text

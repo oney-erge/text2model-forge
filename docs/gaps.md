@@ -285,7 +285,24 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** 39 items for an inventory were drawn as `picture ... object`. Swords pointed down or came back as thin needles, a dark patch of their shadow hung on the tip, and a burning staff stood in front of an olive disc: the light of the fire on the green screen, too far from green for the key. Everything stood upright and left most of a square tile empty. Each game would have needed a script of its own for this.
 - **Done:** an object gets the checks a held weapon always had when its part names a shape. Its cutout leaves the painted shadow behind. Light and shade on the backdrop are found by what they have in common and not by their color: they fade in without an edge, and a painted object has one. The first version of this also ate a dark sleeve and a cloak, whose even cloth touched the cut in one pixel. Now a patch only counts as backdrop if most of it was cut away already. `turn DEGREES` leans the finished object. Tests: `test_an_object_is_cut_out_ready_to_show`, `test_firelight_on_the_backdrop_does_not_become_a_disc`.
-- **Still open:** glow seen through a closed frame, such as the bars of a lantern, stays. Drawings of bodies and held things still use the older test for a glow by its hue.
+- **Still open:** glow seen through a closed frame, such as the bars of a lantern, stays. Drawings of bodies and held things still use the older test for a glow by its hue. A wide row of painted flames over a puddle came out with bright green rims in most tries. The cut removes the glow behind a flame but not the narrow gaps between two. Fire that shows what is behind it belongs in a `picture ... effect`.
+
+### G48. A thing that lies on the ground was asked to stand
+
+**Status: Closed.**
+
+- **Seen:** four field works for a road were drawn as `picture ... object`. Spikes and a pit kept coming back with a tall pole in the middle, however the words were changed. The engine added "straight front view, standing perfectly vertical" to every object. A flat thing cannot do that, so the model drew something that can.
+- **Done:** `picture PART object ... view above` asks for a thing that lies flat, seen from in front and a little above. The words do not name the ground, because then the model paints some around it. Everything else is drawn as before. Test: `test_what_lies_on_the_ground_is_not_asked_to_stand`.
+- **Checked** by eye: no pole in the drawings of planks with spikes, a pit and spilled oil, each with one to several seeds.
+
+### G49. A game could not show what a figure wears
+
+**Status: Closed for color. Open for shape.**
+
+- **Seen:** in a game with loot, a better sword or helmet should show on its owner. A sheet is one flat picture, so the only way was to render every fighter again for every piece of equipment.
+- **Done:** `mask red weapon`, `mask green head` and `mask blue body shield` write a second, smaller sheet with the same layout that says how much of each pixel belongs to those parts. A game multiplies its own color or glow with it. The mask is rendered from the same pose, so it is exact in every frame and direction, also where a shield covers half a sword. A region of a sculpted body, such as its head, follows the weights of the skin. Code: `Marks` in `render_program_sprites.py`, `_masks` and `_pack_mask` in `spriting.py`. Test: `test_masks_lie_where_their_frames_do`.
+- **Done as well:** `view SHEET ELEVATION PIXELS` gives one sheet a camera of its own, so the page where a player dresses a soldier shows the same armed figure large and from the front, with its masks. Test: `test_one_sheet_can_have_a_camera_of_its_own`.
+- **Still open:** another shape of a sword still needs a sheet of its own. Rendering what is held apart from its owner, with the depth of both, would let a game combine any weapon with any body.
 
 ### G46. A cast shadow became a hook beside the foot of a weapon
 

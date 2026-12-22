@@ -253,7 +253,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `must all "FACT"` | The same for every drawing of the program. In an included file it holds for the whole set, for example that nothing modern is in it. |
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest` |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
-| `picture PART icon METRES "WORDS"`, `scene`, `object [turn DEGREES]` | A square painting, a tall painting that fills a phone's page, or one thing cut out. All stop at the drawing. An `object` leaves the shadow and the glow behind that were painted on its backdrop. A shape name on its part, such as `sword` or `bow`, gets it the same checks as a weapon in a hand. `turn DEGREES` lets it lean to the right, so that a long thing fills a square. |
+| `picture PART icon METRES "WORDS"`, `scene`, `object [turn DEGREES] [view above]` | A square painting, a tall painting that fills a phone's page, or one thing cut out. All stop at the drawing. An `object` leaves the shadow and the glow behind that were painted on its backdrop. A shape name on its part, such as `sword` or `bow`, gets it the same checks as a weapon in a hand. `turn DEGREES` lets it lean to the right, so that a long thing fills a square. `view above` is for what lies on the ground, such as a trap or a puddle. Everything else is drawn upright and from the front. |
 | `picture PART effect METRES "WORDS"` | Fire, lightning, smoke or a shock wave. It is drawn on black and its brightness becomes its opacity, so it glows over whatever is behind it. The middle of the picture is the middle of the effect. |
 | `place PART X Z [TURN] [SCALE]` | One copy of a set piece at that spot |
 | `scatter PART COUNT NEAR FAR [SCALE]` | Copies along both sides of the road, between two distances from its edge. They keep clear of everything that was placed and do not hide it from the `camera`. |
@@ -320,8 +320,10 @@ python -m text2model_forge program sprites examples/asset-language/sculpt/sentin
 | `up METRES` | Height of the point in the middle of such a view |
 | `directions 1`, `4` or `8` | South faces the camera, north shows the back. The figure turns and the light stays, so every direction is lit alike. |
 | `outline PIXELS` | A dark rim around the silhouette |
+| `mask red PART ...`, `green`, `blue` | Marks these parts in one color of a second sheet. A game can then color the sword, the helmet or the armour of a figure by what it wears. A piece of skin, such as `head`, is a part here too, and what is not named stays black. Lines of one color add up, so a shared file can mark every `body` and a program its own `shield`. |
 | `sheet NAME PHASE FRAMES FPS [loop]` | One action. A walk is drawn as one closed cycle from its middle. |
 | `contact FRAME` | The frame, counted from 0, on which the blow lands or the arrow leaves |
+| `view SHEET ELEVATION PIXELS [directions N]` | A camera of its own for one sheet, for example a large breathing figure for the page where a player dresses it |
 
 While you work on one motion, add `--only attack` (it can be repeated). Only that action is rendered, and `look.png` shows it with one row for each direction and one column for each frame. `sprites.json` then names the other actions under `missing`, so a half-finished set is not mistaken for a whole one.
 
@@ -336,6 +338,8 @@ python -m text2model_forge program compare "$work/sprites/knight" "$work/sprites
 `compare.png` shows them side by side at their true sizes on the same ground. `compare.json` gives lightness, contrast, colour strength, fine detail and the share of head and shoulders for each, and names those that fall outside the rest.
 
 The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with rates, contact frames and, for a shot, where the arrow leaves (`launch_m`), or for a blow where the far end of the weapon is as it lands (`tip_m`). `cells` lists every frame of a sheet as left, top, width, height and the point on the ground under the figure, all in pixels. The first two are from the corner of the sheet, the point is from the corner of the cell. Every frame is cut to what it shows, so draw it at its own point. A program without `sheet` lines, such as a set, gives one still picture. For a set, `placed` lists where each `place` and `scatter` copy is in that picture, foot and top in pixels, so a game can light the lamps you drew. A figure that leaves a view of a fixed size stops the command with a message, so nothing is cut off without notice.
+
+With `mask` lines every sheet has a mask in `masks/`, named under `mask`. It is laid out like its sheet at half the size (`sprites.mask_scale`), so the same texture coordinates find a frame and its mask. Red, green and blue are shares of a pixel from 0 to 1, not colors: read the file as linear data.
 
 ## The editable character
 

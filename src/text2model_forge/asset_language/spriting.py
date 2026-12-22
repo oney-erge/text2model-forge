@@ -1,8 +1,9 @@
 """Turn a compiled kit program into game sprites: directional frames, packed sheets and one manifest.
 
 The program says what to show. `camera` fixes the angle and the scale, and each `sheet` line names a phase, a
-frame count and a rate. The camera and the lights never move. The figure turns, so every direction is lit from
-the same side of the screen, and one scale for all programs keeps their relative sizes true. A program without
+frame count and a rate. A `view` line gives one sheet a camera of its own. The camera and the lights never move. The
+figure turns, so every direction is lit from the same side of the screen, and one scale for all programs keeps their
+relative sizes true. A program without
 sheets, such as a set, gives one still picture for each direction.
 """
 
@@ -24,7 +25,7 @@ from PIL import Image, ImageFilter
 from ..paths import resource_root
 from ..settings import resolve_settings
 from .material import linear_rgb
-from .program import Program, Sheet
+from .program import Camera, Program, Sheet
 
 # Turned about the up axis by this many degrees, a figure faces that way. South faces the camera.
 YAW = {"south": 0, "southeast": 45, "east": 90, "northeast": 135, "north": 180, "northwest": -135, "west": -90, "southwest": -45}
@@ -79,6 +80,14 @@ def plan(program: Program, report: dict) -> list[dict]:
     return out
 
 
+def _seen(camera: Camera, grow: int, largest: int) -> dict:
+    """What Blender needs to know about a camera. Without a size the picture fits the figure."""
+    size = [grow * 2 * round(m * camera.pixels / 2) for m in (camera.width, camera.height)] if camera.width else None
+    if size and max(size) > largest:
+        raise ValueError("the picture is too large; use fewer pixels per metre or a smaller view")
+    return {"size": size, "up": camera.up, "pixels": camera.pixels * grow, "elevation": camera.elevation, "room": camera.outline + 3, "turns": {name: YAW[name] for name in TURNS[camera.directions]}}
+
+
 def _lamps(program: Program, settings) -> dict:
     """The lamps of the program's mood. Without a light line it is day."""
     mood, strength = (program.light.mood, program.light.strength) if program.light else ("day", 1.0)
@@ -93,6 +102,20 @@ def _trail(program: Program) -> dict:
         return {}
     parts = [p.id for p in program.parts if p.kind == "rigid_held" and p.id != "bow"]
     return {"trail": {"parts": parts, "color": linear_rgb(program.trail.paint), "seconds": program.trail.seconds, "strength": program.trail.strength}}
+
+
+def _masks(program: Program) -> dict:
+    """The color that marks each part. A piece of skin takes that of the skin it belongs to; what is held and not named stays black."""
+    if not program.masks:
+        return {}
+    named = {name: [float(mask.channel == color) for color in ("red", "green", "blue")] for mask in program.masks for name in mask.parts}
+    parts = {part.id: part for part in program.parts}
+
+    def color(part):
+        whole = parts.get(part.parent) if part.kind == "skin" else None
+        return named.get(part.id) or (color(whole) if whole else [0.0, 0.0, 0.0])
+
+    return {"masks": {part.id: color(part) for part in program.parts}}
 
 
 def _canvas(cells: list[list]) -> tuple[int, int, int, int]:
@@ -168,6 +191,15 @@ def pack(frames: list[Image.Image], pivot: tuple[float, float], limits: tuple[in
     }
 
 
+def _pack_mask(frames: list[Image.Image], facts: dict, pivot: tuple[float, float], scale: float) -> Image.Image:
+    """The masks of a sheet, laid out like the sheet itself, so the same coordinates find a frame and its mask."""
+    sheet = Image.new("RGB", tuple(facts["size"]))
+    for frame, (x, y, width, height, *foot) in zip(frames, facts["cells"]):
+        left, top = (round(a - b) for a, b in zip(pivot, foot))
+        sheet.paste(frame.crop((left, top, left + width, top + height)), (x, y))
+    return sheet.resize([4 * math.ceil(side * scale / 4) for side in sheet.size], Image.Resampling.BOX)
+
+
 def _placed(report: dict, camera, pivot: tuple[float, float], yaw: float) -> dict:
     """Where every set piece of a scene is in the picture: its foot and its top, in pixels from the top left corner."""
     turn, tilt = math.radians(yaw), math.radians(camera.elevation)
@@ -224,23 +256,18 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     if out.exists() and any(out.iterdir()) and not ours:
         raise ValueError(f"{out} holds other files; use a new folder")
     grow = settings.get("sprites.supersample")
-    largest, view = settings.get("sprites.largest_render"), {}
-    if camera.width:
-        size = [grow * 2 * round(m * camera.pixels / 2) for m in (camera.width, camera.height)]
-        if max(size) > largest:
-            raise ValueError("the picture is too large; use fewer pixels per metre or a smaller view")
-        view = {"size": size, "up": camera.up}
+    largest, own = settings.get("sprites.largest_render"), {s.id: s.view for s in program.sheets if s.view}
+    seen_by = _seen(camera, grow, largest)
+    job = [{**entry, "view": _seen(own[entry["name"]], grow, largest)} if entry["name"] in own else entry for entry in job]
     out.mkdir(parents=True, exist_ok=True)
     manifest.unlink(missing_ok=True)
     shutil.rmtree(out / "frames", ignore_errors=True)
-    for old in out.glob("sheets/*.png"):
+    for old in (*out.glob("sheets/*.png"), *out.glob("masks/*.png")):
         old.unlink()
     (out / "model.glb").write_bytes(model)
     (out / "model.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    turns, light = TURNS[camera.directions], _lamps(program, settings)
     (out / "job.json").write_text(json.dumps({
-        **view, "pixels": camera.pixels * grow, "elevation": camera.elevation, "grow": grow, "room": camera.outline + 3,
-        "largest": largest, "most": settings.get("sprites.picture_pixels"), "samples": settings.get("sprites.samples"), "shadow_steps": settings.get("sprites.shadow_steps"), "light": light, "turns": {name: YAW[name] for name in turns}, **_trail(program), "sheets": job,
+        **seen_by, "grow": grow, "largest": largest, "most": settings.get("sprites.picture_pixels"), "samples": settings.get("sprites.samples"), "shadow_steps": settings.get("sprites.shadow_steps"), "light": _lamps(program, settings), **_trail(program), **_masks(program), "sheets": job,
     }, indent=2) + "\n", encoding="utf-8")
     from .build_review import _blender
 
@@ -260,12 +287,14 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     seen = json.loads((out / "rendered.json").read_text(encoding="utf-8"))
     limits = (settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet"))
     (out / "sheets").mkdir(exist_ok=True)
+    if program.masks:
+        (out / "masks").mkdir(exist_ok=True)
 
-    def finish(pictures, canvas):
-        """One moment from every direction. A streak is a second picture, with the same directions in it."""
+    def finish(pictures, canvas, camera, marks=None):
+        """One moment from every direction. A streak is a second picture, with the same directions in it. `marks` is the picture of its masks."""
         files, (left, above, right, below) = {}, canvas
         size = round((left + right) / grow), round((above + below) / grow)
-        for name in {name for cells in pictures for name, *_ in cells.values()}:
+        for name in {name for cells in (*pictures, marks or {}) for name, *_ in cells.values()}:
             with Image.open(out / "frames" / name) as image:
                 files[name] = image.convert("RGBA")
 
@@ -275,9 +304,15 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
             edges = [round(v) for v in (feet[0] - left, feet[1] - above, feet[0] + right, feet[1] + below)]
             return cell if edges == [0, 0, width, height] else cell.crop(edges)
 
-        return {turn: _finish([cut(*cells[turn]) for cells in pictures], size, camera.outline) for turn in turns}
+        def marked(turn):
+            """How much of each pixel belongs to the parts of a color. Where nothing is, it is black."""
+            shown = cut(*marks[turn])
+            return Image.composite(shown.convert("RGB"), Image.new("RGB", shown.size), shown.getchannel("A")).resize(size, Image.Resampling.BOX)
 
-    def sheet(entry, turn, frames, canvas):
+        return {turn: (_finish([cut(*cells[turn]) for cells in pictures], size, camera.outline), marked(turn) if marks else None) for turn in TURNS[camera.directions]}
+
+    def sheet(entry, turn, frames, canvas, camera):
+        frames, marks = zip(*frames)
         # The point on the ground under the figure, from the top left corner of a frame.
         pivot = canvas[0] / grow, canvas[1] / grow
         name = f"sheets/{entry['name']}_{turn}.png"
@@ -287,24 +322,27 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
             image = frames[0]
             facts = {"size": list(image.size), "cells": [[0, 0, *image.size, *(round(p, 3) for p in pivot)]], **_placed(report, camera, pivot, YAW[turn])}
         image.save(out / name, optimize=True)
+        if program.masks:
+            facts["mask"] = f"masks/{entry['name']}_{turn}.png"
+            _pack_mask(marks, facts, pivot, settings.get("sprites.mask_scale")).save(out / facts["mask"], optimize=True)
         return {
             "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
-            "contact": entry["contact"], **facts, **{key: seen[key][entry["name"]][turn] for key in ("launch_m", "tip_m") if entry["name"] in seen.get(key, {})},
+            "contact": entry["contact"], **({"pixels_per_metre": camera.pixels, "elevation": camera.elevation} if entry["name"] in own else {}), **facts, **{key: seen[key][entry["name"]][turn] for key in ("launch_m", "tip_m") if entry["name"] in seen.get(key, {})},
         }
 
     # Pillow lets go of the interpreter while it shrinks and compresses, so threads are enough.
     sheets = []
     with ThreadPoolExecutor() as pool:
         for entry in job:
-            shown = seen["frames"][entry["name"]]
+            shown, eye = seen["frames"][entry["name"]], own.get(entry["name"], camera)
             canvas = _canvas([cell for pictures in shown for cells in pictures for cell in cells.values()])
-            moments = list(pool.map(lambda pictures: finish(pictures, canvas), shown))  # noqa: B023
-            sheets += pool.map(lambda turn: sheet(entry, turn, [moment[turn] for moment in moments], canvas), turns)  # noqa: B023
+            moments = list(pool.map(lambda pictures, marks: finish(pictures, canvas, eye, marks), shown, seen.get("masks", {}).get(entry["name"], [None] * len(shown))))  # noqa: B023
+            sheets += pool.map(lambda turn: sheet(entry, turn, [moment[turn] for moment in moments], canvas, eye), TURNS[eye.directions])  # noqa: B023
     result = {
         "schema_version": 2, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(),
         "status": "needs_review", "blender": seen["blender"], "pixels_per_metre": camera.pixels, "elevation": camera.elevation,
         # Without the weapon, for a name plate or a health bar.
-        **(_body(report["joints"]) if "joints" in report else {}), **({"missing": missing} if missing else {}), "sheets": sheets,
+        **(_body(report["joints"]) if "joints" in report else {}), **({"masks": {m.channel: m.parts for m in program.masks}} if program.masks else {}), **({"missing": missing} if missing else {}), "sheets": sheets,
     }
     manifest.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     # The sheets hold every finished frame. The raw ones take hundreds of megabytes for one fighter.
