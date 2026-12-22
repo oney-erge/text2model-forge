@@ -51,6 +51,7 @@ period, minor versions may change experimental worker and UI contracts.
 - **Faster models on a small card.** The TripoSG worker keeps one model on the card at a time and follows the surface
   instead of searching around it. Finding the surface of a body takes 7 to 10 seconds instead of 32 to 266, the worker
   needs 3.5 GB of free memory instead of 5.4, and the meshes are the same.
+- **The picture fits the figure.** `camera ELEVATION PIXELS` needs no size any more, and a set can share the line.
 - **Faster sprites.** One picture now shows a figure from all its directions at once, so a fighter renders in about a
   third of the time. Sheets are packed in threads and only where a frame shows something. The sheets look the same.
 - Binding with volume weights takes seconds instead of minutes on the CPU (Dijkstra on the solid cells, equal results).

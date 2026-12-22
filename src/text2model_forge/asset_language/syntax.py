@@ -110,11 +110,16 @@ def _place(tokens) -> Place:
 
 
 def _camera(tokens) -> Camera:
-    if len(tokens) < 4:
-        raise ValueError("expected camera ELEVATION PIXELS_PER_METRE WIDTH HEIGHT [up METRES] [directions 1|4|8] [outline PIXELS]")
-    elevation, pixels, width, height, *options = tokens
-    return Camera(elevation=float(elevation), pixels=int(pixels), width=float(width), height=float(height),
-                  **_options(options, ("up", "directions", "outline")))
+    usage = "expected camera ELEVATION PIXELS_PER_METRE [WIDTH HEIGHT [up METRES]] [directions 1|4|8] [outline PIXELS]"
+    if len(tokens) < 2:
+        raise ValueError(usage)
+    elevation, pixels, *options = tokens
+    view = {}
+    if options and not options[0].isalpha():
+        if len(options) < 2:
+            raise ValueError(usage)
+        view = {"width": float(options[0]), "height": float(options[1])}
+    return Camera(elevation=float(elevation), pixels=int(pixels), **view, **_options(options[len(view):], ("up", "directions", "outline")))
 
 
 def _named(tokens, names, usage) -> dict[str, float]:
@@ -175,6 +180,7 @@ def _trail(tokens) -> Trail:
 
 SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "trail": _trail}
 ONCE = {"style", "setting", "dress", "stance", *SHARED}  # said once in a program
+OWN = ONCE | {"camera"}  # and what a program says itself wins over a line it includes
 
 
 def _attack(tokens) -> Attack:
@@ -440,7 +446,7 @@ def _included(text: str, folder: Path) -> str:
 
     What a program says about itself wins over what its set shares.
     """
-    rows, own = [], {line.split(None, 1)[0] for line in text.splitlines() if line.strip()} & ONCE
+    rows, own = [], {line.split(None, 1)[0] for line in text.splitlines() if line.strip()} & OWN
     for n, line in enumerate(text.splitlines(), 1):
         if line.split(None, 1)[:1] != ["include"]:
             rows.append(_resolved(line, folder))
@@ -538,7 +544,8 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
             rows.extend(b["line"] for b in report["beats"])
     rows.extend(track.line() for track in program.tracks)
     if c := program.camera:
-        rows.append(line("camera", c.elevation, c.pixels, c.width, c.height, "up", c.up, "directions", c.directions, "outline", c.outline))
+        view = [c.width, c.height, "up", c.up] if c.width else []
+        rows.append(line("camera", c.elevation, c.pixels, *view, "directions", c.directions, "outline", c.outline))
     for s in program.sheets:
         rows.append(line("sheet", s.id, s.phase, s.frames, s.fps, *(["loop"] if s.loop else ["contact", s.contact] if s.contact else [])))
     text = "\n".join(rows)+"\n"

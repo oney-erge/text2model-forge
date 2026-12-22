@@ -249,7 +249,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 **Status: Closed.**
 
 - **Seen:** a shared file said how a war band moves. When its goblin should be lighter on its feet, a second `temper` line was refused.
-- **Done:** what a program says about itself wins over what it includes. This holds for every line that is said once, such as `style`, `dress`, `tone`, `light`, `glow`, `stance`, `temper` and `trail`.
+- **Done:** what a program says about itself wins over what it includes. This holds for every line that is said once, such as `style`, `dress`, `tone`, `light`, `glow`, `stance`, `temper`, `trail` and `camera`.
 
 ### G33. A blow left nothing in the air
 
@@ -274,6 +274,14 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** a set piece was painted with its front drawing only. Under a camera 30 degrees above the ground the roofs of the gatehouse, the tops of its walls and the ends of turned fences were a blur of the colours around them. The model had also added a second pair of towers behind the drawn one.
 - **Done:** `sculpt` paints a set piece from the height of the program's `camera`, once for each way it is placed, on a picture of the model itself. It is the step that already painted the sides of a body ([G5](#g5-surfaces-neither-drawing-shows)), so it needs no new words. That picture has the camera's own view, so it is used for everything it shows, and the front drawing for the rest. `sculpt ... deep METRES` says how far a building goes back. Code: `views` in `sculpting.py`. Tests: `test_scenery.py`.
 - **Still open:** `deep` cuts, it does not reshape. A piece that is guessed too shallow stays shallow, and nothing measures the guess.
+
+### G38. Every figure needed a guess about the size of its picture
+
+**Status: Closed.**
+
+- **Seen:** the `camera` line gave the width and height of the view and the height of its middle. Nobody can know them before the figure has swung its weapon. Fifteen fighters needed fifteen guesses. A pike and a siege maul still left the picture after minutes of work, and most other views were far too large. The line could also not be shared by a set, although its angle and scale have to be the same in all of it.
+- **Done:** `camera ELEVATION PIXELS` is enough. Every moment is drawn in the smallest picture that holds the figure in all its directions, and the feet are put in one place afterwards. Finished sheets were always cut to what they show, so nothing else changes. `camera` can stand in an included file. A view with a size stays for scenery that has to line up with a layout. Code: `Stage.cell` in `render_program_sprites.py`. Test: `test_program_sprites.py`.
+- **Checked:** the siege-breaker that was refused before is drawn whole. A bowman drawn both ways has sheets of the same size. His frames differ by the half pixel that moves his feet to a whole one.
 
 ### G19. Seeds had to be edited by hand to compare drawings
 

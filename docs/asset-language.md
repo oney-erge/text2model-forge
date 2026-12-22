@@ -240,7 +240,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | --- | --- |
 | `style "WORDS"` | How everything is drawn and painted. It also applies to weapons and trees, so leave words about bodies out of it. |
 | `setting "WORDS"` | The same for scenery, `surface` and `effect` pictures, in place of `style`. A style that names steel and leather puts armour on the grass and straps on a gravestone. |
-| `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. What a program says itself about its `style`, `setting`, `dress`, `stance`, `tone`, `light`, `glow`, `temper` or `trail` wins over the shared line. |
+| `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. What a program says itself about its `style`, `setting`, `dress`, `stance`, `tone`, `light`, `glow`, `temper`, `trail` or `camera` wins over the shared line. |
 | `dress "WORDS"` | What everyone of one group wears. It is added to the words of bodies only, never to weapons or scenery. |
 | `tone light L contrast C color S [within FRACTION]` | The range drawn paint is held to. Paint inside it is left alone, paint outside is moved to its edge. |
 | `glow #RRGGBB [strength N] [reach N]` | Paint of this colour gives light of its own, such as embers and eyes |
@@ -298,7 +298,7 @@ The three numbers after the name are width, height and border in pixels. The num
 A `camera` line fixes the view and `sheet` lines say which phases to draw. `program sprites` compiles the program, renders it with the Blender from your [worker configuration](setup.md) and packs the frames.
 
 ```text
-camera 30 128 5 5 up 0.8 directions 8 outline 2
+camera 30 128 directions 8 outline 2
 sheet idle idle 8 6 loop
 sheet walk move 8 12 loop
 sheet attack attack 12 20 contact 4
@@ -311,8 +311,9 @@ python -m text2model_forge program sprites examples/asset-language/sculpt/sentin
 
 | Line | Meaning |
 | --- | --- |
-| `camera ELEVATION PIXELS WIDTH HEIGHT` | Degrees above the horizon, pixels for one metre, and the size of the view in metres. Use the same first two numbers in every program of a game, so sizes stay true. |
-| `up METRES` | Height of the point in the middle of the picture |
+| `camera ELEVATION PIXELS` | Degrees above the horizon and pixels for one metre. The picture fits the figure, whatever it does and however long its weapon is. Put this line in the file a game's programs `include`, so sizes stay true. |
+| `camera ELEVATION PIXELS WIDTH HEIGHT` | A view of a fixed size in metres, for scenery that has to line up with a game's layout |
+| `up METRES` | Height of the point in the middle of such a view |
 | `directions 1`, `4` or `8` | South faces the camera, north shows the back. The figure turns and the light stays, so every direction is lit alike. |
 | `outline PIXELS` | A dark rim around the silhouette |
 | `sheet NAME PHASE FRAMES FPS [loop]` | One action. A walk is drawn as one closed cycle from its middle. |
@@ -328,7 +329,7 @@ python -m text2model_forge program compare "$work/sprites/knight" "$work/sprites
 
 `compare.png` shows them side by side at their true sizes on the same ground. `compare.json` gives lightness, contrast, colour strength, fine detail and the share of head and shoulders for each, and names those that fall outside the rest.
 
-The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with cell sizes, pivots, rates, contact frames and, for a shot, where the arrow leaves (`launch_m`), or for a blow where the far end of the weapon is as it lands (`tip_m`). The pivot is the point on the ground under the figure. A program without `sheet` lines, such as a set, gives one still picture. For a set, `placed` lists where each `place` and `scatter` copy is in that picture, foot and top in pixels, so a game can light the lamps you drew. A figure that leaves the view stops the command with a message, so nothing is cut off without notice.
+The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with cell sizes, pivots, rates, contact frames and, for a shot, where the arrow leaves (`launch_m`), or for a blow where the far end of the weapon is as it lands (`tip_m`). The pivot is the point on the ground under the figure. A program without `sheet` lines, such as a set, gives one still picture. For a set, `placed` lists where each `place` and `scatter` copy is in that picture, foot and top in pixels, so a game can light the lamps you drew. A figure that leaves a view of a fixed size stops the command with a message, so nothing is cut off without notice.
 
 ## The editable character
 

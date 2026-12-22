@@ -15,7 +15,7 @@ strike heavy bash
 phase defend block shield 0.6 1 "take the blow on the guard"
 phase stagger stagger body 1.2 1 "guard broken, reeling"
 phase death fall body 1.2 1 "collapse backwards"
-camera 30 128 5 5 up 0.8 directions 8 outline 2
+camera 30 128 directions 8 outline 2
 sheet idle idle 8 6 loop
 sheet walk move 8 12 loop
 sheet attack attack 12 20 contact 4

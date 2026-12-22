@@ -352,15 +352,26 @@ class Scatter(StrictModel):
 
 
 class Camera(StrictModel):
-    """How sprites are drawn: degrees above the horizon, pixels for one metre and the size of the view in metres."""
+    """How sprites are drawn: degrees above the horizon and pixels for one metre. The view fits what it shows, unless
+    it has a size of its own in metres with the height of its middle."""
 
     elevation: Annotated[StrictFloat, Field(ge=0, le=85, allow_inf_nan=False)]
     pixels: Annotated[int, Field(ge=8, le=1024, strict=True)]
-    width: Annotated[StrictFloat, Field(gt=0, le=200, allow_inf_nan=False)]
-    height: Annotated[StrictFloat, Field(gt=0, le=200, allow_inf_nan=False)]
+    width: Annotated[StrictFloat, Field(gt=0, le=200, allow_inf_nan=False)] | None = None
+    height: Annotated[StrictFloat, Field(gt=0, le=200, allow_inf_nan=False)] | None = None
     up: Scalar = 0.0
     directions: Literal[1, 4, 8] = 1
     outline: Annotated[int, Field(ge=0, le=16, strict=True)] = 0
+
+    @model_validator(mode="after")
+    def whole_view(self) -> Self:
+        if (self.width is None) != (self.height is None) or (self.up and self.width is None):
+            raise ValueError("a view has a width and a height, and only then a height of its middle")
+        return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        return {k: v for k, v in handler(self).items() if v is not None}
 
 
 class Sheet(StrictModel):

@@ -58,7 +58,7 @@ def times(phase: dict, sheet: Sheet) -> list[float]:
 def plan(program: Program, report: dict) -> list[dict]:
     """What Blender has to render, in order."""
     if not program.camera:
-        raise ValueError("add a camera line first: camera ELEVATION PIXELS_PER_METRE WIDTH HEIGHT")
+        raise ValueError("add a camera line first: camera ELEVATION PIXELS_PER_METRE")
     if not program.sheets:
         return [{"name": "still", "action": "still", "times": [0.0], "travel": False, "start_z": 0.0, "fps": 1.0, "loop": False, "contact": None}]
     phases, out = {p["phase"]: p for p in report["intervals"]}, []
@@ -91,14 +91,9 @@ def _trail(program: Program) -> dict:
     return {"trail": {"parts": parts, "color": linear_rgb(program.trail.paint), "seconds": program.trail.seconds, "strength": program.trail.strength}}
 
 
-def _grid(size: list[int], directions: int, largest: int, most: int) -> tuple[int, int]:
-    """How many directions stand side by side and one above the other in one picture."""
-    width, height = size
-    across = max(1, min(2 ** math.ceil(math.log2(directions) / 2), largest // width))
-    down = max(1, min(math.ceil(directions / across), largest // height))
-    while across * down > 1 and across * down * width * height > most:
-        across, down = (across, down - 1) if down >= across else (across - 1, down)
-    return across, down
+def _canvas(cells: list[list]) -> tuple[int, int, int, int]:
+    """How far a picture has to reach left, above, right and below of the feet to hold all these cells."""
+    return tuple(max(reach) for reach in zip(*((x, y, w - x, h - y) for _, _, _, w, h, x, y in cells)))
 
 
 def _finish(layers: list[Image.Image], size: tuple[int, int], outline: int) -> Image.Image:
@@ -183,9 +178,12 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     if out.exists() and any(out.iterdir()) and not manifest.is_file():
         raise ValueError(f"{out} holds other files; use a new folder")
     grow = settings.get("sprites.supersample")
-    size = [2 * round(m * camera.pixels / 2) for m in (camera.width, camera.height)]
-    if max(size) * grow > settings.get("sprites.largest_render"):
-        raise ValueError("the picture is too large; use fewer pixels per metre or a smaller view")
+    largest, view = settings.get("sprites.largest_render"), {}
+    if camera.width:
+        size = [grow * 2 * round(m * camera.pixels / 2) for m in (camera.width, camera.height)]
+        if max(size) > largest:
+            raise ValueError("the picture is too large; use fewer pixels per metre or a smaller view")
+        view = {"size": size, "up": camera.up}
     out.mkdir(parents=True, exist_ok=True)
     manifest.unlink(missing_ok=True)
     shutil.rmtree(out / "frames", ignore_errors=True)
@@ -193,11 +191,10 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         old.unlink()
     (out / "model.glb").write_bytes(model)
     (out / "model.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    turns, light, large = TURNS[camera.directions], _lamps(program, settings), [s * grow for s in size]
-    grid = _grid(large, len(turns), settings.get("sprites.largest_render"), settings.get("sprites.picture_pixels"))
+    turns, light = TURNS[camera.directions], _lamps(program, settings)
     (out / "job.json").write_text(json.dumps({
-        "size": large, "pixels": camera.pixels * grow, "elevation": camera.elevation, "up": camera.up,
-        "samples": settings.get("sprites.samples"), "shadow_steps": settings.get("sprites.shadow_steps"), "light": light, "turns": {name: YAW[name] for name in turns}, "grid": grid, **_trail(program), "sheets": job,
+        **view, "pixels": camera.pixels * grow, "elevation": camera.elevation, "grow": grow, "room": camera.outline + 3,
+        "largest": largest, "most": settings.get("sprites.picture_pixels"), "samples": settings.get("sprites.samples"), "shadow_steps": settings.get("sprites.shadow_steps"), "light": light, "turns": {name: YAW[name] for name in turns}, **_trail(program), "sheets": job,
     }, indent=2) + "\n", encoding="utf-8")
     from .build_review import _blender
 
@@ -210,26 +207,33 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     if done.returncode:
         raise ValueError(f"Blender failed, see {out / 'render.log'}: {(done.stderr or done.stdout).strip()[-300:]}")
     seen = json.loads((out / "rendered.json").read_text(encoding="utf-8"))
-    # The point on the ground under the figure, from the top left corner of a frame.
-    pivot = (size[0] / 2, size[1] / 2 + camera.up * math.cos(math.radians(camera.elevation)) * camera.pixels)
     limits = (settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet"))
     (out / "sheets").mkdir(exist_ok=True)
 
-    def finish(pictures):
+    def finish(pictures, canvas):
         """One moment from every direction. A streak is a second picture, with the same directions in it."""
-        files = {}
+        files, (left, above, right, below) = {}, canvas
+        size = round((left + right) / grow), round((above + below) / grow)
         for name in {name for cells in pictures for name, *_ in cells.values()}:
             with Image.open(out / "frames" / name) as image:
                 files[name] = image.convert("RGBA")
-        cut = lambda name, x, y: files[name].crop((x, y, x + large[0], y + large[1]))  # noqa: E731
-        return {turn: _finish([cut(*cells[turn]) for cells in pictures], tuple(size), camera.outline) for turn in turns}
 
-    def sheet(entry, turn, frames):
+        def cut(name, x, y, width, height, *feet):
+            """One direction, with its feet where they are in every other frame of the action."""
+            cell = files[name].crop((x, y, x + width, y + height))
+            edges = [round(v) for v in (feet[0] - left, feet[1] - above, feet[0] + right, feet[1] + below)]
+            return cell if edges == [0, 0, width, height] else cell.crop(edges)
+
+        return {turn: _finish([cut(*cells[turn]) for cells in pictures], size, camera.outline) for turn in turns}
+
+    def sheet(entry, turn, frames, canvas):
+        # The point on the ground under the figure, from the top left corner of a frame.
+        pivot = canvas[0] / grow, canvas[1] / grow
         name = f"sheets/{entry['name']}_{turn}.png"
         if program.sheets:
             image, facts = pack(frames, pivot, limits)
         else:
-            image, facts = frames[0], {"cell": size, "columns": 1, "pivot": [round(p, 3) for p in pivot], **_placed(report, camera, pivot, YAW[turn])}
+            image, facts = frames[0], {"cell": list(frames[0].size), "columns": 1, "pivot": [round(p, 3) for p in pivot], **_placed(report, camera, pivot, YAW[turn])}
         image.save(out / name, optimize=True)
         return {
             "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
@@ -240,8 +244,10 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     sheets = []
     with ThreadPoolExecutor() as pool:
         for entry in job:
-            moments = list(pool.map(finish, seen["frames"][entry["name"]]))
-            sheets += pool.map(lambda turn: sheet(entry, turn, [moment[turn] for moment in moments]), turns)  # noqa: B023
+            shown = seen["frames"][entry["name"]]
+            canvas = _canvas([cell for pictures in shown for cells in pictures for cell in cells.values()])
+            moments = list(pool.map(lambda pictures: finish(pictures, canvas), shown))  # noqa: B023
+            sheets += pool.map(lambda turn: sheet(entry, turn, [moment[turn] for moment in moments], canvas), turns)  # noqa: B023
     result = {
         "schema_version": 1, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(),
         "status": "needs_review", "blender": seen["blender"], "pixels_per_metre": camera.pixels, "elevation": camera.elevation,

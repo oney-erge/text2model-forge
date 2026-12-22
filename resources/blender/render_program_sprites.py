@@ -132,6 +132,16 @@ class Trail:
         return thing
 
 
+def grid(size, directions, largest, most):
+    """How many directions stand side by side and one above the other in one picture."""
+    width, height = size
+    across = max(1, min(2 ** math.ceil(math.log2(directions) / 2), largest // width))
+    down = max(1, min(math.ceil(directions / across), largest // height))
+    while across * down > 1 and across * down * width * height > most:
+        across, down = (across, down - 1) if down >= across else (across - 1, down)
+    return across, down
+
+
 def apart(places, rays, reach):
     """How far behind the nearest copy each one stands, so that no lamp throws the shadow of one on another.
 
@@ -159,8 +169,8 @@ class Stage:
     """The camera, the lamps and a copy of the figure for every cell of the picture."""
 
     def __init__(self, job, figure):
-        self.figure, self.turns, (self.columns, self.rows) = figure, job["turns"], job["grid"]
-        self.size, self.pixels = job["size"], job["pixels"]
+        self.job, self.figure, self.turns, self.pixels = job, figure, job["turns"], job["pixels"]
+        self.needs = (0, 0, 0)
         self.scene = scene = bpy.context.scene
         try:
             scene.render.engine = "BLENDER_EEVEE_NEXT"
@@ -198,7 +208,6 @@ class Stage:
         # The camera's own axes. The last one points back at it.
         self.right, self.above = Vector((1.0, 0.0, 0.0)), Vector((0.0, math.sin(tilt), math.cos(tilt)))
         self.back = Vector((0.0, -math.cos(tilt), math.sin(tilt)))
-        self.eye = job["up"] * math.cos(tilt)
         # What turns a place into metres right and up as the camera sees it, for every direction.
         yaws = [math.radians(yaw) for yaw in self.turns.values()]
         self.view = np.array([
@@ -212,11 +221,10 @@ class Stage:
         data.type = "ORTHO"
         camera = bpy.data.objects.new("Sprites", data)
         scene.collection.objects.link(camera)
-        camera.location = Vector((0.0, 0.0, job["up"])) + self.back * 100.0
         camera.rotation_euler = (-self.back).to_track_quat("-Z", "Y").to_euler()
         scene.camera = camera
         self.copies = []
-        for _ in range(self.columns * self.rows):
+        for _ in self.turns:
             copy = bpy.data.objects.new("Copy", None)
             copy.instance_type, copy.instance_collection = "COLLECTION", figure
             scene.collection.objects.link(copy)
@@ -238,34 +246,57 @@ class Stage:
                 points.append(found.reshape(-1, 3) @ place[:3, :3].T + place[:3, 3])
         return np.concatenate(points)
 
-    def groups(self):
+    def cell(self, points):
+        """How large the picture of one direction is, and where the feet are in it. A program that gives no size gets
+        the smallest one that holds the figure in every direction."""
+        if size := self.job.get("size"):
+            up = self.job["up"] * math.cos(math.radians(self.job["elevation"])) * self.pixels
+            return size, (size[0] / 2, size[1] / 2 + up)
+        # Whole pixels of the finished frame, so the figure does not tremble from one frame to the next.
+        grow = self.job["grow"]
+        right, up = np.moveaxis(self.seen(points) * (self.pixels / grow), -1, 0)
+        needs = [math.ceil(max(0.0, float(most))) + self.job["room"] for most in (np.abs(right).max(), up.max(), -up.min())]
+        # It does not shrink during an action, so the copies keep their places from one moment to the next.
+        self.needs = [max(pair) for pair in zip(self.needs, needs)]
+        side, above, below = (grow * need for need in self.needs)
+        if max(2 * side, above + below) > self.job["largest"]:
+            raise ValueError("the picture is too large; use fewer pixels per metre")
+        return (2 * side, above + below), (side, above)
+
+    def groups(self, points, size, eye):
         """Which directions share a picture, and the cell of each. A figure that leaves its cell would show in the next
         one, so it gets a picture of its own."""
-        many = self.columns * self.rows
+        columns, rows = grid(size, len(self.turns), self.job["largest"], self.job["most"])
+        many = columns * rows
         if many == 1:
-            return [{turn: (0, 0, 0.0)} for turn in self.turns]
-        width, height = (side / self.pixels for side in self.size)
-        points, inside = self.points(), list(self.turns)
+            return (1, 1), [{turn: (0, 0, 0.0)} for turn in self.turns]
+        width, height = (side / self.pixels for side in size)
+        inside = list(self.turns)
         # The ball around the figure, on the axis it turns about. Mostly that already fits.
         middle = float(points[:, 2].min() + points[:, 2].max()) / 2
         radius = float(np.linalg.norm(points - np.float32((0.0, 0.0, middle)), axis=1).max())
-        if 2 * radius >= width or 2 * (radius + abs(middle * self.view[2, 0, 1] - self.eye)) >= height:
-            furthest = np.abs(self.seen(points) - (0.0, self.eye)).max(axis=0)
+        if 2 * radius >= width or 2 * (radius + abs(middle * self.view[2, 0, 1] - eye)) >= height:
+            furthest = np.abs(self.seen(points) - (0.0, eye)).max(axis=0)
             inside = [turn for turn, (right, up) in zip(self.turns, furthest) if 2 * right < width and 2 * up < height]
         # Rounded up, so the copies keep their places from one moment to the next.
         reach = math.ceil(4 * radius) / 2
-        cells = [(i % self.columns, i // self.columns) for i in range(many)]
+        cells = [(i % columns, i // columns) for i in range(many)]
         depths = apart([(column * width, -row * height) for column, row in cells], self.rays, reach)
         cells = [(*cell, depth) for cell, depth in zip(cells, depths)]
         together = [dict(zip(inside[i:i + many], cells)) for i in range(0, len(inside), many)]
-        return together + [{turn: (0, 0, 0.0)} for turn in self.turns if turn not in inside]
+        return (columns, rows), together + [{turn: (0, 0, 0.0)} for turn in self.turns if turn not in inside]
 
     def shoot(self, path):
-        """Show this moment from every direction. Returns the picture and the corner where each direction is."""
-        width, height = self.size
+        """Show this moment from every direction. Returns the picture of each one, its cell in there and its feet in
+        that cell."""
+        points = self.points()
+        (width, height), feet = self.cell(points)
+        eye = (feet[1] - height / 2) / self.pixels
+        self.scene.camera.location = self.above * eye + self.back * 100.0
+        several, groups = self.groups(points, (width, height), eye)
         found = {}
-        for number, group in enumerate(self.groups()):
-            columns, rows = (self.columns, self.rows) if len(group) > 1 else (1, 1)
+        for number, group in enumerate(groups):
+            columns, rows = several if len(group) > 1 else (1, 1)
             file = path.with_name(f"{path.name}_{number}.tif")
             for copy in self.copies[len(group):]:
                 copy.hide_render = True
@@ -276,7 +307,7 @@ class Stage:
                     + self.above * (((rows - 1) / 2 - row) * height / self.pixels) - self.back * depth
                 )
                 copy.rotation_euler = (0.0, 0.0, math.radians(self.turns[turn]))
-                found[turn] = [file.name, column * width, row * height]
+                found[turn] = [file.name, column * width, row * height, width, height, *feet]
             render = self.scene.render
             render.resolution_x, render.resolution_y = columns * width, rows * height
             view = self.scene.camera.data
@@ -302,7 +333,7 @@ def main(folder):
     if trail:
         trail.follow(job["sheets"], ground)
     for sheet in job["sheets"]:
-        moments = frames.setdefault(sheet["name"], [])
+        moments, stage.needs = frames.setdefault(sheet["name"], []), (0, 0, 0)
         for index, time in enumerate(sheet["times"]):
             path = folder / "frames" / f"{sheet['name']}_{index:03}"
             ground.location = (0.0, 0.0, 0.0)

@@ -12,10 +12,10 @@ import pytest
 from PIL import Image, ImageDraw, ImageFilter
 
 from text2model_forge.asset_language import biped, emblem, spriting
-from text2model_forge.asset_language.syntax import expanded_source, parse
+from text2model_forge.asset_language.syntax import expanded_source, parse, read
 from text2model_forge.settings import resolve_settings
 
-ROOT = Path(__file__).resolve().parents[1]
+RENDER = Path(__file__).resolve().parents[1] / "resources/blender/render_program_sprites.py"
 
 BASE = """asset 1 squire "A squire"
 part body skin - - plate #2255AA
@@ -45,6 +45,8 @@ def test_lines_survive_expansion_and_leave_old_revisions_alone():
     ("sheet idle idle 4 6 loop", "sheets need a camera"),
     ("camera 30 40 6 6 directions 5", "directions"),
     ("camera 30 40 6 6 tilt 5", "unknown option tilt"),
+    ("camera 30 40 6", "expected camera"),
+    ("camera 30 40 up 0.8", "only then a height of its middle"),
     ("camera 30 40 6 6\nsheet dance dance 4 6", "existing phase"),
     ("camera 30 40 6 6\nsheet attack cut 5 6 contact 4", "a frame after it"),
     ("camera 30 40 6 6\nsheet attack cut 5 6 contact", "expected sheet"),
@@ -102,29 +104,37 @@ def test_packing_crops_and_keeps_the_ground_point():
 
 
 FAKE = """
-import json, sys
+import json, math, sys
 from pathlib import Path
 from PIL import Image, ImageDraw
 folder = Path(sys.argv[-1]); job = json.loads((folder / "job.json").read_text())
-(w, h), (across, down), turns, frames = job["size"], job["grid"], list(job["turns"]), {}
+(across, down), turns, frames = (4, 2), list(job["turns"]), {}
+def view(i):
+    # The size of one direction and its feet. Without a size of its own every moment here has another one.
+    if "size" in job:
+        (w, h), up = job["size"], job["up"] * math.cos(math.radians(job["elevation"])) * job["pixels"]
+        return w, h, w / 2, h / 2 + up
+    return 120 + 20 * i, 180 + 10 * i, 60 + 10 * i, 130 + 10 * i
 (folder / "frames").mkdir()
-def shoot(name, box, paint):
+def shoot(name, box, paint, w, h, *feet):
     # The last direction does not fit beside the others and has a picture of its own.
     found, together, alone = {}, Image.new("RGBA", (across * w, down * h)), Image.new("RGBA", (w, h))
     for i, turn in enumerate(turns):
         own = i == len(turns) - 1
         x, y = (0, 0) if own else (i % across * w, i // across * h)
         ImageDraw.Draw(alone if own else together).rectangle([v + (x, y)[k % 2] for k, v in enumerate(box)], fill=(*paint, 128) if len(name) > 12 else (90, 90, 200 + i, 255))
-        found[turn] = [name + "_1.tif" if own else name + "_0.tif", x, y]
+        found[turn] = [name + "_1.tif" if own else name + "_0.tif", x, y, w, h, *feet]
     together.save(folder / "frames" / (name + "_0.tif")); alone.save(folder / "frames" / (name + "_1.tif"))
     return found
 for sheet in job["sheets"]:
     frames[sheet["name"]] = []
     for i in range(len(sheet["times"])):
         name = f"{sheet['name']}_{i:03}"
-        pictures = [shoot(name, (w // 2 - 20, h // 2 - 40, w // 2 + 20, h // 2 + 40), None)]
+        w, h, x, y = view(i)
+        foot = round(y)
+        pictures = [shoot(name, (w // 2 - 20, foot - 80, w // 2 + 20, foot), None, w, h, x, y)]
         if "swing" in sheet and i == sheet["contact"]:
-            pictures.append(shoot(name + "_trail", (w // 2 + 40, h // 2, w // 2 + 60, h // 2 + 8), (255, 220, 120)))
+            pictures.append(shoot(name + "_trail", (w // 2 + 40, foot - 40, w // 2 + 60, foot - 32), (255, 220, 120), w, h, x, y))
         frames[sheet["name"]].append(pictures)
 (folder / "rendered.json").write_text(json.dumps({"blender": "test", "frames": frames, "launch_m": {}, "tip_m": {"attack": {t: [0.1, 1.2] for t in turns}}}))
 """
@@ -159,6 +169,30 @@ def test_eight_directions_with_contact_and_launch_point(tmp_path, blender):
         spriting.sprites(program, data, report, tmp_path / "notes", blender="blender")
 
 
+def test_a_camera_without_a_size_fits_every_action(tmp_path, blender):
+    fitted = VIEWS.replace("camera 30 40 6 6 up 0.8", "camera 30 40")
+    program = parse(BASE + fitted)
+    assert parse(expanded_source(program)) == program and "width" not in program.model_dump()["camera"]
+    # A set can share its camera. What a program says itself wins, as for every shared line.
+    (tmp_path / "set.forge").write_text("camera 30 40 directions 8 outline 1\n", encoding="utf-8")
+    for own, pixels in (("", 40), ("camera 30 50\n", 50)):
+        (tmp_path / "a.forge").write_text(BASE.replace("\n", '\ninclude "set.forge"\n', 1) + own + "sheet idle idle 4 6 loop\n", encoding="utf-8")
+        assert read(tmp_path / "a.forge").camera.pixels == pixels
+    data, report = biped.preview(program)
+    spriting.sprites(program, data, report, tmp_path / "s", blender="blender")
+    job = json.loads((tmp_path / "s" / "job.json").read_text())
+    assert "size" not in job and "up" not in job and job["room"] > job["grow"] / 2
+    # Every moment has a view of its own size here, and the feet still stand in one place.
+    for entry in json.loads((tmp_path / "s" / "sprites.json").read_text())["sheets"]:
+        (width, height), (x, y) = entry["cell"], entry["pivot"]
+        with Image.open(tmp_path / "s" / entry["file"]) as sheet:
+            for i in range(entry["frames"]):
+                left, top = i % entry["columns"] * width, i // entry["columns"] * height
+                shown = np.asarray(sheet.convert("RGBA").crop((left, top, left + width, top + height)))[..., 3] == 255
+                rows, columns = np.nonzero(shown)
+                assert abs((columns.min() + columns.max() + 1) / 2 - x) <= 0.5 and abs(rows.max() - y) <= 2
+
+
 def test_a_blade_leaves_a_streak_without_an_outline(tmp_path, blender):
     program = parse(BASE + "trail #FFDC78 seconds 0.12\n" + VIEWS)
     assert parse(expanded_source(program)) == program and "trail" not in parse(BASE).model_dump()
@@ -182,12 +216,12 @@ def test_a_blade_leaves_a_streak_without_an_outline(tmp_path, blender):
     ((400, 5000), 8, (4, 1)),
 ])
 def test_one_picture_holds_as_many_directions_as_fit(size, directions, grid):
-    assert spriting._grid(size, directions, 8192, 8_000_000) == grid
+    assert _function(RENDER, "grid")(size, directions, 8192, 8_000_000) == grid
 
 
 @pytest.mark.parametrize("mood", ["day", "overcast", "dusk", "night"])
 def test_no_copy_stands_in_the_shadow_of_another(mood):
-    apart = _function(ROOT / "resources/blender/render_program_sprites.py", "apart")
+    apart = _function(RENDER, "apart")
     light, tilt = resolve_settings().get(f"sprites.light.{mood}"), math.radians(30)
     axes = np.array([(1, 0, 0), (0, math.sin(tilt), math.cos(tilt)), (0, -math.cos(tilt), math.sin(tilt))])
     rays = [axes @ np.array(light[name]["towards"]) / np.linalg.norm(light[name]["towards"]) for name in ("key", "fill", "rim")]
