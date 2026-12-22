@@ -7,6 +7,26 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 22:40: the reach check. What a person can ask, and where it ends.** No training run. Plan: `docs/design/useful-models.md` sections 2B, 3A, 8.
+
+- **Speed words are obeyed by T2 itself.** Asked "slowly", plain and "quickly" on the saved tries: a walk covers 0.29, 0.49 and 0.90 body heights a second. The
+  quick clip is the faster one in 100% of pairs for a walk and a side step and 98% for a jog.
+- **New wording.** On the 156 new sentences T2 alone passes 72 (two of three tries) and 95 within three tries. With the 9B reader 114 to 125 and 136 to 146, with
+  the small reader 120 and 137. Picking the nearest taught sentence by MiniLM alone names the action on 81 of 156 (a vote of five 55), the reader on 132.
+- **67 open requests**, written without looking at the action list or any exam (`t2mf-p5/open-requests/open_rows.py`, `read.py`), small reader, CPU: a taught
+  action in everyday words 18 of 23 read right (20 name the action), with a speed, side, count or mood 13 of 15, two things at once 0 of 10, an action nobody
+  taught 0 of 19 answered "not known" ("bow politely" is read as shooting a bow, "do push-ups" as getting up, "do a backflip" as walking backward). Refusing
+  below a sureness of 0.6 catches 6 of the 19 and refuses 2 of 38 taught requests. The 9B's reading and the clips are queued (`open-requests-9b`).
+- **What the training sentences hold.** 27,061 different sentences for people: "slowly" 7,779, "quickly" 7,089, sneaking 953, carrying a box 1,033, a phone
+  454, a limp 262, drunk 255, sweeping 240. Clap, salute and nod once each. Point, bow, kneel, drink, shrug, cartwheel, flip and push-up never.
+- **The recipe's basics are in place**: averaged weights, warm-up and cosine decay, weight decay 0.01, text dropped 10% of the time. Nothing to gain there.
+- **The exam that asks as the product does** is `coverage-v2` (commit a43aeab, frozen as `p5-ask`). Queued under it: the reference, a control and the older
+  130,000-step run (`t2-reference-long1`) on coverage and creatures, so "more steps" is read from 28 minutes before a night is spent on it.
+- **T3 on cells it never had tries of** (`t3-use/pick_new.py`, 24 cells, 1,485 tries, CPU): running, result in the next block.
+- **Decision.** Six lines R1 to R6 in the plan (the reader may say "not known", a second action at once, the nearest taught sentence inside the action,
+  twelve everyday gestures as data, T2 hearing new wording by itself, one run with a text encoder that reads sentences). The stand-alone T1 student is dropped
+  to pay for them (6 GPU hours). T3 gets three deciding tests on 22 December.
+
 **21 December, 21:55: part of what T2 "could not do" was asked in words it was never taught.**
 
 - **The product's sentences against the training captions.** For a side step it asked "A person steps sideways forward.": 9 of 36 tries (three versions of T2

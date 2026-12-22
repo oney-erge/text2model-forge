@@ -1,6 +1,6 @@
 # Making T1, T2 and T3 useful for people
 
-Plan of 20 December 2026, revised by the interim check of 21 December (section 2A, read it first). It replaces the "next experiment" column of the training table in [the plan](../plan.md) and
+Plan of 20 December 2026, revised by the interim check of 21 December (section 2A) and by the reach check of that night (section 2B: what a person can ask, section 3A: how it is tested, section 8: the timetable). Read 2A and 2B first. It replaces the "next experiment" column of the training table in [the plan](../plan.md) and
 keeps the commands of [the P5 and P6 instructions](training-experiments.md). Runs and their numbers go to
 [the training log](../training-log.md). Every number below without a date was measured on 19 or 20 December.
 
@@ -14,6 +14,14 @@ one has shown that the change helps.
 | **T2**, text to motion | "Say what the character does and get a clip that does it", on any skeleton | Through the reader 146 of 156 new sentences give a passing clip within three tries. On the coverage exam 236 of 267 judged sentences (88%), **but 207 of those are people's, a creature cell is one sentence on one rig, and 57 of 113 cells have no rule**. Hit reactions fail on almost every body. Creatures were trained on one example an action. After settling 94% of tries move like real clips (54% before) | Every action the reader offers passes its check within three tries in 90% of requests, for people and for creatures apart, no action under 70%, 85% of delivered clips move like real ones, confirmed once on reserved sentences and on rigs never trained on |
 | **T3**, motion judge | "Give it a clip: is the motion sound, and which action does it show?" Given several tries it picks the right one | Finds synthetic damage (AUROC 0.94). Its pick agrees with the exam rule in about 73% of the cases where tries differ (chance 53%). **That test asks what the rule already knows**: where no rule exists it names the asked action on 7 to 10% of tries | Its pick is right on 75% of 300 pairs from cells without a rule, judged by a person or a checked picture judge; names the action of a real clip 90% of the time; physical AUROC 0.95 at 5% false alarms |
 | **T1**, held-object finder | "Give it a fused character: which part is the weapon?" so the weapon stays rigid when the character moves | On 11 old characters with corrected labels (21 December), every held item counted, at 90% found and at most 3% of the body: T1 alone 7, picture masks 10, T1 with masks two views agree on 10 and never over 1.6% of the body. The 11 were used to choose the rule, so the 40 new ones decide | On 40 real fused characters it never saw: 36 with at least 90% of every held item found and at most 3% of the body taken, "nothing held" said for the empty-handed ones, "not sure" on the rest, and the item stays rigid through a strike |
+
+**Standing on 21 December, 22:40** (the table above keeps the numbers the plan started from):
+
+| Model | Used as | What is shown | Open | Decided |
+| --- | --- | --- | --- | --- |
+| **T1** | The picture teacher inside the product (`held_items = "finder"`, off until the test passes) | 11 of 11 old characters, the first two new ones, and no bending of a held item where the old guess bent 48% of a shield and 92% of a staff | The test on 40 new characters (36 must pass) | 22 December, morning |
+| **T2** | Behind the reader, beside the stored clips, three tries and a pick | People 241 of 276 judged sentences (87%). Creatures 465 of 696 tries (67%), 45 of 58 cells delivering. New wording through the reader 87 to 94% within three tries. Speed words obeyed | Two things at once, "not known", everyday gestures (section 2B). Eleven creature cells that never pass. The shake in its samples | Short runs on 22 December, the long run that night if earned |
+| **T3** | The pick among tries where no rule exists | Finds damaged motion (AUROC 0.94). Beats a random try by 5 to 7 points where a rule exists, and the rule beats it | Whether it judges where no rule exists (section 5) | 22 December, afternoon |
 
 ## 2. Why they fall short
 
@@ -90,6 +98,52 @@ skeleton. The reader names three actions nobody offers (masked at use). **Stale 
 first data row of 4.2 (those sets were already in the cache), BONES-SEED (its licence bars generative motion models),
 and the Universal Animation Library (its clips are the library's own).
 
+## 2B. Reach check, 21 December night: can T2 take what people say?
+
+The owner's question: a person says things the model was never taught word for word ("slowly walk"), and it should
+still work. **Yes for wording, speed, side, count and mood, and that is measured. Not yet for two things at once, and
+not for an action nobody showed it.** Both have a route below, and neither needs a different kind of model.
+
+How a sentence is understood today: the reader (the local 9B, or the small reader that ships with T2) turns it into an
+action from the list with a count, a mood, a side and a speed. T2 is then asked in a sentence it was taught, and a side
+or speed it does not honour is applied to the finished clip (mirror, retime). The released text-to-motion systems read
+on 21 December do the same: a language model rewrites the request before the motion model sees it.
+
+| Asked | Measured on 21 December |
+| --- | --- |
+| A taught action in new words (156 sentences never trained on) | T2 alone: 72 pass two of three tries (46%), 95 within three. With the reader in front: 114 to 125, and 136 to 146 within three tries (87 to 94%) |
+| Speed words | T2 itself obeys them. A walk covers 0.29 body heights a second asked "slowly", 0.49 plain, 0.90 "quickly". The quick clip is the faster one in 98 to 100% of pairs (walk, jog, side step) |
+| **67 open requests**, written without looking at the action list or any exam (`t2mf-p5/open-requests`; small reader on the CPU, the 9B's reading and the clips are queued) | A taught action in everyday words: 18 of 23 read right. With a speed, side, count or mood: 13 of 15. **Two things at once: 0 of 10. An action nobody taught: 0 of 19 answered "not known"** |
+
+What the two zeros mean:
+
+- **Two at once** ("wave while walking"). The reader's step holds one action. It returns one of the two, or makes them
+  follow each other.
+- **Not taught.** The reader must choose from a closed list, so "bow politely" becomes shooting a bow, "do push-ups"
+  getting up, and "do a backflip" walking backward. How sure the reader is does not separate them: refusing below 0.6
+  catches 6 of the 19 and refuses 2 of 38 taught requests.
+- **The data decides, not the architecture.** People's training windows carry 27,061 different sentences. They hold
+  "slowly" 7,779 times, "quickly" 7,089, sneaking 953, carrying a box 1,033, holding a phone 454, a limp 262, drunk 255,
+  sweeping 240. They hold clap, salute and nod once each, and point, bow, kneel, drink, shrug, cartwheel, flip and
+  push-up never. No published model makes a motion nobody showed it (with retrieval added, rare prompts gain about a
+  tenth). Everyday gestures are a data gap, as [the data plan](../data-curation-plan.md) already says for `gesture`.
+- **The product's plain sentence drops what T2 knows.** T2 was taught "carrying a box" and "holding a phone", and the
+  reader has no field for them. Picking the nearest taught sentence by a sentence encoder alone is no answer (it names
+  the action on 81 of 156, the reader on 132). Inside the action the reader names, it can be.
+
+| Line | What | First short step | Go when |
+| --- | --- | --- | --- |
+| **R1 "Not known"** | The reader may answer "none of these" and names the nearest taught action. The product says so and offers it. It never swaps silently | L0, CPU: the 9B gets the answer in its list; the small reader gets an "other" class from sentences of about 300 untaught actions the 9B writes | 15 of the 19 untaught refused, at most 2 of 38 taught refused. Then once on a fresh set |
+| **R2 Two at once** | A step gets a second action for the arms and upper body. In delivery the legs and the path come from the moving action's clip, the spine and arms from the other (the splice 4.2 already plans as a data variant). Spliced clips with "while" sentences then go into T2's data | L0, CPU and 15 GPU minutes: the ten requests, each part judged by its own rule and looked at | 7 of 10 with both parts passing. For T2 to learn them: L1 over both controls |
+| **R3 Keep what T2 was taught** | Inside the reader's action, ask T2 with the taught sentence nearest the person's words when it is close, else with the plain one | L0, GPU 15 minutes: the 156 sentences and the open requests by both routes | Not lower on the 156, and the detail (a box, a limp, a phone) seen on the picture sheets |
+| **R4 Everyday gestures** (clap, salute, bow, point, nod, shrug, kneel, drink, stretch, and nine more) | Data. Recipes through the library's generate-and-judge loop (data plan 11A), single-action CMU takes, the owner's own capture if he wishes | L0: twelve gestures as recipes on the mannequin, sheets looked at. L1: T2 with them beside two controls | Each passes its rule in 70% of requests within three tries. Then it joins the action list |
+| **R5 T2 hears new wording by itself** (for people who use T2 without a reader) | The small reader ships inside T2's release as its front door (built, 120 of 156). And an L1: the request sentences the 9B wrote for the small reader become captions of their actions' windows, with the exam sentences held out | L1, 8,000 steps beside two controls, raw wording score | Beats both controls by more than they differ |
+| **R6 A text encoder that reads sentences** (T5 tokens and a sentence vector with a free licence in place of CLIP) | CLIP's sentence vector names the action of a new sentence 60% of the time. No fine-tune can test a new encoder | One run from scratch, 40,000 steps, 2.5 hours with its exams, in the time the stand-alone T1 student no longer needs | Raw score on the 156 from 72 to 95 or more, coverage not lower |
+
+After R1 to R4 an action that was never taught "kind of works" in the one honest way: the product says it does not
+have it, offers the nearest it has, and the list grows by data. A recipe written on request by the 9B is the same loop
+run live, tried only after R4's recipes are good enough to look at.
+
 ## 3. How every change is tried: short first
 
 No run over two hours starts unless the change has passed the two shorter steps before it.
@@ -112,6 +166,34 @@ Rules that make a short run tell the truth:
 4. **The night belongs to one long run that earned it.** If nothing has earned it by 22:00, the night runs the
    reference recipe, which every later pilot starts from.
 5. **A line that fails twice at L1 is closed** with its numbers in the training log. It is not tuned further.
+
+## 3A. Testing: what each test can tell, and the order they run
+
+Written on 21 December after the tests themselves were found wrong six times in two days. Each fault had changed a
+decision: T1's truth labels (5 of 11 characters), 1,063 of 4,899 turn captions naming the wrong side, an exam that asked
+in words the model was never taught (a side step passed 9 of 36 asked one way and 25 of 36 asked the taught way), T3
+tested on what the rules already know, creatures judged on three draws, and 57 of 113 cells with no rule (33 today).
+
+| Level | Test | It tells | It cannot tell | When |
+| --- | --- | --- | --- | --- |
+| **0 Code** | The unit tests (1,908), every new one shown to fail without its fix, and the demo | The code does what it says | Anything about quality | Every change |
+| **1 The test itself** | Before a test is used: its labels looked at as pictures, its rules checked on real clips (accept 85% of their own action, at most 10% of the others), its questions asked in the product's words | That a number means what its name says | | Once a test, again when the product's wording changes. The exam's version is in its file name (`coverage-v2`), and numbers from two versions are never compared |
+| **2 Development exams**, 6 to 30 GPU minutes each | Coverage (366 judged sentences, three tries each), creatures (696 tries, three bodies a family, two never trained on), new wording (156 sentences), movement band, sides (256 asks), open requests (67, built 21 December). To build: **ways** (slow under plain under fast, left against right, the count asked) and **same request, five wordings** (the action must not change) | Which change helps | How it looks. They are used for choosing, so their scores flatter | Every candidate, beside two controls |
+| **3 Confirmation**, once | The 50 reserved sentences. Two creature body seeds not used so far. A fresh open set of 60 written after the code is frozen. T1's 40 characters, whose rule was fixed before they existed | The score a stranger gets | | Once for a release candidate. A set that has been looked at is spent |
+| **4 Use** | The 40 everyday requests end to end. One character made live with the finder on, struck, and looked at. The bend of a held item under both riggings. The picture judge on every delivered clip. **The owner looks at about 40 clips on the phone page (20 to 30 minutes)** | Whether a person would keep the result | | Before a release. The owner's look is the last gate |
+
+Rules for reading a result:
+
+1. **Totals, not cells.** A single creature cell swings by half between a model and its own control. A cell is a place
+   to look, never evidence.
+2. **Two controls.** A change counts when it beats both controls by more than they differ from each other and from the
+   reference. Known spreads with no real difference: coverage 307 to 317 of 366, creatures 459 to 469 of 696.
+3. **Paired.** Same sentences, bodies and seeds, so the report also gives the sentences won and lost with a sign test.
+4. **Target and guard written before the run** (section 3).
+5. **Every score says what was new to the model:** the wording, the body, the performer.
+6. **The typical score, never the best, and a failed try is kept.**
+7. **A person's eyes outrank a rule.** A rule says the body did the action. It does not say the clip is good. Where the
+   picture judge and the rule disagree, the sheet is looked at and the wrong one is fixed.
 
 ## 4. T2: text to motion
 
@@ -159,7 +241,10 @@ capture is the one open way to change that (section 9).
 | **Flow settings**, measured: guidance 3 stays (4.5 is inside the band), 40 steps stay (80 too). A second-order step is not tried | Cheap, standard | done | Closed |
 | **Size** (384 wide, 6 deep today) | Only if the curve says so | Read the gap between training and validation loss at 130,000 steps. A small gap with a rising curve means a larger model and more steps. A wide gap means data | L2, two sizes, same steps |
 
-Not planned: a new text encoder inside T2. The reader is where language is understood, and it works.
+A new text encoder inside T2 was "not planned" on 20 December, because the reader is where language is understood.
+That holds for the product. It does not hold for a person who downloads T2 alone, so one run from scratch tries it
+(section 2B, R6). The recipe's basics were checked on 21 December and are the usual ones: averaged weights, warm-up,
+cosine decay, weight decay, text dropped at random for guidance.
 
 ### 4.4 The reader (the front end)
 
@@ -174,6 +259,8 @@ Not planned: a new text encoder inside T2. The reader is where language is under
   a serpent's bite, a quadruped's claw and tail swing (counted on 20 December: 113 cells offered on the exam rigs, 27 of
   them with no performance, 37 with one and 41 with five or more). A cell that fails the coverage exam goes to the library's recipe or is
   declined with a reason, until data lifts it.
+- **What the reader cannot say yet** (section 2B, measured on 67 open requests): "not known" for an action outside the
+  list (R1), a second action at the same time (R2), and the taught detail its fields do not hold (R3).
 
 ### 4.5 Delivery
 
@@ -219,6 +306,21 @@ follows the generator.
 T3 also gets a use of its own for people: score any clip on any skeleton and name its action, with a command and
 calibration data in the release.
 
+**Where T3 stands, said plainly (21 December night).** It is the weakest of the three. Where an exam rule exists, a
+random try passes 75% of the time, T3's pick 80 to 82% and the rule's own pick 88%, so the rule is the better judge
+there. T3 has a job in the product only where no rule exists (33 of 113 cells, every action that joins the list, every
+request in free words), and it has not been shown to work there. Three tests decide it on 22 December, after the three
+trainings in the queue:
+
+| Test | Kind | T3 stays the product's judge when |
+| --- | --- | --- |
+| Pick on the 24 cells that got a rule on 21 December, which no critic had tries of (`t3-use/pick_new.py`, 1,485 tries) | L0, CPU, running | Its pick passes at least 5 points more often than a random try |
+| The 300 pairs from cells without a rule, judged by the picture judge and 100 of them by a person | GPU minutes, the owner's 20 minutes if he wishes | It agrees on 75% |
+| Name the right sentence of a real clip of an unseen performance among 32 | L0, CPU | Top three in 80% |
+
+If it fails two of the three, the product judges by rule, by the picture judge and by the movement band, and T3 is
+released as what it does well: a finder of damaged motion on any skeleton (AUROC 0.94) that also names the action.
+
 ## 6. T1: the held-object finder
 
 Rewritten on 21 December (section 2A). The job is easy for a picture model and was made hard by asking a point network
@@ -252,7 +354,25 @@ licence is Meta's own (not Apache or MIT; it travels with any redistribution).
 
 ## 8. Order, GPU time and dates
 
-One timetable, rewritten on 21 December at 16:40 after the interim check. It replaces the one of 20 December. Times come
+**Timetable of 21 December 22:40** (after the reach check, section 2B). It replaces the table below it, which is kept
+as the record. The GPU runs back to back. Times are estimates from measured runs.
+
+| When | GPU | GPU hours | Without the GPU (same time) | Section |
+| --- | --- | --- | --- | --- |
+| **Night 21 to 22**, to about 02:30 | T1's test characters 11 to 40 (7 to 8 minutes each) | 3.9 | Done: this plan, the open requests, the exam that asks as the product does | 6 |
+| to about 05:30 | The teacher on the 40 (0.7). The open requests through the 9B and the product (0.3). Reference, a control and the older 130,000-step run asked correctly on both exams (1.4). The picture judge twice (0.7) | 3.1 | | 6, 2B, 4.1, 5 |
+| to about 10:30 | T2 predicting the clean motion, two runs with coverage, movement and creatures | 5 | Morning: truth marks for the 40 characters, T1's score against 36 of 40 | 4.3, 6 |
+| **22 Dec**, to about 16:30 | T3: new tries, three trainings, pick tests. Its three deciding tests | 6 | "Not known" (R1), a second action with the splice (R2), nearest taught sentence (R3), the ways exam and the five-wordings exam, twelve gesture recipes (R4) | 5, 2B, 3A |
+| to about 19:00 | Short runs of what was built: R2 and R3 (0.5), wording band and R5 (1), gestures (1) | 2.5 | The finder on by default if the 40 pass, one live character. 300 pairs for T3 | 2B, 6 |
+| **Night 22 to 23** | The long T2 run **if it earned the night**: the older 130,000-step run beats the 40,000-step reference by more than the controls' spread on the correctly asked exams. If not: the text encoder from scratch (R6, 2.5) and 40,000-step runs of what passed its short run | 7 | | 4.6, 2B |
+| **23 Dec** | Confirmation once (reserved sentences, new creature bodies, a fresh open set) and the use tests | 2 | The owner's look at about 40 clips. Release folders and model cards | 3A |
+| | **Still to run** | **about 29** | | |
+
+Used by 21 December 22:40: 20.2 hours in all, about 13 of them since this plan. With 29 more that is about 42 of the
+45 to 50 planned. Dropped to pay for the reach work: the stand-alone T1 student (6 hours), because the picture teacher
+is the product's answer. It returns only if the owner wants a T1 that runs without a picture model.
+
+Earlier timetable (21 December 16:40), for the record. Times come
 from measured runs (T2 40,000 steps 111 minutes, a coverage exam 17, a fine-tune 15, T3 30,000 steps 70 to 100, a
 character 8 to 16) and are estimates. The gates are fixed, the dates move with the results.
 
