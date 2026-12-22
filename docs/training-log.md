@@ -7,6 +7,24 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 21:30: the action token fails its bar; T1's answer reaches the rig and stops the bending; T3's data is brought up to date.**
+
+- **Action token, 8,000 steps beside the control**: creatures 451 of 696 tries (controls 465 and 459), people 237 of 276 requests (reference and
+  controls 241, 242, 232). The bar asked for creatures above 482 or people above 242 with neither below its controls: **not met**, so it is not built
+  on. Four 8,000-step changes in a row (sampling weights, mirrors, early times, action) lie inside the controls' band. A fine-tune of this
+  length does not move T2; the two runs from scratch are the next real test.
+- **T1's answer on a real rig** (`teacher/rig_ab.py`, `bend.py`; the product's own Blender worker, arm posed as in a strike, a point counts as bent when it
+  leaves the item's rigid place by over 2% of the item's length). The rig's guess: knight's shield 48% of its points bent (99th percentile 25% of its
+  length), wizard's staff 92% (12%), knight's sword none over 2% (0.8%). With the marked items: none, on all three. The guess had cut the sword in two and
+  taken 4,924 of the shield's 9,154 vertices.
+- **In the product** (62a3959): `resources/adapters/held_item_finder.py` and D4's `held_items = "finder"`, off until the 40 characters confirm it. Same result as
+  the study's scripts on four bench characters. A weapon goes to the hand, a shield to the hand or the forearm it lies on. An item it is not sure of is
+  left to the guess; a character found empty-handed has nothing torn off.
+- **Eight more characters from old runs, by eye**: seven right, among them three bows (never tried before), a knight whose brief names a sword and a shield
+  and who came with neither ("nothing held"), and one who came without his sword. One wrong: a goblin whose dagger is a shapeless lump; the fist was taken with it.
+- **T3's data**: its tries covered only the actions that had a rule on 20 December. `t3-tries2` will add tries for the 24 new ones (queued before its long runs), and
+  1,915 items' captions now name the right side of a turn (`t3_d3 turn-sides`). The long runs train on these; their pick test is read under both sets of rules.
+
 **21 December, 20:30: one creature cell swings by half between two versions of the same model; the action token is built.**
 
 - **Creatures' exam, 696 judged tries**: reference 465, control (8,000 more plain steps) 459, early-weighted times (8,000 steps) 469, reference
