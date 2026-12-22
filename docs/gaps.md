@@ -63,7 +63,9 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** TripoSG returns shape without colour. Painting each vertex gave soft, blurry results on large objects: 60,000 faces on a 7 m building leave about 5 cm between samples. It also needed a special shader in every engine.
 - **Done:** the front and back drawings are now the texture itself, and what they do not show is stored in small cells of the same picture. The GLB is ordinary and needs no custom shader.
 - **Done later:** the sides of a body only repeated the colours around them, and coloured light on the rim of a drawing turned half a steel helmet blue. A side drawn from words would not fit the model, so `sculpt` starts it from a picture of the model itself (`look` in `projected_paint.py`, `finish` in `sculpting.py`). The painter takes any number of drawings, each with its angle.
-- **Still open:** tops and undersides, and the sides of buildings that are not seen from the front. There is no clean UV layout, so the texture is hard to edit by hand.
+- **Done for equipment:** where a model has the same outline from the side as from the front, as a mace, a maul or a lamp has, its front drawing is also used there. The sides of flat blades still take the colours around them.
+- **Done after that:** a set piece is painted from the height of the camera in the same way ([G35](#g35-set-pieces-had-no-paint-where-the-camera-looks)).
+- **Still open:** undersides, and what neither the camera nor a drawing sees. There is no clean UV layout, so the texture is hard to edit by hand.
 
 ### G6. A single picture can disagree with the shape
 
@@ -82,6 +84,20 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** `close_gaps` compares hue and ignores strength. Dark cloth of a similar hue stays. A test covers both.
 - **Found later and fixed:** a flame or a gem lights the backdrop around it, and that glow stayed as a green halo. The same step now cuts it away, unless the subject itself has the colour of the backdrop.
 - **Found later and fixed:** a tree on a magenta screen came back with magenta leaves deep inside its crown. `without_spill` lowers the backdrop's own colour channels to the level of the others everywhere on the subject, and opens the places where the backdrop itself shows, such as between the spokes of a wheel.
+
+### G36. Crumbs of the reconstruction moved what a hand holds
+
+**Status: Closed.**
+
+- **Seen:** a crumb ten centimetres long floated in front of a pike. It counted as part of the outline that the grip is measured from, so the pike hung 25 cm beside both hands in every frame.
+- **Done:** a loose piece that is further from the rest than it is long is dropped. Separate pieces that belong together, such as the plates of a shield or two gravestones, lie closer than that. Code: `_belonging` in `embody.py`. Test: `test_sculpted_fighter.py`.
+
+### G37. Dust beside a drawing squeezed its paint
+
+**Status: Closed.**
+
+- **Seen:** the glow of a lantern left faint specks on the backdrop. They survived the cut-out and made it half as wide again. Paint is fitted to the model by this outline, so all of the lantern's paint landed in its middle.
+- **Done:** loose specks that are further from the drawing than they are long are removed, the same rule as for crumbs of a mesh ([G36](#g36-crumbs-of-the-reconstruction-moved-what-a-hand-holds)). Code: `without_dust` in `sculpting.py`. Test: `test_sculpted_fighter.py`.
 
 ### G8. Meshes are heavy and have no lower levels of detail
 
@@ -201,7 +217,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** `picture ... surface` is asked for an even spread, but the drawings came with cart tracks, a corner of grass or one large rock. Any such mark shows up at every repeat.
 - **Done:** the ground is mixed from two turned and shifted copies, so edges and regular patterns do not show.
-- **Still open:** single marks do. Someone has to look at a few seeds and choose. Measuring how much one part of the drawing differs from the rest would allow an automatic choice.
+- **Done later:** interface frames are cut from the evenest part of a drawing (`calm` in `framing.py`). A plate of iron had come with scrollwork in its corners, which showed on every button.
+- **Still open:** single marks do on the ground. Someone has to look at a few seeds and choose. Measuring how much one part of the drawing differs from the rest would allow an automatic choice.
 
 ### G29. Figures of one game did not look like one game
 
@@ -240,6 +257,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** on small sprites a fast blow is over in two frames. The game laid one fixed arc over every heavy attack, whatever the blade did.
 - **Done:** `trail #RRGGBB` draws the streak from the weapon's own path, for all directions, and keeps it apart from the figure's outline. Code: `Trail` in `render_program_sprites.py`. Test: `test_program_sprites.py`.
+- **Found later and fixed:** the streak of one thrust swept over the fighter's head. A rotation can be written with two signs, and the exporter changed the sign between two keys. Blender blends the numbers, so any frame that fell between those keys could show a wild pose. Tracks now keep their sign (`animate` in `kit_mesh.py`).
 - **Still open:** `picture PART effect` draws fire, lightning, smoke or a shock wave with its brightness as its opacity, one still picture each. Moving effects would need looping sheets the way `sprites` gives actions.
 
 ### G34. A finished set did not say where its lamps are
@@ -248,6 +266,14 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** the program placed seven fire baskets, and the game needed the same seven spots to light them. They were typed in a second time by hand, and were wrong as soon as a basket moved.
 - **Done:** the manifest of a set lists the foot and the top of every `place` and `scatter` copy in pixels of the finished picture, for each direction (`placed`). Code: `_placed` in `spriting.py`. Test: `test_scenery.py`.
+
+### G35. Set pieces had no paint where the camera looks
+
+**Status: Closed for paint. Partly closed for depth.**
+
+- **Seen:** a set piece was painted with its front drawing only. Under a camera 30 degrees above the ground the roofs of the gatehouse, the tops of its walls and the ends of turned fences were a blur of the colours around them. The model had also added a second pair of towers behind the drawn one.
+- **Done:** `sculpt` paints a set piece from the height of the program's `camera`, once for each way it is placed, on a picture of the model itself. It is the step that already painted the sides of a body ([G5](#g5-surfaces-neither-drawing-shows)), so it needs no new words. That picture has the camera's own view, so it is used for everything it shows, and the front drawing for the rest. `sculpt ... deep METRES` says how far a building goes back. Code: `views` in `sculpting.py`. Tests: `test_scenery.py`.
+- **Still open:** `deep` cuts, it does not reshape. A piece that is guessed too shallow stays shallow, and nothing measures the guess.
 
 ### G19. Seeds had to be edited by hand to compare drawings
 

@@ -23,7 +23,7 @@ from . import biped, combat, folk
 from .armour import STEEL
 from .folk import Build
 from .kit_mesh import Scene
-from .program import Piece, Program
+from .program import Piece, Program, Sculpt
 from .projected_paint import paint, paint_mesh
 from .rig_import import BASIS
 from .skin_import import solve_weights
@@ -71,10 +71,27 @@ def _load(path: Path):
     edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]]])
     _, label = connected_components(coo_matrix((np.ones(len(edges)), edges.T), shape=(len(vertices),) * 2), directed=False)
     size = np.bincount(label)
-    keep = size[label] >= 0.004 * size.max()
+    keep = np.isin(label, _belonging(vertices, label, size))
     faces = faces[keep[faces].all(axis=1)]
     used, inverse = np.unique(faces, return_inverse=True)
     return vertices[used], inverse.reshape(-1, 3)
+
+
+def _belonging(vertices, label, size):
+    """The pieces that are part of the thing. A small one that floats further away than it is long is not, and it would move
+    the thing out of the hand, which is placed by its outline."""
+    from scipy.spatial import cKDTree
+
+    order = np.argsort(-size)
+    kept = [order[0]]
+    for piece in order[1:]:
+        if size[piece] < 0.004 * size[order[0]]:
+            break
+        own = vertices[label == piece]
+        gap = cKDTree(vertices[np.isin(label, kept)]).query(own)[0].min()
+        if gap < np.linalg.norm(np.ptp(own, axis=0)):
+            kept.append(piece)
+    return kept
 
 
 def _slices(grid):
@@ -320,36 +337,54 @@ def _weights(vertices, faces, joints: Joints, bind, resolution=128):
 TURNS = {"front": 0, "back": 180, "left": 90, "right": -90}  # drawings of a part, and how far around it the camera stood
 
 
-def _painted(folder: Path, vertices, faces, tone):
-    """Paint a mesh with the drawings in its folder, held to the program's tone."""
+def depth(spec: Sculpt) -> float | None:
+    """How far a part goes back before it is cut off, in heights of its model."""
+    return round(spec.deep / spec.size, 4) if spec.deep else None
+
+
+def _part(folder: Path, tone=None, deep: float | None = None):
+    """A part with its paint. What lies further than `deep` heights behind its front is cut away, in a straight line."""
+    whole, faces = _load(folder / "mesh.glb")
+    if deep is None:
+        return whole, faces, _painted(folder, whole, faces, tone)
+    from trimesh.intersections import slice_faces_plane
+
+    behind = whole[:, 2].max() - deep * np.ptp(whole[:, 1])
+    vertices, faces, _ = slice_faces_plane(whole, faces, plane_normal=(0, 0, 1), plane_origin=(0, 0, behind))
+    return vertices, faces, _painted(folder, vertices, faces, tone, whole, deep)
+
+
+def _painted(folder: Path, vertices, faces, tone, whole=None, deep: float | None = None):
+    """Paint a mesh with the drawings in its folder, held to the program's tone. The front drawing shows the `whole` model."""
     receipt = folder / "geometry.json"
     if receipt.is_file() and (folder / "geometry.png").is_file():
         made = json.loads(receipt.read_text(encoding="utf-8"))
         if made["recipe"] != sha256_json([made["worker"], sha256_file(folder / "geometry.png"), made["parameters"]]):
             raise ValueError(f"the model of {folder.name} was made from an earlier drawing. Run program sculpt again")
     painted_on = folder / "sides.json"
-    if painted_on.is_file() and json.loads(painted_on.read_text(encoding="utf-8"))["mesh_sha256"] != sha256_file(folder / "mesh.glb"):
+    finished = json.loads(painted_on.read_text(encoding="utf-8")) if painted_on.is_file() else {}
+    if finished and finished["mesh_sha256"] != sha256_file(folder / "mesh.glb"):
         raise ValueError(f"the sides of {folder.name} were painted on an earlier model. Run program sculpt again")
+    if finished and finished.get("deep") != deep:
+        raise ValueError(f"{folder.name} was painted before its depth changed. Run program sculpt again")
     drawings = {}
-    for name, turn in TURNS.items():
+    for name, place in {**TURNS, **{name: tuple(place) for name, place in finished.get("views", {}).items()}}.items():
         if (folder / f"{name}.png").is_file():
             with Image.open(folder / f"{name}.png") as image:
-                drawings[turn] = image.convert("RGBA")
+                drawings[place] = image.convert("RGBA")
     held, report = hold(list(drawings.values()), tone)
-    coat = paint(vertices, faces, dict(zip(drawings, held)))
+    coat = paint(vertices, faces, dict(zip(drawings, held)), whole)
     return replace(coat, report={**coat.report, **report})
 
 
-def painted(folder: Path):
+def painted(folder: Path, deep: float | None = None):
     """A part as it was modelled, with the paint of its drawings."""
-    vertices, faces = _load(folder / "mesh.glb")
-    return vertices, faces, _painted(folder, vertices, faces, None)
+    return _part(folder, None, deep)
 
 
-def painted_prop(folder: Path, length: float, grip: float, roll: float, tone=None):
+def painted_prop(folder: Path, length: float, grip: float, roll: float, tone=None, deep: float | None = None):
     """A painted prop with its grip at the origin and its length along +Y."""
-    vertices, faces = _load(folder / "mesh.glb")
-    coat = _painted(folder, vertices, faces, tone)
+    vertices, _, coat = _part(folder, tone, deep)
     low, high = vertices.min(axis=0), vertices.max(axis=0)
     v = (vertices - (low + high) / 2) * (length / (high[1] - low[1]))
     v[:, 1] += length * (0.5 - grip)
@@ -411,7 +446,7 @@ def _equip(scene, joints: Joints, slot, spec, folder, forearm, program):
     if slot == "shield":
         fore = np.linalg.norm(np.subtract(joints.wrist, joints.shoulder)) / 2
         at = np.array([0.075 * joints.height * 0.6, -0.8 * fore, 0.0])
-        v, coat = painted_prop(folder, spec.size, spec.grip, spec.roll, program.tone)
+        v, coat = painted_prop(folder, spec.size, spec.grip, spec.roll, program.tone, depth(spec))
         # Push the shield out along its own face until its inner side clears the arm and the fist behind it.
         tilt = combat._r(MOUNT, 0)
         behind = (forearm - at) @ tilt
@@ -428,7 +463,7 @@ def _equip(scene, joints: Joints, slot, spec, folder, forearm, program):
         v, coat = _bow(folder, program.tone)
         biped._size(scene, "bow", spec.size / (2 * folk.BOW_TIP[0]))
     elif slot != "shield":
-        v, coat = painted_prop(folder, spec.size, spec.grip, spec.roll, program.tone)
+        v, coat = painted_prop(folder, spec.size, spec.grip, spec.roll, program.tone, depth(spec))
     paint_mesh(scene, slot, v, coat, glow=program.glow)
     return {"slot": slot, "length_m": spec.size, "triangles": len(coat.faces), **coat.report}
 

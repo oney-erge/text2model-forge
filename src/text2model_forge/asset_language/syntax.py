@@ -76,9 +76,9 @@ def _options(tokens, allowed):
 
 def _sculpt(tokens) -> tuple[str, Sculpt]:
     if len(tokens) < 3:
-        raise ValueError('expected sculpt PART METRES "LOOKS" [seed N] [grip FRACTION] [roll DEGREES]')
+        raise ValueError('expected sculpt PART METRES "LOOKS" [seed N] [grip FRACTION] [roll DEGREES] [deep METRES]')
     part, size, looks, *options = tokens
-    return part, Sculpt(looks=looks, size=float(size), **_options(options, ("seed", "grip", "roll")))
+    return part, Sculpt(looks=looks, size=float(size), **_options(options, ("seed", "grip", "roll", "deep")))
 
 
 def _base(tokens) -> tuple[str, Base]:
@@ -501,7 +501,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         if part.box:
             rows.append(line("box", part.id, *part.box.pivot, *part.box.centre, *part.box.size))
         if s := part.sculpt:
-            rows.append(line("sculpt", part.id, s.size, s.looks, "seed", s.seed, "grip", s.grip, "roll", s.roll))
+            rows.append(line("sculpt", part.id, s.size, s.looks, "seed", s.seed, "grip", s.grip, "roll", s.roll, *(("deep", s.deep) if s.deep else ())))
             rows.extend(line("landmark", part.id, name, *at) for name, at in part.landmarks.items())
         if s := part.picture:
             rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed))

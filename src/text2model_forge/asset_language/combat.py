@@ -266,11 +266,11 @@ FALL = [
     (0.0, dict(turn=0.0, lean=0.0, roll=0.0, height=1.0, ahead=0.0, nod=0.0)),
     (0.16, dict(turn=0.40, lean=-0.30, height=0.92, ahead=-0.20, nod=-0.35, rf=(0.1, -0.30, 0), lf=(0.1, 0.10, 0.10))),
     (0.36, dict(turn=0.30, lean=-0.42, roll=0.12, height=0.66, ahead=-0.34, nod=0.30, rf=(0.2, -0.22, 0), lf=(0.2, 0.42, 0.0))),
-    (0.56, dict(turn=0.14, lean=-1.02, roll=0.10, height=0.36, ahead=-0.55, nod=0.25, lf=(0.3, 0.70, 0.18))),
-    (0.70, dict(turn=0.08, lean=-1.50, roll=0.05, height=0.20, ahead=-0.70, nod=-0.10, rf=(0.35, 0.10, 0.0), lf=(0.35, 0.80, 0.10))),
+    (0.56, dict(turn=0.14, lean=-1.02, roll=0.10, height=0.36, ahead=-0.55, nod=0.25, rf=(0.26, 0.24, 0.05), lf=(0.3, 0.70, 0.18))),
+    (0.70, dict(turn=0.08, lean=-1.50, roll=0.05, height=0.20, ahead=-0.70, nod=-0.10, rf=(0.30, 0.62, 0.05), lf=(0.35, 0.82, 0.10))),
     (0.80, dict(lean=-1.42, height=0.25, ahead=-0.72, nod=0.12)),
-    (0.90, dict(lean=-1.50, roll=0.05, height=0.20, ahead=-0.72, nod=-0.06, lf=(0.35, 0.78, 0.0))),
-    (1.0, dict(turn=0.08, lean=-1.50, roll=0.05, height=0.20, ahead=-0.72, nod=-0.06, rf=(0.35, 0.10, 0.0), lf=(0.35, 0.78, 0.0))),
+    (0.90, dict(lean=-1.50, roll=0.05, height=0.20, ahead=-0.72, nod=-0.06, rf=(0.32, 0.66, 0.0), lf=(0.38, 0.82, 0.0))),
+    (1.0, dict(turn=0.08, lean=-1.50, roll=0.05, height=0.20, ahead=-0.72, nod=-0.06, rf=(0.32, 0.66, 0.0), lf=(0.38, 0.82, 0.0))),
 ]
 
 
@@ -668,8 +668,8 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
         out_u = _smooth(u / 0.7)
         right, left = actor.neutral["right"], actor.neutral["left"]
         targets = {
-            "right": (right[0] + out_u * (np.array([-0.92, 0.1, 0.10]) - right[0]), right[1] + out_u * (np.array([-0.8, 0.55, 0.12]) - right[1])),
-            "left": (left[0] + out_u * (np.array([0.9, -0.22, 0.12]) - left[0]), left[1] + out_u * (np.array([0.75, 0.6, 0.1]) - left[1])),
+            "right": (right[0] + out_u * (np.array([-1.15, -0.68, -0.08]) - right[0]), right[1] + out_u * (np.array([-0.85, 0.5, 0.04]) - right[1])),
+            "left": (left[0] + out_u * (np.array([1.15, -0.62, -0.08]) - left[0]), left[1] + out_u * (np.array([0.75, 0.6, 0.04]) - left[1])),
         }
         nod, look, blend = float(keys["nod"][0]) - 0.7 * b.lean * upright, 0.0, _smooth(u / 0.15)
         flap = 0.8 * sin(pi * min(1, u / 0.7)) ** 2

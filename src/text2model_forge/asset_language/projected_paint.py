@@ -1,9 +1,10 @@
 """Paint a reconstructed mesh with drawings of it.
 
 Each drawing has a turn: how far the camera went around the model, in degrees, from the front at 0 to the back at
-180. Surfaces a drawing shows use that drawing as their texture. The rest takes the colour of the painted surface
-around it and stores it in small cells of the same texture. The result is one ordinary textured mesh, which needs
-no special shader. `look` gives the picture from any turn, so a drawing model can paint what no drawing shows yet.
+180. It may also have a tilt: how far the camera then rose to look down. Surfaces a drawing shows use that drawing as
+their texture. The rest takes the colour of the painted surface around it and stores it in small cells of the same
+texture. The result is one ordinary textured mesh, which needs no special shader. `look` gives the picture from any
+turn and tilt, so a drawing model can paint what no drawing shows yet.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 
+ROUND = 0.75  # this much of the outline from the front has to be there from the side
 CELL = 4  # pixels along one side of a cell, which holds one triangle
 
 
@@ -52,20 +54,25 @@ class _View:
     overlap: float
     at: np.ndarray  # pixel of every vertex
     picture: np.ndarray  # paint grown past its outline, so filtering never reads the backdrop
+    shown: np.ndarray | None = None  # trust in every triangle, where a view knows more than its corners do
 
 
-def turned(vectors, turn):
-    """Directions or places as a camera sees them that went `turn` degrees around: right, up, towards it."""
+def turned(vectors, turn, tilt=0.0):
+    """Directions or places as a camera sees them that went `turn` degrees around and rose by `tilt`: right, up, towards it."""
     across, along = np.cos(np.radians(turn)), np.sin(np.radians(turn))
     x, y, z = vectors.T
-    return np.column_stack([across * x - along * z, y, along * x + across * z])
+    right, near = across * x - along * z, along * x + across * z
+    if not tilt:
+        return np.column_stack([right, y, near])
+    level, down = np.cos(np.radians(tilt)), np.sin(np.radians(tilt))
+    return np.column_stack([right, level * y - down * near, down * y + level * near])
 
 
-def look(vertices, faces, coat: Coat, turn: float, height: int) -> Image.Image:
+def look(vertices, faces, coat: Coat, turn: float, height: int, tilt: float = 0.0) -> Image.Image:
     """The painted model from one side with a little shade for its shape, trimmed to its outline."""
     from .appearance_audit import _first_hit
 
-    seen = turned(vertices, turn)
+    seen = turned(vertices, turn, tilt)
     low, high = seen.min(axis=0), seen.max(axis=0)
     scale = (height - 1) / (high[1] - low[1])
     shape = height, int(np.ceil((high[0] - low[0]) * scale)) + 1
@@ -74,7 +81,7 @@ def look(vertices, faces, coat: Coat, turn: float, height: int) -> Image.Image:
     face, inner = ids[hit], inner[hit].astype(float)
     texture = np.asarray(coat.image, float)
     at = np.einsum("ij,ijk->ik", inner, coat.uv[coat.faces[face]]) * (texture.shape[1], texture.shape[0]) - 0.5
-    normal = np.einsum("ij,ijk->ik", inner, turned(normals(vertices, faces), turn)[faces[face]])
+    normal = np.einsum("ij,ijk->ik", inner, turned(normals(vertices, faces), turn, tilt)[faces[face]])
     lamp = np.array([-0.35, 0.55, 0.75]) / np.linalg.norm([0.35, 0.55, 0.75])
     out = np.zeros((*shape, 4), np.uint8)
     out[hit, :3] = np.clip(_sample(texture, at[:, 0], at[:, 1]) * (0.55 + 0.68 * np.clip(normal @ lamp, 0, 1))[:, None], 0, 255)
@@ -82,8 +89,8 @@ def look(vertices, faces, coat: Coat, turn: float, height: int) -> Image.Image:
     return Image.fromarray(out)
 
 
-def _view(vertices, faces, facing, image, turn, mirrored):
-    """What one drawing says about every vertex."""
+def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0, outline=None):
+    """What one drawing says about every vertex. `outline` holds the vertices it was drawn around, if they are not these."""
     from scipy.ndimage import binary_erosion, distance_transform_edt
 
     from .appearance_audit import _first_hit
@@ -92,12 +99,12 @@ def _view(vertices, faces, facing, image, turn, mirrored):
     if mirrored:
         rgba = rgba[:, ::-1]
     h, w = rgba.shape[:2]
-    x, _, depth = turned(vertices, turn).T
-    low, high = x.min(), x.max()
-    y0, y1 = vertices[:, 1].min(), vertices[:, 1].max()
+    x, y, depth = turned(vertices, turn, tilt).T
+    around = turned(vertices if outline is None else outline, turn, tilt)
+    (low, y0, _), (high, y1, _) = around.min(axis=0), around.max(axis=0)
     px = (x - low) / (high - low) * (w - 1)
-    py = (y1 - vertices[:, 1]) / (y1 - y0) * (h - 1)
-    nearest, _, _ = _first_hit(np.column_stack([px, py]), depth, faces, (h, w))
+    py = (y1 - y) / (y1 - y0) * (h - 1)
+    nearest, ids, _ = _first_hit(np.column_stack([px, py]), depth, faces, (h, w))
     drawn = rgba[:, :, 3] >= 200
     body = np.isfinite(nearest)
     overlap = float((drawn & body).sum() / max(1, (drawn | body).sum()))
@@ -106,11 +113,31 @@ def _view(vertices, faces, facing, image, turn, mirrored):
     if not inside.any():
         raise ValueError("the drawing is empty")
     seen = depth >= nearest[np.clip(np.rint(py).astype(int), 0, h - 1), np.clip(np.rint(px).astype(int), 0, w - 1)] - 0.012 * (y1 - y0)
-    facing = np.clip((turned(facing, turn)[:, 2] - 0.12) / 0.5, 0, 1)
+    facing = np.clip((turned(facing, turn, tilt)[:, 2] - 0.12) / 0.5, 0, 1)
     cover = _sample(inside[:, :, None].astype(float), px, py)[:, 0]
     rows, columns = distance_transform_edt(~inside, return_distances=False, return_indices=True)
     grown = rgba[rows, columns, :3]
-    return _View(_sample(grown, px, py), facing * seen * cover, overlap, np.column_stack([px, py]), grown)
+    shown = None
+    if tilt:
+        # A view from above is the one the camera has. It is right for every triangle it sees, also at a flat angle and where
+        # something stands in front of a part of it.
+        corner = np.column_stack([x, y, depth])[faces]
+        normal = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
+        shown = np.where(np.isin(np.arange(len(faces)), ids), 1 + np.abs(normal[:, 2]) / np.maximum(np.linalg.norm(normal, axis=1), 1e-12), 0)
+    return _View(_sample(grown, px, py), facing * seen * cover, overlap, np.column_stack([px, py]), grown, shown)
+
+
+def _alike(vertices, faces, turn) -> float:
+    """How much of the outline from the front and from another side is the same, at one scale."""
+    from .appearance_audit import _first_hit
+
+    tall = 160
+    scale = (tall - 1) / np.ptp(vertices[:, 1])
+    seen = [turned(vertices, t) * scale for t in (0, turn)]
+    wide = int(np.ceil(max(np.ptp(s[:, 0]) for s in seen))) + 1
+    front, side = (np.isfinite(_first_hit(np.column_stack([
+        s[:, 0] - (s[:, 0].min() + s[:, 0].max()) / 2 + wide / 2, s[:, 1].max() - s[:, 1]]), s[:, 2], faces, (tall, wide))[0]) for s in seen)
+    return float((front & side).sum() / max(1, (front | side).sum()))
 
 
 def _spread(faces, colour, trust):
@@ -129,22 +156,31 @@ def _spread(faces, colour, trust):
     return colour
 
 
-def paint(vertices, faces, drawings: dict[int, Image.Image]) -> Coat:
-    """Texture a mesh that was reconstructed from the drawing at turn 0. Without a back, as on flat equipment, the front is used twice."""
+def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image], whole=None) -> Coat:
+    """Texture a mesh that was reconstructed from the drawing at turn 0. Without a back, as on equipment, the front is used twice,
+    and also on the sides of round things such as a mace or a lamp, which look the same from there.
+
+    A drawing is filed under its turn, or under its turn and tilt. The first ones show the `whole` model, of which this mesh
+    may be a piece. One with a tilt was painted on this mesh."""
     from scipy.spatial import cKDTree
 
     facing = normals(vertices, faces)
-    views = [_view(vertices, faces, facing, drawings[0], 0, False)]
+    views = [_view(vertices, faces, facing, drawings[0], 0, False, outline=whole)]
     report = {"front_overlap": round(views[0].overlap, 4)}
     if 180 not in drawings:
-        views.append(_view(vertices, faces, facing, drawings[0], 180, True))
+        views.append(_view(vertices, faces, facing, drawings[0], 180, True, outline=whole))
+        if whole is None and _alike(vertices, faces, 90) > ROUND:
+            views += [_view(vertices, faces, facing, drawings[0], turn, turn < 0) for turn in (90, -90)]
     else:
         # A model sometimes draws the back as a mirror image. The body's own outline says which way it goes.
-        options = [_view(vertices, faces, facing, drawings[180], 180, flip) for flip in (False, True)]
+        options = [_view(vertices, faces, facing, drawings[180], 180, flip, outline=whole) for flip in (False, True)]
         flip = int(options[1].overlap > options[0].overlap + 0.004)
         views.append(options[flip])
         report.update(back_overlap=round(options[flip].overlap, 4), back_mirrored=bool(flip))
-    views += [_view(vertices, faces, facing, picture, turn, False) for turn, picture in drawings.items() if turn % 180]
+    for place, picture in drawings.items():
+        turn, tilt = place if isinstance(place, tuple) else (place, 0.0)
+        if tilt or turn % 180:
+            views.append(_view(vertices, faces, facing, picture, turn, False, tilt, None if tilt else whole))
     colour = sum(v.colour * v.trust[:, None] for v in views)
     total = sum(v.trust for v in views)
     known = total > 0.25
@@ -162,7 +198,7 @@ def paint(vertices, faces, drawings: dict[int, Image.Image]) -> Coat:
 
 
 def _atlas(vertices, faces, views, colour, report):
-    trust = np.stack([v.trust[faces].min(axis=1) for v in views])
+    trust = np.stack([v.trust[faces].min(axis=1) if v.shown is None else v.shown for v in views])
     best = trust.argmax(axis=0)
     drawn = trust.max(axis=0) > 0.3
     heights = [v.picture.shape[0] for v in views]

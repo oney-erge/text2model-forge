@@ -44,7 +44,7 @@ from .program import Piece, Program
 from .projected_paint import look
 
 SIDES = 1  # raise it when the sides of a body would come out differently
-CUTTING = 5  # raise it when a drawing would be cut out differently, so kept drawings are cut again
+CUTTING = 6  # raise it when a drawing would be cut out differently, so kept drawings are cut again
 STYLE = "Hand-painted game art with large simple shapes and a strong silhouette."
 # The two views a body sheet can show, in the words of its prompt.
 SHEETS = {
@@ -60,7 +60,7 @@ def role(piece: Piece) -> str:
     return "body" if piece.kind == "skin" else "set" if piece.kind == "static" else "held"
 
 
-def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[str, str] = ("front", "back")) -> tuple[str, str]:
+def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[str, ...] = ("front", "back")) -> tuple[str, str]:
     words = piece.sculpt or piece.picture
     looks, style = words.looks.strip().rstrip("."), (program.manner(piece) or STYLE).strip().rstrip(".")
     if program.dress and piece.kind == "skin":
@@ -99,8 +99,9 @@ def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[
         return (
             f"{looks}. One single object alone, straight front view, standing perfectly vertical, centered with a margin on every side. "
             f"{style}. Soft even light, no hand, {ground}", key)
+    angle = "straight front view, symmetrical perspective" if "front" in views else "seen from high above so that its upper surfaces show"
     return (
-        f"{looks}. One single isolated game set piece, straight front view, symmetrical perspective, complete, centered with a margin on every side. "
+        f"{looks}. One single isolated game set piece, {angle}, complete, centered with a margin on every side. "
         f"{style}. Soft even light, no people, no ground, {ground}", key)
 
 
@@ -244,6 +245,30 @@ def without_spill(view: Image.Image, key: str) -> Image.Image:
     return Image.fromarray(pixels)
 
 
+def without_dust(view: Image.Image) -> Image.Image:
+    """Take away loose specks that are further from the thing than they are long. A glow leaves such dust on the backdrop.
+
+    The paint is fitted to the model by the outline of the drawing, so dust beside a lamp squeezes all of its paint."""
+    from scipy.ndimage import distance_transform_edt, find_objects, label
+
+    pixels = np.asarray(view.convert("RGBA")).copy()
+    marks, count = label(pixels[:, :, 3] >= 128, np.ones((3, 3)))
+    if count < 2:
+        return view
+    sizes, boxes = np.bincount(marks.ravel(), minlength=count + 1), find_objects(marks)
+    order = 1 + np.argsort(-sizes[1:])
+    away = distance_transform_edt(marks != order[0])
+    kept = [order[0]]
+    for mark in order[1:]:
+        box = boxes[mark - 1]
+        if away[box][marks[box] == mark].min() < np.hypot(*(s.stop - s.start for s in box)):
+            kept.append(mark)
+    # Soft edges belong to what they surround.
+    gone = ~np.isin(marks, kept) & (distance_transform_edt(~np.isin(marks, kept)) > 3)
+    pixels[gone] = (255, 255, 255, 0)
+    return _trim(Image.fromarray(pixels))
+
+
 def without_lines(view: Image.Image, thin: float = 0.012) -> Image.Image:
     """The solid part of a drawing without anything thinner than `thin` of its height.
 
@@ -322,6 +347,7 @@ def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = 
         parts = [clear_floor(p, key) for p in parts]
     if not own:
         parts = [without_spill(p, key) for p in parts]
+    parts = [without_dust(p) for p in parts]
     if shape == "recurve":
         parts = [without_lines(p) for p in parts]
     parts = [upright(p, shape) for p in parts]
@@ -580,67 +606,99 @@ def _keep(piece: Piece, out: Path, job: dict, response, lineage, concept, candid
     return report
 
 
+def views(program: Program, piece: Piece, step: int) -> dict[str, tuple[int, float]]:
+    """The views of a part that its drawings do not show and a player sees: how far the camera went around it, and how far it rose.
+
+    A body turns around on the spot. A set piece is seen from the height of the program's camera, once for each way it is turned."""
+    if role(piece) == "body":
+        return {"left": (90, 0.0), "right": (-90, 0.0)}
+    if role(piece) != "set" or program.camera is None:
+        return {}
+    turns = [p.turn for p in program.places if p.part == piece.id] or [0.0]
+    around = 360 / program.camera.directions
+    seen = {round((-turn - piece.sculpt.roll + k * around) / step) * step % 360 for turn in turns for k in range(program.camera.directions)}
+    return {f"above_{turn}": (turn, program.camera.elevation) for turn in sorted(seen) if turn or program.camera.elevation}
+
+
 def finish(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict:
-    """Paint the sides of a body, which neither drawing shows.
+    """Paint what the drawings of a part leave out: the sides of a body, the upper surfaces of a set piece.
 
     A side drawn from words alone would never fit the model. So the picture to start from is the model itself, seen
     from there with the paint it has. The image model keeps its shape and works out what is missing."""
     keep, receipt = settings.get("sculpt.side_keep"), out / "sides.json"
-    names, (width, height) = ("left", "right"), (settings.get("sculpt.sheet_width"), settings.get("sculpt.sheet_height"))
-    if not keep:
-        for path in (receipt, *(out / f"{name}.png" for name in names)):
+    wanted, body = views(program, piece, settings.get("sculpt.view_step")), role(piece) == "body"
+    before = _receipt(receipt)
+
+    def clear():
+        for path in (receipt, *(out / f"{name}.png" for name in {*wanted, *before.get("views", {})})):
             path.unlink(missing_ok=True)
+
+    if not keep or not wanted:
+        clear()
         return {"status": "off"}
     if dry_run and not (out / "mesh.glb").is_file():
         return {"status": "dry_run"}
+    from .embody import depth, painted, sized
+
     drawing = _receipt(out / "drawing.json")
-    words, key = prompt(program, piece, drawing["backdrop"], names)
+    words, key = prompt(program, piece, drawing["backdrop"], tuple(wanted))
+    # The sides of a body share one picture, so they agree.
+    sheets = [tuple(wanted)] if body else [(name,) for name in wanted]
+    width, height = (settings.get(f"sculpt.{side}") for side in (("sheet_width", "sheet_height") if body else ("set_piece_side",) * 2))
     record = {"prompt": words, "seed": piece.sculpt.seed, "keep": keep, "backdrop": key, "size": [width, height],
               "drawing_sha256": drawing["raw_sha256"], "mesh_sha256": sha256_file(out / "mesh.glb")}
+    if not body:
+        record["views"] = {name: list(place) for name, place in wanted.items()}
+    if (deep := depth(sized(piece, out).sculpt)) is not None:
+        record["deep"] = deep
     record["recipe"] = sha256_json([SIDES, record])
-    before = _receipt(receipt)
-    if before.get("recipe") == record["recipe"] and all((out / f"{name}.png").is_file() for name in names):
+    if before.get("recipe") == record["recipe"] and all((out / f"{name}.png").is_file() for name in wanted):
         return {**before, "reused": True}
     if dry_run:
         return {**record, "status": "dry_run"}
-    for path in (receipt, *(out / f"{name}.png" for name in names)):
-        path.unlink(missing_ok=True)
-    from .embody import TURNS, painted
+    clear()
+    model = painted(out, deep)
+    client = StudioComfyClient(_loopback(comfy_url or settings.get("studio.comfy_url")), timeout=15, opener=build_opener(ProxyHandler({}), _NoRedirect()))
+    own = names_backdrop(key, f"{program.brief} {piece.sculpt.looks} {program.dress or ''}")
+    started, made = monotonic(), []
+    for names in sheets:
+        made.append(_repaint(model, {name: wanted[name] for name in names}, out, (width, height), key, own, client, settings, dict(
+            prompt=words, negative_prompt="", seed=piece.sculpt.seed, prefix=f"Text2ModelForge/{program.asset}_{piece.id}_sides",
+            width=width, height=height, tiled_vae=settings.get("quality.standard")["vae_tiling"], keep=keep)))
+    record.update(seconds=round(monotonic() - started, 1), raw_sha256=made[0] if body else made)
+    receipt.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    return record
 
-    vertices, faces, coat = painted(out)
+
+def _repaint(model, places: dict[str, tuple[int, float]], out: Path, size, key: str, own: bool, client, settings, workflow: dict) -> str:
+    """One picture of the model from these places, side by side, painted again and cut into `out/<name>.png`."""
+    (width, height), share = size, 0.88 / len(places)
     tall = round(0.86 * height)
-    seen = [look(vertices, faces, coat, TURNS[name], tall) for name in names]
-    if (wide := max(p.width for p in seen)) > 0.44 * width:
-        seen = [look(vertices, faces, coat, TURNS[name], round(tall * 0.44 * width / wide)) for name in names]
-    sheet, corners = Image.new("RGB", (width, height), BACKDROPS[key][0]), []
-    for middle, picture in zip((0.27, 0.73), seen):
+    seen = [look(*model, turn, tall, tilt) for turn, tilt in places.values()]
+    if (wide := max(p.width for p in seen)) > share * width:
+        seen = [look(*model, turn, round(tall * share * width / wide), tilt) for turn, tilt in places.values()]
+    sheet, corners = Image.new("RGB", size, BACKDROPS[key][0]), []
+    for middle, picture in zip((0.27, 0.73) if len(places) == 2 else (0.5,), seen):
         corners.append((round(middle * width - picture.width / 2), (height - picture.height) // 2))
         sheet.paste(picture, corners[-1], picture)
-    (out / "sides").mkdir(exist_ok=True)
-    sheet.save(out / "sides" / "start.png")
-    data = (out / "sides" / "start.png").read_bytes()
-    client = StudioComfyClient(_loopback(comfy_url or settings.get("studio.comfy_url")), timeout=15, opener=build_opener(ProxyHandler({}), _NoRedirect()))
-    name = f"{sha256_file(out / 'sides' / 'start.png')[:32]}.png"
-    client.upload_image(name, data, "text2model_forge")
-    started = monotonic()
-    paths = client.generate(
-        workflow=z_image_turbo_workflow(prompt=words, negative_prompt="", seed=piece.sculpt.seed, prefix=f"Text2ModelForge/{program.asset}_{piece.id}_sides",
-                                        width=width, height=height, tiled_vae=settings.get("quality.standard")["vae_tiling"], start=f"text2model_forge/{name}", keep=keep),
-        destination=out / "sides", timeout_seconds=settings.get("sculpt.image_timeout_seconds"))
+    folder = out / "sides"
+    folder.mkdir(exist_ok=True)
+    sheet.save(folder / "start.png")
+    name = f"{sha256_file(folder / 'start.png')[:32]}.png"
+    client.upload_image(name, (folder / "start.png").read_bytes(), "text2model_forge")
+    paths = client.generate(workflow=z_image_turbo_workflow(**workflow, start=f"text2model_forge/{name}"),
+                            destination=folder, timeout_seconds=settings.get("sculpt.image_timeout_seconds"))
     if len(paths) != 1:
         raise ValueError("expected one drawing")
-    make_chroma_alpha(paths[0], out / "sides" / "cutout.png", key=key)
-    own = names_backdrop(key, f"{program.brief} {piece.sculpt.looks} {program.dress or ''}")
-    with Image.open(out / "sides" / "cutout.png") as cutout:
-        for name, picture, (x, y) in zip(names, seen, corners):
+    make_chroma_alpha(paths[0], folder / "cutout.png", key=key)
+    with Image.open(folder / "cutout.png") as cutout:
+        for name, picture, (x, y) in zip(places, seen, corners):
             view = cutout.convert("RGBA").crop((x, y, x + picture.width, y + picture.height))
             view = view if own else without_spill(view, key)
             # Paint outside the model's own outline has nowhere to go.
             view.putalpha(ImageChops.darker(view.getchannel("A"), picture.getchannel("A")))
             view.save(out / f"{name}.png")
-    record.update(seconds=round(monotonic() - started, 1), raw_sha256=sha256_file(paths[0]))
-    receipt.write_text(json.dumps(record, indent=2), encoding="utf-8")
-    return record
+    return sha256_file(paths[0])
 
 
 def _unload(url: str) -> None:
@@ -706,7 +764,7 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
     for name, made in model(program, solid, out, settings, comfy_url=comfy_url, dry_run=dry_run).items():
         report["parts"][name]["geometry"] = made
     for piece in solid:
-        # Only a body turns around. Equipment is thin and a set is seen from one side.
-        if role(piece) == "body":
+        # Equipment is thin, so its drawing shows nearly all of it.
+        if role(piece) != "held":
             report["parts"][piece.id]["sides"] = finish(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=dry_run)
     return report

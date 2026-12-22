@@ -418,6 +418,15 @@ def test_bowstring_meets_the_nock_until_the_arrow_leaves():
     assert heading[2] / np.linalg.norm(heading) > 0.95
 
 
+def test_turns_take_the_short_way_between_keys():
+    """Blender blends the four numbers of a rotation. A pike whose sign changed between two keys swept over its bearer's head."""
+    for name, *phases in (("knight", ("swing", "weapon", 0.8), ("block", "shield", 0.6), ("fall", "body", 1)), ("ogre", ("walk", "body", 3), ("swing", "weapon", 1))):
+        clip = Clip(program(name, *phases))
+        for (node, prop), values in clip.tracks.items():
+            if prop == "rotation":
+                assert ((values[1:] * values[:-1]).sum(axis=1) >= 0).all(), clip.nodes[node]["name"]
+
+
 def test_block_turns_the_shield_to_the_front():
     for name in ("knight", "warden"):
         clip = Clip(program(name, ("block", "shield", 0.6)))
@@ -431,6 +440,10 @@ def test_fall_ends_on_the_ground_and_ends_the_clip():
         head = clip.points("head")
         assert head[-1, 1] < 0.45 * head[0, 1] and head[-1, 1] > 0
         assert np.linalg.norm(head[-1] - head[-4]) < 0.02
+        # Nothing stays in the air: arms spread on the ground, legs stretched out.
+        for part in ("hand_right", "hand_left", "foot_right", "foot_left"):
+            assert clip.points(part)[-1, 1] < 0.17 * head[0, 1], (name, part)
+        assert min(clip.points(f"foot_{side}")[-1, 2] - clip.points("body")[-1, 2] for side in ("right", "left")) > 0.3 * head[0, 1]
     with pytest.raises(ValueError, match="last phase"):
         preview(program("ogre", ("fall", "body", 1), ("wait", "body", 1)))
 

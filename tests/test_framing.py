@@ -51,6 +51,19 @@ def test_frames_have_a_rim_a_face_and_exact_corners(art):
     assert np.ptp(panel[4, 24:96, :3].mean(axis=1)) < 30
 
 
+def test_ornament_in_the_corner_of_a_drawn_material_stays_out_of_the_frame(art):
+    program = parse(SOURCE)
+    frames(program, art, art / "plain")
+    iron = Image.open(art / "iron" / "front.png").convert("RGB")
+    for box in ((0, 0, 14, 14), (50, 0, 64, 14)):
+        iron.paste((250, 250, 250), box)
+    iron.save(art / "iron" / "front.png")
+    frames(program, art, art / "out")
+    plain, dressed = (np.asarray(Image.open(art / place / "up.png"), float)[20:40, 20:100, :3] for place in ("plain", "out"))
+    # Left in, the white corner would make its part of the face more than twice as bright.
+    assert np.abs(dressed - plain).max() < 25
+
+
 @pytest.mark.parametrize(("old", "new", "reason"), [
     ("frame panel 120 96 24", "frame panel 120 96 60", "wider than the frame"),
     ("face leather cut", "face cloth cut", "picture surface line, not cloth"),
