@@ -7,6 +7,20 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 23:00: first short steps of "not known" (R1) and two things at once (R2). CPU, no training of T2.**
+
+- **R1, the small reader with a class for untaught actions** (`t2mf-p5/open-requests/not_known.py`, `other_actions.py`: 134 actions for people and 34 for animals that
+  nobody taught, a quarter of them kept back for choosing; 800 sentences beside the 32,091 captions and 6,261 written ones, 2,000 steps). On the kept-back actions
+  77 of 86 refused, none of the 75 taught development sentences refused, the action named on 67 of 75 (66 without the class). **On the open requests 14 of 19
+  untaught refused (0 before) and 4 of 38 taught wrongly refused** ("hop over a puddle", "boot the ball", "turn to the right twice", "the dog wags its tail").
+  Bar 15 and 2: close, not passed. Still read as taught: "bow politely" (shoot a bow), "do a backflip" (walk backward), a bear on its hind legs and a horse
+  rearing (stand up), a dog shaking off water (hit reaction). The 9B with the answer offered is read in the `open-requests-9b` job.
+- **R2, the arm splice** (`open-requests/splice.py`): legs, trunk and path from the moving action's library clip, the acting arm from the other action's clip,
+  faded over 0.2 s. Of the ten "at once" requests 7 can be served this way. **By rule 2 pass both parts** (punch while stepping forward, wave while sitting);
+  the wave rule fails "wave while walking" although the sheet shows the walk and the raised, waving arm, and block, throw and gesture have no rule. **By eye
+  5 or 6 of the 7 show what was asked.** A sword swing while jumping does not: the swing lives in the trunk. Decision: build it for the arm actions that pass
+  their rule on a still body carrying only the arms, and judge the arm part there.
+
 **21 December, 22:40: the reach check. What a person can ask, and where it ends.** No training run. Plan: `docs/design/useful-models.md` sections 2B, 3A, 8.
 
 - **Speed words are obeyed by T2 itself.** Asked "slowly", plain and "quickly" on the saved tries: a walk covers 0.29, 0.49 and 0.90 body heights a second. The
