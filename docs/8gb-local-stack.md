@@ -135,8 +135,8 @@ intermediates. The Studio expects `http://127.0.0.1:8188`.
 
 On an 8 GB card ComfyUI 0.33 can still fill the card to the last 200 MB. Windows then moves memory out without an
 error, and a drawing often takes more than twice as long. The sign is full use at low power, 57 W instead of 97 W on
-an RTX 3080 Laptop. You can add `--vram-headroom 0.5` to keep more free. How much it helps has not been measured on its own. Do not render sprites
-or model parts while a drawing runs.
+an RTX 3080 Laptop. You can add `--vram-headroom 0.5` to keep more free. How much it helps has not been measured on
+its own. Do not render sprites or model parts while a drawing runs.
 
 ## 2. Models
 
