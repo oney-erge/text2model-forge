@@ -88,7 +88,7 @@ def test_a_run_tuned_from_a_model_without_the_input_begins_as_it_and_keeps_its_l
     old = load_generator(base, device="cpu")[0].state_dict()
     assert meta["action_input"] == ["<none>", "eat", "trot"] and "action_input" in MODEL_FIELDS
     assert all(torch.allclose(old[k], v, atol=1e-6) for k, v in model.state_dict().items() if k in old)
-    assert model.net.action.weight.shape == (3, 32)
+    assert model.net.action.weight.shape == (3, 32) and float(model.net.action.weight.abs().max()) < 1e-6      # it adds nothing yet
     with pytest.raises(ValueError, match="action input"):
         train("t2", cache, tuned, **{**options, "resume": True, "steps": 4})
     with torch.no_grad():
