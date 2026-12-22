@@ -44,7 +44,7 @@ from .program import Piece, Program
 from .projected_paint import look
 
 SIDES = 1  # raise it when the sides of a body would come out differently
-CUTTING = 5  # raise it when a drawing would be cut out differently, so kept drawings are cut again
+CUTTING = 6  # raise it when a drawing would be cut out differently, so kept drawings are cut again
 STYLE = "Hand-painted game art with large simple shapes and a strong silhouette."
 # The two views a body sheet can show, in the words of its prompt.
 SHEETS = {
@@ -245,6 +245,30 @@ def without_spill(view: Image.Image, key: str) -> Image.Image:
     return Image.fromarray(pixels)
 
 
+def without_dust(view: Image.Image) -> Image.Image:
+    """Take away loose specks that are further from the thing than they are long. A glow leaves such dust on the backdrop.
+
+    The paint is fitted to the model by the outline of the drawing, so dust beside a lamp squeezes all of its paint."""
+    from scipy.ndimage import distance_transform_edt, find_objects, label
+
+    pixels = np.asarray(view.convert("RGBA")).copy()
+    marks, count = label(pixels[:, :, 3] >= 128, np.ones((3, 3)))
+    if count < 2:
+        return view
+    sizes, boxes = np.bincount(marks.ravel(), minlength=count + 1), find_objects(marks)
+    order = 1 + np.argsort(-sizes[1:])
+    away = distance_transform_edt(marks != order[0])
+    kept = [order[0]]
+    for mark in order[1:]:
+        box = boxes[mark - 1]
+        if away[box][marks[box] == mark].min() < np.hypot(*(s.stop - s.start for s in box)):
+            kept.append(mark)
+    # Soft edges belong to what they surround.
+    gone = ~np.isin(marks, kept) & (distance_transform_edt(~np.isin(marks, kept)) > 3)
+    pixels[gone] = (255, 255, 255, 0)
+    return _trim(Image.fromarray(pixels))
+
+
 def without_lines(view: Image.Image, thin: float = 0.012) -> Image.Image:
     """The solid part of a drawing without anything thinner than `thin` of its height.
 
@@ -323,6 +347,7 @@ def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = 
         parts = [clear_floor(p, key) for p in parts]
     if not own:
         parts = [without_spill(p, key) for p in parts]
+    parts = [without_dust(p) for p in parts]
     if shape == "recurve":
         parts = [without_lines(p) for p in parts]
     parts = [upright(p, shape) for p in parts]

@@ -63,6 +63,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** TripoSG returns shape without colour. Painting each vertex gave soft, blurry results on large objects: 60,000 faces on a 7 m building leave about 5 cm between samples. It also needed a special shader in every engine.
 - **Done:** the front and back drawings are now the texture itself, and what they do not show is stored in small cells of the same picture. The GLB is ordinary and needs no custom shader.
 - **Done later:** the sides of a body only repeated the colours around them, and coloured light on the rim of a drawing turned half a steel helmet blue. A side drawn from words would not fit the model, so `sculpt` starts it from a picture of the model itself (`look` in `projected_paint.py`, `finish` in `sculpting.py`). The painter takes any number of drawings, each with its angle.
+- **Done for equipment:** where a model has the same outline from the side as from the front, as a mace, a maul or a lamp has, its front drawing is also used there. The sides of flat blades still take the colours around them.
 - **Done after that:** a set piece is painted from the height of the camera in the same way ([G35](#g35-set-pieces-had-no-paint-where-the-camera-looks)).
 - **Still open:** undersides, and what neither the camera nor a drawing sees. There is no clean UV layout, so the texture is hard to edit by hand.
 
@@ -90,6 +91,13 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** a crumb ten centimetres long floated in front of a pike. It counted as part of the outline that the grip is measured from, so the pike hung 25 cm beside both hands in every frame.
 - **Done:** a loose piece that is further from the rest than it is long is dropped. Separate pieces that belong together, such as the plates of a shield or two gravestones, lie closer than that. Code: `_belonging` in `embody.py`. Test: `test_sculpted_fighter.py`.
+
+### G37. Dust beside a drawing squeezed its paint
+
+**Status: Closed.**
+
+- **Seen:** the glow of a lantern left faint specks on the backdrop. They survived the cut-out and made it half as wide again. Paint is fitted to the model by this outline, so all of the lantern's paint landed in its middle.
+- **Done:** loose specks that are further from the drawing than they are long are removed, the same rule as for crumbs of a mesh ([G36](#g36-crumbs-of-the-reconstruction-moved-what-a-hand-holds)). Code: `without_dust` in `sculpting.py`. Test: `test_sculpted_fighter.py`.
 
 ### G8. Meshes are heavy and have no lower levels of detail
 

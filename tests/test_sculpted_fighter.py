@@ -580,6 +580,33 @@ def test_a_crumb_that_floats_beside_a_pike_does_not_move_it(tmp_path):
     assert np.ptp(vertices, axis=0) == pytest.approx([0.08, 2, 0.04], abs=1e-6) and len(faces) == len(pike.faces) + len(langet.faces)
 
 
+def test_dust_beside_a_lamp_does_not_widen_its_drawing():
+    """A glow left specks on the backdrop. The outline grew by half, and the paint of the lamp was squeezed into its middle."""
+    view = Image.new("RGBA", (300, 400), (255, 255, 255, 0))
+    draw = ImageDraw.Draw(view)
+    draw.rectangle((120, 0, 180, 399), fill=(90, 60, 40, 255))
+    draw.rectangle((190, 100, 220, 180), fill=(60, 60, 200, 255))  # a pennant close by, longer than its gap
+    for x, y in ((2, 50), (40, 90), (296, 70)):
+        draw.rectangle((x, y, x + 2, y + 2), fill=(230, 230, 220, 255))
+    clean = sculpting.without_dust(view)
+    assert clean.size == (101, 400) and clean.getpixel((85, 140))[2] == 200
+
+
+def test_round_things_wear_their_drawing_on_the_sides():
+    def coat(shape):
+        for _ in range(3):
+            shape = shape.subdivide()
+        v, f = np.asarray(shape.vertices), np.asarray(shape.faces)
+        stripes = np.zeros((200, 100, 3), np.uint8)
+        stripes[::20], stripes[1::20], stripes[2::20] = 255, 255, 255
+        return projected_paint.look(v, f, projected_paint.paint(v, f, {0: Image.fromarray(stripes)}), 90, 200)
+
+    # From the side a post shows the same bands as from the front. The edge of a board only has a blur of them.
+    post, board = (np.asarray(coat(trimesh.creation.box((1, 2, deep))).convert("L"), float) for deep in (1, 0.1))
+    middle = lambda picture: picture[20:180, picture.shape[1] // 2].std()  # noqa: E731
+    assert middle(post) > 3 * middle(board)
+
+
 def test_a_model_of_an_earlier_drawing_is_refused(art, tmp_path):
     folder = Path(shutil.copytree(art / "shield", tmp_path / "shield"))
     Image.open(folder / "front.png").save(folder / "geometry.png")

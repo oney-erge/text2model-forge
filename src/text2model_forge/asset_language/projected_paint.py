@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 
+ROUND = 0.75  # this much of the outline from the front has to be there from the side
 CELL = 4  # pixels along one side of a cell, which holds one triangle
 
 
@@ -120,6 +121,19 @@ def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0, outline=None
     return _View(_sample(grown, px, py), facing * seen * cover, overlap, np.column_stack([px, py]), grown)
 
 
+def _alike(vertices, faces, turn) -> float:
+    """How much of the outline from the front and from another side is the same, at one scale."""
+    from .appearance_audit import _first_hit
+
+    tall = 160
+    scale = (tall - 1) / np.ptp(vertices[:, 1])
+    seen = [turned(vertices, t) * scale for t in (0, turn)]
+    wide = int(np.ceil(max(np.ptp(s[:, 0]) for s in seen))) + 1
+    front, side = (np.isfinite(_first_hit(np.column_stack([
+        s[:, 0] - (s[:, 0].min() + s[:, 0].max()) / 2 + wide / 2, s[:, 1].max() - s[:, 1]]), s[:, 2], faces, (tall, wide))[0]) for s in seen)
+    return float((front & side).sum() / max(1, (front | side).sum()))
+
+
 def _spread(faces, colour, trust):
     """Let colour run along the surface into vertices no drawing shows. Observed paint stays as drawn."""
     from scipy.sparse import coo_matrix, diags
@@ -137,7 +151,8 @@ def _spread(faces, colour, trust):
 
 
 def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image], whole=None) -> Coat:
-    """Texture a mesh that was reconstructed from the drawing at turn 0. Without a back, as on flat equipment, the front is used twice.
+    """Texture a mesh that was reconstructed from the drawing at turn 0. Without a back, as on equipment, the front is used twice,
+    and also on the sides of round things such as a mace or a lamp, which look the same from there.
 
     A drawing is filed under its turn, or under its turn and tilt. The first ones show the `whole` model, of which this mesh
     may be a piece. One with a tilt was painted on this mesh."""
@@ -148,6 +163,8 @@ def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image],
     report = {"front_overlap": round(views[0].overlap, 4)}
     if 180 not in drawings:
         views.append(_view(vertices, faces, facing, drawings[0], 180, True, outline=whole))
+        if whole is None and _alike(vertices, faces, 90) > ROUND:
+            views += [_view(vertices, faces, facing, drawings[0], turn, turn < 0) for turn in (90, -90)]
     else:
         # A model sometimes draws the back as a mirror image. The body's own outline says which way it goes.
         options = [_view(vertices, faces, facing, drawings[180], 180, flip, outline=whole) for flip in (False, True)]
