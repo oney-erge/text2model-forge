@@ -261,6 +261,100 @@ def test_a_program_can_write_its_own_attack():
         preview(parse(head + "attack poke 0.5\nkey poke 0.3 lean 5\n" + phase.format("poke")))
 
 
+DESCRIBED = [("knight", "high-right", "low-left", "step", 0.4, 0.94), ("knight", "low-right", "high-left", "lunge", 0.2, 0.94), ("knight", "left", "right", "planted", 0.1, 0.94),
+             ("raider", "high-right", "low", "leap", 0.6, 0.48), ("ogre", "high", "ground", "step", 1.0, 0.7), ("ogre", "right", "left", "lunge", 0.8, 0.7),
+             ("siege", "high-left", "low-right", "step", 0.7, 0.63), ("warden", "right", "middle", "lunge", 0.5, 0.78)]
+
+
+@pytest.mark.parametrize(("name", "start", "end", "feet", "weight", "tip"), DESCRIBED)
+def test_an_attack_follows_the_path_it_is_described_by(name, start, end, feet, weight, tip):
+    """A program could only choose a finished attack or write its poses in numbers."""
+    from text2model_forge.asset_language.syntax import expanded_source
+
+    lead = "point" if end == "middle" else "edge"
+    lines = [f'asset 1 {name} "A fighter"', *BODY[name], f"attack hew from {start} to {end} {lead} {feet} weight {weight}",
+             'phase a idle body 1 1 "a"', 'phase b swing weapon 1.2 1 "b"', "strike b hew", 'phase c idle body 1 1 "c"']
+    source = parse("\n".join(lines) + "\n")
+    assert parse(expanded_source(source)) == source
+    clip = Clip(source)
+    phase = clip.report["intervals"][1]
+    path = clip.points("weapon", (0, tip, 0))
+    first, last, contact = clip.at(phase["start_s"]), clip.at(phase["end_s"]), clip.at(phase["contact_s"])
+    speed = np.linalg.norm(np.diff(path, axis=0), axis=1) * 60
+    assert contact - 12 <= first + np.argmax(speed[first:last]) <= contact + 9
+    assert path[contact, 2] > clip.points("body")[first, 2] + 0.45
+    np.testing.assert_allclose(path[last], path[first], atol=0.03)
+    before, after = path[first:contact - 4], path[contact + 6:contact + 12].mean(axis=0)
+    side, level = {"left": 1, "right": -1}, {"high": 1, "low": -1, "ground": -1}
+    for word, sign in side.items():
+        if lead == "edge" and end.endswith(word):
+            assert sign * (after[0] - path[contact, 0]) > 0.1
+        if lead == "edge" and start.endswith(word):
+            assert (sign * before[:, 0]).max() > 0.2
+    if start.split("-")[0] in level and end.split("-")[0] in level and lead == "edge":
+        # What starts high ends lower and the other way round.
+        rise = after[1] - (before[:, 1].max() if start.startswith("high") else before[:, 1].min())
+        assert rise * (level[end.split("-")[0]]) > 0.3
+    lowest = min(clip.points("foot_" + s)[first:last, 1].min() for s in ("left", "right"))
+    assert lowest == pytest.approx(clip.points("foot_left")[0, 1], abs=3e-3)
+
+
+def test_a_described_attack_explains_what_is_missing():
+    head = "\n".join(['asset 1 knight "A fighter"', *BODY["knight"]]) + "\n"
+    for line, reason in (("attack a from high", "expected attack NAME from"), ("attack a from high to high", "ends somewhere else"), ("attack a from high to low step leap", "expected attack NAME from"),
+                         ("attack a from sky to low", "high-right"), ("attack a from high to low\nkey a 0.4 lean 5", "takes no key lines"), ("attack a from ground to high", "not start there")):
+        with pytest.raises(ValueError, match=reason):
+            parse(head + line + "\n")
+
+
+def test_temper_changes_how_a_figure_moves_but_not_when_it_hits():
+    def made(line):
+        source = program("knight", ("idle", "body", 1), ("march", "body", 3), ("swing", "weapon", 1.0))
+        from text2model_forge.asset_language.syntax import expanded_source
+
+        return Clip(parse(expanded_source(source) + line))
+
+    plain, heavy, low = made(""), made("temper weight 1 fury 1\n"), made("temper crouch 1\n")
+    assert plain.report["intervals"][0].keys() == heavy.report["intervals"][0].keys()
+    knee = plain.world("body", 0)[1, 3] - low.world("body", 0)[1, 3]
+    assert knee > 0.05
+    swing = [clip.report["intervals"][2] for clip in (plain, heavy)]
+    assert swing[0]["contact_s"] == pytest.approx(swing[1]["contact_s"])
+    turn = [np.ptp([np.arctan2(m[0, 2], m[2, 2]) for f in range(clip.at(s["start_s"]), clip.at(s["end_s"])) for m in [clip.world("body", f)]]) for clip, s in zip((plain, heavy), swing)]
+    assert turn[1] > 1.2 * turn[0]
+    # A heavy blow is still gathering when a plain one is already on its way.
+    early = [clip.at(s["start_s"] + 0.5 * (s["contact_s"] - s["start_s"])) for clip, s in zip((plain, heavy), swing)]
+    ahead = [clip.points("hand_right")[f, 1] for clip, f in zip((plain, heavy), early)]
+    assert ahead[0] != pytest.approx(ahead[1], abs=1e-3)
+    for clip in (heavy, low):
+        assert min(clip.points("foot_" + s)[:, 1].min() for s in ("left", "right")) > -0.01
+
+
+def test_plain_words_become_a_described_attack():
+    from text2model_forge.asset_language.program import apply
+    from text2model_forge.asset_language.syntax import ask
+
+    class Local:
+        def request(self, **options):
+            model = options["response_model"]
+            if model.__name__ == "EditIntent":
+                return model(op=self.op, target="p0" if self.op == "attack" else "", value="")
+            if self.op == "attack":
+                self.hands = model.model_json_schema()["properties"]["hands"]
+                return model(start="high", end="ground", lead="edge", feet="step", weight=0.9, hands="one")
+            return model(weight=0.8, fury=0.5, crouch=0.2)
+
+    knight, local = program("knight", ("swing", "weapon", 1.4)), Local()
+    local.op = "attack"
+    changed = apply(knight, ask(knight, "make it a slow chop from overhead into the ground", local, "fixture"))
+    assert changed.phases[0].strike == "p0_blow" and changed.attacks[0].blow.end == "ground"
+    assert preview(changed)[1]["intervals"][0]["strike"] == "p0_blow"
+    # The knight's left arm carries a shield, so two hands are not offered to the model.
+    assert "two" not in str(local.hands)
+    local.op = "temper"
+    assert apply(changed, ask(changed, "he should move like a drunk giant", local, "fixture")).temper.weight == 0.8
+
+
 def test_every_joined_action_starts_where_the_last_one_ended():
     actions = {
         "knight": [("idle", "body", 2), ("walk", "body", 2), ("swing", "weapon", 0.8), ("block", "shield", 0.6), ("hit", "body", 0.5), ("jump", "body", 1), ("fall", "body", 1)],

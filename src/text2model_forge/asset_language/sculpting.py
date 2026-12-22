@@ -15,7 +15,7 @@ from time import monotonic
 from urllib.request import ProxyHandler, build_opener
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageChops
 
 from ..config import load_local_config, worker_binding
 from ..external_worker import SubprocessWorkerAdapter
@@ -41,9 +41,16 @@ from ..workers import WorkerManager
 from . import reviewing
 from .local_construction import _loopback, _NoRedirect
 from .program import Piece, Program
+from .projected_paint import look
 
+SIDES = 1  # raise it when the sides of a body would come out differently
 CUTTING = 5  # raise it when a drawing would be cut out differently, so kept drawings are cut again
 STYLE = "Hand-painted game art with large simple shapes and a strong silhouette."
+# The two views a body sheet can show, in the words of its prompt.
+SHEETS = {
+    ("front", "back"): "on the left the straight front view, on the right the straight back view",
+    ("left", "right"): "on the left the exact side view facing left, on the right the exact side view facing right",
+}
 
 
 def role(piece: Piece) -> str:
@@ -53,7 +60,7 @@ def role(piece: Piece) -> str:
     return "body" if piece.kind == "skin" else "set" if piece.kind == "static" else "held"
 
 
-def prompt(program: Program, piece: Piece, key: str | None = None) -> tuple[str, str]:
+def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[str, str] = ("front", "back")) -> tuple[str, str]:
     words = piece.sculpt or piece.picture
     looks, style = words.looks.strip().rstrip("."), (program.manner(piece) or STYLE).strip().rstrip(".")
     if program.dress and piece.kind == "skin":
@@ -66,8 +73,7 @@ def prompt(program: Program, piece: Piece, key: str | None = None) -> tuple[str,
     if kind == "body":
         who = program.brief.strip().rstrip(".")
         return (
-            f"Character turnaround sheet of the same {who[0].lower() + who[1:]} shown twice at identical scale: on the left the straight "
-            f"front view, on the right the straight back view. {style}. {looks}. Standing upright in a symmetrical relaxed A-pose, straight "
+            f"Character turnaround sheet of the same {who[0].lower() + who[1:]} shown twice at identical scale: {SHEETS[views]}. {style}. {looks}. Standing upright in a symmetrical relaxed A-pose, straight "
             "arms held well away from the body, both hands closed in tight fists holding nothing, legs apart. No weapon, no shield, no cape. "
             f"Full body from head to feet visible in both views, generous margin. Soft even light, {ground}", key)
     if kind == "surface":
@@ -81,6 +87,9 @@ def prompt(program: Program, piece: Piece, key: str | None = None) -> tuple[str,
     if kind == "scene":
         return (f"Full-page fantasy painting in a tall upright format whose scene continues past all four edges of the picture. {looks}. {style}. "
                 "Deep space with a clear foreground, middle and far distance, dramatic light, no frame, no text.", "none")
+    if kind == "effect":
+        return (f"{looks}. A single painted magic effect, all of it visible, centered on a pure black empty background with wide black margins on every side. {style}. "
+                "It is lit only by itself. No ground, no people, no weapons, no frame, no text.", "none")
     if piece.shape == "recurve":
         # Every drawing of a bow has a string, whatever the words say. Ask for a plain one and take it off afterwards.
         return (
@@ -324,6 +333,21 @@ def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = 
     return {**metrics, "views": {name: list(part.size) for name, part in zip(views, parts)}}
 
 
+def by_its_light(picture: Image.Image) -> tuple[Image.Image, str | None]:
+    """An effect drawn on black, with its brightness as its opacity. A screen of any color would shine through fire and leave a rim around a glow."""
+    rgb = np.asarray(picture.convert("RGB"), np.float64) / 255
+    bright = rgb.max(axis=2)
+    rim = np.concatenate([bright[0], bright[-1], bright[:, 0], bright[:, -1]])
+    # The model's black is not quite black.
+    dark = float(np.median(rim))
+    alpha = np.clip((bright - dark) / max(1e-6, 1 - dark), 0, 1)
+    # Undo the black that was mixed in, so laying the effect over anything gives the drawn brightness again.
+    color = np.where(alpha[:, :, None] > 0, np.clip(rgb / np.maximum(bright, 1e-6)[:, :, None], 0, 1), 0)
+    ends = np.concatenate([alpha[0], alpha[-1], alpha[:, 0], alpha[:, -1]])
+    reason = "the effect is cut off at the edge of the picture" if (ends > 0.25).mean() > 0.02 else None
+    return Image.fromarray(np.rint(255 * np.dstack([color, alpha])).astype(np.uint8)), reason
+
+
 def _receipt(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
@@ -371,7 +395,12 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
 
     def finish(raw: Path) -> dict:
         record.pop("fault", None)
-        if key == "none":
+        if kind == "effect":
+            with Image.open(raw) as image:
+                effect, reason = by_its_light(image)
+            effect.save(out / "front.png")
+            record.update({"fault": reason} if reason else {})
+        elif key == "none":
             with Image.open(raw) as image:
                 image.convert("RGB").save(out / "front.png")
         else:
@@ -551,6 +580,69 @@ def _keep(piece: Piece, out: Path, job: dict, response, lineage, concept, candid
     return report
 
 
+def finish(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict:
+    """Paint the sides of a body, which neither drawing shows.
+
+    A side drawn from words alone would never fit the model. So the picture to start from is the model itself, seen
+    from there with the paint it has. The image model keeps its shape and works out what is missing."""
+    keep, receipt = settings.get("sculpt.side_keep"), out / "sides.json"
+    names, (width, height) = ("left", "right"), (settings.get("sculpt.sheet_width"), settings.get("sculpt.sheet_height"))
+    if not keep:
+        for path in (receipt, *(out / f"{name}.png" for name in names)):
+            path.unlink(missing_ok=True)
+        return {"status": "off"}
+    if dry_run and not (out / "mesh.glb").is_file():
+        return {"status": "dry_run"}
+    drawing = _receipt(out / "drawing.json")
+    words, key = prompt(program, piece, drawing["backdrop"], names)
+    record = {"prompt": words, "seed": piece.sculpt.seed, "keep": keep, "backdrop": key, "size": [width, height],
+              "drawing_sha256": drawing["raw_sha256"], "mesh_sha256": sha256_file(out / "mesh.glb")}
+    record["recipe"] = sha256_json([SIDES, record])
+    before = _receipt(receipt)
+    if before.get("recipe") == record["recipe"] and all((out / f"{name}.png").is_file() for name in names):
+        return {**before, "reused": True}
+    if dry_run:
+        return {**record, "status": "dry_run"}
+    for path in (receipt, *(out / f"{name}.png" for name in names)):
+        path.unlink(missing_ok=True)
+    from .embody import TURNS, painted
+
+    vertices, faces, coat = painted(out)
+    tall = round(0.86 * height)
+    seen = [look(vertices, faces, coat, TURNS[name], tall) for name in names]
+    if (wide := max(p.width for p in seen)) > 0.44 * width:
+        seen = [look(vertices, faces, coat, TURNS[name], round(tall * 0.44 * width / wide)) for name in names]
+    sheet, corners = Image.new("RGB", (width, height), BACKDROPS[key][0]), []
+    for middle, picture in zip((0.27, 0.73), seen):
+        corners.append((round(middle * width - picture.width / 2), (height - picture.height) // 2))
+        sheet.paste(picture, corners[-1], picture)
+    (out / "sides").mkdir(exist_ok=True)
+    sheet.save(out / "sides" / "start.png")
+    data = (out / "sides" / "start.png").read_bytes()
+    client = StudioComfyClient(_loopback(comfy_url or settings.get("studio.comfy_url")), timeout=15, opener=build_opener(ProxyHandler({}), _NoRedirect()))
+    name = f"{sha256_file(out / 'sides' / 'start.png')[:32]}.png"
+    client.upload_image(name, data, "text2model_forge")
+    started = monotonic()
+    paths = client.generate(
+        workflow=z_image_turbo_workflow(prompt=words, negative_prompt="", seed=piece.sculpt.seed, prefix=f"Text2ModelForge/{program.asset}_{piece.id}_sides",
+                                        width=width, height=height, tiled_vae=settings.get("quality.standard")["vae_tiling"], start=f"text2model_forge/{name}", keep=keep),
+        destination=out / "sides", timeout_seconds=settings.get("sculpt.image_timeout_seconds"))
+    if len(paths) != 1:
+        raise ValueError("expected one drawing")
+    make_chroma_alpha(paths[0], out / "sides" / "cutout.png", key=key)
+    own = names_backdrop(key, f"{program.brief} {piece.sculpt.looks} {program.dress or ''}")
+    with Image.open(out / "sides" / "cutout.png") as cutout:
+        for name, picture, (x, y) in zip(names, seen, corners):
+            view = cutout.convert("RGBA").crop((x, y, x + picture.width, y + picture.height))
+            view = view if own else without_spill(view, key)
+            # Paint outside the model's own outline has nowhere to go.
+            view.putalpha(ImageChops.darker(view.getchannel("A"), picture.getchannel("A")))
+            view.save(out / f"{name}.png")
+    record.update(seconds=round(monotonic() - started, 1), raw_sha256=sha256_file(paths[0]))
+    receipt.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    return record
+
+
 def _unload(url: str) -> None:
     StudioComfyClient(url, timeout=15, opener=build_opener(ProxyHandler({}), _NoRedirect())).free_memory()
 
@@ -613,4 +705,8 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
     solid = [piece for piece in chosen if piece.sculpt]
     for name, made in model(program, solid, out, settings, comfy_url=comfy_url, dry_run=dry_run).items():
         report["parts"][name]["geometry"] = made
+    for piece in solid:
+        # Only a body turns around. Equipment is thin and a set is seen from one side.
+        if role(piece) == "body":
+            report["parts"][piece.id]["sides"] = finish(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=dry_run)
     return report

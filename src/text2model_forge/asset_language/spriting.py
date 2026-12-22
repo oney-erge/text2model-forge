@@ -13,12 +13,14 @@ import json
 import math
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image, ImageFilter
 
 from ..paths import resource_root
 from ..settings import resolve_settings
+from .material import linear_rgb
 from .program import Program, Sheet
 
 # Turned about the up axis by this many degrees, a figure faces that way. South faces the camera.
@@ -64,8 +66,10 @@ def plan(program: Program, report: dict) -> list[dict]:
         phase = phases[sheet.phase]
         if sheet.contact is not None and "contact_s" not in phase:
             raise ValueError(f"{sheet.id} asks for a contact frame, but {sheet.phase} strikes nothing")
+        # Only what cuts leaves a streak, and only while it swings.
+        swing = {"swing": [phase["start_s"], phase["end_s"]]} if program.trail and phase["action"] == "swing" else {}
         out.append({
-            "name": sheet.id, "action": phase["action"], "times": times(phase, sheet), "travel": phase["action"] in TRAVEL,
+            **swing, "name": sheet.id, "action": phase["action"], "times": times(phase, sheet), "travel": phase["action"] in TRAVEL,
             "start_z": phase["start_z"], "fps": sheet.fps, "loop": sheet.loop, "contact": sheet.contact,
         })
     return out
@@ -79,6 +83,14 @@ def _lamps(program: Program, settings) -> dict:
     return {"sky": dim(lamps["sky"]), "suns": [dim(lamps[name]) for name in ("key", "fill", "rim")]}
 
 
+def _trail(program: Program) -> dict:
+    """What leaves a streak: everything a hand strikes with."""
+    if not program.trail:
+        return {}
+    parts = [p.id for p in program.parts if p.kind == "rigid_held" and p.id != "bow"]
+    return {"trail": {"parts": parts, "color": linear_rgb(program.trail.paint), "seconds": program.trail.seconds, "strength": program.trail.strength}}
+
+
 def _finish(path: Path, size: tuple[int, int], outline: int) -> Image.Image:
     with Image.open(path) as image:
         image = image.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
@@ -86,6 +98,10 @@ def _finish(path: Path, size: tuple[int, int], outline: int) -> Image.Image:
         rim = Image.new("RGBA", size, (*OUTLINE, 255))
         rim.putalpha(image.getchannel("A").filter(ImageFilter.MaxFilter(2 * outline + 1)).filter(ImageFilter.GaussianBlur(0.5)))
         image = Image.alpha_composite(rim, image)
+    streak = path.with_name(f"{path.stem}_trail.png")
+    if streak.is_file():
+        with Image.open(streak) as above:
+            image = Image.alpha_composite(image, above.convert("RGBA").resize(size, Image.Resampling.LANCZOS))
     return image
 
 
@@ -146,7 +162,7 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     turns = TURNS[camera.directions]
     (out / "job.json").write_text(json.dumps({
         "size": [s * grow for s in size], "pixels": camera.pixels * grow, "elevation": camera.elevation, "up": camera.up,
-        "samples": settings.get("sprites.samples"), "light": _lamps(program, settings), "turns": {name: YAW[name] for name in turns}, "sheets": job,
+        "samples": settings.get("sprites.samples"), "light": _lamps(program, settings), "turns": {name: YAW[name] for name in turns}, **_trail(program), "sheets": job,
     }, indent=2) + "\n", encoding="utf-8")
     from .build_review import _blender
 
@@ -163,20 +179,24 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     pivot = (size[0] / 2, size[1] / 2 + camera.up * math.cos(math.radians(camera.elevation)) * camera.pixels)
     limits = (settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet"))
     (out / "sheets").mkdir(exist_ok=True)
-    sheets = []
-    for entry in job:
-        for turn in turns:
-            frames = [_finish(out / "frames" / entry["name"] / turn / f"{i:03}.png", tuple(size), camera.outline) for i in range(len(entry["times"]))]
-            name = f"sheets/{entry['name']}_{turn}.png"
-            if program.sheets:
-                image, facts = pack(frames, pivot, limits)
-            else:
-                image, facts = frames[0], {"cell": size, "columns": 1, "pivot": [round(p, 3) for p in pivot]}
-            image.save(out / name, optimize=True)
-            sheets.append({
-                "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
-                "contact": entry["contact"], **facts, **({"launch_m": seen["launch_m"][entry["name"]][turn]} if entry["name"] in seen["launch_m"] else {}),
-            })
+
+    def sheet(task):
+        entry, turn = task
+        frames = [_finish(out / "frames" / entry["name"] / turn / f"{i:03}.png", tuple(size), camera.outline) for i in range(len(entry["times"]))]
+        name = f"sheets/{entry['name']}_{turn}.png"
+        if program.sheets:
+            image, facts = pack(frames, pivot, limits)
+        else:
+            image, facts = frames[0], {"cell": size, "columns": 1, "pivot": [round(p, 3) for p in pivot]}
+        image.save(out / name, optimize=True)
+        return {
+            "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
+            "contact": entry["contact"], **facts, **{key: seen[key][entry["name"]][turn] for key in ("launch_m", "tip_m") if entry["name"] in seen.get(key, {})},
+        }
+
+    # Pillow lets go of the interpreter while it shrinks and compresses, so threads are enough.
+    with ThreadPoolExecutor() as pool:
+        sheets = list(pool.map(sheet, [(entry, turn) for entry in job for turn in turns]))
     result = {
         "schema_version": 1, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(),
         "status": "needs_review", "blender": seen["blender"], "pixels_per_metre": camera.pixels, "elevation": camera.elevation,

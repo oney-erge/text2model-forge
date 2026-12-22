@@ -317,20 +317,33 @@ def _weights(vertices, faces, joints: Joints, bind, resolution=128):
 # Scene
 
 
-def _painted(folder: Path, vertices, faces, tone, views=("front",)):
+TURNS = {"front": 0, "back": 180, "left": 90, "right": -90}  # drawings of a part, and how far around it the camera stood
+
+
+def _painted(folder: Path, vertices, faces, tone):
     """Paint a mesh with the drawings in its folder, held to the program's tone."""
     receipt = folder / "geometry.json"
     if receipt.is_file() and (folder / "geometry.png").is_file():
         made = json.loads(receipt.read_text(encoding="utf-8"))
         if made["recipe"] != sha256_json([made["worker"], sha256_file(folder / "geometry.png"), made["parameters"]]):
             raise ValueError(f"the model of {folder.name} was made from an earlier drawing. Run program sculpt again")
-    drawings = []
-    for name in views:
-        with Image.open(folder / f"{name}.png") as image:
-            drawings.append(image.convert("RGBA"))
-    drawings, report = hold(drawings, tone)
-    coat = paint(vertices, faces, drawings[0], drawings[1] if len(drawings) > 1 else None)
+    painted_on = folder / "sides.json"
+    if painted_on.is_file() and json.loads(painted_on.read_text(encoding="utf-8"))["mesh_sha256"] != sha256_file(folder / "mesh.glb"):
+        raise ValueError(f"the sides of {folder.name} were painted on an earlier model. Run program sculpt again")
+    drawings = {}
+    for name, turn in TURNS.items():
+        if (folder / f"{name}.png").is_file():
+            with Image.open(folder / f"{name}.png") as image:
+                drawings[turn] = image.convert("RGBA")
+    held, report = hold(list(drawings.values()), tone)
+    coat = paint(vertices, faces, dict(zip(drawings, held)))
     return replace(coat, report={**coat.report, **report})
+
+
+def painted(folder: Path):
+    """A part as it was modelled, with the paint of its drawings."""
+    vertices, faces = _load(folder / "mesh.glb")
+    return vertices, faces, _painted(folder, vertices, faces, None)
 
 
 def painted_prop(folder: Path, length: float, grip: float, roll: float, tone=None):
@@ -443,12 +456,13 @@ def preview(program: Program, art: Path):
     height = body.sculpt.size
     raw, faces = _load(art / "body" / "mesh.glb")
     vertices, joints = measure(raw, faces, height, body.landmarks)
-    coat = _painted(art / "body", vertices, faces, program.tone, ("front", "back"))
+    coat = _painted(art / "body", vertices, faces, program.tone)
     build = build_for(joints, folk.BUILDS.get(body.shape, folk.PLATE))
     if "bow" in parts:
         build = replace(build, gear=parts["bow"].sculpt.size / (2 * folk.BOW_TIP[0]))
-    # The string and arrow of a bow are the only kit shapes left, so only they need finishes.
-    scene = Scene(program, {"timber": ("#6E4A2E", 0.0, 0.76), "quiver": ("#B9C2CC", 0.0, 0.7), STEEL: ("#C9D3DC", 0.3, 0.4), "ivory": ("#E9DFC6", 0.0, 0.6)})
+    # The string and arrow of a bow are the only kit shapes left, so only they need finishes. They are as worn as the drawn bow beside them.
+    wood = parts["bow"].paint if "bow" in parts else "#6E4A2E"
+    scene = Scene(program, {"timber": (wood, 0.0, 0.8), "quiver": ("#8F897C", 0.0, 0.8), STEEL: ("#7F878E", 0.3, 0.5), "ivory": ("#B5AB92", 0.0, 0.7)})
     bind = _skeleton(scene, joints, build)
     order, weights, bound = _weights(vertices, faces, joints, bind)
     inverse = []
