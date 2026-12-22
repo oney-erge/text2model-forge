@@ -24,7 +24,8 @@ def test_worker_manifests_are_strict_unique_and_keep_rdmesh_blocked() -> None:
     assert manifests["instant_meshes.retopology"].capability.deterministic is True
     assert manifests["instant_meshes.retopology"].capability.supports_cancel is False
     assert manifests["optimizer.qwen3.6-27b"].capability.candidate_id == "qwen3.6-27b"
-    assert manifests["triposg.1.5b"].license_gate == "permitted"
+    # Its transformer source carries a Tencent licence with a limited territory, so the MIT label does not settle a release.
+    assert manifests["triposg.1.5b"].license_gate == "review_required"
     assert manifests["hunyuan3d.2.1"].license_gate == "review_required"
     assert manifests["hunyuan3d.2.1"].capability.gpu_memory.peak_vram_gb == 6.0
     assert manifests["triposg.1.5b"].capability.gpu_memory.status == "measured"

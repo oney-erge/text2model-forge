@@ -72,6 +72,9 @@ def _run(request: dict) -> tuple[Path, dict]:
         raise ValueError("num_inference_steps must be between 1 and 100")
     if not 6 <= dense_depth <= 8 or not dense_depth <= hierarchical_depth <= 9:
         raise ValueError("octree depths are outside the qualified safety range")
+    target = int(parameters.get("decimation_target", 0))
+    if target < 0:
+        raise ValueError("decimation_target must be zero or a face count")
 
     torch.cuda.reset_peak_memory_stats()
     prepared = prepare_image(str(image_path), bg_color=np.array([1.0, 1.0, 1.0]), rmbg_net=None)
@@ -88,6 +91,14 @@ def _run(request: dict) -> tuple[Path, dict]:
     if output[0] is None or output[1] is None:
         raise RuntimeError("TripoSG returned no mesh")
     mesh = trimesh.Trimesh(output[0].astype(np.float32), np.ascontiguousarray(output[1]))
+    extracted = int(len(mesh.faces))
+    if target and extracted > target:
+        import fast_simplification
+
+        points, faces = fast_simplification.simplify(
+            np.asarray(mesh.vertices, np.float32), np.asarray(mesh.faces, np.int32), 1 - target / extracted
+        )
+        mesh = trimesh.Trimesh(points, faces)
     output_root = Path(request["output_directory"]).resolve()
     output_root.mkdir(parents=True, exist_ok=True)
     output_path = output_root / "triposg_candidate.glb"
@@ -95,6 +106,12 @@ def _run(request: dict) -> tuple[Path, dict]:
     diagnostics = {
         "vertices": int(len(mesh.vertices)),
         "faces": int(len(mesh.faces)),
+        "extracted_faces": extracted,
+        "decimation_target": target,
+        "num_inference_steps": steps,
+        "guidance_scale": guidance,
+        "dense_octree_depth": dense_depth,
+        "hierarchical_octree_depth": hierarchical_depth,
         "watertight": bool(mesh.is_watertight),
         "peak_vram_bytes": int(torch.cuda.max_memory_allocated()),
         "seed": seed,
