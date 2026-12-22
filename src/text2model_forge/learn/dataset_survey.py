@@ -38,9 +38,10 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-REPO = Path(__file__).resolve().parents[3]
-REGISTRY = REPO / "resources" / "registry" / "datasets.json"
-DOCUMENT = REPO / "docs" / "dataset-survey.md"
+from ..paths import resource_root
+
+REGISTRY = resource_root() / "registry" / "datasets.json"
+DOCUMENT = resource_root().parent / "docs" / "dataset-survey.md"
 USER_AGENT = "dataset-survey-script/1.0"
 TABLE_START, TABLE_END = "<!-- survey:tables:start -->", "<!-- survey:tables:end -->"
 

@@ -26,6 +26,7 @@ def test_a_change_leads_to_the_tests_that_load_it(runner):
     assert {"test_scenery", "test_diorama"} <= scenery and "test_studio" not in scenery and len(scenery) < 20
     assert len(names(language + "program.py")) > 5 * len(scenery)
     assert "test_program_sprites" in names("resources/blender/render_program_sprites.py")
+    assert "test_motion_deliver" in names("resources/training/forge_motion/deliver.py")
     assert names("tests/test_scenery.py") == {"test_scenery"} and names("docs/a page.md") == {"test_run_tests"}
 
 

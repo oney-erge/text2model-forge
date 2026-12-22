@@ -26,7 +26,7 @@ from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE, TESTS = ROOT / "src", ROOT / "tests"
+SOURCE, TRAINING, TESTS = ROOT / "src", ROOT / "resources" / "training", ROOT / "tests"
 TIMES = ROOT / ".pytest_cache" / "seconds.json"
 BUILT_IN = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
@@ -34,8 +34,9 @@ BUILT_IN = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 @cache
 def _modules() -> dict[str, Path]:
     named = {}
-    for path in SOURCE.rglob("*.py"):
-        named[".".join(path.relative_to(SOURCE).with_suffix("").parts).removesuffix(".__init__")] = path
+    for root in (SOURCE, TRAINING):
+        for path in root.rglob("*.py"):
+            named[".".join(path.relative_to(root).with_suffix("").parts).removesuffix(".__init__")] = path
     for path in (*TESTS.glob("*.py"), *(ROOT / "scripts").glob("*.py")):
         named[path.stem] = path
     return named
@@ -45,7 +46,7 @@ def _modules() -> dict[str, Path]:
 def _imports(path: Path) -> tuple[set[Path], set[Path]]:
     """Files this one loads when it is loaded, and files it loads later, inside a function."""
     named = _modules()
-    package = path.relative_to(SOURCE).parent.parts if SOURCE in path.parents else ()
+    package = next((path.relative_to(root).parent.parts for root in (SOURCE, TRAINING) if root in path.parents), ())
     now, later = set(), set()
 
     def visit(node, found):

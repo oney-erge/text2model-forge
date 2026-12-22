@@ -13,8 +13,9 @@ from pathlib import Path
 
 from ..articulation.blend_import import load_export
 from ..articulation.skeletons import mixamo_skeleton
+from ..paths import resource_root
 
-ADAPTER = Path(__file__).resolve().parents[3] / "resources" / "adapters" / "articulation_blend_export.py"
+ADAPTER = resource_root() / "adapters" / "articulation_blend_export.py"
 
 
 def import_animated(path: Path | str, *, blender: Path | str, family: str, licence: str, timeout: float = 900.0) -> dict:

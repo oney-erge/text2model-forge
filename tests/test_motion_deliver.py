@@ -48,6 +48,8 @@ def test_the_best_loop_is_whole_gait_cycles_with_a_seamless_wrap(walk) -> None:
     costs = seam_costs(spec, clip)
     quarter = round(0.25 * clip.fps)
     assert costs[info["start"], info["end"] - quarter] > 5 * max(costs[info["start"], info["end"]], 1e-3)
+    # Every cycle of this walk fits as well as the next one. The first is taken, whatever the machine rounds.
+    assert info["start"] == 6 and info["end"] == 96, info
     two = repeat(loop, 2)
     assert passes("walk_forward", measure(spec, two))
 

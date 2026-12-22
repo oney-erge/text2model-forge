@@ -11,6 +11,7 @@ from time import perf_counter
 
 from PIL import Image, ImageDraw, ImageFont
 
+from ..paths import resource_root
 from .hand_fit import audit_grip
 from .program import Program
 
@@ -93,7 +94,7 @@ def review_build(build: Path, output: Path, *, blender=None, dense=False):
         raise ValueError("bind comparison belongs to a different imported skin")
     if output.exists():
         raise ValueError("use a new review folder")
-    script = Path(__file__).resolve().parents[3] / "scripts" / "check_reference_playback.py"
+    script = resource_root().parent / "scripts" / "check_reference_playback.py"
     if not script.is_file():
         raise ValueError("run review-build from the source checkout with scripts/check_reference_playback.py")
     command = [
