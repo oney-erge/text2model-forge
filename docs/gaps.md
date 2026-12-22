@@ -214,12 +214,13 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ### G28. A repeating surface has marks that show the repeat
 
-**Status: Partly closed.**
+**Status: Closed for ground.**
 
 - **Seen:** `picture ... surface` is asked for an even spread, but the drawings came with cart tracks, a corner of grass or one large rock. Any such mark shows up at every repeat.
-- **Done:** the ground is mixed from two turned and shifted copies, so edges and regular patterns do not show.
+- **Done first:** the ground was mixed from two turned and mirrored copies. That hid the edges, but every pebble stood beside its own reflection, and half of them were lit from the wrong side.
+- **Done:** the ground is joined from patches of random places in the drawing, each cut along the line where it differs least from its neighbours (image quilting, Efros and Freeman 2001). Nothing is turned or mirrored. Code: `_quilted` in `scenery.py`. Test: `test_scenery.py`.
 - **Done later:** interface frames are cut from the evenest part of a drawing (`calm` in `framing.py`). A plate of iron had come with scrollwork in its corners, which showed on every button.
-- **Still open:** single marks do on the ground. Someone has to look at a few seeds and choose. Measuring how much one part of the drawing differs from the rest would allow an automatic choice.
+- **Still open:** one large mark in the drawing still comes back, now at irregular places. Someone has to look at a few seeds and choose. Measuring how much one part of the drawing differs from the rest would allow an automatic choice.
 
 ### G29. Figures of one game did not look like one game
 
@@ -295,6 +296,13 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
   | Stump | -4, 12 | 82% | 89% |
 
 - **Still open:** a drawing in strong perspective has no such place. One rough heap of rubble fitted to 71% at best.
+
+### G41. Scattered trees hid what the program had placed
+
+**Status: Closed.**
+
+- **Seen:** `scatter` knew nothing about `place`. Thirty firs along a road grew in front of a statue, through a cart and over half of the braziers. The only cure was to move things by hand until the picture looked right.
+- **Done:** a scattered copy gives way. It looks for another spot when it would grow into a placed piece or, seen from the program's `camera`, cover more than a quarter of one. The sizes come from the models. Copies that hide nothing stay where they were. Code: `copies` in `scenery.py`. Test: `test_scenery.py`.
 
 ### G38. Every figure needed a guess about the size of its picture
 

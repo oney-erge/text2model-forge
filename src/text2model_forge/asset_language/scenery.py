@@ -28,28 +28,68 @@ def _noise(shape, cell, rng):
     return np.clip((out - out.min()) / max(1e-9, np.ptp(out)), 0, 1)
 
 
-def _tiled(image, shape, shift):
-    """Cover an area by mirroring the picture at each edge, so no edge shows."""
-    h, w = image.shape[:2]
-    y = (np.arange(shape[0]) + shift[0]) % (2 * h)
-    x = (np.arange(shape[1]) + shift[1]) % (2 * w)
-    return image[np.where(y < h, y, 2 * h - 1 - y)][:, np.where(x < w, x, 2 * w - 1 - x)]
+def _seam(cost):
+    """The cheapest way from the top to the bottom of a table of costs, at most one step aside in each row."""
+    total = np.full((len(cost), cost.shape[1] + 2), np.inf, np.float32)
+    total[:, 1:-1] = cost
+    for above, row in zip(total, total[1:]):
+        row[1:-1] += np.minimum(np.minimum(above[:-2], above[1:-1]), above[2:])
+    total = total[:, 1:-1]
+    path = np.empty(len(cost), int)
+    path[-1] = total[-1].argmin()
+    for y in range(len(cost) - 2, -1, -1):
+        low = max(0, path[y + 1] - 1)
+        path[y] = low + total[y, low:path[y + 1] + 2].argmin()
+    return path
+
+
+def _quilted(tile, shape, rng):
+    """Cover an area with patches from random places of a drawing, each joined to its neighbours where the difference shows least.
+
+    Nothing is turned or mirrored, so the light keeps its side and no pebble meets its own reflection. (Efros and Freeman 2001)"""
+    side = min(tile.shape[:2])
+    patch = max(4, side // 3)
+    lap = max(2, patch // 4)
+    step = patch - lap
+    out = np.zeros((shape[0] + patch, shape[1] + patch, 3), np.float32)
+    across = np.arange(lap)[None]
+
+    def difference(new, old):
+        return ((new - old) ** 2).sum(axis=2)
+
+    for top in range(0, shape[0], step):
+        for left in range(0, shape[1], step):
+            here = out[top:top + patch, left:left + patch]
+            best, least = None, np.inf
+            for y, x in rng.integers(0, (tile.shape[0] - patch + 1, tile.shape[1] - patch + 1), (12, 2)):
+                piece = tile[y:y + patch, x:x + patch]
+                miss = (difference(piece[::4, :lap:4], here[::4, :lap:4]).sum() if left else 0) + (difference(piece[:lap:4, ::4], here[:lap:4, ::4]).sum() if top else 0)
+                if miss < least:
+                    best, least = piece, miss
+            take = np.ones((patch, patch), np.float32)
+            # The seam is three pixels soft.
+            if left:
+                cut = _seam(difference(best[:, :lap], here[:, :lap]))[:, None]
+                take[:, :lap] = np.clip((across - cut) / 3 + 0.5, 0, 1)
+            if top:
+                cut = _seam(difference(best[:lap], here[:lap]).T)[:, None]
+                take[:lap] = np.minimum(take[:lap], np.clip((across - cut) / 3 + 0.5, 0, 1).T)
+            out[top:top + patch, left:left + patch] = here + (best - here) * take[..., None]
+    return out[:shape[0], :shape[1]]
 
 
 def _spread(path: Path, metres, scale, shape, rng):
-    """One drawn surface over the whole ground. Two shifted copies mixed by noise hide the mirrored repeats."""
+    """One drawn surface over the whole ground."""
     with Image.open(path) as image:
         side = max(8, round(metres * scale))
         tile = np.asarray(image.convert("RGB").resize((side, side), Image.LANCZOS), np.float32)
-    # Drawings are a little brighter in the middle, which would show as a grid.
+    # Drawings are a little brighter in the middle, which would show as patches.
     from scipy.ndimage import gaussian_filter
 
-    broad = np.stack([gaussian_filter(tile[..., i], side / 5, mode="mirror") for i in range(3)], axis=-1)
-    tile = np.clip(tile - broad + broad.mean(axis=(0, 1)), 0, 255)
-    first = _tiled(tile, shape, rng.integers(0, 2 * side, 2))
-    second = _tiled(np.rot90(tile), shape, rng.integers(0, 2 * side, 2))
-    mix = np.clip((_noise(shape, max(4, side // 2), rng) - 0.5) * 6 + 0.5, 0, 1)[..., None]
-    return first * (1 - mix) + second * mix
+    small = Image.fromarray(tile.astype(np.uint8)).resize((40, 40), Image.BOX)
+    broad = gaussian_filter(np.asarray(small, np.float32), (8, 8, 0), mode="mirror")
+    broad = np.stack([np.asarray(Image.fromarray(broad[..., i]).resize((side, side), Image.BICUBIC)) for i in range(3)], axis=-1)
+    return _quilted(np.clip(tile - broad + broad.mean(axis=(0, 1)), 0, 255), shape, rng)
 
 
 def ground_picture(art: Path, parts, half, road_half, rng, limit=8192):
@@ -85,9 +125,40 @@ def textured_ground(scene, node, image: Image.Image, half):
     paint_mesh(scene, node, points, Coat(np.arange(4), np.array([(0, 2, 1), (0, 3, 2)]), np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float), image, {}))
 
 
-def copies(program, piece, half, road_half, rng):
-    """Where every copy of a set piece stands: x, z, heading in radians, scale."""
+def extents(program, art: Path) -> dict[str, tuple[float, float]]:
+    """Half the width and the height in metres of every set piece."""
+    from .embody import _load
+
+    found = {}
+    for piece in program.parts:
+        if piece.sculpt:
+            size = np.ptp(_load(art / piece.id / "mesh.glb")[0], axis=0)
+            high = sized(piece, art / piece.id).sculpt.size
+            found[piece.id] = float(max(size[0], size[2]) / size[1] * high / 2), high
+    return found
+
+
+def _hides(spot, size, other, its, elevation) -> bool:
+    """Whether something here grows into another piece or, seen from the camera, stands in front of a good part of it."""
+    (x, z, wide, high), (ox, oz, owide, ohigh) = (*spot, *size), (*other, *its)
+    if np.hypot(x - ox, z - oz) < 0.6 * (wide + owide):
+        return True
+    if elevation is None or z < oz:
+        return False
+    rise, lean = np.cos(np.radians(elevation)), np.sin(np.radians(elevation))
+    across = min(x + wide, ox + owide) - max(x - wide, ox - owide)
+    # Up the picture: the ground runs up with the distance, and what stands on it rises from there.
+    along = min(high * rise - z * lean, ohigh * rise - oz * lean) - max(-z * lean, -oz * lean)
+    return across > 0 and along > 0 and across * along > 0.25 * (2 * owide * ohigh * rise)
+
+
+def copies(program, piece, half, road_half, rng, sizes=None):
+    """Where every copy of a set piece stands: x, z, heading in radians, scale.
+
+    What is scattered gives way to what the program placed, so a tree never stands in front of a statue that somebody put there."""
     spots = [(p.x, p.z, np.radians(p.turn), p.scale) for p in program.places if p.part == piece.id]
+    placed = [((p.x, p.z), tuple(p.scale * v for v in sizes[p.part])) for p in program.places if p.part in (sizes or {})]
+    elevation = program.camera.elevation if program.camera else None
     for s in program.scatters:
         if s.part != piece.id:
             continue
@@ -96,16 +167,22 @@ def copies(program, piece, half, road_half, rng):
         for side in (-1, 1):
             n = int((sides == side).sum())
             for i in range(n):
-                z = -half[1] + 2 * half[1] * (i + rng.uniform(0.15, 0.85)) / n
-                x = side * (road_half(z) + rng.uniform(s.near, s.far))
-                spots.append((x, z, rng.uniform(-0.6, 0.6), s.scale * rng.uniform(0.82, 1.18)))
+                for chance in range(60):
+                    # First near its own step, then anywhere along the road.
+                    at = i + rng.uniform(0.15, 0.85) if chance < 20 else rng.uniform(0, n)
+                    z = -half[1] + 2 * half[1] * at / n
+                    x = side * (road_half(z) + rng.uniform(s.near, s.far))
+                    own = tuple(s.scale * v for v in (sizes or {}).get(piece.id, (0, 0)))
+                    if not any(_hides((x, z), own, *other, elevation) for other in placed):
+                        spots.append((x, z, rng.uniform(-0.6, 0.6), s.scale * rng.uniform(0.82, 1.18)))
+                        break
     return spots or [(0.0, 0.0, 0.0, 1.0)]
 
 
-def set_piece(scene, program, piece, parent, art: Path, half, road_half, rng):
+def set_piece(scene, program, piece, parent, art: Path, half, road_half, rng, sizes):
     spec = sized(piece, art / piece.id).sculpt
     vertices, coat = painted_prop(art / piece.id, spec.size, 0.0, spec.roll, program.tone, depth(spec))
-    spots = copies(program, piece, half, road_half, rng)
+    spots = copies(program, piece, half, road_half, rng, sizes)
     mesh = None
     for i, (x, z, turn, scale) in enumerate(spots):
         name = piece.id if i == 0 else f"{piece.id}_{i + 1}"

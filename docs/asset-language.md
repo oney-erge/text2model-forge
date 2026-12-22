@@ -255,7 +255,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `picture PART icon METRES "WORDS"`, `scene`, `object` | A square painting, a tall painting that fills a phone's page, or one thing cut out. All stop at the drawing. |
 | `picture PART effect METRES "WORDS"` | Fire, lightning, smoke or a shock wave. It is drawn on black and its brightness becomes its opacity, so it glows over whatever is behind it. The middle of the picture is the middle of the effect. |
 | `place PART X Z [TURN] [SCALE]` | One copy of a set piece at that spot |
-| `scatter PART COUNT NEAR FAR [SCALE]` | Copies along both sides of the road, between two distances from its edge |
+| `scatter PART COUNT NEAR FAR [SCALE]` | Copies along both sides of the road, between two distances from its edge. They keep clear of everything that was placed and do not hide it from the `camera`. |
 
 Look at the drawings before you spend time on models. `--stop-after drawing` stops there, `--part weapon` limits the run and `--tries 4` draws four seeds into `<part>/tries/<seed>` so you can pick one and write its number into the program.
 

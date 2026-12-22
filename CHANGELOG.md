@@ -27,7 +27,8 @@ period, minor versions may change experimental worker and UI contracts.
 - **Game sprites from a program.** `camera` and `sheet` lines with `program sprites` render one, four or eight
   directions in Blender and pack sheets with pivots, contact frames and launch points.
   A set's manifest lists where every placed part is in the picture. The paint of a set piece starts from the side its
-  drawing shows, which is found by comparing the model with it. Set pieces are painted from the height of the
+  drawing shows, which is found by comparing the model with it. Drawn ground is joined from patches along the least
+  visible seam, without mirrored repeats, and scattered trees keep clear of what was placed. Set pieces are painted from the height of the
   camera, and `deep` on a `sculpt` line says how far a building goes back.
 - **Sets that belong together.** `setting`, `dress`, `tone`, `light` and `glow` lines shared through `include`, and
   `program compare` to measure a finished set and name the odd one out. `picture ... scene` paints a full page.

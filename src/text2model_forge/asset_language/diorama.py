@@ -478,15 +478,16 @@ def preview(program: Program, art=None):
     scene.doc["asset"]["extras"]["kit"] = "diorama-v1"
     seed = int.from_bytes(hashlib.sha256(program.asset.encode()).digest()[:4], "little")
     root = next(p for p in program.parts if p.parent is None)
-    half, generated = (HALF_WIDTH, HALF_LENGTH), []
+    half, generated, sizes = (HALF_WIDTH, HALF_LENGTH), [], None
     for p in sorted(program.parts, key=lambda p: p.parent is not None):
         # Each part has its own stream, so adding one leaves the others where they were.
         order = list(SLOTS).index(p.id) if p.id in SLOTS else int.from_bytes(hashlib.sha256(p.id.encode()).digest()[:4], "little")
         rng = np.random.default_rng([seed, order])
         if p.sculpt:
-            from .scenery import set_piece
+            from .scenery import extents, set_piece
 
-            generated.append(set_piece(scene, program, p, None if p is root else root.id, art, half, _road_half, rng))
+            sizes = sizes or extents(program, art)
+            generated.append(set_piece(scene, program, p, None if p is root else root.id, art, half, _road_half, rng, sizes))
             continue
         g = scene.node(p.id, p.id, None if p is root else root.id)
         if p.picture:

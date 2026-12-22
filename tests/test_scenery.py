@@ -158,6 +158,49 @@ def test_a_set_piece_is_painted_from_where_the_camera_looks(art, tmp_path, monke
     assert not list(folder.glob("above_*")) and not (folder / "sides.json").exists()
 
 
+def test_a_drawn_surface_covers_the_ground_without_a_pattern(tmp_path):
+    """Mirrored copies showed every pebble next to its own reflection."""
+    from text2model_forge.asset_language import scenery
+
+    rng = np.random.default_rng(1)
+    tile = np.full((240, 240, 3), 90, np.uint8)
+    for x, y in rng.integers(10, 230, (14, 2)):
+        # Lit from the left: a bright and a dark half.
+        tile[y - 4:y + 4, x - 4:x], tile[y - 4:y + 4, x:x + 4] = 200, 30
+    Image.fromarray(tile).save(tmp_path / "road.png")
+    made = scenery._spread(tmp_path / "road.png", 2, 120, (900, 600), np.random.default_rng(2))
+    assert made.shape == (900, 600, 3)
+    bright, dark = made[..., 0] > 160, made[..., 0] < 50
+    assert 0.5 < bright.mean() / (tile[..., 0] == 200).mean() < 1.5
+    # The light stays on the left, so to the right of a bright half there is a dark one, never the other way round.
+    follows = lambda a, b: (a[:, :-4] & b[:, 4:]).sum() / a.sum()  # noqa: E731
+    assert follows(bright, dark) > 0.3 > 10 * follows(dark, bright)
+    grey = made[..., 0] - made[..., 0].mean()
+    for turned in (grey[:, ::-1], grey[::-1]):
+        # No reflection anywhere: the best match with the mirrored picture is weak.
+        match = np.fft.irfft2(np.fft.rfft2(grey) * np.conj(np.fft.rfft2(turned)), grey.shape)
+        assert match.max() < 0.35 * (grey**2).sum()
+
+
+def test_scattered_trees_leave_what_was_placed_in_sight(art):
+    """Firs grew in front of a statue and through a cart that the program had put there."""
+    from text2model_forge.asset_language import scenery
+
+    words = WORDS.replace("scatter fir 9 1 2.5 0.9", "scatter fir 24 0.2 2.5 0.9") + "place hut 3 0 0\nplace hut -3 6 0\n"
+    for camera in ("", "camera 30 100 8 20\n"):
+        program = parse(words + camera)
+        sizes = scenery.extents(program, art)
+        assert sizes["hut"] == (0.5, 2.0) and sizes["fir"] == (0.75, 3.0)
+        fir = next(p for p in program.parts if p.id == "fir")
+        firs = scenery.copies(program, fir, (HALF_WIDTH, HALF_LENGTH), _road_half, np.random.default_rng(4), sizes)
+        assert len(firs) == 24
+        for hut in program.places:
+            for x, z, _, _ in firs:
+                assert np.hypot(x - hut.x, z - hut.z) > 0.6 * (0.9 * 0.75 + hut.scale * 0.5)
+                if camera and hut.z < z < hut.z + 3 and abs(x - hut.x) < 0.3:
+                    pytest.fail("a fir hides a hut")
+
+
 def _wagon():
     """A box with a pole at one end and a post on one corner, so no two sides of it look alike."""
     pieces = [trimesh.creation.box(size, trimesh.transformations.translation_matrix(at)) for size, at in (
