@@ -68,6 +68,15 @@ class Sculpt(StrictModel):
         0.5, description="Where a hand holds it, as a fraction of the length from the lower end")
     roll: Annotated[StrictFloat, Field(ge=-180, le=180, allow_inf_nan=False)] = Field(
         0.0, description="Degrees about its own length. At zero the drawn side faces the actor's heading")
+    deep: Annotated[StrictFloat, Field(ge=0.02, le=40, allow_inf_nan=False)] | None = Field(
+        None, description="Metres from its front to where it is cut off. A drawing from the front does not say how far a building goes back")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.deep is None:
+            data.pop("deep", None)
+        return data
 
 
 class Picture(StrictModel):

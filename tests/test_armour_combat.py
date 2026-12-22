@@ -431,6 +431,10 @@ def test_fall_ends_on_the_ground_and_ends_the_clip():
         head = clip.points("head")
         assert head[-1, 1] < 0.45 * head[0, 1] and head[-1, 1] > 0
         assert np.linalg.norm(head[-1] - head[-4]) < 0.02
+        # Nothing stays in the air: arms spread on the ground, legs stretched out.
+        for part in ("hand_right", "hand_left", "foot_right", "foot_left"):
+            assert clip.points(part)[-1, 1] < 0.17 * head[0, 1], (name, part)
+        assert min(clip.points(f"foot_{side}")[-1, 2] - clip.points("body")[-1, 2] for side in ("right", "left")) > 0.3 * head[0, 1]
     with pytest.raises(ValueError, match="last phase"):
         preview(program("ogre", ("fall", "body", 1), ("wait", "body", 1)))
 

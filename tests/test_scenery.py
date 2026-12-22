@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import io
+import json
+import shutil
 
 import numpy as np
 import pytest
 import trimesh
 from PIL import Image
 
+from text2model_forge.asset_language import embody, sculpting
 from text2model_forge.asset_language.diorama import HALF_LENGTH, HALF_WIDTH, _road_half, preview
 from text2model_forge.asset_language.spriting import _placed
 from text2model_forge.asset_language.syntax import expanded_source, parse
@@ -97,6 +100,77 @@ def test_a_scene_tells_where_its_pieces_are_in_the_picture(art):
     # A scene that turns its left side to the camera brings the hut near.
     assert hut(90)["foot"] == [-500.0, 1200.0]
     assert len(_placed(report, source.camera, (400, 1000), 0)["placed"]) == 10
+
+
+def test_a_set_piece_is_painted_from_where_the_camera_looks(art, tmp_path, monkeypatch):
+    """A drawing from the front leaves out roofs and wall tops, which a camera that looks down sees first."""
+    source = parse(WORDS + "place hut 4 -9 -30\nplace hut 5 -9 -40\ncamera 30 100 8 20\n")
+    hut = next(p for p in source.parts if p.id == "hut")
+    folder = tmp_path / "hut"
+    shutil.copytree(art / "hut", folder)
+    (folder / "drawing.json").write_text(json.dumps({"backdrop": "green", "raw_sha256": "a" * 64}), encoding="utf-8")
+    snow, starts = (200, 205, 215), []
+
+    class Painter:
+        def __init__(self, *_, **__):
+            pass
+
+        def upload_image(self, name, data, subfolder):
+            starts.append(np.asarray(Image.open(io.BytesIO(data)).convert("RGB")).copy())
+
+        def generate(self, *, workflow, destination, timeout_seconds):
+            assert "from high above" in workflow["4"]["inputs"]["text"]
+            painted = starts[-1].copy()
+            painted[(painted != (0, 255, 0)).any(axis=2)] = snow
+            Image.fromarray(painted).save(destination / "painted.png")
+            return [destination / "painted.png"]
+
+    monkeypatch.setattr(sculpting, "StudioComfyClient", Painter)
+    settings = sculpting.resolve_settings()
+    # The huts are turned by 30, -30 and -40 degrees. The last two share a view.
+    assert sculpting.views(source, hut, 20) == {"above_40": (40, 30.0), "above_320": (320, 30.0)}
+    made = sculpting.finish(source, hut, folder, settings, comfy_url=None, dry_run=False)
+    assert set(made["views"]) == {"above_0", "above_60"} and len(starts) == 2
+    assert sculpting.finish(source, hut, folder, settings, comfy_url=None, dry_run=False)["reused"]
+    vertices, faces, coat = embody.painted(folder)
+    texture = np.asarray(coat.image, float)
+    middle = coat.uv[coat.faces].mean(axis=1) * (texture.shape[1], texture.shape[0])
+    paint = texture[middle[:, 1].astype(int), middle[:, 0].astype(int)]
+    corner = vertices[faces]
+    normal = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
+    normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+    centre = np.abs(corner.mean(axis=1))
+    top, front = (normal[:, 1] > 0.9) & (centre[:, [0, 2]] < 0.15).all(axis=1), (normal[:, 2] > 0.9) & (centre[:, 0] < 0.15) & (centre[:, 1] < 0.4)
+    assert np.abs(paint[top] - snow).max() < 12
+    # What the front drawing shows stays as it was drawn.
+    assert np.abs(paint[front] - BARK).max() < 12
+    # Told where the building ends, the painter sees it without the rest. A model that is cut later needs a new picture.
+    cut = hut.model_copy(update={"sculpt": hut.sculpt.model_copy(update={"deep": 0.4})})
+    with pytest.raises(ValueError, match="before its depth changed"):
+        embody.painted(folder, embody.depth(cut.sculpt))
+    whole = starts[0]
+    assert sculpting.finish(source, cut, folder, settings, comfy_url=None, dry_run=False)["deep"] == 0.2
+    painted = [(s != (0, 255, 0)).any(axis=2).any(axis=0).sum() / (s != (0, 255, 0)).any(axis=2).any(axis=1).sum() for s in (whole, starts[2])]
+    assert painted[1] > 1.1 * painted[0] and len(embody.painted(folder, 0.2)[1]) < len(faces)
+    # Without a camera nobody knows what is seen, and the old model is left as it was.
+    assert sculpting.finish(parse(WORDS), hut, folder, settings, comfy_url=None, dry_run=False) == {"status": "off"}
+    assert not list(folder.glob("above_*")) and not (folder / "sides.json").exists()
+
+
+def test_a_building_is_cut_off_behind_its_front(art):
+    whole = parse(WORDS)
+    cut = parse(WORDS.replace('sculpt hut 2 "A hut"', 'sculpt hut 2 "A hut" deep 0.4'))
+    assert "deep" not in whole.model_dump_json() and parse(expanded_source(cut)).revision == cut.revision != whole.revision
+
+    def depth(program):
+        doc, _ = _unpack_glb(preview(program, art)[0])
+        mesh = doc["meshes"][next(n["mesh"] for n in doc["nodes"] if n["name"] == "hut")]
+        spot = doc["accessors"][mesh["primitives"][0]["attributes"]["POSITION"]]
+        return np.subtract(spot["max"], spot["min"])
+
+    # The box is one metre deep. The triangles of its sides are 6 cm long, and whoever reaches into the front part stays.
+    assert depth(whole) == pytest.approx([1, 2, 1], abs=0.01)
+    assert depth(cut)[:2] == pytest.approx([1, 2], abs=0.01) and 0.4 <= depth(cut)[2] < 0.55
 
 
 @pytest.mark.parametrize(("change", "message"), [

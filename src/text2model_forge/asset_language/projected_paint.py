@@ -1,9 +1,10 @@
 """Paint a reconstructed mesh with drawings of it.
 
 Each drawing has a turn: how far the camera went around the model, in degrees, from the front at 0 to the back at
-180. Surfaces a drawing shows use that drawing as their texture. The rest takes the colour of the painted surface
-around it and stores it in small cells of the same texture. The result is one ordinary textured mesh, which needs
-no special shader. `look` gives the picture from any turn, so a drawing model can paint what no drawing shows yet.
+180. It may also have a tilt: how far the camera then rose to look down. Surfaces a drawing shows use that drawing as
+their texture. The rest takes the colour of the painted surface around it and stores it in small cells of the same
+texture. The result is one ordinary textured mesh, which needs no special shader. `look` gives the picture from any
+turn and tilt, so a drawing model can paint what no drawing shows yet.
 """
 
 from __future__ import annotations
@@ -54,19 +55,23 @@ class _View:
     picture: np.ndarray  # paint grown past its outline, so filtering never reads the backdrop
 
 
-def turned(vectors, turn):
-    """Directions or places as a camera sees them that went `turn` degrees around: right, up, towards it."""
+def turned(vectors, turn, tilt=0.0):
+    """Directions or places as a camera sees them that went `turn` degrees around and rose by `tilt`: right, up, towards it."""
     across, along = np.cos(np.radians(turn)), np.sin(np.radians(turn))
     x, y, z = vectors.T
-    return np.column_stack([across * x - along * z, y, along * x + across * z])
+    right, near = across * x - along * z, along * x + across * z
+    if not tilt:
+        return np.column_stack([right, y, near])
+    level, down = np.cos(np.radians(tilt)), np.sin(np.radians(tilt))
+    return np.column_stack([right, level * y - down * near, down * y + level * near])
 
 
-def look(vertices, faces, coat: Coat, turn: float, height: int) -> Image.Image:
+def look(vertices, faces, coat: Coat, turn: float, height: int, tilt: float = 0.0) -> Image.Image:
     """The painted model from one side with a little shade for its shape, trimmed to its outline."""
     from .appearance_audit import _first_hit
 
-    seen = turned(vertices, turn)
-    low, high = seen.min(axis=0), seen.max(axis=0)
+    seen = turned(vertices, turn, tilt)
+    low, high = seen[faces].min(axis=(0, 1)), seen[faces].max(axis=(0, 1))
     scale = (height - 1) / (high[1] - low[1])
     shape = height, int(np.ceil((high[0] - low[0]) * scale)) + 1
     _, ids, inner = _first_hit(np.column_stack([seen[:, 0] - low[0], high[1] - seen[:, 1]]) * scale, seen[:, 2], faces, shape)
@@ -74,7 +79,7 @@ def look(vertices, faces, coat: Coat, turn: float, height: int) -> Image.Image:
     face, inner = ids[hit], inner[hit].astype(float)
     texture = np.asarray(coat.image, float)
     at = np.einsum("ij,ijk->ik", inner, coat.uv[coat.faces[face]]) * (texture.shape[1], texture.shape[0]) - 0.5
-    normal = np.einsum("ij,ijk->ik", inner, turned(normals(vertices, faces), turn)[faces[face]])
+    normal = np.einsum("ij,ijk->ik", inner, turned(normals(vertices, faces), turn, tilt)[faces[face]])
     lamp = np.array([-0.35, 0.55, 0.75]) / np.linalg.norm([0.35, 0.55, 0.75])
     out = np.zeros((*shape, 4), np.uint8)
     out[hit, :3] = np.clip(_sample(texture, at[:, 0], at[:, 1]) * (0.55 + 0.68 * np.clip(normal @ lamp, 0, 1))[:, None], 0, 255)
@@ -82,7 +87,7 @@ def look(vertices, faces, coat: Coat, turn: float, height: int) -> Image.Image:
     return Image.fromarray(out)
 
 
-def _view(vertices, faces, facing, image, turn, mirrored):
+def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0):
     """What one drawing says about every vertex."""
     from scipy.ndimage import binary_erosion, distance_transform_edt
 
@@ -92,11 +97,11 @@ def _view(vertices, faces, facing, image, turn, mirrored):
     if mirrored:
         rgba = rgba[:, ::-1]
     h, w = rgba.shape[:2]
-    x, _, depth = turned(vertices, turn).T
-    low, high = x.min(), x.max()
-    y0, y1 = vertices[:, 1].min(), vertices[:, 1].max()
+    x, y, depth = turned(vertices, turn, tilt).T
+    low, high = x[faces].min(), x[faces].max()
+    y0, y1 = y[faces].min(), y[faces].max()
     px = (x - low) / (high - low) * (w - 1)
-    py = (y1 - vertices[:, 1]) / (y1 - y0) * (h - 1)
+    py = (y1 - y) / (y1 - y0) * (h - 1)
     nearest, _, _ = _first_hit(np.column_stack([px, py]), depth, faces, (h, w))
     drawn = rgba[:, :, 3] >= 200
     body = np.isfinite(nearest)
@@ -106,7 +111,7 @@ def _view(vertices, faces, facing, image, turn, mirrored):
     if not inside.any():
         raise ValueError("the drawing is empty")
     seen = depth >= nearest[np.clip(np.rint(py).astype(int), 0, h - 1), np.clip(np.rint(px).astype(int), 0, w - 1)] - 0.012 * (y1 - y0)
-    facing = np.clip((turned(facing, turn)[:, 2] - 0.12) / 0.5, 0, 1)
+    facing = np.clip((turned(facing, turn, tilt)[:, 2] - 0.12) / 0.5, 0, 1)
     cover = _sample(inside[:, :, None].astype(float), px, py)[:, 0]
     rows, columns = distance_transform_edt(~inside, return_distances=False, return_indices=True)
     grown = rgba[rows, columns, :3]
@@ -129,8 +134,10 @@ def _spread(faces, colour, trust):
     return colour
 
 
-def paint(vertices, faces, drawings: dict[int, Image.Image]) -> Coat:
-    """Texture a mesh that was reconstructed from the drawing at turn 0. Without a back, as on flat equipment, the front is used twice."""
+def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image], kept=None) -> Coat:
+    """Texture a mesh that was reconstructed from the drawing at turn 0. Without a back, as on flat equipment, the front is used twice.
+
+    A drawing is filed under its turn, or under its turn and tilt. One with a tilt shows the `kept` triangles only."""
     from scipy.spatial import cKDTree
 
     facing = normals(vertices, faces)
@@ -144,7 +151,10 @@ def paint(vertices, faces, drawings: dict[int, Image.Image]) -> Coat:
         flip = int(options[1].overlap > options[0].overlap + 0.004)
         views.append(options[flip])
         report.update(back_overlap=round(options[flip].overlap, 4), back_mirrored=bool(flip))
-    views += [_view(vertices, faces, facing, picture, turn, False) for turn, picture in drawings.items() if turn % 180]
+    for place, picture in drawings.items():
+        turn, tilt = place if isinstance(place, tuple) else (place, 0.0)
+        if tilt or turn % 180:
+            views.append(_view(vertices, faces if kept is None or not tilt else faces[kept], facing, picture, turn, False, tilt))
     colour = sum(v.colour * v.trust[:, None] for v in views)
     total = sum(v.trust for v in views)
     known = total > 0.25
