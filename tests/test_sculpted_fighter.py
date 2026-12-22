@@ -531,6 +531,77 @@ def test_a_base_can_be_the_part_of_another_program(tmp_path):
         read(ruin)
 
 
+def test_a_program_can_say_only_what_differs_from_another(tmp_path):
+    """A second rank of a soldier had to repeat every line of the first, and still came back with another build."""
+    squire = tmp_path / "squire.forge"
+    squire.write_text(WORDS + 'must body "He wears a red coat"\nlandmark body wrist 0.3 0.5 0\ndress "Red cloth"\n'
+                      'phase a swing weapon 0.8 1 "hit"\nstrike a slam\n', encoding="utf-8")
+    knight = tmp_path / "knight.forge"
+    words = 'asset 1 knight "Old knight"\nlike "squire.forge" keep 0.15\nsculpt body 1.9 "A knight in gold plate" seed 4\nstrike a bash\n'
+    knight.write_text(words, encoding="utf-8")
+    first, second = read(squire), read(knight)
+    body, weapon = (next(p for p in second.parts if p.id == name) for name in ("body", "weapon"))
+    assert (second.asset, second.brief, second.dress, second.phases[0].strike) == ("knight", "Old knight", "Red cloth", "bash")
+    # The new drawing starts from the old one, asked for in the same words, and what was said about the old one goes.
+    assert (body.sculpt.looks, body.base.looks, body.base.seed, body.base.keep) == ("A knight in gold plate", "A squire in a red coat", 3, 0.15)
+    assert (body.base.figure, body.base.dress) == (first.brief, "Red cloth") and not body.facts and not body.landmarks
+    assert weapon == next(p for p in first.parts if p.id == "weapon")
+    # The revision covers the lines, not where they came from.
+    assert parse(expanded_source(second)).revision == second.revision
+    # A rank of a rank would start from a drawing that has a base itself.
+    king = tmp_path / "king.forge"
+    king.write_text(words.replace("knight", "king").replace("squire.forge", "knight.forge"), encoding="utf-8")
+    with pytest.raises(ValueError, match="has a base of its own"):
+        read(king)
+    knight.write_text(words + 'like "squire.forge"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="expected one line like"):
+        read(knight)
+
+
+def test_an_object_is_cut_out_ready_to_show(tmp_path):
+    """Pictures of things kept the shadow they were drawn with, and everything stood upright."""
+    row = 'asset 1 kit "Things"\npart blade static - - sword #E4EEF7\npicture blade object 1 "A sword"'
+    leaning = parse(row + " turn 40\n")
+    assert parse(expanded_source(leaning)) == leaning and "turn" not in parse(row + "\n").parts[0].picture.model_dump()
+    with pytest.raises(ValueError, match="only an object can be turned"):
+        parse(row.replace("object", "icon") + " turn 40\n")
+    page = Image.new("RGB", (600, 600), (30, 150, 60))
+    draw = ImageDraw.Draw(page)
+    draw.rectangle((290, 60, 310, 520), fill=(150, 150, 160))
+    draw.ellipse((180, 505, 420, 540), fill=(18, 84, 34))  # its shadow on the ground
+    draw.rectangle((290, 60, 310, 520), fill=(150, 150, 160))
+    page.save(tmp_path / "raw.png")
+    sculpting.cut(tmp_path / "raw.png", tmp_path, "green", ("front",), picture=parse(row + "\n").parts[0].picture)
+    with Image.open(tmp_path / "front.png") as upright:
+        assert upright.width < 30 and upright.height > 440
+    sculpting.cut(tmp_path / "raw.png", tmp_path, "green", ("front",), picture=leaning.parts[0].picture)
+    with Image.open(tmp_path / "front.png") as slanted:
+        assert slanted.width == pytest.approx(461 * np.sin(np.radians(40)) + 21 * np.cos(np.radians(40)), abs=8)
+        # To the right: the tip is at the top right.
+        assert np.asarray(slanted)[:40, slanted.width // 2:, 3].any() and not np.asarray(slanted)[:40, :slanted.width // 2, 3].any()
+
+
+def test_firelight_on_the_backdrop_does_not_become_a_disc():
+    """Fire turns a green screen into olive, which no test for green finds. It has no edge, and the staff in front of it has one."""
+    y, x = np.mgrid[:400, :400]
+    share = np.clip(1.15 - np.hypot(x - 200, y - 140) / 110, 0, 0.6)[:, :, None]
+    lit = np.uint8(np.array([30, 150, 60]) * (1 - share) + np.array([240, 120, 30]) * share)
+    page = Image.fromarray(lit)
+    draw = ImageDraw.Draw(page)
+    draw.ellipse((180, 110, 220, 170), fill=(255, 190, 60))
+    draw.rectangle((194, 160, 206, 380), fill=(70, 50, 40))
+    draw.rectangle((20, 250, 120, 380), fill=(28, 26, 30))  # a dark cloak
+    keyed = page.convert("RGBA")
+    keyed.putalpha(Image.fromarray(np.uint8(255 * ((lit[:, :, 1].astype(int) - lit[:, :, 0] < 60) | (np.asarray(page) != lit).any(axis=2)))))
+    keyed.paste((255, 255, 255, 0), (110, 300, 121, 303))  # and a nick the key cut into it
+    assert (np.asarray(keyed)[:, :, 3] > 0).mean() > 0.1
+    alpha = np.asarray(sculpting.without_glow(keyed, page))[:, :, 3] > 0
+    assert alpha[115:165, 190:210].all() and alpha[180:375, 197:204].all()
+    assert alpha[255:375, 25:105].all()
+    alpha[:, :130] = False
+    assert alpha.sum() < 1.25 * (np.pi * 20 * 30 + 12 * 210)
+
+
 def test_sides_are_painted_over_a_picture_of_the_model(art, tmp_path, monkeypatch):
     """Neither drawing shows the sides, so they were a blur of the colours around them."""
     folder = Path(shutil.copytree(art / "body", tmp_path / "body"))

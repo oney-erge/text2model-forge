@@ -40,11 +40,11 @@ from ..studio_comfy import (
 from ..workers import WorkerManager
 from . import reviewing
 from .local_construction import _loopback, _NoRedirect
-from .program import Piece, Program
+from .program import Picture, Piece, Program
 from .projected_paint import look, viewpoint
 
 SIDES = 1  # raise it when the sides of a body would come out differently
-CUTTING = 6  # raise it when a drawing would be cut out differently, so kept drawings are cut again
+CUTTING = 8  # raise it when a drawing would be cut out differently, so kept drawings are cut again
 STYLE = "Hand-painted game art with large simple shapes and a strong silhouette."
 # The two views a body sheet can show, in the words of its prompt.
 SHEETS = {
@@ -225,6 +225,29 @@ def close_gaps(view: Image.Image, key: str, limit: float = 0.002) -> Image.Image
     return Image.fromarray(pixels)
 
 
+def without_glow(cutout: Image.Image, drawing: Image.Image, step: float = 3.0) -> Image.Image:
+    """Take away light and shade painted onto the backdrop, whatever its color. Fire turns a green screen into olive, far from every key.
+
+    Such light fades into the backdrop without an edge, and a painted object has one. So the backdrop goes on for as long
+    as the color changes by less than `step` from one pixel to the next. An even patch of dark cloth can touch the cut as well,
+    where the key took a pixel of it, but most of that patch was kept."""
+    from scipy.ndimage import binary_dilation, gaussian_filter, label
+
+    pixels = np.asarray(cutout.convert("RGBA")).copy()
+    calm = gaussian_filter(np.asarray(drawing.convert("RGB"), np.float32), (1.2, 1.2, 0))
+    change = np.maximum(*(np.abs(np.diff(calm, axis=axis, prepend=calm.take([0], axis))).max(axis=2) for axis in (0, 1)))
+    marks, count = label(change < step)
+    away = pixels[:, :, 3] < 128
+    backdrop = np.bincount(marks[away], minlength=count + 1) > np.bincount(marks[~away], minlength=count + 1)
+    backdrop[0] = False
+    glow = backdrop[marks] & ~away
+    # Its last pixels lie on the edge of the object, where the color already changes.
+    glow = binary_dilation(glow, iterations=3, mask=glow | (change >= step))
+    pixels[glow, 3] = 0
+    pixels[glow, :3] = 255
+    return Image.fromarray(pixels)
+
+
 def without_spill(view: Image.Image, key: str) -> Image.Image:
     """Take the light of the backdrop off the subject. A tree on a magenta screen comes back with magenta leaves deep in its crown.
 
@@ -337,13 +360,16 @@ def _trim(view: Image.Image) -> Image.Image:
     return view.crop(view.getchannel("A").point(lambda a: 255 * (a >= 128)).getbbox())
 
 
-def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = "", own: bool = False) -> dict:
+def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = "", own: bool = False, picture: Picture | None = None) -> dict:
     """One trimmed cutout per view, and the square geometry input made from the first. `shape` is the kit's name for held equipment.
-    `own` says that the subject itself has the backdrop's color."""
+    `own` says that the subject itself has the backdrop's color. A `picture` is shown as it is cut, so it leaves its glow and its shadow behind and leans as asked."""
     metrics = make_chroma_alpha(source, out / "cutout.png", key=key)
     with Image.open(out / "cutout.png") as image:
+        if picture:
+            with Image.open(source) as drawing:
+                image = without_glow(image, drawing)
         parts = [_trim(close_gaps(p, key)) for p in figures(image, len(views))]
-    if len(views) > 1:
+    if len(views) > 1 or picture:
         parts = [clear_floor(p, key) for p in parts]
     if not own:
         parts = [without_spill(p, key) for p in parts]
@@ -351,6 +377,8 @@ def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = 
     if shape == "recurve":
         parts = [without_lines(p) for p in parts]
     parts = [upright(p, shape) for p in parts]
+    if picture and picture.turn:
+        parts = [_trim(p.rotate(-picture.turn, Image.Resampling.BICUBIC, expand=True, fillcolor=(255, 255, 255, 0))) for p in parts]
     for name, part in zip(views, parts):
         part.save(out / f"{name}.png")
     square(parts[0]).save(out / "geometry.png")
@@ -384,8 +412,9 @@ def _from(program: Program, piece: Piece, key: str, out: Path, settings, *, comf
     words = getattr(piece, field).model_copy(update={"looks": piece.base.looks, "seed": piece.base.seed})
     plain = piece.model_copy(update={field: words, "base": None, "facts": []})
     folder = out / "base"
-    # Its words say what it shows. The name of one figure of the set would make a different base for each.
-    group = program.model_copy(update={"brief": "figure"})
+    # Its words say what it shows. The name of one figure of the set would make a different base for each,
+    # unless the base is the body of one figure. Then it has to be asked for as it was the first time.
+    group = program.model_copy(update={"brief": piece.base.figure, "dress": piece.base.dress} if piece.base.figure else {"brief": "figure"})
     wanted = draw(group, plain, folder, settings, comfy_url=comfy_url, dry_run=True, key=key)
     if not wanted.get("reused"):
         made = [p for name in (piece.id, f"{piece.id}/base") for p in sorted(out.parent.parent.glob(f"*/{name}/drawing.json"))]
@@ -418,6 +447,7 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
               "workflow_sha256": sha256_json({k: v for k, v in graph.items() if v["class_type"] != "SaveImage"})}
     receipt = out / "drawing.json"
     before = _receipt(receipt)
+    turn = piece.picture.turn if piece.picture else None
 
     def finish(raw: Path) -> dict:
         record.pop("fault", None)
@@ -431,15 +461,16 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
                 image.convert("RGB").save(out / "front.png")
         else:
             own = names_backdrop(key, f"{program.brief} {(piece.sculpt or piece.picture).looks} {program.dress or ''}")
-            record.update(cut(raw, out, key, ("front", "back") if kind == "body" else ("front",), piece.shape if kind == "held" else "", own))
-            record.update(cutting=CUTTING, geometry_input_sha256=sha256_file(out / "geometry.png"))
+            record.update(cut(raw, out, key, ("front", "back") if kind == "body" else ("front",), piece.shape if kind in ("held", "object") else "", own, piece.picture))
+            record.update(cutting=CUTTING, **({"turn": turn} if turn else {}), geometry_input_sha256=sha256_file(out / "geometry.png"))
         receipt.write_text(json.dumps(record, indent=2), encoding="utf-8")
         return record
 
     if before.get("workflow_sha256") == record["workflow_sha256"] and (out / "front.png").is_file():
         kept = [p for p in (out / "raw").glob("*") if p.is_file() and sha256_file(p) == before.get("raw_sha256")]
         if dry_run or "refuted" not in before:
-            if dry_run or key == "none" or before.get("cutting") == CUTTING or not kept:
+            as_cut = (before.get("cutting"), before.get("turn")) == (CUTTING, turn or None)
+            if dry_run or key == "none" or as_cut or not kept:
                 return {**before, "reused": True}
             record.update({k: before[k] for k in ("seconds", "raw_sha256", "drawn_seed", "refused", "review") if k in before})
             if "fault" not in finish(kept[0]):

@@ -32,6 +32,10 @@ period, minor versions may change experimental worker and UI contracts.
   camera, and `deep` on a `sculpt` line says how far a building goes back.
 - **Sets that belong together.** `setting`, `dress`, `tone`, `light` and `glow` lines shared through `include`, and
   `program compare` to measure a finished set and name the odd one out. `picture ... scene` paints a full page.
+- **Ranks and variants.** `like "FILE"` fills in everything a program leaves out from another one, and starts new drawings
+  from the ones made there.
+- **Things ready to show.** A `picture ... object` loses the shadow and the glow painted on its backdrop, is checked like a
+  held weapon when its part names a shape, and can lean with `turn DEGREES`.
 - **Interface frames.** `frame` lines and `program frames` cut panels, buttons and bars out of drawn materials.
 - **Stances, magic and attacks written in the program.** `stance ready|spear|staff`, six new strikes, and `attack` with
   `key` lines for motions of your own. `program attack NAME` prints a built-in one to start from.

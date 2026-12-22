@@ -88,6 +88,21 @@ class Picture(StrictModel):
     looks: Looks
     size: Annotated[StrictFloat, Field(ge=0.05, le=100, allow_inf_nan=False)] = Field(description="Metres the picture covers")
     seed: Annotated[int, Field(ge=0, lt=2**32, strict=True)] = 42
+    turn: Annotated[StrictFloat, Field(ge=-180, le=180, allow_inf_nan=False)] | None = Field(
+        None, description="Degrees the finished object leans to the right. Things are drawn upright; a sword fills a square better at a slant")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.turn is None:
+            data.pop("turn", None)
+        return data
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        if self.turn is not None and self.use != "object":
+            raise ValueError("only an object can be turned. The other pictures fill their page")
+        return self
 
 
 class Base(StrictModel):
@@ -97,6 +112,12 @@ class Base(StrictModel):
     seed: Annotated[int, Field(ge=0, lt=2**32, strict=True)] = 42
     keep: Annotated[StrictFloat, Field(ge=0.05, le=0.95, allow_inf_nan=False)] = Field(
         0.25, description="How much of it stays. The outline survives low values. From 0.4 the words change little")
+    figure: Text | None = Field(None, description="Who the drawing shows, if it is the body of one figure and not a build that several share")
+    dress: Looks | None = Field(None, description="What the group of that figure wears")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        return {name: value for name, value in handler(self).items() if value is not None}
 
 
 class Piece(StrictModel):

@@ -268,6 +268,23 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** the program placed seven fire baskets, and the game needed the same seven spots to light them. They were typed in a second time by hand, and were wrong as soon as a basket moved.
 - **Done:** the manifest of a set lists the foot and the top of every `place` and `scatter` copy in pixels of the finished picture, for each direction (`placed`). Code: `_placed` in `spriting.py`. Test: `test_scenery.py`.
 
+### G44. A later rank had to repeat the whole program
+
+**Status: Closed.**
+
+- **Seen:** soldiers of a strategy game change their look when they rise in rank. A second look of one fighter needed a copy of all of its lines, about forty, to change three. Drawn on its own it came back as another person: other proportions, another face of the shield.
+- **Done:** `like "FILE"` takes everything a program does not say from another one. A part with new words starts from the drawing it had there, asked for in exactly the same words, so the first drawing is found and not made again. Facts and corrected joints of the old drawing are left behind. Twelve ranks for six classes were made with three to five lines each. Tests: `test_a_program_can_say_only_what_differs_from_another`. Example: [captain](../examples/asset-language/sculpt/captain.forge).
+- **Learned:** for a rank with much less armour than the drawing it starts from, `keep` has to go down to about 0.12. At 0.25 a shoulder plate stayed as a ghost on a poor man's coat.
+- **Still open:** a rank of a rank is refused, because its drawing would start from one that has a start of its own. Every rank names the first program.
+
+### G45. Pictures of things needed work after they were cut out
+
+**Status: Closed.**
+
+- **Seen:** 39 items for an inventory were drawn as `picture ... object`. Swords pointed down or came back as thin needles, a dark patch of their shadow hung on the tip, and a burning staff stood in front of an olive disc: the light of the fire on the green screen, too far from green for the key. Everything stood upright and left most of a square tile empty. Each game would have needed a script of its own for this.
+- **Done:** an object gets the checks a held weapon always had when its part names a shape. Its cutout leaves the painted shadow behind. Light and shade on the backdrop are found by what they have in common and not by their color: they fade in without an edge, and a painted object has one. The first version of this also ate a dark sleeve and a cloak, whose even cloth touched the cut in one pixel. Now a patch only counts as backdrop if most of it was cut away already. `turn DEGREES` leans the finished object. Tests: `test_an_object_is_cut_out_ready_to_show`, `test_firelight_on_the_backdrop_does_not_become_a_disc`.
+- **Still open:** glow seen through a closed frame, such as the bars of a lantern, stays. Drawings of bodies and held things still use the older test for a glow by its hue.
+
 ### G35. Set pieces had no paint where the camera looks
 
 **Status: Closed for paint. Partly closed for depth.**

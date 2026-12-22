@@ -241,6 +241,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `style "WORDS"` | How everything is drawn and painted. It also applies to weapons and trees, so leave words about bodies out of it. |
 | `setting "WORDS"` | The same for scenery, `surface` and `effect` pictures, in place of `style`. A style that names steel and leather puts armour on the grass and straps on a gravestone. |
 | `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. What a program says itself about its `style`, `setting`, `dress`, `stance`, `tone`, `light`, `glow`, `temper`, `trail` or `camera` wins over the shared line. |
+| `like "FILE" [keep F]` | Everything this program does not say is as in that one: a captain needs three lines on top of his soldier. A part with new words is drawn again, starting from the drawing it had, and `keep` is how much of that stays (0.25 if left out). The [captain](../examples/asset-language/sculpt/captain.forge) is a later rank of the sentinel. The other program has to describe its parts itself, so name the first one of a line and not a rank of a rank. |
 | `dress "WORDS"` | What everyone of one group wears. It is added to the words of bodies only, never to weapons or scenery. |
 | `tone light L contrast C color S [within FRACTION]` | The range drawn paint is held to. Paint inside it is left alone, paint outside is moved to its edge. |
 | `glow #RRGGBB [strength N] [reach N]` | Paint of this colour gives light of its own, such as embers and eyes |
@@ -252,7 +253,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `must all "FACT"` | The same for every drawing of the program. In an included file it holds for the whole set, for example that nothing modern is in it. |
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest` |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
-| `picture PART icon METRES "WORDS"`, `scene`, `object` | A square painting, a tall painting that fills a phone's page, or one thing cut out. All stop at the drawing. |
+| `picture PART icon METRES "WORDS"`, `scene`, `object [turn DEGREES]` | A square painting, a tall painting that fills a phone's page, or one thing cut out. All stop at the drawing. An `object` leaves the shadow and the glow behind that were painted on its backdrop. A shape name on its part, such as `sword` or `bow`, gets it the same checks as a weapon in a hand. `turn DEGREES` lets it lean to the right, so that a long thing fills a square. |
 | `picture PART effect METRES "WORDS"` | Fire, lightning, smoke or a shock wave. It is drawn on black and its brightness becomes its opacity, so it glows over whatever is behind it. The middle of the picture is the middle of the effect. |
 | `place PART X Z [TURN] [SCALE]` | One copy of a set piece at that spot |
 | `scatter PART COUNT NEAR FAR [SCALE]` | Copies along both sides of the road, between two distances from its edge. They keep clear of everything that was placed and do not hide it from the `camera`. |

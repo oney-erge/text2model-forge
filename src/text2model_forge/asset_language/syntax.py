@@ -71,7 +71,7 @@ def _options(tokens, allowed):
     values = dict(zip(tokens[::2], tokens[1::2]))
     if extra := set(values) - set(allowed):
         raise ValueError(f"unknown option {', '.join(sorted(extra))}; use {', '.join(allowed)}")
-    return {k: int(v) if k in ("seed", "directions", "outline") else float(v) for k, v in values.items()}
+    return {k: int(v) if k in ("seed", "directions", "outline") else v if k in ("figure", "dress") else float(v) for k, v in values.items()}
 
 
 def _sculpt(tokens) -> tuple[str, Sculpt]:
@@ -85,14 +85,14 @@ def _base(tokens) -> tuple[str, Base]:
     if len(tokens) < 2:
         raise ValueError('expected base PART "LOOKS" [seed N] [keep FRACTION]')
     part, looks, *options = tokens
-    return part, Base(looks=looks, **_options(options, ("seed", "keep")))
+    return part, Base(looks=looks, **_options(options, ("seed", "keep", "figure", "dress")))
 
 
 def _picture(tokens) -> tuple[str, Picture]:
     if len(tokens) < 4:
-        raise ValueError('expected picture PART surface|icon|scene|object|effect METRES "LOOKS" [seed N]')
+        raise ValueError('expected picture PART surface|icon|scene|object|effect METRES "LOOKS" [seed N] [turn DEGREES]')
     part, use, size, looks, *options = tokens
-    return part, Picture(use=use, looks=looks, size=float(size), **_options(options, ("seed",)))
+    return part, Picture(use=use, looks=looks, size=float(size), **_options(options, ("seed", "turn")))
 
 
 def _scatter(tokens) -> Scatter:
@@ -440,10 +440,61 @@ def _resolved(line: str, folder: Path) -> str:
     if len(tokens) < 4:
         raise ValueError('expected base PART from "FILE" [keep FRACTION]')
     part, name = tokens[1], tokens[3]
-    words = next((p.sculpt or p.picture for p in read(folder / name).parts if p.id == part), None)
+    program = read(folder / name)
+    piece = next((p for p in program.parts if p.id == part), None)
+    words = piece and (piece.sculpt or piece.picture)
     if not words:
         raise ValueError(f"{name} does not draw a part named {part}")
-    return shlex.join(["base", part, words.looks, "seed", str(words.seed), *tokens[4:]])
+    if piece.base:
+        raise ValueError(f"the {part} of {name} has a base of its own. Name the program that base comes from")
+    # The prompt of a body also names the figure and what its group wears.
+    whose = {"figure": program.brief, "dress": program.dress} if piece.kind == "skin" else {}
+    return shlex.join(["base", part, words.looks, "seed", str(words.seed), *tokens[4:], *(w for pair in whose.items() if pair[1] for w in pair)])
+
+
+# What two lines have to share before one of them replaces the other. Of most kinds it is the first name.
+SAME = {"landmark": 2, "beat": 2, "track": 3} | dict.fromkeys((*OWN, "like"), 0) | dict.fromkeys(("must", "place", "scatter"), 99)
+
+
+def _blocks(rows: list[str]) -> dict[tuple[str, ...], list[str]]:
+    """Lines by what they are about. The keys of an attack belong to it."""
+    blocks = {}
+    for row in rows:
+        if not row.strip() or row.lstrip().startswith("#"):
+            continue
+        op, *words = shlex.split(row)
+        if op != "key" or not blocks:
+            about = (op, *words[:SAME.get(op, 1)])
+            blocks.setdefault(about, [])
+        blocks[about].append(row)
+    return blocks
+
+
+def _like(rows: list[str], folder: Path) -> list[str]:
+    """Fill in what `like "FILE" [keep FRACTION]` leaves out, from the program it names.
+
+    A part with new words is drawn again, and that starts from the drawing it had. What was said about the old drawing goes with it.
+    """
+    own = _blocks(rows)
+    likes = own.pop(("like",), None)
+    if not likes:
+        return rows
+    _, name, *keep = shlex.split(likes[0])
+    if len(likes) > 1 or (keep and (len(keep) != 2 or keep[0] != "keep")):
+        raise ValueError('expected one line like "FILE" [keep FRACTION]')
+    source = folder / name
+    theirs = _blocks(_included(source.read_text(encoding="utf-8-sig"), source.parent).splitlines())
+    asset = [own.pop(about) for about in list(own) if about[0] == "asset"]
+    drawn = {about[1]: about for about in own if about[0] in ("sculpt", "picture")}
+    out = [row for block in asset for row in block]
+    for about, block in theirs.items():
+        part = about[1] if len(about) > 1 else None
+        if about[0] == "asset" or (part in drawn and about[0] in ("base", "must", "landmark")):
+            continue
+        if about == drawn.get(part) and ("base", part) not in own:
+            block = [_resolved(shlex.join(["base", part, "from", name, *keep]), folder), *own.pop(about)]
+        out += own.pop(about, block)
+    return out + [row for block in own.values() for row in block]
 
 
 def _included(text: str, folder: Path) -> str:
@@ -464,7 +515,7 @@ def _included(text: str, folder: Path) -> str:
         if any(row.split(None, 1)[:1] in (["include"], ["asset"]) for row in shared.splitlines()):
             raise ValueError(f"line {n}: {names[0]} holds shared lines only, no asset or include line")
         rows.extend(_resolved(row, source.parent) for row in shared.splitlines() if (row.split(None, 1) or [""])[0] not in own)
-    return "\n".join(rows)
+    return "\n".join(_like(rows, folder))
 
 
 def read(path: Path) -> Program:
@@ -516,9 +567,9 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
             rows.append(line("sculpt", part.id, s.size, s.looks, "seed", s.seed, "grip", s.grip, "roll", s.roll, *(("deep", s.deep) if s.deep else ())))
             rows.extend(line("landmark", part.id, name, *at) for name, at in part.landmarks.items())
         if s := part.picture:
-            rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed))
+            rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed, *(("turn", s.turn) if s.turn is not None else ())))
         if b := part.base:
-            rows.append(line("base", part.id, b.looks, "seed", b.seed, "keep", b.keep))
+            rows.append(line("base", part.id, b.looks, "seed", b.seed, "keep", b.keep, *(w for name in ("figure", "dress") if getattr(b, name) for w in (name, getattr(b, name)))))
         rows.extend(line("must", part.id, fact) for fact in part.facts)
     rows.extend(line("place", p.part, p.x, p.z, p.turn, p.scale) for p in program.places)
     rows.extend(line("scatter", p.part, p.count, p.near, p.far, p.scale) for p in program.scatters)

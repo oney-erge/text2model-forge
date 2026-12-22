@@ -1,0 +1,4 @@
+asset 1 captain "Human captain of the sentinels"
+like "sentinel.forge" keep 0.2
+sculpt body 1.9 "Exaggerated heroic proportions, big hands and feet. Broad shoulders. Closed steel helm with a dark visor slit, gold rims and a tall teal feather plume, very large layered steel pauldrons with gold rims, engraved steel breastplate over a deep teal surcoat with gold embroidery that ends above the knees, a short teal mantle, gold rimmed gauntlets and greaves" seed 32
+sculpt shield 1.0 "A large ornate kite shield seen from the front, deep teal enamel with a raised golden tower emblem and a thick engraved gold rim, point at the bottom" seed 31
