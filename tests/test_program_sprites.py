@@ -89,14 +89,20 @@ def _dot(x, y, size=(100, 80)):
     return image
 
 
-def test_packing_crops_and_keeps_the_ground_point():
-    sheet, facts = spriting.pack([_dot(30, 40), _dot(50, 30), _dot(40, 45)], (45, 64), (64, 256))
-    width, height = facts["cell"]
-    assert width % 4 == height % 4 == 0 and sheet.size == (width * facts["columns"], height * math.ceil(3 / facts["columns"]))
-    left, top = 45 - facts["pivot"][0], 64 - facts["pivot"][1]
-    second = sheet.crop((width * (1 % facts["columns"]), height * (1 // facts["columns"]), sheet.width, sheet.height))
-    assert second.getpixel((round(50 - left), round(30 - top))) == (200, 30, 30, 255)
-    assert facts["above_ground"] == 34
+def test_packing_cuts_every_frame_and_keeps_the_ground_point():
+    wide = _dot(30, 40)
+    ImageDraw.Draw(wide).rectangle((5, 50, 90, 52), fill=(30, 200, 30, 255))
+    frames = [wide, _dot(50, 30), Image.new("RGBA", (100, 80)), _dot(40, 45)]
+    sheet, facts = spriting.pack(frames, (45, 64), (64, 256))
+    assert list(sheet.size) == facts["size"] and sheet.width % 4 == sheet.height % 4 == 0 and facts["above_ground"] == 34
+    taken = np.zeros((sheet.height, sheet.width), int)
+    for frame, (x, y, width, height, *feet) in zip(frames, facts["cells"], strict=True):
+        taken[y:y + height, x:x + width] += 1
+        left, top = round(45 - feet[0]), round(64 - feet[1])
+        assert np.array_equal(sheet.crop((x, y, x + width, y + height)), frame.crop((left, top, left + width, top + height)))
+        assert frame.getbbox() is None or sheet.crop((x, y, x + width, y + height)).getbbox() == (2, 2, width - 2, height - 2)
+    # No cell lies on another one, and a wide frame takes no room from the narrow ones.
+    assert taken.max() == 1 and taken.sum() == 90 * 24 + 2 * 14 * 24 + 16
     with pytest.raises(ValueError, match="cut off"):
         spriting.pack([_dot(0, 40)], (45, 64), (256,))
     with pytest.raises(ValueError, match="do not fit"):
@@ -160,7 +166,8 @@ def test_eight_directions_with_contact_and_launch_point(tmp_path, blender):
     # Every direction comes from its own place in the large picture.
     for i, entry in enumerate(attack):
         with Image.open(out / entry["file"]) as sheet:
-            assert sheet.convert("RGBA").getpixel((round(entry["pivot"][0]), 20)) == (90, 90, 200 + i, 255)
+            left, top, *_, x, _ = entry["cells"][0]
+            assert sheet.convert("RGBA").getpixel((left + round(x), top + 20)) == (90, 90, 200 + i, 255)
     # A second run replaces its own output, and nobody else's.
     spriting.sprites(program, data, report, out, blender="blender")
     (tmp_path / "notes").mkdir()
@@ -184,10 +191,8 @@ def test_a_camera_without_a_size_fits_every_action(tmp_path, blender):
     assert "size" not in job and "up" not in job and job["room"] > job["grow"] / 2
     # Every moment has a view of its own size here, and the feet still stand in one place.
     for entry in json.loads((tmp_path / "s" / "sprites.json").read_text())["sheets"]:
-        (width, height), (x, y) = entry["cell"], entry["pivot"]
         with Image.open(tmp_path / "s" / entry["file"]) as sheet:
-            for i in range(entry["frames"]):
-                left, top = i % entry["columns"] * width, i // entry["columns"] * height
+            for left, top, width, height, x, y in entry["cells"]:
                 shown = np.asarray(sheet.convert("RGBA").crop((left, top, left + width, top + height)))[..., 3] == 255
                 rows, columns = np.nonzero(shown)
                 assert abs((columns.min() + columns.max() + 1) / 2 - x) <= 0.5 and abs(rows.max() - y) <= 2
@@ -203,11 +208,10 @@ def test_a_blade_leaves_a_streak_without_an_outline(tmp_path, blender):
     # Only the action that swings leaves one.
     assert [s["name"] for s in job["sheets"] if "swing" in s] == ["attack"]
     attack = next(s for s in json.loads((tmp_path / "s" / "sprites.json").read_text())["sheets"] if s["sheet"] == "attack")
-    width, height = attack["cell"]
     with Image.open(tmp_path / "s" / attack["file"]) as sheet:
         pixels = np.asarray(sheet.convert("RGBA")).astype(int)
     yellow = (np.abs(pixels - (255, 220, 120, 128)).max(axis=2) < 6)
-    shown = {row // height * attack["columns"] + column // width for row, column in zip(*np.nonzero(yellow))}
+    shown = {i for i, (x, y, width, height, *_) in enumerate(attack["cells"]) if yellow[y:y + height, x:x + width].any()}
     assert shown == {4} and yellow.sum() > 10
 
 

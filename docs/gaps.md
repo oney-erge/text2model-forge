@@ -283,6 +283,23 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** `camera ELEVATION PIXELS` is enough. Every moment is drawn in the smallest picture that holds the figure in all its directions, and the feet are put in one place afterwards. Finished sheets were always cut to what they show, so nothing else changes. `camera` can stand in an included file. A view with a size stays for scenery that has to line up with a layout. Code: `Stage.cell` in `render_program_sprites.py`. Test: `test_program_sprites.py`.
 - **Checked:** the siege-breaker that was refused before is drawn whole. A bowman drawn both ways has sheets of the same size. His frames differ by the half pixel that moves his feet to a whole one.
 
+### G39. Half of every sheet was empty
+
+**Status: Closed for single sheets. Open for one atlas over several actions.**
+
+- **Seen:** all frames of a sheet had the size of the widest one. One swing of a long sword made every frame of that attack as large as the swing. The sheets of a boss held 160 million pixels, 71 MB on a phone after compression, and 41% of that was figure.
+- **Done:** every frame is cut to what it shows and has a cell and a ground point of its own in `sprites.json`. The pixels are the same.
+
+  | Figure | One size for all frames | A cell for each frame | Largest side of a sheet |
+  | --- | --- | --- | --- |
+  | Boss with a greatsword | 159.5 Mpx | 73.0 Mpx | 4004 to 2044 |
+  | Pikeman | 38.5 Mpx | 19.5 Mpx | 1952 to 1796 |
+  | Shield bearer | 53.0 Mpx | 29.7 Mpx | 2048 to 1960 |
+  | Bowman | 18.2 Mpx | 10.9 Mpx | 2016 to 1760 |
+
+  Code: `pack` in `spriting.py`. Test: `test_program_sprites.py`.
+- **Still open:** every action and direction is a texture of its own. One atlas for each figure would save draw calls.
+
 ### G19. Seeds had to be edited by hand to compare drawings
 
 **Status: Closed.**

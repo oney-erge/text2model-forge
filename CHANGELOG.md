@@ -52,6 +52,8 @@ period, minor versions may change experimental worker and UI contracts.
   instead of searching around it. Finding the surface of a body takes 7 to 10 seconds instead of 32 to 266, the worker
   needs 3.5 GB of free memory instead of 5.4, and the meshes are the same.
 - **The picture fits the figure.** `camera ELEVATION PIXELS` needs no size any more, and a set can share the line.
+- **Sheets of half the size.** Every frame has a cell and a ground point of its own, so a wide swing costs no memory in the
+  frames beside it. `sprites.json` lists them under `cells` and has `schema_version` 2.
 - **Faster sprites.** One picture now shows a figure from all its directions at once, so a fighter renders in about a
   third of the time. Sheets are packed in threads and only where a frame shows something. The sheets look the same.
 - Binding with volume weights takes seconds instead of minutes on the CPU (Dijkstra on the solid cells, equal results).

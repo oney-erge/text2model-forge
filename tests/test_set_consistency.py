@@ -115,7 +115,7 @@ def test_comparison_names_the_set_that_does_not_belong(tmp_path):
     for name, picture in {"one": noise(100, 25), "two": noise(105, 25, seed=1), "three": noise(98, 25, seed=2), "pale": noise(220, 25, seed=3)}.items():
         (tmp_path / name / "sheets").mkdir(parents=True)
         picture.save(tmp_path / name / "sheets" / "idle.png")
-        sheet = {"file": "sheets/idle.png", "cell": [64, 64], "pivot": [32.0, 60.0], "above_ground": 52.0}
+        sheet = {"file": "sheets/idle.png", "cells": [[0, 0, 64, 64, 32.0, 60.0]], "above_ground": 52.0}
         body = {"proportions": {"head": 0.3 if name == "two" else 0.18, "shoulders": 0.4}} if name != "one" else {}
         (tmp_path / name / "sprites.json").write_text(json.dumps({"pixels_per_metre": 96, "elevation": 30.0, "sheets": [sheet], **body}), encoding="utf-8")
     folders = [tmp_path / n for n in ("one", "two", "three", "pale")]

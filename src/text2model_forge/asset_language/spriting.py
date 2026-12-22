@@ -121,33 +121,46 @@ def _finish(layers: list[Image.Image], size: tuple[int, int], outline: int) -> I
     return frame
 
 
+def _shelves(sizes: list[tuple[int, int]], width: int) -> tuple[list[tuple[int, int]], int]:
+    """A place for every cell, in rows with the tall ones first, and the height of all rows."""
+    places, x, y, row = [(0, 0)] * len(sizes), 0, 0, 0
+    for i in sorted(range(len(sizes)), key=lambda i: -sizes[i][1]):
+        if x + sizes[i][0] > width:
+            x, y, row = 0, y + row, 0
+        places[i] = x, y
+        x, row = x + sizes[i][0], max(row, sizes[i][1])
+    return places, y + row
+
+
 def pack(frames: list[Image.Image], pivot: tuple[float, float], limits: tuple[int, ...]) -> tuple[Image.Image, dict]:
-    """Crop frames to what they cover together and lay them out in rows. The pivot stays on the ground under the figure."""
+    """Cut every frame to what it shows and lay the cells close together. Each cell says where the ground under the
+    figure is, so one wide swing takes no room in the frames beside it."""
     width, height = frames[0].size
-    boxes = [b for f in frames if (b := f.getchannel("A").point(lambda v: 255 * (v > VISIBLE)).getbbox())]
-    if not boxes:
+    boxes = [f.getchannel("A").point(lambda v: 255 * (v > VISIBLE)).getbbox() for f in frames]
+    if not any(boxes):
         raise ValueError("nothing is visible; check the camera's height")
-    if any(b[0] <= 0 or b[1] <= 0 or b[2] >= width or b[3] >= height for b in boxes):
+    if any(b and (b[0] <= 0 or b[1] <= 0 or b[2] >= width or b[3] >= height) for b in boxes):
         raise ValueError("the figure is cut off at the edge of the picture; give the camera a larger view")
-    x, y = pivot
-    low = [max(0, min(*(b[i] for b in boxes), int(p)) - 2) for i, p in ((0, x), (1, y))]
-    high = [min(s, max(*(b[i + 2] for b in boxes), int(p) + 1) + 2) for i, p, s in ((0, x, width), (1, y, height))]
-    # Multiples of four stay compressible on every platform.
-    cell = [math.ceil((b - a) / 4) * 4 for a, b in zip(low, high)]
-    low = [max(0, min(a, s - c)) for a, c, s in zip(low, cell, (width, height))]
+    # Two clear pixels on every side, so neighbours never bleed into each other. An empty frame has a small clear cell.
+    cells = [(max(0, b[0] - 2), max(0, b[1] - 2), min(width, b[2] + 2), min(height, b[3] + 2)) if b else (0, 0, 4, 4) for b in boxes]
+    sizes = [(c[2] - c[0], c[3] - c[1]) for c in cells]
     for limit in limits:
-        columns = max(1, min(len(frames), limit // cell[0]))
-        rows = math.ceil(len(frames) / columns)
-        if columns * cell[0] <= limit and rows * cell[1] <= limit:
+        # Multiples of four stay compressible on every platform.
+        tries = [(wide * tall, max(wide, tall), wide) for wide in range(math.ceil(max(w for w, _ in sizes) / 4) * 4, limit + 1, 16)
+                 if (tall := math.ceil(_shelves(sizes, wide)[1] / 4) * 4) <= limit]
+        if tries:
             break
     else:
-        raise ValueError(f"{len(frames)} frames of {cell[0]} by {cell[1]} pixels do not fit a sheet of {limits[-1]}; use fewer frames or pixels")
-    sheet = Image.new("RGBA", (columns * cell[0], rows * cell[1]))
-    for i, frame in enumerate(frames):
-        sheet.paste(frame.crop((low[0], low[1], low[0] + cell[0], low[1] + cell[1])), (i % columns * cell[0], i // columns * cell[1]))
+        raise ValueError(f"{len(frames)} frames of up to {max(w for w, _ in sizes)} by {max(h for _, h in sizes)} pixels do not fit a sheet of {limits[-1]}; use fewer frames or pixels")
+    area, _, wide = min(tries)
+    sheet = Image.new("RGBA", (wide, area // wide))
+    places, x, y = _shelves(sizes, wide)[0], *pivot
+    for frame, cell, box, place in zip(frames, cells, boxes, places):
+        if box:
+            sheet.paste(frame.crop(cell), place)
     return sheet, {
-        "cell": cell, "columns": columns, "pivot": [round(x - low[0], 3), round(y - low[1], 3)],
-        "above_ground": round(y - min(b[1] for b in boxes), 2),
+        "size": list(sheet.size), "cells": [[*place, *size, round(x - cell[0], 3), round(y - cell[1], 3)] for place, size, cell in zip(places, sizes, cells)],
+        "above_ground": round(y - min(b[1] for b in boxes if b), 2),
     }
 
 
@@ -233,7 +246,8 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         if program.sheets:
             image, facts = pack(frames, pivot, limits)
         else:
-            image, facts = frames[0], {"cell": list(frames[0].size), "columns": 1, "pivot": [round(p, 3) for p in pivot], **_placed(report, camera, pivot, YAW[turn])}
+            image = frames[0]
+            facts = {"size": list(image.size), "cells": [[0, 0, *image.size, *(round(p, 3) for p in pivot)]], **_placed(report, camera, pivot, YAW[turn])}
         image.save(out / name, optimize=True)
         return {
             "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
@@ -249,7 +263,7 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
             moments = list(pool.map(lambda pictures: finish(pictures, canvas), shown))  # noqa: B023
             sheets += pool.map(lambda turn: sheet(entry, turn, [moment[turn] for moment in moments], canvas), turns)  # noqa: B023
     result = {
-        "schema_version": 1, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(),
+        "schema_version": 2, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(),
         "status": "needs_review", "blender": seen["blender"], "pixels_per_metre": camera.pixels, "elevation": camera.elevation,
         # Without the weapon, for a name plate or a health bar.
         **(_body(report["joints"]) if "joints" in report else {}), "sheets": sheets,

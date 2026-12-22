@@ -116,10 +116,11 @@ def _detail(picture: Image.Image) -> float:
     return float(np.sqrt((fine ** 2).sum() / max(1, inside.sum())))
 
 
-def _frame(folder: Path, sheet: dict) -> Image.Image:
+def _first(folder: Path, sheet: dict) -> tuple[Image.Image, list[float]]:
+    """The first frame of a sheet, and where its feet are."""
+    x, y, width, height, *feet = sheet["cells"][0]
     with Image.open(folder / sheet["file"]) as image:
-        width, height = sheet["cell"]
-        return image.convert("RGBA").crop((0, 0, width, height))
+        return image.convert("RGBA").crop((x, y, x + width, y + height)), feet
 
 
 def compare(folders: list[Path], out: Path) -> dict:
@@ -130,13 +131,13 @@ def compare(folders: list[Path], out: Path) -> dict:
     for folder in folders:
         manifest = json.loads((folder / "sprites.json").read_text(encoding="utf-8"))
         first = manifest["sheets"][0]
-        picture = _frame(folder, first)
+        picture, feet = _first(folder, first)
         name = folder.name
         if name in rows:
             raise ValueError(f"two sprite sets are called {name}")
         rows[name] = {**measure(picture), "detail": _detail(picture), **manifest.get("proportions", {}), "height_px": round(first["above_ground"])}
         scales.add((manifest["pixels_per_metre"], manifest["elevation"]))
-        frames.append((name, picture, first["pivot"]))
+        frames.append((name, picture, feet))
     # Scenery has no head. A measure counts where a set has one.
     typical = {k: float(np.median(seen)) for k in LIMITS if (seen := [r[k] for r in rows.values() if k in r])}
     for row in rows.values():
