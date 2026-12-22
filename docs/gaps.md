@@ -286,7 +286,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
   | Peak memory of torch | 5.6 GB | 3.3 GB |
   | Free memory the worker asks for, without its margin | 5.4 GB | 3.5 GB |
 
-- **Still open:** drawings of one size take between 31 and 66 seconds to sample. In the slow ones the card has under 300 MB free and waits in the same way. ComfyUI's `--reserve-vram` does not keep that much free here. `--vram-headroom 0.5` is meant for this and has not been tried yet. Changing models between drawings is not the problem: the text encoder takes 1.5 seconds.
+- **Still open:** drawings of one size take between 31 and 66 seconds to sample. In the slow ones the card has under 300 MB free and waits in the same way. ComfyUI's `--reserve-vram` does not keep that much free here. `--vram-headroom 0.5` is meant for this and is in use since. There are no clean numbers for it yet, because sprites were rendered beside the drawings. The card still fell under 300 MB in 8 of 19 drawings of mixed sizes. Those took 57 to 151 seconds, the others 31 to 62. So sprites are better rendered while nothing else draws. Changing models between drawings is not the problem: the text encoder takes 1.5 seconds.
 
 ### G22. The forge ended at a GLB
 
@@ -301,6 +301,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
   | --- | --- | --- |
   | A bowman's attack, 96 frames, with the start of Blender | 41 s | 14 s |
   | A swordsman's attack with its streak, 168 frames | 87 s | 27 s |
+  | A whole bowman, 544 frames | 150 s | 66 s |
   | Finishing and packing 64 sheets | 10 s | 5 s |
 
   The sheets have the same cells, pivots and contact points as before. Their colors differ by 0.7 of 255 on average. The old picture differs from one with eight times the samples by as much. `sprites.shadow_steps` went from 6 to 12, because light leaked through thin shadows in the deeper scene. `sprites.picture_pixels` limits the size of a picture. Eight directions of 960 by 960 pixels take about 1.8 GB on the card.
