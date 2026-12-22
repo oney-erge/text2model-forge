@@ -98,12 +98,12 @@ def test_the_exam_judges_by_rule_keeps_unruled_tries_and_continues_a_stopped_run
     assert (summary["sentences_delivered"], summary["sentences_judged"], summary["judged_cells"]) == (2, 3, 2)
     rows = {(row["action"], row["sentence"]): row for row in result["rows"]}
     assert rows[("block", 0)]["by_seed"] == [None, None] and rows[("jump", 0)]["by_seed"] == [True, False]
-    folder = tmp_path / "run/exam/coverage-all-seeds12"
+    folder = tmp_path / f"run/exam/{C.EXAM}-all-seeds12"
     assert all((folder / name).is_file() for row in result["rows"] for name in row["files"])       # every clip is kept
     assert rows[("block", 1)]["files"] == ["warrior/block_1_1.npz", "warrior/block_1_2.npz"]
     assert set(steps_asked) == {40}
     C.run_coverage_exam(tmp_path / "run", seeds=(1, 2), sentences=2, steps=80, only=["warrior"], log=lambda _: None)
-    assert steps_asked[-1] == 80 and (tmp_path / "run/exam/coverage-warrior-seeds12-steps80.json").is_file()
+    assert steps_asked[-1] == 80 and (tmp_path / f"run/exam/{C.EXAM}-warrior-seeds12-steps80.json").is_file()
 
 
 def test_the_creatures_exam_adds_two_bodies_a_family_and_refuses_one_training_holds(tmp_path, monkeypatch) -> None:

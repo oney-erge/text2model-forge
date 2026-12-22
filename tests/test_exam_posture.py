@@ -119,7 +119,7 @@ def test_saved_exam_clips_are_judged_again_without_the_model_and_the_first_resul
     monkeypatch.setattr(C, "data_root", lambda: tmp_path)
     monkeypatch.setattr(C, "load_exam_set", lambda _: ({"rigs": []}, {"dog": tmp_path / "rig.json"}, []))
     run = tmp_path / "run"
-    clips = run / "exam/coverage/dog"
+    clips = run / f"exam/{C.EXAM}/dog"
     clips.mkdir(parents=True)
     held(dog).save(clips / "a.npz")
     held(dog, travel=(0.0, -0.5)).save(clips / "b.npz")
@@ -128,10 +128,10 @@ def test_saved_exam_clips_are_judged_again_without_the_model_and_the_first_resul
     roar = {**row, "action": "roar"}
     cells = {("quadruped", "idle"): {"windows": 60, "performances": 20}, ("quadruped", "roar"): {"windows": 9, "performances": 1}}
     first = {"run": "run", "rows": [row, roar], "summary": C.summarise([row, roar], cells)}
-    (run / "exam/coverage.json").write_text(json.dumps(first), encoding="utf-8")
+    (run / f"exam/{C.EXAM}.json").write_text(json.dumps(first), encoding="utf-8")
     again = C.rescore(run, log=lambda _: None)
     assert [r["by_seed"] for r in again["rows"]] == [[False, True], [None, None]] and again["rows"][0]["rule"] == "posture-v1"
     assert again["summary"]["judged_cells"] == 1 and again["summary"]["unjudged_cells"] == ["quadruped roar"]
     assert again["summary"]["cells"]["quadruped idle"]["performances"] == 20
-    assert json.loads((run / "exam/coverage.json").read_text(encoding="utf-8")) == first
-    assert (run / "exam/coverage-rescored.json").exists()
+    assert json.loads((run / f"exam/{C.EXAM}.json").read_text(encoding="utf-8")) == first
+    assert (run / f"exam/{C.EXAM}-rescored.json").exists()

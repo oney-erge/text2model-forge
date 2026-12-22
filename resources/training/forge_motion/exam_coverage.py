@@ -75,6 +75,10 @@ def coverage_cases(exam: dict, cells: dict[tuple[str, str], dict], sentences: in
     return cases
 
 
+# The exam's name says how it asks. "coverage" (to 21 December) asked some cells in words they were never taught ("steps sideways
+# forward", a creature's turn without its side) and a creature to walk on the spot in words; "coverage-v2" asks as the product now does.
+# Results of the two are kept apart and never compared with each other.
+EXAM = "coverage-v2"
 NEW_BODY_SEEDS = (90001, 90002)          # far from the seeds data was made with; each body is still checked against training
 
 
@@ -147,7 +151,7 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
     cases = coverage_cases(exam, cells, sentences)
     partial = "-creatures" if creatures and not only else "" if not only and len(seeds) == 3 else f"-{'+'.join(only or ['all'])}-seeds{''.join(map(str, seeds))}"
     guided = ("" if cfg == 3.0 else f"-cfg{cfg:g}") + ("" if early_cfg is None else f"-early{early_cfg:g}") + ("" if not actions else f"-{'+'.join(actions)}") + ("" if steps == 40 else f"-steps{steps}")
-    name = f"coverage{partial}{guided}"
+    name = f"{EXAM}{partial}{guided}"
     out, clips = run / "exam" / f"{name}.json", run / "exam" / name
     settings = {"run": run.name, "checkpoint": path.name, "seeds": list(seeds), "rigs": only, "sentences": sentences,
                 "device": device, **({"cfg": cfg} if cfg != 3.0 else {}), **({"early_cfg": early_cfg} if early_cfg is not None else {}), **({"steps": steps} if steps != 40 else {})}
@@ -203,7 +207,7 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
     return final
 
 
-def rescore(run: Path, name: str = "coverage", *, log=print) -> dict:
+def rescore(run: Path, name: str = EXAM, *, log=print) -> dict:
     """Judge the saved clips of an exam again with today's rules (no model, no GPU). The first result stays as it was; the new one
     goes to ``NAME-rescored.json``, so two runs are compared under the same rules."""
     exam, rigs, refused = load_exam_set(data_root() / "train" / "exam-set-v1")
@@ -230,7 +234,7 @@ def rescore(run: Path, name: str = "coverage", *, log=print) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--run", type=Path, required=True)
-    parser.add_argument("--rescore", nargs="?", const="coverage", metavar="NAME",
+    parser.add_argument("--rescore", nargs="?", const=EXAM, metavar="NAME",
                         help="judge the saved clips of this exam again with today's rules; no model runs")
     parser.add_argument("--checkpoint")
     parser.add_argument("--device", default="cpu")
