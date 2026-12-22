@@ -7,6 +7,21 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**21 December, 20:30: one creature cell swings by half between two versions of the same model; the action token is built.**
+
+- **Creatures' exam, 696 judged tries**: reference 465, control (8,000 more plain steps) 459, early-weighted times (8,000 steps) 469, reference
+  with guidance 6 early 482. Never-pass cells 11, 9, 9, 8. **The control alone moves single cells as far as any change does**: bird turn 0
+  to 8 of 12, quadruped eating 0 to 6, quadruped turn 6 to 0, dragon turn 6 to 12. So "never passes" is no fixed property of a cell, a
+  cell's 12 tries are not 12 independent looks at a recipe, and the early-weighted times show no effect at this length. The 19:50 entry's
+  reading of the cause stands as measured on the loss, not as a cure. Guidance 6 early is a paired gain of 17 tries, small.
+- **Versions fail on different cells.** Computed from the exams, not run: three tries from three versions against three from one, and the
+  same for eight. The figures are in the plan's row on versions.
+- **CLIP's vectors for two actions of a body are 0.88 alike** (median, quadruped), but likeness to the idle sentence does not predict
+  which cells fail (correlation -0.01 over 38).
+- **Action token** (`actions.py`, `--action-tokens`, b3417b6): the asked action as an input beside the sentence, zero at the start, dropped with
+  the sentence and on 15% of the rest. Queued: 8,000 steps beside the control, both exams. Its bar, written before the run: the
+  creatures' exam above 482 tries, or people's coverage above both controls (242 and 232 of 276), with neither exam below its controls.
+
 **21 December, 19:50: why T2 fails its rare actions; T1's teacher passes eleven of eleven old characters.**
 
 - **T2 answers a rare action by standing still.** On the eleven creature cells that never pass, a bird asked to turn moves 0.3 degrees and
