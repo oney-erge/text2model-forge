@@ -185,7 +185,7 @@ class Block(nn.Module):
 
 class MotionTransformer(nn.Module):
     def __init__(self, dim: int = 384, heads: int = 6, depth: int = 8, *, out_channels: int = CHANNELS, use_text: bool = True,
-                 v2: bool = False, paired_props: bool = False, styles: int = 0):
+                 v2: bool = False, paired_props: bool = False, styles: int = 0, actions: int = 0):
         super().__init__()
         if paired_props and not v2:
             raise ValueError("Paired prop conditioning requires T2 v2")
@@ -229,6 +229,11 @@ class MotionTransformer(nn.Module):
                 nn.init.normal_(self.style.weight, std=0.02)
                 with torch.no_grad():
                     self.style.weight[0].zero_()
+        # The action input (``actions.py``): index 0 is no action. It starts at zero: tuned from a model without it, nothing changes at
+        # first. The critic's ``actions`` are outputs; these are an input.
+        self.action = None
+        if actions:
+            self.action = nn.Embedding(actions, dim, padding_idx=0, _weight=torch.zeros(actions, dim))
         self.prop_pair = None
         if paired_props:
             # Keep the shared layers and random stream identical for matched-seed runs.
@@ -252,7 +257,7 @@ class MotionTransformer(nn.Module):
 
     def forward(self, x, t, *, skeleton, names, graph, joint_mask, frame_mask, text=None, has_text=None,
                 text_tokens=None, text_token_mask=None, family=None, loop=None, known=None, known_x=None,
-                prop_category=None, prop_hand=None, style=None):
+                prop_category=None, prop_hand=None, style=None, action=None):
         """v1 uses ``text``; v2 also uses ``text_tokens`` (B, L, 512) with ``text_token_mask`` (B, L), ``family`` (B,)
         indices, ``loop`` (B,) flags, ``known`` (B, T) with ``known_x`` (B, T, J, 12), the clamped frames, and the held
         items as ``prop_category`` and ``prop_hand`` (B, MAX_PROPS) indices (0: none)."""
@@ -277,6 +282,8 @@ class MotionTransformer(nn.Module):
                 cond = cond + self.family(family)
             if style is not None and self.style is not None:
                 cond = cond + self.style(style).to(cond.dtype)
+            if action is not None and self.action is not None:
+                cond = cond + self.action(action).to(cond.dtype)
             if loop is not None:
                 cond = cond + loop[:, None].to(cond.dtype) * self.loop_flag[None]
             if prop_category is not None:
@@ -314,7 +321,7 @@ class FlowT2(nn.Module):
     left out of the flow loss, so the model learns to fill the rest; ``loop_loss_weight`` adds the loop seam loss.
     """
 
-    V2_INPUTS = ("text_tokens", "text_token_mask", "family", "loop", "prop_category", "prop_hand", "style")
+    V2_INPUTS = ("text_tokens", "text_token_mask", "family", "loop", "prop_category", "prop_hand", "style", "action")
     PREDICTS = ("velocity", "clean")
     EARLY = 0.2                 # until here the right sentence lowers the error by 28 to 109%, after half way by 3 to 6% (21 December)
     CLEAN_FLOOR = 0.05          # in training the clean estimate's error is divided by no less than this much of 1 - t
@@ -454,6 +461,8 @@ class FlowT2(nn.Module):
             if scale != 1.0:
                 if "style" in kwargs:                    # guidance moves away from no prompt and no style
                     kwargs = {**kwargs, "style": torch.zeros_like(kwargs["style"])}
+                if "action" in kwargs:                   # and from no action
+                    kwargs = {**kwargs, "action": torch.zeros_like(kwargs["action"])}
                 unconditional = self.velocity(self.net(x, t, has_text=0 * ones, **kwargs), x, t, 1e-4)
                 velocity = unconditional + scale * (conditional - unconditional)
             else:

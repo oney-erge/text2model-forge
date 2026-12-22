@@ -447,7 +447,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           contact_loss_weight: float = 0.0, root_mode: str = "world", style_tokens: bool = False,
           style_dropout: float = 0.3, in_place_share: float = 0.0, validation_windows: int = 0,
           cell_power: float = 0.0, people_share: float = 0.0, predicts: str = "velocity", time_mean: float = 0.0,
-          time_sd: float = 1.0, acceleration_loss_weight: float = 0.0) -> dict:
+          time_sd: float = 1.0, acceleration_loss_weight: float = 0.0, action_tokens: bool = False) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -508,6 +508,14 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         # Plan R2 (11 December): heading-frame features have their own statistics, made once per cache; the style
         # input reads a vocabulary of the train rows' styles (``styles.py``).
         ensure_stats(Path(cache), root_mode, index)
+        action_vocab = None
+        if action_tokens:
+            if not v2:
+                raise ValueError("the action input needs T2 v2")
+            from .actions import DROPOUT, vocabulary as action_vocabulary
+
+            action_vocab = action_vocabulary([c for c in index["clips"] if c.get("split", "train") == "train"])
+            v2_options.update(actions=action_vocab, action_dropout=DROPOUT)
         style_vocab = None
         if style_tokens:
             if not v2:
@@ -524,7 +532,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         # so runs with and without it compare on one number.
         dataset = WindowDataset(cache, split="train", contacts=contact_loss_weight > 0, **v2_options)
         model = FlowT2(dim=dim, depth=depth, heads=heads, v2=v2, paired_props=paired_props,
-                       styles=len(style_vocab) if style_vocab else 0, predicts=predicts).to(device)
+                       styles=len(style_vocab) if style_vocab else 0, predicts=predicts,
+                       actions=len(action_vocab) if action_vocab else 0).to(device)
         validation = WindowDataset(cache, split="val", **v2_options) if manifest_split(index) else None
     else:
         dataset = CorruptionDataset(cache)
@@ -565,6 +574,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                 previous_training.get("loop_loss_weight", 0.0) != loop_loss_weight or
                 bool(state.get("meta", {}).get("v2", False)) != v2):
             raise ValueError("resume must use the checkpoint's root loss weight, timestep mix, loop loss and v2 setting")
+        if bool(previous_meta.get("action_input")) != action_tokens:
+            raise ValueError("resume must use the checkpoint's action input")
         if (previous_meta.get("predicts", "velocity") != predicts or previous_training.get("time_mean", 0.0) != time_mean
                 or previous_training.get("time_sd", 1.0) != time_sd
                 or previous_training.get("acceleration_loss_weight", 0.0) != acceleration_loss_weight):
@@ -586,6 +597,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         weights = state["ema"]
         if paired_props and state.get("meta", {}).get("v2") and "net.prop_pair.weight" not in weights:
             weights = {**weights, "net.prop_pair.weight": torch.zeros_like(model.net.prop_pair.weight)}
+        if action_tokens and "net.action.weight" not in weights:        # a new input, starting at zero
+            weights = {**weights, "net.action.weight": torch.zeros_like(model.net.action.weight)}
         model.load_state_dict(weights)
         ema.load_state_dict(weights)
         parent = state.get("meta", {}).get("licence", {"use": "research", "sources": {"unknown": str(init_from)}})
@@ -595,7 +608,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     meta = {"kind": kind, "dim": dim, "depth": depth, "heads": heads, "v2": v2, "parameters": count_parameters(model),
             "paired_props": paired_props, "root_mode": root_mode if kind == "t2" else "world", "fps": 30.0,
             "predicts": predicts if kind == "t2" else None,
-            "styles": style_vocab if kind == "t2" else None,
+            "styles": style_vocab if kind == "t2" else None, "action_input": action_vocab if kind == "t2" else None,
             "cache": str(Path(cache).resolve()), "licence": licence, "window": getattr(dataset, "window", 60),
             "split_source": index.get("split_source", "random-skeleton"),
             "manifest_sha256": index.get("manifest_sha256"), "splits_sha256": index.get("splits_sha256"),
@@ -881,7 +894,7 @@ def load_generator(run: Path, checkpoint: str | None = None, device: str = "cuda
     state = torch.load(path, map_location="cpu", weights_only=True)
     model = FlowT2(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"], v2=bool(meta.get("v2", False)),
                    paired_props=bool(meta.get("paired_props", False)), styles=len(meta.get("styles") or []),
-                   predicts=meta.get("predicts") or "velocity").to(device)
+                   predicts=meta.get("predicts") or "velocity", actions=len(meta.get("action_input") or [])).to(device)
     model.load_state_dict(state["ema"])
     model.eval()
     return model, meta, load_stats(Path(meta["cache"]), meta.get("root_mode", "world")), path
@@ -905,7 +918,7 @@ def _prompt_inputs(model: FlowT2, meta: dict, specs_prompts: list[tuple], device
 
 def _request_batch(model: FlowT2, meta: dict, stats: dict, spec, prompt: str, *, frames: int, text_cache: dict,
                    prop_joints: list[str] | None, loop: bool, prefix: np.ndarray | None, props: list[dict] | None,
-                   style: str | None = None) -> dict:
+                   style: str | None = None, action: str | None = None) -> dict:
     """One request's model inputs, a batch of one (numpy). A rig with a control bone above the pelvis is sampled without it
     (every human training clip has the pelvis on top); ``features_to_clip`` puts the bone back."""
     from text2model_forge.learn.motion_features import without_control_root
@@ -936,6 +949,10 @@ def _request_batch(model: FlowT2, meta: dict, stats: dict, spec, prompt: str, *,
 
             wanted = style if style is not None else prompt_style(prompt, spec.family or "humanoid")
             batch["style"] = np.array([index_of(meta["styles"], wanted)], np.int64)
+        if meta.get("action_input"):
+            from .actions import index_of as action_index
+
+            batch["action"] = np.array([action_index(meta["action_input"], action)], np.int64)
         if prefix is not None:
             known = np.zeros((1, frames), np.float32)
             known[0, :len(prefix)] = 1.0
@@ -972,7 +989,7 @@ def generate_batch(model: FlowT2, meta: dict, stats: dict, requests: list[dict],
     _prompt_inputs(model, meta, [(r["spec"], r["prompt"]) for r in requests], device, text_cache)
     built = [_request_batch(model, meta, stats, r["spec"], r["prompt"], frames=frames, text_cache=text_cache,
                             prop_joints=r.get("prop_joints"), loop=bool(r.get("loop", False)), prefix=r.get("prefix"),
-                            props=r.get("props"), style=r.get("style")) for r in requests]
+                            props=r.get("props"), style=r.get("style"), action=r.get("action")) for r in requests]
     groups: dict[tuple, list[int]] = {}
     for n, (request, inputs) in enumerate(zip(requests, built)):
         key = tuple(sorted((k, v.shape) for k, v in inputs.items() if k != "_root"))   # items are independent

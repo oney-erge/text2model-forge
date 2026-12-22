@@ -359,11 +359,13 @@ class WindowDataset:
                  text_dropout: float = 0.1, v2: bool = False, joint_budget: int = JOINT_BUDGET,
                  known_probability: float = 0.3, persona_probability: float = PERSONA_PROBABILITY,
                  prop_dropout: float = PROP_DROPOUT, contacts: bool = False, root_mode: str = "world",
-                 styles: list[str] | None = None, style_dropout: float = 0.3):
+                 styles: list[str] | None = None, style_dropout: float = 0.3, actions: list[str] | None = None,
+                 action_dropout: float = 0.15):
         self.cache = Path(cache)
         # Plan R2: ``root_mode`` "heading" gives the model heading-frame features (``as_mode``); ``styles`` (a vocabulary
         # from ``styles.vocabulary``) adds each row's style index, dropped to 0 this often in training.
         self.root_mode, self.styles = root_mode, styles
+        self.actions, self.action_dropout = actions, action_dropout if split == "train" else 0.0          # ``actions.py``
         self.style_dropout = style_dropout if split == "train" else 0.0
         # ``contacts``: each item also carries ``contact`` (T, J), the frames a foot or paw is on the ground in the real
         # motion, for the trainer's contact term (generated feet slid; M4 results, 10 December). Off, nothing changes.
@@ -504,7 +506,14 @@ class WindowDataset:
             style = index_of(self.styles, clip_style(clip))
             if self.style_dropout and rng.random() < self.style_dropout:
                 style = 0
-        return {"style": np.int64(style), "text_tokens": states * keep_text,
+        action = 0
+        if self.actions is not None and keep_text:                    # without its sentence a window is unconditional: no action either
+            from .actions import index_of as action_index
+
+            action = action_index(self.actions, clip.get("action"))
+            if self.action_dropout and rng.random() < self.action_dropout:
+                action = 0
+        return {"style": np.int64(style), "action": np.int64(action), "text_tokens": states * keep_text,
                 "text_token_mask": (np.arange(len(states)) < length).astype(np.float32) * keep_text,
                 "family": family_index(clip.get("family")), "loop": float(bool(clip.get("loop"))), "known": known,
                 "prop_category": np.array(categories, np.int64), "prop_hand": np.array(hands, np.int64)}
@@ -583,6 +592,8 @@ def collate(items: list[dict]) -> dict:
                    loop=np.array([i["loop"] for i in items], np.float32), known=np.stack([i["known"] for i in items]))
         if "style" in items[0]:
             out["style"] = np.array([i["style"] for i in items], np.int64)
+        if "action" in items[0]:
+            out["action"] = np.array([i["action"] for i in items], np.int64)
         if "prop_category" in items[0]:
             out.update(prop_category=np.stack([i["prop_category"] for i in items]),
                        prop_hand=np.stack([i["prop_hand"] for i in items]))

@@ -169,7 +169,7 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
 
     for (rig, action), mine in groups.items():
         spec = specs[rig]
-        requests = [dict(spec=spec, prompt=case["prompt"], seed=seed) for case in mine for seed in seeds]
+        requests = [dict(spec=spec, prompt=case["prompt"], seed=seed, action=action) for case in mine for seed in seeds]
         features = generate_batch(model, meta, stats, requests, frames=int(index["window"]), device=device,
                                   text_cache=text_cache, cfg=cfg, steps=steps, **({} if early_cfg is None else {"early_cfg": early_cfg}))
         (clips / rig).mkdir(parents=True, exist_ok=True)

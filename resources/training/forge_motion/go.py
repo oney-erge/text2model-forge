@@ -360,6 +360,7 @@ def main() -> None:
                         help="weight of the acceleration term on the clean-sample estimate (against shake)")
     parser.add_argument("--heading-root", action="store_true",
                         help="plan R2: train on heading-frame features (travel in the root's own facing frame)")
+    parser.add_argument("--action-tokens", action="store_true", help="give T2 the asked action as an input beside the sentence (actions.py)")
     parser.add_argument("--style-tokens", action="store_true", help="plan R2: the style input (styles.py), T2 v2 only")
     parser.add_argument("--wordings", action="store_true", help="give each training clip many sentences (recaption.py; needs --release)")
     parser.add_argument("--validation-windows", type=int, default=0,
@@ -434,7 +435,7 @@ def main() -> None:
                        "-rootstats" if args.separate_root_stats else "", "-init" if args.init_from else "",
                        "-no-personas" if args.no_personas else "", "-no-props" if args.no_props else "",
                        "-skip" if args.skip_datasets else "", f"-contact{args.contact_loss:g}" if args.contact_loss else "",
-                       "-heading" if args.heading_root else "", "-style" if args.style_tokens else "",
+                       "-heading" if args.heading_root else "", "-style" if args.style_tokens else "", "-action" if args.action_tokens else "",
                        "-words" if args.wordings else "", "-clean" if args.predict == "clean" else "",
                        f"-ut{args.uniform_time:g}" if args.uniform_time is not None else "",
                        f"-tm{args.time_mean:g}" if args.time_mean else "", f"-ts{args.time_sd:g}" if args.time_sd != 1.0 else "",
@@ -497,7 +498,7 @@ def main() -> None:
                    balanced_sampling=args.balanced_sampling, paired_props=args.paired_props,
                    pause_file=args.pause_file, compile_model=args.compile, power_target_w=args.power_target,
                    contact_loss_weight=args.contact_loss, root_mode="heading" if args.heading_root else "world",
-                   style_tokens=args.style_tokens, in_place_share=args.in_place_share, seed=args.seed,
+                   style_tokens=args.style_tokens, action_tokens=args.action_tokens, in_place_share=args.in_place_share, seed=args.seed,
                    validation_windows=args.validation_windows, cell_power=args.cell_power, people_share=args.people_share)
     if result.get("paused"):
         log(f"paused at step {result['steps']}: remove {args.pause_file} and run again with --resume")
