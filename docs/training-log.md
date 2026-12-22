@@ -7,6 +7,28 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**22 December, 16:50: a power ceiling for every job, exam rules that refuse empty clips, and training data without fingers. No GPU used.**
+
+- **Power** (owner: do not push the card, do not touch its own limit, he plays games on it). The safety hook now cuts a job's work into slices of a few
+  hundredths of a second with a rest after each, sized from the card's energy counter, so that the mean of any second stays under 400 W; it starts gently and
+  speeds up. It holds in every PyTorch program of ours, compiled or not, and around requests to the local model server. The guard also looks for a game (a program
+  with a window that uses the 3D engine) and then every job waits and gives back its unused GPU memory. Two holes closed: the 3D generator in WSL never got the
+  marker that puts it under the guard, and ComfyUI had no hook. 47 tests, each new part shown to be needed.
+- **Exam rules, version 2026-12-22** (30dde1a): each must refuse five empty clips (`exam_empty.py`) on every family. A rule reads the clip smoothed by 1.5
+  frames (strikes 1.0, a flinch not at all); a strike is the striking limb against the hips, its speed, its reach in 0.4 s, and that it stands out from the limb's
+  usual speed; a walk needs steps and a turn legs; heights are the pelvis', not a floor bone's. On 40 real windows a cell they take their own action in 95% (96%
+  before). A spider's bite has no rule now. **Clips are judged as delivered** (feet planted, settled), on twelve cores, 20 s an exam, after the GPU is released.
+- **The saved exams judged again**: people 237 of 276 requests and 563 of 828 single tries, 68% (241 and 613, 74%, before); the two controls 239 and 238, 565 and
+  557. By skeleton: the product's 64 of 69 (78% of tries), forge-l1 62 and 61, the mannequin with fingers 50 (54%). **Creatures 396 of 684 tries, 58%** (67%
+  before), the control 401; between the two 57 tries gained and 52 lost. The people's band is now 2 requests and 8 tries wide.
+- **The core body** (`core_body.py`): the model is asked about a person's skeleton without fingers and floor bone, and the answer is carried back exactly (every kept
+  joint within 1e-9). Every way of sampling T2 goes through it.
+- **Training data without fingers** (`core_cache.py`, `cache-core`): 7,279 windows on 2,101 skeletons written again, 891,275 joints in training to 721,482 (19%
+  fewer, so shorter steps). It replaces the skeleton copies planned at 15:30, and with them their pilot: the release run is compared with the reference at the
+  same length.
+- **Where GPU time went for nothing**: T1's finder ran its segmenter on the processor while it held the GPU's place (about 75 of 90 s a character); exams judged
+  between batches on one core. Both moved.
+
 **22 December, 15:30: full re-evaluation before any more long runs; the GPU queue is held.** Plan: `docs/design/useful-models.md` section 2C, timetable in 8.
 
 - **What the product calls** (read from the code): it rigs people only, on one 21-bone skeleton; T2 is tried for four base clips and typed requests only when
