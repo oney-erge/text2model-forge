@@ -28,7 +28,7 @@ from text2model_forge.learn.synth.judge import JudgeLimits, judge
 from text2model_forge.learn.synth.rigs import body_scale
 
 from .animate import animate, library_recipes, library_references
-from .deliver import finish_for_delivery, retime
+from .deliver import finish_for_delivery, in_place, retime
 from .exam_rules import score
 from .mirror import mirror_clip, partners
 
@@ -52,7 +52,7 @@ MEANS = {
     "slither": "slithers, a snake moving along", "strike": "a snake strikes",
 }
 STAND_IN = {"fall": "die", "jog": "run", "lie": "sleep",  # the nearest action that shows it, offered beside its own clips
-            "stand_up": "get_up"}                          # (the reader says "stand up"; the captured motion is called get_up)
+            "stand_up": "get_up", "trot": "walk_forward"}                          # (the reader says "stand up"; the captured motion is called get_up)
                                                          # (an animal's sleep lies down; there is no lie recipe for one)
 STAND_IN_PENALTY = 0.5
 LOOPS = {"idle", "walk_forward", "walk_in_place", "walk_backward", "run", "jog", "strafe", "crawl", "swim", "dance", "trot", "gallop",
@@ -309,12 +309,18 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
     rule_ok = lambda clip: score(spec, family, step.action, clip)["pass"] is not False      # noqa: E731
     # A rule is written for the plain action (an upright walk); a sneaking or limping one is held to the generator's checks.
     library_ok = rule_ok if step.style == "neutral" else (lambda clip: True)
-    for recipe, penalty in recipes_holding(family, step.action, step.holding, step.style)[:per_source + 1]:
+    offered = [(recipe, penalty, False) for recipe, penalty in recipes_holding(family, step.action, step.holding, step.style)[:per_source + 1]]
+    if step.action == "walk_in_place":
+        # A cycle authored on the spot can shuffle without lifting a foot (the dragon's did, on every body). The forward walk
+        # has its steps planted and lifted; with its travel taken out it is the same walk on the spot (21 December).
+        offered += [(recipe, penalty + 0.1, True) for recipe, penalty in recipes_holding(family, "walk_forward", step.holding, step.style)[:per_source]]
+    for recipe, penalty, on_the_spot in offered:
         kept = None
         for _ in range(VARIANT_TRIES):          # a variant whose wrist or foot flips in one frame is passed over for another
             try:
                 clip, params = v3.make_variant(recipe, references, spec, family, rng, on_rig, allow_mirror=False)
                 ok, _, _ = v3.accept(recipe, spec, clip, family, params)
+                clip = in_place(clip) if on_the_spot else clip
             except Exception:  # noqa: BLE001  (a reference this rig cannot take)
                 break
             if ok and library_ok(clip):
@@ -322,7 +328,7 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
                 if not rough(spec, clip, step.action, jerk=False):
                     break
         if kept is not None:
-            out.append(Candidate(kept, {"source": "library", "recipe": recipe.key, "credit": "Mesh2Motion (CC0)"}, penalty))
+            out.append(Candidate(kept, {"source": "library", "recipe": recipe.key + (" on the spot" if on_the_spot else ""), "credit": "Mesh2Motion (CC0)"}, penalty))
     if family == "humanoid" and step.action in CAPTURED_ACTIONS:
         from .manifest import _load_window, data_root, retarget_window
 

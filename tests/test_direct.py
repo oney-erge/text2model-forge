@@ -170,3 +170,18 @@ def test_walking_on_the_spot_can_be_asked_for_and_is_made_in_place():
     assert got["complete"] and got["steps"][0]["source"] == "library"
     path = got["clip"].root_translation
     assert np.ptp(path[:, :2], axis=0).max() < 0.15 * 1.8                       # it stays where it is
+
+
+def test_a_walk_on_the_spot_is_also_made_from_the_forward_walk_without_its_travel(monkeypatch):
+    # The dragon's own cycle on the spot never lifted a foot; its forward walk does (21 December).
+    spec = make_rig("humanoid", "L2", seed=1)
+    walk, shuffle = _clip(spec, ahead=1.0), _clip(spec)
+    monkeypatch.setattr(D, "recipes_holding", lambda family, action, holding, style="neutral": [(D.v3.RECIPES["humanoid"]["walk_forward"], 0.0)] if action == "walk_forward"
+                        else [(D.library_recipes("humanoid", "walk_in_place")[0], 0.0)])
+    monkeypatch.setattr(D.v3, "make_variant", lambda recipe, *a, **k: (walk if recipe.walk else shuffle, {}))
+    monkeypatch.setattr(D.v3, "accept", lambda *a, **k: (True, "", {}))
+    monkeypatch.setattr(D, "CAPTURED_ACTIONS", set())
+    monkeypatch.setattr(D, "score", lambda spec, family, action, clip: {"pass": clip is not shuffle})        # the shuffle fails the rule
+    got = D.candidates(spec, D.Step("walk_in_place"), references={}, rng=np.random.default_rng(0), on_rig={})
+    assert [c.how["recipe"] for c in got] == ["walk_forward on the spot"]
+    assert np.ptp(got[0].clip.root_translation[:, :2], axis=0).max() < 0.05 and np.ptp(walk.root_translation[:, 1]) > 0.9
