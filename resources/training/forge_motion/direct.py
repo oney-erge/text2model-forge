@@ -145,9 +145,9 @@ def both_ways(text: str, action: str) -> bool:
 
 def way_of(spec: ArticulationSpec, action: str, clip: MotionClip) -> str:
     """Which way a turn or side step goes, "left" or "right" as the character sees it, or "" when it hardly does."""
-    at = facing(spec, clip, 0)
+    change = np.unwrap(headings(spec, clip))
+    at = change[0]
     if action == "turn":
-        change = np.unwrap([facing(spec, clip, n) for n in range(0, clip.frames, 3)] + [facing(spec, clip, clip.frames - 1)])
         moved, least = float(change[-1] - change[0]), np.radians(20)
     else:
         path = (clip.root_translation[-1] - clip.root_translation[0])[:2] / body_scale(spec)
@@ -374,19 +374,45 @@ def cut(clip: MotionClip, start: int, stop: int) -> MotionClip:
                       root_translation=clip.root_translation[start:stop].copy(), name=clip.name, source=clip.source, licence=clip.licence)
 
 
+def hips_frame(spec: ArticulationSpec, clip: MotionClip) -> tuple[np.ndarray, np.ndarray, int]:
+    """The hips' world orientation before their own turn at every frame (T, 3, 3), their orientation at rest, and their place in
+    the clip. A rig with no joint named so uses its first."""
+    index = {j.joint_id: n for n, j in enumerate(spec.joints)}
+    hips = next((n for n, j in enumerate(spec.joints) if (j.semantic or j.joint_id) in ("pelvis", "hips") and j.joint_id in clip.joint_ids), None)
+    if hips is None:
+        hips = next(n for n, j in enumerate(spec.joints) if j.parent_id is None)
+    chain = [hips]
+    while spec.joints[chain[0]].parent_id is not None:
+        chain.insert(0, index[spec.joints[chain[0]].parent_id])
+    world, rest = np.tile(np.eye(3), (clip.frames, 1, 1)), np.eye(3)
+    for n in chain:
+        bind = quat_to_matrix(np.asarray(spec.joints[n].rotation_xyzw, dtype=float))
+        rest, world = rest @ bind, world @ bind
+        if n != hips and spec.joints[n].joint_id in clip.joint_ids:
+            world = world @ quat_to_matrix(clip.rotations[:, clip.joint_ids.index(spec.joints[n].joint_id)])
+    return world, rest, clip.joint_ids.index(spec.joints[hips].joint_id)
+
+
+def headings(spec: ArticulationSpec, clip: MotionClip) -> np.ndarray:
+    """Heading of the body (radians about z, 0 = -y) at every frame, from its hips' rotation in the world. The hips, not the
+    first bone: a game rig's first bone lies on the floor and never turns, so after "turn around" the next step set off the old
+    way (21 December)."""
+    before, rest, at = hips_frame(spec, clip)
+    ahead = before @ quat_to_matrix(clip.rotations[:, at]) @ rest.T @ np.array([0.0, -1.0, 0.0])
+    return np.arctan2(ahead[:, 0], -ahead[:, 1])
+
+
 def facing(spec: ArticulationSpec, clip: MotionClip, frame: int) -> float:
-    """Heading of the body (radians about z, 0 = -y) at a frame, from its hips' rotation."""
-    root = next(i for i, j in enumerate(spec.joints) if j.parent_id is None)
-    x, y, _ = quat_to_matrix(clip.rotations[frame, root]) @ np.array([0.0, -1.0, 0.0])
-    return float(np.arctan2(x, -y))
+    return float(headings(spec, clip)[frame])
 
 
 def turned(spec: ArticulationSpec, clip: MotionClip, angle: float) -> MotionClip:
-    """The whole clip turned about the vertical through where the body starts."""
-    root = next(i for i, j in enumerate(spec.joints) if j.parent_id is None)
+    """The whole clip turned about the vertical through where the body starts. The hips take the turn, as they do in the motion
+    itself: put on a floor bone above them, a join would blend two bones that each hold half of it."""
     out = cut(clip, 0, clip.frames)
-    spin = axis_angle_to_quat(np.tile([0.0, 0.0, 1.0], (clip.frames, 1)), np.full(clip.frames, angle))
-    out.rotations[:, root] = quat_multiply(spin, clip.rotations[:, root])
+    before, _, at = hips_frame(spec, clip)
+    axis = np.swapaxes(before, 1, 2) @ np.array([0.0, 0.0, 1.0])                # the vertical, as the hips' parent sees it
+    out.rotations[:, at] = quat_multiply(axis_angle_to_quat(axis, np.full(clip.frames, angle)), clip.rotations[:, at])
     c, s = np.cos(angle), np.sin(angle)
     start = clip.root_translation[0, :2]
     out.root_translation[:, :2] = (clip.root_translation[:, :2] - start) @ np.array([[c, s], [-s, c]]) + start

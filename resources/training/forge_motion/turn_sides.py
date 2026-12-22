@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from text2model_forge.articulation.contracts import ArticulationSpec
-from text2model_forge.articulation.motion import MotionClip, quat_to_matrix
+from text2model_forge.articulation.motion import MotionClip
 from text2model_forge.learn.motion_features import features_to_clip
 
 from .mirror import SIDE_WORDS, copy_with_sentences
@@ -32,9 +32,9 @@ WORDINGS = ("paraphrases", "persona_captions")
 
 def net_turn(spec: ArticulationSpec, clip: MotionClip) -> float:
     """Degrees the hips turn over the clip, followed frame by frame (positive: to the character's left)."""
-    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
-    ahead = quat_to_matrix(clip.rotations[:, clip.joint_ids.index(spec.joints[root].joint_id)]) @ np.array([0.0, -1.0, 0.0])
-    heading = np.unwrap(np.arctan2(ahead[:, 0], -ahead[:, 1]))
+    from .direct import headings
+
+    heading = np.unwrap(headings(spec, clip))
     return float(np.degrees(heading[-1] - heading[0]))
 
 

@@ -94,3 +94,25 @@ def test_slow_lasts_longer_over_the_same_ground_and_gravity_keeps_its_own_pace(m
     for action, speed in (("walk_forward", "slow"), ("walk_forward", "fast"), ("walk_forward", ""), ("jump", "slow")):
         D.direct(SPEC, [D.Step(action, speed=speed)], references={})
     assert seen == {("walk_forward", "slow"): 81, ("walk_forward", "fast"): 45, ("walk_forward", ""): 60, ("jump", "slow"): 60}
+
+
+def on_a_floor_bone(spec, clip):
+    """The same body and motion under a first bone that lies on the floor and never turns, as game engines build them."""
+    first = next(joint for joint in spec.joints if joint.parent_id is None)
+    floor = first.model_copy(update={"joint_id": "floor_root", "semantic": None, "translation": (0.0, 0.0, 0.0), "rotation_xyzw": (0.0, 0.0, 0.0, 1.0)})
+    hips = first.model_copy(update={"parent_id": "floor_root"})
+    rig = spec.model_copy(update={"joints": [floor, hips, *(j for j in spec.joints if j is not first)]})
+    still = np.tile([0.0, 0.0, 0.0, 1.0], (clip.frames, 1, 1))
+    return rig, D.MotionClip(fps=clip.fps, joint_ids=["floor_root", *clip.joint_ids], rotations=np.concatenate([still, clip.rotations], axis=1),
+                             root_translation=clip.root_translation, name="x")
+
+
+def test_a_rig_whose_first_bone_never_turns_still_faces_where_its_hips_do(monkeypatch) -> None:
+    rig, turns = on_a_floor_bone(SPEC, _clip(SPEC, turn_deg=180.0))
+    _, walks = on_a_floor_bone(SPEC, _clip(SPEC, ahead=1.0))
+    assert D.way_of(rig, "turn", turns) == "left" and abs(np.degrees(D.headings(rig, turns)[-1])) == pytest.approx(180.0, abs=1.0)
+    whole = D.join(rig, [turns, walks])                                      # turn around, then walk: away from where it came
+    path = whole.root_translation[-1] - whole.root_translation[turns.frames]
+    plain = D.join(SPEC, [_clip(SPEC, turn_deg=180.0), _clip(SPEC, ahead=1.0)])
+    assert np.allclose(path[:2], (plain.root_translation[-1] - plain.root_translation[turns.frames])[:2], atol=0.02)
+    assert np.degrees(abs(D.headings(rig, whole)[-1])) == pytest.approx(180.0, abs=2.0)
