@@ -322,7 +322,7 @@ def test_the_critics_captions_name_the_side_a_clip_turns_to(tmp_path, monkeypatc
     clean = [i for i in index["items"] if i["kind"] == "clean" and i["split"] == "train"]
     swap = next(i for i in index["items"] if i["kind"] == "text_mismatch" and i["split"] == "train")
     wrong, other = clean[0], next(i for i in clean if i["file"] != clean[0]["file"])
-    swap["caption_file"] = wrong["file"]                                     # this swap borrowed the wrong caption
+    swap.update(caption_file=wrong["file"], row_id=other["row_id"] + "__caption_swap")      # another row that borrowed the wrong caption
     index["items"].append({**wrong, "kind": "pop", "row_id": wrong["row_id"] + "__pop"})
     (base / "index.json").write_text(json.dumps(index), encoding="utf-8")
     sides = tmp_path / "sides"
