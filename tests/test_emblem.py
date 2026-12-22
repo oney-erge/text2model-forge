@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from text2model_forge.asset_language import sculpting
 from text2model_forge.asset_language.emblem import SHAPES, preview
@@ -63,3 +64,21 @@ def test_a_scene_is_a_tall_page_that_nothing_is_cut_out_of(tmp_path):
     assert backdrop == "none" and "tall upright" in words and "dark gate" in words
     report = sculpting.sculpt(source, tmp_path, dry_run=True)["parts"]["emblem"]
     assert report["drawing"]["status"] == "dry_run" and "geometry" not in report
+
+
+def test_an_effect_shows_what_is_behind_it():
+    """On a green screen the glow around a flame came out as a green ring."""
+    source = parse('asset 1 magic "Spell effects"\nsetting "Muted oil paint"\nstyle "Worn steel"\npart emblem static - - ember #C8793A\npicture emblem effect 1 "A ball of fire" seed 4\n')
+    words, backdrop = sculpting.prompt(source, source.parts[0])
+    assert backdrop == "none" and "pure black" in words and "Muted oil paint" in words and "Worn steel" not in words
+    y, x = np.mgrid[:200, :200] - 99.5
+    glow = np.clip(1.25 - np.hypot(x, y) / 60, 0, 1)
+    drawn = Image.fromarray(np.uint8(np.rint(4 + 251 * glow[:, :, None] * (1.0, 0.5, 0.1))))
+    effect, fault = sculpting.by_its_light(drawn)
+    seen = np.asarray(effect).astype(int)
+    assert fault is None and seen[100, 100, 3] > 250 and seen[0, 0, 3] == 0 and 0 < seen[100, 160, 3] < 90
+    # Laid over black it is the drawing again, and its thin parts keep the color of fire.
+    again = np.asarray(Image.alpha_composite(Image.new("RGBA", effect.size, (0, 0, 0, 255)), effect).convert("RGB")).astype(int)
+    assert np.abs(again - np.asarray(drawn).astype(int)).max() <= 5
+    assert seen[100, 150, 0] > 200 and seen[100, 150, 2] < 80
+    assert "cut off" in sculpting.by_its_light(drawn.crop((60, 0, 200, 200)))[1]

@@ -153,7 +153,41 @@ The weapon chooses the attack unless the program names one after its phase, as i
 
 A `stance` line changes how the weapon rests between actions: `ready` holds it across the body with both hands, `spear` levels a long shaft past the hip and `staff` stands it upright beside the body. `ready` and `spear` need both hands free, so they do not go with a shield, a bow or an off-hand weapon.
 
-A program can write an attack of its own. `program attack cleave` prints a built-in one in this form, which is the quickest start.
+### Describe an attack
+
+An attack can be described by its path. The compiler finds the poses for the body that carries it out.
+
+```text
+attack hew from high to ground both step weight 0.9
+phase heavy swing weapon 1.4 1 "splits a shield"
+strike heavy hew
+```
+
+| Word | Choices |
+| --- | --- |
+| `from PLACE to PLACE` | `high`, `high-right`, `high-left`, `right`, `middle`, `left`, `low`, `low-right`, `low-left` and, for the end, `ground`. Right and left are the figure's own. |
+| `both` | The second hand is on the weapon too |
+| `edge` or `point` | Cuts or smashes, or stabs. An edge is assumed. |
+| `planted`, `step`, `lunge`, `leap` | What the feet do. A step is assumed. |
+| `weight 0` to `1` | A quick flick, up to everything behind one slow blow. It changes how long the figure gathers, how deep the body goes and how long it takes to recover. |
+
+`temper` says how a figure moves in everything it does, so two fighters with the same attacks still feel different. Put it in the file a group shares.
+
+```text
+temper weight 0.8 fury 0.5 crouch 0.2
+```
+
+`weight` goes from -1, light on its feet, to 1, massive. `fury` goes from -1, measured, to 1, wild. `crouch` goes from 0, upright, to 1, low and bent forward. The moment a blow lands does not move.
+
+Plain words work through the local model. It only chooses the words of these two lines, and the result is a patch you can read:
+
+```powershell
+python -m text2model_forge program ask knight.forge "make the heavy attack a slow two-handed chop from overhead into the ground" --out heavier.json
+```
+
+### Write an attack in numbers
+
+A program can also write every pose. `program attack cleave` prints a built-in one in this form, which is the quickest start.
 
 ```text
 attack poke 0.45
@@ -205,21 +239,30 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | Line | Meaning |
 | --- | --- |
 | `style "WORDS"` | How everything is drawn and painted. It also applies to weapons and trees, so leave words about bodies out of it. |
-| `setting "WORDS"` | The same for scenery and `surface` pictures, in place of `style`. A style that names steel and leather puts armour on the grass and straps on a gravestone. |
-| `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. |
+| `setting "WORDS"` | The same for scenery, `surface` and `effect` pictures, in place of `style`. A style that names steel and leather puts armour on the grass and straps on a gravestone. |
+| `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. What a program says itself about its `style`, `setting`, `dress`, `stance`, `tone`, `light`, `glow`, `temper` or `trail` wins over the shared line. |
 | `dress "WORDS"` | What everyone of one group wears. It is added to the words of bodies only, never to weapons or scenery. |
 | `tone light L contrast C color S [within FRACTION]` | The range drawn paint is held to. Paint inside it is left alone, paint outside is moved to its edge. |
 | `glow #RRGGBB [strength N] [reach N]` | Paint of this colour gives light of its own, such as embers and eyes |
+| `trail #RRGGBB [seconds S] [strength N]` | The streak a blade leaves in the air on the sprites of an attack. It follows the weapon's own path in every direction and shows only while the blade is fast. |
 | `sculpt PART METRES "WORDS" [seed N] [grip FRACTION] [roll DEGREES]` | The look and real size of a part. `grip` is where the hand holds it, from its lower end. `roll` turns it about its length. |
+| `base PART "WORDS" [seed N] [keep F]` | The part's drawing starts from this one instead of from nothing, and `keep` is how much of it stays (0.25 if left out). Soldiers of one army get the same build, their shields the same crest. `METRES` is then the size of the base, so what is drawn lower is lower. |
+| `base PART from "FILE" [keep F]` | The same, with the words and seed of that part in another program. A gate and its ruin stay one building. |
+| `must PART "FACT"` | What a drawing of this part has to show, in one plain sentence that can be answered with yes or no. `sculpt --review` asks. |
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest` |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
 | `picture PART icon METRES "WORDS"`, `scene`, `object` | A square painting, a tall painting that fills a phone's page, or one thing cut out. All stop at the drawing. |
+| `picture PART effect METRES "WORDS"` | Fire, lightning, smoke or a shock wave. It is drawn on black and its brightness becomes its opacity, so it glows over whatever is behind it. The middle of the picture is the middle of the effect. |
 | `place PART X Z [TURN] [SCALE]` | One copy of a set piece at that spot |
 | `scatter PART COUNT NEAR FAR [SCALE]` | Copies along both sides of the road, between two distances from its edge |
 
 Look at the drawings before you spend time on models. `--stop-after drawing` stops there, `--part weapon` limits the run and `--tries 4` draws four seeds into `<part>/tries/<seed>` so you can pick one and write its number into the program.
 
 Some faults are found without a person. A weapon drawn upside down is turned, ground painted under the feet is cut away, and a sword with its crossguard in the middle is drawn again with other seeds. The receipt lists every refused drawing and why.
+
+Faults of meaning need someone who looks. `--review` shows every drawing to the local vision model from your Studio settings and asks about each `must` line, and about a few things that hold for every drawing of a kind. A clear no draws the part again from the next seed. If the reviewer cannot tell, the drawing stays and the receipt says so.
+
+Two drawings do not show the sides of a body. After the model is made, `sculpt` takes a picture of it from the left and the right with the paint it has, and the image model works out what is missing there. The outline stays, because the picture is the model itself. `side_keep` in `[sculpt]` of `profiles/base.toml` sets how much of it stays, and 0 leaves this step out.
 
 A body is drawn from the front and the back in one picture. The front view becomes geometry. Its joints are measured from cross-sections of the A-pose, which also works for goblins, ogres and closed helmets, and the volume solver binds it to the kit's skeleton. The drawings themselves are the texture. Sides that neither drawing shows take the colours around them.
 
@@ -281,7 +324,7 @@ python -m text2model_forge program compare "$work/sprites/knight" "$work/sprites
 
 `compare.png` shows them side by side at their true sizes on the same ground. `compare.json` gives lightness, contrast, colour strength, fine detail and the share of head and shoulders for each, and names those that fall outside the rest.
 
-The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with cell sizes, pivots, rates, contact frames and, for a shot, where the arrow leaves. The pivot is the point on the ground under the figure. A program without `sheet` lines, such as a set, gives one still picture. A figure that leaves the view stops the command with a message, so nothing is cut off without notice.
+The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with cell sizes, pivots, rates, contact frames and, for a shot, where the arrow leaves (`launch_m`), or for a blow where the far end of the weapon is as it lands (`tip_m`). The pivot is the point on the ground under the figure. A program without `sheet` lines, such as a set, gives one still picture. For a set, `placed` lists where each `place` and `scatter` copy is in that picture, foot and top in pixels, so a game can light the lamps you drew. A figure that leaves the view stops the command with a message, so nothing is cut off without notice.
 
 ## The editable character
 

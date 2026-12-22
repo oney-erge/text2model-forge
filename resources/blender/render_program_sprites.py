@@ -36,6 +36,94 @@ def where(name):
     return None
 
 
+def show(seconds):
+    scene = bpy.context.scene
+    frame = seconds * scene.render.fps
+    scene.frame_set(math.floor(frame), subframe=frame - math.floor(frame))
+
+
+def tip(name):
+    """What a hand holds and its far end in its own frame. The grip is the origin, so that is the point farthest from it."""
+    thing = bpy.data.objects.get(name)
+    if thing is None or thing.type != "MESH":
+        return None
+    return thing, max((v.co for v in thing.data.vertices), key=lambda co: co.length).copy()
+
+
+class Trail:
+    """The streak a blade leaves in the air: the strip its outer half swept over during the last moments."""
+
+    STEPS = 16
+
+    def __init__(self, look):
+        self.look = look
+        self.blades = [held for name in look["parts"] if (held := tip(name))]
+        self.paint = bpy.data.materials.new("Trail")
+        self.paint.use_nodes = True
+        self.paint.surface_render_method = "BLENDED"
+        self.paint.use_backface_culling = False
+        nodes, links = self.paint.node_tree.nodes, self.paint.node_tree.links
+        nodes.clear()
+        clear, light, mix, shade, out = (nodes.new(f"ShaderNode{kind}") for kind in ("BsdfTransparent", "Emission", "MixShader", "Attribute", "OutputMaterial"))
+        light.inputs[0].default_value = (*look["color"], 1.0)
+        shade.attribute_name = "shade"
+        links.new(shade.outputs["Fac"], mix.inputs[0])
+        links.new(clear.outputs[0], mix.inputs[1])
+        links.new(light.outputs[0], mix.inputs[2])
+        links.new(mix.outputs[0], out.inputs[0])
+
+    def follow(self, sheets, ground):
+        """Where every blade goes in every attack. The figure is hidden meanwhile, because only its bones matter here."""
+        self.paths = {}
+        for sheet in sheets:
+            if sheet.get("swing"):
+                ground.location = (0.0, sheet["start_z"], 0.0)
+                self.paths[sheet["name"]] = self.path(sheet)
+        # Fast means fast for this figure. A sword drawn back behind a shield is slow beside its own cut.
+        top = max((v for found in self.paths.values() for *_, pace in found for v in pace), default=0.0)
+        self.top = max(top, 1e-6)
+
+    def path(self, sheet):
+        start, end = sheet["swing"]
+        step = self.look["seconds"] / self.STEPS
+        count = math.ceil((end - start) / step) + 1
+        skins = [o for o in bpy.data.objects if o.type == "MESH" and any(m.type == "ARMATURE" for m in o.modifiers)]
+        for thing in skins:
+            thing.hide_viewport = True
+        seen = [[] for _ in self.blades]
+        for i in range(count):
+            show(min(end, start + i * step))
+            for path, (thing, end_point) in zip(seen, self.blades):
+                path.append((thing.matrix_world @ (0.45 * end_point), thing.matrix_world @ end_point))
+        for thing in skins:
+            thing.hide_viewport = False
+        return [(start, step, path, [0.0] + [(b[1] - a[1]).length for a, b in zip(path, path[1:])]) for path in seen]
+
+    def strip(self, sheet, time):
+        """The strips that hang in the air at this moment, or nothing while the blades are slow."""
+        points, faces, shades = [], [], []
+        for start, step, path, pace in self.paths.get(sheet["name"], []):
+            last = min(len(path) - 1, round((time - start) / step))
+            rows = [i for i in range(last - self.STEPS, last + 1) if i >= 0]
+            if len(rows) < 2:
+                continue
+            base = len(points)
+            for i in rows:
+                fresh = 1 - (last - i) / self.STEPS
+                points.extend(path[i])
+                shades.extend((0.0, self.look["strength"] * fresh * (pace[i] / self.top) ** 2))
+            faces.extend((base + 2 * k, base + 2 * k + 1, base + 2 * k + 3, base + 2 * k + 2) for k in range(len(rows) - 1))
+        if max(shades, default=0.0) < 0.02:
+            return None
+        mesh = bpy.data.meshes.new("Trail")
+        mesh.from_pydata(points, [], faces)
+        mesh.attributes.new("shade", "FLOAT", "POINT").data.foreach_set("value", shades)
+        mesh.materials.append(self.paint)
+        thing = bpy.data.objects.new("Trail", mesh)
+        bpy.context.scene.collection.objects.link(thing)
+        return thing
+
+
 def stage(job):
     scene = bpy.context.scene
     try:
@@ -92,23 +180,48 @@ def main(folder):
     job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
     ground = load(folder / "model.glb")
     scene, orbit, tilt = stage(job)
-    hips, bow, launch = where("body"), where("bow"), {}
+    hips, bow, weapon = where("body"), where("bow"), tip("weapon")
+    launch, tips = {}, {}
+    trail = Trail(job["trail"]) if job.get("trail") else None
+    solid = [o for o in bpy.data.objects if o.type == "MESH"]
+
+    def seen(point):
+        """Metres right of and above the feet as the camera sees them."""
+        at = orbit.matrix_world.inverted() @ point
+        return [round(at.x, 4), round(at.y * math.sin(tilt) + at.z * math.cos(tilt), 4)]
+
+    def shoot(sheet, index, ending=""):
+        for turn, yaw in job["turns"].items():
+            orbit.rotation_euler = (0.0, 0.0, -math.radians(yaw))
+            scene.render.filepath = str(folder / "frames" / sheet["name"] / turn / f"{index:03}{ending}.png")
+            bpy.ops.render.render(write_still=True)
+            yield turn
+
+    if trail:
+        trail.follow(job["sheets"], ground)
     for sheet in job["sheets"]:
         for index, time in enumerate(sheet["times"]):
-            frame = time * scene.render.fps
             ground.location = (0.0, 0.0, 0.0)
-            scene.frame_set(math.floor(frame), subframe=frame - math.floor(frame))
+            show(time)
             # Forward is -Y after import. An action on the spot keeps its own lunge and stagger.
             ground.location = (0.0, -hips().y if sheet["travel"] else sheet["start_z"], 0.0)
-            for turn, yaw in job["turns"].items():
-                orbit.rotation_euler = (0.0, 0.0, -math.radians(yaw))
-                scene.render.filepath = str(folder / "frames" / sheet["name"] / turn / f"{index:03}.png")
-                bpy.ops.render.render(write_still=True)
-                if bow and sheet["action"] == "shoot" and index == sheet["contact"]:
-                    # Where the arrow leaves, in metres right of and above the feet as the camera sees them.
-                    at = orbit.matrix_world.inverted() @ bow()
-                    launch.setdefault(sheet["name"], {})[turn] = [round(at.x, 4), round(at.y * math.sin(tilt) + at.z * math.cos(tilt), 4)]
-    (folder / "rendered.json").write_text(json.dumps({"blender": bpy.app.version_string, "launch_m": launch}), encoding="utf-8")
+            for turn in shoot(sheet, index):
+                if index == sheet["contact"]:
+                    # Where the arrow leaves, or the far end of the weapon when its blow lands or its spell goes out.
+                    if bow and sheet["action"] == "shoot":
+                        launch.setdefault(sheet["name"], {})[turn] = seen(bow())
+                    elif weapon and sheet["action"] == "swing":
+                        tips.setdefault(sheet["name"], {})[turn] = seen(weapon[0].matrix_world @ weapon[1])
+            if trail and (strip := trail.strip(sheet, time)):
+                # Pictures of their own, so the figure keeps its outline and still covers what is behind it.
+                for thing in solid:
+                    thing.is_holdout = True
+                for _ in shoot(sheet, index, "_trail"):
+                    pass
+                for thing in solid:
+                    thing.is_holdout = False
+                bpy.data.objects.remove(strip, do_unlink=True)
+    (folder / "rendered.json").write_text(json.dumps({"blender": bpy.app.version_string, "launch_m": launch, "tip_m": tips}), encoding="utf-8")
 
 
 main(Path(sys.argv[sys.argv.index("--") + 1]))

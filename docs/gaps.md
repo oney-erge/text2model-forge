@@ -16,9 +16,9 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 | --- | --- | --- |
 | 1 | [G1](#g1-the-only-open-image-to-3d-model-that-fits-8-gb-has-a-licence-limit) Licence of the geometry step | It decides where results may be released |
 | 2 | [G9](#g9-bodies-have-no-hands-that-open-or-hold) Hands | The most visible flaw at close range |
-| 3 | [G5](#g5-surfaces-neither-drawing-shows) Sides without paint | Limits use beyond small sprites |
-| 4 | [G13](#g13-attacks-come-from-hand-written-curves) Motion from words | A program can write an attack, but someone has to choose the numbers |
-| 5 | [G11](#g11-no-check-looks-at-a-generated-picture-or-fighter) Automatic review | People still look at every picture |
+| 3 | [G14](#g14-no-cloth-on-sculpted-bodies) Cloth | Skirts and coats bend with the legs like rubber |
+| 4 | [G11](#g11-no-check-looks-at-a-generated-picture-or-fighter) Review of the finished fighter | Drawings are checked, the model and its motion are not |
+| 5 | [G8](#g8-meshes-are-heavy-and-have-no-lower-levels-of-detail) Lighter models | Only sprites can use what comes out |
 
 ## From words to shape
 
@@ -62,7 +62,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** TripoSG returns shape without colour. Painting each vertex gave soft, blurry results on large objects: 60,000 faces on a 7 m building leave about 5 cm between samples. It also needed a special shader in every engine.
 - **Done:** the front and back drawings are now the texture itself, and what they do not show is stored in small cells of the same picture. The GLB is ordinary and needs no custom shader.
-- **Still open:** the sides only repeat the colours around them. Their share is `1 - drawn_faces` in the report. A third drawing from the side, or the existing `propose-view` and `multiview_fit.py` steps, could supply real paint. There is no clean UV layout, so the texture is hard to edit by hand.
+- **Done later:** the sides of a body only repeated the colours around them, and coloured light on the rim of a drawing turned half a steel helmet blue. A side drawn from words would not fit the model, so `sculpt` starts it from a picture of the model itself (`look` in `projected_paint.py`, `finish` in `sculpting.py`). The painter takes any number of drawings, each with its angle.
+- **Still open:** tops and undersides, and the sides of buildings that are not seen from the front. There is no clean UV layout, so the texture is hard to edit by hand.
 
 ### G6. A single picture can disagree with the shape
 
@@ -70,6 +71,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** the back view is sometimes drawn as a mirror image of the front, and the outline of the drawn back never matches the model exactly.
 - **Done:** the painter compares both directions with the body's outline and reports `front_overlap`, `back_overlap` and `back_mirrored`.
+- **Found later and fixed:** a model that was older than its drawing was painted with the new one without a word, and its fists and shoulders hung out of the paint. That is now refused, and `sculpt` has to run again.
 - **Still open:** no local correction of misaligned paint. `multiview_fit.fit_multiview` already moves pictures onto shapes for the reference route and could be reused.
 
 ### G7. Specks of backdrop become objects
@@ -113,8 +115,9 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** the command reports `needs_review` for everything. A wrong drawing (a person behind a shield, red skin, a string on a bare bow) is only caught when someone looks.
 - **Done:** three faults that can be measured are handled without a person: weapons drawn upside down are turned, ground under the feet is cut away, and a blade with its crossguard in the middle is refused and drawn again from another seed (`[sculpt].redraws`). `program compare` measures whether finished figures belong together.
-- **Still open:** faults of meaning. A goblin whose skin came out pink, or a skeleton wearing full armour, passes every check.
-- **Suggested:** run the local reviewer model on each drawing with questions made from the part's own words, before any time is spent on geometry. Then render eight directions of each phase and check for detached pieces, stretched skin and feet below the ground.
+- **Done later:** faults of meaning. `must PART "FACT"` says what a drawing has to show, `sculpt --review` asks the local vision model and draws again after a clear no. Code: `reviewing.py`, on top of the existing `asset_judge.py`. On 64 facts about our own drawings the 4B model was right 61 times, at 2.8 s each. Skin colour, a missing hood or a stray flame are caught. A sword with a blade at both ends is not, so that stays a measurement on the outline.
+- **Still open:** nothing looks at the finished fighter.
+- **Suggested:** render eight directions of each phase and check for detached pieces, stretched skin and feet below the ground.
 
 ### G12. The weight solver was slow and leaked across gaps
 
@@ -130,7 +133,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** the weapon chose one of five attacks and a program could not ask for another. There was no way to show a fighter losing balance, and the old walk took small stiff steps.
 - **Done:** `strike PHASE NAME` offers eleven attacks. `stagger` and `march` are new actions. Sculpted bodies have a waist, and the hips lead the shoulders. All of it is solved from targets for hands and feet, so one attack fits a goblin and an ogre.
 - **Done later:** a program writes its own attacks with `attack` and `key` lines, and `program attack NAME` prints a built-in one as a start. Six more are built in for polearms, two-handed blades and magic. `stance` keeps both hands on a weapon between attacks, or stands a staff beside the body.
-- **Still open:** someone has to choose the numbers and look at the result. A motion model could propose the keys and leave contact to the solver. The learned models described in the plan do not make armed attacks yet. Authored `motion` and `beat` lines also do not drive this kit.
+- **Done since:** nobody has to choose numbers any more. `attack NAME from high to ground both step weight 0.9` describes an attack by its path, and `blows.py` finds the poses. `temper` gives a figure its own way of moving through every action. `program ask` turns plain words into these two lines with the local model. Tests: `test_armour_combat.py`.
+- **Still open:** the paths are single blows. Combinations, spins and kicks still need key lines. The learned models described in the plan do not make armed attacks yet. Authored `motion` and `beat` lines also do not drive this kit.
 
 ### G14. No cloth on sculpted bodies
 
@@ -178,10 +182,10 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ### G18. No way to make a damaged version of the same building
 
-**Status: Open.**
+**Status: Closed.**
 
 - **Seen:** intact, damaged and destroyed gatehouses are three drawings from similar words and the same seed. They resemble each other, but towers and doors do not line up exactly.
-- **Suggested:** a `variant` line that sends the first drawing through the local image editor already used by `propose-view`, then models the edited picture.
+- **Done:** `base PART from "FILE" keep F` starts a drawing from the part of another program. With 0.2, stones, towers and banners of a gate line up while its roofs burst and its door burns. With 0.12 the towers lose their roofs and the door is gone, and it is still the same gate. Above 0.4 too little changes. The model of a ruin keeps the scale of the whole building. Below about 0.11 nothing of the base is left, because the drawing model runs eight steps and cannot skip less than one.
 
 ### G27. Things are drawn with what usually comes with them
 
@@ -206,14 +210,14 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** one shared `style` line kept the way of painting together, but not the figures. Each body was described alone, so two soldiers of one garrison wore different metal and different blues, and one drawing came out much lighter than the next.
 - **Done:** `dress` holds what a group has in common and reaches bodies only. `tone` holds light, contrast and colour strength of every drawing to one range before it is painted on. `light` puts figures and scenery under the same lamps. `glow` gives one ember colour to all. `program compare` measures the finished set and names the odd one out, by its paint and by the size of its head and shoulders. Code: `toning.py`. Tests: `test_set_consistency.py`.
 - **Still open:** proportions are measured but not corrected. Height is exact, while head size and shoulder width come from the drawing. The measured joints would allow a `build` line that scales a head or a trunk.
-- **Still open:** a shared motif, such as one crest on every shield, is drawn a little differently each time. The drawing model would need a picture of the crest as input.
+- **Done later:** a shared motif, such as one crest on every shield, came out a little differently each time. With a shared `base`, every shield starts from the same drawing.
 
 ### G30. A long description loses its beginning
 
-**Status: Open.**
+**Status: Closed.**
 
 - **Seen:** in long body descriptions the general words win. "Heroic broad proportions" and a group's `dress` turned a small goblin with green skin into a large pink-skinned brute, although both were in the text. Putting the creature, its size and its skin first and naming the skin's colour for each body part helped.
-- **Suggested:** check the drawing against the few facts that matter (size, skin, number of weapons) with the local reviewer model, as in [G11](#g11-no-check-looks-at-a-generated-picture-or-fighter), or let a program mark them, for example `must "green skin"`.
+- **Done:** a program marks the few facts that matter, for example `must body "The skin is green"`, and `sculpt --review` checks them on the drawing ([G11](#g11-no-check-looks-at-a-generated-picture-or-fighter)).
 
 ### G31. Nothing in the language could make an interface
 
@@ -222,6 +226,28 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** panels, buttons and bars were drawn by code in the game and looked like another game than the figures. A drawing model does not help directly: its frames are never straight, and their corners differ, so they cannot be stretched.
 - **Done:** a `frame` line cuts exact frames out of two drawn materials, with one light for the whole interface. `picture ... scene` paints a tall page. Code: `framing.py`. Tests: `test_framing.py`.
 - **Still open:** titles are set in an ordinary font. Drawn lettering would need a check that the words are spelled right.
+
+### G32. One figure could not differ from its group
+
+**Status: Closed.**
+
+- **Seen:** a shared file said how a war band moves. When its goblin should be lighter on its feet, a second `temper` line was refused.
+- **Done:** what a program says about itself wins over what it includes. This holds for every line that is said once, such as `style`, `dress`, `tone`, `light`, `glow`, `stance`, `temper` and `trail`.
+
+### G33. A blow left nothing in the air
+
+**Status: Closed for blades. Open for other effects.**
+
+- **Seen:** on small sprites a fast blow is over in two frames. The game laid one fixed arc over every heavy attack, whatever the blade did.
+- **Done:** `trail #RRGGBB` draws the streak from the weapon's own path, for all directions, and keeps it apart from the figure's outline. Code: `Trail` in `render_program_sprites.py`. Test: `test_program_sprites.py`.
+- **Still open:** `picture PART effect` draws fire, lightning, smoke or a shock wave with its brightness as its opacity, one still picture each. Moving effects would need looping sheets the way `sprites` gives actions.
+
+### G34. A finished set did not say where its lamps are
+
+**Status: Closed.**
+
+- **Seen:** the program placed seven fire baskets, and the game needed the same seven spots to light them. They were typed in a second time by hand, and were wrong as soon as a basket moved.
+- **Done:** the manifest of a set lists the foot and the top of every `place` and `scatter` copy in pixels of the finished picture, for each direction (`placed`). Code: `_placed` in `spriting.py`. Test: `test_scenery.py`.
 
 ### G19. Seeds had to be edited by hand to compare drawings
 

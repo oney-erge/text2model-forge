@@ -221,7 +221,7 @@ def test_sculpted_parts_need_words_for_everything_that_is_held(art):
 def test_each_side_reads_its_own_drawing(art):
     v, f = embody._load(art / "body" / "mesh.glb")
     with Image.open(art / "body" / "front.png") as front, Image.open(art / "body" / "back.png") as back:
-        coat = projected_paint.paint(v, f, front, back)
+        coat = projected_paint.paint(v, f, {0: front, 180: back})
     texture = np.asarray(coat.image, float)
     normal = projected_paint.normals(v, f)[coat.source]
     h, w = texture.shape[:2]
@@ -269,6 +269,11 @@ def test_programs_of_one_set_share_their_style(tmp_path):
     # The revision covers the lines, not where they came from.
     assert shared.style == "Painted" and shared.revision == parse(expanded_source(shared)).revision
     assert "include" not in expanded_source(shared)
+    # What one figure says about itself wins over what its set shares.
+    (tmp_path / "style.forge").write_text('style "Painted"\ntemper weight 0.5\n', encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace("part body", "temper weight -0.5\npart body", 1), encoding="utf-8")
+    light = read(path)
+    assert (light.style, light.temper.weight) == ("Painted", -0.5)
     (tmp_path / "style.forge").write_text('include "other.forge"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="shared lines only"):
         read(path)
@@ -522,6 +527,44 @@ def test_a_base_can_be_the_part_of_another_program(tmp_path):
     ruin.write_text(words.replace("base gate", "base door"), encoding="utf-8")
     with pytest.raises(ValueError, match="does not draw a part named door"):
         read(ruin)
+
+
+def test_sides_are_painted_over_a_picture_of_the_model(art, tmp_path, monkeypatch):
+    """Neither drawing shows the sides, so they were a blur of the colours around them."""
+    folder = Path(shutil.copytree(art / "body", tmp_path / "body"))
+    (folder / "drawing.json").write_text(json.dumps({"backdrop": "green", "raw_sha256": "a" * 64}), encoding="utf-8")
+
+    class Painter(FakeComfy):
+        """Keeps the shape it is given and paints it plain blue-grey."""
+
+        made: list = []
+
+        def upload_image(self, name, data, subfolder):
+            self.start = np.asarray(Image.open(io.BytesIO(data)).convert("RGB")).copy()
+
+        def generate(self, *, workflow, destination, timeout_seconds):
+            assert workflow["7"]["inputs"]["denoise"] == pytest.approx(0.6) and "side view" in workflow["4"]["inputs"]["text"]
+            Painter.made.append(self.start.shape)
+            self.start[(self.start != (0, 255, 0)).any(axis=2)] = (90, 100, 150)
+            Image.fromarray(self.start).save(destination / "painted.png")
+            return [destination / "painted.png"]
+
+    monkeypatch.setattr(sculpting, "StudioComfyClient", Painter)
+    squire, settings = program(), sculpting.resolve_settings()
+    body = squire.parts[0]
+    paint = lambda: sculpting.finish(squire, body, folder, settings, comfy_url=None, dry_run=False)  # noqa: E731
+    paint()
+    v, f, coat = embody.painted(folder)
+    for turn, wanted in ((0, FRONT), (180, BACK), (90, (90, 100, 150)), (-90, (90, 100, 150))):
+        seen = np.asarray(projected_paint.look(v, f, coat, turn, 300)).astype(float)
+        # The middle of the trunk, whose shade is the same on every side.
+        paint_there = seen[110:140, seen.shape[1] // 2 - 4:seen.shape[1] // 2 + 4, :3].reshape(-1, 3).mean(axis=0)
+        assert np.abs(paint_there / np.linalg.norm(paint_there) - np.array(wanted) / np.linalg.norm(wanted)).max() < 0.12
+    assert paint()["reused"] and len(Painter.made) == 1
+    # A new model needs new sides.
+    (folder / "mesh.glb").write_bytes((folder / "mesh.glb").read_bytes() + b"    ")
+    with pytest.raises(ValueError, match="earlier model"):
+        embody.painted(folder)
 
 
 def test_a_model_of_an_earlier_drawing_is_refused(art, tmp_path):

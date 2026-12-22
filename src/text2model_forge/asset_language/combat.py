@@ -7,12 +7,14 @@ Hand positions are in arm lengths from the middle of the shoulders: +X left, +Y 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import acos, atan2, cos, pi, sin
 
 import numpy as np
 
+from .blows import poses
 from .folk import BOW_TIP
+from .program import Temper
 
 SIDES = (("right", -1), ("left", 1))
 PLATE_REACH = 0.61  # arm length of the kit's plate body in metres, which the hand spacings are given for
@@ -388,7 +390,7 @@ def written(name):
 class Actor:
     """Joint measurements and the rest pose, read from the assembled scene."""
 
-    def __init__(self, scene, build, rest):
+    def __init__(self, scene, build, rest, temper=None):
         self.build = build
         self.ids = scene.ids
         nodes = scene.doc["nodes"]
@@ -408,7 +410,9 @@ class Actor:
             # What a hand holds sits in the fist, so the arm reaches there with the fist and not with the wrist.
             fore = -self.at["hand_" + side][1] + build.palm
             self.arms[side] = (offset, turn, upper, fore)
+        self.temper = temper or Temper()
         self.slouch = 0.05 * build.leg if build.lean or build.sway else 0.0
+        self.low = 0.42 * self.temper.crouch * build.leg
         self.reach = self.arms["right"][2] + self.arms["right"][3]
         self.chest = np.array([0, self.arms["right"][0][1], 0])
         self.held = {"right": "weapon" if "weapon" in self.ids else None}
@@ -429,14 +433,15 @@ class Actor:
         for a in attacks:
             if a.id in SCORES or a.id in STRIDES:
                 raise ValueError(f"{a.id} is built in; give the attack another name")
-            if not a.keys or not a.keys[0].t <= a.contact <= a.keys[-1].t:
+            if not a.blow and (not a.keys or not a.keys[0].t <= a.contact <= a.keys[-1].t):
                 raise ValueError(f"{a.id} needs keys before and after its contact at {a.contact:g}")
-        self.scores = {**self.scores, **{a.id: [(k.t, _keyed(k.pose)) for k in a.keys] for a in attacks}}
-        self.contact = {**self.contact, **{a.id: a.contact for a in attacks}}
+        found = {a.id: poses(a.blow, a.both) if a.blow else (a.contact, [(k.t, _keyed(k.pose)) for k in a.keys]) for a in attacks}
+        self.scores = {**self.scores, **{name: keys for name, (_, keys) in found.items()}}
+        self.contact = {**self.contact, **{name: contact for name, (contact, _) in found.items()}}
         self.strikes = {**self.strikes, **{a.id: ("swing", None) for a in attacks}}
         self.both = self.both | {a.id for a in attacks if a.both}
         # An attack that places the left hand itself takes it off the weapon, also in a two-handed stance.
-        self.free = self.free | {a.id for a in attacks if not a.both and any("left" in k.pose for k in a.keys)}
+        self.free = self.free | {a.id for a in attacks if not a.both and any("left" in pose for _, pose in found[a.id][1])}
 
     def carry(self, name):
         """Take up a named stance in place of the kit's own carriage."""
@@ -566,7 +571,23 @@ def _channels(actor, keys):
 
 def _swept(actor, name, u):
     keys = _channels(actor, actor.scores[name])
-    return {channel: _curve(*track, u) for channel, track in keys.items()}
+    if actor.strikes.get(name, ("",))[0] != "swing":
+        return {channel: _curve(*track, u) for channel, track in keys.items()}
+    # The same attack from another hand. The moment and the direction of the blow stay, the way to it changes.
+    weight, fury, lands = actor.temper.weight, actor.temper.fury, actor.contact[name]
+    slow = 2 ** ((0.55 if weight > 0 else 0.3) * weight)
+    if u < lands:
+        u = lands * (u / lands) ** slow
+    else:
+        rest = (u - lands) / (1 - lands)
+        u = lands + (1 - lands) * (rest + rest ** slow) / 2
+    more = {"turn": 1 + 0.35 * fury, "lean": 1 + 0.3 * weight + 0.2 * fury, "sink": 1 + 0.35 * weight, "ahead": 1 + 0.12 * fury}
+    now = {channel: _curve(*track, u) * more.get(channel, 1.0) for channel, track in keys.items()}
+    for side in ("right", "left"):
+        if side in now:
+            rest = np.asarray(actor.neutral[side][0], float)
+            now[side] = rest + (now[side] - rest) * (1 + 0.18 * fury)
+    return now
 
 
 def _cloth(pose, actor, lean, flap):
@@ -610,7 +631,7 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
     out = {}
     name = score(actor, action, strike)
     # A body with a posture of its own stands slightly bent, and every action starts and ends there.
-    stand = np.array([0, b.hip - actor.slouch, start])
+    stand = np.array([0, b.hip - actor.slouch - actor.low, start])
     nock = BOW_TIP[1]
     loaded = True
 
@@ -618,7 +639,8 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
         return _stride(actor, name, u, start, cycles)
     if name == "idle":
         breath = sin(2 * pi * u) if seconds < 3 else sin(2 * pi * round(seconds / 2) * u)
-        sway = sin(2 * pi * u)
+        breath *= 1 + 0.5 * actor.temper.weight + 0.5 * actor.temper.fury
+        sway = (1 + actor.temper.fury) * sin(2 * pi * u)
         body = stand + (0.006 * sway, -0.5 * (1 - cos(2 * pi * u)) * 0.028 * leg / 0.335, 0)
         angles = (0.03 * sway, b.lean + 0.018 * (1 - cos(2 * pi * u)), 0)
         frame = body_frame(*angles)
@@ -755,11 +777,19 @@ STRIDES = {
 }
 
 
+def gait(actor, name) -> Stride:
+    """The stride of this figure. A heavy one falls deeper into each step, rolls more and lifts its feet less."""
+    g, weight, fury = STRIDES[name], actor.temper.weight, actor.temper.fury
+    return replace(g, bounce=g.bounce * (1 + 0.8 * weight), sink=g.sink + 0.05 * weight, lean=g.lean * (1 + 0.5 * fury), turn=g.turn * (1 + 0.4 * fury),
+                   roll=g.roll * (1 + 0.9 * weight + 0.5 * fury), lift=g.lift * (1 - 0.25 * weight), pump=g.pump * (1 + 0.4 * fury),
+                   cycles=g.cycles * (1 - 0.15 * weight))
+
+
 def _stride(actor, name, u, start, cycles):
     """Alternating steps. Stance feet move back at the speed of the body, so they hold still on the ground
     once it is up to speed. The first and last half cycles blend from and to standing.
     """
-    b, leg, g = actor.build, actor.build.leg, STRIDES[name]
+    b, leg, g = actor.build, actor.build.leg, gait(actor, name)
     out = {}
     phase = u * cycles
     ramp = _smooth(min(phase, cycles - phase) / 0.5)
@@ -772,7 +802,7 @@ def _stride(actor, name, u, start, cycles):
     frame = body_frame(turn, lean, tilt)
     # The hips swing with the leading leg, against the shoulders.
     hips = _waist(actor, out, frame, body_frame(-0.7 * turn, 0.45 * lean, tilt))
-    body = np.array([0, b.hip - actor.slouch * (1 - ramp) - g.sink * leg * ramp + bounce, body_z])
+    body = np.array([0, b.hip - actor.low - actor.slouch * (1 - ramp) - g.sink * leg * ramp + bounce, body_z])
     carried = {}
     if actor.stance:
         # A weapon held in a stance stays there and only rides the steps.
@@ -842,7 +872,7 @@ def posture(actor, pose, start, roll=0.0):
         shin = thigh @ matrix(pose["shin_" + side, "rotation"])
         feet[side] = hip + thigh @ (0, -b.leg, 0) + shin @ (0, -b.leg, 0)
     body[0] -= 0.35 * roll * b.leg
-    body[1] -= actor.slouch
+    body[1] -= actor.slouch + actor.low
     frame = body_frame(-0.8 * roll, b.lean, roll)
     frame = _waist(actor, pose, frame, body_frame(0.6 * roll, 0.45 * b.lean, roll))
     pose["body", "translation"] = body

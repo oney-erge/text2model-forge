@@ -73,9 +73,9 @@ class Sculpt(StrictModel):
 class Picture(StrictModel):
     """Words a local image model paints for this part, with no geometry of its own."""
 
-    use: Literal["surface", "icon", "scene", "object"] = Field(
+    use: Literal["surface", "icon", "scene", "object", "effect"] = Field(
         description="surface: one material seen straight on. icon: a painting that fills its square. "
-                    "scene: a tall painting that fills a page. object: one thing cut out")
+                    "scene: a tall painting that fills a page. object: one thing cut out. effect: fire, light or smoke that shows what is behind it")
     looks: Looks
     size: Annotated[StrictFloat, Field(ge=0.05, le=100, allow_inf_nan=False)] = Field(description="Metres the picture covers")
     seed: Annotated[int, Field(ge=0, lt=2**32, strict=True)] = 42
@@ -245,6 +245,11 @@ class WeaponMotion(StrictModel):
         return self
 
 
+Lead = Literal["edge", "point"]
+Feet = Literal["planted", "step", "lunge", "leap"]
+Where = Literal["high-right", "high", "high-left", "right", "middle", "left", "low-right", "low", "low-left", "ground"]
+
+
 class AttackKey(StrictModel):
     """One pose of an attack. Channels a key leaves out pass through it. Hands are in arm lengths from between the
     shoulders, feet and hips in leg lengths, angles in degrees. Right is negative X, up Y, forward Z."""
@@ -263,16 +268,54 @@ class AttackKey(StrictModel):
         return self
 
 
+class Blow(StrictModel):
+    """An attack described by its path. `blows` finds the poses."""
+
+    start: Where = Field(description="Where the weapon gathers. Right and left are the figure's own")
+    end: Where = Field(description="Where the weapon goes")
+    lead: Lead = Field("edge", description="Cut or smash with the edge, or stab with the point")
+    feet: Feet = Field("step", description="What the feet do")
+    weight: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = Field(0.4, description="From a quick flick at 0 to everything behind one slow blow at 1")
+
+    @model_validator(mode="after")
+    def moves(self) -> Self:
+        if self.lead == "edge" and self.start == self.end:
+            raise ValueError("a cut ends somewhere else than it starts")
+        if self.start == "ground":
+            raise ValueError("an attack can end in the ground, not start there")
+        return self
+
+
+class Temper(StrictModel):
+    """How a figure moves, whatever it does. Everything at 0 is the plain motion."""
+
+    weight: Annotated[StrictFloat, Field(ge=-1, le=1, allow_inf_nan=False)] = Field(0.0, description="Light on its feet at -1, massive at 1")
+    fury: Annotated[StrictFloat, Field(ge=-1, le=1, allow_inf_nan=False)] = Field(0.0, description="Measured and tight at -1, wild and wide at 1")
+    crouch: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = Field(0.0, description="Upright at 0, low and bent forward at 1")
+
+
 class Attack(StrictModel):
-    """An attack written in the program, or in a file it shares, for a `strike` line to name."""
+    """An attack written in the program, or in a file it shares, for a `strike` line to name. It has poses or a description."""
 
     id: Id
-    contact: Annotated[StrictFloat, Field(gt=0, lt=1, allow_inf_nan=False)] = Field(description="Fraction of the phase at which the blow lands")
+    contact: Annotated[StrictFloat, Field(gt=0, lt=1, allow_inf_nan=False)] | None = Field(None, description="Fraction of the phase at which the blow lands")
     both: bool = Field(False, description="Put the left hand on the weapon too")
     keys: list[AttackKey] = Field(default_factory=list, max_length=32)
+    blow: Blow | None = None
+
+    @model_serializer(mode="wrap")
+    def compact(self, handler):
+        data = handler(self)
+        for name in ("contact", "keys") if self.blow else ("blow",):
+            data.pop(name, None)
+        return data
 
     @model_validator(mode="after")
     def ordered(self) -> Self:
+        if bool(self.blow) == (self.contact is not None):
+            raise ValueError(f"{self.id} needs either the moment it lands, with key lines, or a path from one place to another")
+        if self.blow and self.keys:
+            raise ValueError(f"{self.id} is described by its path and takes no key lines")
         times = [k.t for k in self.keys]
         if times != sorted(set(times)):
             raise ValueError(f"key times of {self.id} must increase")
@@ -348,6 +391,14 @@ class Glow(StrictModel):
     reach: Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)] = Field(0.35, description="How much weaker than the named color still shines")
 
 
+class Trail(StrictModel):
+    """The streak a blade leaves in the air on the sprites of an attack. It follows the weapon's own path and is strongest where the blade is fastest."""
+
+    paint: Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+    seconds: Annotated[StrictFloat, Field(ge=0.02, le=0.5, allow_inf_nan=False)] = Field(0.09, description="How long it hangs in the air")
+    strength: Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)] = Field(0.7, description="How little shows through it")
+
+
 class Light(StrictModel):
     """The lamps for sprites and sets. One line in a shared file puts figures and scenery into the same place and hour."""
 
@@ -393,6 +444,8 @@ class Program(StrictModel):
     light: Light | None = None
     glow: Glow | None = None
     stance: Id | None = Field(None, description="How an armed figure stands and walks. The kit's own carriage if omitted")
+    temper: Temper | None = Field(None, description="How it moves in everything it does")
+    trail: Trail | None = None
     parts: list[Piece] = Field(min_length=1, max_length=64)
     phases: list[Phase] = Field(default_factory=list, max_length=16)
     attacks: list[Attack] = Field(default_factory=list, max_length=32)
@@ -407,7 +460,7 @@ class Program(StrictModel):
 
     def manner(self, part: Piece) -> str | None:
         """The art direction of one part. Steel and leather named for the fighters turn up as armour on the grass and straps on a gravestone."""
-        scenery = part.picture.use == "surface" if part.picture else part.kind == "static"
+        scenery = part.picture.use in ("surface", "effect") if part.picture else part.kind == "static"
         return (self.setting if scenery else None) or self.style
 
     @model_serializer(mode="wrap")
@@ -420,7 +473,7 @@ class Program(StrictModel):
             data.pop("anatomy", None)
         if not self.tracks:
             data.pop("tracks", None)
-        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance"):
+        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "temper", "trail"):
             if getattr(self, name) is None:
                 data.pop(name, None)
         if not self.places:
@@ -602,6 +655,18 @@ class SetStrike(StrictModel):
     value: Id
 
 
+class SetAttack(StrictModel):
+    """Write an attack, or write it again. A strike edit gives it to a phase."""
+
+    op: Literal["attack"]
+    attack: Attack
+
+
+class SetTemper(StrictModel):
+    op: Literal["temper"]
+    temper: Temper
+
+
 class Put(StrictModel):
     op: Literal["put"]
     part: Piece
@@ -654,7 +719,7 @@ class Sequence(StrictModel):
 
 
 Operation = Annotated[SetPart | Put | Remove | Retime | SetBeat | SetTrack | DeleteTrack | Sequence | SetDrive | SetGait
-                      | SetSculpt | SetPicture | SetStyle | SetStrike, Field(discriminator="op")]
+                      | SetSculpt | SetPicture | SetStyle | SetStrike | SetAttack | SetTemper, Field(discriminator="op")]
 
 
 class Patch(StrictModel):
@@ -713,6 +778,10 @@ def apply(program: Program, patch: Patch) -> Program:
             if phase is None:
                 raise ValueError("unknown phase")
             phase["strike"] = edit.value
+        elif isinstance(edit, SetAttack):
+            data["attacks"] = [a for a in data.get("attacks", []) if a["id"] != edit.attack.id] + [edit.attack.model_dump()]
+        elif isinstance(edit, SetTemper):
+            data["temper"] = edit.temper.model_dump()
         elif isinstance(edit, SetSculpt):
             if edit.part not in parts:
                 raise ValueError("unknown part")
@@ -812,7 +881,7 @@ def recipes(program: Program) -> dict[str, str]:
     # Lines that came later are added only where they are used, so older programs keep their keys.
     group = [program.dress] if program.dress else []
     tone = [rule.model_dump() for rule in (program.tone, program.glow) if rule]
-    stance = [program.stance] if program.stance else []
+    stance = [v for v in (program.stance, program.temper and program.temper.model_dump()) if v]
     for p in program.parts:
         words = [program.manner(p), p.sculpt.model_dump(), p.landmarks, *(group if p.kind == "skin" else [])] if p.sculpt else [program.manner(p), p.picture.model_dump()] if p.picture else []
         words += [p.base.model_dump()] if p.base else []

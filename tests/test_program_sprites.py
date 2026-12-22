@@ -5,6 +5,7 @@ import math
 import subprocess
 import sys
 
+import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
@@ -99,7 +100,10 @@ for sheet in job["sheets"]:
             ImageDraw.Draw(image).rectangle((w // 2 - 20, h // 2 - 40, w // 2 + 20, h // 2 + 40), fill=(90, 90, 200, 255))
             path = folder / "frames" / sheet["name"] / turn / f"{i:03}.png"
             path.parent.mkdir(parents=True, exist_ok=True); image.save(path)
-(folder / "rendered.json").write_text(json.dumps({"blender": "test", "launch_m": {"attack": {t: [0.1, 1.2] for t in job["turns"]}}}))
+            if "swing" in sheet and i == sheet["contact"]:
+                image = Image.new("RGBA", job["size"]); ImageDraw.Draw(image).rectangle((w // 2 + 40, h // 2, w // 2 + 60, h // 2 + 8), fill=(255, 220, 120, 128))
+                image.save(path.with_name(path.stem + "_trail.png"))
+(folder / "rendered.json").write_text(json.dumps({"blender": "test", "launch_m": {}, "tip_m": {"attack": {t: [0.1, 1.2] for t in job["turns"]}}}))
 """
 
 
@@ -117,7 +121,7 @@ def test_eight_directions_with_contact_and_launch_point(tmp_path, blender):
     made = json.loads((out / "sprites.json").read_text())
     attack = [s for s in made["sheets"] if s["sheet"] == "attack"]
     assert [s["direction"] for s in attack] == list(spriting.YAW) and {s["contact"] for s in attack} == {4}
-    assert attack[0]["launch_m"] == [0.1, 1.2] and "launch_m" not in made["sheets"][0]
+    assert attack[0]["tip_m"] == [0.1, 1.2] and "tip_m" not in made["sheets"][0] and "launch_m" not in attack[0]
     assert all((out / s["file"]).is_file() for s in made["sheets"])
     assert json.loads((out / "job.json").read_text())["turns"]["northwest"] == -135
     # A second run replaces its own output, and nobody else's.
@@ -126,6 +130,24 @@ def test_eight_directions_with_contact_and_launch_point(tmp_path, blender):
     (tmp_path / "notes" / "keep.txt").write_text("mine")
     with pytest.raises(ValueError, match="holds other files"):
         spriting.sprites(program, data, report, tmp_path / "notes", blender="blender")
+
+
+def test_a_blade_leaves_a_streak_without_an_outline(tmp_path, blender):
+    program = parse(BASE + "trail #FFDC78 seconds 0.12\n" + VIEWS)
+    assert parse(expanded_source(program)) == program and "trail" not in parse(BASE).model_dump()
+    data, report = biped.preview(program)
+    spriting.sprites(program, data, report, tmp_path / "s", blender="blender")
+    job = json.loads((tmp_path / "s" / "job.json").read_text())
+    assert job["trail"]["parts"] == ["weapon"] and job["trail"]["seconds"] == 0.12
+    # Only the action that swings leaves one.
+    assert [s["name"] for s in job["sheets"] if "swing" in s] == ["attack"]
+    attack = next(s for s in json.loads((tmp_path / "s" / "sprites.json").read_text())["sheets"] if s["sheet"] == "attack")
+    width, height = attack["cell"]
+    with Image.open(tmp_path / "s" / attack["file"]) as sheet:
+        pixels = np.asarray(sheet.convert("RGBA")).astype(int)
+    yellow = (np.abs(pixels - (255, 220, 120, 128)).max(axis=2) < 6)
+    shown = {row // height * attack["columns"] + column // width for row, column in zip(*np.nonzero(yellow))}
+    assert shown == {4} and yellow.sum() > 10
 
 
 def test_a_still_program_gives_one_picture(tmp_path, blender):

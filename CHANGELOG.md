@@ -26,11 +26,22 @@ period, minor versions may change experimental worker and UI contracts.
   report. New `--diorama` and `--emblem` kits build a set or an icon from code.
 - **Game sprites from a program.** `camera` and `sheet` lines with `program sprites` render one, four or eight
   directions in Blender and pack sheets with pivots, contact frames and launch points.
+  A set's manifest lists where every placed part is in the picture.
 - **Sets that belong together.** `setting`, `dress`, `tone`, `light` and `glow` lines shared through `include`, and
   `program compare` to measure a finished set and name the odd one out. `picture ... scene` paints a full page.
 - **Interface frames.** `frame` lines and `program frames` cut panels, buttons and bars out of drawn materials.
 - **Stances, magic and attacks written in the program.** `stance ready|spear|staff`, six new strikes, and `attack` with
   `key` lines for motions of your own. `program attack NAME` prints a built-in one to start from.
+- **Attacks and ways of moving in words.** `attack NAME from high-right to low-left lunge weight 0.8` describes an attack
+  by its path and the compiler finds the poses. `temper weight W fury F crouch C` changes how a figure does everything.
+  `program ask` turns a plain sentence into either line with the local model.
+- **Effects.** `picture PART effect METRES "WORDS"` draws fire, lightning or smoke that shows what is behind it.
+- **Blade streaks.** `trail #RRGGBB` lets every swing leave a streak on the sprites, drawn from the weapon's real path.
+- What a program says itself wins over a line it includes, so one figure can move or be lit unlike its group.
+- **Drawings that start from another drawing.** `base` keeps soldiers of one army or the states of one building alike.
+- **Drawings are looked at.** `must PART "FACT"` and `program sculpt --review` ask the local vision model and draw again.
+- **Painted sides.** After a body is modelled, its sides are painted over a picture of the model itself.
+- All parts of a program share one load of the geometry model.
 - **Shoulders are measured at the shoulder.** Armour used to hide the armpit and put the joint at the elbow, which
   halved the reach of every sculpted fighter.
 - **Unusable drawings are caught.** Upside-down weapons are turned, ground under the feet is cut away and swords with

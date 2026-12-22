@@ -347,6 +347,7 @@ set_piece_side = 1152                 # buildings, trees and rocks
 scene_width = 896                     # a painting for a title or loading page of a phone held upright
 scene_height = 1600
 redraws = 3                           # other seeds tried when a drawing has a fault that makes it useless
+side_keep = 0.4                       # sides of a body: how much of the model's own picture stays when they are painted; 0 leaves them out
 steps = 50
 guidance = 7.0
 dense_octree_depth = 8                # 256 cells everywhere; the TripoSG worker starts from 128 and gives the same surface

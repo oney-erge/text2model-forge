@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 from math import acos, atan2, ceil, cos, hypot, pi, sin
 
 import numpy as np
@@ -400,11 +401,13 @@ def _pose(action, u, seconds, start, steps, cloth, build=PLATE):
 def _motion(scene, program, build=PLATE, settle=lambda pose: pose):
     """Sample every phase at 60 Hz and write one clip. `settle` may adjust each pose to the body that carries it."""
     cloth = "cape" in scene.ids
+    if program.temper:
+        build = replace(build, lean=build.lean + 0.34 * program.temper.crouch, sway=build.sway + 0.04 * max(program.temper.weight, 0))
     # The solver is only needed for the combat actions and for bodies with a posture of their own.
-    fighting = build != PLATE or program.stance or "bow" in scene.ids or any(p.action in COMBAT for p in program.phases)
+    fighting = build != PLATE or program.temper or program.stance or "bow" in scene.ids or any(p.action in COMBAT for p in program.phases)
     actor = None
     if fighting:
-        actor = combat.Actor(scene, build, _pose("wait", 0, 0, 0, 0, cloth, build))
+        actor = combat.Actor(scene, build, _pose("wait", 0, 0, 0, 0, cloth, build), program.temper)
         actor.shapes = {p.id: p.shape for p in program.parts}
         actor.learn(program.attacks)
         if program.stance:
@@ -436,7 +439,7 @@ def _motion(scene, program, build=PLATE, settle=lambda pose: pose):
         extra = {}
         if p.action in combat.STRIDES:
             # Shorter legs turn over faster.
-            steps = max(2, round(p.seconds * combat.STRIDES[p.action].cycles * (PLATE.leg / build.leg) ** 0.5))
+            steps = max(2, round(p.seconds * combat.gait(actor, p.action).cycles * (PLATE.leg / build.leg) ** 0.5))
             travel = combat.travel(actor, 1.0, steps, p.action)
             extra = {"cycles": steps}
         elif p.action in COMBAT and p.action != "idle":

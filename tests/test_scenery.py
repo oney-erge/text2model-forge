@@ -10,6 +10,7 @@ import trimesh
 from PIL import Image
 
 from text2model_forge.asset_language.diorama import HALF_LENGTH, HALF_WIDTH, _road_half, preview
+from text2model_forge.asset_language.spriting import _placed
 from text2model_forge.asset_language.syntax import expanded_source, parse
 from text2model_forge.asset_language.timing import _unpack_glb
 
@@ -85,6 +86,17 @@ def test_copies_share_one_mesh_and_keep_clear_of_the_road(art):
     assert [g["copies"] for g in report["generated"]] == [9, 1]
     assert preview(source, art)[0] == data
     assert parse(expanded_source(source)).revision == source.revision
+
+
+def test_a_scene_tells_where_its_pieces_are_in_the_picture(art):
+    source = parse(WORDS + "camera 30 100 8 20\n")
+    report = preview(source, art)[1]
+    hut = lambda yaw: next(s for s in _placed(report, source.camera, (400, 1000), yaw)["placed"] if s["part"] == "hut")  # noqa: E731
+    # Four metres left and nine metres away. Seen from 30 degrees, half of the way back remains, and 0.87 of the height.
+    assert hut(0) == {"part": "hut", "foot": [0.0, 550.0], "top": [0.0, pytest.approx(550 - 300 * np.cos(np.radians(30)), abs=0.1)]}
+    # A scene that turns its left side to the camera brings the hut near.
+    assert hut(90)["foot"] == [-500.0, 1200.0]
+    assert len(_placed(report, source.camera, (400, 1000), 0)["placed"]) == 10
 
 
 @pytest.mark.parametrize(("change", "message"), [
