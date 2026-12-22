@@ -7,7 +7,7 @@ import pytest
 import trimesh
 from PIL import Image
 
-from text2model_forge.asset_language.appearance_audit import audit_appearance, rasterize
+from text2model_forge.asset_language.appearance_audit import _first_hit, audit_appearance, rasterize
 from text2model_forge.asset_language.timing import _pack_glb, _unpack_glb
 
 
@@ -21,6 +21,17 @@ def test_rasterizer_resolves_first_hit_and_ignores_degenerate_triangles():
     assert ids[2, 1] == 1 and ids[5, 5] == -1
     np.testing.assert_allclose(rgb[2, 1], [50.0, 25.0, 25.0])
     assert np.isneginf(z[5, 5])
+
+
+def test_a_batch_may_end_inside_a_triangle():
+    chance = np.random.default_rng(4)
+    pixels, depth = chance.uniform(-5, 45, (90, 2)), chance.random(90)
+    faces = np.arange(90).reshape(-1, 3)
+    near, ids, inner = _first_hit(pixels, depth, faces, (40, 40))
+    assert 200 < (ids >= 0).sum() < 1600
+    for batch in (7, 333):
+        again = _first_hit(pixels, depth, faces, (40, 40), batch=batch)
+        assert np.array_equal(near, again[0]) and np.array_equal(ids, again[1]) and np.array_equal(inner, again[2])
 
 
 def test_unlit_glb_color_and_single_view_area_are_independent_of_reference():

@@ -18,8 +18,8 @@ from .texture_regions import _array
 from .timing import _item, _unpack_glb
 
 
-def _first_hit(pixels, depth, faces, shape, *, unique_only=False):
-    """Rasterize orthographic triangles in bounded batches of candidate pixels."""
+def _first_hit(pixels, depth, faces, shape, *, unique_only=False, batch=50_000):
+    """Rasterize orthographic triangles in batches of candidate pixels that fit the processor's cache."""
     height, width = shape
     zbuffer = np.full(height * width, -np.inf)
     ids = np.full(height * width, -1, dtype=np.int32)
@@ -30,35 +30,40 @@ def _first_hit(pixels, depth, faces, shape, *, unique_only=False):
     high = np.minimum(np.floor(points.max(axis=1)).astype(int), [width - 1, height - 1])
     sizes = np.maximum(high - low + 1, 0)
     counts = sizes[:, 0] * sizes[:, 1]
-    cumulative = np.cumsum(counts)
-    for start in range(0, int(counts.sum()), 200_000):
-        # searchsorted also handles empty projected faces and triangles that
-        # straddle the batch boundary. No image-sized allocation per face.
-        flat = np.arange(start, min(start + 200_000, cumulative[-1]))
-        face = np.searchsorted(cumulative, flat, side="right")
-        offset = flat - cumulative[face] + counts[face]
-        x = low[face, 0] + offset % sizes[face, 0]
-        y = low[face, 1] + offset // sizes[face, 0]
-        p0, p1, p2 = points[face].transpose(1, 0, 2)
-        a, b = p1 - p0, p2 - p0
-        dx, dy = x - p0[:, 0], y - p0[:, 1]
-        determinant = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
-        valid = abs(determinant) >= 1e-9
-        safe = np.where(valid, determinant, 1)
-        u = (dx * b[:, 1] - dy * b[:, 0]) / safe
-        v = (a[:, 0] * dy - a[:, 1] * dx) / safe
-        weights = np.column_stack((1 - u - v, u, v))
-        inside = valid & (weights.min(axis=1) >= -1e-6)
-        face, weights = face[inside], weights[inside]
-        pixel = (y * width + x)[inside]
+    # A triangle between the pixel centres covers none of them.
+    some = np.flatnonzero(counts)
+    points, low, across, counts, deep = points[some], low[some], sizes[some, 0], counts[some], depth[faces[some]].T
+    last = np.cumsum(counts)
+    first = last - counts
+    p0 = points[:, 0]
+    a, b = (points[:, 1] - p0).T, (points[:, 2] - p0).T
+    determinant = a[0] * b[1] - a[1] * b[0]
+    valid = abs(determinant) >= 1e-9
+    safe = np.where(valid, determinant, 1)
+    for start in range(0, int(counts.sum()), batch):
+        # A large triangle may begin in one batch and go on in the next. No image-sized allocation per face.
+        end = min(start + batch, int(last[-1]))
+        i, j = np.searchsorted(last, (start, end - 1), side="right")
+        here = np.minimum(last[i:j + 1], end) - np.maximum(first[i:j + 1], start)
+        face = np.repeat(np.arange(i, j + 1), here)
+        row, column = np.divmod(np.arange(start, end) - first[face], across[face])
+        x, y = low[face, 0] + column, low[face, 1] + row
+        dx, dy = x - p0[face, 0], y - p0[face, 1]
+        u = (dx * b[1][face] - dy * b[0][face]) / safe[face]
+        v = (a[0][face] * dy - a[1][face] * dx) / safe[face]
+        w = 1 - u - v
+        inside = np.flatnonzero(valid[face] & (np.minimum(np.minimum(w, u), v) >= -1e-6))
+        face, w, u, v = face[inside], w[inside], u[inside], v[inside]
+        pixel = y[inside] * width + x[inside]
         if coverage is not None:
             np.add.at(coverage, pixel, 1)
-        z = np.einsum("ij,ij->i", weights, depth[faces[face]])
+        z = w * deep[0][face] + u * deep[1][face] + v * deep[2][face]
         nearer = z > zbuffer[pixel]
         np.maximum.at(zbuffer, pixel, z)
         best = nearer & (z == zbuffer[pixel])
-        ids[pixel[best]] = face[best]
-        bary[pixel[best]] = weights[best]
+        won = pixel[best]
+        ids[won] = some[face[best]]
+        bary[won, 0], bary[won, 1], bary[won, 2] = w[best], u[best], v[best]
     if coverage is not None:
         ids[coverage != 1] = -1
     return zbuffer.reshape(shape), ids.reshape(shape), bary.reshape((*shape, 3))

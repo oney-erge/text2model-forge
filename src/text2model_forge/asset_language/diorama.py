@@ -478,24 +478,28 @@ def preview(program: Program, art=None):
     scene.doc["asset"]["extras"]["kit"] = "diorama-v1"
     seed = int.from_bytes(hashlib.sha256(program.asset.encode()).digest()[:4], "little")
     root = next(p for p in program.parts if p.parent is None)
-    half, generated, sizes = (HALF_WIDTH, HALF_LENGTH), [], None
+    half, generated = (HALF_WIDTH, HALF_LENGTH), []
+
+    def stream(name):
+        # Each part has its own, so adding one leaves the others where they were.
+        order = list(SLOTS).index(name) if name in SLOTS else int.from_bytes(hashlib.sha256(name.encode()).digest()[:4], "little")
+        return np.random.default_rng([seed, order])
+
+    if any(p.sculpt or p.picture for p in program.parts):
+        from .scenery import extents, ground_picture, painted, set_piece, textured_ground
+
+        sizes = extents(program, art)
+        coats = painted(program, art, lambda: ground_picture(art, parts, half, _road_half, stream("ground")))
     for p in sorted(program.parts, key=lambda p: p.parent is not None):
-        # Each part has its own stream, so adding one leaves the others where they were.
-        order = list(SLOTS).index(p.id) if p.id in SLOTS else int.from_bytes(hashlib.sha256(p.id.encode()).digest()[:4], "little")
-        rng = np.random.default_rng([seed, order])
+        rng, parent = stream(p.id), None if p is root else root.id
         if p.sculpt:
-            from .scenery import extents, set_piece
-
-            sizes = sizes or extents(program, art)
-            generated.append(set_piece(scene, program, p, None if p is root else root.id, art, half, _road_half, rng, sizes))
+            generated.append(set_piece(scene, program, p, parent, coats[p.id], half, _road_half, rng, sizes))
             continue
-        g = scene.node(p.id, p.id, None if p is root else root.id)
+        g = scene.node(p.id, p.id, parent)
         if p.picture:
-            from .scenery import ground_picture, textured_ground
-
             # The road is painted into the ground.
             if p.id == "ground":
-                textured_ground(scene, p.id, ground_picture(art, parts, half, _road_half, rng), half)
+                textured_ground(scene, p.id, coats[p.id], half)
         elif p.id == "gate":
             _gate(g, p.shape, rng)
         else:

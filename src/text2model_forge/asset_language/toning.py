@@ -18,14 +18,13 @@ from .program import Glow, Tone
 
 _LMS = np.array([[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]])
 _LAB = np.array([[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099], [0.0259040371, 0.7827717662, -0.8086757660]])
+_LINEAR = np.array([x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in np.arange(256) / 255])  # light of an sRGB step
 STEPS = (0.62, 1.6)  # the most one drawing's contrast or color may be scaled
 
 
 def to_lab(rgb):
     """OKLab from 8-bit sRGB."""
-    x = np.asarray(rgb, np.float64) / 255
-    x = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
-    return np.cbrt(x @ _LMS.T) @ _LAB.T
+    return np.cbrt(_LINEAR[np.asarray(rgb, np.uint8)] @ _LMS.T) @ _LAB.T
 
 
 def from_lab(lab):
@@ -66,11 +65,15 @@ def hold(pictures: list[Image.Image], tone: Tone | None) -> tuple[list[Image.Ima
     lab = [to_lab(layer[:, :, :3]) for layer in layers]
     lights = np.concatenate([values[mask][:, 0] for values, mask in zip(lab, seen)])
     # A power keeps black and white where they are, so deep shadows and highlights survive a change of the middle.
-    low, high = 0.35, 2.8
+    # The mean falls ever more slowly as the power grows, so Newton's steps from the low end never go too far.
+    power, most = 0.35, 2.8
+    fall = np.log(np.maximum(lights, 1e-12))
     for _ in range(40):
-        power = (low + high) / 2
-        low, high = (power, high) if (lights ** power).mean() > want["light"] else (low, power)
-    lifted = lights ** power
+        lifted = lights ** power
+        step = (lifted.mean() - want["light"]) / max(1e-12, -(lifted * fall).mean())
+        if step < 1e-9 or power == most:
+            break
+        power = min(most, power + step)
     spread = float(np.clip(want["contrast"] / max(lifted.std(), 1e-6), *STEPS))
     strength = float(np.clip(want["color"] / max(before["color"], 1e-6), *STEPS))
     out = []

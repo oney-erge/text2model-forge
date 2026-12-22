@@ -307,24 +307,32 @@ def _atlas(vertices, faces, views, colour, report):
     return Coat(source, corner, np.concatenate(uv), Image.fromarray(np.rint(image).astype(np.uint8)), report)
 
 
-def paint_mesh(scene, node, vertices, coat: Coat, extra=None, name=None, glow=None):
-    """Attach a painted mesh to a node and return its index, so copies can share it."""
+def textures(coat: Coat, glow=None) -> tuple[bytes, bytes | None]:
+    """The colours of a coat as a file, and what of them gives light of its own."""
     from .toning import shine
 
-    stream = io.BytesIO()
-    coat.image.save(stream, "PNG", optimize=True)
-    texture = scene.image(stream.getvalue(), "image/png")
+    def file(image):
+        stream = io.BytesIO()
+        image.save(stream, "PNG")
+        return stream.getvalue()
+
+    light = shine(coat.image, glow)
+    return file(coat.image), file(light) if light and light.getbbox() else None
+
+
+def paint_mesh(scene, node, vertices, coat: Coat, extra=None, name=None, glow=None, files=None):
+    """Attach a painted mesh to a node and return its index, so copies can share it. `files` are its `textures` if they are made already."""
+    colour, light = files or textures(coat, glow)
+    texture = scene.image(colour, "image/png")
     owner = scene.doc["nodes"][scene.ids[node]]["extras"]["part_id"]
     index = len(scene.doc["meshes"])
     scene.bindings[owner].append({"node": node, "mesh": index, "primitive": 0, "finish": "painted"})
     scene.doc["nodes"][scene.ids[node]]["mesh"] = index
     finish = {"name": name or node + "_paint", "pbrMetallicRoughness": {
         "baseColorTexture": {"index": texture}, "metallicFactor": 0.0, "roughnessFactor": 0.75}}
-    if (light := shine(coat.image, glow)) and light.getbbox():
-        stream = io.BytesIO()
-        light.save(stream, "PNG", optimize=True)
+    if light:
         # The factor stops at one. Brighter light needs the strength extension.
-        finish.update(emissiveTexture={"index": scene.image(stream.getvalue(), "image/png")}, emissiveFactor=[1.0, 1.0, 1.0],
+        finish.update(emissiveTexture={"index": scene.image(light, "image/png")}, emissiveFactor=[1.0, 1.0, 1.0],
                       extensions={"KHR_materials_emissive_strength": {"emissiveStrength": glow.strength}})
         used = scene.doc.setdefault("extensionsUsed", [])
         if "KHR_materials_emissive_strength" not in used:

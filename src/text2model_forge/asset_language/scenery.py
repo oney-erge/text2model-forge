@@ -6,15 +6,17 @@ pieces are painted once and copied wherever the program places or scatters them.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 from .embody import depth, painted_prop, sized
-from .projected_paint import Coat, paint_mesh
+from .projected_paint import Coat, paint_mesh, textures
 
 ROAD = "road"
+AT_ONCE = 6  # set pieces painted side by side. Each takes a few hundred megabytes while it is worked on
 
 
 def _noise(shape, cell, rng):
@@ -22,9 +24,10 @@ def _noise(shape, cell, rng):
     from scipy.ndimage import zoom
 
     coarse = rng.random([max(2, int(np.ceil(n / cell)) + 3) for n in shape])
-    smooth = zoom(coarse, cell, order=3)[: shape[0] + cell, : shape[1] + cell]
-    dy, dx = rng.integers(0, cell, 2)
-    out = smooth[dy:dy + shape[0], dx:dx + shape[1]]
+    # Every row is made of the same few curves, and so is every column.
+    down, across = (zoom(np.eye(n), (cell, 1), order=3)[start:start + size]
+                    for n, start, size in zip(coarse.shape, rng.integers(0, cell, 2), shape))
+    out = down @ coarse @ across.T
     return np.clip((out - out.min()) / max(1e-9, np.ptp(out)), 0, 1)
 
 
@@ -118,11 +121,11 @@ def ground_picture(art: Path, parts, half, road_half, rng, limit=8192):
     return Image.fromarray(np.clip(picture, 0, 255).astype(np.uint8))
 
 
-def textured_ground(scene, node, image: Image.Image, half):
+def textured_ground(scene, node, coated, half):
     """A flat plane with the picture on it."""
     x, z = half
-    points = np.array([(-x, 0, -z), (x, 0, -z), (x, 0, z), (-x, 0, z)], float)
-    paint_mesh(scene, node, points, Coat(np.arange(4), np.array([(0, 2, 1), (0, 3, 2)]), np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float), image, {}))
+    _, coat, files = coated
+    paint_mesh(scene, node, np.array([(-x, 0, -z), (x, 0, -z), (x, 0, z), (-x, 0, z)], float), coat, files=files)
 
 
 def extents(program, art: Path) -> dict[str, tuple[float, float]]:
@@ -179,9 +182,25 @@ def copies(program, piece, half, road_half, rng, sizes=None):
     return spots or [(0.0, 0.0, 0.0, 1.0)]
 
 
-def set_piece(scene, program, piece, parent, art: Path, half, road_half, rng, sizes):
-    spec = sized(piece, art / piece.id).sculpt
-    vertices, coat = painted_prop(art / piece.id, spec.size, 0.0, spec.roll, program.tone, depth(spec))
+def painted(program, art: Path, ground) -> dict[str, tuple]:
+    """Every set piece and the ground with their paint and the files of it. None depends on another, so several are painted
+    at once. `ground` paints the picture of the ground."""
+    def one(piece):
+        if not piece.sculpt:
+            coat = Coat(np.arange(4), np.array([(0, 2, 1), (0, 3, 2)]), np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float), ground(), {})
+            return None, coat, textures(coat)
+        spec = sized(piece, art / piece.id).sculpt
+        vertices, coat = painted_prop(art / piece.id, spec.size, 0.0, spec.roll, program.tone, depth(spec))
+        return vertices, coat, textures(coat, program.glow)
+
+    # The ground takes longest, so it goes first.
+    pieces = sorted((p for p in program.parts if p.sculpt or p.picture and p.id == "ground"), key=lambda p: p.id != "ground")
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        return dict(zip([p.id for p in pieces], pool.map(one, pieces)))
+
+
+def set_piece(scene, program, piece, parent, coated, half, road_half, rng, sizes):
+    vertices, coat, files = coated
     spots = copies(program, piece, half, road_half, rng, sizes)
     mesh = None
     for i, (x, z, turn, scale) in enumerate(spots):
@@ -191,7 +210,7 @@ def set_piece(scene, program, piece, parent, art: Path, half, road_half, rng, si
         node["rotation"] = [0, float(np.sin(turn / 2)), 0, float(np.cos(turn / 2))]
         node["scale"] = [float(scale)] * 3
         if mesh is None:
-            mesh = paint_mesh(scene, name, vertices, coat, glow=program.glow)
+            mesh = paint_mesh(scene, name, vertices, coat, glow=program.glow, files=files)
         else:
             node["mesh"] = mesh
             scene.bindings[piece.id].append({"node": name, "mesh": mesh, "primitive": 0, "finish": "painted"})
