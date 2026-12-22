@@ -7,6 +7,41 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**22 December, 15:30: full re-evaluation before any more long runs; the GPU queue is held.** Plan: `docs/design/useful-models.md` section 2C, timetable in 8.
+
+- **What the product calls** (read from the code): it rigs people only, on one 21-bone skeleton; T2 is tried for four base clips and typed requests only when
+  `motion_model_run` is set (empty by default) and only for actions with a rule; T3 is called nowhere; the held-item finder is off by default and the trained
+  point network T1 is called nowhere.
+- **T1 on the new characters** (`teacher/score.py` against `truth/marks.json`, the key for 15 to 40 marked before their answers were opened): **31 of 37 pass;
+  the line of 36 of 40 is missed** (at most 34). Never over 0.6% of a body taken; of what it took at least 84% was the item. Not passed: two shields half found
+  (t1t-32, t1t-33), a club made in three pieces (t1t-30, 59%), a dagger at 88% (t1t-15), a lance and a long mace answered "not sure" (t1t-22, t1t-29). Open:
+  t1t-01 (lost its shins), and t1t-27 and t1t-34 got no mesh and are queued again as t1t-41 and t1t-42. Three faults of the study's script were fixed before
+  any score was read: it stopped on nine meshes whose colours are a texture, read a broken leftover mesh for t1t-22 (`whole_mesh.py`), and could not pass empty hands.
+- **T2 by skeleton** (reference, old coverage exam, people's ruled actions, tries · requests within three): the product's 21 bones 84% · 96%; forge-l1-00
+  81% · 94%; forge-l1-01 71% · 90%; **the 65-bone mannequin with fingers 60% · 70%** (controls 57 and 58%).
+- **Why** (counted in `cache-falls/index.json`): of people's 21,020 windows 3,303 are on skeletons of 56 bones or more, and 2,285 of those stand or turn; no
+  backward walk, side step, jog or pick-up on them, one jump performance, 14 windows of kicks. Every P5 cache holds a clip on its own skeleton only.
+- **L0, the mannequin with parts taken off** (`t2mf-p5/skeleton-size`, 8 GPU minutes, same sentences and seeds): as it is 124 of 207 tries, 48 of 69
+  requests; without fingers 142, 55; **without fingers and floor bone 155, 63 (91%)**; floor bone gone only 139, 55. Jump 1 to 11 of 12, kick 2 to 11, side
+  step 0 to 12. Decision: the sampler works on the core body and hands the motion back, fingers at rest.
+- **The exam rules pass empty clips** (`verify_b.py`, `verify_c.py` in the scratchpad; found by an independent reading of the exams and reproduced): a body
+  that never moves passes a creature's walk forward in four of five families and, on the mannequin, sit and crouch; one degree of noise a frame passes thrust,
+  punch, kick and claw on all four people's skeletons; four degrees add strike, run and walking on the spot. The other way: of 12 failing people's clips looked
+  at, four show the action; all 16 passing clips looked at show it. **T2's numbers stand as "not yet trustworthy" until the rules are repaired and the saved
+  exams judged again (no GPU).**
+- **Creature exam**: the same seed on another body of the family agrees in 93% of mixed cases, another seed in 47%, so twelve tries are about four; reference
+  against control 44 tries gained and 50 lost, so the band is about 20 tries each way. The action token (451) and early guidance (482) were inside it.
+- **"Pass"**: people's 241 of 276 is any of three tries; two of three 215; single tries 613 of 828. 14 of people's 36 actions have no rule; one try of each
+  looked at: ten show the action, dodge and swim stand still, block and climb do not show it.
+- **T3**: this morning's "63% against 57%" is withdrawn (five pooled versions of one T2, about 32 independent cases; tries and sentences shared with its
+  training). Its short runs had not met their lines, so its three long runs are out of the queue.
+- **Queue**: 33 jobs taken out (about 21 GPU hours: two clean-motion runs, T3's tries and three runs, the 130,000-step run, four exams of older runs), kept in
+  `m4-queue/p5_jobs.removed-20261222-reeval.json`.
+- **GPU power, the owner's stop at 15:12.** The L0 above drew 570 to 590 W for minutes at a time (guard log, 15:02 to 15:09). The cause is how every sampling
+  job of this study paces itself: it rests between batches until the last minute's mean is under 425 W, so it runs flat out for one to two minutes first. On
+  21 December a quarter of the readings while a job ran were over 500 W. Today's character and finder jobs also did not register with the guard (no guard
+  readings from 11:35 to 15:01). The queue was stopped at 15:13 (PAUSE). It starts again only when every job holds a ceiling at every moment and registers.
+
 **22 December, 11:20: T3 where it never trained, the walking styles, and the first eleven new T1 characters. (Resumed 10:58.)**
 
 - **T3 on the 24 cells it had no tries of** (`t3-use/pick_new.py`, now on the GPU, 495 sentences, 160 where the tries differ). `t3-act-p-final`: the action

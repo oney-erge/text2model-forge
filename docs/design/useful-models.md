@@ -1,6 +1,6 @@
 # Making T1, T2 and T3 useful for people
 
-Plan of 20 December 2026, revised by the interim check of 21 December (section 2A) and by the reach check of that night (section 2B: what a person can ask, section 3A: how it is tested, section 8: the timetable). Read 2A and 2B first. It replaces the "next experiment" column of the training table in [the plan](../plan.md) and
+Plan of 20 December 2026, revised by the interim check of 21 December (section 2A), by the reach check of that night (section 2B: what a person can ask, section 3A: how it is tested) and by the **full re-evaluation of 22 December (section 2C: what each model is for and whether its numbers can be trusted; section 8: the timetable)**. Read 2C first, then 2A and 2B. It replaces the "next experiment" column of the training table in [the plan](../plan.md) and
 keeps the commands of [the P5 and P6 instructions](training-experiments.md). Runs and their numbers go to
 [the training log](../training-log.md). Every number below without a date was measured on 19 or 20 December.
 
@@ -14,6 +14,14 @@ one has shown that the change helps.
 | **T2**, text to motion | "Say what the character does and get a clip that does it", on any skeleton | Through the reader 146 of 156 new sentences give a passing clip within three tries. On the coverage exam 236 of 267 judged sentences (88%), **but 207 of those are people's, a creature cell is one sentence on one rig, and 57 of 113 cells have no rule**. Hit reactions fail on almost every body. Creatures were trained on one example an action. After settling 94% of tries move like real clips (54% before) | Every action the reader offers passes its check within three tries in 90% of requests, for people and for creatures apart, no action under 70%, 85% of delivered clips move like real ones, confirmed once on reserved sentences and on rigs never trained on |
 | **T3**, motion judge | "Give it a clip: is the motion sound, and which action does it show?" Given several tries it picks the right one | Finds synthetic damage (AUROC 0.94). Its pick agrees with the exam rule in about 73% of the cases where tries differ (chance 53%). **That test asks what the rule already knows**: where no rule exists it names the asked action on 7 to 10% of tries | Its pick is right on 75% of 300 pairs from cells without a rule, judged by a person or a checked picture judge; names the action of a real clip 90% of the time; physical AUROC 0.95 at 5% false alarms |
 | **T1**, held-object finder | "Give it a fused character: which part is the weapon?" so the weapon stays rigid when the character moves | On 11 old characters with corrected labels (21 December), every held item counted, at 90% found and at most 3% of the body: T1 alone 7, picture masks 10, T1 with masks two views agree on 10 and never over 1.6% of the body. The 11 were used to choose the rule, so the 40 new ones decide | On 40 real fused characters it never saw: 36 with at least 90% of every held item found and at most 3% of the body taken, "nothing held" said for the empty-handed ones, "not sure" on the rest, and the item stays rigid through a strike |
+
+**Standing on 22 December, 15:30, after the full re-evaluation** (section 2C; the tables under it are the record):
+
+| Model | What it is for | Shown | Not shown | Next |
+| --- | --- | --- | --- | --- |
+| **T1** | In the product: a held item stays rigid when the character is rigged. On Hugging Face: the finder as a tool, there is no trained T1 to upload | 31 of 37 new characters, never over 0.6% of a body taken. Every sword, staff, axe and bow | Its line of 36 of 40: missed. Shields (half found on two of three), a lance and a mace refused, a broken club | A graph cut after the vote, twelve characters made fresh for the kinds that failed, then on by default and one live strike |
+| **T2** | In the product: four base clips and typed requests on the one 21-bone skeleton, where no stored clip fits. On Hugging Face: text to motion on a person's own skeleton | By eye 16 of 16 passing clips show the action. Old exam, rules not yet repaired: 96% of requests within three tries on the product's skeleton, 84% of single tries. A stranger's skeleton 70%, and 91% when the sampler leaves fingers and floor bone out | The score under repaired rules. 14 of people's 36 actions, never judged. Creatures beyond about four real draws a cell. The product's own four clips | Rules repaired and every saved exam judged again (no GPU). The sampler on the core body. Skeleton copies in the data. One release run |
+| **T3** | Nothing in the product today. On Hugging Face: a checker of motion | Finds damaged copies of real clips (AUROC 0.94). Names the action of 81% of real clips | That it picks a better try than chance. That it finds real faults | No training. Two short tests, then released as a checker with a command |
 
 **Standing on 21 December, 22:40** (the table above keeps the numbers the plan started from):
 
@@ -144,6 +152,91 @@ After R1 to R4 an action that was never taught "kind of works" in the one honest
 have it, offers the nearest it has, and the list grows by data. A recipe written on request by the 9B is the same loop
 run live, tried only after R4's recipes are good enough to look at.
 
+## 2C. Full re-evaluation, 22 December: what each model is for, and whether its numbers can be trusted
+
+The owner's question before more GPU hours go in: read the results, the models, the inputs and the tests again, from
+what the product and a person on Hugging Face need. Three checks were made. The product's code was read for where the
+three models are called. Every exam was read by a reviewer who had not built it, and its main claims were then
+reproduced. The reviewer looked at 62 exam clips of the reference T2 and at every T1 answer. Evidence:
+`t2mf-p5/skeleton-size`, `t2mf-p5/teacher/truth`, and [the training log](../training-log.md), 22 December.
+
+**The short answer.** T1 is close and its test is sound. T2 works, but its headline numbers are too kind and say
+nothing about the skeleton a stranger brings; its two largest gaps are in the data and in the exam rules, not in the
+recipe. T3 has no user and no test that shows it picks better than chance. About 21 GPU hours of queued long runs had
+not earned their place and were taken out.
+
+### What the product needs, read from the code
+
+| Fact | Where | What follows |
+| --- | --- | --- |
+| **The product rigs people only, on one fixed skeleton of 21 bones.** Any other anatomy is refused at rigging | `studio_pipeline._run_d4`; `blender_worker.SHORT_BIPED_BONES` | Creatures, and skeletons with fingers, matter only to people who use T2 by itself. Inside the product T2 is judged on the 21-bone skeleton |
+| The motion stage makes four clips (idle, walk, attack, death, with the held item) and the requests a person types. T2 is tried only when `motion_model_run` is set, and it is empty by default. A stored clip wins a tie, and T2 is offered only for an action that has an exam rule | `studio_motion.py`, `animate.py`, `direct.py`; `base.toml`, stage D7 | T2's place in the product is small: the four base clips, styles, and typed requests where no stored clip fits. 14 of people's 36 actions have no rule, so T2 never serves them (block, dodge, cast, shoot, throw are among them) |
+| **T3 is called nowhere in the product** | no call under `src/`; `studio_motion.directed` passes no critic | T3 has no user today |
+| The held-item finder runs at rigging when `held_items = "finder"`. The default is the old guess. The trained point network T1 is called nowhere | `resources/adapters/held_item_finder.py`; `base.toml`, stage D4 | In the product "T1" is the picture pipeline (the local picture model, then SAM 2.1) |
+| No exam asks what the product asks. The motion stage says "A warrior swings a weapon down." with the held item; the exams say "A person ..." with empty hands | `studio_motion.VERBS`, `subject_of` | A product exam: the four base clips for every character type and held item, on the 21-bone skeleton |
+
+### T2: what was found
+
+| Finding | Evidence | What changes |
+| --- | --- | --- |
+| **The skeleton decides more than any recipe change did.** On people's judged actions the reference passes 84% of tries on the product's 21-bone skeleton, 81% and 71% on the two 20-to-22-bone bodies, and **60% on the 65-bone mannequin with fingers**. Requests answered within three tries: 96%, 94%, 90% and **70%**. Both controls say the same (57 and 58% on the mannequin). Every change tried at 8,000 steps moved the total by less than 3 points | `t2-falls-0/exam/coverage-rescored.json` by rig | Every score is reported by skeleton. The mannequin is what a stranger brings, so it is the stand-alone score |
+| **In the training data the skeleton tells the action.** Of people's 21,020 windows, 3,303 are on skeletons of 56 bones or more, and 2,285 of those are standing or turning. On those skeletons there is no backward walk, side step, jog or pick-up at all, one jump performance, 14 windows of kicks, 7 of punches, 1 of a wave. Jog exists only on the 26-to-55-bone skeletons of one source. Every cache of this study holds each clip on its own skeleton only (`retarget_per_window` 0) | counted in `cache-falls/index.json`; `go.py`, `--release` | The model learned "a skeleton with fingers stands". By eye the mannequin's failures are standing still (jump, kick, dodge, swim). **The cure is in the data: every performance also on other kinds of skeleton** (with and without fingers, with and without a floor bone), which the cache builder could do before the release recipe turned it off |
+| The same question on the mannequin with its fingers taken off, and without its floor bone | `t2mf-p5/skeleton-size/result.json` (L0, 8 GPU minutes, same sentences, seeds and rules). As it is: 124 of 207 tries (60%), 48 of 69 requests. Without fingers: 142 (69%), 55. **Without fingers and without the floor bone: 155 (75%), 63 of 69 requests (91%).** Floor bone gone, fingers kept: 139 (67%), 55. Jump goes from 1 to 11 of 12 and a kick from 2 to 11 when the fingers go; the side step from 0 to 12 of 12 when the floor bone goes. Sit and crouch lose the passes the faulty rule gave them (12 to 8, 6 to 3) | **The sampler works on the body without fingers and floor bone and hands the motion back to the whole skeleton, fingers at rest. No training.** A stranger's skeleton then stands with the others (90 to 96%). The data cure still goes into the release run, so that the model does not lean on the trick. Still weak on that body: a downward strike 3 of 12, a hit reaction 0 of 9, a jog 5 of 12 |
+| **14 of people's 36 actions have never been judged**, and they hold what a game needs: block, dodge, cast, shoot, shoot a bow, throw, pick up, climb, crawl, dance, gesture, roar, stand up, swim. One try of each, looked at: ten show the action, dodge and swim stand still, block and climb do not show it | the reviewer's sheets, `scratchpad/look` | The 87% is a score of 22 actions. Rules or the picture judge for the 14, and the model card names what was never judged |
+| **Exam rules can be passed by a clip that shows nothing.** A body that never moves passes a creature's walk forward (four of five families) and, on the mannequin, sit and crouch (the rule reads the height of a bone that sits on the floor). One degree of noise a frame on a still body passes thrust, punch, kick and claw on all four people's skeletons; four degrees add strike, run and walking on the spot. T2's samples shake | `scratchpad/verify_b.py`, `verify_c.py` | Each rule must fail five empty clips (still, shaking a little, shaking more, sliding, spinning) before it is used. Heights are read from the body's own standing pose, not from a ground at zero. All saved exams are judged again; no GPU |
+| The rules err the other way too. Of 12 failing people's clips looked at, four show the action (a walk, a sit, a jog, a wave). All 16 passing clips looked at show it | the same sheets | The picture judge is checked first on real clips, then used as the second opinion on a sample of every exam |
+| **Twelve creature tries are about four.** The sampler's noise depends on the seed and the bone count, and a family's three bodies share the count: the same seed on another body agrees in 93% of the mixed cases, another seed in 47%. Between the reference and its control 44 tries were gained and 50 lost | `coverage-creatures.json` of both | The creature score's chance band is about 40 tries wide, not 10. The action token (451) and early guidance (482) were inside it. No creature claim rests on "new bodies do as well" |
+| **"Pass" meant three things.** People's 241 of 276 (87%) is "any of three tries". Two of three is 215 (78%). A single try passes 613 of 828 (74%). The "146 of 156" for new wording is any of three; that exam's own count is 125, and its 156 sentences are 75 different ones on four skeletons | recomputed from the exam files | One definition everywhere: **a request is answered when one of three tries passes, and the share of single tries is given beside it** |
+| The exam judges the raw sample; the product judges the clip after its feet are planted and it is settled | `exam_coverage.py`; `animate.py` | The exam judges what is delivered |
+| The two runs that predict the clean motion (5 hours) train on the captions with the wrong turn sides, so neither could be released, and what they would cure (shake) is already cured in delivery. The 130,000-step run (7 hours) is known to add 5 of 156 sentences through the reader | queue of 22 December; section 2A | Taken out of the queue. Clean prediction gets a 10,000-step try beside the reference's own 10,000-step checkpoint (30 minutes), and is used in the release run only if the shake halves there |
+
+### T3: what was found
+
+- The product never calls it. Its one job would be to judge where no rule exists, which is where T2 is not offered today.
+- Its short runs did not meet their lines (pick at 75%, action named on 85% of real clips: 70% and 81%), so by this
+  plan's own rule the three 30,000-step runs (6 hours) had not earned their place. **Taken out of the queue.**
+- "63% against 57% on cells it never trained on" (this morning) is not evidence. The 160 cases pool five versions of
+  one T2 that agree in 75% of tries, so they are about 32 cases, and the 6 points are under one standard error. Its
+  training tries also come from the same T2 and the same sentences as the test. The claim is withdrawn.
+- What it does well is unchanged: it finds damaged motion on any skeleton (AUROC 0.94 on damaged copies of real clips)
+  and names the action of 81% of real clips. Nobody has yet tried it on real faults: T2's tries outside the movement
+  band, and motion carried to a skeleton it does not fit.
+
+**Decision.** No T3 training until it has a job it is shown to do. Two short tests decide: the picture judge on real
+clips (queued; if it passes, it judges unruled actions in the product, and T3 does not need to), and T3's
+sound-movement output on real faults (GPU minutes). T3 is then released as what it is: a checker that scores a clip,
+marks the joint and frame that pops, and names the action, with a command.
+
+### T1: what was found
+
+- **31 of the 37 characters scored pass. The line was 36 of 40 and at most 34 can still pass, so the line is missed.** It never took more than 0.6% of a body, and at least 84% of what it took was the item, so it does no harm where it is wrong. The six: two shields half found (69 and 67% of the character's items), a club the generator made in three pieces (59%), a dagger at 88%, and a lance and a long mace answered "not sure" (safe: the product keeps its old guess). Passed: 7 of 7 swords, 6 of 6 staffs, 3 of 4 daggers, 3 of 4 spears and lances, 4 of 4 axes, the hammer, both bows, 1 of 3 sword-and-shield, and all 4 who hold nothing. Three are open: one lost its shins when it was made, and two got no mesh and are being made again (`teacher/score.py`, `truth/marks.json`)**
+- Both misses are a shield of which the finder took the half that faces the front. A staff, sword, axe, spear, hammer,
+  dagger or bow has not been missed once. The cure to try is a graph cut on the mesh after the vote (section 6 lists it),
+  built on the old characters and then confirmed on shield characters made fresh, because the 40 have now been looked at.
+- The test itself had three faults this morning, all in the study's script and none in the product: it stopped on
+  nine characters whose colours are stored as a texture, it read a broken leftover mesh for one character, and it could
+  not pass a character who holds nothing. All were fixed before a score was read. The answer key for characters 15 to
+  40 was marked before their answers were opened.
+- **There is no trained T1 to upload.** The product's answer is a pipeline of two models that are not ours. The 113
+  characters on disk are too few and too alike to teach a student (40 of them are the test). So "T1" on Hugging Face
+  is either the finder as a tool (code, a command, the test's result), or a student trained on about 300 newly made
+  characters (about 45 GPU hours to make and label). The plan takes the first; the second is the owner's call.
+
+### Release: what a stranger needs before any of this is useful
+
+| Model | Missing | Kind of work |
+| --- | --- | --- |
+| **T2** | A way in for a person's own skeleton (BVH or GLB; today only the Forge's own JSON), and BVH or a skinned GLB out. The small reader inside the bundle and reachable from the command. The CLIP module in the `motion` extra. `movement_band.json` in the package (without it settling silently does nothing). Fingers given their rest pose when the model was not asked for them. A model card with the score by skeleton and the actions never judged | builder, CPU |
+| **T3** | A command that scores a clip. Weights and the statistics it needs as one portable folder. A threshold with its false-alarm rate | builder, CPU |
+| **T1** | The finder's command with its two models named and where to get them, the test's result, and what it misses | builder, CPU |
+
+### What is no longer planned, and why
+
+A text encoder from scratch (R6): the reader in front of T2 lifts new wording from 46% to 73 to 80% (two of three
+tries), so the reader ships with T2 and the encoder stays. More sampler settings, more weighting pilots, the action
+token: four changes in a row inside the band. The long run as a goal: one release run, as long as its own checkpoints
+say is worth it, on the data that passed.
+
 ## 3. How every change is tried: short first
 
 No run over two hours starts unless the change has passed the two shorter steps before it.
@@ -194,6 +287,16 @@ Rules for reading a result:
 6. **The typical score, never the best, and a failed try is kept.**
 7. **A person's eyes outrank a rule.** A rule says the body did the action. It does not say the clip is good. Where the
    picture judge and the rule disagree, the sheet is looked at and the wrong one is fixed.
+8. **A rule is tried on empty clips before it judges** (22 December). A body that never moves, one that shakes by one and by four degrees a frame,
+   one that slides and one that spins must each fail it (standing idle may pass the first). Heights are read from the body's own standing
+   pose, never from a ground at zero or from a bone that sits on the floor.
+9. **The exam judges what is delivered**: feet planted and settled, as the product does before it judges.
+10. **"Pass" has one meaning.** A request is answered when one of three tries passes, and the share of single tries stands beside it.
+11. **Every score is given by skeleton.** The stand-alone score is the one on the skeleton with fingers; the product's score is the one on its 21 bones.
+12. **Tries that share their noise count once.** Bodies of one family with the same seed are one draw. The chance band is read from the tries that
+    flip between a run and its control (creatures: about 20 tries each way, of 696).
+13. **A judge is tested on tries of a model and of sentences it did not train on**, and versions of one model pooled together count once.
+14. **The reviewer looks.** Every exam report carries twenty passing and twenty failing clips drawn at random, and says for how many the eye agrees.
 
 ## 4. T2: text to motion
 
@@ -353,6 +456,22 @@ licence is Meta's own (not Apache or MIT; it travels with any redistribution).
 - One action list, one set of exam rigs and one set of reserved sentences serve all of it.
 
 ## 8. Order, GPU time and dates
+
+**Timetable of 22 December 15:30** (after the full re-evaluation, section 2C). It replaces the tables below it, which are kept as the
+record. Taken out of the queue because nothing had earned them: the two clean-motion runs with their exams (6 hours), T3's new tries and three
+30,000-step runs (7), the 130,000-step run with its exams (8.5), and four exams of older runs (1). The entries are kept in
+`m4-queue/p5_jobs.removed-20261222-reeval.json`.
+
+| When | GPU | GPU hours | Without the GPU (same time) | Section |
+| --- | --- | --- | --- | --- |
+| **22 Dec**, to about 18:00 | T1's two remade characters and their answers (0.3). The open requests through the 9B (0.3) and the walking styles sheet (0.1). The reference on the exam that asks as the product does, people and creatures (0.5). The picture judge on real clips, two models (0.7). Two half-hour gaps for the owner's other session | 1.9 | **The exam rules repaired** against the five empty clips, heights from the body's own stand, the exam judging what is delivered; every saved exam judged again and the numbers restated | 2C, 3A |
+| evening | T1: twelve characters made fresh for the kinds that failed, and the finder on them (1.9). The product's own four clips on the 21-bone skeleton for each character type and held item (0.2). T3's sound-movement output on real faults (0.2). The 14 unjudged actions, by the picture judge if it passed (0.3) | 2.6 | T1's graph cut, built on the old characters. The sampler on the core body, with fingers handed their rest pose. The drawing that cuts bodies off | 2C, 6 |
+| **Night 22 to 23** | The data with every people's performance on other kinds of skeleton: 8,000 steps beside a control, both examined by skeleton (1.2). Clean prediction: 10,000 steps beside the reference's own 10,000-step checkpoint (0.7). **Nothing else: the GPU is idle for the rest of the night on purpose.** No long run has earned it | 1.9 | The cache with skeleton copies (CPU, started in the evening) | 2C, 4.3 |
+| **23 Dec** | The release run of T2: corrected captions, the data and the target that passed, 40,000 steps, longer only if its own checkpoints say so (2 to 4), its exams (0.8). Confirmation once: reserved sentences, a fresh open set, new bodies (1). One character made live with the finder on (0.3) | 4 to 6 | Release work (section 2C): a person's own skeleton in, BVH and GLB out, the reader and the movement band in the bundle, T3's command, three model cards. The owner's look at about 40 clips | 4.6, 3A |
+| | **Still to run** | **about 10 to 12** | | |
+
+**The queue is held since 15:13 on 22 December** (the owner saw the card at 600 W; the training log of that day has the cause). The times above start when
+every job holds a power ceiling at every moment. Used by 22 December 15:10: 22.5 hours. With 10 to 12 more that is 33 to 35 of the 45 to 50 planned; the plan of 21 December would have reached 48.
 
 **Timetable of 21 December 22:40** (after the reach check, section 2B). It replaces the table below it, which is kept
 as the record. The GPU runs back to back. Times are estimates from measured runs.
