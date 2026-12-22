@@ -245,7 +245,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `tone light L contrast C color S [within FRACTION]` | The range drawn paint is held to. Paint inside it is left alone, paint outside is moved to its edge. |
 | `glow #RRGGBB [strength N] [reach N]` | Paint of this colour gives light of its own, such as embers and eyes |
 | `trail #RRGGBB [seconds S] [strength N]` | The streak a blade leaves in the air on the sprites of an attack. It follows the weapon's own path in every direction and shows only while the blade is fast. |
-| `sculpt PART METRES "WORDS" [seed N] [grip FRACTION] [roll DEGREES] [deep METRES]` | The look and real size of a part. `grip` is where the hand holds it, from its lower end. `roll` turns it about its length. `deep` cuts off what lies further behind its front. |
+| `sculpt PART METRES "WORDS" [seed N] [grip FRACTION] [roll DEGREES] [deep METRES]` | The look of a part and its real height, or its length if it is held. `grip` is where the hand holds it, from its lower end. `roll` turns it about its length. `deep` cuts off what lies further behind its front. |
 | `base PART "WORDS" [seed N] [keep F]` | The part's drawing starts from this one instead of from nothing, and `keep` is how much of it stays (0.25 if left out). Soldiers of one army get the same build, their shields the same crest. `METRES` is then the size of the base, so what is drawn lower is lower. |
 | `base PART from "FILE" [keep F]` | The same, with the words and seed of that part in another program. A gate and its ruin stay one building. |
 | `must PART "FACT"` | What a drawing of this part has to show, in one plain sentence that can be answered with yes or no. `sculpt --review` asks. |
@@ -269,7 +269,7 @@ A set piece gets the same treatment from the height of the program's `camera`, o
 
 The words of a set piece ask for no side, so some come drawn from a corner or from a little above. The model stands straight anyway. `sculpt` looks for the turn and height from which the model looks most like its drawing, notes them as `drawn_from` in `geometry.json` with the share of the outline that fits, and the paint is put on from there.
 
-A drawing from the front does not say how far a building goes back either, and the model guesses. A gate drawn between two towers came back as a whole castle with four. `deep 1.5` keeps a metre and a half.
+A drawing from the front does not say how far a building goes back either, and the model guesses. A gate drawn between two towers came back as a whole castle with four. `deep 1.5` keeps a metre and a half, or more where the front shows something further back, such as a wall between two towers.
 
 A body is drawn from the front and the back in one picture. The front view becomes geometry. Its joints are measured from cross-sections of the A-pose, which also works for goblins, ogres and closed helmets, and the volume solver binds it to the kit's skeleton. The drawings themselves are the texture. Sides that neither drawing shows take the colours around them.
 

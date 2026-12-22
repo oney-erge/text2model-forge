@@ -428,6 +428,8 @@ def test_drawings_are_reused_until_their_words_change(tmp_path, monkeypatch):
     tries = sculpting.sculpt(other, tmp_path, parts=["body"], tries=2)["parts"]["body"]["tries"]
     assert list(tries) == ["3", "4"] and len(FakeComfy.calls) == 3
     assert (tmp_path / "body" / "front.png").read_bytes() == before
+    with pytest.raises(ValueError, match="only draws"):
+        sculpting.sculpt(other, tmp_path, parts=["body"], tries=2, review=True)
     with pytest.raises(ValueError, match="no sculpt or picture line for head"):
         sculpting.sculpt(squire, tmp_path, parts=["head"])
 

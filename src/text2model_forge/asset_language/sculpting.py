@@ -753,6 +753,8 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
         raise ValueError(f"no sculpt or picture line for {', '.join(sorted(unknown))}")
     if not chosen:
         raise ValueError('add a line such as: sculpt body 1.8 "what it looks like"')
+    if tries and review:
+        raise ValueError("--tries only draws, for you to choose from. Leave it out to have the drawing reviewed and modelled")
     settings = resolve_settings()
     out = out.resolve()
     report = {"schema_version": 1, "revision": program.revision, "asset": program.asset, "review_required": True, "parts": {}}

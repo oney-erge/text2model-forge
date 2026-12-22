@@ -53,6 +53,8 @@ period, minor versions may change experimental worker and UI contracts.
 - **Faster models on a small card.** The TripoSG worker keeps one model on the card at a time and follows the surface
   instead of searching around it. Finding the surface of a body takes 7 to 10 seconds instead of 32 to 266, the worker
   needs 3.5 GB of free memory instead of 5.4, and the meshes are the same.
+- `deep` on a `sculpt` line cuts off only what the front view does not show. It used to take the wall between two towers
+  with it. `program sculpt --tries N --review` is refused with a reason, because tries are only drawn.
 - **The picture fits the figure.** `camera ELEVATION PIXELS` needs no size any more, and a set can share the line.
 - **Sheets of half the size.** Every frame has a cell and a ground point of its own, so a wide swing costs no memory in the
   frames beside it. `sprites.json` lists them under `cells` and has `schema_version` 2.

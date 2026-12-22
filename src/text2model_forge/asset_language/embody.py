@@ -334,6 +334,7 @@ def _weights(vertices, faces, joints: Joints, bind, resolution=128):
 # Scene
 
 
+GLIMPSE = 0.02  # as much of a front view may be lost to a cut: a far wall seen between two battlements
 TURNS = {"front": 0, "back": 180, "left": 90, "right": -90}  # drawings of a part, and how far around it the camera stood
 
 
@@ -342,15 +343,26 @@ def depth(spec: Sculpt) -> float | None:
     return round(spec.deep / spec.size, 4) if spec.deep else None
 
 
+def _behind(vertices, faces, deep: float) -> float:
+    """Where to cut a part off: `deep` heights behind its front, or behind everything the front shows if that is further back.
+    A wall between two towers stands back from them and is still the middle of the gate."""
+    from .appearance_audit import _first_hit
+
+    low, high = vertices.min(axis=0), vertices.max(axis=0)
+    height = high[1] - low[1]
+    spots = (vertices[:, :2] - low[:2]) * 127 / height
+    seen, _, _ = _first_hit(spots, vertices[:, 2], faces, (128, int(spots[:, 0].max()) + 1))
+    return min(high[2] - deep * height, float(np.quantile(seen[np.isfinite(seen)], GLIMPSE)))
+
+
 def _part(folder: Path, tone=None, deep: float | None = None):
-    """A part with its paint. What lies further than `deep` heights behind its front is cut away, in a straight line."""
+    """A part with its paint. What lies further back than `deep` says is cut away, in a straight line."""
     whole, faces = _load(folder / "mesh.glb")
     if deep is None:
         return whole, faces, _painted(folder, whole, faces, tone)
     from trimesh.intersections import slice_faces_plane
 
-    behind = whole[:, 2].max() - deep * np.ptp(whole[:, 1])
-    vertices, faces, _ = slice_faces_plane(whole, faces, plane_normal=(0, 0, 1), plane_origin=(0, 0, behind))
+    vertices, faces, _ = slice_faces_plane(whole, faces, plane_normal=(0, 0, 1), plane_origin=(0, 0, _behind(whole, faces, deep)))
     return vertices, faces, _painted(folder, vertices, faces, tone, whole, deep)
 
 

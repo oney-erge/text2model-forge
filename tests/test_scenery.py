@@ -263,6 +263,14 @@ def test_a_building_is_cut_off_behind_its_front(art):
     assert depth(cut) == pytest.approx([1, 2, 0.4], abs=0.01)
 
 
+def test_a_cut_keeps_what_the_front_shows(tmp_path):
+    """A gate: two towers, the wall between them half a metre back, and a keep behind everything."""
+    boxes = {"tower": ((0.5, 2, 0.6), (-0.75, 1, 0)), "other": ((0.5, 2, 0.6), (0.75, 1, 0)), "wall": ((1, 1.5, 0.2), (0, 0.75, -0.3)), "keep": ((1, 1.5, 1), (0, 0.75, -1.5))}
+    gate = trimesh.util.concatenate([trimesh.creation.box(size, trimesh.transformations.translation_matrix(at)) for size, at in boxes.values()])
+    cut = lambda deep: embody._behind(gate.vertices, gate.faces, deep / 2)  # noqa: E731
+    assert cut(0.1) == pytest.approx(-0.2) and cut(0.6) == pytest.approx(-0.3) and cut(5) == pytest.approx(-4.7)
+
+
 @pytest.mark.parametrize(("change", "message"), [
     (("picture road surface 4 \"Dirt\" seed 4\n", ""), "both the ground and the road"),
     (("place hut", "place road"), "fixed place in the kit"),
