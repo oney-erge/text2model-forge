@@ -328,6 +328,24 @@ def test_ground_painted_under_the_feet_is_cut_away():
     assert (np.asarray(bare)[350, 90, :3] == (40, 90, 50)).all()
 
 
+def test_the_shadow_of_a_spear_is_not_part_of_it():
+    """The darkest part of a cast shadow stayed beside the foot of a spear and became a hook."""
+    screen, size = (36, 122, 56), (300, 600)
+    drawing = Image.new("RGB", size, screen)
+    draw = ImageDraw.Draw(drawing)
+    for step in range(100):  # from almost black at the foot to a light shade
+        shade = tuple(round(c * (0.04 + 0.6 * step / 100)) for c in screen)
+        draw.rectangle((150 + step, 548 - step // 3, 151 + step, 560 - step // 3), fill=shade)
+    draw.rectangle((140, 20, 160, 560), fill=(120, 84, 50))
+    draw.rectangle((140, 200, 160, 260), fill=(2, 7, 3))  # a band of black leather
+    # A key finds the light part of the shadow.
+    solid = np.abs(np.asarray(drawing).astype(int) - screen).max(axis=2) > 80
+    cutout = Image.fromarray(np.dstack([np.asarray(drawing), 255 * solid.astype(np.uint8)]))
+    assert np.asarray(cutout)[555, 164, 3] == 255
+    bare = np.asarray(sculpting.without_shadow(cutout, drawing))[:, :, 3] > 0
+    assert not bare[:, 165:].any() and bare[20:560, 142:159].all()
+
+
 def test_a_drawn_bow_loses_its_string_and_arrow():
     view = Image.new("RGBA", (400, 800), (255, 255, 255, 0))
     draw = ImageDraw.Draw(view)
@@ -343,6 +361,21 @@ def test_a_drawn_bow_loses_its_string_and_arrow():
     assert abs(bare.sum() / wood - 1) < 0.1
     words, _ = sculpting.prompt(parse(BOWMAN), parse(BOWMAN).parts[2])
     assert "string on the right" in words and "no arrow" in words
+
+
+def test_the_string_meets_both_tips_of_a_bow_that_curves_sideways(tmp_path):
+    """The geometry of a side view curved the limbs out of their plane, so the string hung in the air beside them."""
+    stave = trimesh.creation.box((0.05, 1.0, 0.04))
+    for _ in range(4):
+        stave = stave.subdivide()
+    along = stave.vertices[:, 1] * 2
+    stave.vertices += np.column_stack([0.2 * along**2, np.zeros(len(along)), 0.1 * along**2 + 0.02 * along])
+    stave.export(tmp_path / "mesh.glb")
+    silhouette(stave, STEEL).save(tmp_path / "front.png")
+    points, _ = embody._bow(tmp_path)
+    y, z = embody.folk.BOW_TIP
+    for end in ((0, y, z), (0, -y, z), (0, 0, 0)):
+        assert np.linalg.norm(points - end, axis=1).min() < 0.03
 
 
 def test_a_weapon_drawn_upside_down_is_turned():
@@ -651,6 +684,23 @@ def test_a_crumb_that_floats_beside_a_pike_does_not_move_it(tmp_path):
     trimesh.util.concatenate([pike, langet, crumb]).export(tmp_path / "mesh.glb")
     vertices, faces = embody._load(tmp_path / "mesh.glb")
     assert np.ptp(vertices, axis=0) == pytest.approx([0.08, 2, 0.04], abs=1e-6) and len(faces) == len(pike.faces) + len(langet.faces)
+
+
+def test_a_hook_in_the_air_behind_a_shield_is_not_part_of_it(tmp_path):
+    """The reconstruction left a bent rod behind a shield that no drawing shows. A strap on its back stays, and so does a stud in front of it."""
+    def block(size, at):
+        box = trimesh.creation.box(size).subdivide().subdivide()
+        box.apply_translation(at)
+        return box
+
+    board = block((0.6, 1, 0.04), (0, 0, 0))
+    strap, stud, hook = block((0.1, 0.2, 0.02), (0, 0, -0.04)), block((0.1, 0.1, 0.02), (0, 0.2, 0.09)), block((0.1, 0.1, 0.02), (0, -0.2, -0.09))
+    whole = trimesh.util.concatenate([board, strap, stud, hook])
+    whole.export(tmp_path / "mesh.glb")
+    assert len(embody._load(tmp_path / "mesh.glb")[1]) == len(whole.faces)
+    silhouette(whole, STEEL).save(tmp_path / "front.png")
+    vertices, faces = embody._load(tmp_path / "mesh.glb")
+    assert (vertices[:, 2].min(), vertices[:, 2].max()) == pytest.approx((-0.05, 0.1)) and len(faces) == 3 * len(board.faces)
 
 
 def test_dust_beside_a_lamp_does_not_widen_its_drawing():

@@ -90,6 +90,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** a crumb ten centimetres long floated in front of a pike. It counted as part of the outline that the grip is measured from, so the pike hung 25 cm beside both hands in every frame.
 - **Done:** a loose piece that is further from the rest than it is long is dropped. Separate pieces that belong together, such as the plates of a shield or two gravestones, lie closer than that. Code: `_belonging` in `embody.py`. Test: `test_sculpted_fighter.py`.
+- **Found later and fixed:** a bent rod hung in the air behind a shield. It was longer than its distance to the board, so the first rule kept it. A loose piece now also has to touch the thing or be seen in one of its drawings. Test: `test_a_hook_in_the_air_behind_a_shield_is_not_part_of_it`.
 
 ### G37. Dust beside a drawing squeezed its paint
 
@@ -208,6 +209,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** a bow always came with a string and an arrow, whatever the words said. Asking for "a bare stave" or "a crescent of wood" gave horns and scythes. A "tower shield" came with a tower, and some shields came with a warrior behind them. The drawing model takes no negative prompt.
 - **Done:** a `recurve` part is drawn as an ordinary bow. `without_lines` then removes everything thinner than a stave, and the kit adds its own string and arrow, which move.
+- **Found later and fixed:** the geometry of a side view curved the limbs up to 9 cm out of their plane, so the string hung in the air beside both tips and the grip lay next to the fist. A bow lies in one plane, so the fit now takes this bend out. A test holds both tips and the grip to the string and the fist.
 - **Done later:** one line in a shared file, `must all "FACT"`, asks the local reviewer about every drawing of a set. A cart track through a graveyard had come out as asphalt with yellow lines. Asked whether everything in it could exist in the Middle Ages or in a fantasy tale, a 4B model refused that drawing and passed ten good ones. Asked whether a drawing "belongs to dark medieval fantasy" it was unsure about seven of the ten, and "free of anything modern" refused four good ones. So the fact has to name what is allowed. Test: `test_set_consistency.py`.
 - **Still open:** the general form is choosing one object out of a drawing by name. A local segmentation model could cut out "the shield" and drop the rest. Until then, describe the look and avoid names that carry a scene with them.
 
@@ -284,6 +286,15 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** 39 items for an inventory were drawn as `picture ... object`. Swords pointed down or came back as thin needles, a dark patch of their shadow hung on the tip, and a burning staff stood in front of an olive disc: the light of the fire on the green screen, too far from green for the key. Everything stood upright and left most of a square tile empty. Each game would have needed a script of its own for this.
 - **Done:** an object gets the checks a held weapon always had when its part names a shape. Its cutout leaves the painted shadow behind. Light and shade on the backdrop are found by what they have in common and not by their color: they fade in without an edge, and a painted object has one. The first version of this also ate a dark sleeve and a cloak, whose even cloth touched the cut in one pixel. Now a patch only counts as backdrop if most of it was cut away already. `turn DEGREES` leans the finished object. Tests: `test_an_object_is_cut_out_ready_to_show`, `test_firelight_on_the_backdrop_does_not_become_a_disc`.
 - **Still open:** glow seen through a closed frame, such as the bars of a lantern, stays. Drawings of bodies and held things still use the older test for a glow by its hue.
+
+### G46. A cast shadow became a hook beside the foot of a weapon
+
+**Status: Closed for held things.**
+
+- **Seen:** things that are drawn standing cast a shadow on the backdrop. Right under them it is almost black, so the key does not find it. On 6 of 35 weapons and shields this rest stayed in the cutout and was modelled with the weapon. A spear became so much wider by it that its paint no longer fitted, and the figure was refused.
+- **Done:** a shadow is the backdrop times something less than one. How closely the backdrop of a drawing follows this rule is measured on that drawing, so no color is named. A patch of black steel follows it too, but it borders the object more than the backdrop, and a black band around a haft holds two larger pieces together. Both stay. Code: `without_shadow` in `sculpting.py`. Test: `test_the_shadow_of_a_spear_is_not_part_of_it`.
+- **Checked** by eye on 35 weapons and shields: every cast shadow goes, and the largest thing lost otherwise is a dark line along the edge of an axe.
+- **Still open:** scenery keeps the older rules, because black twigs and arrows in a wall look the same as a shadow to this one. Words such as "floating upright in the air" avoid most shadows from the start.
 
 ### G35. Set pieces had no paint where the camera looks
 

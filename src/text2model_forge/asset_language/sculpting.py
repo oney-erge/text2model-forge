@@ -44,7 +44,7 @@ from .program import Picture, Piece, Program
 from .projected_paint import look, viewpoint
 
 SIDES = 1  # raise it when the sides of a body would come out differently
-CUTTING = 8  # raise it when a drawing would be cut out differently, so kept drawings are cut again
+CUTTING = 9  # raise it when a drawing would be cut out differently, so kept drawings are cut again
 STYLE = "Hand-painted game art with large simple shapes and a strong silhouette."
 # The two views a body sheet can show, in the words of its prompt.
 SHEETS = {
@@ -248,6 +248,42 @@ def without_glow(cutout: Image.Image, drawing: Image.Image, step: float = 3.0) -
     return Image.fromarray(pixels)
 
 
+def without_shadow(cutout: Image.Image, drawing: Image.Image) -> Image.Image:
+    """Take away what the cutter leaves of a cast shadow. Right under a spear it is almost black, so no key finds it, and it became
+    a hook in the air beside the shaft.
+
+    A shadow is the backdrop times something less than one, whatever that comes to. How closely it follows this is measured on the
+    backdrop of the same drawing. Black steel follows it too, but such a patch borders the object more than the backdrop."""
+    from scipy.ndimage import binary_dilation, gaussian_filter, label
+
+    pixels = np.asarray(cutout.convert("RGBA")).copy()
+    away = pixels[:, :, 3] < 128
+    if not away.any():
+        return cutout
+    calm = gaussian_filter(np.asarray(drawing.convert("RGB"), np.float32), (1.2, 1.2, 0))
+    screen = np.median(calm[away], axis=0)
+    light = calm @ screen / (screen @ screen)
+    off = np.linalg.norm(calm - light[:, :, None] * screen, axis=2)
+    shade = (light <= 1) & (off <= np.quantile(off[away], 0.995)) & ~away
+    marks, count = label(shade, np.ones((3, 3)))
+    # Every pixel side where a patch ends: which patch, and where the pixel beyond it is.
+    where = np.arange(marks.size).reshape(marks.shape)
+    sides = [(marks[here][rim], where[there][rim]) for one, two in ((np.s_[1:], np.s_[:-1]), (np.s_[:, 1:], np.s_[:, :-1]))
+             for here, there in ((one, two), (two, one)) for rim in [shade[here] & ~shade[there]]]
+    patch, beyond = (np.concatenate(ends) for ends in zip(*sides))
+    shadow = np.bincount(patch, np.where(away.ravel()[beyond], 1, -1), minlength=count + 1) > 0
+    # A black band around a haft faces the backdrop on both sides as well, but it holds two larger pieces together.
+    rest, _ = label(~away & ~shadow[marks], np.ones((3, 3)))
+    larger = np.bincount(rest.ravel())[rest.ravel()[beyond]] > np.bincount(marks.ravel())[patch]
+    ends = np.unique(np.column_stack([patch, rest.ravel()[beyond]])[larger & (rest.ravel()[beyond] > 0)], axis=0)
+    shadow &= np.bincount(ends[:, 0], minlength=count + 1) < 2
+    gone = shadow[marks]
+    # The soft rim of the shadow goes with it, the object's own edge stays.
+    gone |= binary_dilation(gone, iterations=2) & away
+    pixels[gone] = (255, 255, 255, 0)
+    return Image.fromarray(pixels)
+
+
 def without_spill(view: Image.Image, key: str) -> Image.Image:
     """Take the light of the backdrop off the subject. A tree on a magenta screen comes back with magenta leaves deep in its crown.
 
@@ -365,9 +401,10 @@ def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = 
     `own` says that the subject itself has the backdrop's color. A `picture` is shown as it is cut, so it leaves its glow and its shadow behind and leans as asked."""
     metrics = make_chroma_alpha(source, out / "cutout.png", key=key)
     with Image.open(out / "cutout.png") as image:
-        if picture:
+        # Bodies lose their shadow with the ground under their feet, and scenery has black twigs and arrows that a shadow looks like.
+        if picture or shape:
             with Image.open(source) as drawing:
-                image = without_glow(image, drawing)
+                image = (without_glow if picture else without_shadow)(image, drawing)
         parts = [_trim(close_gaps(p, key)) for p in figures(image, len(views))]
     if len(views) > 1 or picture:
         parts = [clear_floor(p, key) for p in parts]

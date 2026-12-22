@@ -24,7 +24,7 @@ from .armour import STEEL
 from .folk import Build
 from .kit_mesh import Scene
 from .program import Piece, Program, Sculpt
-from .projected_paint import paint, paint_mesh
+from .projected_paint import paint, paint_mesh, turned
 from .rig_import import BASIS
 from .skin_import import solve_weights
 from .toning import hold
@@ -70,18 +70,34 @@ def _load(path: Path):
 
     edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]]])
     _, label = connected_components(coo_matrix((np.ones(len(edges)), edges.T), shape=(len(vertices),) * 2), directed=False)
-    size = np.bincount(label)
-    keep = np.isin(label, _belonging(vertices, label, size))
+    keep = np.isin(label, _belonging(vertices, faces, label, _drawn(path.parent, vertices, faces)))
     faces = faces[keep[faces].all(axis=1)]
     used, inverse = np.unique(faces, return_inverse=True)
     return vertices[used], inverse.reshape(-1, 3)
 
 
-def _belonging(vertices, label, size):
+def _drawn(folder: Path, vertices, faces):
+    """Which points the drawings of a part show. All of them if there is no drawing."""
+    from .appearance_audit import _first_hit
+
+    turns = [turn for name, turn in TURNS.items() if (folder / f"{name}.png").is_file()]
+    shown = np.full(len(vertices), not turns)
+    for turn in turns:
+        seen = turned(vertices, turn)
+        spots = (seen[:, :2] - seen[:, :2].min(axis=0)) * 255 / np.ptp(seen[:, :2], axis=0).max()
+        ids = _first_hit(spots, seen[:, 2], faces, (256, 256))[1]
+        shown[faces[ids[ids >= 0]]] = True
+    return shown
+
+
+def _belonging(vertices, faces, label, drawn):
     """The pieces that are part of the thing. A small one that floats further away than it is long is not, and it would move
-    the thing out of the hand, which is placed by its outline."""
+    the thing out of the hand, which is placed by its outline. Neither is one that touches nothing and that no drawing shows,
+    such as a hook in the air behind a shield."""
     from scipy.spatial import cKDTree
 
+    size = np.bincount(label)
+    touch = np.median(np.linalg.norm(vertices[faces[:, 0]] - vertices[faces[:, 1]], axis=1))
     order = np.argsort(-size)
     kept = [order[0]]
     for piece in order[1:]:
@@ -89,7 +105,7 @@ def _belonging(vertices, label, size):
             break
         own = vertices[label == piece]
         gap = cKDTree(vertices[np.isin(label, kept)]).query(own)[0].min()
-        if gap < np.linalg.norm(np.ptp(own, axis=0)):
+        if gap < (np.linalg.norm(np.ptp(own, axis=0)) if drawn[label == piece].any() else touch):
             kept.append(piece)
     return kept
 
@@ -417,7 +433,9 @@ def _bow(folder: Path, tone=None):
     grip = np.abs(tall) < 0.1 * y
     back, belly = np.median(vertices[ends, 0]), np.median(vertices[grip, 0])
     deep = (vertices[:, 0] - belly) * z / (back - belly)
-    flat = (vertices[:, 2] - (low[2] + high[2]) / 2) * size
+    # A bow lies in one plane. The geometry of a side view often curves its limbs sideways, past the string and the fist.
+    flat = vertices[:, 2] * size
+    flat -= np.polyval(np.polyfit(tall, flat, 2), tall)
     v = np.column_stack([flat, tall, deep])
     if np.linalg.det(np.array([[0, 0, size], [0, size, 0], [z / (back - belly), 0, 0]])) < 0:
         coat = replace(coat, faces=coat.faces[:, ::-1])
