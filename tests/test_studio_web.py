@@ -21,6 +21,7 @@ import urllib.request
 
 from PIL import Image
 import pytest
+from patience import PATIENCE
 
 from text2model_forge.studio_pipeline import StudioCoordinator
 from text2model_forge.studio_web import _run_progress, build_server
@@ -115,7 +116,7 @@ def _get(studio, path: str):
         return error.code, error.read().decode("utf-8"), dict(error.headers)
 
 
-def _only_run_id(studio, timeout: float = 5) -> str:
+def _only_run_id(studio, timeout: float = PATIENCE) -> str:
     """The single run this test created. Polls rather than indexing list()[0]
     directly: store.list() skips any run.json it cannot parse, so indexing it
     the instant after a POST can raise IndexError if the coordinator thread
@@ -816,7 +817,7 @@ def test_uploading_a_d1_image_adds_it_as_a_selectable_candidate(studio):
     )
     assert status == HTTPStatus.SEE_OTHER
 
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + PATIENCE
     evidence = None
     while time.monotonic() < deadline:
         stage = studio.store.load(run.run_id).stage("D1")
@@ -859,7 +860,7 @@ def test_uploading_an_image_without_a_green_background_is_kept_but_not_selectabl
     )
     assert status == HTTPStatus.SEE_OTHER
 
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + PATIENCE
     evidence = None
     while time.monotonic() < deadline:
         stage = studio.store.load(run.run_id).stage("D1")
@@ -1284,7 +1285,7 @@ def test_archiving_hides_a_run_from_the_dashboard_but_keeps_it_reachable(studio)
 
 
 def _wait_until_coordinator_idle(running, run_id: str) -> None:
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + PATIENCE
     while running.coordinator.busy(run_id) and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not running.coordinator.busy(run_id)

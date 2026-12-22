@@ -388,8 +388,9 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
   | Finishing and packing 64 sheets | 10 s | 5 s |
 
   The sheets have the same cells, pivots and contact points as before. Their colors differ by 0.7 of 255 on average. The old picture differs from one with eight times the samples by as much. `sprites.shadow_steps` went from 6 to 12, because light leaked through thin shadows in the deeper scene. `sprites.picture_pixels` limits the size of a picture. Eight directions of 960 by 960 pixels take about 1.8 GB on the card.
-- **Tried and left out:** Blender's Vulkan backend took 1 to 2 seconds for a picture. Fewer samples, smaller shadow maps and leaving out the compositor saved little.
-- **Still open:** Blender starts once for each program. A drawing or geometry job beside it can hold up the first picture for 15 to 45 seconds. Left and right views of a fighter without a shield could share frames. There are no normal maps and no shared atlas over several actions.
+- **Corrected later:** Blender's Vulkan backend was first left out because one picture took 1 to 2 seconds. That missed the time Blender needs to start and stop, see [G42](#g42-trying-a-small-change-took-minutes).
+- **Tried and left out:** fewer samples, smaller shadow maps and leaving out the compositor saved little.
+- **Still open:** Blender starts once for each program. Left and right views of a fighter without a shield could share frames. There are no normal maps and no shared atlas over several actions.
 
 ### G23. Two tests only passed on one machine
 
@@ -397,6 +398,27 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** `test_direct.py::test_walking_on_the_spot...` reads `~/t2mf-native`, so it failed on other machines.
 - **Done:** it still checks how the request is read everywhere, and skips the clip itself with a reason where the exported clips are missing. `test_learn_sources.py` compared a path with one person's home folder and now checks the part after it.
+
+### G42. Trying a small change took minutes
+
+**Status: Partly closed.**
+
+- **Seen:** most of the time between an edit and a look at the result was spent waiting. A set was painted from scratch each time, Blender rendered every action to show one, and the tests ran one after another.
+- **Done:** each step was timed and the slowest was changed first. None of this adds a cache, so nothing can be out of date.
+
+  | Measured on an RTX 3080 Laptop with 16 threads, 22 December 2026 | Before | After |
+  | --- | --- | --- |
+  | Build a battlefield with 40 trees, 6 lamps and drawn ground | 140 s | 28 to 35 s |
+  | Render it in Blender | 37 s | 9 s |
+  | Render one attack in eight directions | 73 s | 14 s |
+  | All tests, one after another and in 8 processes | about 20 min | 4 to 6 min |
+
+  - `program sprites` starts Blender with Vulkan and falls back to OpenGL (`sprites.graphics`). On this machine OpenGL took 45 to 65 seconds to start and stop in some runs, whatever was drawn. The pictures are the same to the eye: 0.1 to 0.3 of 255 apart on average.
+  - `--only SHEET` renders one action, writes a contact sheet `look.png` and names the rest under `missing`.
+  - Set pieces and ground are painted in threads. The colours of a surface point, the noise of the ground and the hold on a tone use faster arithmetic with the same result.
+  - `scripts/run_tests.py` spreads the tests over several processes, and `--changed` runs those a change can reach.
+- **Tests:** `test_program_sprites.py`, `test_run_tests.py`, `test_appearance_audit.py`.
+- **Still open:** Studio, the sprite baker and the review pictures start Blender on their own and still use OpenGL. A picture in Studio waits the same minute here. They need one shared place that starts Blender. `test_synth.py` alone takes 3 minutes, because it draws with matplotlib.
 
 ### G24. The skin importer needs a newer trimesh than the package allows
 

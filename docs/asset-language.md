@@ -322,6 +322,8 @@ python -m text2model_forge program sprites examples/asset-language/sculpt/sentin
 | `sheet NAME PHASE FRAMES FPS [loop]` | One action. A walk is drawn as one closed cycle from its middle. |
 | `contact FRAME` | The frame, counted from 0, on which the blow lands or the arrow leaves |
 
+While you work on one motion, add `--only attack` (it can be repeated). Only that action is rendered, and `look.png` shows it with one row for each direction and one column for each frame. `sprites.json` then names the other actions under `missing`, so a half-finished set is not mistaken for a whole one.
+
 A `light` line chooses the lamps: `day`, `overcast`, `dusk` or `night`, with an optional `strength`. Put it in the shared file, so figures and scenery stand in the same hour. The lamps are in `[sprites.light]` of `profiles/base.toml`.
 
 When a set of figures is done, compare them:

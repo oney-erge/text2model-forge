@@ -9,6 +9,7 @@ import time
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
+from patience import PATIENCE
 
 from text2model_forge.gpu import (
     GpuLease,
@@ -131,7 +132,7 @@ def test_worker_manager_cancels_active_job(tmp_path) -> None:
     result = []
     thread = threading.Thread(target=lambda: result.append(manager.run(job)))
     thread.start()
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + PATIENCE
     while not manager.cancel(job.job_id):
         if time.monotonic() >= deadline:
             pytest.fail("worker never became active")

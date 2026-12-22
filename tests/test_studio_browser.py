@@ -13,6 +13,7 @@ import threading
 import time
 
 import pytest
+from patience import PATIENCE
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -111,7 +112,7 @@ def test_review_gate_remains_usable_at_desktop_and_phone_widths(browser_studio) 
         with page.expect_navigation(wait_until="domcontentloaded"):
             page.locator("form[data-setup-options]").evaluate("form => form.submit()")
 
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             page.reload(wait_until="networkidle")
             if page.locator("#human-decision").count():

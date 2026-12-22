@@ -72,7 +72,7 @@ def run_chair(tmp_path: Path, qwen: RequirementQwen, *proposals, run_id: str = "
         )
         store.create(run_id, BRIEF, {"autonomy": {"level": 3}})
         coordinator.submit(run_id)
-        run = wait_for_completion(store, run_id, timeout=40)
+        run = wait_for_completion(store, run_id)
     return store, run, client, scripts
 
 

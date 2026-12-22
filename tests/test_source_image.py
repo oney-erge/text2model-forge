@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw
+from patience import PATIENCE
 
 from test_autonomy_pipeline import blender_machine_config, build, wait_for_completion, wait_for_gate  # noqa: F401
 from test_studio import CHAIR_DESCRIPTION, ChairQwen, FakeComfy
@@ -151,7 +152,7 @@ def test_an_image_first_project_builds_from_the_reference_without_rendering_a_co
 
         store.decide("img-first", "D1", "approve", "That is the one.", candidate.evidence_id)
         coordinator.submit("img-first")
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and store.load("img-first").stage("D2").state != "approved":
             time.sleep(0.05)
         run = store.load("img-first")

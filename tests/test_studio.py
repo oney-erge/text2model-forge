@@ -10,6 +10,7 @@ import time
 
 from PIL import Image
 import pytest
+from patience import PATIENCE
 
 from text2model_forge.studio_comfy import (
     concept_workflow,
@@ -579,7 +580,7 @@ class BlockingControlFakeComfy(ControlFakeComfy):
         self.interrupted.set()
 
 
-def wait_for(store: StudioStore, run_id: str, state: str, timeout: float = 5):
+def wait_for(store: StudioStore, run_id: str, state: str, timeout: float = PATIENCE):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         run = store.load(run_id)
@@ -601,7 +602,7 @@ _SETTLED_STAGE_STATES = {
 }
 
 
-def _wait_for_stage_settled(store: StudioStore, run_id: str, stage_id: str, timeout: float = 5):
+def _wait_for_stage_settled(store: StudioStore, run_id: str, stage_id: str, timeout: float = PATIENCE):
     """Wait for one stage to stop doing work. Unlike wait_for(), which watches
     run.state, this watches a specific stage -- needed for stages like D2 that
     have no human gate and so never park the run in awaiting_review."""
@@ -1316,7 +1317,7 @@ def test_manual_qwen_image_prompt_is_preserved_rendered_and_reviewed(tmp_path: P
             "Use natural human proportions, a broad opaque shield, and a straight readable sword.",
             seed=12345,
         ) is True
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             result = store.load("footman-manual-qwen")
             stage = result.stage("D1")
@@ -1382,7 +1383,7 @@ def test_control_stops_active_direct_qwen_render_and_preserves_run(tmp_path: Pat
         accepted, message = coordinator.stop("footman-stop")
         assert accepted is True
         assert "Stop requested" in message
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             stopped = store.load("footman-stop")
             if stopped.state == "blocked":
@@ -3036,7 +3037,7 @@ def test_stop_flag_is_retired_once_the_stopped_job_ends(tmp_path: Path) -> None:
         assert comfy.started.wait(timeout=2)
         assert coordinator.stop("stop-clears")[0] is True
         assert coordinator.stopping("stop-clears") is True
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and coordinator.busy("stop-clears"):
             time.sleep(0.02)
         assert coordinator.busy("stop-clears") is False

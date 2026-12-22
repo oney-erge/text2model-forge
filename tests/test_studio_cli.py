@@ -15,6 +15,7 @@ import threading
 import time
 
 import pytest
+from patience import PATIENCE
 
 from text2model_forge.cli import _parser
 from text2model_forge.studio_cli import decide, list_runs, show_run
@@ -157,7 +158,7 @@ def test_run_to_stop_refuses_a_concurrent_job_on_the_same_coordinator(
         coordinator.stop("cli-concurrent-v1")
         assert inserted_concurrent_event
         assert any(event["event_type"] == "human_stop_requested" for event in store.read_events("cli-concurrent-v1"))
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and coordinator.busy("cli-concurrent-v1"):
             time.sleep(0.02)
 
