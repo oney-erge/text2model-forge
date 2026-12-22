@@ -238,16 +238,65 @@ def balance_captions(base: Path, out: Path, seed: int = 42) -> dict:
     return counts
 
 
+def _extra_text(folder: Path) -> dict[str, np.ndarray]:
+    """The sentences and joint names a folder's index needs beyond its feature cache (none: empty arrays)."""
+    if (folder / "extra_text.npz").exists():
+        with np.load(folder / "extra_text.npz", allow_pickle=False) as data:
+            return {key: data[key] for key in ("captions", "caption_embeddings", "names", "name_embeddings")}
+    empty = np.zeros((0, 512), np.float32)
+    return {"captions": np.array([], dtype=str), "caption_embeddings": empty, "names": np.array([], dtype=str), "name_embeddings": empty}
+
+
+def _save_extra_text(folder: Path, before: dict[str, np.ndarray], captions: list[str], names: list[str], device: str) -> None:
+    from .data import embed_texts
+
+    out = {}
+    for texts, vectors, new in (("captions", "caption_embeddings", captions), ("names", "name_embeddings", names)):
+        new = sorted(set(new) - {str(t) for t in before[texts]})
+        out[texts] = np.array([*(str(t) for t in before[texts]), *new], dtype=str)
+        out[vectors] = np.concatenate([before[vectors].astype(np.float32), embed_texts(new, device).astype(np.float32)]) if new else before[vectors]
+    np.savez(folder / "extra_text.npz", **out)
+
+
+def corrected_sides(base: Path, captions_from: Path, out: Path, *, device: str = "cpu", log=print) -> dict:
+    """``base``'s index with the turn sides ``forge_motion.turn_sides`` corrected in a T2 cache (21 December: a turn past 180 degrees was
+    captioned with the other side). A swapped caption is another row's, so it is corrected as that row's."""
+    base, out = Path(base).resolve(), Path(out).resolve()
+    if out.exists() and any(out.iterdir()):
+        raise ValueError(f"{out} is not empty; name a new folder")
+    index = json.loads((base / "index.json").read_text(encoding="utf-8"))
+    source = json.loads((Path(captions_from) / "index.json").read_text(encoding="utf-8"))
+    if "turn_sides" not in source:
+        raise ValueError(f"{captions_from} was not made by forge_motion.turn_sides")
+    right = {clip["row_id"]: clip["caption"] for clip in source["clips"] if "turn_side_corrected" in clip}
+    row_of = {item["file"]: item["row_id"] for item in index["items"] if item["kind"] == "clean"}
+    items, changed = [], 0
+    for item in index["items"]:
+        row = row_of.get(item.get("caption_file")) if item["kind"] == "text_mismatch" else item["row_id"].split("__")[0]
+        caption = right.get(row) if item["kind"] not in GENERATED else None
+        changed += caption is not None and caption != item["caption"]
+        items.append({**item, "caption": caption} if caption else item)
+    out.mkdir(parents=True, exist_ok=True)
+    features_at = Path(index.get("feature_cache", base))
+    with np.load(features_at / "captions.npz", allow_pickle=False) as known:
+        have = {str(t) for t in known["texts"]}
+    _save_extra_text(out, _extra_text(base), sorted({i["caption"] for i in items if i["kind"] not in GENERATED} - have), [], device)
+    (out / "index.json").write_text(json.dumps({**index, "feature_cache": str(features_at), "items": items, "turn_sides": changed}), encoding="utf-8")
+    log(f"t3 captions: {changed} items name the side their clip turns to ({out})")
+    return {"items": len(items), "corrected": changed}
+
+
 def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 4000, tries: int = 3, repeat: int = 3,
                       hold_out: tuple[str, ...] = (), seed: int = 0, device: str = "cuda", resume: bool = False,
-                      pause_file: Path | None = None, log=print) -> dict:
+                      pause_file: Path | None = None, rules: tuple[str, ...] = (), log=print) -> dict:
     """A training index of ``base`` plus the motion model's own tries, each judged by the exam's rule for the action it
     was asked for. The critic scored well on damaged real clips and could not tell the generator's passing tries from
     its failing ones (20 December: its pick passed 53% of the time where chance was 50%).
 
     Tries are made for training rows only (training rigs and sentences); the exam's rigs and sentences stay unseen.
     ``hold_out`` actions are left out, to see whether the critic carries over to an action it has no examples of.
-    ``repeat`` lists each try that many times, so they are a fair share of the draws.
+    ``repeat`` lists each try that many times, so they are a fair share of the draws. ``rules`` keeps the cells these exam rules
+    judge ("posture-v1"), to add tries to a ``base`` that has them for the rest.
 
     Each finished batch of rows is written to ``progress.jsonl``. When ``pause_file`` exists the job exits 75 after the
     batch in hand, and ``resume`` continues from the next one with the same tries: a batch's seeds come from ``seed``
@@ -255,7 +304,6 @@ def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 400
     from text2model_forge.articulation.motion import MotionClip
     from text2model_forge.learn.motion_features import clip_features
 
-    from .data import embed_texts
     from .dpo import _prompts, _sample
     from .exam_rules import score
     from .features import graph_distances, skeleton_features
@@ -273,7 +321,7 @@ def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 400
     features_at = Path(index.get("feature_cache", base))
     model, meta, stats, checkpoint = load_generator(Path(t2_run), "best", device)
     rng = np.random.default_rng(seed)
-    ruled: dict[tuple[str, str], bool] = {}
+    ruled: dict[tuple[str, str], str | None] = {}
 
     def has_rule(row: dict) -> bool:
         """Whether the exam has a rule for this body and action, asked once with a clip that stands still: a try no
@@ -284,16 +332,17 @@ def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 400
             still = MotionClip(fps=30, joint_ids=list(rest.joint_ids), rotations=np.repeat(rest.rotations[:1], WINDOW, axis=0),
                                root_translation=np.repeat(rest.root_translation[:1], WINDOW, axis=0), name="still")
             try:
-                ruled[key] = score(row["spec"], row["family"], row["action"], still)["pass"] is not None
+                verdict = score(row["spec"], row["family"], row["action"], still)
+                ruled[key] = None if verdict["pass"] is None else str(verdict.get("rule") or "rule")
             except Exception:  # noqa: BLE001  (a rule that cannot read a still clip may read a real one)
-                ruled[key] = True
-        return ruled[key]
+                ruled[key] = "unread"
+        return ruled[key] is not None and (not rules or ruled[key] in rules)
 
     rows = [r for r in _prompts(Path(meta["cache"]), "train", prompts * 3, rng) if r["action"] not in hold_out and has_rule(r)]
     rows = [rows[int(i)] for i in sorted(rng.permutation(len(rows))[:prompts])]
     items, skeletons, census, text_cache = [], {}, {}, {}
     setting = {"t2_run": str(t2_run), "checkpoint": checkpoint.name, "rows": len(rows), "tries": tries,
-               "hold_out": list(hold_out), "seed": seed}
+               "hold_out": list(hold_out), "seed": seed, **({"rules": list(rules)} if rules else {})}
     done: set[int] = set()
     if resume:
         lines = [json.loads(line) for line in progress.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -352,15 +401,12 @@ def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 400
         captions = sorted({i["caption"] for i in items} - {str(t) for t in known["texts"]})
     with np.load(features_at / "joint_names.npz", allow_pickle=False) as known:
         names = sorted({n for s in skeletons.values() for n in s["names"]} - {str(t) for t in known["texts"]})
-    empty = np.zeros((0, 512), np.float32)
-    np.savez(out / "extra_text.npz", captions=np.array(captions, dtype=str),
-             caption_embeddings=embed_texts(captions, device) if captions else empty, names=np.array(names, dtype=str),
-             name_embeddings=embed_texts(names, device) if names else empty)
+    _save_extra_text(out, _extra_text(base), captions, names, device)
     summary = {**setting, "repeat": repeat, "judged": len(items),
                "failed": sum(i["kind"] == "generated_fail" for i in items), "by_action": census}
     merged = {**index, "feature_cache": str(features_at), "items": [*index["items"], *(items * repeat)],
               "skeletons": {**index["skeletons"], **{k: {"file": v["file"], "joints": v["joints"]} for k, v in skeletons.items()}},
-              "generated": summary}
+              "generated": {**summary, **({"before": index["generated"]} if index.get("generated") else {})}}
     (out / "index.json").write_text(json.dumps(merged), encoding="utf-8")
     log(f"t3 samples: {len(items)} judged tries, {summary['failed']} failed ({out})")
     return summary
@@ -1069,10 +1115,15 @@ def main() -> None:
     made.add_argument("--tries", type=int, default=3)
     made.add_argument("--repeat", type=int, default=3)
     made.add_argument("--hold-out", default="", help="actions left out, comma separated")
+    made.add_argument("--rules", default="", help="only cells judged by these exam rules, comma separated (posture-v1)")
     made.add_argument("--device", default="cuda")
     made.add_argument("--seed", type=int, default=0)
     made.add_argument("--resume", action="store_true", help="continue a paused build of the same settings")
     made.add_argument("--pause-file", type=Path, help="exit 75 after the batch in hand when this file exists")
+    side = sub.add_parser("turn-sides", help="correct the turn sides in an index's captions from a cache turn_sides made")
+    for name in ("--base", "--captions-from", "--out"):
+        side.add_argument(name, type=Path, required=True)
+    side.add_argument("--device", default="cpu")
     j = sub.add_parser("judge-coverage")
     j.add_argument("--run", type=Path, required=True, help="the critic's run")
     j.add_argument("--t2-run", type=Path, required=True)
@@ -1093,8 +1144,10 @@ def main() -> None:
     elif args.command == "samples":
         print(json.dumps(generated_samples(args.t2_run, args.base, args.out, prompts=args.prompts, tries=args.tries,
                                            repeat=args.repeat, device=args.device, seed=args.seed, resume=args.resume,
-                                           pause_file=args.pause_file,
+                                           pause_file=args.pause_file, rules=tuple(r for r in args.rules.split(",") if r),
                                            hold_out=tuple(a for a in args.hold_out.split(",") if a)), indent=1))
+    elif args.command == "turn-sides":
+        corrected_sides(args.base, args.captions_from, args.out, device=args.device)
     elif args.command == "judge-coverage":
         judge_coverage(args.run, args.t2_run, exam=args.exam, device=args.device)
     elif args.command == "balance-captions":

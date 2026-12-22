@@ -280,6 +280,68 @@ def test_the_generators_tries_are_judged_by_the_rule_and_kept_apart_from_held_ou
         t3_d3.generated_samples(tmp_path / "t2", base, out, device="cpu", log=lambda _: None)
 
 
+def test_tries_for_newly_ruled_actions_are_added_to_a_set_that_has_the_rest(tmp_path, monkeypatch) -> None:
+    # 21 December: 24 actions got a rule after the tries were made, so the critic had none of them.
+    from text2model_forge.articulation.motion import MotionClip
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    (tmp_path / "base").mkdir()
+    base = _swap_cache(tmp_path / "base")
+    spec = make_rig("humanoid", seed=2)
+    rest = MotionClip.rest(spec)
+    clip = MotionClip(fps=30, joint_ids=list(rest.joint_ids), rotations=np.repeat(rest.rotations[:1], t3_d3.WINDOW, axis=0),
+                      root_translation=np.repeat(rest.root_translation[:1], t3_d3.WINDOW, axis=0), name="try")
+    rows = [{"spec": spec, "skeleton": "s", "prompt": f"A person does {action}.", "action": action, "family": "humanoid", "loop": False, "props": None}
+            for action in ("jump", "sit")]
+    monkeypatch.setattr("forge_motion.train.load_generator", lambda run, checkpoint, device: (None, {"cache": str(tmp_path)}, None, Path("best.pt")))
+    monkeypatch.setattr("forge_motion.dpo._prompts", lambda cache, split, n, rng: rows)
+    monkeypatch.setattr("forge_motion.dpo._sample", lambda model, meta, stats, chunk, seeds, device, cache: [[(None, clip) for _ in seeds] for _ in chunk])
+    rules = {"jump": None}                                                   # sitting has no rule yet
+    monkeypatch.setattr("forge_motion.exam_rules.score", lambda spec, family, action, clip: {
+        "pass": True if action in rules else None, "rule": rules.get(action) or "humanoid-v1"})
+    said = []
+    monkeypatch.setattr("forge_motion.data.embed_texts", lambda texts, device="cpu", **kw: said.append(list(texts)) or np.full((len(texts), 512), float(len(said)), np.float32))
+    first, second = tmp_path / "first", tmp_path / "second"
+    t3_d3.generated_samples(tmp_path / "t2", base, first, tries=2, repeat=3, device="cpu", log=lambda _: None)
+    rules["sit"] = "posture-v1"
+    summary = t3_d3.generated_samples(tmp_path / "t2", first, second, tries=2, repeat=1, rules=("posture-v1",), device="cpu", log=lambda _: None)
+    assert set(summary["by_action"]) == {"sit"} and summary["judged"] == 2 and "A person does jump." not in said[-1]
+    data = t3_d3.D3Dataset(second, "train")
+    count = {action: sum(i["kind"] in t3_d3.GENERATED and i["action"] == action for i in data.items) for action in ("jump", "sit")}
+    assert count == {"jump": 6, "sit": 2}
+    vectors = {i["caption"]: float(data[n]["text"][0]) for n, i in enumerate(data.items) if i["kind"] in t3_d3.GENERATED}
+    assert vectors["A person does jump."] == 1.0 and vectors["A person does sit."] > 1.0      # the first set's sentence keeps its vector
+    index = json.loads((second / "index.json").read_text(encoding="utf-8"))
+    assert index["generated"]["rules"] == ["posture-v1"] and index["generated"]["before"]["judged"] == 2
+
+
+def test_the_critics_captions_name_the_side_a_clip_turns_to(tmp_path, monkeypatch) -> None:
+    (tmp_path / "base").mkdir()
+    base = _swap_cache(tmp_path / "base")
+    index = json.loads((base / "index.json").read_text(encoding="utf-8"))
+    clean = [i for i in index["items"] if i["kind"] == "clean" and i["split"] == "train"]
+    swap = next(i for i in index["items"] if i["kind"] == "text_mismatch" and i["split"] == "train")
+    wrong, other = clean[0], next(i for i in clean if i["file"] != clean[0]["file"])
+    swap["caption_file"] = wrong["file"]                                     # this swap borrowed the wrong caption
+    index["items"].append({**wrong, "kind": "pop", "row_id": wrong["row_id"] + "__pop"})
+    (base / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    sides = tmp_path / "sides"
+    sides.mkdir()
+    entry = {"row_id": wrong["row_id"], "caption": "A person turns around, turning left.", "turn_side_corrected": 200.0}
+    (sides / "index.json").write_text(json.dumps({"turn_sides": {}, "clips": [entry, {"row_id": other["row_id"], "caption": "untouched"}]}), encoding="utf-8")
+    monkeypatch.setattr("forge_motion.data.embed_texts", lambda texts, device="cpu", **kw: np.full((len(texts), 512), 7.0, np.float32))
+    out = tmp_path / "out"
+    done = t3_d3.corrected_sides(base, sides, out, log=lambda _: None)
+    data = t3_d3.D3Dataset(out, "train")
+    left = {(i["kind"], i["row_id"]) for i in data.items if i["caption"] == entry["caption"]}
+    assert left == {("clean", wrong["row_id"]), ("pop", wrong["row_id"] + "__pop"), ("text_mismatch", swap["row_id"])} and done["corrected"] == 3
+    place = next(n for n, i in enumerate(data.items) if i["row_id"] == wrong["row_id"])
+    assert float(data[place]["text"][0]) == 7.0 and next(i for i in data.items if i["row_id"] == other["row_id"])["caption"] == other["caption"]
+    (sides / "index.json").write_text(json.dumps({"clips": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="turn_sides"):
+        t3_d3.corrected_sides(base, sides, tmp_path / "again", log=lambda _: None)
+
+
 def test_a_paused_build_of_tries_resumes_with_the_same_tries(tmp_path, monkeypatch) -> None:
     # 20 December: the sample maker could not stop at a safe point, so a pause had to wait for all of it.
     from text2model_forge.articulation.motion import MotionClip
