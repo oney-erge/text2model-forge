@@ -19,6 +19,7 @@ FINE = 3  # samples along each side of a pixel
 INK = np.array([10, 8, 7]) / 255
 LAMP = np.array([-0.36, -0.93])  # towards the light, in picture axes
 REACH = 640  # frame pixels covered by one drawing of a material
+CALM = 2 / 3  # how much of a drawing's width is used
 
 
 def _distance(frame: Frame):
@@ -38,11 +39,25 @@ def _distance(frame: Frame):
     return x, y, -out, dx / size * LAMP[0] + dy / size * LAMP[1]
 
 
+def calm(image: Image.Image) -> Image.Image:
+    """The evenest square of a drawn material. Image models like to dress up corners, and a frame would show the ornament cut in half."""
+    from scipy.ndimage import gaussian_filter
+
+    small = 96
+    size = round(CALM * small)
+    grey = np.asarray(image.convert("L").resize((small, small), Image.BOX), float)
+    marks = np.pad(((grey - gaussian_filter(grey, small / 16)) ** 2).cumsum(axis=0).cumsum(axis=1), ((1, 0), (1, 0)))
+    total = marks[size:, size:] - marks[:-size, size:] - marks[size:, :-size] + marks[:-size, :-size]
+    top, left = np.unravel_index(total.argmin(), total.shape)
+    wide, high = image.width / small, image.height / small
+    return image.crop((round(left * wide), round(top * high), round((left + size) * wide), round((top + size) * high)))
+
+
 def _material(art: Path, part: str, x, y, paint: str | None):
     """The drawn material at these places, optionally moved to a color while its marks stay."""
     with Image.open(art / part / "front.png") as image:
-        side = REACH * FINE
-        tile = np.asarray(image.convert("RGB").resize((side, side), Image.LANCZOS), float) / 255
+        side = round(CALM * REACH) * FINE
+        tile = np.asarray(calm(image.convert("RGB")).resize((side, side), Image.LANCZOS), float) / 255
     # Mirrored repeats have no seams.
     fold = lambda v: (lambda k: np.where(k < side, k, 2 * side - 1 - k))((v * FINE).astype(int) % (2 * side))  # noqa: E731
     texture = tile[fold(y), fold(x)]

@@ -202,7 +202,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** `picture ... surface` is asked for an even spread, but the drawings came with cart tracks, a corner of grass or one large rock. Any such mark shows up at every repeat.
 - **Done:** the ground is mixed from two turned and shifted copies, so edges and regular patterns do not show.
-- **Still open:** single marks do. Someone has to look at a few seeds and choose. Measuring how much one part of the drawing differs from the rest would allow an automatic choice.
+- **Done later:** interface frames are cut from the evenest part of a drawing (`calm` in `framing.py`). A plate of iron had come with scrollwork in its corners, which showed on every button.
+- **Still open:** single marks do on the ground. Someone has to look at a few seeds and choose. Measuring how much one part of the drawing differs from the rest would allow an automatic choice.
 
 ### G29. Figures of one game did not look like one game
 
