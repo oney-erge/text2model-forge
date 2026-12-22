@@ -318,6 +318,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
   | Shield bearer | 53.0 Mpx | 29.7 Mpx | 2048 to 1960 |
   | Bowman | 18.2 Mpx | 10.9 Mpx | 2016 to 1760 |
 
+  All fifteen fighters together take 354 Mpx. The same frames at one size for each sheet are 574 Mpx, before anything is lost between them.
+
   Code: `pack` in `spriting.py`. Test: `test_program_sprites.py`.
 - **Still open:** every action and direction is a texture of its own. One atlas for each figure would save draw calls.
 
