@@ -8,6 +8,7 @@ the words, seed and settings that made it. Nothing here approves a result.
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic
@@ -33,12 +34,15 @@ from ..studio_comfy import (
     _components,
     backdrop_for,
     make_chroma_alpha,
+    names_backdrop,
     z_image_turbo_workflow,
 )
 from ..workers import WorkerManager
+from . import reviewing
 from .local_construction import _loopback, _NoRedirect
 from .program import Piece, Program
 
+CUTTING = 5  # raise it when a drawing would be cut out differently, so kept drawings are cut again
 STYLE = "Hand-painted game art with large simple shapes and a strong silhouette."
 
 
@@ -49,10 +53,14 @@ def role(piece: Piece) -> str:
     return "body" if piece.kind == "skin" else "set" if piece.kind == "static" else "held"
 
 
-def prompt(program: Program, piece: Piece) -> tuple[str, str]:
+def prompt(program: Program, piece: Piece, key: str | None = None) -> tuple[str, str]:
     words = piece.sculpt or piece.picture
-    looks, style = words.looks.strip().rstrip("."), (program.style or STYLE).strip().rstrip(".")
-    key = backdrop_for(f"{program.brief} {looks}")
+    looks, style = words.looks.strip().rstrip("."), (program.manner(piece) or STYLE).strip().rstrip(".")
+    if program.dress and piece.kind == "skin":
+        # Said about a sword, words for cloth and leather hang rags on the blade.
+        looks = f"{looks}. {program.dress.strip().rstrip('.')}"
+    # A drawing and the one it starts from need the same backdrop.
+    key = key or backdrop_for(f"{program.brief} {looks} {piece.base.looks if piece.base else ''}")
     ground = f"flat pure chroma-key {key} ({BACKDROPS[key][0]}) background, no cast shadow, no text."
     kind = role(piece)
     if kind == "body":
@@ -64,10 +72,15 @@ def prompt(program: Program, piece: Piece) -> tuple[str, str]:
             f"Full body from head to feet visible in both views, generous margin. Soft even light, {ground}", key)
     if kind == "surface":
         return (
-            f"Hand-painted game ground texture seen from directly above. {looks}. {style}. It fills the whole picture edge to edge with an even "
+            f"Hand-painted game texture of one material, seen from directly above. {looks}. {style}. It fills the whole picture edge to edge with an even "
             "spread and the same scale everywhere. Flat even light, no horizon, no perspective, no border, no text.", "none")
     if kind == "icon":
-        return (f"Square painted game icon. {looks}. {style}. The subject is large and centered and the painting fills the whole square. No frame, no border, no text.", "none")
+        # The word "icon" itself brings a rounded card on a white page with it.
+        return (f"Full-bleed square fantasy painting whose scene continues past all four edges of the picture. {looks}. {style}. "
+                "Close view, the subject is large and centered, dramatic light, no text.", "none")
+    if kind == "scene":
+        return (f"Full-page fantasy painting in a tall upright format whose scene continues past all four edges of the picture. {looks}. {style}. "
+                "Deep space with a clear foreground, middle and far distance, dramatic light, no frame, no text.", "none")
     if piece.shape == "recurve":
         # Every drawing of a bow has a string, whatever the words say. Ask for a plain one and take it off afterwards.
         return (
@@ -127,6 +140,45 @@ def figures(rgba: Image.Image, count: int) -> list[Image.Image]:
     return result
 
 
+def _tinted(pixels, key, light, strength, off=0.45):
+    """Solid pixels of the backdrop's hue that are at least this light and this strong."""
+    rgb = pixels[:, :, :3].astype(int)
+    spread = np.ptp(rgb, axis=2)
+    screen = np.array([int(BACKDROPS[key][0][i:i + 2], 16) for i in (1, 3, 5)])
+    tint = (rgb - rgb.min(axis=2, keepdims=True)) / np.maximum(spread, 1)[:, :, None]
+    return (pixels[:, :, 3] >= 128) & (rgb.max(axis=2) >= light) & (spread >= strength) & (np.abs(tint - screen / 255).max(axis=2) < off)
+
+
+def clear_floor(view: Image.Image, key: str, band: float = 0.14) -> Image.Image:
+    """Take away the ground a model likes to paint under a figure. It would become a slab that walks along with the feet.
+
+    Such ground is the backdrop in shadow, or splashes beside the soles that touch nothing."""
+    from scipy.ndimage import binary_dilation, label
+
+    pixels = np.asarray(view.convert("RGBA")).copy()
+    solid = pixels[:, :, 3] >= 128
+    low = np.zeros_like(solid)
+    low[round((1 - band) * len(low)):] = True
+    # A green screen turns into grass, so this hue may stray further from the backdrop's.
+    marks, count = label(_tinted(pixels, key, 24, 12, 0.7) & low)
+    outside = binary_dilation(np.pad(~solid, 1, constant_values=True), iterations=2)[1:-1, 1:-1]
+    loose = np.bincount(marks[outside], minlength=count + 1) > 0
+    loose[0] = False
+    solid &= ~loose[marks]
+    marks, count = label(solid)
+    if not count:
+        raise ValueError("the drawing is empty")
+    size = np.bincount(marks.ravel(), minlength=count + 1)
+    size[0] = 0
+    keep = np.ones(count + 1, bool)
+    keep[np.unique(marks[low])] = False
+    keep[size.argmax()] = True
+    away = ~binary_dilation(solid & keep[marks], iterations=1)
+    pixels[away, 3] = 0
+    pixels[away, :3] = 255
+    return _trim(Image.fromarray(pixels))
+
+
 def close_gaps(view: Image.Image, key: str, limit: float = 0.002) -> Image.Image:
     """Paint over specks of backdrop seen through a fist or a buckle, and cut away a glow painted onto the backdrop.
 
@@ -140,11 +192,7 @@ def close_gaps(view: Image.Image, key: str, limit: float = 0.002) -> Image.Image
     height, width = solid.shape
     # Light bleeding through a gap is washed out, so compare its hue with the backdrop and ignore its strength.
     # Dark cloth of a similar hue has little colour strength of its own and stays.
-    rgb = pixels[:, :, :3].astype(int)
-    peak, spread = rgb.max(axis=2), np.ptp(rgb, axis=2)
-    screen = np.array([int(BACKDROPS[key][0][i:i + 2], 16) for i in (1, 3, 5)])
-    tint = (rgb - rgb.min(axis=2, keepdims=True)) / np.maximum(spread, 1)[:, :, None]
-    tinted = solid & (peak >= 110) & (spread >= 40) & (np.abs(tint - screen / 255).max(axis=2) < 0.45)
+    tinted = _tinted(pixels, key, 110, 40)
     marks, count = label(tinted)
     sizes = np.bincount(marks.ravel(), minlength=count + 1)
     small = (sizes >= 6) & (sizes < limit * height * width)
@@ -164,6 +212,26 @@ def close_gaps(view: Image.Image, key: str, limit: float = 0.002) -> Image.Image
     if fill.any() and not fill.all():
         nearest = distance_transform_edt(fill | ~solid, return_distances=False, return_indices=True)
         pixels[fill, :3] = pixels[:, :, :3][nearest[0][fill], nearest[1][fill]]
+    return Image.fromarray(pixels)
+
+
+def without_spill(view: Image.Image, key: str) -> Image.Image:
+    """Take the light of the backdrop off the subject. A tree on a magenta screen comes back with magenta leaves deep in its crown.
+
+    Only the backdrop's own channels go down, to the level of the others, so every other color stays as it was painted.
+    Where the backdrop itself shows, as between the spokes of a wheel, the picture opens."""
+    from scipy.ndimage import binary_dilation, label
+
+    pixels = np.asarray(view.convert("RGBA")).copy()
+    rgb = pixels[:, :, :3].astype(np.int16)
+    lit = np.array([BACKDROPS[key][0][i:i + 2] == "ff" for i in (1, 3, 5)])
+    over = np.maximum(rgb[:, :, lit].min(axis=2) - rgb[:, :, ~lit].max(axis=2), 0)
+    pixels[:, :, :3] = np.where(lit, rgb - over[:, :, None], rgb)
+    marks, count = label((over >= 90) & (pixels[:, :, 3] >= 128))
+    screen = np.bincount(marks.ravel(), minlength=count + 1) >= 0.0002 * over.size
+    screen[0] = False
+    if screen.any():
+        pixels[binary_dilation(screen[marks], iterations=1)] = (255, 255, 255, 0)
     return Image.fromarray(pixels)
 
 
@@ -191,6 +259,39 @@ def without_lines(view: Image.Image, thin: float = 0.012) -> Image.Image:
     return _trim(Image.fromarray(pixels))
 
 
+BLADES, HAFTED = {"sword", "flamberge", "dagger"}, {"axe", "mace", "maul", "club"}
+
+
+def _widths(view: Image.Image) -> np.ndarray:
+    return (np.asarray(view)[:, :, 3] >= 128).sum(axis=1).astype(float)
+
+
+def _crossguard(wide: np.ndarray) -> float | None:
+    """How far down the picture a blade's crossguard is, from 0 to 1, if it has one."""
+    peak = int(wide.argmax())
+    narrow = (wide > 0.7 * wide[peak]).sum() < 0.12 * len(wide)
+    return (peak + 0.5) / len(wide) if narrow and wide[peak] > 1.6 * np.median(wide) else None
+
+
+def upright(view: Image.Image, shape: str) -> Image.Image:
+    """Turn a weapon that was drawn with its handle up. Words like "pointing up" are often ignored for swords."""
+    if shape not in BLADES | HAFTED:
+        return view
+    wide = _widths(view)
+    head = float(((np.arange(len(wide)) + 0.5) * wide).sum() / wide.sum() / len(wide))
+    if shape in BLADES and (guard := _crossguard(wide)) is not None:
+        # A crossguard says more than the mass of the blade. It sits next to the handle.
+        head = 1 - guard
+    return view if head <= 0.5 else view.transpose(Image.Transpose.ROTATE_180)
+
+
+def fault(view: Image.Image, shape: str) -> str | None:
+    """What makes a drawing useless for the slot it was drawn for, or nothing."""
+    if shape in BLADES and (guard := _crossguard(_widths(view))) is not None and guard < 0.66:
+        return "the crossguard is in the middle, so the blade has two ends"
+    return None
+
+
 def square(view: Image.Image, margin: float = 0.08) -> Image.Image:
     side = round(max(view.size) * (1 + 2 * margin))
     canvas = Image.new("RGBA", (side, side), (255, 255, 255, 0))
@@ -202,16 +303,24 @@ def _trim(view: Image.Image) -> Image.Image:
     return view.crop(view.getchannel("A").point(lambda a: 255 * (a >= 128)).getbbox())
 
 
-def cut(source: Path, out: Path, key: str, views: tuple[str, ...], lines: bool = True) -> dict:
-    """One trimmed cutout per view, and the square geometry input made from the first. `lines` keeps thin lines such as a bowstring."""
+def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = "", own: bool = False) -> dict:
+    """One trimmed cutout per view, and the square geometry input made from the first. `shape` is the kit's name for held equipment.
+    `own` says that the subject itself has the backdrop's color."""
     metrics = make_chroma_alpha(source, out / "cutout.png", key=key)
     with Image.open(out / "cutout.png") as image:
         parts = [_trim(close_gaps(p, key)) for p in figures(image, len(views))]
-    if not lines:
+    if len(views) > 1:
+        parts = [clear_floor(p, key) for p in parts]
+    if not own:
+        parts = [without_spill(p, key) for p in parts]
+    if shape == "recurve":
         parts = [without_lines(p) for p in parts]
+    parts = [upright(p, shape) for p in parts]
     for name, part in zip(views, parts):
         part.save(out / f"{name}.png")
     square(parts[0]).save(out / "geometry.png")
+    if reason := fault(parts[0], shape):
+        metrics = {**metrics, "fault": reason}
     return {**metrics, "views": {name: list(part.size) for name, part in zip(views, parts)}}
 
 
@@ -219,47 +328,187 @@ def _receipt(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
-def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict:
+def _from(program: Program, piece: Piece, key: str, out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> Path | None:
+    """The drawing this one starts from. Programs of one set share it, so it is only made once."""
+    field = "sculpt" if piece.sculpt else "picture"
+    words = getattr(piece, field).model_copy(update={"looks": piece.base.looks, "seed": piece.base.seed})
+    plain = piece.model_copy(update={field: words, "base": None, "facts": []})
+    folder = out / "base"
+    # Its words say what it shows. The name of one figure of the set would make a different base for each.
+    group = program.model_copy(update={"brief": "figure"})
+    wanted = draw(group, plain, folder, settings, comfy_url=comfy_url, dry_run=True, key=key)
+    if not wanted.get("reused"):
+        made = [p for name in (piece.id, f"{piece.id}/base") for p in sorted(out.parent.parent.glob(f"*/{name}/drawing.json"))]
+        same = [p for p in made if _receipt(p).get("workflow_sha256") == wanted["workflow_sha256"]]
+        if same and not dry_run:
+            shutil.copytree(same[0].parent, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("base", "tries", "jobs", "worker", "*.glb", "geometry.json"))
+        wanted = draw(group, plain, folder, settings, comfy_url=comfy_url, dry_run=dry_run, key=key)
+    return next((p for p in (folder / "raw").glob("*") if p.is_file() and sha256_file(p) == wanted.get("raw_sha256")), None)
+
+
+def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str | None, dry_run: bool, key: str | None = None) -> dict:
     kind = role(piece)
     width, height = {
-        "body": ("sheet_width", "sheet_height"), "held": ("object_width", "object_height"),
+        "body": ("sheet_width", "sheet_height"), "held": ("object_width", "object_height"), "scene": ("scene_width", "scene_height"),
     }.get(kind, ("set_piece_side",) * 2)
-    words, key = prompt(program, piece)
+    words, key = prompt(program, piece, key)
     seed = (piece.sculpt or piece.picture).seed
-    graph = z_image_turbo_workflow(
-        prompt=words, negative_prompt="", seed=seed, prefix=f"Text2ModelForge/{program.asset}_{piece.id}",
-        width=settings.get(f"sculpt.{width}"), height=settings.get(f"sculpt.{height}"),
-        tiled_vae=settings.get("quality.standard")["vae_tiling"],
-    )
+    base = _from(program, piece, key, out, settings, comfy_url=comfy_url, dry_run=dry_run) if piece.base else None
+    start = {"start": f"text2model_forge/{sha256_file(base)[:32]}.png", "keep": piece.base.keep} if base else {}
+
+    def workflow(seed):
+        return z_image_turbo_workflow(
+            prompt=words, negative_prompt="", seed=seed, prefix=f"Text2ModelForge/{program.asset}_{piece.id}",
+            width=settings.get(f"sculpt.{width}"), height=settings.get(f"sculpt.{height}"),
+            tiled_vae=settings.get("quality.standard")["vae_tiling"], **start,
+        )
+
+    graph = workflow(seed)
     record = {"model": catalog_model("concept-z-image-turbo").model_id, "prompt": words, "seed": seed, "backdrop": key,
               "workflow_sha256": sha256_json({k: v for k, v in graph.items() if v["class_type"] != "SaveImage"})}
     receipt = out / "drawing.json"
     before = _receipt(receipt)
+
+    def finish(raw: Path) -> dict:
+        record.pop("fault", None)
+        if key == "none":
+            with Image.open(raw) as image:
+                image.convert("RGB").save(out / "front.png")
+        else:
+            own = names_backdrop(key, f"{program.brief} {(piece.sculpt or piece.picture).looks} {program.dress or ''}")
+            record.update(cut(raw, out, key, ("front", "back") if kind == "body" else ("front",), piece.shape if kind == "held" else "", own))
+            record.update(cutting=CUTTING, geometry_input_sha256=sha256_file(out / "geometry.png"))
+        receipt.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        return record
+
     if before.get("workflow_sha256") == record["workflow_sha256"] and (out / "front.png").is_file():
-        return {**before, "reused": True}
+        kept = [p for p in (out / "raw").glob("*") if p.is_file() and sha256_file(p) == before.get("raw_sha256")]
+        if dry_run or "refuted" not in before:
+            if dry_run or key == "none" or before.get("cutting") == CUTTING or not kept:
+                return {**before, "reused": True}
+            record.update({k: before[k] for k in ("seconds", "raw_sha256", "drawn_seed", "refused", "review") if k in before})
+            if "fault" not in finish(kept[0]):
+                return {**record, "reused": True, "cut_again": True}
+        else:
+            # The reviewer said no. Go on with the next seed, as for a fault that was measured.
+            record.update({k: before[k] for k in ("drawn_seed", "refused") if k in before})
+            record["fault"] = before["refuted"]
     if dry_run:
         return {**record, "status": "dry_run"}
     out.mkdir(parents=True, exist_ok=True)
     url = _loopback(comfy_url or settings.get("studio.comfy_url"))
     client = StudioComfyClient(url, timeout=15, opener=build_opener(ProxyHandler({}), _NoRedirect()))
-    started = monotonic()
-    paths = client.generate(workflow=graph, destination=out / "raw", timeout_seconds=settings.get("sculpt.image_timeout_seconds"))
-    if len(paths) != 1:
-        raise ValueError("expected one drawing")
-    record["seconds"] = round(monotonic() - started, 1)
-    record["raw_sha256"] = sha256_file(paths[0])
-    if key == "none":
-        with Image.open(paths[0]) as image:
-            image.convert("RGB").save(out / "front.png")
-    else:
-        record.update(cut(paths[0], out, key, ("front", "back") if kind == "body" else ("front",), piece.shape != "recurve"))
-        record["geometry_input_sha256"] = sha256_file(out / "geometry.png")
-    receipt.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    if base:
+        folder, _, name = start["start"].partition("/")
+        client.upload_image(name, base.read_bytes(), folder)
+    refused = list(record.get("refused", []))
+    if "fault" in record:
+        refused.append({"seed": record.get("drawn_seed", seed), "reason": record["fault"]})
+    # A drawing that cannot be used is drawn again from the next seed, a few times at most.
+    record.pop("review", None)
+    for attempt in range(len(refused), settings.get("sculpt.redraws") + 1):
+        record["drawn_seed"] = seed + 101 * attempt
+        started = monotonic()
+        paths = client.generate(workflow=workflow(record["drawn_seed"]), destination=out / "raw", timeout_seconds=settings.get("sculpt.image_timeout_seconds"))
+        if len(paths) != 1:
+            raise ValueError("expected one drawing")
+        record["seconds"] = round(monotonic() - started, 1)
+        record["raw_sha256"] = sha256_file(paths[0])
+        if refused:
+            record["refused"] = refused
+        if "fault" not in finish(paths[0]):
+            break
+        refused.append({"seed": record["drawn_seed"], "reason": record["fault"]})
     return record
 
 
-def model(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict:
-    """Reconstruct the front drawing with the configured worker. One process and one GPU job at a time."""
+def _review(program: Program, chosen: list[Piece], out: Path, settings, *, comfy_url: str | None) -> dict[str, dict]:
+    """Ask the local reviewer about every drawing and draw those it refuses again, a few times at most."""
+    url, answers = _loopback(comfy_url or settings.get("studio.comfy_url")), {}
+    for last in (*[False] * settings.get("sculpt.redraws"), True):
+        waiting = []
+        for piece in chosen:
+            receipt = _receipt(out / piece.id / "drawing.json")
+            wanted = reviewing.facts(piece, role(piece))
+            seen = receipt.get("review", {})
+            if wanted and not (seen.get("raw_sha256") == receipt["raw_sha256"] and list(seen["facts"]) == wanted):
+                waiting.append((piece, wanted))
+            elif wanted:
+                answers[piece.id] = seen
+        if waiting:
+            _unload(url)
+            judge = reviewing.reviewer(settings)
+        failed = []
+        for piece, wanted in waiting:
+            path = out / piece.id / "drawing.json"
+            receipt = _receipt(path)
+            raw = next(p for p in (out / piece.id / "raw").glob("*") if p.is_file() and sha256_file(p) == receipt["raw_sha256"])
+            found = reviewing.ask(judge, wanted, raw)
+            receipt["review"] = answers[piece.id] = {"model": judge.model, "raw_sha256": receipt["raw_sha256"], "facts": found}
+            no = [fact for fact, answer in found.items() if answer["answer"] == "fail"]
+            if no and not last and len(receipt.get("refused", [])) < settings.get("sculpt.redraws"):
+                receipt["refuted"] = "not so: " + "; ".join(no)
+                failed.append(piece)
+            path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+        if waiting:
+            reviewing.release(judge, settings)
+        if not failed:
+            break
+        for piece in failed:
+            draw(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=False)
+    return answers
+
+
+def model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict[str, dict]:
+    """Reconstruct the front drawing of every part with the configured worker, which loads its model once for all of them."""
+    reports, jobs = {}, []
+    for piece in pieces:
+        kept = _modelled(piece, out / piece.id, settings, dry_run=dry_run)
+        if "job" in kept:
+            jobs.append((piece, kept["job"]))
+        else:
+            reports[piece.id] = kept
+    if not jobs:
+        return reports
+    worker = settings.get("sculpt.geometry")
+    manifest, registry = load_manifests()[worker], load_registry()
+    candidate = next((c for c in registry.candidates if c.candidate_id == manifest.capability.candidate_id), None)
+    if manifest.lifecycle not in {"available", "research_ready"} or manifest.license_gate == ReleaseEligibility.blocked or candidate is None:
+        raise ValueError(f"{worker} is not ready or its licence is blocked")
+    binding = worker_binding(load_local_config(), worker)
+    if binding is None:
+        raise ValueError(f"configure {worker} in config.local.toml, see docs/asset-language.md")
+    concept = catalog_model("concept-z-image-turbo")
+    asked = []
+    for piece, job in jobs:
+        image, digest = out / piece.id / "geometry.png", job["digest"]
+        source = f"drawing.{digest[:24]}"
+        lineage = ArtifactLineage(artifact_id=source, artifact_sha256=digest, stage=AssetStage.concept.value,
+                                  source_license_ids=[concept.license_name], source_license_status="review_required")
+        record = ArtifactRecord(artifact_id=source, sha256=digest, size_bytes=image.stat().st_size, media_type="image/png",
+                                stage=AssetStage.concept, blob_path=image.name, created_at=datetime.now(timezone.utc), lineage=lineage)
+        asked.append((lineage, ExternalWorkerRequest(
+            job_id=f"sculpt.{piece.id}.{job['recipe'][:12]}", run_id=f"program.{program.revision[:24]}", stage=AssetStage.geometry,
+            operation_id="geometry.generate_from_rgba", inputs=[record], input_paths={source: str(image)},
+            output_directory=str(out / piece.id / "worker"), parameters=job["parameters"], device_policy=settings.get("studio.device_policy"),
+            gpu_safety_margin_gb=settings.get("studio.gpu_safety_margin_gb"),
+        )))
+    adapter = SubprocessWorkerAdapter(WorkerManager(out, allowed_roots=[out]), manifest, binding.command_prefix, environment=binding.environment)
+    _make_room(_loopback(comfy_url or settings.get("studio.comfy_url")), manifest, settings)
+    answers = adapter.execute_all([request for _, request in asked], timeout_seconds=settings.get("sculpt.geometry_timeout_seconds"))
+    broken = []
+    for (piece, job), (lineage, _), answer in zip(jobs, asked, answers):
+        if isinstance(answer, Exception):
+            broken.append(f"{piece.id}: {answer}")
+            continue
+        reports[piece.id] = _keep(piece, out / piece.id, job, answer, lineage, concept, candidate, registry)
+    if broken:
+        raise ValueError("; ".join(broken))
+    return reports
+
+
+def _modelled(piece: Piece, out: Path, settings, *, dry_run: bool) -> dict:
+    """The report of a model that is still right, or the job that makes it."""
     worker = settings.get("sculpt.geometry")
     parameters = {
         "seed": piece.sculpt.seed, "num_inference_steps": settings.get("sculpt.steps"), "guidance_scale": settings.get("sculpt.guidance"),
@@ -277,28 +526,11 @@ def model(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str
         return {**before, "reused": True}
     if dry_run:
         return {"worker": worker, "parameters": parameters, "recipe": recipe, "status": "dry_run"}
-    manifest, registry = load_manifests()[worker], load_registry()
-    candidate = next((c for c in registry.candidates if c.candidate_id == manifest.capability.candidate_id), None)
-    if manifest.lifecycle not in {"available", "research_ready"} or manifest.license_gate == ReleaseEligibility.blocked or candidate is None:
-        raise ValueError(f"{worker} is not ready or its licence is blocked")
-    binding = worker_binding(load_local_config(), worker)
-    if binding is None:
-        raise ValueError(f"configure {worker} in config.local.toml, see docs/asset-language.md")
-    concept = catalog_model("concept-z-image-turbo")
-    source = f"drawing.{digest[:24]}"
-    lineage = ArtifactLineage(artifact_id=source, artifact_sha256=digest, stage=AssetStage.concept.value,
-                              source_license_ids=[concept.license_name], source_license_status="review_required")
-    record = ArtifactRecord(artifact_id=source, sha256=digest, size_bytes=image.stat().st_size, media_type="image/png",
-                            stage=AssetStage.concept, blob_path=image.name, created_at=datetime.now(timezone.utc), lineage=lineage)
-    request = ExternalWorkerRequest(
-        job_id=f"sculpt.{piece.id}.{recipe[:12]}", run_id=f"program.{program.revision[:24]}", stage=AssetStage.geometry,
-        operation_id="geometry.generate_from_rgba", inputs=[record], input_paths={source: str(image)},
-        output_directory=str(out / "worker"), parameters=parameters, device_policy=settings.get("studio.device_policy"),
-        gpu_safety_margin_gb=settings.get("studio.gpu_safety_margin_gb"),
-    )
-    adapter = SubprocessWorkerAdapter(WorkerManager(out, allowed_roots=[out]), manifest, binding.command_prefix, environment=binding.environment)
-    _make_room(_loopback(comfy_url or settings.get("studio.comfy_url")), manifest, settings)
-    response = adapter.execute(request, timeout_seconds=settings.get("sculpt.geometry_timeout_seconds"))
+    return {"job": {"worker": worker, "parameters": parameters, "recipe": recipe, "digest": digest}}
+
+
+def _keep(piece: Piece, out: Path, job: dict, response, lineage, concept, candidate, registry) -> dict:
+    """Store one mesh with its licences and the recipe that made it."""
     found = [Path(o.path) for o in response.outputs if o.role == "geometry_candidate" and o.media_type == "model/gltf-binary"]
     if len(found) != 1:
         raise ValueError("expected one mesh from the geometry worker")
@@ -306,17 +538,21 @@ def model(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str
         raise ValueError("the worker did not confirm the requested seed")
     (out / "mesh.glb").write_bytes(found[0].read_bytes())
     mesh = sha256_file(out / "mesh.glb")
-    made = ArtifactLineage(artifact_id=f"mesh.{mesh[:24]}", artifact_sha256=mesh, stage=AssetStage.geometry.value, parent_artifact_ids=[source],
+    made = ArtifactLineage(artifact_id=f"mesh.{mesh[:24]}", artifact_sha256=mesh, stage=AssetStage.geometry.value, parent_artifact_ids=[lineage.artifact_id],
                            producer_candidate_ids=[candidate.candidate_id], source_license_ids=[candidate.license_id], source_license_status="review_required")
-    decision = evaluate_research(made.artifact_id, {source: lineage, made.artifact_id: made}, registry)
+    decision = evaluate_research(made.artifact_id, {lineage.artifact_id: lineage, made.artifact_id: made}, registry)
     if not decision.allowed:
         raise ValueError(" ".join(decision.reasons))
     report = {
-        "worker": worker, "recipe": recipe, "parameters": parameters, "mesh_sha256": mesh, "diagnostics": response.diagnostics,
+        "worker": job["worker"], "recipe": job["recipe"], "parameters": job["parameters"], "mesh_sha256": mesh, "diagnostics": response.diagnostics,
         "licences": {"drawing": concept.license_name, "geometry": candidate.license_id}, "status": "needs_review",
     }
-    receipt.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    (out / "geometry.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
+
+
+def _unload(url: str) -> None:
+    StudioComfyClient(url, timeout=15, opener=build_opener(ProxyHandler({}), _NoRedirect())).free_memory()
 
 
 def _make_room(url: str, manifest, settings) -> None:
@@ -331,15 +567,17 @@ def _make_room(url: str, manifest, settings) -> None:
     except GpuMemoryAdmissionError:
         pass
     try:
-        StudioComfyClient(url, timeout=15, opener=build_opener(ProxyHandler({}), _NoRedirect())).free_memory()
+        _unload(url)
         wait_for_free_vram(needed, safety_margin_gb=margin, timeout_seconds=settings.get("studio.gpu_unload_timeout_seconds"))
     except (StudioComfyError, GpuMemoryAdmissionError):
         pass  # the worker's own admission says what is still holding the card
 
 
 def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_after: str = "geometry",
-           comfy_url: str | None = None, dry_run: bool = False, tries: int = 0) -> dict:
+           comfy_url: str | None = None, dry_run: bool = False, tries: int = 0, review: bool = False) -> dict:
     """Draw and model every sculpted part into `out/<part>`. All drawings come first, so each model loads once.
+
+    `review` asks the local vision model about every drawing and draws the refused ones again.
 
     `tries` only draws, once per seed counting up from the program's, into `out/<part>/tries/<seed>`. Write the seed
     you like into the program."""
@@ -367,10 +605,12 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
         return report
     for piece in chosen:
         report["parts"][piece.id] = {"drawing": draw(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=dry_run)}
+    if review and not dry_run:
+        for name, answer in _review(program, chosen, out, settings, comfy_url=comfy_url).items():
+            report["parts"][name] = {"drawing": _receipt(out / name / "drawing.json") | {"review": answer}}
     if stop_after == "drawing":
         return report
-    for piece in chosen:
-        if piece.picture:
-            continue
-        report["parts"][piece.id]["geometry"] = model(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=dry_run)
+    solid = [piece for piece in chosen if piece.sculpt]
+    for name, made in model(program, solid, out, settings, comfy_url=comfy_url, dry_run=dry_run).items():
+        report["parts"][name]["geometry"] = made
     return report

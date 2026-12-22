@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import io
+import json
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,10 +14,11 @@ import trimesh
 from PIL import Image, ImageDraw
 
 from text2model_forge.asset_language import embody, projected_paint, sculpting
-from text2model_forge.asset_language.combat import CONTACT, STRIKES
+from text2model_forge.asset_language.combat import CONTACT, STRIKES, matrix
 from text2model_forge.asset_language.program import apply
 from text2model_forge.asset_language.syntax import expanded_source, parse, parse_patch, read
 from text2model_forge.asset_language.timing import _accessor, _unpack_glb
+from text2model_forge.hashing import sha256_file, sha256_json
 
 FRONT, BACK, STEEL = (200, 40, 40), (40, 60, 200), (190, 200, 210)
 WORDS = """asset 1 squire "Young squire"
@@ -38,13 +43,14 @@ def inside(points, a, b, r):
 SHOULDER, WRIST, ANKLE = (0.27, 1.42, 0), (0.62, 0.86, 0), (0.24, 0.12, 0)
 
 
-def person():
+def person(*worn):
     """One surface, 1.8 m tall, in an A-pose. Joints are known exactly."""
     limbs = [((0, 0.95, 0), (0, 1.38, 0), 0.19), ((0, 1.4, 0), (0, 1.55, 0), 0.07), ((0, 1.66, 0), (0, 1.68, 0), 0.12)]
     for s in (-1, 1):
         side = np.array([s, 1, 1])
         limbs += [(SHOULDER * side, WRIST * side, 0.055), (WRIST * side, (0.68 * s, 0.76, 0), 0.075),
                   ((0.11 * s, 0.9, 0), ANKLE * side, 0.085), ((0.24 * s, 0.07, 0), (0.24 * s, 0.07, 0.17), 0.07)]
+        limbs += [(np.multiply(a, side), np.multiply(b, side), r) for a, b, r in worn]
     # Join the limbs the way a reconstruction does: one skin around their union.
     size, low = 0.02, np.array([-0.84, -0.06, -0.3])
     grid = np.zeros([86, 97, 34], bool)
@@ -96,6 +102,34 @@ def art(tmp_path_factory):
     return root
 
 
+class Pose:
+    """Reads joint positions back out of a compiled clip."""
+
+    def __init__(self, data):
+        self.doc, self.blob = _unpack_glb(data)
+        self.nodes = self.doc["nodes"]
+        self.ids = {n["name"]: i for i, n in enumerate(self.nodes)}
+        self.parent = {c: i for i, n in enumerate(self.nodes) for c in n.get("children", [])}
+        (clip,) = self.doc["animations"]
+        self.tracks = {(c["target"]["node"], c["target"]["path"]): clip["samplers"][c["sampler"]] for c in clip["channels"]}
+        self.times = _accessor(self.doc, self.blob, next(iter(self.tracks.values()))["input"], "SCALAR").ravel()
+
+    def at(self, seconds):
+        return int(np.abs(self.times - seconds).argmin())
+
+    def world(self, name, frame):
+        m, i = np.eye(4), self.ids[name]
+        while i is not None:
+            value = {}
+            for path, rest, kind in (("rotation", (0, 0, 0, 1), "VEC4"), ("translation", (0, 0, 0), "VEC3"), ("scale", (1, 1, 1), "VEC3")):
+                track = self.tracks.get((i, path))
+                value[path] = _accessor(self.doc, self.blob, track["output"], kind)[frame] if track else self.nodes[i].get(path, rest)
+            local = np.eye(4)
+            local[:3, :3], local[:3, 3] = matrix(value["rotation"]) @ np.diag(value["scale"]), value["translation"]
+            m, i = local @ m, self.parent.get(i)
+        return m
+
+
 def program(*phases, extra=""):
     lines = [f'phase p{i} {a} {t} {s} 1 "{a}"' + (f"\nstrike p{i} {k}" if k else "") for i, (a, t, s, k) in enumerate(phases)]
     return parse(WORDS + extra + "\n".join(lines) + "\n")
@@ -113,6 +147,28 @@ def test_joints_come_from_the_shape(art):
     assert np.allclose(hinted.wrist[:2], (0.54, 0.9))
     with pytest.raises(ValueError, match="unknown landmarks"):
         embody.measure(v, f, 1.8, {"tail": (0, 0, 0)})
+
+
+def test_shoulder_armour_does_not_lower_the_shoulder(tmp_path):
+    # Plates hide the armpit down to the elbow, a skirt hides the hips and spikes stand on the plates.
+    mesh = person(((0.24, 1.38, 0), (0.44, 1.18, 0), 0.13), ((0.1, 0.9, 0), (0.2, 0.7, 0), 0.12), ((0.42, 1.3, 0), (0.52, 1.44, 0), 0.03))
+    mesh.export(tmp_path / "mesh.glb")
+    _, joints = embody.measure(*embody._load(tmp_path / "mesh.glb"), 1.8)
+    assert np.allclose(joints.shoulder[:2], SHOULDER[:2], atol=0.08)
+    assert np.allclose(joints.wrist[:2], WRIST[:2], atol=0.07)
+    assert joints.shoulder[1] < joints.neck[0] < 1.6
+
+
+def test_a_fist_and_not_a_wrist_reaches_the_grip(art):
+    lines = WORDS.replace('part shield rigid_mounted body forearm_left round #2F62C9\nsculpt shield 0.8 "A shield"\n', "").replace("part body", "stance ready\npart body")
+    data, report = embody.preview(parse(lines + 'phase a swing weapon 1.0 1 "a"\nstrike a cleave\n'), art)
+    clip = Pose(data)
+    frame = clip.at(report["intervals"][0]["contact_s"])
+    haft, left = clip.world("weapon", frame), clip.world("hand_left", frame)
+    fist = left @ np.append(embody.GRIP.T @ (0, -embody.PALM * 1.8, 0), 1)
+    axis = haft[:3, 1] / np.linalg.norm(haft[:3, 1])
+    off = fist[:3] - haft[:3, 3]
+    assert np.linalg.norm(off - np.dot(off, axis) * axis) < 0.06
 
 
 def test_a_finer_mesh_on_one_side_does_not_move_the_skeleton(art):
@@ -151,7 +207,7 @@ def test_sculpted_fighter_is_one_textured_skinned_clip(art):
     entry = doc["accessors"][figure["attributes"]["JOINTS_0"]]
     owner = np.frombuffer(blob, "<u2", 4 * entry["count"], doc["bufferViews"][entry["bufferView"]]["byteOffset"]).reshape(-1, 4)
     for side, s in (("right", -1), ("left", 1)):
-        fist = s * place[:, 0] > 0.66
+        fist = s * place[:, 0] > 0.68
         lead = owner[fist][np.arange(fist.sum()), weights[fist].argmax(axis=1)]
         assert (lead == joints.index("hand_" + side)).mean() > 0.95
 
@@ -228,6 +284,19 @@ def test_backdrop_seen_through_a_fist_is_painted_over():
     assert np.array_equal(closed[200:281, 20:181], np.asarray(view)[200:281, 20:181])
 
 
+def test_light_of_the_backdrop_is_taken_off_the_subject():
+    """A bare oak on a magenta screen came back with a crown of magenta leaves."""
+    paints = {"leaf": (150, 60, 140), "needle": (40, 70, 80), "bark": (90, 70, 50), "blood": (140, 25, 30)}
+    row = np.array([[(*rgb, 255) for rgb in paints.values()]], np.uint8)
+    leaf, needle, bark, blood = np.asarray(sculpting.without_spill(Image.fromarray(row), "magenta"))[0, :, :3].tolist()
+    assert leaf == [70, 60, 60] and needle == [40, 70, 80] and bark == [90, 70, 50]
+    assert np.abs(np.subtract(blood, paints["blood"])).max() <= 5
+    wheel = Image.new("RGBA", (60, 60), (90, 70, 50, 255))
+    wheel.paste((190, 60, 185, 255), (20, 20, 40, 40))
+    opened = np.asarray(sculpting.without_spill(wheel, "magenta"))[:, :, 3]
+    assert not opened[20:40, 20:40].any() and opened[:18].all()
+
+
 def test_a_glow_painted_onto_the_backdrop_is_cut_away():
     view = Image.new("RGBA", (300, 300), (255, 255, 255, 0))
     draw = ImageDraw.Draw(view)
@@ -240,6 +309,18 @@ def test_a_glow_painted_onto_the_backdrop_is_cut_away():
     leaf = Image.new("RGBA", (300, 300), (255, 255, 255, 0))
     ImageDraw.Draw(leaf).ellipse((20, 20, 280, 280), fill=(80, 150, 70, 255))
     assert np.array_equal(np.asarray(sculpting.close_gaps(leaf, "green")), np.asarray(leaf))
+
+
+def test_ground_painted_under_the_feet_is_cut_away():
+    view = Image.new("RGBA", (300, 600), (255, 255, 255, 0))
+    draw = ImageDraw.Draw(view)
+    draw.rectangle((60, 0, 240, 560), fill=(110, 80, 60, 255))
+    draw.rectangle((60, 300, 240, 400), fill=(40, 90, 50, 255))  # a green sash well above the ground
+    draw.ellipse((200, 550, 296, 596), fill=(34, 70, 20, 255))  # grass touching a boot
+    draw.ellipse((4, 570, 30, 590), fill=(60, 50, 40, 255))  # a clod that touches nothing
+    bare = sculpting.clear_floor(view, "green")
+    assert bare.width == 181 and bare.height <= 563
+    assert (np.asarray(bare)[350, 90, :3] == (40, 90, 50)).all()
 
 
 def test_a_drawn_bow_loses_its_string_and_arrow():
@@ -257,6 +338,24 @@ def test_a_drawn_bow_loses_its_string_and_arrow():
     assert abs(bare.sum() / wood - 1) < 0.1
     words, _ = sculpting.prompt(parse(BOWMAN), parse(BOWMAN).parts[2])
     assert "string on the right" in words and "no arrow" in words
+
+
+def test_a_weapon_drawn_upside_down_is_turned():
+    def drawn(*boxes):
+        view = Image.new("RGBA", (200, 600), (255, 255, 255, 0))
+        for box, colour in boxes:
+            ImageDraw.Draw(view).rectangle(box, fill=(*colour, 255))
+        return view.crop(view.getbbox())
+
+    grip, steel = (90, 50, 30), (200, 205, 210)
+    sword = drawn(((92, 0, 108, 150), grip), ((20, 150, 180, 175), steel), ((75, 175, 125, 599), steel))
+    axe = drawn(((90, 0, 110, 599), grip), ((10, 20, 190, 180), steel))
+    cleaver = drawn(((85, 0, 115, 160), grip), ((60, 160, 140, 599), steel))
+    for shape, wrong, right in (("sword", sword, sword.rotate(180)), ("axe", axe.rotate(180), axe), ("dagger", cleaver, cleaver.rotate(180))):
+        assert np.array_equal(np.asarray(sculpting.upright(wrong, shape)), np.asarray(right))
+        assert np.array_equal(np.asarray(sculpting.upright(right, shape)), np.asarray(right))
+    # A shield or a body has no handle end.
+    assert sculpting.upright(sword, "round") is sword
 
 
 def test_a_sheet_splits_into_front_and_back():
@@ -288,6 +387,10 @@ class FakeComfy:
     def __init__(self, *_, **__):
         pass
 
+    def upload_image(self, name, data, subfolder):
+        FakeComfy.calls.append((name, len(data)))
+        return f"{subfolder}/{name}"
+
     def generate(self, *, workflow, destination, timeout_seconds):
         FakeComfy.calls.append(workflow)
         destination.mkdir(parents=True, exist_ok=True)
@@ -308,6 +411,11 @@ def test_drawings_are_reused_until_their_words_change(tmp_path, monkeypatch):
     assert (tmp_path / "body" / "front.png").is_file() and (tmp_path / "body" / "back.png").is_file()
     assert sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]["reused"]
     assert len(FakeComfy.calls) == 1
+    # A better cutter works on the kept drawing.
+    monkeypatch.setattr(sculpting, "CUTTING", sculpting.CUTTING + 1)
+    assert sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]["cut_again"]
+    assert "cut_again" not in sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]
+    assert len(FakeComfy.calls) == 1
     # New words draw again. A dry run and a list of tries never touch the chosen picture.
     other = parse(expanded_source(squire).replace("red coat", "brown coat"))
     assert sculpting.sculpt(other, tmp_path, parts=["body"], dry_run=True)["parts"]["body"]["drawing"]["status"] == "dry_run"
@@ -317,6 +425,123 @@ def test_drawings_are_reused_until_their_words_change(tmp_path, monkeypatch):
     assert (tmp_path / "body" / "front.png").read_bytes() == before
     with pytest.raises(ValueError, match="no sculpt or picture line for head"):
         sculpting.sculpt(squire, tmp_path, parts=["head"])
+
+
+def test_a_sword_with_two_ends_is_drawn_again(tmp_path, monkeypatch):
+    class Smith(FakeComfy):
+        guards = [330, 500]  # the first sword has its crossguard in the middle
+
+        def generate(self, *, workflow, destination, timeout_seconds):
+            FakeComfy.calls.append(workflow)
+            destination.mkdir(parents=True, exist_ok=True)
+            image, path = Image.new("RGB", (400, 700), (0, 255, 0)), destination / f"{len(FakeComfy.calls)}.png"
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((180, 50, 220, 650), fill=(190, 195, 205))
+            guard = Smith.guards[min(len(FakeComfy.calls), len(Smith.guards)) - 1]
+            draw.rectangle((120, guard, 280, guard + 20), fill=(120, 80, 60))
+            image.save(path)
+            return [path]
+
+    monkeypatch.setattr(sculpting, "StudioComfyClient", Smith)
+    FakeComfy.calls = []
+    squire = program()
+    draw = lambda: sculpting.sculpt(squire, tmp_path, parts=["weapon"], stop_after="drawing")["parts"]["weapon"]["drawing"]  # noqa: E731
+    drawing = draw()
+    assert len(FakeComfy.calls) == 2 and "fault" not in drawing
+    assert drawing["refused"] == [{"seed": drawing["seed"], "reason": "the crossguard is in the middle, so the blade has two ends"}]
+    assert drawing["drawn_seed"] != drawing["seed"]
+    assert draw()["reused"] and len(FakeComfy.calls) == 2
+    # When no seed helps, the last drawing stays and says what is wrong with it.
+    Smith.guards, FakeComfy.calls = [330], []
+    (tmp_path / "weapon" / "drawing.json").unlink()
+    assert "two ends" in draw()["fault"] and len(FakeComfy.calls) == 4
+
+
+def test_a_drawing_the_reviewer_refuses_is_drawn_again(tmp_path, monkeypatch):
+    """A goblin came out pink. No measurement sees that, so a program can say what a drawing must show."""
+    asked, skins = [], iter(["fail", "pass"])
+
+    class Judge:
+        model = "tiny-eye"
+
+        def visual(self, check, views):
+            asked.append(check.question)
+            answer = next(skins) if "red coat" in check.question else "pass"
+            return SimpleNamespace(result=answer, detail="a coat")
+
+    monkeypatch.setattr(sculpting, "StudioComfyClient", FakeComfy)
+    monkeypatch.setattr(sculpting, "_unload", lambda url: None)
+    monkeypatch.setattr(sculpting.reviewing, "reviewer", lambda settings: Judge())
+    monkeypatch.setattr(sculpting.reviewing, "release", lambda judge, settings: None)
+    FakeComfy.calls = []
+    source = expanded_source(program())
+    squire = parse(source + 'must body "The coat is a red coat"\n')
+    assert parse(expanded_source(squire)) == squire and "facts" not in parse(source).parts[0].model_dump()
+    look = lambda: sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing", review=True)["parts"]["body"]["drawing"]  # noqa: E731
+    drawing = look()
+    assert len(FakeComfy.calls) == 2 and drawing["drawn_seed"] == drawing["seed"] + 101
+    assert drawing["refused"] == [{"seed": drawing["seed"], "reason": "not so: The coat is a red coat"}]
+    assert {a["answer"] for a in drawing["review"]["facts"].values()} == {"pass"} and "refuted" not in drawing
+    # What has been answered is not asked again, and an answered drawing is not drawn again.
+    count = len(asked)
+    assert look()["review"]["model"] == "tiny-eye" and len(asked) == count == 4 and len(FakeComfy.calls) == 2
+    with pytest.raises(ValueError, match="needs a sculpt or picture"):
+        parse(source + 'must head "It wears a visor"\n')
+
+
+def test_a_drawing_can_start_from_another_one(tmp_path, monkeypatch):
+    """Three states of one gate were three different gates, and soldiers of one army had different builds."""
+    monkeypatch.setattr(sculpting, "StudioComfyClient", FakeComfy)
+    FakeComfy.calls = []
+    source = expanded_source(program())
+    shared = 'base body "A strong soldier in plain mail" seed 8 keep 0.6\n'
+    squire = parse(source + shared)
+    assert parse(expanded_source(squire)) == squire and "base" not in parse(source).parts[0].model_dump()
+    draw = lambda who, name: sculpting.sculpt(who, tmp_path / name, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]  # noqa: E731
+    draw(squire, "squire")
+    base, (name, _), drawing = FakeComfy.calls
+    assert "plain mail" in base["4"]["inputs"]["text"] and base["7"]["inputs"]["denoise"] == 1
+    assert drawing["10"]["inputs"]["image"].endswith(name) and drawing["7"]["inputs"]["denoise"] == pytest.approx(0.4)
+    assert "red coat" in drawing["4"]["inputs"]["text"] and drawing["7"]["inputs"]["latent_image"] == ["6", 0]
+    # The next one of the set uses the same base and draws only itself.
+    guard = parse(source.replace("red coat", "brown coat").replace('asset 1 squire', 'asset 1 guard') + shared)
+    draw(guard, "guard")
+    assert len(FakeComfy.calls) == 5 and FakeComfy.calls[3][0] == name
+    assert draw(guard, "guard")["reused"] and len(FakeComfy.calls) == 5
+    with pytest.raises(ValueError, match="base names an unknown part: tail"):
+        parse(source + 'base tail "A tail"\n')
+
+
+def test_a_base_can_be_the_part_of_another_program(tmp_path):
+    (tmp_path / "gate.forge").write_text('asset 1 gate "G"\npart gate static - - stone #55565A\nsculpt gate 4 "An old gate" seed 5\n', encoding="utf-8")
+    ruin = tmp_path / "ruin.forge"
+    words = 'asset 1 ruin "G"\npart gate static - - stone #55565A\nsculpt gate 4 "Its ruin"\nbase gate from "gate.forge" keep 0.2\n'
+    ruin.write_text(words, encoding="utf-8")
+    base = read(ruin).parts[0].base
+    assert (base.looks, base.seed, base.keep) == ("An old gate", 5, 0.2)
+    ruin.write_text(words.replace("base gate", "base door"), encoding="utf-8")
+    with pytest.raises(ValueError, match="does not draw a part named door"):
+        read(ruin)
+
+
+def test_a_model_of_an_earlier_drawing_is_refused(art, tmp_path):
+    folder = Path(shutil.copytree(art / "shield", tmp_path / "shield"))
+    Image.open(folder / "front.png").save(folder / "geometry.png")
+    made = {"worker": "w", "parameters": {"seed": 1}}
+    made["recipe"] = sha256_json(["w", sha256_file(folder / "geometry.png"), made["parameters"]])
+    (folder / "geometry.json").write_text(json.dumps(made), encoding="utf-8")
+    embody.painted_prop(folder, 1.0, 0.5, 0.0)
+    Image.new("RGB", (8, 8)).save(folder / "geometry.png")
+    with pytest.raises(ValueError, match="earlier drawing"):
+        embody.painted_prop(folder, 1.0, 0.5, 0.0)
+
+
+def test_a_ruin_keeps_the_scale_of_its_building(tmp_path):
+    gate = parse('asset 1 g "G"\nbase gate "A gate"\npart gate static - - ruin #55565A\nsculpt gate 4 "Its ruin"\n').parts[0]
+    (tmp_path / "base").mkdir()
+    Image.new("RGBA", (300, 400)).save(tmp_path / "base" / "front.png")
+    Image.new("RGBA", (320, 250)).save(tmp_path / "front.png")
+    assert embody.sized(gate, tmp_path).sculpt.size == pytest.approx(2.5)
 
 
 def test_geometry_refuses_a_worker_that_is_not_ready(tmp_path, monkeypatch):

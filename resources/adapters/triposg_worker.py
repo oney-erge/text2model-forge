@@ -15,8 +15,9 @@ WEIGHTS_REVISION = "2c1c516d22d58db486a058d98d31bb6177344e06"
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--request", type=Path, required=True)
-    parser.add_argument("--response", type=Path, required=True)
+    # Repeat the pair to make several models with one load of the weights.
+    parser.add_argument("--request", type=Path, required=True, action="append")
+    parser.add_argument("--response", type=Path, required=True, action="append")
     return parser
 
 
@@ -35,6 +36,18 @@ def _valid_alpha(path: Path) -> bool:
         return histogram[0] >= pixels * 0.01 and histogram[255] >= pixels * 0.01
 
 
+_loaded: dict = {}
+
+
+def _pipeline(weights: Path):
+    import torch
+    from triposg.pipelines.pipeline_triposg import TripoSGPipeline
+
+    if weights not in _loaded:
+        _loaded[weights] = TripoSGPipeline.from_pretrained(str(weights), local_files_only=True).to("cuda", torch.float16)
+    return _loaded[weights]
+
+
 def _run(request: dict) -> tuple[Path, dict]:
     import numpy as np
     import torch
@@ -45,10 +58,9 @@ def _run(request: dict) -> tuple[Path, dict]:
     compat = Path(os.environ["TEXT2MODEL_FORGE_TRIPOSG_COMPAT"]).resolve()
     if not source.is_dir() or not weights.is_dir() or not compat.is_dir():
         raise FileNotFoundError("TripoSG source, weights, or compatibility directory is missing")
-    sys.path[:0] = [str(compat), str(source), str(source / "scripts")]
+    sys.path[:0] = [p for p in (str(compat), str(source), str(source / "scripts")) if p not in sys.path]
 
     from image_process import prepare_image
-    from triposg.pipelines.pipeline_triposg import TripoSGPipeline
 
     inputs = request.get("inputs", [])
     input_paths = request.get("input_paths", {})
@@ -77,8 +89,10 @@ def _run(request: dict) -> tuple[Path, dict]:
         raise ValueError("decimation_target must be zero or a face count")
 
     torch.cuda.reset_peak_memory_stats()
+    clock = [time.monotonic()]
     prepared = prepare_image(str(image_path), bg_color=np.array([1.0, 1.0, 1.0]), rmbg_net=None)
-    pipeline = TripoSGPipeline.from_pretrained(str(weights), local_files_only=True).to("cuda", torch.float16)
+    pipeline = _pipeline(weights)
+    clock.append(time.monotonic())
     output = pipeline(
         image=prepared,
         generator=torch.Generator(device="cuda").manual_seed(seed),
@@ -90,6 +104,7 @@ def _run(request: dict) -> tuple[Path, dict]:
     ).samples[0]
     if output[0] is None or output[1] is None:
         raise RuntimeError("TripoSG returned no mesh")
+    clock.append(time.monotonic())
     mesh = trimesh.Trimesh(output[0].astype(np.float32), np.ascontiguousarray(output[1]))
     extracted = int(len(mesh.faces))
     if target and extracted > target:
@@ -103,6 +118,7 @@ def _run(request: dict) -> tuple[Path, dict]:
     output_root.mkdir(parents=True, exist_ok=True)
     output_path = output_root / "triposg_candidate.glb"
     mesh.export(output_path)
+    clock.append(time.monotonic())
     diagnostics = {
         "vertices": int(len(mesh.vertices)),
         "faces": int(len(mesh.faces)),
@@ -114,6 +130,7 @@ def _run(request: dict) -> tuple[Path, dict]:
         "hierarchical_octree_depth": hierarchical_depth,
         "watertight": bool(mesh.is_watertight),
         "peak_vram_bytes": int(torch.cuda.max_memory_allocated()),
+        **{f"{name}_seconds": round(b - a, 1) for name, a, b in zip(("load", "generate", "simplify"), clock, clock[1:])},
         "seed": seed,
         "source_revision": SOURCE_REVISION,
         "weights_revision": WEIGHTS_REVISION,
@@ -125,8 +142,16 @@ def _run(request: dict) -> tuple[Path, dict]:
 
 def main() -> int:
     args = _parser().parse_args()
+    if len(args.request) != len(args.response):
+        raise SystemExit("every --request needs one --response")
+    for request, response in zip(args.request, args.response):
+        _answer(request, response)
+    return 0
+
+
+def _answer(request_path: Path, response_path: Path) -> None:
     started = time.monotonic()
-    request = json.loads(args.request.read_text(encoding="utf-8"))
+    request = json.loads(request_path.read_text(encoding="utf-8"))
     response: dict
     try:
         output_path, diagnostics = _run(request)
@@ -162,9 +187,8 @@ def main() -> int:
             "warnings": [],
             "error": f"{type(exc).__name__}: {exc}",
         }
-    args.response.parent.mkdir(parents=True, exist_ok=True)
-    args.response.write_text(json.dumps(response, indent=2, sort_keys=True), encoding="utf-8")
-    return 0
+    response_path.parent.mkdir(parents=True, exist_ok=True)
+    response_path.write_text(json.dumps(response, indent=2, sort_keys=True), encoding="utf-8")
 
 
 if __name__ == "__main__":

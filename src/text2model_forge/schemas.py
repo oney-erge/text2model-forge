@@ -138,6 +138,7 @@ class WorkerManifest(StrictModel):
     health_url: str | None = None
     license_gate: ReleaseEligibility
     blockers: list[str] = Field(default_factory=list)
+    sessions: bool = Field(default=False, description="Takes several --request and --response pairs in one process")
 
 
 class WorkerBinding(StrictModel):

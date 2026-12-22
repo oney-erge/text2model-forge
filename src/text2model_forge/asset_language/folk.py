@@ -27,6 +27,7 @@ class Build:
     shoulder: tuple[float, float] = (0.38, 0.439)
     upper: float = 0.257
     fore: float = 0.353
+    palm: float = 0.0  # from the wrist to the middle of a fist that is skinned and holds things there
     neck: tuple[float, float, float] = (0, 0.598, 0.023)
     step: float = 0.30
     # Posture carried through every action, in radians.

@@ -146,6 +146,34 @@ The weapon chooses the attack unless the program names one after its phase, as i
 | `leap` | weapon | Crouches, springs and comes down behind the blade |
 | `bash` | `shield` | Drives the shoulder and shield through the opponent |
 | `shoot`, `power` | `bow` | A quick shot, or a deeper draw held before it goes |
+| `cleave` | weapon | A diagonal cut from over the right shoulder with the whole body behind it |
+| `skewer`, `impale` | weapon | A long lunge behind the point, or a raised point driven down through the target |
+| `cast`, `invoke` | weapon | Sends something forward along a staff, or raises both arms to the sky |
+| `roar` | weapon | Throws chest and arms open. Nothing is hit |
+
+A `stance` line changes how the weapon rests between actions: `ready` holds it across the body with both hands, `spear` levels a long shaft past the hip and `staff` stands it upright beside the body. `ready` and `spear` need both hands free, so they do not go with a shield, a bow or an off-hand weapon.
+
+A program can write an attack of its own. `program attack cleave` prints a built-in one in this form, which is the quickest start.
+
+```text
+attack poke 0.45
+key poke 0.25 right -0.5 -0.3 -0.3 aim 0 0.1 1 turn -35 sink 0.15
+key poke 0.45 right -0.1 -0.1 0.9 aim 0 0 1 turn 20 lean 15 ahead 0.4 lf 0.1 0.6 0
+key poke 0.75 right -0.4 -0.4 0.2 turn -10 ahead 0.2
+phase attack swing weapon 0.9 1 "a quick poke"
+strike attack poke
+```
+
+`attack NAME CONTACT [both]` says when the blow lands, from 0 to 1, and whether the second hand stays on the weapon. Each `key` names only what changes at that moment. Everything starts and ends in the resting pose.
+
+| Channel | Numbers | Meaning |
+| --- | --- | --- |
+| `right`, `left` | across, up, forward | Where a hand is, in arm lengths from the middle of the chest. Across is negative on the figure's right. |
+| `aim`, `left_aim` | across, up, forward | Where that hand's weapon points |
+| `turn`, `lean`, `roll`, `nod`, `look` | degrees | Trunk and head |
+| `sink`, `ahead` | leg lengths | How far the hips drop and move forward |
+| `rf`, `lf` | out, forward, up | Right and left foot, in leg lengths |
+| `guard` | 0 to 1 | How closed the shield arm is |
 
 The report gives `contact_s` for the actions that land a blow or loose an arrow, so a game can show the impact on that frame. The poses are authored curves solved with two-segment limbs. They are not physics, and a strike does not react to what it hits.
 
@@ -177,21 +205,46 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | Line | Meaning |
 | --- | --- |
 | `style "WORDS"` | How everything is drawn and painted. It also applies to weapons and trees, so leave words about bodies out of it. |
+| `setting "WORDS"` | The same for scenery and `surface` pictures, in place of `style`. A style that names steel and leather puts armour on the grass and straps on a gravestone. |
 | `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. |
+| `dress "WORDS"` | What everyone of one group wears. It is added to the words of bodies only, never to weapons or scenery. |
+| `tone light L contrast C color S [within FRACTION]` | The range drawn paint is held to. Paint inside it is left alone, paint outside is moved to its edge. |
+| `glow #RRGGBB [strength N] [reach N]` | Paint of this colour gives light of its own, such as embers and eyes |
 | `sculpt PART METRES "WORDS" [seed N] [grip FRACTION] [roll DEGREES]` | The look and real size of a part. `grip` is where the hand holds it, from its lower end. `roll` turns it about its length. |
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest` |
-| `picture PART surface METRES "WORDS" [seed N]` | A ground texture seen from above that covers that many metres |
-| `picture PART icon METRES "WORDS"`, `picture PART object METRES "WORDS"` | A square painting, or one thing cut out. Both stop at the drawing. |
+| `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
+| `picture PART icon METRES "WORDS"`, `scene`, `object` | A square painting, a tall painting that fills a phone's page, or one thing cut out. All stop at the drawing. |
 | `place PART X Z [TURN] [SCALE]` | One copy of a set piece at that spot |
 | `scatter PART COUNT NEAR FAR [SCALE]` | Copies along both sides of the road, between two distances from its edge |
 
 Look at the drawings before you spend time on models. `--stop-after drawing` stops there, `--part weapon` limits the run and `--tries 4` draws four seeds into `<part>/tries/<seed>` so you can pick one and write its number into the program.
+
+Some faults are found without a person. A weapon drawn upside down is turned, ground painted under the feet is cut away, and a sword with its crossguard in the middle is drawn again with other seeds. The receipt lists every refused drawing and why.
 
 A body is drawn from the front and the back in one picture. The front view becomes geometry. Its joints are measured from cross-sections of the A-pose, which also works for goblins, ogres and closed helmets, and the volume solver binds it to the kit's skeleton. The drawings themselves are the texture. Sides that neither drawing shows take the colours around them.
 
 Describe a bow as an ordinary bow: its drawn string and arrow are taken off before modelling, because the kit adds its own that move.
 
 A sculpted fighter has no cape, separate head or helmet, since the body is one surface. Its fists stay closed. What is still missing is in [the list of gaps](gaps.md). Check the result from several sides before you use it: the status stays `needs_review` whatever the command prints.
+
+### Cut interface frames from drawn materials
+
+A `frame` line cuts a panel, a button or a bar out of two `surface` pictures, one for the rim and one for the face. Corners inside the border keep their size when a game stretches the picture as nine slices.
+
+```text
+part iron static - - plate #5A6068
+picture iron surface 0.5 "One plate of dark blackened wrought iron, soft hammer marks, very even"
+part leather static iron ground plate #3A2A20
+picture leather surface 1 "Very dark brown worn leather, fine grain, very even"
+frame panel 512 512 64 rim iron 15 face leather paint #30241C cut 22 rivet 11
+frame button 320 120 38 rim iron 8 face iron paint #33456A cut 16 bulge 0.5
+```
+
+```powershell
+python -m text2model_forge program frames skin.forge --art $art --out "$work/skin"
+```
+
+The three numbers after the name are width, height and border in pixels. The number after the rim's part is its width. `paint` and `metal` move the face and the rim to a colour and keep the drawn marks. `cut` or `round` shape the corners, `rivet` adds four round heads, `bulge` raises the face or presses it in, `light` brightens it and `alpha` makes the frame see-through. `frames.json` lists every file with its border.
 
 ## Draw a program as game sprites
 
@@ -217,6 +270,16 @@ python -m text2model_forge program sprites examples/asset-language/sculpt/sentin
 | `outline PIXELS` | A dark rim around the silhouette |
 | `sheet NAME PHASE FRAMES FPS [loop]` | One action. A walk is drawn as one closed cycle from its middle. |
 | `contact FRAME` | The frame, counted from 0, on which the blow lands or the arrow leaves |
+
+A `light` line chooses the lamps: `day`, `overcast`, `dusk` or `night`, with an optional `strength`. Put it in the shared file, so figures and scenery stand in the same hour. The lamps are in `[sprites.light]` of `profiles/base.toml`.
+
+When a set of figures is done, compare them:
+
+```powershell
+python -m text2model_forge program compare "$work/sprites/knight" "$work/sprites/archer" "$work/sprites/goblin" --out "$work/compare"
+```
+
+`compare.png` shows them side by side at their true sizes on the same ground. `compare.json` gives lightness, contrast, colour strength, fine detail and the share of head and shoulders for each, and names those that fall outside the rest.
 
 The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with cell sizes, pivots, rates, contact frames and, for a shot, where the arrow leaves. The pivot is the point on the ground under the figure. A program without `sheet` lines, such as a set, gives one still picture. A figure that leaves the view stops the command with a message, so nothing is cut off without notice.
 

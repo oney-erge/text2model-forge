@@ -15,18 +15,47 @@ import numpy as np
 from .folk import BOW_TIP
 
 SIDES = (("right", -1), ("left", 1))
+PLATE_REACH = 0.61  # arm length of the kit's plate body in metres, which the hand spacings are given for
 # Fraction of the phase at which the weapon meets its target, the arrow leaves or the shield is set.
 CONTACT = {"slash": 0.40, "chop": 0.44, "smash": 0.46, "flurry": 0.36, "thrust": 0.42, "bash": 0.40, "sweep": 0.50, "slam": 0.56, "leap": 0.62,
+           "skewer": 0.42, "impale": 0.56, "cleave": 0.43, "cast": 0.46, "invoke": 0.52, "roar": 0.46,
            "shoot": 0.60, "power": 0.68, "block": 0.30, "parry": 0.30, "hit": 0.20, "stagger": 0.08, "fall": 0.70}
 STYLE = {"sword": "slash", "flamberge": "slash", "dagger": "slash", "mace": "chop", "club": "chop", "axe": "smash", "maul": "smash"}
 # Attacks a program can name on a phase, the action they belong to and a part they need.
 STRIKES = {
     "slash": ("swing", None), "chop": ("swing", None), "smash": ("swing", None), "flurry": ("swing", "offhand"), "thrust": ("swing", None),
     "bash": ("swing", "shield"), "sweep": ("swing", None), "slam": ("swing", None), "leap": ("swing", None),
+    "skewer": ("swing", None), "impale": ("swing", None), "cleave": ("swing", None),
+    # Magic and orders. The weapon or staff is raised with the free hand, not swung.
+    "cast": ("swing", None), "invoke": ("swing", None), "roar": ("swing", None),
     "shoot": ("shoot", "bow"), "power": ("shoot", "bow"),
 }
 # Attacks that put the left hand on the haft when it is free.
-TWO_HANDED = {"smash", "slam", "sweep"}
+TWO_HANDED = {"smash", "slam", "sweep", "skewer", "impale", "cleave"}
+# Actions that leave the left hand free even for a fighter whose stance holds the weapon with both.
+ONE_HANDED = {"cast", "invoke", "roar", "hit", "stagger"}
+# Metres from the right hand to the left along the weapon of a plate body. A sword's second hand sits below the first.
+HAFT, HILT = 0.20, -0.15
+
+
+@dataclass(frozen=True)
+class Stance:
+    """Where the weapon rests between actions. Every action starts and ends here."""
+
+    right: tuple[float, float, float]
+    aim: tuple[float, float, float]
+    both: bool
+    spread: float | None = None  # between the hands, if the stance fixes it
+
+
+STANCES = {
+    # On guard with both hands: the weapon crosses the body with its head up and ahead.
+    "ready": Stance((-0.20, -0.62, 0.40), (0.30, 0.78, 0.55), True),
+    # A long shaft levelled past the hip, the left hand well forward.
+    "spear": Stance((-0.42, -0.60, -0.02), (0.20, 0.44, 0.88), True, 0.42),
+    # Upright beside the body with its foot on the ground.
+    "staff": Stance((-0.60, -0.42, 0.38), (-0.03, 1.0, 0.05), False),
+}
 
 # u, then only the channels that change. Channels missing from a key pass through it.
 # right/left: hand position. aim: weapon direction. turn/lean/roll: torso, radians.
@@ -58,6 +87,63 @@ SCORES = {
                     rf=(0.16, -0.36, 0), lf=(0.16, 0.56, 0), nod=-0.25, look=0.0)),
         (0.55, dict(right=(-0.08, -0.44, 0.70), aim=(0.02, -0.40, 0.92), turn=0.14, lean=0.54, sink=0.40, ahead=0.34)),
         (0.70, dict(right=(-0.08, -0.40, 0.70), aim=(0.02, -0.30, 0.95), turn=0.10, lean=0.42, sink=0.30, ahead=0.30, lf=(0.16, 0.56, 0), rf=(0.16, -0.34, 0))),
+    ],
+    # A diagonal cut with the whole body behind a heavy blade, from over the right shoulder to the left hip.
+    "cleave": [
+        (0.26, dict(right=(-0.42, 0.42, -0.10), aim=(-0.42, 0.70, -0.58), turn=-0.62, lean=-0.12, sink=0.08, ahead=-0.14,
+                    rf=(0.14, -0.32, 0), lf=(0.14, 0.12, 0.14), look=0.4)),
+        (0.35, dict(right=(-0.34, 0.38, 0.46), aim=(-0.30, 0.90, 0.30), turn=-0.15, lean=0.12, ahead=0.18, lf=(0.14, 0.46, 0.04))),
+        (0.43, dict(right=(-0.02, -0.06, 0.78), aim=(0.16, 0.0, 0.98), turn=0.34, lean=0.32, sink=0.26, ahead=0.34,
+                    rf=(0.14, -0.38, 0), lf=(0.14, 0.58, 0), look=-0.1)),
+        (0.54, dict(right=(0.26, -0.46, 0.50), aim=(0.82, -0.46, 0.34), turn=0.74, lean=0.36, sink=0.30, ahead=0.36, look=-0.3)),
+        (0.72, dict(right=(0.16, -0.52, 0.46), aim=(0.72, -0.18, 0.66), turn=0.52, lean=0.26, sink=0.24, ahead=0.30, lf=(0.14, 0.58, 0), rf=(0.14, -0.36, 0))),
+    ],
+    # A long shaft: draw it back along its own line, then lunge behind the point.
+    "skewer": [
+        (0.28, dict(right=(-0.46, -0.40, -0.46), aim=(0.16, 0.12, 1.0), turn=-0.62, lean=-0.02, sink=0.18, ahead=-0.18,
+                    rf=(0.1, -0.36, 0), lf=(0.1, 0.12, 0.06), look=0.45)),
+        (0.42, dict(right=(-0.14, -0.24, 0.62), aim=(0.05, 0.02, 1.0), turn=0.14, lean=0.28, sink=0.30, ahead=0.46,
+                    rf=(0.1, -0.48, 0), lf=(0.1, 0.72, 0), look=-0.05)),
+        (0.54, dict(right=(-0.16, -0.26, 0.58), turn=0.12, lean=0.27, sink=0.30, ahead=0.46)),
+        (0.76, dict(right=(-0.38, -0.46, 0.10), aim=(0.14, 0.24, 0.95), turn=-0.20, lean=0.10, sink=0.18, ahead=0.20, lf=(0.1, 0.62, 0), rf=(0.1, -0.40, 0))),
+    ],
+    # The point goes up over the shoulder, waits there, and comes down through the target.
+    "impale": [
+        (0.22, dict(right=(-0.44, 0.20, -0.38), aim=(0.16, 0.10, 0.98), turn=-0.72, lean=-0.14, sink=0.10, ahead=-0.20,
+                    rf=(0.12, -0.36, 0), lf=(0.12, 0.10, 0.10), look=0.5, nod=0.05)),
+        (0.44, dict(right=(-0.42, 0.46, -0.40), aim=(0.14, -0.12, 0.98), turn=-0.78, lean=-0.20, sink=0.06, ahead=-0.24, lf=(0.12, 0.16, 0.20))),
+        (0.56, dict(right=(-0.08, -0.06, 0.66), aim=(0.04, -0.44, 0.90), turn=0.24, lean=0.46, sink=0.42, ahead=0.48,
+                    rf=(0.12, -0.52, 0), lf=(0.12, 0.76, 0), look=-0.1, nod=-0.15)),
+        (0.70, dict(right=(-0.10, -0.12, 0.62), turn=0.22, lean=0.48, sink=0.45, ahead=0.48)),
+        (0.86, dict(right=(-0.36, -0.44, 0.16), aim=(0.14, 0.20, 0.96), turn=-0.12, lean=0.14, sink=0.20, ahead=0.22, lf=(0.12, 0.64, 0), rf=(0.12, -0.42, 0))),
+    ],
+    # Gather behind the shoulder, then send it forward along the staff with the open hand beside it.
+    "cast": [
+        (0.26, dict(right=(-0.54, -0.06, -0.10), aim=(-0.16, 0.96, -0.34), left=(0.22, -0.12, 0.42), left_aim=(0.0, 0.5, 0.86), turn=-0.50, lean=-0.10,
+                    sink=0.14, ahead=-0.12, rf=(0.1, -0.30, 0), lf=(0.1, 0.10, 0.06), look=0.4)),
+        (0.46, dict(right=(-0.20, 0.14, 0.76), aim=(0.02, 0.56, 0.84), left=(0.40, 0.20, 0.78), left_aim=(0.0, 0.9, 0.4), turn=0.22, lean=0.22,
+                    sink=0.18, ahead=0.28, rf=(0.1, -0.36, 0), lf=(0.1, 0.54, 0), look=-0.1)),
+        (0.62, dict(right=(-0.22, 0.16, 0.72), aim=(0.02, 0.62, 0.79), left=(0.44, 0.24, 0.72), turn=0.20, lean=0.18, sink=0.18, ahead=0.27)),
+        (0.80, dict(right=(-0.48, -0.20, 0.50), aim=(-0.02, 0.94, 0.30), left=(0.44, -0.34, 0.44), turn=0.04, lean=0.06, sink=0.10, ahead=0.14,
+                    lf=(0.1, 0.48, 0), rf=(0.1, -0.32, 0))),
+    ],
+    # Bow over the hands, then rise with both of them to the sky and hold the light there.
+    "invoke": [
+        (0.28, dict(right=(-0.28, -0.44, 0.46), aim=(0.06, 0.98, 0.18), left=(0.26, -0.42, 0.46), left_aim=(0.0, 0.8, 0.6), lean=0.26, sink=0.24, nod=0.30)),
+        (0.52, dict(right=(-0.44, 0.78, 0.26), aim=(-0.10, 1.0, 0.02), left=(0.50, 0.80, 0.26), left_aim=(0.15, 0.95, -0.2), lean=-0.18, sink=-0.05,
+                    ahead=0.06, nod=-0.34, rf=(0.14, -0.16, 0), lf=(0.14, 0.20, 0))),
+        (0.72, dict(right=(-0.46, 0.80, 0.24), left=(0.52, 0.82, 0.24), lean=-0.20, sink=-0.06, nod=-0.36)),
+        (0.88, dict(right=(-0.52, 0.0, 0.42), aim=(-0.04, 1.0, 0.06), left=(0.52, -0.20, 0.36), lean=-0.02, sink=0.04, nod=0.0, rf=(0.14, -0.16, 0), lf=(0.14, 0.18, 0))),
+    ],
+    # Curl in, then throw chest and arms open. Nothing is hit, so the blow is the moment the arms stop.
+    "roar": [
+        (0.28, dict(right=(-0.36, -0.46, 0.44), aim=(-0.20, 0.55, 0.80), left=(0.30, -0.40, 0.48), lean=0.36, sink=0.28, nod=0.34, rf=(0.18, -0.14, 0), lf=(0.18, 0.12, 0))),
+        (0.46, dict(right=(-0.84, 0.20, 0.20), aim=(-0.62, 0.76, 0.12), left=(0.86, 0.14, 0.22), left_aim=(0.6, 0.6, 0.5), lean=-0.26, sink=0.10, ahead=0.12,
+                    nod=-0.44, rf=(0.26, -0.22, 0), lf=(0.26, 0.32, 0))),
+        (0.60, dict(right=(-0.86, 0.12, 0.20), left=(0.88, 0.06, 0.22), lean=-0.22, sink=0.14, nod=-0.38, look=0.12)),
+        (0.74, dict(right=(-0.84, 0.18, 0.20), left=(0.86, 0.12, 0.22), lean=-0.25, sink=0.12, nod=-0.42, look=-0.12)),
+        (0.90, dict(right=(-0.40, -0.40, 0.36), aim=(0.10, 0.80, 0.55), left=(0.46, -0.40, 0.32), lean=0.02, sink=0.10, ahead=0.05, nod=-0.05, look=0.0,
+                    rf=(0.16, -0.14, 0), lf=(0.16, 0.16, 0))),
     ],
     # Coil behind the hip, then drive the point forward in one long lunge.
     "thrust": [
@@ -277,6 +363,28 @@ def _smooth(t):
     return t * t * (3 - 2 * t)
 
 
+ANGLES = {"turn", "lean", "roll", "nod", "look"}
+
+
+def _keyed(pose):
+    """A written pose in the units of this module. Angles are written in degrees."""
+    return {k: tuple(v) if len(v) == 3 else v[0] * pi / 180 if k in ANGLES else v[0] for k, v in pose.items()}
+
+
+def written(name):
+    """A built-in attack as a program would write it, to copy and change."""
+    from .program import Attack
+
+    if STRIKES.get(name, ("",))[0] != "swing":
+        raise ValueError(f"{name} is not a swing strike; use {', '.join(sorted(k for k, v in STRIKES.items() if v[0] == 'swing'))}")
+
+    def plain(k, v):
+        return [round(float(x) * (180 / pi if k in ANGLES else 1), 4) for x in np.atleast_1d(v)]
+
+    return Attack(id=f"my_{name}", contact=CONTACT[name], both=name in TWO_HANDED,
+                  keys=[{"t": t, "pose": {k: plain(k, v) for k, v in key.items()}} for t, key in SCORES[name]])
+
+
 class Actor:
     """Joint measurements and the rest pose, read from the assembled scene."""
 
@@ -297,13 +405,16 @@ class Actor:
             if self.waist is not None:
                 offset = offset + self.waist
             upper = -self.at["forearm_" + side][1]
-            fore = -self.at["hand_" + side][1]
+            # What a hand holds sits in the fist, so the arm reaches there with the fist and not with the wrist.
+            fore = -self.at["hand_" + side][1] + build.palm
             self.arms[side] = (offset, turn, upper, fore)
         self.slouch = 0.05 * build.leg if build.lean or build.sway else 0.0
         self.reach = self.arms["right"][2] + self.arms["right"][3]
         self.chest = np.array([0, self.arms["right"][0][1], 0])
         self.held = {"right": "weapon" if "weapon" in self.ids else None}
         self.held["left"] = next((n for n in ("bow", "offhand") if n in self.ids), None)
+        self.stance = None
+        self.scores, self.contact, self.strikes, self.both, self.free = SCORES, CONTACT, STRIKES, TWO_HANDED, ONE_HANDED
         self.neutral = {}
         for side, _ in SIDES:
             offset, turn, upper, fore = self.arms[side]
@@ -312,6 +423,35 @@ class Actor:
             h = f @ matrix(rest["hand_" + side, "rotation"])
             p = offset + a @ (0, -upper, 0) + f @ (0, -fore, 0)
             self.neutral[side] = ((p - self.chest) / self.reach, self.grip(side, h)[:, 1])
+
+    def learn(self, attacks):
+        """Add the attacks a program writes itself to the ones built in."""
+        for a in attacks:
+            if a.id in SCORES or a.id in STRIDES:
+                raise ValueError(f"{a.id} is built in; give the attack another name")
+            if not a.keys or not a.keys[0].t <= a.contact <= a.keys[-1].t:
+                raise ValueError(f"{a.id} needs keys before and after its contact at {a.contact:g}")
+        self.scores = {**self.scores, **{a.id: [(k.t, _keyed(k.pose)) for k in a.keys] for a in attacks}}
+        self.contact = {**self.contact, **{a.id: a.contact for a in attacks}}
+        self.strikes = {**self.strikes, **{a.id: ("swing", None) for a in attacks}}
+        self.both = self.both | {a.id for a in attacks if a.both}
+        # An attack that places the left hand itself takes it off the weapon, also in a two-handed stance.
+        self.free = self.free | {a.id for a in attacks if not a.both and any("left" in k.pose for k in a.keys)}
+
+    def carry(self, name):
+        """Take up a named stance in place of the kit's own carriage."""
+        stance = STANCES[name]
+        targets = {"right": (np.array(stance.right), _unit(stance.aim))}
+        if stance.both:
+            targets = self.both_hands(targets["right"], np.eye(3), stance.spread)
+        held = {}
+        for side, s in SIDES:
+            if side in targets:
+                hand, aim = targets[side]
+                self.arm(held, side, s, self.chest + hand * self.reach, upright_to(aim), 1.0)
+                self.neutral[side] = (hand, aim)
+        self.rest = {**self.rest, **held}
+        self.stance = stance
 
     def grip(self, side, hand):
         """World axes of the thing in this hand, or of the hand itself."""
@@ -368,8 +508,11 @@ class Actor:
             pose[joint + side, "rotation"] = slerp(np.array(self.rest[joint + side, "rotation"], float), quaternion(m), blend)
 
 
-    def both_hands(self, right, frame, spacing):
-        """Put the left hand further up the haft, bringing the weapon in until that arm reaches it."""
+    def both_hands(self, right, frame, spread=None):
+        """Put the left hand on the weapon too, bringing the weapon in until that arm reaches it."""
+        if spread is None:
+            spread = HILT if self.shapes.get("weapon") in ("sword", "flamberge") else HAFT
+        spacing = spread * max(self.build.gear, self.reach / PLATE_REACH)
         hand, aim = np.asarray(right[0], float) * self.reach, _unit(right[1])
         offset, _, upper, fore = self.arms["left"]
         shoulder = frame @ (offset - self.chest)
@@ -390,12 +533,12 @@ class Actor:
 
 def score(actor, action, strike=None):
     """The pose list for an action. A named strike replaces the one the weapon would choose."""
-    shapes = actor.shapes
+    shapes, strikes = actor.shapes, getattr(actor, "strikes", STRIKES)
     if strike:
-        if strike not in STRIKES or STRIKES[strike][0] != action:
-            names = ", ".join(sorted(k for k, v in STRIKES.items() if v[0] == action))
+        if strike not in strikes or strikes[strike][0] != action:
+            names = ", ".join(sorted(k for k, v in strikes.items() if v[0] == action))
             raise ValueError(f"{strike} is not a {action} strike; use {names}")
-        if (needs := STRIKES[strike][1]) and needs not in shapes:
+        if (needs := strikes[strike][1]) and needs not in shapes:
             raise ValueError(f"{strike} needs a {needs}")
         return strike
     if action == "block" and "shield" not in shapes:
@@ -422,7 +565,7 @@ def _channels(actor, keys):
 
 
 def _swept(actor, name, u):
-    keys = _channels(actor, SCORES[name])
+    keys = _channels(actor, actor.scores[name])
     return {channel: _curve(*track, u) for channel, track in keys.items()}
 
 
@@ -526,15 +669,16 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
             rest = actor.neutral[side]
             aim = now.get("aim" if side == "right" else "left_aim", rest[1])
             targets[side] = (now.get(side, rest[0]), aim)
-        if name in TWO_HANDED and "shield" not in actor.shapes and actor.held["left"] is None:
-            targets = actor.both_hands(targets["right"], frame, 0.20 * b.gear)
+        kept = actor.stance if actor.stance and actor.stance.both and name not in actor.free else None
+        if kept or (name in actor.both and "shield" not in actor.shapes and actor.held["left"] is None):
+            targets = actor.both_hands(targets["right"], frame, kept and kept.spread)
         nod, look = get("nod") - 0.7 * b.lean, get("look")
         blend = _smooth(u / 0.14) * _smooth((1 - u) / 0.2)
         moved = {k: float(now[k][0] - before[k][0]) for k in ("turn", "ahead", "lean") if k in now}
         flap = min(0.8, 0.7 * abs(moved.get("turn", 0)) + 1.6 * max(0, moved.get("ahead", 0)) + 0.4 * abs(moved.get("lean", 0)))
         body_space, base = False, False
         if action == "shoot":
-            release = CONTACT[name]
+            release = actor.contact[name]
             loaded = u < release
             start_draw = SCORES[name][0][0]
             draw = _smooth((u - start_draw) / (SCORES[name][1][0] - start_draw)) if u < release else 0.0
@@ -629,6 +773,14 @@ def _stride(actor, name, u, start, cycles):
     # The hips swing with the leading leg, against the shoulders.
     hips = _waist(actor, out, frame, body_frame(-0.7 * turn, 0.45 * lean, tilt))
     body = np.array([0, b.hip - actor.slouch * (1 - ramp) - g.sink * leg * ramp + bounce, body_z])
+    carried = {}
+    if actor.stance:
+        # A weapon held in a stance stays there and only rides the steps.
+        hand, aim = actor.neutral["right"]
+        ride = ramp * np.array([0.02 * sin(2 * pi * phase), 0.03 * cos(4 * pi * phase), 0.05 * sin(2 * pi * phase)])
+        carried["right"] = (hand + ride, aim + 0.06 * ramp * np.array([sin(2 * pi * phase), 0, 0]))
+        if actor.stance.both:
+            carried = actor.both_hands(carried["right"], frame, actor.stance.spread)
     for side, s in SIDES:
         p = (phase + (0.0 if s < 0 else 0.5)) % 1.0
         if p < duty:
@@ -648,8 +800,11 @@ def _stride(actor, name, u, start, cycles):
         aim = np.array([s * g.aim[0], g.aim[1], g.aim[2] - 0.83 * g.pump * swing])
         if side == "left" and "bow" in actor.ids:
             aim = np.array([0.25, 0.75, 0.6])
-        hand = rest[0] + ramp * (hand - rest[0])
-        aim = rest[1] + ramp * (aim - rest[1])
+        if side in carried:
+            hand, aim = carried[side]
+        else:
+            hand = rest[0] + ramp * (hand - rest[0])
+            aim = rest[1] + ramp * (aim - rest[1])
         actor.arm(out, side, s, actor.chest + frame.T @ (hand * actor.reach), frame.T @ upright_to(aim), ramp)
     out["body", "translation"] = body
     out["body", "rotation"] = quaternion(hips)

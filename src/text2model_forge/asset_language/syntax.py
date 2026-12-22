@@ -11,10 +11,16 @@ from .controls import Track
 from .anatomy import AnatomySource, commands
 from .locomotion import Gait, gait_fields, new_gait
 from .program import (
+    Attack,
+    AttackKey,
+    Base,
     Beat,
     Box,
     Camera,
     DeleteTrack,
+    Frame,
+    Glow,
+    Light,
     Patch,
     Phase,
     Picture,
@@ -37,6 +43,7 @@ from .program import (
     SetStyle,
     SetTrack,
     Sheet,
+    Tone,
     WeaponMotion,
 )
 
@@ -69,9 +76,16 @@ def _sculpt(tokens) -> tuple[str, Sculpt]:
     return part, Sculpt(looks=looks, size=float(size), **_options(options, ("seed", "grip", "roll")))
 
 
+def _base(tokens) -> tuple[str, Base]:
+    if len(tokens) < 2:
+        raise ValueError('expected base PART "LOOKS" [seed N] [keep FRACTION]')
+    part, looks, *options = tokens
+    return part, Base(looks=looks, **_options(options, ("seed", "keep")))
+
+
 def _picture(tokens) -> tuple[str, Picture]:
     if len(tokens) < 4:
-        raise ValueError('expected picture PART surface|icon|object METRES "LOOKS" [seed N]')
+        raise ValueError('expected picture PART surface|icon|scene|object METRES "LOOKS" [seed N]')
     part, use, size, looks, *options = tokens
     return part, Picture(use=use, looks=looks, size=float(size), **_options(options, ("seed",)))
 
@@ -96,6 +110,69 @@ def _camera(tokens) -> Camera:
     elevation, pixels, width, height, *options = tokens
     return Camera(elevation=float(elevation), pixels=int(pixels), width=float(width), height=float(height),
                   **_options(options, ("up", "directions", "outline")))
+
+
+def _named(tokens, names, usage) -> dict[str, float]:
+    """NAME NUMBER pairs, each at most once."""
+    values = dict(zip(tokens[::2], tokens[1::2]))
+    if len(tokens) != 2 * len(values) or set(values) - set(names):
+        raise ValueError(f"expected {usage}")
+    return {k: float(v) for k, v in values.items()}
+
+
+def _tone(tokens) -> Tone:
+    usage = "tone light L contrast C color S [within FRACTION]"
+    values = _named(tokens, ("light", "contrast", "color", "within"), usage)
+    if not {"light", "contrast", "color"} <= values.keys():
+        raise ValueError(f"expected {usage}")
+    return Tone(**values)
+
+
+def _light(tokens) -> Light:
+    if not tokens:
+        raise ValueError("expected light day|overcast|dusk|night [strength FACTOR]")
+    return Light(mood=tokens[0], **_named(tokens[1:], ("strength",), "light MOOD [strength FACTOR]"))
+
+
+def _key(tokens) -> tuple[str, AttackKey]:
+    """key ATTACK T CHANNEL NUMBERS ..., where every channel is a word followed by its one or three numbers."""
+    name, t, *rest = tokens
+    pose = {}
+    for token in rest:
+        try:
+            value = float(token)
+        except ValueError:
+            if token in pose:
+                raise ValueError(f"{token} is given twice") from None
+            pose[token] = channel = []
+        else:
+            if not pose:
+                raise ValueError("expected key ATTACK T CHANNEL NUMBERS ...")
+            channel.append(value)
+    return name, AttackKey(t=float(t), pose=pose)
+
+
+def _glow(tokens) -> Glow:
+    if not tokens:
+        raise ValueError("expected glow #RRGGBB [strength FACTOR] [reach FRACTION]")
+    return Glow(paint=tokens[0], **_named(tokens[1:], ("strength", "reach"), "glow #RRGGBB [strength FACTOR] [reach FRACTION]"))
+
+
+SHARED = {"tone": _tone, "light": _light, "glow": _glow}
+
+
+def _frame(tokens) -> Frame:
+    usage = "expected frame NAME WIDTH HEIGHT BORDER rim PART PIXELS face PART [paint|metal #RRGGBB] [light|cut|round|rivet|bulge|alpha NUMBER]"
+    match tokens:
+        case [name, width, height, border, "rim", rim, edge, "face", face, *rest] if len(rest) % 2 == 0:
+            pairs = list(zip(rest[::2], rest[1::2]))
+        case _:
+            raise ValueError(usage)
+    values = dict(pairs)
+    if len(values) != len(pairs) or set(values) - {"paint", "metal", "light", "cut", "round", "rivet", "bulge", "alpha"}:
+        raise ValueError(usage)
+    return Frame(id=name, width=int(width), height=int(height), border=int(border), rim=rim, edge=float(edge), face=face,
+                 **{k: v if k in ("paint", "metal") else float(v) for k, v in values.items()})
 
 
 def _sheet(tokens) -> Sheet:
@@ -165,7 +242,10 @@ def parse(text: str) -> Program:
     scatters = []
     camera = None
     sheets = []
-    style = None
+    frames = []
+    attacks = {}
+    shared = {}
+    bases = {}
     for n, op, args in _rows(text):
         try:
             if op == "asset" and design is None:
@@ -177,8 +257,11 @@ def parse(text: str) -> Program:
                 raise ValueError("start with asset 1")
             elif op == "reference" and reference is None:
                 (reference,) = args
-            elif op == "style" and style is None:
-                (style,) = args
+            elif op in ("style", "setting", "dress", "stance", *SHARED) and op not in shared:
+                if op in SHARED:
+                    shared[op] = SHARED[op](args)
+                else:
+                    (shared[op],) = args
             elif op == "sculpt":
                 who, sculpt = _sculpt(args)
                 if parts[who].sculpt:
@@ -189,6 +272,14 @@ def parse(text: str) -> Program:
                 if len(values) != 3 or name in parts[who].landmarks:
                     raise ValueError("expected landmark PART NAME OUT UP FORWARD once, as fractions of the height")
                 parts[who].landmarks[name] = tuple(map(float, values))
+            elif op == "base":
+                who, base = _base(args)
+                if who in bases:
+                    raise ValueError("a part has one base")
+                bases[who] = base
+            elif op == "must":
+                who, fact = args
+                parts[who] = Piece.model_validate({**parts[who].model_dump(), "facts": [*parts[who].facts, fact]})
             elif op == "picture":
                 who, picture = _picture(args)
                 if parts[who].picture:
@@ -202,6 +293,18 @@ def parse(text: str) -> Program:
                 camera = _camera(args)
             elif op == "sheet":
                 sheets.append(_sheet(args))
+            elif op == "frame":
+                frames.append(_frame(args))
+            elif op == "attack":
+                name, contact, *hands = args
+                if name in attacks or hands not in ([], ["both"]):
+                    raise ValueError("expected attack NAME CONTACT [both], once for each name")
+                attacks[name] = Attack(id=name, contact=float(contact), both=bool(hands))
+            elif op == "key":
+                name, pose = _key(args)
+                if name not in attacks:
+                    raise ValueError("a key needs a preceding attack line")
+                attacks[name] = Attack.model_validate({**attacks[name].model_dump(), "keys": [*attacks[name].model_dump()["keys"], pose.model_dump()]})
             elif op == "strike":
                 name, attack = args
                 match = next((p for p in phases if p.id == name), None)
@@ -260,16 +363,20 @@ def parse(text: str) -> Program:
             raise ValueError(f"line {n}: {exc}") from exc
     if not design:
         raise ValueError("empty program")
+    if unknown := set(bases) - set(parts):
+        raise ValueError(f"base names an unknown part: {', '.join(sorted(unknown))}")
     return Program(
         version=1,
         asset=design[0],
         brief=design[1],
         reference_sha256=reference,
-        parts=[p.model_dump() for p in parts.values()],
+        parts=[p.model_dump() | ({"base": bases[p.id].model_dump()} if p.id in bases else {}) for p in parts.values()],
         phases=phases,
         anatomy=skeleton.build() if skeleton else None,
         tracks=tracks,
-        style=style,
+        **shared,
+        attacks=[a.model_dump() for a in attacks.values()],
+        frames=[f.model_dump() for f in frames],
         places=places,
         scatters=scatters,
         camera=camera,
@@ -278,26 +385,48 @@ def parse(text: str) -> Program:
     )
 
 
+def _resolved(line: str, folder: Path) -> str:
+    """Write out `base PART from "FILE"`, which takes the part's words and seed from the program that draws it."""
+    if line.split(None, 1)[:1] != ["base"] or (tokens := shlex.split(line))[2:3] != ["from"]:
+        return line
+    if len(tokens) < 4:
+        raise ValueError('expected base PART from "FILE" [keep FRACTION]')
+    part, name = tokens[1], tokens[3]
+    words = next((p.sculpt or p.picture for p in read(folder / name).parts if p.id == part), None)
+    if not words:
+        raise ValueError(f"{name} does not draw a part named {part}")
+    return shlex.join(["base", part, words.looks, "seed", str(words.seed), *tokens[4:]])
+
+
 def _included(text: str, folder: Path) -> str:
     """Put the lines of `include "FILE"` in place, so a set of programs can share them. The program itself keeps no trace of it."""
     rows = []
     for n, line in enumerate(text.splitlines(), 1):
         if line.split(None, 1)[:1] != ["include"]:
-            rows.append(line)
+            rows.append(_resolved(line, folder))
             continue
         _, *names = shlex.split(line)
         if len(names) != 1:
             raise ValueError(f'line {n}: expected include "FILE"')
-        shared = (folder / names[0]).read_text(encoding="utf-8-sig")
+        source = folder / names[0]
+        shared = source.read_text(encoding="utf-8-sig")
         if any(row.split(None, 1)[:1] in (["include"], ["asset"]) for row in shared.splitlines()):
             raise ValueError(f"line {n}: {names[0]} holds shared lines only, no asset or include line")
-        rows.extend(shared.splitlines())
+        rows.extend(_resolved(row, source.parent) for row in shared.splitlines())
     return "\n".join(rows)
 
 
 def read(path: Path) -> Program:
     text = path.read_text(encoding="utf-8-sig")
     return parse(text if text.lstrip().startswith("{") else _included(text, path.parent))
+
+
+def attack_lines(attack: Attack) -> list[str]:
+    """The lines that write this attack."""
+    rows = [f"attack {attack.id} {attack.contact:g}{' both' if attack.both else ''}"]
+    for k in attack.keys:
+        rows.append(" ".join(["key", attack.id, f"{k.t:g}", *(" ".join([name, *(repr(v) if v % 1 else f"{v:g}" for v in values)]) for name, values in k.pose.items())]))
+    return rows
 
 
 def expanded_source(program: Program, *, sparse: bool = False) -> str:
@@ -310,8 +439,15 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     rows = [line("asset", program.version, program.asset, program.brief)]
     if program.reference_sha256:
         rows.append(line("reference", program.reference_sha256))
-    if program.style:
-        rows.append(line("style", program.style))
+    for name in ("style", "setting", "dress", "stance"):
+        if value := getattr(program, name):
+            rows.append(line(name, value))
+    if t := program.tone:
+        rows.append(line("tone", "light", t.light, "contrast", t.contrast, "color", t.color, "within", t.within))
+    if lamp := program.light:
+        rows.append(line("light", lamp.mood, "strength", lamp.strength))
+    if g := program.glow:
+        rows.append(line("glow", g.paint, "strength", g.strength, "reach", g.reach))
     for part in program.parts:
         rows.append(line("part", part.id, part.kind, part.parent or "-", part.socket or "-", part.shape, part.paint))
         rows.extend(line("protect", part.id, name) for name in part.protect)
@@ -322,10 +458,17 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
             rows.extend(line("landmark", part.id, name, *at) for name, at in part.landmarks.items())
         if s := part.picture:
             rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed))
+        if b := part.base:
+            rows.append(line("base", part.id, b.looks, "seed", b.seed, "keep", b.keep))
+        rows.extend(line("must", part.id, fact) for fact in part.facts)
     rows.extend(line("place", p.part, p.x, p.z, p.turn, p.scale) for p in program.places)
     rows.extend(line("scatter", p.part, p.count, p.near, p.far, p.scale) for p in program.scatters)
     if program.anatomy:
         rows.extend(program.anatomy.lines())
+    for f in program.frames:
+        rest = [(k, getattr(f, k)) for k in ("paint", "metal", "light", "cut", "round", "rivet", "bulge", "alpha")]
+        rows.append(line("frame", f.id, f.width, f.height, f.border, "rim", f.rim, f.edge, "face", f.face, *(v for k, w in rest if w is not None for v in (k, w))))
+    rows.extend(row for a in program.attacks for row in attack_lines(a))
     for p in program.phases:
         values = [v for item in p.commands.items() for v in item]
         if p.action == "pose" and p.rate == 1 and p.words == p.id:
@@ -386,9 +529,9 @@ def parse_patch(text: str) -> Patch:
             elif op == "picture":
                 part, picture = _picture(args)
                 edits.append(SetPicture(op="picture", part=part, picture=picture))
-            elif op == "style":
+            elif op in ("style", "setting", "dress"):
                 (value,) = args
-                edits.append(SetStyle(op="style", value=value))
+                edits.append(SetStyle(op=op, value=value))
             elif op == "strike":
                 phase, value = args
                 edits.append(SetStrike(op="strike", phase=phase, value=value))

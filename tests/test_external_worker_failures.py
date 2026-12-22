@@ -48,6 +48,34 @@ def test_a_retried_job_gets_its_own_folder_and_keeps_the_earlier_one(tmp_path):
     assert (jobs / "studio.run.d9.i01.retry-2" / "request.json").is_file()
 
 
+@pytest.mark.parametrize("sessions", [True, False])
+def test_one_session_answers_every_request_and_keeps_what_was_done(tmp_path, sessions):
+    """Each part of a figure loaded the same model again. A worker that takes sessions loads it once."""
+    worker = tmp_path / "worker.py"
+    worker.write_text(
+        'import argparse,json,os,pathlib,sys\n'
+        'p=argparse.ArgumentParser(); p.add_argument("--request",action="append"); p.add_argument("--response",action="append"); a=p.parse_args()\n'
+        'for q,s in zip(a.request,a.response):\n'
+        '    r=json.load(open(q)); n=r["job_id"]\n'
+        '    if n=="crash": sys.exit(3)\n'
+        '    d={"job_id":n,"status":"succeeded","diagnostics":{"process":os.getpid()}}\n'
+        '    if n=="bad": d={"job_id":n,"status":"failed","error":"RuntimeError: no mesh"}\n'
+        '    json.dump(d,open(s,"w"))\n',
+        encoding="utf-8",
+    )
+    requests = [ExternalWorkerRequest(job_id=name, run_id="run", operation_id="blender.repair", stage=AssetStage.geometry, inputs=[],
+                                      input_paths={}, output_directory=str(tmp_path / name)) for name in ("one", "bad", "two", "crash", "late")]
+    manifest = load_manifests()["blender"].model_copy(update={"sessions": sessions})
+    adapter = SubprocessWorkerAdapter(WorkerManager(tmp_path), manifest, [sys.executable, worker])
+    one, bad, two, crash, late = adapter.execute_all(requests)
+    assert (one.diagnostics["process"] == two.diagnostics["process"]) is sessions
+    assert "no mesh" in str(bad) and "return_code=3" in str(crash)
+    assert isinstance(late, ExternalWorkerContractError) is sessions
+    if sessions:
+        with pytest.raises(ValueError, match="share their run"):
+            adapter.execute_all([requests[0], requests[1].model_copy(update={"run_id": "other"})])
+
+
 def test_studio_runs_workers_in_its_own_workspace_not_the_machine_default(tmp_path, monkeypatch):
     """Campaigns use their own workspace but reuse run ids; job folders in the machine-wide one collided."""
     from text2model_forge import studio_pipeline

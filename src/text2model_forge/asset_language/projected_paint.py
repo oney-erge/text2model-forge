@@ -181,8 +181,10 @@ def _atlas(vertices, faces, views, colour, report):
     return Coat(source, corner, np.concatenate(uv), Image.fromarray(np.rint(image).astype(np.uint8)), report)
 
 
-def paint_mesh(scene, node, vertices, coat: Coat, extra=None, name=None):
+def paint_mesh(scene, node, vertices, coat: Coat, extra=None, name=None, glow=None):
     """Attach a painted mesh to a node and return its index, so copies can share it."""
+    from .toning import shine
+
     stream = io.BytesIO()
     coat.image.save(stream, "PNG", optimize=True)
     texture = scene.image(stream.getvalue(), "image/png")
@@ -190,8 +192,18 @@ def paint_mesh(scene, node, vertices, coat: Coat, extra=None, name=None):
     index = len(scene.doc["meshes"])
     scene.bindings[owner].append({"node": node, "mesh": index, "primitive": 0, "finish": "painted"})
     scene.doc["nodes"][scene.ids[node]]["mesh"] = index
-    scene.doc["materials"].append({"name": name or node + "_paint", "pbrMetallicRoughness": {
-        "baseColorTexture": {"index": texture}, "metallicFactor": 0.0, "roughnessFactor": 0.75}})
+    finish = {"name": name or node + "_paint", "pbrMetallicRoughness": {
+        "baseColorTexture": {"index": texture}, "metallicFactor": 0.0, "roughnessFactor": 0.75}}
+    if (light := shine(coat.image, glow)) and light.getbbox():
+        stream = io.BytesIO()
+        light.save(stream, "PNG", optimize=True)
+        # The factor stops at one. Brighter light needs the strength extension.
+        finish.update(emissiveTexture={"index": scene.image(stream.getvalue(), "image/png")}, emissiveFactor=[1.0, 1.0, 1.0],
+                      extensions={"KHR_materials_emissive_strength": {"emissiveStrength": glow.strength}})
+        used = scene.doc.setdefault("extensionsUsed", [])
+        if "KHR_materials_emissive_strength" not in used:
+            used.append("KHR_materials_emissive_strength")
+    scene.doc["materials"].append(finish)
     scene.doc["meshes"].append({"name": node, "primitives": [{
         "attributes": {
             "POSITION": scene.store(vertices[coat.source], "VEC3", 34962), "NORMAL": scene.store(_shared_normals(vertices, coat), "VEC3", 34962),

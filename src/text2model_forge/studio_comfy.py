@@ -21,6 +21,10 @@ class StudioComfyError(RuntimeError):
     pass
 
 
+class StudioComfySlow(StudioComfyError):
+    """ComfyUI is there but gave no answer in time, as it does while it loads a model."""
+
+
 def _vae_decode_node(samples: list[str | int], vae: list[str | int], *, tiled: bool) -> dict[str, Any]:
     if not tiled:
         return {"class_type": "VAEDecode", "inputs": {"samples": samples, "vae": vae}}
@@ -241,8 +245,12 @@ def z_image_turbo_workflow(
     text_encoder: str = "qwen_3_4b_fp8_mixed.safetensors",
     vae: str = "ae.safetensors",
     tiled_vae: bool = False,
+    start: str | None = None,
+    keep: float = 0.0,
 ) -> dict[str, Any]:
     """Native Z-Image Turbo text-to-image graph for D1 concept creation.
+
+    `start` is an uploaded picture of the same size to begin from, and `keep` the share of it that stays.
 
     Z-Image Turbo is a distilled 6B model: 8 steps and cfg=1 (no real negative
     guidance) is the published turbo setting, not an arbitrary default -- more
@@ -253,7 +261,7 @@ def z_image_turbo_workflow(
     or ComfyUI-GGUF install is required -- confirmed against the installed
     ComfyUI 0.33.0's comfy/sd.py detect_te_model path.
     """
-    return {
+    graph = {
         "1": {
             "class_type": "UNETLoader",
             "inputs": {"unet_name": diffusion_model, "weight_dtype": "default"},
@@ -290,6 +298,11 @@ def z_image_turbo_workflow(
         "8": _vae_decode_node(["7", 0], ["3", 0], tiled=tiled_vae),
         "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": prefix, "images": ["8", 0]}},
     }
+    if start:
+        graph["10"] = {"class_type": "LoadImage", "inputs": {"image": start}}
+        graph["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["10", 0], "vae": ["3", 0]}}
+        graph["7"]["inputs"]["denoise"] = round(1 - keep, 4)
+    return graph
 
 
 def qwen_image_2512_workflow(
@@ -595,7 +608,8 @@ class StudioComfyClient:
                 "Start it with: python main.py --listen 127.0.0.1 --port 8188 "
                 "--reserve-vram 0.75 --preview-method none"
             )
-        return StudioComfyError(f"ComfyUI request failed for {what}: {exc}")
+        kind = StudioComfySlow if isinstance(reason, TimeoutError) else StudioComfyError
+        return kind(f"ComfyUI request failed for {what}: {exc}")
 
     def _json(self, path: str, payload: dict[str, Any] | None = None) -> Any:
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -714,7 +728,11 @@ class StudioComfyClient:
         deadline = time.monotonic() + timeout_seconds
         history = None
         while time.monotonic() < deadline:
-            value = self._json(f"/history/{urllib.parse.quote(str(prompt_id))}")
+            try:
+                value = self._json(f"/history/{urllib.parse.quote(str(prompt_id))}")
+            except StudioComfySlow:
+                # Loading a model, it does not answer. The job has its own deadline.
+                value = None
             if isinstance(value, dict) and prompt_id in value:
                 candidate = value[prompt_id]
                 status = candidate.get("status", {})
@@ -947,10 +965,15 @@ BACKDROPS: dict[str, tuple[str, str]] = {
 }
 
 
+def names_backdrop(key: str, words: str) -> bool:
+    """Whether the words ask for an asset in this backdrop's own color."""
+    return bool(re.search(rf"\b(?:{BACKDROPS[key][1]})\w*", words, re.I))
+
+
 def backdrop_for(words: str) -> str:
     """The backdrop color for a brief, from the words it uses for the asset."""
-    for name, (_, clash) in BACKDROPS.items():
-        if not re.search(rf"\b(?:{clash})\w*", words, re.I):
+    for name in BACKDROPS:
+        if not names_backdrop(name, words):
             return name
     return "green"
 

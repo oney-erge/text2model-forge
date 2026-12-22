@@ -37,6 +37,9 @@ def key(value: object) -> str:
     ).hexdigest()
 
 
+POINTS = {"right", "aim", "left", "left_aim", "rf", "lf"}
+
+
 class Box(StrictModel):
     """An explicit blockout in metres, with pivot relative to the parent pivot."""
 
@@ -70,11 +73,21 @@ class Sculpt(StrictModel):
 class Picture(StrictModel):
     """Words a local image model paints for this part, with no geometry of its own."""
 
-    use: Literal["surface", "icon", "object"] = Field(
-        description="surface: ground seen from above. icon: a painting that fills its square. object: one thing cut out")
+    use: Literal["surface", "icon", "scene", "object"] = Field(
+        description="surface: one material seen straight on. icon: a painting that fills its square. "
+                    "scene: a tall painting that fills a page. object: one thing cut out")
     looks: Looks
     size: Annotated[StrictFloat, Field(ge=0.05, le=100, allow_inf_nan=False)] = Field(description="Metres the picture covers")
     seed: Annotated[int, Field(ge=0, lt=2**32, strict=True)] = 42
+
+
+class Base(StrictModel):
+    """A drawing that this part's own drawing starts from. Parts with one base share its build, its crest or its masonry."""
+
+    looks: Looks
+    seed: Annotated[int, Field(ge=0, lt=2**32, strict=True)] = 42
+    keep: Annotated[StrictFloat, Field(ge=0.05, le=0.95, allow_inf_nan=False)] = Field(
+        0.25, description="How much of it stays. The outline survives low values. From 0.4 the words change little")
 
 
 class Piece(StrictModel):
@@ -89,6 +102,8 @@ class Piece(StrictModel):
     sculpt: Sculpt | None = None
     picture: Picture | None = None
     landmarks: dict[Id, Vector] = Field(default_factory=dict, max_length=16)
+    base: Base | None = None
+    facts: list[Text] = Field(default_factory=list, max_length=8, description="What a drawing of this part has to show")
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -100,6 +115,10 @@ class Piece(StrictModel):
             data.pop("picture", None)
         if not self.landmarks:
             data.pop("landmarks", None)
+        if self.base is None:
+            data.pop("base", None)
+        if not self.facts:
+            data.pop("facts", None)
         return data
 
     @model_validator(mode="after")
@@ -110,6 +129,10 @@ class Piece(StrictModel):
             raise ValueError("a picture belongs to a static part that is not sculpted")
         if self.landmarks and not self.sculpt:
             raise ValueError("landmarks correct a sculpted part")
+        if self.facts and not (self.sculpt or self.picture):
+            raise ValueError("must describes a drawing, so the part needs a sculpt or picture line first")
+        if self.base and not (self.sculpt or self.picture):
+            raise ValueError("base starts a drawing, so the part needs a sculpt or picture line")
         if (self.parent is None) != (self.socket is None):
             raise ValueError("a mounted part needs a parent and socket")
         if not self.parent and self.kind not in {"static", "skin"}:
@@ -222,6 +245,40 @@ class WeaponMotion(StrictModel):
         return self
 
 
+class AttackKey(StrictModel):
+    """One pose of an attack. Channels a key leaves out pass through it. Hands are in arm lengths from between the
+    shoulders, feet and hips in leg lengths, angles in degrees. Right is negative X, up Y, forward Z."""
+
+    t: Annotated[StrictFloat, Field(gt=0, lt=1, allow_inf_nan=False)]
+    pose: dict[Literal["right", "aim", "left", "left_aim", "rf", "lf", "turn", "lean", "roll", "nod", "look", "sink", "ahead", "guard"],
+               Annotated[list[Scalar], Field(min_length=1, max_length=3)]] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def sized(self) -> Self:
+        for name, values in self.pose.items():
+            if len(values) != (3 if name in POINTS else 1):
+                raise ValueError(f"{name} takes {'three numbers' if name in POINTS else 'one number'}")
+            if name in ("aim", "left_aim") and not any(values):
+                raise ValueError(f"{name} needs a direction")
+        return self
+
+
+class Attack(StrictModel):
+    """An attack written in the program, or in a file it shares, for a `strike` line to name."""
+
+    id: Id
+    contact: Annotated[StrictFloat, Field(gt=0, lt=1, allow_inf_nan=False)] = Field(description="Fraction of the phase at which the blow lands")
+    both: bool = Field(False, description="Put the left hand on the weapon too")
+    keys: list[AttackKey] = Field(default_factory=list, max_length=32)
+
+    @model_validator(mode="after")
+    def ordered(self) -> Self:
+        times = [k.t for k in self.keys]
+        if times != sorted(set(times)):
+            raise ValueError(f"key times of {self.id} must increase")
+        return self
+
+
 class Place(StrictModel):
     """One copy of a set piece on the ground: right, forward, heading in degrees, scale."""
 
@@ -271,14 +328,74 @@ class Sheet(StrictModel):
         return self
 
 
+class Tone(StrictModel):
+    """The range that drawn paint is held to, so parts drawn on different days still belong together.
+
+    Each number is a middle value between 0 and 1. Paint inside the range is left alone. Paint outside it is moved to its edge."""
+
+    light: Annotated[StrictFloat, Field(gt=0, lt=1, allow_inf_nan=False)] = Field(description="Mean lightness")
+    contrast: Annotated[StrictFloat, Field(gt=0, lt=0.5, allow_inf_nan=False)] = Field(description="Spread of the lightness")
+    color: Annotated[StrictFloat, Field(ge=0, lt=1, allow_inf_nan=False)] = Field(description="Mean strength of the color")
+    within: Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)] = Field(
+        0.15, description="How far from the middle paint may stay, as a fraction of it")
+
+
+class Glow(StrictModel):
+    """Paint of this color on every sculpted part gives light of its own, such as embers, runes and eyes."""
+
+    paint: Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+    strength: Annotated[StrictFloat, Field(gt=0, le=20, allow_inf_nan=False)] = 1.5
+    reach: Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)] = Field(0.35, description="How much weaker than the named color still shines")
+
+
+class Light(StrictModel):
+    """The lamps for sprites and sets. One line in a shared file puts figures and scenery into the same place and hour."""
+
+    mood: Literal["day", "overcast", "dusk", "night"] = "day"
+    strength: Annotated[StrictFloat, Field(ge=0.2, le=3, allow_inf_nan=False)] = 1.0
+
+
+class Frame(StrictModel):
+    """A panel, button or bar cut from two drawn materials. Sizes are in pixels of the finished picture."""
+
+    id: Id
+    width: Annotated[int, Field(ge=16, le=2048, strict=True)]
+    height: Annotated[int, Field(ge=16, le=2048, strict=True)]
+    border: Annotated[int, Field(ge=0, le=512, strict=True)] = Field(description="Corners that keep their size when the frame is stretched")
+    rim: Id
+    edge: Annotated[StrictFloat, Field(ge=0, le=200, allow_inf_nan=False)] = Field(description="Width of the rim")
+    face: Id
+    paint: Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")] | None = Field(None, description="Middle color of the face. The drawing's own if omitted")
+    metal: Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")] | None = Field(None, description="Middle color of the rim")
+    light: Annotated[StrictFloat, Field(gt=0, le=4, allow_inf_nan=False)] = 1.0
+    cut: Annotated[StrictFloat, Field(ge=0, le=512, allow_inf_nan=False)] = Field(0.0, description="Corners cut off at an angle")
+    round: Annotated[StrictFloat, Field(ge=0, le=1024, allow_inf_nan=False)] = Field(0.0, description="Radius of round corners")
+    rivet: Annotated[StrictFloat, Field(ge=0, le=100, allow_inf_nan=False)] = Field(0.0, description="Size of the four corner rivets")
+    bulge: Annotated[StrictFloat, Field(ge=-1, le=1, allow_inf_nan=False)] = Field(0.0, description="Above 0 the face is raised like a button, below 0 pressed in")
+    alpha: Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)] = 1.0
+
+    @model_validator(mode="after")
+    def fits(self) -> Self:
+        if 2 * self.border >= min(self.width, self.height) or 2 * self.edge + 8 > min(self.width, self.height):
+            raise ValueError(f"the border or rim of {self.id} is wider than the frame")
+        return self
+
+
 class Program(StrictModel):
     version: Literal[1]
     asset: Id
     brief: Text
     reference_sha256: Hash | None = None
     style: Looks | None = Field(None, description="Art direction shared by every sculpted part")
+    setting: Looks | None = Field(None, description="Art direction of scenery and flat materials. The style if omitted")
+    dress: Looks | None = Field(None, description="What every figure of one group wears, added to the words of its body")
+    tone: Tone | None = None
+    light: Light | None = None
+    glow: Glow | None = None
+    stance: Id | None = Field(None, description="How an armed figure stands and walks. The kit's own carriage if omitted")
     parts: list[Piece] = Field(min_length=1, max_length=64)
     phases: list[Phase] = Field(default_factory=list, max_length=16)
+    attacks: list[Attack] = Field(default_factory=list, max_length=32)
     motion: WeaponMotion | None = None
     anatomy: Anatomy | None = None
     tracks: list[Track] = Field(default_factory=list, max_length=128)
@@ -286,6 +403,12 @@ class Program(StrictModel):
     scatters: list[Scatter] = Field(default_factory=list, max_length=32)
     camera: Camera | None = None
     sheets: list[Sheet] = Field(default_factory=list, max_length=32)
+    frames: list[Frame] = Field(default_factory=list, max_length=64)
+
+    def manner(self, part: Piece) -> str | None:
+        """The art direction of one part. Steel and leather named for the fighters turn up as armour on the grass and straps on a gravestone."""
+        scenery = part.picture.use == "surface" if part.picture else part.kind == "static"
+        return (self.setting if scenery else None) or self.style
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -297,8 +420,9 @@ class Program(StrictModel):
             data.pop("anatomy", None)
         if not self.tracks:
             data.pop("tracks", None)
-        if self.style is None:
-            data.pop("style", None)
+        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance"):
+            if getattr(self, name) is None:
+                data.pop(name, None)
         if not self.places:
             data.pop("places", None)
         if not self.scatters:
@@ -307,6 +431,10 @@ class Program(StrictModel):
             data.pop("camera", None)
         if not self.sheets:
             data.pop("sheets", None)
+        if not self.attacks:
+            data.pop("attacks", None)
+        if not self.frames:
+            data.pop("frames", None)
         return data
 
     @model_validator(mode="after")
@@ -341,6 +469,14 @@ class Program(StrictModel):
             raise ValueError("pose controls require a skeleton")
         if len(phase_ids) != len(self.phases):
             raise ValueError("duplicate phase")
+        if len({a.id for a in self.attacks}) != len(self.attacks):
+            raise ValueError("every attack needs its own name")
+        if len({f.id for f in self.frames}) != len(self.frames):
+            raise ValueError("every frame needs its own name")
+        for f in self.frames:
+            for name in (f.rim, f.face):
+                if name not in parts or not parts[name].picture or parts[name].picture.use != "surface":
+                    raise ValueError(f"a frame is cut from parts with a picture surface line, not {name}")
         if self.sheets and not self.camera:
             raise ValueError("sheets need a camera")
         if len({s.id for s in self.sheets}) != len(self.sheets) or any(s.phase not in phase_ids for s in self.sheets):
@@ -456,7 +592,7 @@ class SetPicture(StrictModel):
 
 
 class SetStyle(StrictModel):
-    op: Literal["style"]
+    op: Literal["style", "setting", "dress"]
     value: Looks
 
 
@@ -571,7 +707,7 @@ def apply(program: Program, patch: Patch) -> Program:
         elif isinstance(edit, Sequence):
             phases = [s.model_dump() for s in edit.phases]
         elif isinstance(edit, SetStyle):
-            data["style"] = edit.value
+            data[edit.op] = edit.value
         elif isinstance(edit, SetStrike):
             phase = next((s for s in phases if s["id"] == edit.phase), None)
             if phase is None:
@@ -673,10 +809,15 @@ def recipes(program: Program) -> dict[str, str]:
     pieces = {p.id: p for p in program.parts}
     ref = emit("concept", program.brief, program.reference_sha256)
     root = next(p for p in program.parts if not p.parent)
+    # Lines that came later are added only where they are used, so older programs keep their keys.
+    group = [program.dress] if program.dress else []
+    tone = [rule.model_dump() for rule in (program.tone, program.glow) if rule]
+    stance = [program.stance] if program.stance else []
     for p in program.parts:
-        words = [program.style, p.sculpt.model_dump(), p.landmarks] if p.sculpt else [program.style, p.picture.model_dump()] if p.picture else []
+        words = [program.manner(p), p.sculpt.model_dump(), p.landmarks, *(group if p.kind == "skin" else [])] if p.sculpt else [program.manner(p), p.picture.model_dump()] if p.picture else []
+        words += [p.base.model_dump()] if p.base else []
         shape = emit("shape/" + p.id, ref, p.shape, p.box.model_dump() if p.box else None, *words)
-        emit("paint/" + p.id, shape, p.paint, p.protect)
+        emit("paint/" + p.id, shape, p.paint, p.protect, *(tone if words else []))
     skeleton = [program.anatomy.model_dump(mode="json", exclude={"targets", "follow", "clearances"})] if program.anatomy else []
     rig = emit("rig/" + root.id, jobs["shape/" + root.id], root.kind, *skeleton)
 
@@ -692,11 +833,12 @@ def recipes(program: Program) -> dict[str, str]:
     from .controls import CHANNELS, backend
     physical = [t for t in program.tracks if CHANNELS[t.channel]["target"] != "cloth"]
     for phase in program.phases:
-        inputs = [rig, mounts[phase.target], phase.action, phase.words]
+        inputs = [rig, mounts[phase.target], phase.action, phase.words, *stance]
         if phase.gait:
             inputs.extend([phase.gait.model_dump(), phase.seconds])
         if phase.strike:
             inputs.append(phase.strike)
+            inputs.extend(a.model_dump() for a in program.attacks if a.id == phase.strike)
         if program.anatomy:
             # Unspecified controls continue from the preceding endpoint.
             inputs.extend([phase.commands, actions[-1] if actions else None,
@@ -726,6 +868,8 @@ def recipes(program: Program) -> dict[str, str]:
                 emit("simulate/" + p.id, contact, mounts[p.id], *forces)
     if program.places or program.scatters:
         emit("placement", [p.model_dump() for p in [*program.places, *program.scatters]])
+    for f in program.frames:
+        emit("frame/" + f.id, f.model_dump(), jobs["paint/" + f.rim], jobs["paint/" + f.face])
     emit("export", dict(jobs))
     emit("inspect", jobs["export"])
     return jobs

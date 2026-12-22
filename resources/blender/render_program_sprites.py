@@ -9,13 +9,6 @@ from pathlib import Path
 import bpy
 from mathutils import Vector
 
-# Direction towards the light, strength and color: a warm key from the upper left, a cool fill and a warm rim from behind.
-LIGHTS = (
-    ((-0.55, -0.62, 0.9), 2.75, (1.0, 0.95, 0.86)),
-    ((0.9, -0.5, 0.45), 1.1, (0.7, 0.8, 1.0)),
-    ((0.35, 0.95, 0.75), 1.9, (1.0, 0.86, 0.66)),
-)
-
 
 def load(path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -66,15 +59,16 @@ def stage(job):
     world = bpy.data.worlds.new("Sprites")
     world.use_nodes = True
     sky = world.node_tree.nodes["Background"]
-    sky.inputs[0].default_value = (0.86, 0.91, 1.0, 1.0)
-    sky.inputs[1].default_value = 0.56
+    sky.inputs[0].default_value = (*job["light"]["sky"]["color"], 1.0)
+    sky.inputs[1].default_value = job["light"]["sky"]["strength"]
     scene.world = world
-    for direction, energy, color in LIGHTS:
+    # Lamps stay in place while the figure turns, so every direction is lit from the same side of the screen.
+    for lamp in job["light"]["suns"]:
         data = bpy.data.lights.new("Sun", "SUN")
-        data.energy, data.color, data.angle = energy, color, math.radians(6)
+        data.energy, data.color, data.angle = lamp["strength"], lamp["color"], math.radians(6)
         light = bpy.data.objects.new("Sun", data)
         scene.collection.objects.link(light)
-        light.rotation_euler = (-Vector(direction)).to_track_quat("-Z", "Y").to_euler()
+        light.rotation_euler = (-Vector(lamp["towards"])).to_track_quat("-Z", "Y").to_euler()
     tilt = math.radians(job["elevation"])
     data = bpy.data.cameras.new("Sprites")
     data.type = "ORTHO"

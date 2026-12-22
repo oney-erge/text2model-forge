@@ -104,3 +104,33 @@ def test_a_job_that_timed_out_is_taken_back(monkeypatch, tmp_path, running):
     with pytest.raises(StudioComfyError, match="timed out"):
         StudioComfyClient("http://127.0.0.1:8188").generate(workflow={}, destination=tmp_path, timeout_seconds=0)
     assert asked[-1] == (("/interrupt", {"prompt_id": "mine"}) if running else ("/queue", {"delete": ["mine"]}))
+
+
+def test_a_slow_answer_while_a_model_loads_does_not_end_the_job(tmp_path):
+    """One drawing of a gate wall was lost because a single status answer took longer than the request timeout."""
+
+    class Answer:
+        def __init__(self, body: bytes) -> None:
+            self.read = lambda: body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+    done = {"job": {"status": {"completed": True}, "outputs": {"9": {"images": [{"filename": "wall.png"}]}}}}
+    answers = [{"prompt_id": "job"}, TimeoutError("timed out"), {}, done]
+
+    class Opener:
+        def open(self, request, timeout):
+            if "/view" in getattr(request, "full_url", request):
+                return Answer(b"picture")
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return Answer(json.dumps(answer).encode())
+
+    client = StudioComfyClient("http://127.0.0.1:8188", opener=Opener())
+    assert client.generate(workflow={}, destination=tmp_path)[0].read_bytes() == b"picture"
+    assert not answers

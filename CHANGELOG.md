@@ -26,6 +26,15 @@ period, minor versions may change experimental worker and UI contracts.
   report. New `--diorama` and `--emblem` kits build a set or an icon from code.
 - **Game sprites from a program.** `camera` and `sheet` lines with `program sprites` render one, four or eight
   directions in Blender and pack sheets with pivots, contact frames and launch points.
+- **Sets that belong together.** `setting`, `dress`, `tone`, `light` and `glow` lines shared through `include`, and
+  `program compare` to measure a finished set and name the odd one out. `picture ... scene` paints a full page.
+- **Interface frames.** `frame` lines and `program frames` cut panels, buttons and bars out of drawn materials.
+- **Stances, magic and attacks written in the program.** `stance ready|spear|staff`, six new strikes, and `attack` with
+  `key` lines for motions of your own. `program attack NAME` prints a built-in one to start from.
+- **Shoulders are measured at the shoulder.** Armour used to hide the armpit and put the joint at the elbow, which
+  halved the reach of every sculpted fighter.
+- **Unusable drawings are caught.** Upside-down weapons are turned, ground under the feet is cut away and swords with
+  two ends are drawn again from another seed. Light of the backdrop is taken off the subject.
 - **[Gaps](docs/gaps.md)** lists everything one full production run was missing, what was changed and what is open.
 - Binding with volume weights takes seconds instead of minutes on the CPU (Dijkstra on the solid cells, equal results).
 - **TripoSG is no longer cleared for release by itself.** One source file every run uses carries the Tencent Hunyuan

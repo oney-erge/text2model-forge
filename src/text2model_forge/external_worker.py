@@ -32,6 +32,23 @@ class SubprocessWorkerAdapter:
         self.environment = environment or {}
 
     def execute(self, request: ExternalWorkerRequest, *, timeout_seconds: float = 1800) -> ExternalWorkerResponse:
+        (response,) = self.execute_all([request], timeout_seconds=timeout_seconds)
+        if isinstance(response, ExternalWorkerContractError):
+            raise response
+        return response
+
+    def execute_all(
+        self, requests: list[ExternalWorkerRequest], *, timeout_seconds: float = 1800
+    ) -> list[ExternalWorkerResponse | ExternalWorkerContractError]:
+        """Run several requests and return one answer for each, in order. A request that failed gives its error.
+
+        A worker whose manifest says ``sessions`` gets them all in one process and loads its model once."""
+        if len(requests) > 1 and not self.manifest.sessions:
+            return [answer for request in requests for answer in self.execute_all([request], timeout_seconds=timeout_seconds)]
+        request = requests[0]
+        shared = {(r.run_id, r.device_policy, r.gpu_safety_margin_gb) for r in requests}
+        if len(shared) > 1:
+            raise ValueError("requests of one session must share their run and device policy")
         envelope = self.manifest.capability.gpu_memory
         if (
             request.device_policy == "strict_device_only"
@@ -46,26 +63,19 @@ class SubprocessWorkerAdapter:
                 f"worker {self.manifest.capability.worker_id} has no measured, GPU-only memory envelope; "
                 "strict-device execution is blocked until the entire worker is qualified"
             )
-        job_root = self.manager.workspace / "jobs" / request.job_id
-        if job_root.exists():
-            # A stage that failed before producing output retries under the same job id. Keep the earlier attempt's
-            # files and give this one its own folder; refusing made every Resume of that stage fail the same way.
-            retry = 2
-            while (job_root.parent / f"{request.job_id}.retry-{retry}").exists():
-                retry += 1
-            job_root = job_root.parent / f"{request.job_id}.retry-{retry}"
-        job_root.mkdir(parents=True, exist_ok=False)
-        request_path = job_root / "request.json"
-        response_path = job_root / "response.json"
-        request_path.write_text(request.model_dump_json(indent=2), encoding="utf-8")
+        roots = [self._job_root(r) for r in requests]
+        pairs = []
+        for one, root in zip(requests, roots):
+            (root / "request.json").write_text(one.model_dump_json(indent=2), encoding="utf-8")
+            pairs += ["--request", str(root / "request.json"), "--response", str(root / "response.json")]
         result = self.manager.run(
             WorkerJob(
                 job_id=request.job_id,
                 run_id=request.run_id,
                 worker_id=self.manifest.capability.worker_id,
-                command=[*self.command_prefix, "--request", str(request_path), "--response", str(response_path)],
-                cwd=str(job_root),
-                timeout_seconds=timeout_seconds,
+                command=[*self.command_prefix, *pairs],
+                cwd=str(roots[0]),
+                timeout_seconds=timeout_seconds * len(requests),
                 exclusive_gpu=self.manifest.capability.exclusive_gpu,
                 gpu_memory_gb=(
                     envelope.peak_vram_gb
@@ -81,7 +91,30 @@ class SubprocessWorkerAdapter:
                 environment=self.environment,
             )
         )
-        if result.timed_out or result.cancelled or result.return_code != 0:
+        answers = []
+        for one, root in zip(requests, roots):
+            try:
+                # A session that broke off has still finished the requests before that.
+                finished = len(requests) > 1 and (root / "response.json").is_file()
+                answers.append(self._accept(one, root / "response.json", None if finished else result))
+            except ExternalWorkerContractError as reason:
+                answers.append(reason)
+        return answers
+
+    def _job_root(self, request: ExternalWorkerRequest) -> Path:
+        job_root = self.manager.workspace / "jobs" / request.job_id
+        if job_root.exists():
+            # A stage that failed before producing output retries under the same job id. Keep the earlier attempt's
+            # files and give this one its own folder; refusing made every Resume of that stage fail the same way.
+            retry = 2
+            while (job_root.parent / f"{request.job_id}.retry-{retry}").exists():
+                retry += 1
+            job_root = job_root.parent / f"{request.job_id}.retry-{retry}"
+        job_root.mkdir(parents=True, exist_ok=False)
+        return job_root
+
+    def _accept(self, request: ExternalWorkerRequest, response_path: Path, result) -> ExternalWorkerResponse:
+        if result and (result.timed_out or result.cancelled or result.return_code != 0):
             detail = ""
             if not result.timed_out and not result.cancelled and response_path.is_file():
                 try:

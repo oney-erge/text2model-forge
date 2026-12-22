@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .embody import painted_prop
+from .embody import painted_prop, sized
 from .projected_paint import Coat, paint_mesh
 
 ROAD = "road"
@@ -103,7 +103,7 @@ def copies(program, piece, half, road_half, rng):
 
 
 def set_piece(scene, program, piece, parent, art: Path, half, road_half, rng):
-    vertices, coat = painted_prop(art / piece.id, piece.sculpt.size, 0.0, piece.sculpt.roll)
+    vertices, coat = painted_prop(art / piece.id, sized(piece, art / piece.id).sculpt.size, 0.0, piece.sculpt.roll, program.tone)
     spots = copies(program, piece, half, road_half, rng)
     mesh = None
     for i, (x, z, turn, scale) in enumerate(spots):
@@ -113,7 +113,7 @@ def set_piece(scene, program, piece, parent, art: Path, half, road_half, rng):
         node["rotation"] = [0, float(np.sin(turn / 2)), 0, float(np.cos(turn / 2))]
         node["scale"] = [float(scale)] * 3
         if mesh is None:
-            mesh = paint_mesh(scene, name, vertices, coat)
+            mesh = paint_mesh(scene, name, vertices, coat, glow=program.glow)
         else:
             node["mesh"] = mesh
             scene.bindings[piece.id].append({"node": name, "mesh": mesh, "primitive": 0, "finish": "painted"})

@@ -1,6 +1,6 @@
 # Gaps found while producing a full game set
 
-On 21 December 2026 the language was used for a complete job for the first time: seven animated fighters, a battlefield, a gatehouse in three states and eight icons for a mobile strategy game, on one 8 GB laptop card. This page lists everything that was missing or wrong, what was changed in this repository, and what still needs work. It is written for the next person or agent who picks one up.
+On 21 December 2026 the language was used for a complete job for the first time: fifteen animated fighters, a battlefield, a gatehouse in three states, icons and page paintings for a mobile strategy game, on one 8 GB laptop card. This page lists everything that was missing or wrong, what was changed in this repository, and what still needs work. It is written for the next person or agent who picks one up.
 
 Rules for working on this list:
 
@@ -17,7 +17,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 | 1 | [G1](#g1-the-only-open-image-to-3d-model-that-fits-8-gb-has-a-licence-limit) Licence of the geometry step | It decides where results may be released |
 | 2 | [G9](#g9-bodies-have-no-hands-that-open-or-hold) Hands | The most visible flaw at close range |
 | 3 | [G5](#g5-surfaces-neither-drawing-shows) Sides without paint | Limits use beyond small sprites |
-| 4 | [G13](#g13-attacks-come-from-hand-written-curves) Motion from words | Every new attack still needs code |
+| 4 | [G13](#g13-attacks-come-from-hand-written-curves) Motion from words | A program can write an attack, but someone has to choose the numbers |
 | 5 | [G11](#g11-no-check-looks-at-a-generated-picture-or-fighter) Automatic review | People still look at every picture |
 
 ## From words to shape
@@ -46,7 +46,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** a picture has no scale. Swords came out as long as their owner, hands held blades, and each part had its own painting style.
 - **Done:** `sculpt` takes metres, `grip` and `roll`. `style` is one line for the whole program.
-- **Watch for:** `style` reaches weapons and trees too. With "big hands and feet" in it, every shield was drawn with a person behind it. Words about bodies belong in the body's own line. The docs say so, but nothing checks it.
+- **Watch for:** `style` reaches weapons and trees too. With "big hands and feet" in it, every shield was drawn with a person behind it. With "dirty cloth" in it, a sword came in a cloth sheath. Words about bodies belong in the body's own line or in `dress` ([G29](#g29-figures-of-one-game-did-not-look-like-one-game)). The docs say so, but nothing checks it.
+- **Found later and fixed:** a style that named steel and leather put pieces of armour on a drawing of grass, leather straps on a gravestone and paint on a stone statue. `setting` is a second line for scenery and flat materials.
 
 ### G4. The style line could not be shared between programs
 
@@ -78,6 +79,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** a gap of a few pixels inside a closed fist kept its green backdrop. The geometry model turned it into a dagger. The old test only looked for strong backdrop colour and missed washed-out pink.
 - **Done:** `close_gaps` compares hue and ignores strength. Dark cloth of a similar hue stays. A test covers both.
 - **Found later and fixed:** a flame or a gem lights the backdrop around it, and that glow stayed as a green halo. The same step now cuts it away, unless the subject itself has the colour of the backdrop.
+- **Found later and fixed:** a tree on a magenta screen came back with magenta leaves deep inside its crown. `without_spill` lowers the backdrop's own colour channels to the level of the others everywhere on the subject, and opens the places where the backdrop itself shows, such as between the spokes of a wheel.
 
 ### G8. Meshes are heavy and have no lower levels of detail
 
@@ -102,13 +104,16 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** the pose detector failed on closed helmets and goblins.
 - **Done:** `embody.measure` reads joints from cross-sections of the A-pose. It has no training data and works on helmets, goblins and ogres. `landmark` lines correct it. A body whose arms touch it is refused with a reason.
 - **Found later and fixed:** the body's middle line came from the median vertex. Generated meshes put more vertices on the detailed side, so whole skeletons sat 6 to 11 cm off centre and the weight solver treated a hand as part of the hip. The middle now comes from cross-sections, which do not depend on mesh density.
+- **Found later and fixed:** the shoulder was placed just above the point where the arm leaves the trunk. Shoulder plates hide that point, so on every armoured body the joint sat at the elbow, at 61 to 66 % of the height instead of about 79 %. Arms were half as long as drawn, only bent below the elbow, and two-handed weapons could not be reached. The joint now comes from the top and the width of the shoulders. On goblins a leg could also be taken for a hand. A test body with plates, a skirt and spikes covers this.
 - **Still open:** four legs, wings and tails. `anatomy.py` can describe them, but nothing measures them from a generated mesh.
 
 ### G11. No check looks at a generated picture or fighter
 
-**Status: Open.**
+**Status: Partly closed.**
 
 - **Seen:** the command reports `needs_review` for everything. A wrong drawing (a person behind a shield, red skin, a string on a bare bow) is only caught when someone looks.
+- **Done:** three faults that can be measured are handled without a person: weapons drawn upside down are turned, ground under the feet is cut away, and a blade with its crossguard in the middle is refused and drawn again from another seed (`[sculpt].redraws`). `program compare` measures whether finished figures belong together.
+- **Still open:** faults of meaning. A goblin whose skin came out pink, or a skeleton wearing full armour, passes every check.
 - **Suggested:** run the local reviewer model on each drawing with questions made from the part's own words, before any time is spent on geometry. Then render eight directions of each phase and check for detached pieces, stretched skin and feet below the ground.
 
 ### G12. The weight solver was slow and leaked across gaps
@@ -124,7 +129,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** the weapon chose one of five attacks and a program could not ask for another. There was no way to show a fighter losing balance, and the old walk took small stiff steps.
 - **Done:** `strike PHASE NAME` offers eleven attacks. `stagger` and `march` are new actions. Sculpted bodies have a waist, and the hips lead the shoulders. All of it is solved from targets for hands and feet, so one attack fits a goblin and an ogre.
-- **Still open:** every attack is a list of poses in `combat.py`. A new one needs code. Two better ways: let a program write the poses itself (`key PHASE TIME hand right X Y Z ...`), or let a motion model propose them and keep the solver for contact. The learned models described in the plan do not make armed attacks yet. Authored `motion` and `beat` lines also do not drive this kit.
+- **Done later:** a program writes its own attacks with `attack` and `key` lines, and `program attack NAME` prints a built-in one as a start. Six more are built in for polearms, two-handed blades and magic. `stance` keeps both hands on a weapon between attacks, or stands a staff beside the body.
+- **Still open:** someone has to choose the numbers and look at the result. A motion model could propose the keys and leave contact to the solver. The learned models described in the plan do not make armed attacks yet. Authored `motion` and `beat` lines also do not drive this kit.
 
 ### G14. No cloth on sculpted bodies
 
@@ -193,6 +199,30 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** the ground is mixed from two turned and shifted copies, so edges and regular patterns do not show.
 - **Still open:** single marks do. Someone has to look at a few seeds and choose. Measuring how much one part of the drawing differs from the rest would allow an automatic choice.
 
+### G29. Figures of one game did not look like one game
+
+**Status: Partly closed.**
+
+- **Seen:** one shared `style` line kept the way of painting together, but not the figures. Each body was described alone, so two soldiers of one garrison wore different metal and different blues, and one drawing came out much lighter than the next.
+- **Done:** `dress` holds what a group has in common and reaches bodies only. `tone` holds light, contrast and colour strength of every drawing to one range before it is painted on. `light` puts figures and scenery under the same lamps. `glow` gives one ember colour to all. `program compare` measures the finished set and names the odd one out, by its paint and by the size of its head and shoulders. Code: `toning.py`. Tests: `test_set_consistency.py`.
+- **Still open:** proportions are measured but not corrected. Height is exact, while head size and shoulder width come from the drawing. The measured joints would allow a `build` line that scales a head or a trunk.
+- **Still open:** a shared motif, such as one crest on every shield, is drawn a little differently each time. The drawing model would need a picture of the crest as input.
+
+### G30. A long description loses its beginning
+
+**Status: Open.**
+
+- **Seen:** in long body descriptions the general words win. "Heroic broad proportions" and a group's `dress` turned a small goblin with green skin into a large pink-skinned brute, although both were in the text. Putting the creature, its size and its skin first and naming the skin's colour for each body part helped.
+- **Suggested:** check the drawing against the few facts that matter (size, skin, number of weapons) with the local reviewer model, as in [G11](#g11-no-check-looks-at-a-generated-picture-or-fighter), or let a program mark them, for example `must "green skin"`.
+
+### G31. Nothing in the language could make an interface
+
+**Status: Closed for frames and page paintings. Open for lettering.**
+
+- **Seen:** panels, buttons and bars were drawn by code in the game and looked like another game than the figures. A drawing model does not help directly: its frames are never straight, and their corners differ, so they cannot be stretched.
+- **Done:** a `frame` line cuts exact frames out of two drawn materials, with one light for the whole interface. `picture ... scene` paints a tall page. Code: `framing.py`. Tests: `test_framing.py`.
+- **Still open:** titles are set in an ordinary font. Drawn lettering would need a check that the words are spelled right.
+
 ### G19. Seeds had to be edited by hand to compare drawings
 
 **Status: Closed.**
@@ -216,6 +246,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** the drawing model and the geometry model do not fit in 8 GB together.
 - **Done:** `sculpt` makes all drawings first. Before each model it checks the free memory, asks ComfyUI to unload if there is too little, and waits until the memory is really back. Before this, a run that reused its drawings never asked, and a run that did ask was refused two seconds too early.
 - **Found later and fixed:** a drawing that ran out of time stayed in ComfyUI's queue, held the card and made the next ones run out of time too. The client now takes back its own job.
+- **Found later and fixed:** while ComfyUI loads a model it may not answer for more than 15 seconds. One such pause ended a drawing that was going well. A slow answer now only counts against the job's own time limit.
 - **Watch for:** other programs that draw on the same card. A game editor importing textures or one busy browser page made a drawing take 4 to 15 minutes instead of one.
 - **Still open:** each part starts a new worker process and loads the weights again. One process for all parts of a program would save most of that time.
 
@@ -225,7 +256,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** the older sprite renderer cannot read a program's phases or contact times. The game had its own Blender scripts for eight directions, contact frames, sheets, lights and camera, and they had to be kept in step with this repository by hand.
 - **Done:** the language has `camera` and `sheet`, and `program sprites` renders and packs. The consuming project only copies files and writes its own manifest. Code: `spriting.py` and `resources/blender/render_program_sprites.py`. Tests: `test_program_sprites.py`.
-- **Still open:** Blender starts once for each program and draws every frame of every direction, about four minutes for a fighter with seven actions in eight directions on a laptop card. Left and right views of a fighter without a shield could share frames. There are no normal maps, no shared atlas over several actions, and only one light setup.
+- **Done later:** `light` offers four sets of lamps.
+- **Still open:** Blender starts once for each program and draws every frame of every direction, about four minutes for a fighter with seven actions in eight directions on a laptop card. Left and right views of a fighter without a shield could share frames. There are no normal maps and no shared atlas over several actions.
 
 ### G23. Two tests only passed on one machine
 

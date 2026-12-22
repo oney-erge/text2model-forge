@@ -87,13 +87,21 @@ def _validate(program):
         raise ValueError("a quiver needs a bow")
     if parts["body"].shape in BUILDS and "pauldrons" in parts:
         raise ValueError(f"ram pauldrons do not fit a {parts['body'].shape} body")
+    if program.stance:
+        if program.stance not in combat.STANCES:
+            raise ValueError(f"unknown stance {program.stance}; use {', '.join(combat.STANCES)}")
+        if "weapon" not in parts:
+            raise ValueError("a stance needs a weapon")
+        if left and combat.STANCES[program.stance].both:
+            raise ValueError(f"the {program.stance} stance needs both hands, but the left one holds the {left[0]}")
     if parts["head"].shape == "hood" and "helmet" in parts:
         raise ValueError("a hood leaves no room for a helmet")
     for i, p in enumerate(program.phases):
         duration = p.seconds / p.rate
         if p.action in COMBAT:
-            if p.strike and p.strike not in combat.STRIKES:
-                raise ValueError(f"unknown strike {p.strike}; use {', '.join(sorted(combat.STRIKES))}")
+            named = {*combat.STRIKES, *(a.id for a in program.attacks)}
+            if p.strike and p.strike not in named:
+                raise ValueError(f"unknown strike {p.strike}; use {', '.join(sorted(named))}")
             targets, low, high = COMBAT[p.action]
             if p.target not in targets or not low <= duration <= high:
                 raise ValueError(
@@ -393,11 +401,14 @@ def _motion(scene, program, build=PLATE, settle=lambda pose: pose):
     """Sample every phase at 60 Hz and write one clip. `settle` may adjust each pose to the body that carries it."""
     cloth = "cape" in scene.ids
     # The solver is only needed for the combat actions and for bodies with a posture of their own.
-    fighting = build != PLATE or "bow" in scene.ids or any(p.action in COMBAT for p in program.phases)
+    fighting = build != PLATE or program.stance or "bow" in scene.ids or any(p.action in COMBAT for p in program.phases)
     actor = None
     if fighting:
         actor = combat.Actor(scene, build, _pose("wait", 0, 0, 0, 0, cloth, build))
         actor.shapes = {p.id: p.shape for p in program.parts}
+        actor.learn(program.attacks)
+        if program.stance:
+            actor.carry(program.stance)
 
     def frame(action, u, seconds, start, steps, strike=None):
         if action in COMBAT:
@@ -409,6 +420,8 @@ def _motion(scene, program, build=PLATE, settle=lambda pose: pose):
                 # Weight rolls over the planted foot, starting and ending upright.
                 roll = build.sway * sin(pi * u * steps) * min(1, 2 * u * steps, 2 * (1 - u) * steps)
             combat.posture(actor, pose, start, roll)
+            if actor.stance:
+                pose.update({k: v for k, v in actor.rest.items() if k[0].startswith(("arm_", "forearm_", "hand_"))})
             if "bow" in scene.ids:
                 combat._string(pose, actor, folk.BOW_TIP[1], True)
         return pose
@@ -427,7 +440,7 @@ def _motion(scene, program, build=PLATE, settle=lambda pose: pose):
             travel = combat.travel(actor, 1.0, steps, p.action)
             extra = {"cycles": steps}
         elif p.action in COMBAT and p.action != "idle":
-            extra = {"contact_s": start + duration * combat.CONTACT[combat.score(actor, p.action, p.strike)]}
+            extra = {"contact_s": start + duration * actor.contact[combat.score(actor, p.action, p.strike)]}
             if p.action in ("swing", "shoot"):
                 extra["strike"] = combat.score(actor, p.action, p.strike)
         intervals.append(

@@ -71,6 +71,14 @@ def plan(program: Program, report: dict) -> list[dict]:
     return out
 
 
+def _lamps(program: Program, settings) -> dict:
+    """The lamps of the program's mood. Without a light line it is day."""
+    mood, strength = (program.light.mood, program.light.strength) if program.light else ("day", 1.0)
+    lamps = settings.get(f"sprites.light.{mood}")
+    dim = lambda lamp: {**lamp, "strength": strength * lamp["strength"]}  # noqa: E731
+    return {"sky": dim(lamps["sky"]), "suns": [dim(lamps[name]) for name in ("key", "fill", "rim")]}
+
+
 def _finish(path: Path, size: tuple[int, int], outline: int) -> Image.Image:
     with Image.open(path) as image:
         image = image.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
@@ -111,6 +119,12 @@ def pack(frames: list[Image.Image], pivot: tuple[float, float], limits: tuple[in
     }
 
 
+def _body(joints: dict) -> dict:
+    """The figure without its weapon. The shares let a set be compared, whatever the size of each figure."""
+    height = joints["height"]
+    return {"body_m": height, "proportions": {"head": round(1 - joints["neck"][0] / height, 4), "shoulders": round(2 * joints["shoulder"][0] / height, 4)}}
+
+
 def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender: Path | None = None) -> dict:
     """Render and pack `model`, which was compiled from `program`. `out` must be new or a folder this command made."""
     job = plan(program, report)
@@ -132,7 +146,7 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     turns = TURNS[camera.directions]
     (out / "job.json").write_text(json.dumps({
         "size": [s * grow for s in size], "pixels": camera.pixels * grow, "elevation": camera.elevation, "up": camera.up,
-        "samples": settings.get("sprites.samples"), "turns": {name: YAW[name] for name in turns}, "sheets": job,
+        "samples": settings.get("sprites.samples"), "light": _lamps(program, settings), "turns": {name: YAW[name] for name in turns}, "sheets": job,
     }, indent=2) + "\n", encoding="utf-8")
     from .build_review import _blender
 
@@ -167,7 +181,7 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         "schema_version": 1, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(),
         "status": "needs_review", "blender": seen["blender"], "pixels_per_metre": camera.pixels, "elevation": camera.elevation,
         # Without the weapon, for a name plate or a health bar.
-        **({"body_m": report["joints"]["height"]} if "joints" in report else {}), "sheets": sheets,
+        **(_body(report["joints"]) if "joints" in report else {}), "sheets": sheets,
     }
     manifest.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     # The sheets hold every finished frame. The raw ones take hundreds of megabytes for one fighter.

@@ -5,8 +5,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from text2model_forge.asset_language import sculpting
 from text2model_forge.asset_language.emblem import SHAPES, preview
-from text2model_forge.asset_language.syntax import parse, read
+from text2model_forge.asset_language.syntax import expanded_source, parse, read
 from text2model_forge.asset_language.timing import _accessor, _unpack_glb
 from text2model_forge.cli import main
 
@@ -53,3 +54,12 @@ def test_command_line_writes_the_example(tmp_path):
     out = tmp_path / "bolt.glb"
     assert main(["program", "preview", "--emblem", str(EXAMPLE), "--out", str(out)]) == 0
     assert out.read_bytes() == preview(read(EXAMPLE))[0]
+
+
+def test_a_scene_is_a_tall_page_that_nothing_is_cut_out_of(tmp_path):
+    source = parse('asset 1 title "The gate at dusk"\npart emblem static - - ember #C8793A\npicture emblem scene 1 "A dark gate at the end of a road" seed 4\n')
+    assert parse(expanded_source(source)) == source
+    words, backdrop = sculpting.prompt(source, source.parts[0])
+    assert backdrop == "none" and "tall upright" in words and "dark gate" in words
+    report = sculpting.sculpt(source, tmp_path, dry_run=True)["parts"]["emblem"]
+    assert report["drawing"]["status"] == "dry_run" and "geometry" not in report

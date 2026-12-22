@@ -114,6 +114,7 @@ def register(subparsers) -> None:
     carve.add_argument("--part", action="append", help="only this part, repeatable")
     carve.add_argument("--stop-after", choices=("drawing", "geometry"), default="geometry")
     carve.add_argument("--tries", type=int, default=0, metavar="N", help="only draw N seeds from the program's up, to pick one")
+    carve.add_argument("--review", action="store_true", help="ask the local vision model about every drawing and draw refused ones again")
     carve.add_argument("--comfy-url", help="numeric loopback ComfyUI endpoint, default from local settings")
     carve.add_argument("--dry-run", action="store_true", help="show the prompts and settings without using the GPU")
     carve.add_argument("--out", type=Path, required=True, help="folder that caches one subfolder per part")
@@ -125,6 +126,13 @@ def register(subparsers) -> None:
     draw.add_argument("--art", type=Path, help="sculpted parts from program sculpt")
     draw.add_argument("--blender", type=Path, help="Blender executable, default from the configured worker")
     draw.add_argument("--out", type=Path, required=True, help="folder for the model, frames, sheets and sprites.json")
+    match = verbs.add_parser("compare", help="put finished sprite sets side by side at one scale and name the ones that do not match")
+    match.add_argument("sprites", type=Path, nargs="+", help="output folders of program sprites")
+    match.add_argument("--out", type=Path, required=True, help="folder for compare.png and compare.json")
+    panes = verbs.add_parser("frames", help="cut the interface frames of a program out of its drawn materials")
+    panes.add_argument("program", type=Path)
+    panes.add_argument("--art", type=Path, required=True, help="drawings from program sculpt")
+    panes.add_argument("--out", type=Path, required=True, help="folder for the pictures and frames.json")
     camera = verbs.add_parser("propose-view", help="generate an extra view with local Qwen Image Edit")
     camera.add_argument("construction", type=Path)
     camera.add_argument("--view", choices=("right", "left", "back"), required=True)
@@ -307,6 +315,8 @@ def register(subparsers) -> None:
     replace.add_argument("--donor-program", type=Path, required=True)
     for command in (edit, ask_project, select, undo, redo, export, speed, replace, repair):
         command.add_argument("--generation", type=int, required=True)
+    copy = verbs.add_parser("attack", help="write a built-in attack as attack and key lines, to copy and change")
+    copy.add_argument("name")
     verbs.add_parser("schema", help="show the program, agent, patch and binding schemas")
     source = verbs.add_parser("from-spec", help="import the body and rigid equipment from a complete D0 spec")
     source.add_argument("spec", type=Path)
@@ -647,12 +657,20 @@ def _run(args):
         from .sculpting import sculpt
 
         return sculpt(read(args.program), args.out, parts=args.part, stop_after=args.stop_after, comfy_url=args.comfy_url,
-                      dry_run=args.dry_run, tries=args.tries)
+                      dry_run=args.dry_run, tries=args.tries, review=args.review)
     if args.verb == "sprites":
         from .spriting import sprites
 
         program = read(args.program)
         return sprites(program, *_kit(program, args), args.out, blender=args.blender)
+    if args.verb == "frames":
+        from .framing import frames
+
+        return frames(read(args.program), args.art, args.out)
+    if args.verb == "compare":
+        from .toning import compare
+
+        return compare(args.sprites, args.out)
     if args.verb == "reconstruct":
         from .local_reconstruction import reconstruct
 
@@ -851,6 +869,11 @@ def _run(args):
             return project.select(args.revision, args.generation)
         return project.export(args.out, args.generation)
 
+    if args.verb == "attack":
+        from .combat import written
+        from .syntax import attack_lines
+
+        return {"lines": attack_lines(written(args.name))}
     if args.verb == "schema":
         from .controls import CHANNELS
         return {

@@ -181,6 +181,86 @@ def test_two_handed_smash_keeps_both_hands_on_the_haft():
         assert np.linalg.norm(off - np.dot(off, axis) * axis) < 0.09
 
 
+LANCER = """asset 1 lancer "A fighter"
+stance {stance}
+part body skin - - plate #2F62C9
+part head skin body neck visor #8FA7C4
+part weapon rigid_held body hand_right {weapon} #E4EEF7
+"""
+
+
+def gap(clip, frame):
+    """Distance of the left hand from the weapon's line, and how far up the weapon it holds."""
+    haft = clip.world("weapon", frame)
+    axis = haft[:3, 1] / np.linalg.norm(haft[:3, 1])
+    off = clip.world("hand_left", frame)[:3, 3] - haft[:3, 3]
+    return np.linalg.norm(off - np.dot(off, axis) * axis), np.dot(off, axis)
+
+
+@pytest.mark.parametrize(("stance", "weapon", "strikes", "low", "high"), [
+    ("ready", "axe", ("cleave", "sweep", "slam"), 0.15, 0.25), ("ready", "flamberge", ("cleave", "skewer"), -0.2, -0.1), ("spear", "maul", ("skewer", "impale"), 0.36, 0.46)])
+def test_a_two_handed_stance_keeps_both_hands_on_the_weapon(stance, weapon, strikes, low, high):
+    lines = LANCER.format(stance=stance, weapon=weapon) + 'phase a idle body 2 1 "a"\nphase b march body 4 1 "b"\nphase c block weapon 0.6 1 "c"\n'
+    lines += "".join(f'phase s{i} swing weapon 1 1 "s"\nstrike s{i} {k}\n' for i, k in enumerate(strikes))
+    clip = Clip(parse(lines))
+    held = np.array([gap(clip, f) for f in range(0, len(clip.times), 3)])
+    # Arms blend on the way into and out of an attack, which lets the hand slide a little.
+    assert np.median(held[:, 0]) < 0.02 and held[:, 0].max() < 0.12
+    assert low <= np.median(held[:, 1]) <= high
+    for phase in clip.report["intervals"][3:]:
+        assert gap(clip, clip.at(phase["contact_s"]))[0] < 0.03
+    np.testing.assert_allclose(clip.points("weapon")[-1] - clip.points("body")[-1], clip.points("weapon")[0] - clip.points("body")[0], atol=0.03)
+
+
+def test_a_staff_stands_upright_and_magic_is_raised_not_swung():
+    lines = LANCER.format(stance="staff", weapon="maul")
+    lines += "".join(f'phase {k} swing weapon 1.2 1 "s"\nstrike {k} {k}\n' for k in ("cast", "invoke", "roar"))
+    clip = Clip(parse(lines))
+    axis = clip.world("weapon", 0)[:3, 1]
+    assert axis[1] / np.linalg.norm(axis) > 0.98
+    at = {p["phase"]: clip.at(p["contact_s"]) for p in clip.report["intervals"]}
+    tip, hands = clip.points("weapon", (0, 0.9, 0)), [clip.points("hand_" + side) for side in ("left", "right")]
+    head = clip.points("head")
+    assert tip[at["cast"], 2] > tip[0, 2] + 0.6
+    assert all(h[at["invoke"], 1] > head[at["invoke"], 1] for h in hands)
+    assert hands[0][at["roar"], 0] - hands[1][at["roar"], 0] > 0.9
+
+
+def test_a_stance_that_cannot_be_held_is_explained():
+    with pytest.raises(ValueError, match="unknown stance"):
+        preview(parse(LANCER.format(stance="crane", weapon="axe")))
+    with pytest.raises(ValueError, match="needs both hands"):
+        preview(parse(LANCER.format(stance="ready", weapon="axe") + "part shield rigid_mounted body forearm_left round #2F62C9\n"))
+
+
+def test_a_program_can_write_its_own_attack():
+    from text2model_forge.asset_language.combat import written
+    from text2model_forge.asset_language.syntax import attack_lines, expanded_source
+
+    head = LANCER.format(stance="ready", weapon="axe")
+    phase = 'phase a swing weapon 1 1 "s"\nstrike a {}\n'
+    copied = "\n".join(attack_lines(written("cleave"))) + "\n"
+    source = parse(head + copied + phase.format("my_cleave"))
+    assert parse(expanded_source(source)) == source
+    first, second = Clip(parse(head + phase.format("cleave"))), Clip(source)
+    assert second.report["intervals"][0]["contact_s"] == first.report["intervals"][0]["contact_s"]
+    np.testing.assert_allclose(second.points("weapon"), first.points("weapon"), atol=1e-3)
+    # The key moves the hand, and the revision and only this action's recipe follow it.
+    poke = head + "attack poke 0.5\nkey poke 0.3 right -0.4 -0.4 -0.3 turn -30\nkey poke 0.5 right -0.1 0.1 1.0 aim 0 0 1 left 0.5 0 0 turn 20\nkey poke 0.8 lean 5\n"
+    clip = Clip(parse(poke + phase.format("poke")))
+    grip = clip.points("hand_right")[:, 2]
+    assert grip.argmax() == pytest.approx(clip.at(0.5), abs=6) and grip.max() > grip[0] + 0.15
+    assert gap(clip, clip.at(0.5))[0] > 0.2
+    for lines, reason in (("key poke 0.9 lean 5 5\n", "one number"), ("key poke 0.7 lean 5\n", "must increase"), ("key jab 0.7 lean 5\n", "preceding attack"),
+                          ("key poke 0.9 aim 0 0 0\n", "needs a direction")):
+        with pytest.raises(ValueError, match=reason):
+            parse(poke + lines + phase.format("poke"))
+    with pytest.raises(ValueError, match="is built in"):
+        preview(parse(head + copied.replace("my_cleave", "cleave") + phase.format("cleave")))
+    with pytest.raises(ValueError, match="before and after its contact"):
+        preview(parse(head + "attack poke 0.5\nkey poke 0.3 lean 5\n" + phase.format("poke")))
+
+
 def test_every_joined_action_starts_where_the_last_one_ended():
     actions = {
         "knight": [("idle", "body", 2), ("walk", "body", 2), ("swing", "weapon", 0.8), ("block", "shield", 0.6), ("hit", "body", 0.5), ("jump", "body", 1), ("fall", "body", 1)],
