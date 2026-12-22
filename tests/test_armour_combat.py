@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from text2model_forge.asset_language.biped import SLOTS, preview
-from text2model_forge.asset_language.combat import matrix
+from text2model_forge.asset_language.combat import AIMS, SCORES, _aimed, matrix
 from text2model_forge.asset_language.syntax import parse, read
 from text2model_forge.asset_language.timing import _accessor, _unpack_glb
 
@@ -425,6 +425,35 @@ def test_turns_take_the_short_way_between_keys():
         for (node, prop), values in clip.tracks.items():
             if prop == "rotation":
                 assert ((values[1:] * values[:-1]).sum(axis=1) >= 0).all(), clip.nodes[node]["name"]
+
+
+def test_an_aim_turns_over_the_sphere_at_an_even_pace():
+    """Drawn back and struck forward are half a turn apart. The plain numbers between them passed zero, and the blade flipped in one frame."""
+    keys = [(0.0, 0.3, 1.0), (0.0, 0.62, -0.78), (0.02, -0.5, 0.86), (0.0, 0.3, 1.0)]
+    way = np.array([_aimed([0.0, 0.4, 0.6, 1.0], keys, u) for u in np.linspace(0, 1, 201)])
+    np.testing.assert_allclose(np.linalg.norm(way, axis=1), 1)
+    steps = np.degrees(np.arccos(np.clip((way[1:] * way[:-1]).sum(axis=1), -1, 1)))
+    assert steps.max() < 9
+    for time, key in ((0.4, keys[1]), (0.6, keys[2])):
+        np.testing.assert_allclose(way[int(200 * time)], np.array(key) / np.linalg.norm(key), atol=1e-6)
+
+
+def test_every_blow_says_which_way_round_it_goes():
+    """Two aims that are opposite have no shortest way between them. The hammer of a slam went round below and behind."""
+    for name, keys in SCORES.items():
+        for channel in AIMS:
+            aims = [np.array(k[channel]) / np.linalg.norm(k[channel]) for _, k in keys if channel in k]
+            assert all(a @ b > -0.9 for a, b in zip(aims, aims[1:])), name
+
+
+@pytest.mark.parametrize(("name", "action", "part"), [("knight", "swing", "weapon"), ("knight", "block", "shield"), ("ranger", "shoot", "bow"), ("ogre", "swing", "weapon")])
+def test_an_arm_does_not_flip_over_between_two_frames(name, action, part):
+    """The elbow hung from a fixed direction. When a hand went down and back past it, the arm turned over in one frame."""
+    clip = Clip(program(name, (action, part, 1.0)))
+    for side in ("left", "right"):
+        turns = clip.tracks[clip.ids[f"arm_{side}"], "rotation"]
+        angles = 2 * np.degrees(np.arccos(np.clip(abs((turns[1:] * turns[:-1]).sum(axis=1)), 0, 1)))
+        assert angles.max() < 60, side
 
 
 def test_block_turns_the_shield_to_the_front():

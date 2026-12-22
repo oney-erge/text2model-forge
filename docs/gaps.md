@@ -304,6 +304,16 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** `sculpt` paints a set piece from the height of the program's `camera`, once for each way it is placed, on a picture of the model itself. It is the step that already painted the sides of a body ([G5](#g5-surfaces-neither-drawing-shows)), so it needs no new words. That picture has the camera's own view, so it is used for everything it shows, and the front drawing for the rest. `sculpt ... deep METRES` says how far a building goes back. Code: `views` in `sculpting.py`. Tests: `test_scenery.py`.
 - **Still open:** `deep` cuts, it does not reshape. A piece that is guessed too shallow stays shallow, and nothing measures the guess.
 
+### G47. Arms and blades turned over in one frame
+
+**Status: Closed for the cases found.**
+
+- **Seen:** two of twelve new fighters struck without a visible streak behind the blade, and one had a jagged one. The cause was not the streak. Its brightness follows the pace of the blade beside the fastest moment of the figure, and that moment was a jerk of a single frame. Measured on 17 fighters, the arm of an archer turned by 176 degrees between two frames and that of a pikeman by 168.
+- **Why:** an aim was blended as three plain numbers. Between a blade drawn back and one struck forward they pass close to zero, where the direction means nothing. The elbow hung from one fixed direction, and the arm turned over whenever a hand went down and back past it.
+- **Done:** an aim turns over the sphere, with the same cubic and the same keys. The elbow goes along with the shortest turn of the arm. Two aims that are opposite have no shortest way, so a score has to name a point between them, and a test checks that each one does. "Fast" is the mean pace over the time a streak hangs in the air. Code: `_aimed` and `Actor.arm` in `combat.py`, `Trail` in `render_program_sprites.py`. Tests: `test_an_aim_turns_over_the_sphere_at_an_even_pace`, `test_every_blow_says_which_way_round_it_goes`, `test_an_arm_does_not_flip_over_between_two_frames`.
+- **Checked** on 17 fighters. The largest turn of the archer's arm between two frames fell from 176 to 50 degrees, of the footman's from 97 to 41 and of the pikeman's from 168 to 42. The streaks were compared by eye before and after on six of them.
+- **Still open:** the flat of a weapon that points straight down can still turn over. The arm of a goblin with a very short upper arm turns by 94 degrees in one frame, 24 more than before.
+
 ### G40. The drawing of a set piece was not made from the front
 
 **Status: Closed.**

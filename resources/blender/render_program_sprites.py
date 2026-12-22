@@ -87,9 +87,10 @@ class Trail:
             if sheet.get("swing"):
                 ground.location = (0.0, sheet["start_z"], 0.0)
                 self.paths[sheet["name"]] = self.path(sheet)
-        # Fast means fast for this figure. A sword drawn back behind a shield is slow beside its own cut.
-        top = max((v for found in self.paths.values() for *_, pace in found for v in pace), default=0.0)
-        self.top = max(top, 1e-6)
+        # Fast means fast for this figure, and for as long as a streak hangs in the air. A sword drawn back behind a shield
+        # is slow beside its own cut, and a jerk of one frame does not make the cut look slow.
+        top = max((sum(pace[i:i + self.STEPS]) for found in self.paths.values() for *_, pace in found for i in range(len(pace))), default=0.0)
+        self.top = max(top / self.STEPS, 1e-6)
 
     def path(self, sheet):
         start, end = sheet["swing"]
@@ -119,7 +120,7 @@ class Trail:
             for i in rows:
                 fresh = 1 - (last - i) / self.STEPS
                 points.extend(path[i])
-                shades.extend((0.0, self.look["strength"] * fresh * (pace[i] / self.top) ** 2))
+                shades.extend((0.0, self.look["strength"] * fresh * min(1.0, pace[i] / self.top) ** 2))
             faces.extend((base + 2 * k, base + 2 * k + 1, base + 2 * k + 3, base + 2 * k + 2) for k in range(len(rows) - 1))
         if max(shades, default=0.0) < 0.02:
             return None

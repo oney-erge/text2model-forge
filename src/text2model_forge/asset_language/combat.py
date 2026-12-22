@@ -180,6 +180,7 @@ SCORES = {
         (0.20, dict(right=(-0.34, -0.36, 0.40), aim=(-0.30, 0.30, 0.90), turn=-0.20, lean=0.30, sink=0.30, ahead=-0.04, rf=(0.18, -0.24, 0), lf=(0.18, 0.12, 0), nod=0.10)),
         (0.38, dict(right=(-0.16, 0.96, 0.06), aim=(-0.05, 0.62, -0.78), turn=-0.24, lean=-0.30, sink=-0.06, ahead=-0.08, rf=(0.18, -0.26, 0.05), lf=(0.18, 0.14, 0.12), nod=-0.25)),
         (0.47, dict(right=(-0.14, 0.98, 0.02), aim=(-0.04, 0.50, -0.86), turn=-0.26, lean=-0.34, sink=-0.08, ahead=-0.08, lf=(0.18, 0.20, 0.26), nod=-0.28)),
+        (0.515, dict(aim=(0.0, 0.95, 0.30))),
         (0.56, dict(right=(-0.06, -0.46, 0.72), aim=(0.02, -0.52, 0.85), turn=0.10, lean=0.66, sink=0.50, ahead=0.30, rf=(0.2, -0.38, 0), lf=(0.2, 0.50, 0), nod=-0.30)),
         (0.68, dict(right=(-0.06, -0.50, 0.70), aim=(0.02, -0.56, 0.82), turn=0.10, lean=0.68, sink=0.52, ahead=0.30, nod=-0.30)),
         (0.84, dict(right=(-0.14, -0.40, 0.58), aim=(-0.05, 0.20, 0.96), turn=0.04, lean=0.36, sink=0.28, ahead=0.18, lf=(0.18, 0.46, 0), rf=(0.18, -0.34, 0), nod=-0.1)),
@@ -360,6 +361,61 @@ def _curve(times, values, u):
     )
 
 
+def _toward(a, b):
+    """The way over the sphere from one direction to another: which way to turn, as long as the angle between them."""
+    side = b - np.dot(a, b) * a
+    if np.linalg.norm(side) < 1e-6:
+        if np.dot(a, b) > 0:
+            return np.zeros(3)
+        # Two directions that are opposite have no shortest way. A blade goes round in front of its owner.
+        side = np.array([0.0, 0.0, 1.0]) - a[2] * a if abs(a[2]) < 0.9 else np.array([0.0, 1.0, 0.0]) - a[1] * a
+    return acos(float(np.clip(np.dot(a, b), -1, 1))) * _unit(side)
+
+
+def _carried(a, b, along):
+    """Something fixed to a stick that turns from direction a to direction b by the shortest way."""
+    axis, c = np.cross(a, b), max(-0.9999, float(np.dot(a, b)))
+    return c * along + np.cross(axis, along) + axis * np.dot(axis, along) / (1 + c)
+
+
+def _turned(a, way):
+    angle = float(np.linalg.norm(way))
+    return a if angle < 1e-9 else cos(angle) * a + sin(angle) / angle * way
+
+
+def _aimed(times, values, u):
+    """`_curve` for a direction. It turns over the sphere, so a blade drawn back and one struck forward are half a turn
+    apart in time too. Between the plain numbers the way led close past zero, and the blade flipped over in one frame."""
+    x, y = np.asarray(times, float), [_unit(v) for v in values]
+    if u <= x[0] or len(x) == 1:
+        return y[0]
+    if u >= x[-1]:
+        return y[-1]
+    h = np.diff(x)
+    m = [np.zeros(3) for _ in y]
+    for i in range(1, len(y) - 1):
+        a, b = -_toward(y[i], y[i - 1]) / h[i - 1], _toward(y[i], y[i + 1]) / h[i]
+        w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+        same = a * b > 0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            m[i] = np.where(same, (w1 + w2) / (w1 / a + w2 / b), 0.0)
+        m[i] = m[i] - np.dot(m[i], y[i]) * y[i]
+    i = int(np.searchsorted(x, u, side="right")) - 1
+    t = (u - x[i]) / h[i]
+    # The same cubic, drawn with a ruler that lies on the sphere.
+    line = [y[i], _turned(y[i], h[i] / 3 * m[i]), _turned(y[i + 1], -h[i] / 3 * m[i + 1]), y[i + 1]]
+    while len(line) > 1:
+        line = [_turned(a, t * _toward(a, b)) for a, b in zip(line, line[1:])]
+    return line[0]
+
+
+AIMS = {"aim", "left_aim"}
+
+
+def _at(channel, times, values, u):
+    return _aimed(times, values, u) if channel in AIMS else _curve(times, values, u)
+
+
 def _smooth(t):
     t = min(1.0, max(0.0, t))
     return t * t * (3 - 2 * t)
@@ -494,12 +550,11 @@ class Actor:
         v = turn.T @ (hand - offset)
         d = float(np.clip(np.linalg.norm(v), abs(upper - fore) + 0.02, 0.9995 * (upper + fore)))
         v = _unit(v)
-        # The elbow hangs down, outward and slightly behind the line from shoulder to hand.
-        pole = turn.T @ np.array([0.55 * s, -0.75, -0.42])
-        across = pole - np.dot(pole, v) * v
-        if np.linalg.norm(across) < 0.05:
-            across = np.array([s, 0, 0]) - np.dot([s, 0, 0], v) * v
-        across = _unit(across)
+        # With the hand in front, the elbow hangs down, outward and slightly behind. From there it goes along with the
+        # shortest turn of the arm. No elbow can be steady for every place of the hand; this one only flips where no arm
+        # reaches, behind the other shoulder. A fixed direction for it flipped whenever the hand went down and back.
+        front, pole = turn.T @ _unit((0.3 * s, -0.5, 0.8)), turn.T @ np.array([0.55 * s, -0.75, -0.42])
+        across = _unit(_carried(front, v, pole - np.dot(pole, front) * front))
         x = (upper**2 - fore**2 + d**2) / (2 * d)
         elbow = x * v + max(0.0, upper**2 - x * x) ** 0.5 * across
         a, f = _unit(elbow), _unit(d * v - elbow)
@@ -572,7 +627,7 @@ def _channels(actor, keys):
 def _swept(actor, name, u):
     keys = _channels(actor, actor.scores[name])
     if actor.strikes.get(name, ("",))[0] != "swing":
-        return {channel: _curve(*track, u) for channel, track in keys.items()}
+        return {channel: _at(channel, *track, u) for channel, track in keys.items()}
     # The same attack from another hand. The moment and the direction of the blow stay, the way to it changes.
     weight, fury, lands = actor.temper.weight, actor.temper.fury, actor.contact[name]
     slow = 2 ** ((0.55 if weight > 0 else 0.3) * weight)
@@ -582,7 +637,7 @@ def _swept(actor, name, u):
         rest = (u - lands) / (1 - lands)
         u = lands + (1 - lands) * (rest + rest ** slow) / 2
     more = {"turn": 1 + 0.35 * fury, "lean": 1 + 0.3 * weight + 0.2 * fury, "sink": 1 + 0.35 * weight, "ahead": 1 + 0.12 * fury}
-    now = {channel: _curve(*track, u) * more.get(channel, 1.0) for channel, track in keys.items()}
+    now = {channel: _at(channel, *track, u) * more.get(channel, 1.0) for channel, track in keys.items()}
     for side in ("right", "left"):
         if side in now:
             rest = np.asarray(actor.neutral[side][0], float)
