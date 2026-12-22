@@ -896,11 +896,49 @@ def load(run: Path, device: str = "cuda"):
 
     from .model import Critic
 
-    meta = json.loads((run / "meta.json").read_text(encoding="utf-8"))
+    bundle = (run / "model.safetensors").exists()                         # a release, or a training run
+    meta = json.loads((run / ("config.json" if bundle else "meta.json")).read_text(encoding="utf-8"))
     model = Critic(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"], use_text=True,
                    two_outputs=meta.get("two_outputs", False), actions=len(meta.get("actions", []))).to(device)
-    model.load_state_dict(torch.load(run / "best.pt", map_location="cpu", weights_only=True)["ema"])
+    if bundle:
+        from safetensors.torch import load_file
+
+        model.load_state_dict(load_file(run / "model.safetensors"))
+    else:
+        model.load_state_dict(torch.load(run / "best.pt", map_location="cpu", weights_only=True)["ema"])
     return model.eval(), meta
+
+
+def feature_folder(run: Path, meta: dict) -> Path:
+    """Where a critic's feature statistics lie: beside a release, else in the cache it was trained on."""
+    if (Path(run) / "stats.npz").exists():
+        return Path(run)
+    cache = Path(meta["cache"])
+    index_file = cache / "index.json"
+    if index_file.exists():
+        cache = Path(json.loads(index_file.read_text(encoding="utf-8")).get("feature_cache", cache))
+    return cache
+
+
+def export_critic(run: Path, out: Path, *, calibration: dict | None = None) -> dict:
+    """A trained critic as a bundle that needs nothing else: weights, feature statistics, and the scores that mean "damaged"."""
+    import shutil
+
+    import torch
+    from safetensors.torch import save_file
+
+    run, out = Path(run), Path(out)
+    meta = json.loads((run / "meta.json").read_text(encoding="utf-8"))
+    if out.exists() and any(out.iterdir()):
+        raise ValueError("Export to an empty bundle directory")
+    out.mkdir(parents=True, exist_ok=True)
+    state = torch.load(run / "best.pt", map_location="cpu", weights_only=True)
+    save_file({name: tensor.contiguous() for name, tensor in state["ema"].items()}, out / "model.safetensors")
+    shutil.copyfile(feature_folder(run, meta) / "stats.npz", out / "stats.npz")
+    config = {key: meta[key] for key in ("kind", "dim", "depth", "heads", "two_outputs", "actions") if key in meta}
+    config.update(format=1, window=WINDOW, fps=30, calibration=calibration or {})
+    (out / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
+    return config
 
 
 class Scorer:
@@ -909,12 +947,7 @@ class Scorer:
 
     def __init__(self, run: Path, device: str = "cuda"):
         self.model, self.meta = load(Path(run), device)
-        cache = Path(self.meta["cache"])
-        index_file = cache / "index.json"
-        if index_file.exists():
-            index = json.loads(index_file.read_text(encoding="utf-8"))
-            cache = Path(index.get("feature_cache", cache))
-        with np.load(cache / "stats.npz") as data:
+        with np.load(feature_folder(run, self.meta) / "stats.npz") as data:
             self.mean, self.std = data["mean"].astype(np.float32), data["std"].astype(np.float32)
         self.device, self.embedded = device, {}
         self.actions: list[str] = list(self.meta.get("actions", []))
@@ -926,24 +959,13 @@ class Scorer:
         if missing:
             self.embedded.update(zip(missing, embed_texts(missing, self.device)))
 
-    def __call__(self, items: list[tuple], which: str = "clip", asked: list[str] | None = None) -> np.ndarray:
-        """``items``: (spec, clip, caption) each. Returns one clip logit per item; ``which``: "clip" (bad for either
-        reason), "physical" or "caption". ``which="action"`` reads each motion without its caption and returns how
-        unlikely it is to show the action in ``asked`` (minus the log of its share; NaN for an action not listed).
-        ``which="probabilities"`` returns each motion's share of every listed action (rows in ``self.actions`` order)."""
-        if which == "action" and (not self.actions or asked is None or len(asked) != len(items)):
-            raise ValueError("the action score needs a critic with an action output and one asked action per item")
-        if which == "probabilities" and not self.actions:
-            raise ValueError("the critic has no action output")
-        import torch
-
+    def _prepare(self, items: list[tuple]) -> list[dict]:
         from text2model_forge.articulation.motion import MotionClip
         from text2model_forge.learn.motion_features import clip_features
 
         from .data import as_mode, skeleton_root
         from .features import graph_distances, skeleton_features
         from .manifest import canonical_root, joint_text
-        from .train import _to_device
 
         prepared = []
         # One CLIP load for every name and caption of the batch: ``embed_texts`` loads the model on each call, and a
@@ -966,6 +988,39 @@ class Scorer:
                              "names": np.stack([self.embedded[n] for n in names]), "text": self.embedded[caption],
                              "has_text": 1.0, "frame_mask": (np.arange(WINDOW) < frames).astype(np.float32),
                              "bad": np.zeros((WINDOW, len(names)), np.float32), "clip_bad": 0.0})
+        return prepared
+
+    def look(self, spec, clip) -> dict:
+        """One clip read without a caption: ``damage`` (the physical score), ``where`` (T, J) and the share of each listed action."""
+        import torch
+
+        from .manifest import canonical_root
+        from .train import _to_device
+
+        item, = self._prepare([(spec, clip, "")])
+        batch = _to_device(collate([item]), self.device)
+        batch["has_text"] = torch.zeros_like(batch["has_text"])
+        with torch.no_grad(), torch.autocast(self.device.split(":")[0], dtype=torch.bfloat16, enabled=self.device.startswith("cuda")):
+            where, damage, _, named = self.model.outputs(batch)
+        frames = min(clip.frames, WINDOW)
+        return {"damage": float(damage[0]), "where": where[0, :frames].float().cpu().numpy(),
+                "joints": [joint.joint_id for joint in canonical_root(spec, clip)[0].joints],
+                "actions": dict(zip(self.actions, named[0].float().softmax(-1).cpu().tolist())) if named is not None else {}}
+
+    def __call__(self, items: list[tuple], which: str = "clip", asked: list[str] | None = None) -> np.ndarray:
+        """``items``: (spec, clip, caption) each. Returns one clip logit per item; ``which``: "clip" (bad for either
+        reason), "physical" or "caption". ``which="action"`` reads each motion without its caption and returns how
+        unlikely it is to show the action in ``asked`` (minus the log of its share; NaN for an action not listed).
+        ``which="probabilities"`` returns each motion's share of every listed action (rows in ``self.actions`` order)."""
+        if which == "action" and (not self.actions or asked is None or len(asked) != len(items)):
+            raise ValueError("the action score needs a critic with an action output and one asked action per item")
+        if which == "probabilities" and not self.actions:
+            raise ValueError("the critic has no action output")
+        import torch
+
+        from .train import _to_device
+
+        prepared = self._prepare(items)
         out = np.zeros((len(prepared), len(self.actions)) if which == "probabilities" else len(prepared), np.float32)
         with torch.no_grad():
             for chunk in budget_chunks([item["skeleton"].shape[0] for item in prepared]):

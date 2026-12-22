@@ -1,6 +1,7 @@
 """T2 by itself: export a trained run as a bundle, and animate a person's own character with it.
 
     forge-motion sample --model BUNDLE --rig my_character.glb --prompt "She turns around and waves." --out animated.glb
+    forge-motion judge --model T3-BUNDLE --clip animated.glb
     forge-motion export --run RUN --reader READER --out BUNDLE
 
 The character may be a skinned .glb or .gltf, a .bvh or the Forge's own .json. A GLB comes back as it was, with one more
@@ -209,12 +210,30 @@ def write_clip(own, clip: MotionClip, path: Path, name: str) -> None:
         raise ValueError("Use an output path that ends in .glb, .bvh or .npz")
 
 
+def judged(scorer, spec: ArticulationSpec, clip: MotionClip) -> dict:
+    """What T3 says of a clip of any length: each 4 seconds read by themselves, the worst one decides."""
+    window, parts = 120, []
+    for start in range(0, max(clip.frames - 15, 1), window):
+        piece = MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=clip.rotations[start:start + window],
+                           root_translation=clip.root_translation[start:start + window] - clip.root_translation[start] + clip.root_translation[0])
+        seen = scorer.look(spec, piece)
+        frame, joint = np.unravel_index(int(seen["where"].argmax()), seen["where"].shape)
+        best = sorted(seen["actions"].items(), key=lambda pair: -pair[1])[:3]
+        parts.append({"from_s": round(start / clip.fps, 2), "damage": round(seen["damage"], 3), "worst_joint": seen["joints"][joint],
+                      "worst_at_s": round((start + int(frame)) / clip.fps, 2), "shows": {name: round(share, 3) for name, share in best}})
+    worst = max(parts, key=lambda part: part["damage"])
+    limit = (scorer.meta.get("calibration") or {}).get("limit")
+    return {"damaged": None if limit is None else worst["damage"] > limit, "damage": worst["damage"], "limit": limit,
+            "worst_joint": worst["worst_joint"], "worst_at_s": worst["worst_at_s"], "parts": parts}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="forge-motion", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     export = sub.add_parser("export", help="write a trained run as a bundle that needs nothing else")
     export.add_argument("--run", type=Path, required=True)
     export.add_argument("--out", type=Path, required=True)
+    export.add_argument("--calibration", type=Path, help="for T3: a JSON file with the score above which a clip counts as damaged")
     export.add_argument("--reader", type=Path, help="a trained small reader to put in the bundle")
     sample = sub.add_parser("sample", help="animate a character from a sentence")
     sample.add_argument("--model", type=Path, required=True, help="the bundle")
@@ -227,8 +246,33 @@ def main() -> None:
     sample.add_argument("--out", type=Path, required=True, help="where to write: .glb, .bvh or .npz")
     sample.add_argument("--device", default="cpu")
     sample.add_argument("--raw", action="store_true", help="the model's first answer to the sentence as it stands, unread and unchecked")
+    judge = sub.add_parser("judge", help="does a motion hold together, where not, and which action does it show")
+    judge.add_argument("--model", type=Path, required=True, help="the T3 bundle")
+    judge.add_argument("--clip", type=Path, required=True, help="an animated .glb or .bvh")
+    judge.add_argument("--animation", help="which animation of the GLB (default: every one)")
+    judge.add_argument("--family", default="humanoid")
+    judge.add_argument("--bones", type=Path)
+    judge.add_argument("--device", default="cpu")
     args = parser.parse_args()
+    if args.command == "judge":
+        from .own_skeleton import animations, load_skeleton, read_animation, read_bvh_motion
+        from .t3_d3 import Scorer
+
+        try:
+            own = load_skeleton(args.clip, family=args.family, roles=json.loads(args.bones.read_text(encoding="utf-8")) if args.bones else None)
+            clips = ([read_bvh_motion(own, args.clip)] if args.clip.suffix.lower() == ".bvh"
+                     else [read_animation(own, name) for name in ([args.animation] if args.animation else animations(own) or [None])])
+        except ValueError as error:
+            parser.error(str(error))
+        scorer = Scorer(args.model, args.device)
+        print(json.dumps({clip.name: judged(scorer, own.spec, clip) for clip in clips}, indent=1))
+        return
     if args.command == "export":
+        if json.loads((args.run / "meta.json").read_text(encoding="utf-8")).get("kind") == "t3-d3":
+            from .t3_d3 import export_critic
+
+            print(json.dumps(export_critic(args.run, args.out, calibration=json.loads(args.calibration.read_text(encoding="utf-8")) if args.calibration else None), indent=2))
+            return
         print(json.dumps(export_bundle(args.run, args.out, args.reader), indent=2))
         return
     from .own_skeleton import load_skeleton

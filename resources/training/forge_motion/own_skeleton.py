@@ -214,6 +214,103 @@ def load_skeleton(path: Path | str, *, family: str = "humanoid", roles: dict[str
     raise ValueError(f"{path.suffix or 'a file without an ending'} is not read; use .glb, .gltf, .bvh or .json (from FBX: Blender exports all of these)")
 
 
+# --------------------------------------------------------------------------- the motion a file holds
+def _clip_from_world(own: OwnSkeleton, turns: np.ndarray, tops: np.ndarray, fps: float, name: str) -> MotionClip:
+    """A clip from every joint's rotation (T, J, 3, 3) and the top joint's place (T, 3) in the file's world."""
+    index = {joint.joint_id: n for n, joint in enumerate(own.spec.joints)}
+    world, rest = own.turn @ turns, rest_world(own.spec)
+    local = np.empty_like(world)
+    root = next(n for n, joint in enumerate(own.spec.joints) if joint.parent_id is None)
+    for n, joint in enumerate(own.spec.joints):
+        bind = quat_to_matrix(np.array(joint.rotation_xyzw))
+        above = bind if joint.parent_id is None else world[:, index[joint.parent_id]] @ bind
+        local[:, n] = np.swapaxes(np.broadcast_to(above, world[:, n].shape), -1, -2) @ world[:, n]
+    travel = tops @ own.turn.T * own.scale + own.shift - rest[root, :3, 3]
+    return MotionClip(fps=fps, joint_ids=[joint.joint_id for joint in own.spec.joints], rotations=matrix_to_quat(local), root_translation=travel, name=name)
+
+
+def _between(times: np.ndarray, values: np.ndarray, at: np.ndarray, *, turns: bool, step: bool) -> np.ndarray:
+    late = np.clip(np.searchsorted(times, at, side="right"), 1, max(len(times) - 1, 1))
+    if len(times) == 1:
+        return np.repeat(values[:1], len(at), axis=0)
+    early = late - 1
+    if step:
+        return values[np.where(at >= times[-1], len(times) - 1, early)]
+    share = np.clip((at - times[early]) / np.maximum(times[late] - times[early], 1e-9), 0.0, 1.0)[:, None]
+    first, second = values[early], values[late]
+    if turns:
+        second = np.where((first * second).sum(1, keepdims=True) < 0, -second, second)
+    out = first * (1 - share) + second * share
+    return out / np.linalg.norm(out, axis=1, keepdims=True) if turns else out
+
+
+def animations(own: OwnSkeleton) -> list[str]:
+    return [move.get("name", f"animation {n}") for n, move in enumerate((own.gltf or {}).get("animations", []))]
+
+
+def read_animation(own: OwnSkeleton, name: str | None = None, *, fps: float = 30.0) -> MotionClip:
+    """An animation of the person's GLB (the first, or the one named) as a clip on ``own.spec``."""
+    held = animations(own)
+    if not held:
+        raise ValueError("this file holds no animation")
+    if name is not None and name not in held:
+        raise ValueError(f"no animation {name!r}; the file holds {', '.join(held)}")
+    gltf, move = own.gltf, own.gltf["animations"][held.index(name) if name is not None else 0]
+
+    def values(n: int) -> np.ndarray:
+        accessor = gltf["accessors"][n]
+        view, wide = gltf["bufferViews"][accessor["bufferView"]], _COUNTS[accessor["type"]]
+        kind = {5126: "<f4", 5122: "<i2", 5120: "i1"}[accessor["componentType"]]
+        start, size = view.get("byteOffset", 0) + accessor.get("byteOffset", 0), np.dtype(kind).itemsize * wide
+        stride = view.get("byteStride") or size
+        raw = np.frombuffer(own.binary, np.uint8)[start:start + stride * (accessor["count"] - 1) + size]
+        rows = np.lib.stride_tricks.as_strided(raw, (accessor["count"], size), (stride, 1)).copy()
+        out = rows.view(kind).reshape(accessor["count"], wide).astype(float)
+        return out if kind == "<f4" else np.maximum(out / {"<i2": 32767.0, "i1": 127.0}[kind], -1.0)
+
+    tracks, end = {}, 0.0
+    for channel in move["channels"]:
+        target, sampler = channel["target"], move["samplers"][channel["sampler"]]
+        if target.get("node") is None or target["path"] == "weights":
+            continue
+        times, held_values, how = values(sampler["input"])[:, 0], values(sampler["output"]), sampler.get("interpolation", "LINEAR")
+        if how == "CUBICSPLINE":
+            held_values = held_values.reshape(len(times), 3, -1)[:, 1]           # the keys themselves, joined by straight lines
+        tracks[target["node"], target["path"]] = (times, held_values, how == "STEP")
+        end = max(end, float(times[-1]))
+    at = np.arange(max(2, int(round(end * fps)) + 1)) / fps
+    done: dict[int, np.ndarray] = {}
+
+    def world(n: int) -> np.ndarray:
+        if n not in done:
+            still = _local(gltf["nodes"][n])
+            parts = {}
+            for path, rest_value in (("translation", still[:3, 3]), ("rotation", matrix_to_quat(_turn_of(still)[None])[0]),
+                                     ("scale", np.linalg.norm(still[:3, :3], axis=0))):
+                track = tracks.get((n, path))
+                parts[path] = (np.tile(rest_value, (len(at), 1)) if track is None
+                               else _between(track[0], track[1], at, turns=path == "rotation", step=track[2]))
+            local = np.tile(np.eye(4), (len(at), 1, 1))
+            local[:, :3, :3] = quat_to_matrix(parts["rotation"]) * parts["scale"][:, None, :]
+            local[:, :3, 3] = parts["translation"]
+            done[n] = world(own.parents[n]) @ local if n in own.parents else local
+        return done[n]
+
+    turns = np.stack([np.stack([_turn_of(frame) for frame in world(own.nodes[joint.joint_id])]) for joint in own.spec.joints], axis=1)
+    top = next(joint.joint_id for joint in own.spec.joints if joint.parent_id is None)
+    return _clip_from_world(own, turns, world(own.nodes[top])[:, :3, 3], fps, name or held[0])
+
+
+def read_bvh_motion(own: OwnSkeleton, path: Path | str) -> MotionClip:
+    """The motion of the BVH file ``own`` was read from."""
+    from text2model_forge.learn.mocap_formats import read_bvh
+
+    read = read_bvh(Path(path), scale=1.0, family=own.spec.family)
+    world = clip_world(read.spec, read.clip)
+    root = next(n for n, joint in enumerate(read.spec.joints) if joint.parent_id is None)
+    return _clip_from_world(own, world[..., :3, :3], world[:, root, :3, 3], read.clip.fps, Path(path).stem)
+
+
 # --------------------------------------------------------------------------- back into the file
 def _steady(quats: np.ndarray) -> np.ndarray:
     """One turn has two quaternions: keep to one side, so that a player does not go the long way round."""

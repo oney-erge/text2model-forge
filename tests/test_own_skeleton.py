@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
 
-from forge_motion.own_skeleton import _read_gltf, add_animation, load_skeleton  # noqa: E402
+from forge_motion.own_skeleton import _read_gltf, add_animation, animations, load_skeleton, read_animation, read_bvh_motion  # noqa: E402
 from forge_motion.package_dataset import write_bvh  # noqa: E402
 from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_to_quat, quat_to_matrix, rest_world  # noqa: E402
 from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
@@ -149,3 +149,31 @@ def test_a_file_that_points_outside_its_folder_is_refused(tmp_path) -> None:
     (tmp_path / "in/me.gltf").write_text(json.dumps({"asset": {"version": "2.0"}, "nodes": [], "buffers": [{"uri": "../secret.bin", "byteLength": 4}]}))
     with pytest.raises(ValueError, match="outside"):
         load_skeleton(tmp_path / "in/me.gltf")
+
+
+@pytest.mark.parametrize("odd", [{}, {"matrix": True}])
+def test_an_animation_is_read_back_as_the_clip_that_was_written(tmp_path, odd) -> None:
+    _glb(tmp_path / "me.glb", **odd)
+    own = load_skeleton(tmp_path / "me.glb")
+    clip = _moving(own.spec)
+    add_animation(own, clip, tmp_path / "moved.glb", name="dance")
+    again = load_skeleton(tmp_path / "moved.glb")
+    assert animations(again) == ["dance"] and animations(own) == []
+    back = read_animation(again, "dance")
+    assert back.frames == clip.frames
+    assert np.abs(clip_world(again.spec, back)[..., :3, 3] - clip_world(own.spec, clip)[..., :3, 3]).max() < 1e-4
+    with pytest.raises(ValueError, match="dance"):
+        read_animation(again, "walk")
+
+
+def test_the_motion_of_a_bvh_is_read_with_its_skeleton(tmp_path) -> None:
+    spec = make_rig("humanoid", seed=4)
+    clip = _moving(spec)
+    write_bvh(spec, clip, tmp_path / "me.bvh")
+    own = load_skeleton(tmp_path / "me.bvh")
+    back = read_bvh_motion(own, tmp_path / "me.bvh")
+    a, b = clip_world(own.spec, back)[..., :3, 3], clip_world(spec, clip)[..., :3, 3] 
+    names = [j.joint_id for j in spec.joints]
+    order = [next(n for n, j in enumerate(own.spec.joints) if own.names[j.joint_id] == name) for name in names]
+    a = a[:, order] / np.ptp(rest_world(own.spec)[:, 2, 3]) * np.ptp(rest_world(spec)[:, 2, 3])
+    assert np.abs((a - a[:1, :1]) - (b - b[:1, :1])).max() < 2e-3
