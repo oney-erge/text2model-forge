@@ -1,0 +1,151 @@
+"""A person's own character in, the same character animated out (22 December). The written file is read back here by a small player
+of its own, so a mistake in the writer cannot hide in the reader."""
+import json
+import struct
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
+
+from forge_motion.own_skeleton import _read_gltf, add_animation, load_skeleton  # noqa: E402
+from forge_motion.package_dataset import write_bvh  # noqa: E402
+from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_to_quat, quat_to_matrix, rest_world  # noqa: E402
+from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
+
+TO_FILE = np.array([[1.0, 0, 0], [0, 0, 1], [0, -1, 0]])           # z-up, facing -y -> y-up, facing +z
+MIXAMO_LIKE = {"pelvis": "Hips", "spine_01": "Spine", "chest": "Spine2", "neck": "Neck", "head": "Head"}
+
+
+def _bone(name: str) -> str:
+    part, _, side = name.rpartition("_")
+    parts = {"upper_arm": "Arm", "lower_arm": "ForeArm", "hand": "Hand", "thigh": "UpLeg", "calf": "Leg", "foot": "Foot", "toe": "ToeBase", "clavicle": "Shoulder"}
+    return MIXAMO_LIKE.get(name) or ({"l": "Left", "r": "Right"}.get(side, "") + parts[part] if part in parts else name)
+
+
+def _glb(path: Path, *, scale: float = 0.01, turned: bool = True, between: bool = True, matrix: bool = False):
+    """A character as artists export it: centimetres under a scaled and turned armature, a helper node between two bones."""
+    spec = make_rig("humanoid", seed=4)
+    world, names = rest_world(spec), [_bone(j.semantic or j.joint_id) for j in spec.joints]
+    half = np.sqrt(0.5)
+    armature = {"name": "Armature", "scale": [scale] * 3, "rotation": [half, 0, 0, half] if turned else [0, 0, 0, 1], "translation": [0.3, 0.0, -0.2], "children": []}
+    holder = quat_to_matrix(np.array(armature["rotation"]))
+    nodes, place = [armature], {}
+    ids = [j.joint_id for j in spec.joints]
+    turns, spots = [], []
+    for n, joint in enumerate(spec.joints):
+        turns.append(TO_FILE @ world[n, :3, :3])
+        spots.append(TO_FILE @ world[n, :3, 3])
+    for n, joint in enumerate(spec.joints):
+        parent = ids.index(joint.parent_id) if joint.parent_id else None
+        above = holder if parent is None else turns[parent]
+        origin = np.array(armature["translation"]) if parent is None else spots[parent]
+        node = {"name": names[n], "translation": (above.T @ (spots[n] - origin) / scale).tolist(), "rotation": matrix_to_quat((above.T @ turns[n])[None])[0].tolist()}
+        under = 0 if parent is None else place[parent]
+        if between and joint.semantic == "neck":                    # a helper node, turned, that is no bone of the skin
+            nodes.append({"name": "helper", "rotation": [0.0, half, 0.0, half], "children": []})
+            nodes[under].setdefault("children", []).append(len(nodes) - 1)
+            under, turn = len(nodes) - 1, quat_to_matrix(np.array([0.0, half, 0.0, half]))
+            node = {**node, "translation": (turn.T @ np.array(node["translation"])).tolist(),
+                    "rotation": matrix_to_quat((turn.T @ quat_to_matrix(np.array(node["rotation"])))[None])[0].tolist()}
+        if matrix:
+            m = np.eye(4)
+            m[:3, :3], m[:3, 3] = quat_to_matrix(np.array(node["rotation"])), node["translation"]
+            node = {"name": node["name"], "matrix": m.T.ravel().tolist()}
+        nodes.append(node)
+        place[n] = len(nodes) - 1
+        nodes[under].setdefault("children", []).append(place[n])
+    body = b"\x01\x02\x03\x04"
+    gltf = {"asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": nodes, "skins": [{"joints": list(place.values())}],
+            "buffers": [{"byteLength": 4}], "bufferViews": [{"buffer": 0, "byteLength": 4}], "materials": [{"name": "keep me"}]}
+    head = json.dumps(gltf).encode()
+    head += b" " * (-len(head) % 4)
+    path.write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + 4) + struct.pack("<I4s", len(head), b"JSON") + head + struct.pack("<I4s", 4, b"BIN\0") + body)
+    return spec, names
+
+
+def _played(path: Path, name: str) -> dict[str, np.ndarray]:
+    """World positions (T, 3) of every named node while an animation of the file plays."""
+    gltf, data = _read_gltf(path)
+    move = next(a for a in gltf["animations"] if a["name"] == name)
+
+    def values(n: int) -> np.ndarray:
+        accessor = gltf["accessors"][n]
+        view = gltf["bufferViews"][accessor["bufferView"]]
+        wide = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[accessor["type"]]
+        return np.frombuffer(data, "<f4", accessor["count"] * wide, view.get("byteOffset", 0)).reshape(accessor["count"], wide).astype(float)
+
+    tracks = {(c["target"]["node"], c["target"]["path"]): values(move["samplers"][c["sampler"]]["output"]) for c in move["channels"]}
+    frames = len(next(iter(tracks.values())))
+    out: dict[str, np.ndarray] = {}
+
+    def visit(n: int, above: np.ndarray) -> None:
+        node = gltf["nodes"][n]
+        local = np.tile(np.eye(4), (frames, 1, 1))
+        turn = tracks.get((n, "rotation"), np.tile(node.get("rotation", [0, 0, 0, 1]), (frames, 1)))
+        local[:, :3, :3] = quat_to_matrix(turn / np.linalg.norm(turn, axis=1, keepdims=True)) @ np.diag(node.get("scale", [1, 1, 1]))
+        local[:, :3, 3] = tracks.get((n, "translation"), np.tile(node.get("translation", [0, 0, 0]), (frames, 1)))
+        world = above @ local
+        out[node["name"]] = world[:, :3, 3]
+        for child in node.get("children", []):
+            visit(child, world)
+
+    visit(gltf["scenes"][0]["nodes"][0], np.tile(np.eye(4), (frames, 1, 1)))
+    return out
+
+
+def _moving(spec) -> MotionClip:
+    rng = np.random.default_rng(0)
+    turns = np.concatenate([np.cumsum(rng.normal(size=(20, len(spec.joints), 3)) * 0.04, axis=0), np.ones((20, len(spec.joints), 1))], axis=-1)
+    return MotionClip(fps=30, joint_ids=[j.joint_id for j in spec.joints], rotations=turns, root_translation=np.cumsum(rng.normal(size=(20, 3)) * 0.02, axis=0))
+
+
+@pytest.mark.parametrize("odd", [{}, {"between": False, "turned": False, "scale": 1.0}, {"matrix": True}])
+def test_a_character_file_comes_back_moving_as_the_clip_says(tmp_path, odd) -> None:
+    truth, names = _glb(tmp_path / "me.glb", **odd)
+    own = load_skeleton(tmp_path / "me.glb")
+    rest, same = rest_world(own.spec)[:, :3, 3], rest_world(truth)[:, :3, 3]
+    order = [names.index(j.joint_id) for j in own.spec.joints]
+    assert np.abs((rest - rest.mean(0)) - (same[order] - same[order].mean(0))).max() < 1e-5        # upright, same size, facing the same way
+    assert rest[:, 2].min() == pytest.approx(0.0, abs=1e-9)
+    clip = _moving(own.spec)
+    add_animation(own, clip, tmp_path / "moved.glb", name="dance")
+    played = _played(tmp_path / "moved.glb", "dance")
+    want = ((clip_world(own.spec, clip)[..., :3, 3] - own.shift) / own.scale) @ own.turn
+    for n, joint in enumerate(own.spec.joints):
+        assert np.abs(played[joint.joint_id] - want[:, n]).max() < 1e-4, joint.joint_id
+    gltf, data = _read_gltf(tmp_path / "moved.glb")
+    assert gltf["materials"] == [{"name": "keep me"}] and data[:4] == b"\x01\x02\x03\x04"             # the rest of the file is as it was
+
+
+def test_a_bvh_goes_in_and_out(tmp_path) -> None:
+    spec = make_rig("humanoid", seed=4)
+    write_bvh(spec, MotionClip.rest(spec, 2), tmp_path / "me.bvh")
+    own = load_skeleton(tmp_path / "me.bvh")
+    a, b = rest_world(own.spec)[:, :3, 3], rest_world(spec)[:, :3, 3]
+    assert np.abs(np.ptp(a, axis=0) / np.ptp(a[:, 2]) - np.ptp(b, axis=0) / np.ptp(b[:, 2])).max() < 0.02
+    left = next(n for n, j in enumerate(own.spec.joints) if j.semantic == "thigh_l")
+    assert a[left, 0] > 0.0
+
+
+def test_unknown_bones_are_named_in_the_error_and_can_be_given(tmp_path) -> None:
+    _glb(tmp_path / "me.glb")
+    gltf, data = _read_gltf(tmp_path / "me.glb")
+    next(n for n in gltf["nodes"] if n["name"] == "LeftUpLeg")["name"] = "Quux"
+    head = json.dumps(gltf).encode()
+    head += b" " * (-len(head) % 4)
+    (tmp_path / "odd.glb").write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + 4) + struct.pack("<I4s", len(head), b"JSON") + head + struct.pack("<I4s", 4, b"BIN\0") + data)
+    with pytest.raises(ValueError, match="thigh_l.*Quux"):
+        load_skeleton(tmp_path / "odd.glb")
+    own = load_skeleton(tmp_path / "odd.glb", roles={"Quux": "thigh_l"})
+    assert next(j for j in own.spec.joints if j.joint_id == "Quux").semantic == "thigh_l"
+
+
+def test_a_file_that_points_outside_its_folder_is_refused(tmp_path) -> None:
+    (tmp_path / "in").mkdir()
+    (tmp_path / "secret.bin").write_bytes(b"0000")
+    (tmp_path / "in/me.gltf").write_text(json.dumps({"asset": {"version": "2.0"}, "nodes": [], "buffers": [{"uri": "../secret.bin", "byteLength": 4}]}))
+    with pytest.raises(ValueError, match="outside"):
+        load_skeleton(tmp_path / "in/me.gltf")

@@ -210,21 +210,54 @@ def denormalize(x: np.ndarray, stats: dict, root: int, family: str | None = None
     return features
 
 
-def embed_texts(texts: list[str], device: str = "cuda", batch: int = 256) -> np.ndarray:
-    """Frozen CLIP ViT-B/32 text features (512-D, L2-normalised). MIT licence."""
-    import clip
+CLIP_TRANSFORMERS = "openai/clip-vit-base-patch32"          # the same weights as OpenAI's own package, as Hugging Face holds them
+
+
+def _clip_states(texts: list[str], device: str, batch: int):
+    """For each batch: the text transformer's normed states (N, 77, 512), the end token's place, and the projected sentence vector.
+
+    OpenAI's ``clip`` package is on no index, so a person who installs the release does not have it: then the same weights are read
+    through ``transformers`` (22 December; the two agree to rounding, tests/test_text_encoder.py)."""
     import torch
 
     if device.startswith("cuda") and not torch.cuda.is_available():
         device = "cpu"
-    model, _ = clip.load("ViT-B/32", device=device, jit=False)
-    model.eval()
-    result = []
+    texts = [text[:300] for text in texts]
+    try:
+        import clip
+    except ImportError:
+        clip = None
+    if clip is not None:
+        model, _ = clip.load("ViT-B/32", device=device, jit=False)
+        model.eval()
+        projection = model.text_projection
+        with torch.no_grad():
+            for start in range(0, len(texts), batch):
+                tokens = clip.tokenize(texts[start:start + batch], truncate=True).to(device)
+                x = model.token_embedding(tokens).type(model.dtype) + model.positional_embedding.type(model.dtype)
+                x = model.ln_final(model.transformer(x.permute(1, 0, 2)).permute(1, 0, 2))
+                end = tokens.argmax(dim=-1)                                    # the end token has the largest id
+                yield x.float(), end, (x[torch.arange(len(x)), end] @ projection).float()
+        return
+    from transformers import CLIPTextModelWithProjection, CLIPTokenizer
+
+    tokenizer = CLIPTokenizer.from_pretrained(CLIP_TRANSFORMERS)
+    model = CLIPTextModelWithProjection.from_pretrained(CLIP_TRANSFORMERS, use_safetensors=True).eval().to(device)
     with torch.no_grad():
         for start in range(0, len(texts), batch):
-            tokens = clip.tokenize([t[:300] for t in texts[start:start + batch]], truncate=True).to(device)
-            features = model.encode_text(tokens).float()
-            result.append(torch.nn.functional.normalize(features, dim=-1).cpu().numpy())
+            coded = tokenizer(texts[start:start + batch], padding="max_length", max_length=77, truncation=True, return_tensors="pt")
+            tokens = coded["input_ids"].to(device)
+            end = coded["attention_mask"].sum(-1).to(device) - 1
+            out = model(input_ids=tokens, attention_mask=None)                 # as OpenAI's model reads it: the padding is not hidden
+            x = out.last_hidden_state.float()
+            yield x, end, (x[torch.arange(len(x), device=device), end] @ model.text_projection.weight.T.float())
+
+
+def embed_texts(texts: list[str], device: str = "cuda", batch: int = 256) -> np.ndarray:
+    """Frozen CLIP ViT-B/32 text features (512-D, L2-normalised). MIT licence."""
+    import torch
+
+    result = [torch.nn.functional.normalize(vector, dim=-1).cpu().numpy() for _, _, vector in _clip_states(texts, device, batch)]
     return np.concatenate(result) if result else np.zeros((0, 512), dtype=np.float32)
 
 
@@ -232,26 +265,11 @@ def embed_text_tokens(texts: list[str], device: str = "cuda", batch: int = 128) 
     """CLIP ViT-B/32's per-token text states (the transformer's output after its final norm, 512-D), for T2 v2's
     cross-attention. Returns float16 states (N, L, 512) trimmed to the longest prompt, and the token counts (N,),
     which include the start and end tokens. Frozen weights, MIT licence, the same model as ``embed_texts``."""
-    import clip
-    import torch
-
-    if device.startswith("cuda") and not torch.cuda.is_available():
-        device = "cpu"
-    model, _ = clip.load("ViT-B/32", device=device, jit=False)
-    model.eval()
-    states, lengths = [], []
-    with torch.no_grad():
-        for start in range(0, len(texts), batch):
-            tokens = clip.tokenize([t[:300] for t in texts[start:start + batch]], truncate=True).to(device)
-            x = model.token_embedding(tokens).type(model.dtype) + model.positional_embedding.type(model.dtype)
-            x = model.transformer(x.permute(1, 0, 2)).permute(1, 0, 2)
-            states.append(model.ln_final(x).float().cpu().numpy())
-            lengths.append((tokens.argmax(dim=-1) + 1).cpu().numpy())          # the end token has the largest id
     if not texts:
         return np.zeros((0, 1, 512), np.float16), np.zeros(0, np.int64)
-    lengths = np.concatenate(lengths).astype(np.int64)
-    longest = int(lengths.max())
-    return np.concatenate(states)[:, :longest].astype(np.float16), lengths
+    parts = [(states.cpu().numpy(), (end + 1).cpu().numpy()) for states, end, _ in _clip_states(texts, device, batch)]
+    lengths = np.concatenate([count for _, count in parts]).astype(np.int64)
+    return np.concatenate([states for states, _ in parts])[:, :int(lengths.max())].astype(np.float16), lengths
 
 
 def embed_cache(cache: Path, device: str = "cuda", *, tokens: bool = False) -> None:

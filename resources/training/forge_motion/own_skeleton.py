@@ -1,0 +1,283 @@
+"""A person's own character in, the same character animated out (22 December).
+
+T2 could be asked only about the Forge's own skeleton format, so nobody else could use it. Here a skeleton is read from a GLB (or
+glTF) or a BVH file, stood upright facing the way the training data faces, with its bones named by the roles the model knows. The
+clip then goes back into the same file: a GLB keeps its mesh, skin and materials and gains one animation; a BVH is written anew.
+
+Only the standard library and numpy: no Blender, no engine."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import struct
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from text2model_forge.articulation.contracts import ArticulationSpec, Joint
+from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_to_quat, quat_to_matrix, rest_world
+
+NEEDED = ("pelvis", "head", "upper_arm_l", "upper_arm_r", "lower_arm_l", "lower_arm_r", "hand_l", "hand_r",
+          "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r")
+Y_UP = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])          # a y-up world seen z-up
+
+
+@dataclass
+class OwnSkeleton:
+    spec: ArticulationSpec                          # upright (z up), facing -y, its lowest joint on the ground
+    turn: np.ndarray                                # file world -> spec world: turn @ x * scale + shift
+    scale: float
+    shift: np.ndarray
+    names: dict[str, str]                           # joint -> the bone's name in the file
+    gltf: dict | None = None
+    binary: bytes = b""
+    nodes: dict[str, int] = field(default_factory=dict)        # joint -> node number
+    parents: dict[int, int] = field(default_factory=dict)      # node -> its parent node
+
+
+def _roles(names: list[str], given: dict[str, str] | None) -> list[str | None]:
+    """The role of each bone, each role once (the first bone that asks for it, parents first)."""
+    from text2model_forge.articulation.skeletons import normalize_bone_name
+
+    given, taken, out = given or {}, set(), []
+    for name in names:
+        role = given.get(name) or normalize_bone_name(name)
+        out.append(role if role and role not in taken else None)
+        taken.add(role)
+    return out
+
+
+def _upright(places: np.ndarray, roles: list[str | None], up: np.ndarray, family: str) -> np.ndarray:
+    """The rotation that stands the skeleton up (``up`` -> +z) and turns it to face -y: its left thigh on +x."""
+    base = Y_UP if abs(up[1]) > 0.5 else np.eye(3)
+    left, right = (next((places[n] for n, role in enumerate(roles) if role == f"{part}_{side}"), None) if part else None
+                   for part, side in (("thigh", "l"), ("thigh", "r")))
+    if left is None or right is None:
+        left, right = (next((places[n] for n, role in enumerate(roles) if role and role.endswith(f"_{side}")), None) for side in ("l", "r"))
+    if left is None or right is None:
+        return base
+    across = base @ (left - right)
+    angle = np.arctan2(across[1], across[0])
+    c, s = np.cos(-angle), np.sin(-angle)
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]) @ base
+
+
+def _build(ids: list[str], parents: list[int], rotations: np.ndarray, places: np.ndarray, *, digest: str, family: str,
+           up: np.ndarray, roles: dict[str, str] | None) -> tuple[ArticulationSpec, np.ndarray, float, np.ndarray]:
+    found = _roles(ids, roles)
+    if family == "humanoid":
+        missing = [role for role in NEEDED if role not in found]
+        if missing:
+            raise ValueError(f"these body parts were not recognised among the bones: {', '.join(missing)}. Name them yourself: a JSON file "
+                             f'like {{"MyThighBone.L": "{missing[0]}"}}, given with --bones. The bones are: {", ".join(ids[:80])}')
+    turn = _upright(places, found, up, family)
+    stood = places @ turn.T
+    height = float(np.ptp(stood[:, 2])) or 1.0
+    scale = 1.0 if 0.2 <= height <= 20.0 else 1.7 / height          # centimetres, or a file with a scaled armature
+    stood = stood * scale
+    root = parents.index(-1)
+    shift = np.array([-stood[root, 0], -stood[root, 1], -stood[:, 2].min()])
+    stood = stood + shift
+    world = turn @ rotations
+    joints = []
+    for n, name in enumerate(ids):
+        parent = parents[n]
+        local = world[n] if parent < 0 else world[parent].T @ world[n]
+        offset = stood[n] if parent < 0 else world[parent].T @ (stood[n] - stood[parent])
+        joints.append(Joint(joint_id=name, parent_id=None if parent < 0 else ids[parent], kind="ball", semantic=found[n],
+                            translation=tuple(map(float, offset)), rotation_xyzw=tuple(map(float, matrix_to_quat(local[None])[0])), confidence=1.0))
+    spec = ArticulationSpec(source_sha256=digest, family=family, coordinate_system="right-handed z-up, facing -y", joints=joints)
+    return spec, turn, scale, shift
+
+
+# --------------------------------------------------------------------------- glTF
+_COUNTS = {"SCALAR": 1, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+
+
+def _read_gltf(path: Path) -> tuple[dict, bytes]:
+    data = path.read_bytes()
+    if data[:4] == b"glTF":
+        gltf, binary, at = {}, b"", 12
+        while at < len(data):
+            length, kind = struct.unpack_from("<I4s", data, at)
+            chunk = data[at + 8:at + 8 + length]
+            gltf, binary = (json.loads(chunk), binary) if kind == b"JSON" else (gltf, chunk if kind == b"BIN\x00" else binary)
+            at += 8 + length
+        return gltf, binary
+    gltf = json.loads(data)
+    if len(gltf.get("buffers", [])) != 1:
+        raise ValueError("a .gltf with one buffer is read; save the character as .glb")
+    uri = gltf["buffers"][0].get("uri", "")
+    if uri.startswith("data:"):
+        return gltf, base64.b64decode(uri.split(",", 1)[1])
+    beside = (path.parent / uri).resolve()
+    if path.parent.resolve() not in beside.parents:
+        raise ValueError(f"the file's buffer lies outside its folder: {uri}")
+    return gltf, beside.read_bytes()
+
+
+def _local(node: dict) -> np.ndarray:
+    if "matrix" in node:
+        return np.array(node["matrix"], float).reshape(4, 4).T
+    out = np.eye(4)
+    out[:3, :3] = quat_to_matrix(np.array(node.get("rotation", (0, 0, 0, 1)), float)) @ np.diag(node.get("scale", (1, 1, 1)))
+    out[:3, 3] = node.get("translation", (0, 0, 0))
+    return out
+
+
+def _turn_of(matrix: np.ndarray) -> np.ndarray:
+    """The rotation of a matrix that may also scale."""
+    u, _, v = np.linalg.svd(matrix[:3, :3])
+    return u @ np.diag([1.0, 1.0, np.sign(np.linalg.det(u @ v))]) @ v
+
+
+def _node_worlds(gltf: dict, parents: dict[int, int]) -> list[np.ndarray]:
+    done: dict[int, np.ndarray] = {}
+
+    def world(n: int) -> np.ndarray:
+        if n not in done:
+            done[n] = (world(parents[n]) if n in parents else np.eye(4)) @ _local(gltf["nodes"][n])
+        return done[n]
+
+    return [world(n) for n in range(len(gltf["nodes"]))]
+
+
+def _from_gltf(path: Path, family: str, roles: dict[str, str] | None) -> OwnSkeleton:
+    gltf, binary = _read_gltf(path)
+    if not gltf.get("skins"):
+        raise ValueError(f"{path.name} has no skeleton: a skinned character is needed")
+    skin = max(gltf["skins"], key=lambda s: len(s["joints"]))
+    parents = {child: n for n, node in enumerate(gltf["nodes"]) for child in node.get("children", [])}
+    worlds, joints = _node_worlds(gltf, parents), set(skin["joints"])
+
+    def above(n: int) -> int | None:
+        while n in parents:
+            n = parents[n]
+            if n in joints:
+                return n
+        return None
+
+    order: list[int] = []
+    waiting = sorted(joints)
+    while waiting:                                                  # parents first
+        ready = [n for n in waiting if above(n) is None or above(n) in order]
+        order += ready
+        waiting = [n for n in waiting if n not in ready]
+    tops = [n for n in order if above(n) is None]
+    if len(tops) != 1:
+        raise ValueError(f"the skeleton has {len(tops)} separate roots; join them under one bone")
+    ids, used = [], set()
+    for n in order:
+        name = base = gltf["nodes"][n].get("name") or f"bone_{n}"
+        k = 1
+        while name in used:
+            k += 1
+            name = f"{base}.{k}"
+        used.add(name)
+        ids.append(name)
+    places = np.array([worlds[n][:3, 3] for n in order])
+    rotations = np.array([_turn_of(worlds[n]) for n in order])
+    spec, turn, scale, shift = _build(ids, [order.index(above(n)) if above(n) is not None else -1 for n in order], rotations, places,
+                                      digest=hashlib.sha256(path.read_bytes()).hexdigest(), family=family, up=np.array([0.0, 1.0, 0.0]), roles=roles)
+    return OwnSkeleton(spec, turn, scale, shift, dict(zip(ids, ids)), gltf, binary, dict(zip(ids, order)), parents)
+
+
+def _from_bvh(path: Path, family: str, roles: dict[str, str] | None) -> OwnSkeleton:
+    from text2model_forge.learn.mocap_formats import read_bvh
+
+    read = read_bvh(path, scale=1.0, family=family)
+    names = {joint: source for source, joint in read.joint_ids_by_source_name.items()}
+    ids = [joint.joint_id for joint in read.spec.joints]
+    world = rest_world(read.spec)
+    spread = np.ptp(world[:, :3, 3], axis=0)
+    up = np.array([0.0, 0.0, 1.0]) if spread[2] > 1.3 * spread[1] else np.array([0.0, 1.0, 0.0])
+    given = {joint: (roles or {}).get(names[joint]) for joint in ids if (roles or {}).get(names[joint])}
+    spec, turn, scale, shift = _build(ids, [ids.index(j.parent_id) if j.parent_id else -1 for j in read.spec.joints], world[:, :3, :3], world[:, :3, 3],
+                                      digest=read.spec.source_sha256, family=family, up=up, roles=given)
+    return OwnSkeleton(spec, turn, scale, shift, names)
+
+
+def load_skeleton(path: Path | str, *, family: str = "humanoid", roles: dict[str, str] | None = None) -> OwnSkeleton:
+    """The skeleton of a .glb, .gltf, .bvh or Forge .json file. ``roles``: {bone name: role} for bones the reader does not know."""
+    path = Path(path)
+    kind = path.suffix.lower()
+    if kind in (".glb", ".gltf"):
+        return _from_gltf(path, family, roles)
+    if kind == ".bvh":
+        return _from_bvh(path, family, roles)
+    if kind == ".json":
+        spec = ArticulationSpec.model_validate_json(path.read_text(encoding="utf-8"))
+        return OwnSkeleton(spec, np.eye(3), 1.0, np.zeros(3), {j.joint_id: j.joint_id for j in spec.joints})
+    raise ValueError(f"{path.suffix or 'a file without an ending'} is not read; use .glb, .gltf, .bvh or .json (from FBX: Blender exports all of these)")
+
+
+# --------------------------------------------------------------------------- back into the file
+def _steady(quats: np.ndarray) -> np.ndarray:
+    """One turn has two quaternions: keep to one side, so that a player does not go the long way round."""
+    signs = np.cumprod(np.r_[1.0, np.where((quats[:-1] * quats[1:]).sum(axis=1) < 0, -1.0, 1.0)])
+    return quats * signs[:, None]
+
+
+def add_animation(own: OwnSkeleton, clip: MotionClip, path: Path | str, *, name: str) -> None:
+    """The character's own GLB with one more animation: every bone's rotation, and the top bone's place."""
+    if own.gltf is None:
+        raise ValueError("this skeleton did not come from a GLB")
+    gltf = json.loads(json.dumps(own.gltf))
+    data = bytearray(own.binary)
+    world = clip_world(own.spec, clip)
+    back = own.turn.T
+    turned = back @ world[..., :3, :3]                              # each joint's rotation in the file's world
+    places = ((world[..., :3, 3] - own.shift) / own.scale) @ own.turn
+    index = {joint.joint_id: n for n, joint in enumerate(own.spec.joints)}
+    worlds = _node_worlds(own.gltf, own.parents)
+    joint_of = {node: joint for joint, node in own.nodes.items()}
+    views, accessors = gltf.setdefault("bufferViews", []), gltf.setdefault("accessors", [])
+
+    def store(values: np.ndarray, kind: str, bounds: bool = False) -> int:
+        values = np.asarray(values, "<f4")
+        data.extend(b"\0" * (-len(data) % 4))
+        views.append({"buffer": 0, "byteOffset": len(data), "byteLength": values.nbytes})
+        data.extend(values.tobytes())
+        accessors.append({"bufferView": len(views) - 1, "componentType": 5126, "count": len(values), "type": kind,
+                          **({"min": [float(values.min())], "max": [float(values.max())]} if bounds else {})})
+        return len(accessors) - 1
+
+    clock = store(np.arange(clip.frames) / clip.fps, "SCALAR", True)
+    samplers, channels = [], []
+    for joint, node in own.nodes.items():
+        above, between = own.parents.get(node), np.eye(3)
+        while above is not None and above not in joint_of:           # a node between two bones does not move by itself
+            above = own.parents.get(above)
+        parent = own.parents.get(node)
+        if above is None:
+            holder = np.broadcast_to(_turn_of(worlds[parent]) if parent is not None else np.eye(3), (clip.frames, 3, 3))
+        else:
+            between = _turn_of(worlds[above]).T @ _turn_of(worlds[parent])
+            holder = turned[:, index[joint_of[above]]] @ between
+        local = np.swapaxes(holder, -1, -2) @ turned[:, index[joint]]
+        tracks = [("rotation", _steady(matrix_to_quat(local)), "VEC4")]
+        if above is None:
+            into = np.linalg.inv(worlds[parent]) if parent is not None else np.eye(4)
+            tracks.append(("translation", places[:, index[joint]] @ into[:3, :3].T + into[:3, 3], "VEC3"))
+        if "matrix" in gltf["nodes"][node]:                          # an animated node must not carry a matrix
+            still = _local(gltf["nodes"][node])
+            del gltf["nodes"][node]["matrix"]
+            gltf["nodes"][node].update(translation=still[:3, 3].tolist(), rotation=matrix_to_quat(_turn_of(still)[None])[0].tolist(),
+                                       scale=np.linalg.norm(still[:3, :3], axis=0).tolist())
+        for part, values, kind in tracks:
+            samplers.append({"input": clock, "output": store(values, kind), "interpolation": "LINEAR"})
+            channels.append({"sampler": len(samplers) - 1, "target": {"node": node, "path": part}})
+    gltf.setdefault("animations", []).append({"name": name, "samplers": samplers, "channels": channels})
+    gltf["buffers"] = [{"byteLength": len(data)}]
+    header = json.dumps(gltf, ensure_ascii=False).encode("utf-8")
+    header += b" " * (-len(header) % 4)
+    data.extend(b"\0" * (-len(data) % 4))
+    Path(path).write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(header) + len(data)) + struct.pack("<I4s", len(header), b"JSON") + header
+                           + struct.pack("<I4s", len(data), b"BIN\x00") + bytes(data))
+
+
+def safe_name(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "_", text).strip("_")[:60] or "motion"

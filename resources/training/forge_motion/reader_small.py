@@ -96,7 +96,13 @@ class SmallReader:
     def load(cls, folder: Path, encoder: str | Path | None = None) -> "SmallReader":
         import torch
 
-        saved = torch.load(Path(folder) / "reader.pt", map_location="cpu", weights_only=True)
+        if (Path(folder) / "reader.safetensors").exists():        # as a release bundle holds it
+            from safetensors.torch import load_file
+
+            saved = json.loads((Path(folder) / "reader.json").read_text(encoding="utf-8"))
+            saved["head"] = load_file(Path(folder) / "reader.safetensors")
+        else:
+            saved = torch.load(Path(folder) / "reader.pt", map_location="cpu", weights_only=True)
         head = make_head(saved["inputs"], len(saved["actions"]))
         head.load_state_dict(saved["head"])
         where = encoder or saved.get("encoder")

@@ -1,4 +1,10 @@
-"""Export and run a standalone T2 model on a local articulation spec."""
+"""T2 by itself: export a trained run as a bundle, and animate a person's own character with it.
+
+    forge-motion sample --model BUNDLE --rig my_character.glb --prompt "She turns around and waves." --out animated.glb
+    forge-motion export --run RUN --reader READER --out BUNDLE
+
+The character may be a skinned .glb or .gltf, a .bvh or the Forge's own .json. A GLB comes back as it was, with one more
+animation; any of them can also be written as .bvh or .npz."""
 from __future__ import annotations
 
 import argparse
@@ -14,11 +20,12 @@ from text2model_forge.articulation.motion import MotionClip, quat_multiply, quat
 
 CLIP = "openai/CLIP ViT-B/32"
 CLIP_REVISION = "d05afc436d78f1c48dc0dbf8e5980a9d471f35f6"
+SENTENCES = "sentence-transformers/all-MiniLM-L6-v2"          # what the small reader reads a sentence with (Apache-2.0)
 MODEL_FIELDS = ("dim", "depth", "heads", "v2", "paired_props", "styles", "action_input", "predicts", "root_mode", "window", "joint_text",
                 "parameters", "manifest_sha256", "licence")
 
 
-def export_bundle(run: Path, out: Path) -> dict:
+def export_bundle(run: Path, out: Path, reader: Path | None = None) -> dict:
     import torch
     from safetensors.torch import save_file
 
@@ -38,6 +45,11 @@ def export_bundle(run: Path, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     save_file({name: tensor.contiguous() for name, tensor in state["ema"].items()}, out / "model.safetensors")
     shutil.copyfile(Path(meta["cache"]) / stats, out / stats)
+    if reader is not None:                                 # the small reader: everyday words to the actions T2 was taught
+        saved = torch.load(Path(reader) / "reader.pt", map_location="cpu", weights_only=True)
+        (out / "reader").mkdir()
+        save_file({name: tensor.contiguous() for name, tensor in saved["head"].items()}, out / "reader/reader.safetensors")
+        (out / "reader/reader.json").write_text(json.dumps({k: v for k, v in saved.items() if k != "head"} | {"encoder": SENTENCES}, indent=1), encoding="utf-8")
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     return config
 
@@ -62,6 +74,11 @@ class Sampler:
         self.stats = load_stats(bundle, config.get("root_mode", "world"))
         self.device = device
         self.text_cache: dict = {}
+        self._reader = None
+        if (bundle / "reader/reader.json").exists():
+            from .reader_small import SmallReader
+
+            self._reader = SmallReader.load(bundle / "reader")
 
     def sample_batch(self, requests: list[dict], cfg: float = 3.0) -> list[MotionClip]:
         from .core_body import sample_clips
@@ -85,6 +102,26 @@ class Sampler:
 
         return animate(spec, spec.family, action, prompt, seeds=seeds, character=False, use_library=False,
                        sample=sample, finish=finish_for_delivery)
+
+
+    def direct(self, spec: ArticulationSpec, prompt: str, *, seed: int = 0) -> dict:
+        """A request in everyday words, with several actions if it names them: read, each action sampled and checked, joined."""
+        from . import direct as D
+
+        if self._reader is None:
+            raise ValueError("this bundle has no reader: name the action with --action")
+        steps = D.read_request(prompt, spec.family, ask=self._reader.ask)
+        made: dict = {}
+
+        def sample(spec, sentence, number, *_, **__):
+            key = (sentence, number)
+            if key not in made:                             # the director asks for eight tries one at a time: sample them together
+                numbers = range(number, number + 8)
+                clips = self.sample_batch([dict(spec=spec, prompt=sentence, seed=k) for k in numbers])
+                made.update({(sentence, k): clip for k, clip in zip(numbers, clips)})
+            return made[key]
+
+        return D.direct(spec, steps, sample=sample, references={}, seed=seed)
 
 
 def skeleton_glb(spec: ArticulationSpec, clip: MotionClip, path: Path) -> None:
@@ -152,28 +189,58 @@ def skeleton_glb(spec: ArticulationSpec, clip: MotionClip, path: Path) -> None:
                      + struct.pack("<I4s", len(data), b"BIN\x00") + data)
 
 
+def write_clip(own, clip: MotionClip, path: Path, name: str) -> None:
+    """``clip`` as the file's ending asks: the person's own GLB animated, a GLB of bones, a BVH, or the raw arrays."""
+    from .own_skeleton import add_animation, safe_name
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    kind = path.suffix.lower()
+    if kind == ".glb" and own.gltf is not None:
+        add_animation(own, clip, path, name=safe_name(name))
+    elif kind == ".glb":
+        skeleton_glb(own.spec, clip, path)
+    elif kind == ".bvh":
+        from .package_dataset import write_bvh
+
+        write_bvh(own.spec, clip, path)
+    elif kind == ".npz":
+        clip.save(path)
+    else:
+        raise ValueError("Use an output path that ends in .glb, .bvh or .npz")
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="forge-motion")
+    parser = argparse.ArgumentParser(prog="forge-motion", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    export = sub.add_parser("export")
+    export = sub.add_parser("export", help="write a trained run as a bundle that needs nothing else")
     export.add_argument("--run", type=Path, required=True)
     export.add_argument("--out", type=Path, required=True)
-    sample = sub.add_parser("sample")
-    sample.add_argument("--model", type=Path, required=True)
-    sample.add_argument("--rig", type=Path, required=True)
+    export.add_argument("--reader", type=Path, help="a trained small reader to put in the bundle")
+    sample = sub.add_parser("sample", help="animate a character from a sentence")
+    sample.add_argument("--model", type=Path, required=True, help="the bundle")
+    sample.add_argument("--rig", type=Path, required=True, help="your character: .glb, .gltf, .bvh or a Forge .json")
     sample.add_argument("--prompt", required=True)
-    sample.add_argument("--action")
+    sample.add_argument("--family", default="humanoid", help="the kind of body: humanoid, quadruped, bird, dragon, serpent, arthropod")
+    sample.add_argument("--bones", type=Path, help='a JSON file that names bones the reader does not know: {"MyThighBone.L": "thigh_l"}')
+    sample.add_argument("--action", help="one action by name, checked by its rule; without it the bundle's reader reads the sentence")
     sample.add_argument("--seed", type=int, default=1)
-    sample.add_argument("--out", type=Path, required=True)
+    sample.add_argument("--out", type=Path, required=True, help="where to write: .glb, .bvh or .npz")
     sample.add_argument("--device", default="cpu")
-    sample.add_argument("--raw", action="store_true")
+    sample.add_argument("--raw", action="store_true", help="the model's first answer to the sentence as it stands, unread and unchecked")
     args = parser.parse_args()
     if args.command == "export":
-        print(json.dumps(export_bundle(args.run, args.out), indent=2))
+        print(json.dumps(export_bundle(args.run, args.out, args.reader), indent=2))
         return
-    spec = ArticulationSpec.model_validate_json(args.rig.read_text(encoding="utf-8"))
-    action = args.action
-    if not args.raw and not action:
+    from .own_skeleton import load_skeleton
+
+    if args.out.suffix.lower() not in (".glb", ".bvh", ".npz"):
+        parser.error("Use an output path that ends in .glb, .bvh or .npz")
+    try:
+        own = load_skeleton(args.rig, family=args.family, roles=json.loads(args.bones.read_text(encoding="utf-8")) if args.bones else None)
+    except ValueError as error:
+        parser.error(str(error))
+    spec, reads, action = own.spec, (args.model / "reader/reader.json").exists(), args.action
+    if not args.raw and not action and not reads:                 # say so before the model is loaded
         from .make_motion import action_of
 
         action = action_of(args.prompt, spec.family)
@@ -183,20 +250,15 @@ def main() -> None:
     if args.raw:
         clip, = sampler.sample_batch([dict(spec=spec, prompt=args.prompt, seed=args.seed)])
         result = {"source": "model", "mode": "raw", "checked": False, "clip": clip}
+    elif action:
+        result = {**sampler.animate(spec, args.prompt, action, (args.seed, args.seed + 1, args.seed + 2)), "action": action}
     else:
-        result = sampler.animate(spec, args.prompt, action, (args.seed, args.seed + 1, args.seed + 2))
-        result["action"] = action
+        result = sampler.direct(spec, args.prompt, seed=args.seed)
     clip = result.pop("clip")
     if clip is None:
-        parser.exit(1, result["why"] + "\n")
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    if args.out.suffix.lower() == ".glb":
-        skeleton_glb(spec, clip, args.out)
-    elif args.out.suffix.lower() == ".npz":
-        clip.save(args.out)
-    else:
-        parser.error("Use a .glb or .npz output path")
-    print(json.dumps(result))
+        parser.exit(1, f"{result.get('why') or 'no clip passed its check'}\n")
+    write_clip(own, clip, args.out, args.prompt)
+    print(json.dumps(result, default=str))
 
 
 if __name__ == "__main__":
