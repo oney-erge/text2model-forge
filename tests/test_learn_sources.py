@@ -3,7 +3,7 @@ from text2model_forge.learn.sources import SOURCES
 
 def test_d1_sources_are_registered_with_their_terms():
     objaverse = SOURCES["uniml3d-objaverse"]
-    assert objaverse.location == "C:/Users/oneye/t2mf-native/data/uniml3d/features/objaverse/"
+    assert objaverse.location.endswith("/t2mf-native/data/uniml3d/features/objaverse/")
     assert "Objaverse-XL per object" in objaverse.licence
     assert "ODC-BY 1.0" in objaverse.licence
     assert "category == bipedal" in objaverse.notes

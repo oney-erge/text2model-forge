@@ -187,10 +187,11 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ### G28. A repeating surface has marks that show the repeat
 
-**Status: Open.**
+**Status: Partly closed.**
 
-- **Seen:** `picture ... surface` is asked for an even spread, but one leaf, stone or cart track is enough to show every tile. Seams are blended; the content is not checked.
-- **Suggested:** measure how much one part of the tile differs from the rest and redraw above a limit, or mix two seeds with noise when the ground is painted.
+- **Seen:** `picture ... surface` is asked for an even spread, but the drawings came with cart tracks, a corner of grass or one large rock. Any such mark shows up at every repeat.
+- **Done:** the ground is mixed from two turned and shifted copies, so edges and regular patterns do not show.
+- **Still open:** single marks do. Someone has to look at a few seeds and choose. Measuring how much one part of the drawing differs from the rest would allow an automatic choice.
 
 ### G19. Seeds had to be edited by hand to compare drawings
 
@@ -224,12 +225,12 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** the language has `camera` and `sheet`, and `program sprites` renders and packs. The consuming project only copies files and writes its own manifest. Code: `spriting.py` and `resources/blender/render_program_sprites.py`. Tests: `test_program_sprites.py`.
 - **Still open:** Blender starts once for each program and draws every frame of every direction, about four minutes for a fighter with seven actions in eight directions on a laptop card. Left and right views of a fighter without a shield could share frames. There are no normal maps, no shared atlas over several actions, and only one light setup.
 
-### G23. One test needed a folder outside the repository
+### G23. Two tests only passed on one machine
 
 **Status: Closed.**
 
 - **Seen:** `test_direct.py::test_walking_on_the_spot...` reads `~/t2mf-native`, so it failed on other machines.
-- **Done:** it still checks how the request is read everywhere, and skips the clip itself with a reason where the exported clips are missing.
+- **Done:** it still checks how the request is read everywhere, and skips the clip itself with a reason where the exported clips are missing. `test_learn_sources.py` compared a path with one person's home folder and now checks the part after it.
 
 ### G24. The skin importer needs a newer trimesh than the package allows
 
