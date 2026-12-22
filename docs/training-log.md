@@ -14,8 +14,8 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   to 8 of 12, quadruped eating 0 to 6, quadruped turn 6 to 0, dragon turn 6 to 12. So "never passes" is no fixed property of a cell, a
   cell's 12 tries are not 12 independent looks at a recipe, and the early-weighted times show no effect at this length. The 19:50 entry's
   reading of the cause stands as measured on the loss, not as a cure. Guidance 6 early is a paired gain of 17 tries, small.
-- **Versions fail on different cells.** Computed from the exams, not run: three tries from three versions against three from one, and the
-  same for eight. The figures are in the plan's row on versions.
+- **Versions fail on different cells.** Computed from the exams, not run: eight tries from three versions, a quarter with
+  guidance 6 early, deliver 86% of creature requests against 81% for eight from one version.
 - **CLIP's vectors for two actions of a body are 0.88 alike** (median, quadruped), but likeness to the idle sentence does not predict
   which cells fail (correlation -0.01 over 38).
 - **Action token** (`actions.py`, `--action-tokens`, b3417b6): the asked action as an input beside the sentence, zero at the start, dropped with
