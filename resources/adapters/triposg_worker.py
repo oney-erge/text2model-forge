@@ -263,7 +263,7 @@ def _run(request: dict) -> tuple[Path, dict]:
         "watertight": bool(mesh.is_watertight),
         "peak_vram_bytes": int(torch.cuda.max_memory_allocated()),
         **{f"{name}_seconds": round(b - a, 1) for name, a, b in zip(("load", "generate", "decode", "mesh"), clock, clock[1:])},
-        "field_queries": asked,
+        "field_queries": sum(asked),
         "seed": seed,
         "source_revision": SOURCE_REVISION,
         "weights_revision": WEIGHTS_REVISION,
