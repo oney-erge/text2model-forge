@@ -132,7 +132,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** the command reports `needs_review` for everything. A wrong drawing (a person behind a shield, red skin, a string on a bare bow) is only caught when someone looks.
 - **Done:** three faults that can be measured are handled without a person: weapons drawn upside down are turned, ground under the feet is cut away, and a blade with its crossguard in the middle is refused and drawn again from another seed (`[sculpt].redraws`). `program compare` measures whether finished figures belong together.
 - **Done later:** faults of meaning. `must PART "FACT"` says what a drawing has to show, `sculpt --review` asks the local vision model and draws again after a clear no. Code: `reviewing.py`, on top of the existing `asset_judge.py`. On 64 facts about our own drawings the 4B model was right 61 times, at 2.8 s each. Skin colour, a missing hood or a stray flame are caught. A sword with a blade at both ends is not, so that stays a measurement on the outline.
-- **Still open:** nothing looks at the finished fighter.
+- **Done later:** `program build` runs `program compare` on the figures of a pack and names the ones that do not belong ([G50](#g50-a-game-needed-scripts-of-its-own-between-the-forge-and-its-engine)).
+- **Still open:** nothing looks at the motion of the finished fighter.
 - **Suggested:** render eight directions of each phase and check for detached pieces, stretched skin and feet below the ground.
 
 ### G12. The weight solver was slow and leaked across gaps
@@ -191,10 +192,12 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ### G17. A set is always one straight road
 
-**Status: Open.**
+**Status: Closed for drawn sets.**
 
 - **Seen:** the ground is a fixed 12 by 38 m strip and the road's path is a formula in `diorama.py`.
-- **Suggested:** `size WIDTH LENGTH` and `path road X Z X Z ...` in the language, with `scatter` measuring from that path.
+- **Done:** `size WIDTH LENGTH` gives a drawn set its ground, and `path WIDTH X Z X Z ...` its road through any number of points. The road is painted along the path, and `scatter` measures from its edge wherever it goes. A copy that would stand inside a bend, nearer to the next stretch than asked, or off the ground, is tried again somewhere else. A program without these lines keeps its bytes. Code: `Road` in `scenery.py`. Tests: `test_the_ground_has_a_size_and_the_road_a_way_of_its_own`.
+- **Rendered:** a valley of 18 by 26 m whose road runs through five points, with 89 placed and scattered things, built by `program build` from one program.
+- **Still open:** one road for each set, with corners and no curves. The kit's own meadow from code keeps its strip.
 
 ### G18. No way to make a damaged version of the same building
 
@@ -231,6 +234,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** `dress` holds what a group has in common and reaches bodies only. `tone` holds light, contrast and colour strength of every drawing to one range before it is painted on. `light` puts figures and scenery under the same lamps. `glow` gives one ember colour to all. `program compare` measures the finished set and names the odd one out, by its paint and by the size of its head and shoulders. Code: `toning.py`. Tests: `test_set_consistency.py`.
 - **Still open:** proportions are measured but not corrected. Height is exact, while head size and shoulder width come from the drawing. The measured joints would allow a `build` line that scales a head or a trunk.
 - **Done later:** a shared motif, such as one crest on every shield, came out a little differently each time. With a shared `base`, every shield starts from the same drawing.
+- **Done later:** a pack names the programs of one game, so `program build` knows the set and compares its figures on every build.
+- **Found later and fixed:** the comparison took the first sheet of every set. For a figure with a large view for a menu that is a picture at three times the scale, so the seven figures without such a view were named as too detailed, and the picture showed them as dwarfs. A set is now measured on a sheet that shares the camera of the others, and `one_scale` is false when it has none. Over 27 figures none is named now. Test: `test_comparison_names_the_set_that_does_not_belong`.
 
 ### G30. A long description loses its beginning
 
@@ -245,6 +250,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** panels, buttons and bars were drawn by code in the game and looked like another game than the figures. A drawing model does not help directly: its frames are never straight, and their corners differ, so they cannot be stretched.
 - **Done:** a `frame` line cuts exact frames out of two drawn materials, with one light for the whole interface. `picture ... scene` paints a tall page. Code: `framing.py`. Tests: `test_framing.py`.
+- **Done later:** `frames.json` is a list of frames with their names, so a strict reader loads it ([G51](#g51-a-game-engine-could-not-read-the-manifests-as-they-were)).
 - **Still open:** titles are set in an ordinary font. Drawn lettering would need a check that the words are spelled right.
 
 ### G32. One figure could not differ from its group
@@ -261,6 +267,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** on small sprites a fast blow is over in two frames. The game laid one fixed arc over every heavy attack, whatever the blade did.
 - **Done:** `trail #RRGGBB` draws the streak from the weapon's own path, for all directions, and keeps it apart from the figure's outline. Code: `Trail` in `render_program_sprites.py`. Test: `test_program_sprites.py`.
 - **Found later and fixed:** the streak of one thrust swept over the fighter's head. A rotation can be written with two signs, and the exporter changed the sign between two keys. Blender blends the numbers, so any frame that fell between those keys could show a wild pose. Tracks now keep their sign (`animate` in `kit_mesh.py`).
+- **Done later:** a game colors its effects itself, and one flame has to point along its flight. `finish PART ... tint LIGHT` writes an effect as shade, share of light, heat and shape, filled up to a clear rim, and `turn` now also leans an effect. Before, a script in the game did both with a number for each effect. Tests: `test_an_effect_leans_and_leaves_its_color_to_the_game`.
 - **Still open:** `picture PART effect` draws fire, lightning, smoke or a shock wave with its brightness as its opacity, one still picture each. Moving effects would need looping sheets the way `sprites` gives actions.
 
 ### G34. A finished set did not say where its lamps are
@@ -269,6 +276,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** the program placed seven fire baskets, and the game needed the same seven spots to light them. They were typed in a second time by hand, and were wrong as soon as a basket moved.
 - **Done:** the manifest of a set lists the foot and the top of every `place` and `scatter` copy in pixels of the finished picture, for each direction (`placed`). Code: `_placed` in `spriting.py`. Test: `test_scenery.py`.
+- **Done later:** a set that leaves at another size than it was rendered had these spots scaled by a script in the game. `program build` writes `still.json` beside the finished picture, with the spots, the ground point and the pixels for a metre at the size it has now.
 
 ### G44. A later rank had to repeat the whole program
 
@@ -285,6 +293,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** 39 items for an inventory were drawn as `picture ... object`. Swords pointed down or came back as thin needles, a dark patch of their shadow hung on the tip, and a burning staff stood in front of an olive disc: the light of the fire on the green screen, too far from green for the key. Everything stood upright and left most of a square tile empty. Each game would have needed a script of its own for this.
 - **Done:** an object gets the checks a held weapon always had when its part names a shape. Its cutout leaves the painted shadow behind. Light and shade on the backdrop are found by what they have in common and not by their color: they fade in without an edge, and a painted object has one. The first version of this also ate a dark sleeve and a cloak, whose even cloth touched the cut in one pixel. Now a patch only counts as backdrop if most of it was cut away already. `turn DEGREES` leans the finished object. Tests: `test_an_object_is_cut_out_ready_to_show`, `test_firelight_on_the_backdrop_does_not_become_a_disc`.
+- **Done later:** the cut-out was still not the picture a game shows. Its size, the dark rim that the sprites have, the shadow under a gate and the round corners of a spell tile came from a script in the game. A `finish` line says them in the program, and the rim is the one rule that sprites use ([G50](#g50-a-game-needed-scripts-of-its-own-between-the-forge-and-its-engine)).
 - **Still open:** glow seen through a closed frame, such as the bars of a lantern, stays. Drawings of bodies and held things still use the older test for a glow by its hue. A wide row of painted flames over a puddle came out with bright green rims in most tries. The cut removes the glow behind a flame but not the narrow gaps between two. Fire that shows what is behind it belongs in a `picture ... effect`.
 
 ### G48. A thing that lies on the ground was asked to stand
@@ -392,7 +401,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
   All fifteen fighters together take 354 Mpx. The same frames at one size for each sheet are 574 Mpx, before anything is lost between them.
 
   Code: `pack` in `spriting.py`. Test: `test_program_sprites.py`.
-- **Still open:** every action and direction is a texture of its own. One atlas for each figure would save draw calls.
+- **Still open:** every action and direction is a texture of its own. One atlas for each figure would save draw calls. Game engines pack atlases themselves, so this waits for a game that needs it.
 
 ### G19. Seeds had to be edited by hand to compare drawings
 
@@ -437,7 +446,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ### G22. The forge ended at a GLB
 
-**Status: Closed for sprites.**
+**Status: Closed for sprites, stills, frames and pictures.**
 
 - **Seen:** the older sprite renderer cannot read a program's phases or contact times. The game had its own Blender scripts for eight directions, contact frames, sheets, lights and camera, and they had to be kept in step with this repository by hand.
 - **Done:** the language has `camera` and `sheet`, and `program sprites` renders and packs. The consuming project only copies files and writes its own manifest. Code: `spriting.py` and `resources/blender/render_program_sprites.py`. Tests: `test_program_sprites.py`.
@@ -454,7 +463,33 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
   The sheets have the same cells, pivots and contact points as before. Their colors differ by 0.7 of 255 on average. The old picture differs from one with eight times the samples by as much. `sprites.shadow_steps` went from 6 to 12, because light leaked through thin shadows in the deeper scene. `sprites.picture_pixels` limits the size of a picture. Eight directions of 960 by 960 pixels take about 1.8 GB on the card.
 - **Corrected later:** Blender's Vulkan backend was first left out because one picture took 1 to 2 seconds. That missed the time Blender needs to start and stop, see [G42](#g42-trying-a-small-change-took-minutes).
 - **Tried and left out:** fewer samples, smaller shadow maps and leaving out the compositor saved little.
+- **Done later:** the forge still ended at a folder of its own, and the game carried everything from there. `program build` ends at the files a game loads ([G50](#g50-a-game-needed-scripts-of-its-own-between-the-forge-and-its-engine)).
 - **Still open:** Blender starts once for each program. Left and right views of a fighter without a shield could share frames. There are no normal maps and no shared atlas over several actions.
+
+### G50. A game needed scripts of its own between the forge and its engine
+
+**Status: Closed.**
+
+- **Seen:** the game that found these gaps kept about 350 lines of Python, two PowerShell scripts and two JSON lists between the forge and its engine. The lists named every program a second time, with its kit, its final size, its outline, shadow and round corners, the light of every effect and where each file goes. The scripts scaled pictures, drew rims in a color of their own, packed effects into channels, cut portraits with a guessed share of the figure and copied sheets. A second game would have needed all of it again.
+- **Done:** a program says these things itself. `kit NAME` names its kit, so no command has to be told. `finish` gives a picture its size and edges, `portrait PIXELS` cuts the head down to the measured chest. `program build` takes one program or a pack, a file with one `deliver "PROGRAM" to "PLACE"` line for each program or group of programs. It draws, models, renders and finishes, and delivers only finished files. What a program delivers follows from its lines, see [Build a whole game](asset-language.md#build-a-whole-game). `pack.json` records revisions, models and licences, and stays `needs_review`. Code: `packing.py`, `finishing.py`. Tests: `test_program_build.py`. Example: [skirmish.pack](../examples/asset-language/pack/skirmish.pack).
+- **Measured:** the game's 67 programs build from one pack file of 31 lines: 27 figures with 2,700 sheets and masks, a battlefield, three gates, an arrow, 34 programs of pictures and the interface frames. With every drawing and model already made, rendering and delivering 63 of them took 53 minutes on an RTX 3080 Laptop. The four paintings that were new took 42 seconds each. A build after which nothing has changed takes 17 seconds and writes no file.
+- **Still open:** one build runs its programs one after another. Drawings of different programs could share a loaded model, and renders could run beside drawings.
+
+### G51. A game engine could not read the manifests as they were
+
+**Status: Closed.**
+
+- **Seen:** `cells` was a list of lists, `contact` was `null` on most sheets and `frames.json` was a map with the names of the frames as keys. The JSON reader of the game's engine reads none of the three, so a script rewrote every manifest.
+- **Done:** a cell is an object with `x`, `y`, `width`, `height`, `foot_x` and `foot_y`. A value that does not apply is left out. `frames.json` is a list. `sprites.json` is `schema_version` 3 and `frames.json` 2. Test: `test_a_strict_reader_can_load_every_manifest`, which walks a whole manifest and fails on a list in a list or an empty value.
+
+### G52. Every game writes its own reader
+
+**Status: Closed for sprites in Unity. Open for other engines.**
+
+- **Seen:** the game's importer for `sprites.json` was 748 lines for one engine: it sliced sheets, built clips with their contact events and made one object for each unit. Most of it would be the same in the next game.
+- **Done:** the forge has a reader for Unity, [ForgeSprites.cs](../resources/readers/unity/ForgeSprites.cs). A pack line `reader unity to "PLACE"` delivers it with the art, so the reader a game has is always the one that fits the manifests it gets. It reads every `sprites.json` under a folder, refuses one it does not know, slices sheets and masks with the feet as pivot, and makes one clip for each sheet and one controller for each figure. What a unit is stays in the game, see [Read it in Unity](asset-language.md#read-it-in-unity). Test: `test_a_pack_brings_the_reader_that_knows_its_files`: every field the reader declares is one the forge writes, and its schema number is the forge's.
+- **Measured:** the importer of the game that found these gaps went from 748 to 242 lines. Unity 6 compiled the delivered reader and built 27 figures with their clips, and the game's own checks passed.
+- **Still open:** there is no reader for Godot or another engine. `frames.json` and `still.json` are flat and are read with the engine's own JSON reader. This repository does not start Unity, so the reader is compiled by the game that uses it.
 
 ### G23. Two tests only passed on one machine
 
@@ -481,7 +516,9 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
   - `--only SHEET` renders one action, writes a contact sheet `look.png` and names the rest under `missing`.
   - Set pieces and ground are painted in threads. The colours of a surface point, the noise of the ground and the hold on a tone use faster arithmetic with the same result.
   - `scripts/run_tests.py` spreads the tests over several processes, and `--changed` runs those a change can reach.
-- **Tests:** `test_program_sprites.py`, `test_run_tests.py`, `test_appearance_audit.py`.
+- **Done later:** a second build of a game rendered every figure again and rewrote every file, and the game's engine then imported all of them again. `program build` keeps the sheets of a program while the request to Blender, the model and the code that renders and packs are all the same (`made_from` in `sprites.json`), and it does not write a finished file that has not changed. A different Blender is not noticed: delete the work folder after an upgrade.
+- **Found later and fixed:** such a build still put every model together to learn that it was the same one. For 63 programs that took 8 minutes and 39 seconds and wrote nothing. A program whose words, drawings, settings and forge are those of the last build is not modelled again, and the same build takes 17 seconds. After a change to the forge itself every model is made once more, which took 6 minutes, and no sheet is rendered.
+- **Tests:** `test_program_sprites.py`, `test_run_tests.py`, `test_appearance_audit.py`, `test_sheets_that_would_come_out_the_same_are_not_rendered_again`, `test_what_is_made_of_the_same_things_is_not_modelled_again`.
 - **Still open:** Studio, the sprite baker and the review pictures start Blender on their own and still use OpenGL. A picture in Studio waits the same minute here. They need one shared place that starts Blender. `test_synth.py` alone takes 3 minutes, because it draws with matplotlib.
 
 ### G24. The skin importer needs a newer trimesh than the package allows

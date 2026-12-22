@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 
-KITS = ("armour", "diorama", "emblem")
+from .packing import KITS
 
 
 def _reference_options(parser):
@@ -120,9 +120,9 @@ def register(subparsers) -> None:
     carve.add_argument("--out", type=Path, required=True, help="folder that caches one subfolder per part")
     draw = verbs.add_parser("sprites", help="render a program's camera and sheet lines to directional game sprites")
     draw.add_argument("program", type=Path)
-    kit = draw.add_mutually_exclusive_group(required=True)
+    kit = draw.add_mutually_exclusive_group()
     for name in KITS:
-        kit.add_argument(f"--{name}", action="store_true", help=f"compile with the {name} kit first, as preview does")
+        kit.add_argument(f"--{name}", action="store_true", help=f"compile with the {name} kit first, as preview does. The program's kit line if omitted")
     draw.add_argument("--art", type=Path, help="sculpted parts from program sculpt")
     draw.add_argument("--blender", type=Path, help="Blender executable, default from the configured worker")
     draw.add_argument("--only", action="append", default=[], metavar="SHEET", help="render just this sheet for a quick look; repeat for more")
@@ -130,6 +130,14 @@ def register(subparsers) -> None:
     match = verbs.add_parser("compare", help="put finished sprite sets side by side at one scale and name the ones that do not match")
     match.add_argument("sprites", type=Path, nargs="+", help="output folders of program sprites")
     match.add_argument("--out", type=Path, required=True, help="folder for compare.png and compare.json")
+    whole = verbs.add_parser("build", help="draw, model, render and finish a program or a pack of programs, and deliver the files a game loads")
+    whole.add_argument("source", type=Path, help="a program, or a pack file that lists programs and where their work goes")
+    whole.add_argument("--work", type=Path, required=True, help="folder that keeps drawings, models and sheets between builds")
+    whole.add_argument("--out", type=Path, required=True, help="folder of the game that the finished files go into")
+    whole.add_argument("--only", action="append", default=[], metavar="NAME", help="just this program of the pack; repeat for more")
+    whole.add_argument("--blender", type=Path, help="Blender executable, default from the configured worker")
+    whole.add_argument("--comfy-url", help="numeric loopback ComfyUI endpoint, default from local settings")
+    whole.add_argument("--dry-run", action="store_true", help="say what every program delivers and where, without making it")
     panes = verbs.add_parser("frames", help="cut the interface frames of a program out of its drawn materials")
     panes.add_argument("program", type=Path)
     panes.add_argument("--art", type=Path, required=True, help="drawings from program sculpt")
@@ -463,20 +471,10 @@ def draft_program(request: str, backend: str = "generic", *, static: bool = Fals
 
 
 def _kit(program, args):
-    """Compile with the chosen kit, from its own shapes or from sculpted parts."""
-    if args.armour and args.art:
-        from .embody import preview
+    """Compile with the kit that the command names, or else the program."""
+    from .packing import compiled
 
-        return preview(program, args.art)
-    if args.armour:
-        from .biped import preview
-    elif args.diorama:
-        from .diorama import preview
-
-        return preview(program, args.art)
-    else:
-        from .emblem import preview
-    return preview(program)
+    return compiled(program, args.art, next((name for name in KITS if getattr(args, name)), None))
 
 
 def _run(args):
@@ -663,7 +661,11 @@ def _run(args):
         from .spriting import sprites
 
         program = read(args.program)
-        return sprites(program, *_kit(program, args), args.out, blender=args.blender, only=args.only)
+        return sprites(program, *_kit(program, args), args.out, blender=args.blender, only=args.only, art=args.art)
+    if args.verb == "build":
+        from .packing import build
+
+        return build(args.source, args.work, args.out, only=args.only, blender=args.blender, comfy_url=args.comfy_url, dry_run=args.dry_run)
     if args.verb == "frames":
         from .framing import frames
 
@@ -956,11 +958,11 @@ def _run(args):
             data, report = humanoid(program, args.body, carry=args.carry)
             _write(args.out, data)
             return report
-        if program.anatomy and not (args.flight or args.flight_base or args.robed or args.armour or args.diorama or args.emblem):
+        kit = next((name for name in KITS if getattr(args, name)), program.kit)
+        if program.anatomy and not (args.flight or args.flight_base or args.robed or kit):
             from .anatomy_motion import build
             return build(program, args.out, glb_only=True)
-        backend = ("flight" if args.flight or args.flight_base else "robed" if args.robed
-                   else "armour" if args.armour else "diorama" if args.diorama else "emblem" if args.emblem else "blockout")
+        backend = "flight" if args.flight or args.flight_base else "robed" if args.robed else kit or "blockout"
         program.require_unscored(backend)
         if args.robed:
             from .robed import build
@@ -974,7 +976,7 @@ def _run(args):
             data, report = preview(program, args.flight_base.read_bytes())
             _write(args.out, data)
             return report
-        if any(getattr(args, name) for name in KITS):
+        if kit:
             data, report = _kit(program, args)
         else:
             if args.flight:

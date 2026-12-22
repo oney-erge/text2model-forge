@@ -609,7 +609,7 @@ def test_an_object_is_cut_out_ready_to_show(tmp_path):
     row = 'asset 1 kit "Things"\npart blade static - - sword #E4EEF7\npicture blade object 1 "A sword"'
     leaning = parse(row + " turn 40\n")
     assert parse(expanded_source(leaning)) == leaning and "turn" not in parse(row + "\n").parts[0].picture.model_dump()
-    with pytest.raises(ValueError, match="only an object can be turned"):
+    with pytest.raises(ValueError, match="only an object or an effect can be turned"):
         parse(row.replace("object", "icon") + " turn 40\n")
     page = Image.new("RGB", (600, 600), (30, 150, 60))
     draw = ImageDraw.Draw(page)

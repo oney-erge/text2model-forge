@@ -121,9 +121,10 @@ def _detail(picture: Image.Image) -> float:
 
 def _first(folder: Path, sheet: dict) -> tuple[Image.Image, list[float]]:
     """The first frame of a sheet, and where its feet are."""
-    x, y, width, height, *feet = sheet["cells"][0]
+    cell = sheet["cells"][0]
+    x, y, width, height = (cell[name] for name in ("x", "y", "width", "height"))
     with Image.open(folder / sheet["file"]) as image:
-        return image.convert("RGBA").crop((x, y, x + width, y + height)), feet
+        return image.convert("RGBA").crop((x, y, x + width, y + height)), [cell["foot_x"], cell["foot_y"]]
 
 
 def compare(folders: list[Path], out: Path) -> dict:
@@ -133,13 +134,14 @@ def compare(folders: list[Path], out: Path) -> dict:
     rows, frames, scales = {}, [], set()
     for folder in folders:
         manifest = json.loads((folder / "sprites.json").read_text(encoding="utf-8"))
-        first = manifest["sheets"][0]
+        # A sheet with a camera of its own, such as a large view for a menu, is at another scale than the sets beside it.
+        first = next((sheet for sheet in manifest["sheets"] if "pixels_per_metre" not in sheet), manifest["sheets"][0])
         picture, feet = _first(folder, first)
         name = folder.name
         if name in rows:
             raise ValueError(f"two sprite sets are called {name}")
         rows[name] = {**measure(picture), "detail": _detail(picture), **manifest.get("proportions", {}), "height_px": round(first["above_ground"])}
-        scales.add((manifest["pixels_per_metre"], manifest["elevation"]))
+        scales.add((first.get("pixels_per_metre", manifest["pixels_per_metre"]), manifest["elevation"]))
         frames.append((name, picture, feet))
     # Scenery has no head. A measure counts where a set has one.
     typical = {k: float(np.median(seen)) for k in LIMITS if (seen := [r[k] for r in rows.values() if k in r])}

@@ -122,13 +122,13 @@ def frames(program: Program, art: Path, out: Path) -> dict:
     if not program.frames:
         raise ValueError("add frame lines to say what to cut")
     out.mkdir(parents=True, exist_ok=True)
-    rows = {}
+    rows = []
     for frame in program.frames:
         for part in (frame.rim, frame.face):
             if not (art / part / "front.png").is_file():
                 raise ValueError(f"{part} is not drawn yet; run program sculpt first")
         picture(frame, art).save(out / f"{frame.id}.png", optimize=True)
-        rows[frame.id] = {"file": f"{frame.id}.png", "size": [frame.width, frame.height], "border": frame.border}
-    report = {"revision": program.revision, "asset": program.asset, "status": "needs_review", "frames": rows}
+        rows.append({"name": frame.id, "file": f"{frame.id}.png", "size": [frame.width, frame.height], "border": frame.border})
+    report = {"schema_version": 2, "revision": program.revision, "asset": program.asset, "status": "needs_review", "frames": rows}
     (out / "frames.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report

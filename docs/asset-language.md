@@ -240,7 +240,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | --- | --- |
 | `style "WORDS"` | How everything is drawn and painted. It also applies to weapons and trees, so leave words about bodies out of it. |
 | `setting "WORDS"` | The same for scenery, `surface` and `effect` pictures, in place of `style`. A style that names steel and leather puts armour on the grass and straps on a gravestone. |
-| `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. What a program says itself about its `style`, `setting`, `dress`, `stance`, `tone`, `light`, `glow`, `temper`, `trail` or `camera` wins over the shared line. |
+| `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. What a program says itself about its `kit`, `style`, `setting`, `dress`, `stance`, `tone`, `light`, `glow`, `temper`, `trail`, `portrait`, `size`, `path` or `camera` wins over the shared line, and so does its own `finish` of a picture. |
 | `like "FILE" [keep F]` | Everything this program does not say is as in that one: a captain needs three lines on top of his soldier. A part with new words is drawn again, starting from the drawing it had, and `keep` is how much of that stays (0.25 if left out). The [captain](../examples/asset-language/sculpt/captain.forge) is a later rank of the sentinel. The other program has to describe its parts itself, so name the first one of a line and not a rank of a rank. |
 | `dress "WORDS"` | What everyone of one group wears. It is added to the words of bodies only, never to weapons or scenery. |
 | `tone light L contrast C color S [within FRACTION]` | The range drawn paint is held to. Paint inside it is left alone, paint outside is moved to its edge. |
@@ -254,9 +254,13 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest` |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
 | `picture PART icon METRES "WORDS"`, `scene`, `object [turn DEGREES] [view above]` | A square painting, a tall painting that fills a phone's page, or one thing cut out. All stop at the drawing. An `object` leaves the shadow and the glow behind that were painted on its backdrop. A shape name on its part, such as `sword` or `bow`, gets it the same checks as a weapon in a hand. `turn DEGREES` lets it lean to the right, so that a long thing fills a square. `view above` is for what lies on the ground, such as a trap or a puddle. Everything else is drawn upright and from the front. |
-| `picture PART effect METRES "WORDS"` | Fire, lightning, smoke or a shock wave. It is drawn on black and its brightness becomes its opacity, so it glows over whatever is behind it. The middle of the picture is the middle of the effect. |
+| `picture PART effect METRES "WORDS" [turn DEGREES]` | Fire, lightning, smoke or a shock wave. It is drawn on black and its brightness becomes its opacity, so it glows over whatever is behind it. The middle of the picture is the middle of the effect. `turn 90` lays an upright flame on its side, so that a game can point it along its flight. |
+| `finish PART [WIDTH HEIGHT] [outline PIXELS] [shadow DARKNESS] [round FRACTION]` | How a picture leaves the forge: its size in pixels, a dark rim around its outline, a soft shadow on the ground under it, round corners. `finish all` holds for every picture but the materials, `finish still` for the one picture of a set. See [Build a whole game](#build-a-whole-game). |
+| `finish PART [WIDTH HEIGHT] tint LIGHT` | For an effect whose color the game chooses. Red is its shade, green how much of it is light (1 for lightning, 0 for smoke), blue how white-hot a place is, alpha its shape. It fills the picture up to a clear rim. |
+| `size WIDTH LENGTH` | Metres of ground of a drawn set, 12 by 38 if left out |
+| `path WIDTH X Z X Z ...` | The road of a drawn set: its width and the points its middle runs through, from the far end to the near one. Straight down the middle if left out. |
 | `place PART X Z [TURN] [SCALE]` | One copy of a set piece at that spot |
-| `scatter PART COUNT NEAR FAR [SCALE]` | Copies along both sides of the road, between two distances from its edge. They keep clear of everything that was placed and do not hide it from the `camera`. |
+| `scatter PART COUNT NEAR FAR [SCALE]` | Copies along both sides of the road, between two distances from its edge, wherever its `path` goes. They keep clear of everything that was placed and do not hide it from the `camera`. |
 
 Look at the drawings before you spend time on models. `--stop-after drawing` stops there, `--part weapon` limits the run and `--tries 4` draws four seeds into `<part>/tries/<seed>` so you can pick one and write its number into the program.
 
@@ -295,7 +299,7 @@ frame button 320 120 38 rim iron 8 face iron paint #33456A cut 16 bulge 0.5
 python -m text2model_forge program frames skin.forge --art $art --out "$work/skin"
 ```
 
-The three numbers after the name are width, height and border in pixels. The number after the rim's part is its width. `paint` and `metal` move the face and the rim to a colour and keep the drawn marks. `cut` or `round` shape the corners, `rivet` adds four round heads, `bulge` raises the face or presses it in, `light` brightens it and `alpha` makes the frame see-through. `frames.json` lists every file with its border.
+The three numbers after the name are width, height and border in pixels. The number after the rim's part is its width. `paint` and `metal` move the face and the rim to a colour and keep the drawn marks. `cut` or `round` shape the corners, `rivet` adds four round heads, `bulge` raises the face or presses it in, `light` brightens it and `alpha` makes the frame see-through. `frames.json` lists every frame with its `name`, `file`, `size` and `border`.
 
 ## Draw a program as game sprites
 
@@ -313,6 +317,8 @@ sheet death death 10 14
 python -m text2model_forge program sprites examples/asset-language/sculpt/sentinel.forge --armour --art $art --out "$work/sprites"
 ```
 
+A program that says `kit armour`, `kit diorama` or `kit emblem` needs no flag here or for `preview`. A flag still wins.
+
 | Line | Meaning |
 | --- | --- |
 | `camera ELEVATION PIXELS` | Degrees above the horizon and pixels for one metre. The picture fits the figure, whatever it does and however long its weapon is. Put this line in the file a game's programs `include`, so sizes stay true. |
@@ -324,6 +330,7 @@ python -m text2model_forge program sprites examples/asset-language/sculpt/sentin
 | `sheet NAME PHASE FRAMES FPS [loop]` | One action. A walk is drawn as one closed cycle from its middle. |
 | `contact FRAME` | The frame, counted from 0, on which the blow lands or the arrow leaves |
 | `view SHEET ELEVATION PIXELS [directions N]` | A camera of its own for one sheet, for example a large breathing figure for the page where a player dresses it |
+| `portrait PIXELS` | A square picture of the head and shoulders for a card or a shop, cut from the drawing of the body down to its measured chest. It is `portrait.png` beside the sheets. |
 
 While you work on one motion, add `--only attack` (it can be repeated). Only that action is rendered, and `look.png` shows it with one row for each direction and one column for each frame. `sprites.json` then names the other actions under `missing`, so a half-finished set is not mistaken for a whole one.
 
@@ -337,9 +344,66 @@ python -m text2model_forge program compare "$work/sprites/knight" "$work/sprites
 
 `compare.png` shows them side by side at their true sizes on the same ground. `compare.json` gives lightness, contrast, colour strength, fine detail and the share of head and shoulders for each, and names those that fall outside the rest.
 
-The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with rates, contact frames and, for a shot, where the arrow leaves (`launch_m`), or for a blow where the far end of the weapon is as it lands (`tip_m`). `cells` lists every frame of a sheet as left, top, width, height and the point on the ground under the figure, all in pixels. The first two are from the corner of the sheet, the point is from the corner of the cell. Every frame is cut to what it shows, so draw it at its own point. A program without `sheet` lines, such as a set, gives one still picture. For a set, `placed` lists where each `place` and `scatter` copy is in that picture, foot and top in pixels, so a game can light the lamps you drew. A figure that leaves a view of a fixed size stops the command with a message, so nothing is cut off without notice.
+The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with rates, contact frames and, for a shot, where the arrow leaves (`launch_m`), or for a blow where the far end of the weapon is as it lands (`tip_m`). `cells` lists every frame of a sheet with its `x`, `y`, `width` and `height` in the sheet and the point on the ground under the figure, `foot_x` and `foot_y`, all in pixels. The first two are from the corner of the sheet, the point is from the corner of the cell. The file holds no list inside a list and no empty value, and a sheet without a blow has no `contact`, so the strict JSON reader of a game engine can load it as it is. Every frame is cut to what it shows, so draw it at its own point. A program without `sheet` lines, such as a set, gives one still picture. For a set, `placed` lists where each `place` and `scatter` copy is in that picture, foot and top in pixels, so a game can light the lamps you drew. A figure that leaves a view of a fixed size stops the command with a message, so nothing is cut off without notice.
 
 With `mask` lines every sheet has a mask in `masks/`, named under `mask`. It is laid out like its sheet at half the size (`sprites.mask_scale`), so the same texture coordinates find a frame and its mask. Red, green and blue are shares of a pixel from 0 to 1, not colors: read the file as linear data.
+
+## Build a whole game
+
+`program build` goes from words to the files a game loads in one command. It draws and models what is new, renders, finishes every picture and puts the results into the game's folders. What a program delivers follows from what it says:
+
+| The program has | It delivers |
+| --- | --- |
+| `sheet` lines | `sprites.json` with its sheets, masks and `portrait.png` |
+| a `kit`, a `camera` and no sheets | One still picture, and `still.json` with its size, its pixels for a metre, the ground point and where every placed thing stands in it |
+| `frame` lines | The frames and `frames.json` |
+| `finish` lines | The pictures they name, one PNG for each part |
+
+A pack lists the programs of a game and where their work goes. The [example](../examples/asset-language/pack/skirmish.pack) has a figure, a projectile and a few things and effects:
+
+```text
+pack 1 skirmish
+reader unity to "Editor/Forge"
+deliver "squire.forge" to "Units/*"
+deliver "bolt.forge" to "Projectiles/bolt.png" facts "Data/bolt.json"
+deliver "things.forge" to "Pictures"
+```
+
+```powershell
+python -m text2model_forge program build examples/asset-language/pack/skirmish.pack --work "$work/skirmish" --out "$game/Assets/Art"
+python -m text2model_forge program build examples/asset-language/pack/skirmish.pack --work "$work/skirmish" --out "$game/Assets/Art" --only squire
+```
+
+- `deliver "units/*.forge"` takes every program that matches, and a `*` in a place stands for the name of each.
+- A place that ends in `.png` or `.jpg` is one picture under that name, for a program that delivers one. A JPEG has no see-through pixels. Every other place is a folder.
+- `facts "PLACE"` and `portrait "PLACE"` send `still.json` and `portrait.png` somewhere else than the rest, for example into the folder a game loads at run time. A still under a picture's name leaves its `still.json` behind unless `facts` says where it goes.
+- `reader unity to "PLACE"` brings the forge's reader for that engine into the game and replaces it when it changes, so the reader in a game is always the one that knows the files beside it. See [Read it in Unity](#read-it-in-unity).
+- Places start at `--out` and cannot leave it. `--dry-run` says what every program delivers and where, without making anything.
+- A single program can be built the same way: `program build squire.forge --work W --out DIR`.
+
+`--work` keeps the drawings, the models and the sheets. A part whose words, seed and settings are the same is not drawn again. A program whose words, drawings, settings and forge are those of the last build is not modelled again, and sheets are not rendered again while the program, its model and the code that renders and packs them are the same. A finished file that would be the same as the one in the game is not written, so the engine does not import it again. A file that an earlier build delivered and this one does not is taken away, with the files an engine keeps beside it under the same name, such as `sword.png.meta`. Nothing else in the game's folders is touched.
+
+`pack.json` in the work folder lists every program with its revision, what it delivered, the models that drew and shaped it and their licences. Its status is always `needs_review`: a build never clears a licence or approves a picture. With three or more figures in the pack the build also runs `program compare` on them and names the ones that do not belong under `outside`.
+
+The manifests carry no names of an engine and no units but pixels and metres. What a unit or a button is in a game stays in the game.
+
+### Read it in Unity
+
+`ForgeSprites.cs` is an editor script. It reads every `sprites.json` under a folder and refuses a set of sheets that is not whole. It cuts the sheets into sprites whose pivot is the ground under the figure, gives each sheet its mask as a secondary texture, and writes one clip for each state and one controller for each figure. A second run leaves a sheet alone whose settings already match.
+
+```csharp
+var figures = ForgeSprites.ReadAll("Assets/Art/Units");
+ForgeSprites.Slice(figures, new ForgeSprites.Settings { pixelsPerUnit = 100f });
+ForgeSprites.Animate(figures, figure => "Assets/Animations/" + figure.asset);
+```
+
+- A state is named after its sheet and direction, such as `attack_north`. Between reading and `Animate`, a game can take states out of `figure.states`, or add one that plays the sheet of another, and name the state to start in with `figure.first`.
+- `figure.controller` is the controller of a figure. Put the Animator on the object that holds the SpriteRenderer.
+- `figure.BodyHeight`, `sheet.ContactSeconds` and `figure.Launch` give the height of the head, the moment a blow lands and the place an arrow leaves, in seconds and world units.
+- `Settings` holds the pixels for a world unit, the largest texture, the name a shader finds the mask under and a texture format for each build target.
+- `still.json` and `frames.json` are flat. Unity's `JsonUtility` reads each into a class of a few fields.
+
+There is no reader for another engine yet.
 
 ## The editable character
 

@@ -468,6 +468,14 @@ def _validate(program, art=None):
             raise ValueError(f"{p.id} has a fixed place in the kit; only sculpted parts can be placed")
     if "road" in parts and bool(parts["road"].picture) != bool(parts.get("ground") and parts["ground"].picture):
         raise ValueError("paint both the ground and the road, or neither")
+    if (program.size or program.path) and not ("ground" in parts and parts["ground"].picture):
+        raise ValueError("only a drawn ground has a size and a path of its own. The kit's meadow is 12 by 38 metres with a straight road")
+    if program.path and "road" not in parts:
+        raise ValueError("a path needs a road to paint along it")
+    if program.path:
+        wide, long = (program.size.width / 2, program.size.length / 2) if program.size else (HALF_WIDTH, HALF_LENGTH)
+        if any(abs(spot.x) > wide or abs(spot.z) > long for spot in program.path.points):
+            raise ValueError(f"the path leaves the ground, which reaches {wide:g} m to the sides and {long:g} m to the ends")
     return parts
 
 
@@ -478,7 +486,7 @@ def preview(program: Program, art=None):
     scene.doc["asset"]["extras"]["kit"] = "diorama-v1"
     seed = int.from_bytes(hashlib.sha256(program.asset.encode()).digest()[:4], "little")
     root = next(p for p in program.parts if p.parent is None)
-    half, generated = (HALF_WIDTH, HALF_LENGTH), []
+    half, generated = (program.size.width / 2, program.size.length / 2) if program.size else (HALF_WIDTH, HALF_LENGTH), []
 
     def stream(name):
         # Each part has its own, so adding one leaves the others where they were.
@@ -486,14 +494,14 @@ def preview(program: Program, art=None):
         return np.random.default_rng([seed, order])
 
     if any(p.sculpt or p.picture for p in program.parts):
-        from .scenery import extents, ground_picture, painted, set_piece, textured_ground
+        from .scenery import Road, extents, ground_picture, painted, set_piece, textured_ground
 
-        sizes = extents(program, art)
-        coats = painted(program, art, lambda: ground_picture(art, parts, half, _road_half, stream("ground")))
+        sizes, road = extents(program, art), Road(half, _road_half, program.path)
+        coats = painted(program, art, lambda: ground_picture(art, parts, road, stream("ground")))
     for p in sorted(program.parts, key=lambda p: p.parent is not None):
         rng, parent = stream(p.id), None if p is root else root.id
         if p.sculpt:
-            generated.append(set_piece(scene, program, p, parent, coats[p.id], half, _road_half, rng, sizes))
+            generated.append(set_piece(scene, program, p, parent, coats[p.id], road, rng, sizes))
             continue
         g = scene.node(p.id, p.id, parent)
         if p.picture:

@@ -34,7 +34,7 @@ def test_frames_have_a_rim_a_face_and_exact_corners(art):
     program = parse(SOURCE)
     assert parse(expanded_source(program)) == program and "frames" not in parse(SOURCE.split("frame ")[0]).model_dump()
     report = frames(program, art, art / "out")
-    assert report["frames"]["panel"] == {"file": "panel.png", "size": [120, 96], "border": 24}
+    assert report["frames"][0] == {"name": "panel", "file": "panel.png", "size": [120, 96], "border": 24}
     assert json.loads((art / "out" / "frames.json").read_text(encoding="utf-8")) == report
     panel, up, down = (np.asarray(Image.open(art / "out" / f"{name}.png"), float) for name in ("panel", "up", "down"))
     assert panel.shape == (96, 120, 4)

@@ -427,8 +427,10 @@ def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = 
     return {**metrics, "views": {name: list(part.size) for name, part in zip(views, parts)}}
 
 
-def by_its_light(picture: Image.Image) -> tuple[Image.Image, str | None]:
-    """An effect drawn on black, with its brightness as its opacity. A screen of any color would shine through fire and leave a rim around a glow."""
+def by_its_light(picture: Image.Image, turn: float | None = None) -> tuple[Image.Image, str | None]:
+    """An effect drawn on black, with its brightness as its opacity. A screen of any color would shine through fire and leave a rim around a glow.
+
+    It has wide dark margins, so it leans as asked inside its picture."""
     rgb = np.asarray(picture.convert("RGB"), np.float64) / 255
     bright = rgb.max(axis=2)
     rim = np.concatenate([bright[0], bright[-1], bright[:, 0], bright[:, -1]])
@@ -439,7 +441,8 @@ def by_its_light(picture: Image.Image) -> tuple[Image.Image, str | None]:
     color = np.where(alpha[:, :, None] > 0, np.clip(rgb / np.maximum(bright, 1e-6)[:, :, None], 0, 1), 0)
     ends = np.concatenate([alpha[0], alpha[-1], alpha[:, 0], alpha[:, -1]])
     reason = "the effect is cut off at the edge of the picture" if (ends > 0.25).mean() > 0.02 else None
-    return Image.fromarray(np.rint(255 * np.dstack([color, alpha])).astype(np.uint8)), reason
+    effect = Image.fromarray(np.rint(255 * np.dstack([color, alpha])).astype(np.uint8))
+    return effect.rotate(-turn, Image.Resampling.BICUBIC) if turn else effect, reason
 
 
 def _receipt(path: Path) -> dict:
@@ -493,9 +496,9 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
         record.pop("fault", None)
         if kind == "effect":
             with Image.open(raw) as image:
-                effect, reason = by_its_light(image)
+                effect, reason = by_its_light(image, turn)
             effect.save(out / "front.png")
-            record.update({"fault": reason} if reason else {})
+            record.update(cutting=CUTTING, **({"turn": turn} if turn else {}), **({"fault": reason} if reason else {}))
         elif key == "none":
             with Image.open(raw) as image:
                 image.convert("RGB").save(out / "front.png")
@@ -510,7 +513,8 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
         kept = [p for p in (out / "raw").glob("*") if p.is_file() and sha256_file(p) == before.get("raw_sha256")]
         if dry_run or "refuted" not in before:
             as_cut = (before.get("cutting"), before.get("turn")) == (CUTTING, turn or None)
-            if dry_run or key == "none" or as_cut or not kept:
+            # A painting that fills its picture has nothing to cut. An effect has: it is taken by its light and leans as asked.
+            if dry_run or (key == "none" and kind != "effect") or as_cut or not kept:
                 return {**before, "reused": True}
             record.update({k: before[k] for k in ("seconds", "raw_sha256", "drawn_seed", "refused", "review") if k in before})
             if "fault" not in finish(kept[0]):

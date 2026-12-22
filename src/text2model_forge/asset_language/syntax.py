@@ -18,7 +18,10 @@ from .program import (
     Blow,
     Box,
     Camera,
+    Course,
     DeleteTrack,
+    Extent,
+    Finish,
     Frame,
     Glow,
     Light,
@@ -180,14 +183,46 @@ def _mask(tokens, before: Mask | None = None) -> Mask:
     return Mask(channel=tokens[0], parts=[*(before.parts if before else ()), *tokens[1:]])
 
 
+def _finish(tokens) -> Finish:
+    usage = "expected finish PART|still|all [WIDTH HEIGHT] [outline PIXELS] [shadow DARKNESS] [round FRACTION] [tint LIGHT]"
+    if not tokens:
+        raise ValueError(usage)
+    target, *options = tokens
+    size = {}
+    if options and not options[0].isalpha():
+        if len(options) < 2:
+            raise ValueError(usage)
+        size = {"width": int(options[0]), "height": int(options[1])}
+    return Finish(target=target, **size, **_options(options[len(size):], ("outline", "shadow", "round", "tint")))
+
+
+def _size(tokens) -> Extent:
+    if len(tokens) != 2:
+        raise ValueError("expected size WIDTH LENGTH")
+    return Extent(width=float(tokens[0]), length=float(tokens[1]))
+
+
+def _path(tokens) -> Course:
+    if len(tokens) < 5 or not len(tokens) % 2:
+        raise ValueError("expected path WIDTH X Z X Z ...")
+    width, *spots = map(float, tokens)
+    return Course(width=width, points=[{"x": x, "z": z} for x, z in zip(spots[::2], spots[1::2])])
+
+
+def _portrait(tokens) -> int:
+    if len(tokens) != 1:
+        raise ValueError("expected portrait PIXELS")
+    return int(tokens[0])
+
+
 def _trail(tokens) -> Trail:
     if not tokens:
         raise ValueError("expected trail #RRGGBB [seconds S] [strength FRACTION]")
     return Trail(paint=tokens[0], **_named(tokens[1:], ("seconds", "strength"), "trail #RRGGBB [seconds S] [strength FRACTION]"))
 
 
-SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "trail": _trail}
-ONCE = {"style", "setting", "dress", "stance", *SHARED}  # said once in a program
+SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path}
+ONCE = {"style", "setting", "dress", "stance", "kit", *SHARED}  # said once in a program
 OWN = ONCE | {"camera"}  # and what a program says itself wins over a line it includes
 
 
@@ -295,6 +330,7 @@ def parse(text: str) -> Program:
     sheets = []
     masks = {}
     frames = []
+    finishes = []
     attacks = {}
     shared = {}
     facts = []
@@ -359,6 +395,8 @@ def parse(text: str) -> Program:
                 masks[args[0] if args else ""] = _mask(args, masks.get(args[0]) if args else None)
             elif op == "frame":
                 frames.append(_frame(args))
+            elif op == "finish":
+                finishes.append(_finish(args))
             elif op == "attack":
                 attack = _attack(args)
                 if attack.id in attacks:
@@ -443,6 +481,7 @@ def parse(text: str) -> Program:
         facts=facts,
         attacks=[a.model_dump() for a in attacks.values()],
         frames=[f.model_dump() for f in frames],
+        finishes=[f.model_dump() for f in finishes],
         places=places,
         scatters=scatters,
         camera=camera,
@@ -521,6 +560,7 @@ def _included(text: str, folder: Path) -> str:
     What a program says about itself wins over what its set shares.
     """
     rows, own = [], {line.split(None, 1)[0] for line in text.splitlines() if line.strip()} & OWN
+    finished = {tuple(line.split()[:2]) for line in text.splitlines() if line.split(None, 1)[:1] == ["finish"]}
     for n, line in enumerate(text.splitlines(), 1):
         if line.split(None, 1)[:1] != ["include"]:
             rows.append(_resolved(line, folder))
@@ -532,7 +572,7 @@ def _included(text: str, folder: Path) -> str:
         shared = source.read_text(encoding="utf-8-sig")
         if any(row.split(None, 1)[:1] in (["include"], ["asset"]) for row in shared.splitlines()):
             raise ValueError(f"line {n}: {names[0]} holds shared lines only, no asset or include line")
-        rows.extend(_resolved(row, source.parent) for row in shared.splitlines() if (row.split(None, 1) or [""])[0] not in own)
+        rows.extend(_resolved(row, source.parent) for row in shared.splitlines() if (row.split(None, 1) or [""])[0] not in own and tuple(row.split()[:2]) not in finished)
     return "\n".join(_like(rows, folder))
 
 
@@ -562,7 +602,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     rows = [line("asset", program.version, program.asset, program.brief)]
     if program.reference_sha256:
         rows.append(line("reference", program.reference_sha256))
-    for name in ("style", "setting", "dress", "stance"):
+    for name in ("kit", "style", "setting", "dress", "stance", "portrait"):
         if value := getattr(program, name):
             rows.append(line(name, value))
     if t := program.tone:
@@ -590,6 +630,10 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         if b := part.base:
             rows.append(line("base", part.id, b.looks, "seed", b.seed, "keep", b.keep, *(w for name in ("figure", "dress") if getattr(b, name) for w in (name, getattr(b, name)))))
         rows.extend(line("must", part.id, fact) for fact in part.facts)
+    if program.size:
+        rows.append(line("size", program.size.width, program.size.length))
+    if program.path:
+        rows.append(line("path", program.path.width, *(v for spot in program.path.points for v in (spot.x, spot.z))))
     rows.extend(line("place", p.part, p.x, p.z, p.turn, p.scale) for p in program.places)
     rows.extend(line("scatter", p.part, p.count, p.near, p.far, p.scale) for p in program.scatters)
     if program.anatomy:
@@ -597,6 +641,8 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     for f in program.frames:
         rest = [(k, getattr(f, k)) for k in ("paint", "metal", "light", "cut", "round", "rivet", "bulge", "alpha")]
         rows.append(line("frame", f.id, f.width, f.height, f.border, "rim", f.rim, f.edge, "face", f.face, *(v for k, w in rest if w is not None for v in (k, w))))
+    for f in program.finishes:
+        rows.append(line("finish", f.target, *((f.width, f.height) if f.width else ()), "outline", f.outline, "shadow", f.shadow, "round", f.round, *(("tint", f.tint) if f.tint is not None else ())))
     rows.extend(row for a in program.attacks for row in attack_lines(a))
     for p in program.phases:
         values = [v for item in p.commands.items() for v in item]

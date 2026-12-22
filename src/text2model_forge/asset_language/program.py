@@ -89,7 +89,7 @@ class Picture(StrictModel):
     size: Annotated[StrictFloat, Field(ge=0.05, le=100, allow_inf_nan=False)] = Field(description="Metres the picture covers")
     seed: Annotated[int, Field(ge=0, lt=2**32, strict=True)] = 42
     turn: Annotated[StrictFloat, Field(ge=-180, le=180, allow_inf_nan=False)] | None = Field(
-        None, description="Degrees the finished object leans to the right. Things are drawn upright; a sword fills a square better at a slant")
+        None, description="Degrees the finished object or effect leans to the right. Things are drawn upright; a sword fills a square better at a slant, and a flame that flies points along its way")
     view: Literal["above"] | None = Field(
         None, description="above: the object lies on the ground, like a trap or a puddle, and is seen from in front and above. Upright and from the front if omitted")
 
@@ -99,8 +99,8 @@ class Picture(StrictModel):
 
     @model_validator(mode="after")
     def valid(self) -> Self:
-        if self.turn is not None and self.use != "object":
-            raise ValueError("only an object can be turned. The other pictures fill their page")
+        if self.turn is not None and self.use not in ("object", "effect"):
+            raise ValueError("only an object or an effect can be turned. The other pictures fill their page")
         if self.view is not None and (self.use != "object" or self.turn is not None):
             raise ValueError("only an object can be seen from above, and it lies on the ground, so it is not turned")
         return self
@@ -373,6 +373,31 @@ class Scatter(StrictModel):
     scale: Annotated[StrictFloat, Field(ge=0.05, le=20, allow_inf_nan=False)] = 1.0
 
 
+class Extent(StrictModel):
+    """How much ground a drawn set has, in metres. The road of the kit runs along its length."""
+
+    width: Annotated[StrictFloat, Field(ge=2, le=400, allow_inf_nan=False)]
+    length: Annotated[StrictFloat, Field(ge=2, le=400, allow_inf_nan=False)]
+
+
+class Spot(StrictModel):
+    x: Scalar
+    z: Scalar
+
+
+class Course(StrictModel):
+    """The road of a drawn set: how wide it is, and the points its middle runs through from the far end to the near one."""
+
+    width: Annotated[StrictFloat, Field(ge=0.2, le=100, allow_inf_nan=False)]
+    points: list[Spot] = Field(min_length=2, max_length=32)
+
+    @model_validator(mode="after")
+    def goes_on(self) -> Self:
+        if any(a == b for a, b in zip(self.points, self.points[1:])):
+            raise ValueError("two points of a path that follow each other are the same")
+        return self
+
+
 class Camera(StrictModel):
     """How sprites are drawn: degrees above the horizon and pixels for one metre. The view fits what it shows, unless
     it has a size of its own in metres with the height of its middle."""
@@ -456,6 +481,29 @@ class Mask(StrictModel):
     parts: list[Id] = Field(min_length=1, max_length=16)
 
 
+class Finish(StrictModel):
+    """How a picture leaves the forge: its size in pixels and what stands around it, so no game needs a script for that."""
+
+    target: Id = Field(description="A part with a picture, `still` for the picture of a program without sheets, or `all`")
+    width: Annotated[int, Field(ge=8, le=8192, strict=True)] | None = None
+    height: Annotated[int, Field(ge=8, le=8192, strict=True)] | None = None
+    outline: Annotated[int, Field(ge=0, le=32, strict=True)] = Field(0, description="A dark rim around the silhouette, in pixels of the finished picture")
+    shadow: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = Field(0.0, description="How dark the soft shadow on the ground under it is")
+    round: Annotated[StrictFloat, Field(ge=0, le=0.5, allow_inf_nan=False)] = Field(0.0, description="Radius of round corners, as a share of the width")
+    tint: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] | None = Field(
+        None, description="Leaves the color to the game. How much of the effect is light: 1 for lightning, 0 for smoke")
+
+    @model_validator(mode="after")
+    def whole_size(self) -> Self:
+        if (self.width is None) != (self.height is None):
+            raise ValueError("a size has a width and a height")
+        return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        return {k: v for k, v in handler(self).items() if v is not None}
+
+
 class Light(StrictModel):
     """The lamps for sprites and sets. One line in a shared file puts figures and scenery into the same place and hour."""
 
@@ -504,6 +552,10 @@ class Program(StrictModel):
     temper: Temper | None = Field(None, description="How it moves in everything it does")
     trail: Trail | None = None
     masks: list[Mask] = Field(default_factory=list, max_length=3)
+    kit: Literal["armour", "diorama", "emblem"] | None = Field(None, description="The kit that compiles this program, for a command that is not told")
+    portrait: Annotated[int, Field(ge=16, le=2048, strict=True)] | None = Field(
+        None, description="Side in pixels of a square picture of the head and shoulders, cut from the drawing of the body")
+    finishes: list[Finish] = Field(default_factory=list, max_length=64)
     facts: list[Text] = Field(default_factory=list, max_length=8, description="What every drawing has to show")
     parts: list[Piece] = Field(min_length=1, max_length=64)
     phases: list[Phase] = Field(default_factory=list, max_length=16)
@@ -511,11 +563,18 @@ class Program(StrictModel):
     motion: WeaponMotion | None = None
     anatomy: Anatomy | None = None
     tracks: list[Track] = Field(default_factory=list, max_length=128)
+    size: Extent | None = Field(None, description="Ground of a drawn set. 12 by 38 metres if omitted")
+    path: Course | None = Field(None, description="Road of a drawn set. Straight down the middle if omitted")
     places: list[Place] = Field(default_factory=list, max_length=256)
     scatters: list[Scatter] = Field(default_factory=list, max_length=32)
     camera: Camera | None = None
     sheets: list[Sheet] = Field(default_factory=list, max_length=32)
     frames: list[Frame] = Field(default_factory=list, max_length=64)
+
+    def finish_of(self, target: str) -> Finish | None:
+        """How one picture is finished: its own line, or the one for all."""
+        named = {f.target: f for f in self.finishes}
+        return named.get(target) or named.get("all")
 
     def manner(self, part: Piece) -> str | None:
         """The art direction of one part. Steel and leather named for the fighters turn up as armour on the grass and straps on a gravestone."""
@@ -532,11 +591,13 @@ class Program(StrictModel):
             data.pop("anatomy", None)
         if not self.tracks:
             data.pop("tracks", None)
-        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "temper", "trail"):
+        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "temper", "trail", "kit", "portrait", "size", "path"):
             if getattr(self, name) is None:
                 data.pop(name, None)
         if not self.masks:
             data.pop("masks", None)
+        if not self.finishes:
+            data.pop("finishes", None)
         if not self.facts:
             data.pop("facts", None)
         if not self.places:
@@ -597,6 +658,15 @@ class Program(StrictModel):
                     raise ValueError(f"a frame is cut from parts with a picture surface line, not {name}")
         if self.sheets and not self.camera:
             raise ValueError("sheets need a camera")
+        if len({f.target for f in self.finishes}) != len(self.finishes):
+            raise ValueError("a picture is finished once")
+        for f in self.finishes:
+            if f.target == "still" and (self.sheets or "still" in parts):
+                raise ValueError("finish still is for the one picture of a program without sheets and without a part of that name")
+            if f.target not in ("all", "still") and not (f.target in parts and parts[f.target].picture):
+                raise ValueError(f"finish names a part with a picture line, still or all, not {f.target}")
+        if self.portrait and not any(p.kind == "skin" and p.sculpt for p in self.parts):
+            raise ValueError("a portrait is cut from the drawing of a sculpted body")
         marked = [name for mask in self.masks for name in mask.parts]
         if len({m.channel for m in self.masks}) != len(self.masks) or len(set(marked)) != len(marked):
             raise ValueError("every color of a mask is used once, and a part has one color")

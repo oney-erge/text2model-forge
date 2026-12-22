@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFilter
 
-from text2model_forge.asset_language import biped, emblem, spriting
+from text2model_forge.asset_language import biped, emblem, finishing, spriting
 from text2model_forge.asset_language.syntax import expanded_source, parse, read
 from text2model_forge.settings import resolve_settings
 
@@ -96,7 +96,7 @@ def test_packing_cuts_every_frame_and_keeps_the_ground_point():
     sheet, facts = spriting.pack(frames, (45, 64), (64, 256))
     assert list(sheet.size) == facts["size"] and sheet.width % 4 == sheet.height % 4 == 0 and facts["above_ground"] == 34
     taken = np.zeros((sheet.height, sheet.width), int)
-    for frame, (x, y, width, height, *feet) in zip(frames, facts["cells"], strict=True):
+    for frame, (x, y, width, height, *feet) in zip(frames, facts["cells"], strict=True):  # as pack gives them, before they are named
         taken[y:y + height, x:x + width] += 1
         left, top = round(45 - feet[0]), round(64 - feet[1])
         assert np.array_equal(sheet.crop((x, y, x + width, y + height)), frame.crop((left, top, left + width, top + height)))
@@ -172,7 +172,7 @@ def test_eight_directions_with_contact_and_launch_point(tmp_path, blender):
     # Every direction comes from its own place in the large picture.
     for i, entry in enumerate(attack):
         with Image.open(out / entry["file"]) as sheet:
-            left, top, *_, x, _ = entry["cells"][0]
+            left, top, x = (entry["cells"][0][name] for name in ("x", "y", "foot_x"))
             assert sheet.convert("RGBA").getpixel((left + round(x), top + 20)) == (90, 90, 200 + i, 255)
     # A second run replaces its own output, also that of a run that failed before the manifest, and nobody else's.
     (out / "sprites.json").unlink()
@@ -230,7 +230,7 @@ def test_a_camera_without_a_size_fits_every_action(tmp_path, blender):
     # Every moment has a view of its own size here, and the feet still stand in one place.
     for entry in json.loads((tmp_path / "s" / "sprites.json").read_text())["sheets"]:
         with Image.open(tmp_path / "s" / entry["file"]) as sheet:
-            for left, top, width, height, x, y in entry["cells"]:
+            for left, top, width, height, x, y in (cell.values() for cell in entry["cells"]):
                 shown = np.asarray(sheet.convert("RGBA").crop((left, top, left + width, top + height)))[..., 3] == 255
                 rows, columns = np.nonzero(shown)
                 assert abs((columns.min() + columns.max() + 1) / 2 - x) <= 0.5 and abs(rows.max() - y) <= 2
@@ -249,7 +249,7 @@ def test_a_blade_leaves_a_streak_without_an_outline(tmp_path, blender):
     with Image.open(tmp_path / "s" / attack["file"]) as sheet:
         pixels = np.asarray(sheet.convert("RGBA")).astype(int)
     yellow = (np.abs(pixels - (255, 220, 120, 128)).max(axis=2) < 6)
-    shown = {i for i, (x, y, width, height, *_) in enumerate(attack["cells"]) if yellow[y:y + height, x:x + width].any()}
+    shown = {i for i, (x, y, width, height, *_) in enumerate(cell.values() for cell in attack["cells"]) if yellow[y:y + height, x:x + width].any()}
     assert shown == {4} and yellow.sum() > 10
 
 
@@ -291,7 +291,7 @@ def test_masks_lie_where_their_frames_do(tmp_path, blender):
         with Image.open(tmp_path / "s" / entry["mask"]) as mask, Image.open(tmp_path / "s" / entry["file"]) as sheet:
             assert mask.width < 0.6 * sheet.width and not any(side % 4 for side in mask.size)
             red, solid = np.asarray(mask.convert("RGB").resize(sheet.size, Image.Resampling.NEAREST))[..., 0], np.asarray(sheet.convert("RGBA"))[..., 3]
-        for x, y, width, height, *_ in entry["cells"]:
+        for x, y, width, height, *_ in (cell.values() for cell in entry["cells"]):
             mine, cell = red[y:y + height, x:x + width] > 128, solid[y:y + height, x:x + width] == 255
             assert mine.sum() == pytest.approx(cell.sum() / 2, rel=0.2) and (mine & ~cell).sum() < 0.12 * cell.sum()
 
@@ -329,7 +329,7 @@ def test_a_frame_is_finished_only_where_it_shows_something():
     ImageDraw.Draw(streak).polygon([(100, 90), (300, 20), (320, 60)], fill=(255, 220, 120, 90))
     size = (300, 200)
     whole = figure.resize(size, Image.Resampling.LANCZOS)
-    rim = Image.new("RGBA", size, (*spriting.OUTLINE, 255))
+    rim = Image.new("RGBA", size, (*finishing.OUTLINE, 255))
     rim.putalpha(whole.getchannel("A").filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(0.5)))
     whole = Image.alpha_composite(Image.alpha_composite(rim, whole), streak.resize(size, Image.Resampling.LANCZOS))
     made = spriting._finish([figure, streak], size, 2)

@@ -127,7 +127,7 @@ def test_comparison_names_the_set_that_does_not_belong(tmp_path):
     for name, picture in {"one": noise(100, 25), "two": noise(105, 25, seed=1), "three": noise(98, 25, seed=2), "pale": noise(220, 25, seed=3)}.items():
         (tmp_path / name / "sheets").mkdir(parents=True)
         picture.save(tmp_path / name / "sheets" / "idle.png")
-        sheet = {"file": "sheets/idle.png", "cells": [[0, 0, 64, 64, 32.0, 60.0]], "above_ground": 52.0}
+        sheet = {"file": "sheets/idle.png", "cells": [{"x": 0, "y": 0, "width": 64, "height": 64, "foot_x": 32.0, "foot_y": 60.0}], "above_ground": 52.0}
         body = {"proportions": {"head": 0.3 if name == "two" else 0.18, "shoulders": 0.4}} if name != "one" else {}
         (tmp_path / name / "sprites.json").write_text(json.dumps({"pixels_per_metre": 96, "elevation": 30.0, "sheets": [sheet], **body}), encoding="utf-8")
     folders = [tmp_path / n for n in ("one", "two", "three", "pale")]
@@ -135,5 +135,15 @@ def test_comparison_names_the_set_that_does_not_belong(tmp_path):
     assert report["outside"] == ["pale", "two"] and "light" in report["sets"]["pale"]["outside"] and report["one_scale"]
     assert list(report["sets"]["two"]["outside"]) == ["head"] and "head" not in report["sets"]["one"]
     assert (tmp_path / "out" / "compare.png").is_file()
+    # A large view for a menu has a camera of its own. A set is measured on a sheet that shares the camera of the others.
+    noise(98, 6, seed=4).resize((192, 192)).save(tmp_path / "three" / "sheets" / "figure.png")
+    view = {"file": "sheets/figure.png", "pixels_per_metre": 288, "cells": [{"x": 0, "y": 0, "width": 192, "height": 192, "foot_x": 96.0, "foot_y": 180.0}], "above_ground": 156.0}
+    manifest = json.loads((tmp_path / "three" / "sprites.json").read_text(encoding="utf-8"))
+    (tmp_path / "three" / "sprites.json").write_text(json.dumps({**manifest, "sheets": [view, *manifest["sheets"]]}), encoding="utf-8")
+    again = toning.compare(folders, tmp_path / "out")
+    assert again["sets"]["three"] == report["sets"]["three"] and again["one_scale"] and again["outside"] == report["outside"]
+    # A set that has nothing but such a view is not at the scale of the others, and the report says so.
+    (tmp_path / "three" / "sprites.json").write_text(json.dumps({**manifest, "sheets": [view]}), encoding="utf-8")
+    assert not toning.compare(folders, tmp_path / "out")["one_scale"]
     with pytest.raises(ValueError, match="at least three"):
         toning.compare(folders[:2], tmp_path / "out")

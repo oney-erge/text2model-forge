@@ -11,7 +11,7 @@ import pytest
 import trimesh
 from PIL import Image
 
-from text2model_forge.asset_language import embody, projected_paint, sculpting
+from text2model_forge.asset_language import embody, projected_paint, scenery, sculpting
 from text2model_forge.asset_language.diorama import HALF_LENGTH, HALF_WIDTH, _road_half, preview
 from text2model_forge.asset_language.spriting import _placed
 from text2model_forge.asset_language.syntax import expanded_source, parse
@@ -89,6 +89,30 @@ def test_copies_share_one_mesh_and_keep_clear_of_the_road(art):
     assert [g["copies"] for g in report["generated"]] == [9, 1]
     assert preview(source, art)[0] == data
     assert parse(expanded_source(source)).revision == source.revision
+
+
+def test_the_ground_has_a_size_and_the_road_a_way_of_its_own(art):
+    """Every set was the same strip with the same straight road."""
+    source = parse(WORDS + "size 16 30\npath 3 -5 -15 -5 -4 4 4 4 15\n")
+    assert parse(expanded_source(source)) == source and not {"size", "path"} & set(parse(WORDS).model_dump())
+    data, _ = preview(source, art)
+    doc, picture = ground(data)
+    h, w = picture.shape[:2]
+    assert w / h == pytest.approx(16 / 30, rel=0.01)
+    x, z, brown = np.linspace(-8, 8, w), np.linspace(-15, 15, h), picture[..., 0] > picture[..., 1]
+
+    def road(depth):
+        across = x[brown[np.abs(z - depth).argmin()]]
+        return pytest.approx(across.mean(), abs=0.5), across.max() - across.min()
+
+    # Far away it runs on the left, near on the right, three metres wide, and in between it crosses over.
+    assert road(-10)[0] == -5 and road(10)[0] == 4 and road(0)[0] == -0.5 and road(-10)[1] == pytest.approx(3, abs=0.9)
+    # Trees stand on both sides of it wherever it goes, also inside a bend, and none of them on it or off the ground.
+    way = scenery.Road((8, 15), _road_half, source.path)
+    firs = [n["translation"] for n in doc["nodes"] if n["extras"]["part_id"] == "fir"]
+    assert len(firs) >= 7 and all(1 - 1e-3 <= float(way._away(fx, fz)) - 1.5 <= 2.5 + 1e-3 and abs(fx) <= 8 for fx, _, fz in firs)
+    assert {np.sign(fx - (-5 if fz < -4 else 4 if fz > 4 else -5 + 9 * (fz + 4) / 8)) for fx, _, fz in firs} == {-1, 1}
+    assert way.beside(1, 2, 1, 0.5) == pytest.approx((-0.5 + 2 * 8 / np.hypot(9, 8), -2 * 9 / np.hypot(9, 8)), abs=0.02)
 
 
 def test_a_scene_tells_where_its_pieces_are_in_the_picture(art):
@@ -192,7 +216,7 @@ def test_scattered_trees_leave_what_was_placed_in_sight(art):
         sizes = scenery.extents(program, art)
         assert sizes["hut"] == (0.5, 2.0) and sizes["fir"] == (0.75, 3.0)
         fir = next(p for p in program.parts if p.id == "fir")
-        firs = scenery.copies(program, fir, (HALF_WIDTH, HALF_LENGTH), _road_half, np.random.default_rng(4), sizes)
+        firs = scenery.copies(program, fir, scenery.Road((HALF_WIDTH, HALF_LENGTH), _road_half), np.random.default_rng(4), sizes)
         assert len(firs) == 24
         for hut in program.places:
             for x, z, _, _ in firs:
@@ -276,6 +300,10 @@ def test_a_cut_keeps_what_the_front_shows(tmp_path):
     (("place hut", "place road"), "fixed place in the kit"),
     (("scatter fir 9 1", "scatter pine 9 1"), "only a static part can be placed"),
     (("picture ground surface 6", "picture ground icon 6"), "as a surface"),
+    (("place hut", "path 3 0 -30 0 10\nplace hut"), "the path leaves the ground, which reaches 6 m to the sides and 19 m to the ends"),
+    (("place hut", "size 16\nplace hut"), "expected size WIDTH LENGTH"),
+    (("place hut", "path 3 0 0\nplace hut"), "expected path WIDTH X Z X Z"),
+    (("place hut", "path 3 0 0 0 0\nplace hut"), "are the same"),
 ])
 def test_unsupported_scenery_is_explained(art, change, message):
     with pytest.raises(ValueError, match=message):
@@ -285,3 +313,5 @@ def test_unsupported_scenery_is_explained(art, change, message):
 def test_generated_parts_need_their_art():
     with pytest.raises(ValueError, match="run program sculpt"):
         preview(parse(WORDS))
+    with pytest.raises(ValueError, match="only a drawn ground has a size"):
+        preview(parse('asset 1 lane "A meadow"\npart ground static - - meadow #5E7A3C\nsize 10 10\n'))

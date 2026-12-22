@@ -20,10 +20,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image
 
 from ..paths import resource_root
 from ..settings import resolve_settings
+from .finishing import outlined, portrait
 from .material import linear_rgb
 from .program import Camera, Program, Sheet
 
@@ -31,8 +32,9 @@ from .program import Camera, Program, Sheet
 YAW = {"south": 0, "southeast": 45, "east": 90, "northeast": 135, "north": 180, "northwest": -135, "west": -90, "southwest": -45}
 TURNS = {1: ("south",), 4: ("south", "east", "north", "west"), 8: tuple(YAW)}
 TRAVEL = ("walk", "run", "march")
-OUTLINE = (26, 18, 16)
 VISIBLE = 8
+# What a cell says about a frame: where it is in its sheet, and where the ground under the figure is in it.
+CELL = ("x", "y", "width", "height", "foot_x", "foot_y")
 BACKDROP = (58, 56, 46)  # behind a quick look
 
 
@@ -139,9 +141,7 @@ def _finish(layers: list[Image.Image], size: tuple[int, int], outline: int) -> I
     shown = [grow * v for v in (left, top, left + part[0], top + part[1])]
     image, *above = [layer.crop(shown).resize(part, Image.Resampling.LANCZOS) for layer in layers]
     if outline:
-        rim = Image.new("RGBA", part, (*OUTLINE, 255))
-        rim.putalpha(image.getchannel("A").filter(ImageFilter.MaxFilter(2 * outline + 1)).filter(ImageFilter.GaussianBlur(0.5)))
-        image = Image.alpha_composite(rim, image)
+        image = outlined(image, outline)
     for streak in above:
         image = Image.alpha_composite(image, streak)
     frame.paste(image, (left, top))
@@ -223,7 +223,7 @@ def _look(out: Path, sheets: list[dict]) -> Path:
     """One picture of these sheets: a row for each direction, the frames side by side with the feet on one line."""
     rows = []
     for sheet in sheets:
-        cells = np.array([[*cell[:4], *map(round, cell[4:])] for cell in sheet["cells"]])
+        cells = np.array([[round(cell[name]) for name in CELL] for cell in sheet["cells"]])
         left, above = cells[:, 4].max(), cells[:, 5].max()
         size = int(left + (cells[:, 2] - cells[:, 4]).max()), int(above + (cells[:, 3] - cells[:, 5]).max())
         row = Image.new("RGB", (size[0] * len(cells), size[1]), BACKDROP)
@@ -240,10 +240,21 @@ def _look(out: Path, sheets: list[dict]) -> Path:
     return out / "look.png"
 
 
-def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender: Path | None = None, only: Sequence[str] = ()) -> dict:
+def _made_from(job: dict, model: bytes, script: Path) -> str:
+    """Everything a set of sheets depends on: what Blender is asked, the model, and the code that renders and packs."""
+    code = [script.read_bytes(), Path(__file__).read_bytes(), Path(__file__).with_name("finishing.py").read_bytes()]
+    return hashlib.sha256(b"".join(hashlib.sha256(piece).digest() for piece in (json.dumps(job, sort_keys=True).encode(), model, *code))).hexdigest()
+
+
+def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender: Path | None = None, only: Sequence[str] = (),
+            art: Path | None = None, reuse: bool = False) -> dict:
     """Render and pack `model`, which was compiled from `program`. `out` must be new or a folder this command made.
 
-    `only` names the sheets to render while an action is worked on. The manifest then says that the others are missing."""
+    `only` names the sheets to render while an action is worked on. The manifest then says that the others are missing.
+    `art` holds the drawings, for a portrait. With `reuse`, sheets that were made from exactly the same model, request and
+    code are left as they are."""
+    if program.portrait and not art:
+        raise ValueError("a portrait is cut from the drawing of the body; pass the folder of program sculpt")
     job = plan(program, report)
     if unknown := sorted(set(only) - {entry["name"] for entry in job}):
         raise ValueError(f"the program has no sheet {', '.join(unknown)}; it has {', '.join(entry['name'] for entry in job)}")
@@ -259,6 +270,16 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     largest, own = settings.get("sprites.largest_render"), {s.id: s.view for s in program.sheets if s.view}
     seen_by = _seen(camera, grow, largest)
     job = [{**entry, "view": _seen(own[entry["name"]], grow, largest)} if entry["name"] in own else entry for entry in job]
+    script = resource_root() / "blender" / "render_program_sprites.py"
+    asked = {
+        **seen_by, "grow": grow, "largest": largest, "most": settings.get("sprites.picture_pixels"), "samples": settings.get("sprites.samples"), "shadow_steps": settings.get("sprites.shadow_steps"), "light": _lamps(program, settings), **_trail(program), **_masks(program), "sheets": job,
+    }
+    made_from = _made_from({**asked, "portrait": program.portrait, "mask_scale": settings.get("sprites.mask_scale"), "limits": [settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet")]}, model, script)
+    if reuse and not only and manifest.is_file():
+        before = json.loads(manifest.read_text(encoding="utf-8"))
+        files = [before.get("portrait"), *(name for sheet in before["sheets"] for name in (sheet["file"], sheet.get("mask")))]
+        if before.get("made_from") == made_from and all((out / name).is_file() for name in files if name):
+            return {k: v for k, v in before.items() if k != "sheets"} | {"sheets": len(before["sheets"]), "manifest": str(manifest), "reused": True}
     out.mkdir(parents=True, exist_ok=True)
     manifest.unlink(missing_ok=True)
     shutil.rmtree(out / "frames", ignore_errors=True)
@@ -266,12 +287,9 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         old.unlink()
     (out / "model.glb").write_bytes(model)
     (out / "model.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    (out / "job.json").write_text(json.dumps({
-        **seen_by, "grow": grow, "largest": largest, "most": settings.get("sprites.picture_pixels"), "samples": settings.get("sprites.samples"), "shadow_steps": settings.get("sprites.shadow_steps"), "light": _lamps(program, settings), **_trail(program), **_masks(program), "sheets": job,
-    }, indent=2) + "\n", encoding="utf-8")
+    (out / "job.json").write_text(json.dumps(asked, indent=2) + "\n", encoding="utf-8")
     from .build_review import _blender
 
-    script = resource_root() / "blender" / "render_program_sprites.py"
     # A Mac has only Metal.
     for graphics in [[]] if sys.platform == "darwin" else [["--gpu-backend", name] for name in settings.get("sprites.graphics")]:
         done = subprocess.run(
@@ -327,7 +345,8 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
             _pack_mask(marks, facts, pivot, settings.get("sprites.mask_scale")).save(out / facts["mask"], optimize=True)
         return {
             "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
-            "contact": entry["contact"], **({"pixels_per_metre": camera.pixels, "elevation": camera.elevation} if entry["name"] in own else {}), **facts, **{key: seen[key][entry["name"]][turn] for key in ("launch_m", "tip_m") if entry["name"] in seen.get(key, {})},
+            **({"contact": entry["contact"]} if entry["contact"] is not None else {}), **({"pixels_per_metre": camera.pixels, "elevation": camera.elevation} if entry["name"] in own else {}),
+            **facts, "cells": [dict(zip(CELL, cell)) for cell in facts["cells"]], **{key: seen[key][entry["name"]][turn] for key in ("launch_m", "tip_m") if entry["name"] in seen.get(key, {})},
         }
 
     # Pillow lets go of the interpreter while it shrinks and compresses, so threads are enough.
@@ -338,11 +357,16 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
             canvas = _canvas([cell for pictures in shown for cells in pictures for cell in cells.values()])
             moments = list(pool.map(lambda pictures, marks: finish(pictures, canvas, eye, marks), shown, seen.get("masks", {}).get(entry["name"], [None] * len(shown))))  # noqa: B023
             sheets += pool.map(lambda turn: sheet(entry, turn, [moment[turn] for moment in moments], canvas, eye), TURNS[eye.directions])  # noqa: B023
+    face = {}
+    if program.portrait:
+        body = next(p for p in program.parts if p.kind == "skin" and p.sculpt)
+        portrait(art / body.id / "front.png", report["joints"], program.portrait).save(out / "portrait.png", optimize=True)
+        face = {"portrait": "portrait.png"}
     result = {
-        "schema_version": 2, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(),
+        "schema_version": 3, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(), **({} if only else {"made_from": made_from}),
         "status": "needs_review", "blender": seen["blender"], "pixels_per_metre": camera.pixels, "elevation": camera.elevation,
         # Without the weapon, for a name plate or a health bar.
-        **(_body(report["joints"]) if "joints" in report else {}), **({"masks": {m.channel: m.parts for m in program.masks}} if program.masks else {}), **({"missing": missing} if missing else {}), "sheets": sheets,
+        **(_body(report["joints"]) if "joints" in report else {}), **({"masks": {m.channel: m.parts for m in program.masks}} if program.masks else {}), **({"missing": missing} if missing else {}), **face, "sheets": sheets,
     }
     manifest.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     # The sheets hold every finished frame. The raw ones take hundreds of megabytes for one fighter.

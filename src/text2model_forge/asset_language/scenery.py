@@ -7,6 +7,7 @@ pieces are painted once and copied wherever the program places or scatters them.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -95,8 +96,51 @@ def _spread(path: Path, metres, scale, shape, rng):
     return _quilted(np.clip(tile - broad + broad.mean(axis=(0, 1)), 0, 255), shape, rng)
 
 
-def ground_picture(art: Path, parts, half, road_half, rng, limit=8192):
+class Road:
+    """Where the road of a set is, on ground of a size. Without a path it is the kit's own: along the length, a little wider and narrower on its way."""
+
+    def __init__(self, half, straight, path=None):
+        self.half, self.straight, self.path = half, straight, path
+        if path:
+            self.points = np.array([(spot.x, spot.z) for spot in path.points], float)
+            self.along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(self.points, axis=0), axis=1))])
+
+    def _away(self, x, z):
+        """Metres from the middle of a road with a path."""
+        x, z = np.asarray(x, np.float32), np.asarray(z, np.float32)
+        away = np.full(np.broadcast(x, z).shape, np.inf, np.float32)
+        for (ax, az), (bx, bz) in pairwise(self.points.astype(np.float32)):
+            way = np.clip(((x - ax) * (bx - ax) + (z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2), 0, 1)
+            away = np.minimum(away, np.hypot(x - ax - way * (bx - ax), z - az - way * (bz - az)))
+        return away
+
+    def inside(self, shape):
+        """How far inside the road every point of the ground picture is, in metres. Rows run from the far end."""
+        z = np.linspace(-self.half[1], self.half[1], shape[0])[:, None]
+        if not self.path:
+            return np.vectorize(self.straight)(z) - np.abs(np.linspace(-self.half[0], self.half[0], shape[1]))[None]
+        return self.path.width / 2 - self._away(np.linspace(-self.half[0], self.half[0], shape[1])[None], z)
+
+    def free(self, x, z, near):
+        """Whether a spot is on the ground and as far from the road as asked. The inside of a bend is nearer to the next stretch than to its own."""
+        return not self.path or (abs(x) <= self.half[0] and abs(z) <= self.half[1] and float(self._away(x, z)) - self.path.width / 2 >= near - 1e-4)
+
+    def beside(self, at, steps, side, beyond):
+        """The point `beyond` metres outside the edge of the road on one side, `at` of `steps` along it."""
+        if not self.path:
+            z = -self.half[1] + 2 * self.half[1] * at / steps
+            return side * (self.straight(z) + beyond), z
+        far = self.along[-1] * at / steps
+        leg = min(int(np.searchsorted(self.along, far, side="right")) - 1, len(self.points) - 2)
+        way = (self.points[leg + 1] - self.points[leg]) / (self.along[leg + 1] - self.along[leg])
+        # Side 1 is on the right of somebody who walks from the far end.
+        x, z = self.points[leg] + way * (far - self.along[leg]) + side * (self.path.width / 2 + beyond) * np.array([way[1], -way[0]])
+        return float(x), float(z)
+
+
+def ground_picture(art: Path, parts, course, rng, limit=8192):
     """Paint the ground from above: grass, the road through it and soft light and dark patches. Rows run from the far end."""
+    half = course.half
     ground, road = parts["ground"].picture, parts.get(ROAD) and parts[ROAD].picture
     with Image.open(art / "ground" / "front.png") as image:
         scale = image.width / ground.size
@@ -107,9 +151,7 @@ def ground_picture(art: Path, parts, half, road_half, rng, limit=8192):
     shape = (round(2 * half[1] * scale), round(2 * half[0] * scale))
     picture = _spread(art / "ground" / "front.png", ground.size, scale, shape, rng)
     if road:
-        z = np.linspace(-half[1], half[1], shape[0])[:, None]
-        x = np.abs(np.linspace(-half[0], half[0], shape[1]))[None]
-        edge = np.vectorize(road_half)(z) - x
+        edge = course.inside(shape)
         # Grass creeps over the edge in clumps, and the ground beside the road is worn and dark.
         ragged = edge + 0.55 * (_noise(shape, max(4, round(0.45 * scale)), rng) - 0.5) + 0.18 * (_noise(shape, max(4, round(0.09 * scale)), rng) - 0.5)
         cover = np.clip(ragged / 0.14 + 0.5, 0, 1)[..., None]
@@ -155,7 +197,7 @@ def _hides(spot, size, other, its, elevation) -> bool:
     return across > 0 and along > 0 and across * along > 0.25 * (2 * owide * ohigh * rise)
 
 
-def copies(program, piece, half, road_half, rng, sizes=None):
+def copies(program, piece, road, rng, sizes=None):
     """Where every copy of a set piece stands: x, z, heading in radians, scale.
 
     What is scattered gives way to what the program placed, so a tree never stands in front of a statue that somebody put there."""
@@ -173,10 +215,9 @@ def copies(program, piece, half, road_half, rng, sizes=None):
                 for chance in range(60):
                     # First near its own step, then anywhere along the road.
                     at = i + rng.uniform(0.15, 0.85) if chance < 20 else rng.uniform(0, n)
-                    z = -half[1] + 2 * half[1] * at / n
-                    x = side * (road_half(z) + rng.uniform(s.near, s.far))
+                    x, z = road.beside(at, n, side, rng.uniform(s.near, s.far))
                     own = tuple(s.scale * v for v in (sizes or {}).get(piece.id, (0, 0)))
-                    if not any(_hides((x, z), own, *other, elevation) for other in placed):
+                    if road.free(x, z, s.near) and not any(_hides((x, z), own, *other, elevation) for other in placed):
                         spots.append((x, z, rng.uniform(-0.6, 0.6), s.scale * rng.uniform(0.82, 1.18)))
                         break
     return spots or [(0.0, 0.0, 0.0, 1.0)]
@@ -199,9 +240,9 @@ def painted(program, art: Path, ground) -> dict[str, tuple]:
         return dict(zip([p.id for p in pieces], pool.map(one, pieces)))
 
 
-def set_piece(scene, program, piece, parent, coated, half, road_half, rng, sizes):
+def set_piece(scene, program, piece, parent, coated, road, rng, sizes):
     vertices, coat, files = coated
-    spots = copies(program, piece, half, road_half, rng, sizes)
+    spots = copies(program, piece, road, rng, sizes)
     mesh = None
     for i, (x, z, turn, scale) in enumerate(spots):
         name = piece.id if i == 0 else f"{piece.id}_{i + 1}"
