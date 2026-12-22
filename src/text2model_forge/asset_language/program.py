@@ -466,6 +466,7 @@ class Program(StrictModel):
     stance: Id | None = Field(None, description="How an armed figure stands and walks. The kit's own carriage if omitted")
     temper: Temper | None = Field(None, description="How it moves in everything it does")
     trail: Trail | None = None
+    facts: list[Text] = Field(default_factory=list, max_length=8, description="What every drawing has to show")
     parts: list[Piece] = Field(min_length=1, max_length=64)
     phases: list[Phase] = Field(default_factory=list, max_length=16)
     attacks: list[Attack] = Field(default_factory=list, max_length=32)
@@ -496,6 +497,8 @@ class Program(StrictModel):
         for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "temper", "trail"):
             if getattr(self, name) is None:
                 data.pop(name, None)
+        if not self.facts:
+            data.pop("facts", None)
         if not self.places:
             data.pop("places", None)
         if not self.scatters:
@@ -516,6 +519,8 @@ class Program(StrictModel):
         for place in [*self.places, *self.scatters]:
             if place.part not in parts or parts[place.part].kind != "static":
                 raise ValueError(f"only a static part can be placed, not {place.part}")
+        if "all" in parts:
+            raise ValueError("all stands for every part, so no part can have that name")
         if len(parts) != len(self.parts) or sum(p.parent is None for p in self.parts) != 1:
             raise ValueError("unique part IDs and exactly one root required")
         for p in self.parts:

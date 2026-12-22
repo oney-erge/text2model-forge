@@ -188,7 +188,9 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     job = plan(program, report)
     settings, camera = resolve_settings(), program.camera
     manifest = out / "sprites.json"
-    if out.exists() and any(out.iterdir()) and not manifest.is_file():
+    # The manifest comes last. After a failure, the job and the model tell whose folder it is.
+    ours = manifest.is_file() or all((out / name).is_file() for name in ("job.json", "model.json", "model.glb"))
+    if out.exists() and any(out.iterdir()) and not ours:
         raise ValueError(f"{out} holds other files; use a new folder")
     grow = settings.get("sprites.supersample")
     largest, view = settings.get("sprites.largest_render"), {}

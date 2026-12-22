@@ -249,6 +249,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `base PART "WORDS" [seed N] [keep F]` | The part's drawing starts from this one instead of from nothing, and `keep` is how much of it stays (0.25 if left out). Soldiers of one army get the same build, their shields the same crest. `METRES` is then the size of the base, so what is drawn lower is lower. |
 | `base PART from "FILE" [keep F]` | The same, with the words and seed of that part in another program. A gate and its ruin stay one building. |
 | `must PART "FACT"` | What a drawing of this part has to show, in one plain sentence that can be answered with yes or no. `sculpt --review` asks. |
+| `must all "FACT"` | The same for every drawing of the program. In an included file it holds for the whole set, for example that nothing modern is in it. |
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest` |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
 | `picture PART icon METRES "WORDS"`, `scene`, `object` | A square painting, a tall painting that fills a phone's page, or one thing cut out. All stop at the drawing. |
@@ -260,11 +261,13 @@ Look at the drawings before you spend time on models. `--stop-after drawing` sto
 
 Some faults are found without a person. A weapon drawn upside down is turned, ground painted under the feet is cut away, and a sword with its crossguard in the middle is drawn again with other seeds. The receipt lists every refused drawing and why.
 
-Faults of meaning need someone who looks. `--review` shows every drawing to the local vision model from your Studio settings and asks about each `must` line, and about a few things that hold for every drawing of a kind. A clear no draws the part again from the next seed. If the reviewer cannot tell, the drawing stays and the receipt says so.
+Faults of meaning need someone who looks. `--review` shows every drawing to the local vision model from your Studio settings and asks about each `must` line for that part or for `all`, and about a few things that hold for every drawing of a kind. A clear no draws the part again from the next seed. If the reviewer cannot tell, the drawing stays and the receipt says so.
 
 Two drawings do not show the sides of a body. After the model is made, `sculpt` takes a picture of it from the left and the right with the paint it has, and the image model works out what is missing there. The outline stays, because the picture is the model itself. `side_keep` in `[sculpt]` of `profiles/base.toml` sets how much of it stays, and 0 leaves this step out.
 
 A set piece gets the same treatment from the height of the program's `camera`, once for each way it is turned. A drawing from the front leaves out roofs, wall tops and the ends of a fence, which a camera that looks down sees first. Programs without a `camera` line keep the front drawing only.
+
+The words of a set piece ask for no side, so some come drawn from a corner or from a little above. The model stands straight anyway. `sculpt` looks for the turn and height from which the model looks most like its drawing, notes them as `drawn_from` in `geometry.json` with the share of the outline that fits, and the paint is put on from there.
 
 A drawing from the front does not say how far a building goes back either, and the model guesses. A gate drawn between two towers came back as a whole castle with four. `deep 1.5` keeps a metre and a half.
 

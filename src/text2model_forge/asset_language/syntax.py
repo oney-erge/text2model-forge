@@ -288,6 +288,7 @@ def parse(text: str) -> Program:
     frames = []
     attacks = {}
     shared = {}
+    facts = []
     bases = {}
     for n, op, args in _rows(text):
         try:
@@ -322,6 +323,9 @@ def parse(text: str) -> Program:
                 bases[who] = base
             elif op == "must":
                 who, fact = args
+                if who == "all":
+                    facts.append(fact)
+                    continue
                 parts[who] = Piece.model_validate({**parts[who].model_dump(), "facts": [*parts[who].facts, fact]})
             elif op == "picture":
                 who, picture = _picture(args)
@@ -418,6 +422,7 @@ def parse(text: str) -> Program:
         anatomy=skeleton.build() if skeleton else None,
         tracks=tracks,
         **shared,
+        facts=facts,
         attacks=[a.model_dump() for a in attacks.values()],
         frames=[f.model_dump() for f in frames],
         places=places,
@@ -501,6 +506,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         rows.append(line("glow", g.paint, "strength", g.strength, "reach", g.reach))
     if t := program.trail:
         rows.append(line("trail", t.paint, "seconds", t.seconds, "strength", t.strength))
+    rows.extend(line("must", "all", fact) for fact in program.facts)
     for part in program.parts:
         rows.append(line("part", part.id, part.kind, part.parent or "-", part.socket or "-", part.shape, part.paint))
         rows.extend(line("protect", part.id, name) for name in part.protect)

@@ -41,7 +41,7 @@ from ..workers import WorkerManager
 from . import reviewing
 from .local_construction import _loopback, _NoRedirect
 from .program import Piece, Program
-from .projected_paint import look
+from .projected_paint import look, viewpoint
 
 SIDES = 1  # raise it when the sides of a body would come out differently
 CUTTING = 6  # raise it when a drawing would be cut out differently, so kept drawings are cut again
@@ -484,7 +484,7 @@ def _review(program: Program, chosen: list[Piece], out: Path, settings, *, comfy
         waiting = []
         for piece in chosen:
             receipt = _receipt(out / piece.id / "drawing.json")
-            wanted = reviewing.facts(piece, role(piece))
+            wanted = reviewing.facts(program, piece, role(piece))
             seen = receipt.get("review", {})
             if wanted and not (seen.get("raw_sha256") == receipt["raw_sha256"] and list(seen["facts"]) == wanted):
                 waiting.append((piece, wanted))
@@ -606,6 +606,21 @@ def _keep(piece: Piece, out: Path, job: dict, response, lineage, concept, candid
     return report
 
 
+def _aim(out: Path) -> dict:
+    """Note where the drawing of a set piece was made from. Its words ask for no side, so many are drawn from a corner or from
+    a little above, while the model stands straight. Bodies and equipment are drawn straight."""
+    from .embody import _load
+
+    receipt = out / "geometry.json"
+    report = _receipt(receipt)
+    if "drawn_from" not in report:
+        with Image.open(out / "front.png") as image:
+            place, fit = viewpoint(*_load(out / "mesh.glb"), image)
+        report.update(drawn_from=list(place), outline_fit=fit)
+        receipt.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
 def views(program: Program, piece: Piece, step: int) -> dict[str, tuple[int, float]]:
     """The views of a part that its drawings do not show and a player sees: how far the camera went around it, and how far it rose.
 
@@ -649,6 +664,8 @@ def finish(program: Program, piece: Piece, out: Path, settings, *, comfy_url: st
               "drawing_sha256": drawing["raw_sha256"], "mesh_sha256": sha256_file(out / "mesh.glb")}
     if not body:
         record["views"] = {name: list(place) for name, place in wanted.items()}
+        if any(place := _receipt(out / "geometry.json").get("drawn_from", ())):
+            record["drawn_from"] = place  # the paint these views start from
     if (deep := depth(sized(piece, out).sculpt)) is not None:
         record["deep"] = deep
     record["recipe"] = sha256_json([SIDES, record])
@@ -764,6 +781,8 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
     for name, made in model(program, solid, out, settings, comfy_url=comfy_url, dry_run=dry_run).items():
         report["parts"][name]["geometry"] = made
     for piece in solid:
+        if role(piece) == "set" and not dry_run:
+            report["parts"][piece.id]["geometry"] = {**report["parts"][piece.id]["geometry"], **_aim(out / piece.id)}
         # Equipment is thin, so its drawing shows nearly all of it.
         if role(piece) != "held":
             report["parts"][piece.id]["sides"] = finish(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=dry_run)

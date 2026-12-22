@@ -4,7 +4,8 @@ Each drawing has a turn: how far the camera went around the model, in degrees, f
 180. It may also have a tilt: how far the camera then rose to look down. Surfaces a drawing shows use that drawing as
 their texture. The rest takes the colour of the painted surface around it and stores it in small cells of the same
 texture. The result is one ordinary textured mesh, which needs no special shader. `look` gives the picture from any
-turn and tilt, so a drawing model can paint what no drawing shows yet.
+turn and tilt, so a drawing model can paint what no drawing shows yet, and `viewpoint` finds the turn and tilt that a
+finished drawing was made from.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from PIL import Image
 
 ROUND = 0.75  # this much of the outline from the front has to be there from the side
 CELL = 4  # pixels along one side of a cell, which holds one triangle
+TURNS, TILTS, STEP = range(-60, 61, 15), (0, 15, 30, 45), 15  # degrees; where the camera of a drawing may have stood
 
 
 @dataclass(frozen=True)
@@ -89,8 +91,61 @@ def look(vertices, faces, coat: Coat, turn: float, height: int, tilt: float = 0.
     return Image.fromarray(out)
 
 
-def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0, outline=None):
-    """What one drawing says about every vertex. `outline` holds the vertices it was drawn around, if they are not these."""
+def _steps(field):
+    """How much a picture changes from one pixel to the next, a little blurred, so lines that nearly meet still count."""
+    from scipy.ndimage import gaussian_filter
+
+    down, across = np.diff(field, axis=0, append=field[-1:]), np.diff(field, axis=1, append=field[:, -1:])
+    return gaussian_filter(np.minimum(np.sqrt((down**2 + across**2).sum(axis=2)), 1), 1.2)
+
+
+def viewpoint(vertices, faces, image: Image.Image) -> tuple[tuple[int, int], float]:
+    """The turn and tilt a drawing was made from, and the share of both outlines that agrees there.
+
+    A reconstructed model stands straight and faces the front, whatever corner of it the drawing shows. The outline finds that
+    corner. A round or a square thing has nearly the same outline from many sides, so the edges inside it count too: a drawing
+    changes its colour where the surface changes its direction. A tie goes to the straight view."""
+    from .appearance_audit import _first_hit
+
+    tall = 128
+    wide = max(24, round(image.width * tall / image.height))
+    small = np.asarray(image.convert("RGBA").resize((wide, tall), Image.BOX), float)
+    drawn, cover = small[..., 3] >= 128, small[..., 3:] / 255
+    if not drawn.any():
+        raise ValueError("the drawing is empty")
+    ink, facing = _steps((small[..., :3] * cover + 90 * (1 - cover)) / 255), normals(vertices, faces)
+    fits: dict[tuple[int, int], tuple[float, float]] = {}
+
+    def fit(place):
+        """How much a drawing from there would look like this one, and how much of the outline alone agrees."""
+        if place not in fits:
+            seen = turned(vertices, *place)
+            low, high = seen.min(axis=0), seen.max(axis=0)
+            at = np.column_stack([(seen[:, 0] - low[0]) / (high[0] - low[0]) * (wide - 1), (high[1] - seen[:, 1]) / (high[1] - low[1]) * (tall - 1)])
+            near, ids, inner = _first_hit(at, seen[:, 2], faces, (tall, wide))
+            body = np.isfinite(near)
+            # Both outlines fill the picture. The wrong proportions count against a place.
+            shape = (high[0] - low[0]) / (high[1] - low[1]) * image.height / image.width
+            outline = float((drawn & body).sum() / max(1, (drawn | body).sum())) * min(shape, 1 / shape)
+            normal = np.zeros((tall, wide, 3))
+            normal[body] = np.einsum("ij,ijk->ik", inner[body].astype(float), turned(facing, *place)[faces[ids[body]]])
+            a, b = (x[drawn & body] - x[drawn & body].mean() for x in (ink, _steps(normal))) if (drawn & body).any() else (np.zeros(1),) * 2
+            fits[place] = outline * (1 + max(0.0, float(a @ b) / max(1e-9, float(np.sqrt((a @ a) * (b @ b)))))), outline
+        return fits[place][0]
+
+    straight = (0, 0)
+    best = max(((turn, tilt) for tilt in TILTS for turn in TURNS), key=fit)
+    if fit(best) <= 1.03 * fit(straight):
+        return straight, round(fits[straight][1], 4)
+    for step in (STEP // 2, STEP // 4):
+        around = [(best[0] + a * step, max(0, best[1] + b * step)) for a in (-1, 0, 1) for b in (-1, 0, 1)]
+        best = max([best, *around], key=fit)
+    return best, round(fits[best][1], 4)
+
+
+def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0, outline=None, exact=False):
+    """What one drawing says about every vertex. `outline` holds the vertices it was drawn around, if they are not these.
+    An `exact` drawing was painted on this mesh, so it is right wherever the mesh is seen."""
     from scipy.ndimage import binary_erosion, distance_transform_edt
 
     from .appearance_audit import _first_hit
@@ -118,7 +173,7 @@ def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0, outline=None
     rows, columns = distance_transform_edt(~inside, return_distances=False, return_indices=True)
     grown = rgba[rows, columns, :3]
     shown = None
-    if tilt:
+    if exact and tilt:
         # A view from above is the one the camera has. It is right for every triangle it sees, also at a flat angle and where
         # something stands in front of a part of it.
         corner = np.column_stack([x, y, depth])[faces]
@@ -156,21 +211,26 @@ def _spread(faces, colour, trust):
     return colour
 
 
-def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image], whole=None) -> Coat:
+def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image], whole=None, front: tuple[int, int] = (0, 0)) -> Coat:
     """Texture a mesh that was reconstructed from the drawing at turn 0. Without a back, as on equipment, the front is used twice,
-    and also on the sides of round things such as a mace or a lamp, which look the same from there.
+    and also on the sides of round things such as a mace or a lamp, which look the same from there. `front` is the place that
+    drawing was made from, see `viewpoint`.
 
     A drawing is filed under its turn, or under its turn and tilt. The first ones show the `whole` model, of which this mesh
     may be a piece. One with a tilt was painted on this mesh."""
     from scipy.spatial import cKDTree
 
     facing = normals(vertices, faces)
-    views = [_view(vertices, faces, facing, drawings[0], 0, False, outline=whole)]
+    around, above = front
+    views = [_view(vertices, faces, facing, drawings[0], around, False, above, whole)]
     report = {"front_overlap": round(views[0].overlap, 4)}
+    if front != (0, 0):
+        report["front_from"] = [around, above]
     if 180 not in drawings:
-        views.append(_view(vertices, faces, facing, drawings[0], 180, True, outline=whole))
+        # The outline from the exact opposite side is the mirror image. Opposite to above is below.
+        views.append(_view(vertices, faces, facing, drawings[0], around + 180, True, -above, whole))
         if whole is None and _alike(vertices, faces, 90) > ROUND:
-            views += [_view(vertices, faces, facing, drawings[0], turn, turn < 0) for turn in (90, -90)]
+            views += [_view(vertices, faces, facing, drawings[0], around + turn, turn < 0, above) for turn in (90, -90)]
     else:
         # A model sometimes draws the back as a mirror image. The body's own outline says which way it goes.
         options = [_view(vertices, faces, facing, drawings[180], 180, flip, outline=whole) for flip in (False, True)]
@@ -180,12 +240,13 @@ def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image],
     for place, picture in drawings.items():
         turn, tilt = place if isinstance(place, tuple) else (place, 0.0)
         if tilt or turn % 180:
-            views.append(_view(vertices, faces, facing, picture, turn, False, tilt, None if tilt else whole))
+            views.append(_view(vertices, faces, facing, picture, turn, False, tilt, None if tilt else whole, exact=True))
     colour = sum(v.colour * v.trust[:, None] for v in views)
     total = sum(v.trust for v in views)
     known = total > 0.25
-    if known.sum() < 0.15 * len(vertices):
-        raise ValueError("the drawings do not cover the mesh")
+    # How much of a mesh a drawing shows says little: a cart hides most of itself. The outline tells whether they belong together.
+    if views[0].overlap < 0.5 or not known.any():
+        raise ValueError(f"less than half of the outline of the drawing fits the model ({views[0].overlap:.2f}). Run program sculpt again, with another seed if it stays")
     colour[known] /= total[known, None]
     if not known.all():
         near, index = cKDTree(vertices[known]).query(vertices[~known], k=min(6, int(known.sum())))

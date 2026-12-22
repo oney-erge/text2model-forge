@@ -209,6 +209,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** a bow always came with a string and an arrow, whatever the words said. Asking for "a bare stave" or "a crescent of wood" gave horns and scythes. A "tower shield" came with a tower, and some shields came with a warrior behind them. The drawing model takes no negative prompt.
 - **Done:** a `recurve` part is drawn as an ordinary bow. `without_lines` then removes everything thinner than a stave, and the kit adds its own string and arrow, which move.
+- **Done later:** one line in a shared file, `must all "FACT"`, asks the local reviewer about every drawing of a set. A cart track through a graveyard had come out as asphalt with yellow lines. Asked whether everything in it could exist in the Middle Ages or in a fantasy tale, a 4B model refused that drawing and passed ten good ones. Asked whether a drawing "belongs to dark medieval fantasy" it was unsure about seven of the ten, and "free of anything modern" refused four good ones. So the fact has to name what is allowed. Test: `test_set_consistency.py`.
 - **Still open:** the general form is choosing one object out of a drawing by name. A local segmentation model could cut out "the shield" and drop the rest. Until then, describe the look and avoid names that carry a scene with them.
 
 ### G28. A repeating surface has marks that show the repeat
@@ -274,6 +275,26 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** a set piece was painted with its front drawing only. Under a camera 30 degrees above the ground the roofs of the gatehouse, the tops of its walls and the ends of turned fences were a blur of the colours around them. The model had also added a second pair of towers behind the drawn one.
 - **Done:** `sculpt` paints a set piece from the height of the program's `camera`, once for each way it is placed, on a picture of the model itself. It is the step that already painted the sides of a body ([G5](#g5-surfaces-neither-drawing-shows)), so it needs no new words. That picture has the camera's own view, so it is used for everything it shows, and the front drawing for the rest. `sculpt ... deep METRES` says how far a building goes back. Code: `views` in `sculpting.py`. Tests: `test_scenery.py`.
 - **Still open:** `deep` cuts, it does not reshape. A piece that is guessed too shallow stays shallow, and nothing measures the guess.
+
+### G40. The drawing of a set piece was not made from the front
+
+**Status: Closed.**
+
+- **Seen:** a cart, a fallen tree and a heap of rubble were drawn from a corner or from above. The geometry model turns every piece upright and to the front, whatever its drawing shows. The paint was still put on from the front, so 61%, 47% and 52% of the outlines agreed and the paint landed beside its place. The cart and the rubble were refused, with a message that blamed the model.
+- **Done:** `sculpt` finds the turn and the height from which a set piece looks most like its drawing. The outlines are compared, and the edges inside them, because a round or a square thing has nearly the same outline from many sides. The place is kept as `drawn_from` in `geometry.json` and both the front paint and its mirrored use on the back start there. Bodies and equipment are drawn straight by their own words and are left alone. A drawing is refused when less than half of its outline fits the model. The share of the surface it covers no longer counts. Code: `viewpoint` in `projected_paint.py`. Test: `test_scenery.py`.
+- **Checked** on the 21 set pieces of the game. Fourteen stay straight, among them every wall, gate and gravestone. The others:
+
+  | Piece | Turn, height in degrees | Outline that fits, before | After |
+  | --- | --- | --- | --- |
+  | Cart | -27, 4 | 61% | 89% |
+  | Fallen tree | 33, 12 | 47% | 80% |
+  | Rubble | 10, 19 | 52% | 71% |
+  | Fir | 33, 12 | 61% | 73% |
+  | Bush | -30, 45 | 60% | 69% |
+  | Brazier | 0, 12 | 78% | 87% |
+  | Stump | -4, 12 | 82% | 89% |
+
+- **Still open:** a drawing in strong perspective has no such place. One rough heap of rubble fitted to 71% at best.
 
 ### G38. Every figure needed a guess about the size of its picture
 

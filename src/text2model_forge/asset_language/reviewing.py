@@ -1,7 +1,8 @@
 """Ask the local vision model whether a drawing shows what its program asks for, before any time goes into geometry.
 
 A measurement cannot see that a goblin came out pink or that a person stands behind a shield. Each question is one
-plain fact with a yes or no answer. Some facts hold for every drawing of a kind, others come from `must` lines.
+plain fact with a yes or no answer. Some facts hold for every drawing of a kind, others come from `must` lines for one
+part or for all of them.
 Only a clear no refuses a drawing. When the reviewer cannot tell, the drawing stays and the receipt says so.
 """
 
@@ -10,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..asset_judge import Check, ChecklistJudge
-from .program import Piece
+from .program import Piece, Program
 
 # What every drawing of one kind has to show, whatever its words are.
 ALWAYS = {
@@ -20,8 +21,8 @@ ALWAYS = {
 }
 
 
-def facts(piece: Piece, kind: str) -> list[str]:
-    return [*ALWAYS.get(kind, ()), *piece.facts]
+def facts(program: Program, piece: Piece, kind: str) -> list[str]:
+    return [*ALWAYS.get(kind, ()), *program.facts, *piece.facts]
 
 
 def reviewer(settings) -> ChecklistJudge:

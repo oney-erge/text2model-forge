@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from text2model_forge.asset_language import sculpting, spriting, toning
+from text2model_forge.asset_language import reviewing, sculpting, spriting, toning
 from text2model_forge.asset_language.program import Glow, Tone
-from text2model_forge.asset_language.syntax import expanded_source, parse
+from text2model_forge.asset_language.syntax import expanded_source, parse, read
 from text2model_forge.settings import resolve_settings
 
 SHARED = """style "Dark oil paint"
@@ -44,6 +44,18 @@ def test_shared_lines_survive_expansion_and_stay_out_of_older_programs():
     for line, reason in (("tone light 0.4", "expected tone"), ("light noon", "day"), ("glow orange", "#RRGGBB|pattern"), ('dress "a"\ndress "b"', "unexpected directive")):
         with pytest.raises(ValueError, match=reason):
             parse(f'asset 1 x "X"\n{line}\npart body skin - - plate #112233\n')
+
+
+def test_a_set_says_once_what_every_drawing_has_to_show(tmp_path):
+    """A road through a graveyard came out as asphalt with yellow lines. Words about the look do not keep a period."""
+    (tmp_path / "set.forge").write_text('must all "Nothing in it is modern"\n', encoding="utf-8")
+    (tmp_path / "guard.forge").write_text(WORDS.replace("\n", '\ninclude "set.forge"\n', 1) + 'must weapon "It has one blade"\n', encoding="utf-8")
+    guard = read(tmp_path / "guard.forge")
+    assert parse(expanded_source(guard)) == guard and "facts" not in parse(WORDS).model_dump()
+    asked = {p.id: reviewing.facts(guard, p, sculpting.role(p))[1:] for p in guard.parts if p.sculpt}
+    assert asked == {"body": ["Nothing in it is modern"], "weapon": ["Nothing in it is modern", "It has one blade"]}
+    with pytest.raises(ValueError, match="every part"):
+        parse('asset 1 x "X"\npart all skin - - plate #112233\n')
 
 
 def test_the_dress_is_drawn_on_bodies_and_not_on_what_they_hold():

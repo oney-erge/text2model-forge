@@ -11,7 +11,7 @@ import pytest
 import trimesh
 from PIL import Image
 
-from text2model_forge.asset_language import embody, sculpting
+from text2model_forge.asset_language import embody, projected_paint, sculpting
 from text2model_forge.asset_language.diorama import HALF_LENGTH, HALF_WIDTH, _road_half, preview
 from text2model_forge.asset_language.spriting import _placed
 from text2model_forge.asset_language.syntax import expanded_source, parse
@@ -156,6 +156,52 @@ def test_a_set_piece_is_painted_from_where_the_camera_looks(art, tmp_path, monke
     # Without a camera nobody knows what is seen, and the old model is left as it was.
     assert sculpting.finish(parse(WORDS), hut, folder, settings, comfy_url=None, dry_run=False) == {"status": "off"}
     assert not list(folder.glob("above_*")) and not (folder / "sides.json").exists()
+
+
+def _wagon():
+    """A box with a pole at one end and a post on one corner, so no two sides of it look alike."""
+    pieces = [trimesh.creation.box(size, trimesh.transformations.translation_matrix(at)) for size, at in (
+        ((1.6, 0.5, 0.8), (0, 0.25, 0)), ((0.1, 0.1, 0.9), (0.6, 0.35, 0.8)), ((0.15, 0.6, 0.15), (-0.7, 0.8, 0.3)))]
+    mesh = trimesh.util.concatenate(pieces)
+    for _ in range(4):
+        mesh = mesh.subdivide()
+    return np.asarray(mesh.vertices, float), np.asarray(mesh.faces)
+
+
+def test_a_drawing_from_a_corner_is_put_back_where_it_was_made(tmp_path):
+    """A cart was drawn from its corner, and its paint landed beside it: the model stands straight, whatever its drawing shows."""
+    def bare(v, f):
+        return projected_paint.Coat(np.arange(len(v)), f, np.full((len(v), 2), 0.5), Image.new("RGB", (8, 8), BARK), {})
+
+    v, f = _wagon()
+    plain = bare(v, f)
+    drawing = projected_paint.look(v, f, plain, -35, 400, 15)
+    place, fit = projected_paint.viewpoint(v, f, drawing)
+    assert np.abs(np.subtract(place, (-35, 15))).max() <= 4 and fit > 0.9
+    assert projected_paint.viewpoint(v, f, projected_paint.look(v, f, plain, 0, 400))[0] == (0, 0)
+    # A round thing looks the same from every side, so nothing speaks for another one.
+    pillar = trimesh.creation.cylinder(radius=0.4, height=1.6, sections=64, transform=trimesh.geometry.align_vectors([0, 0, 1], [0, 1, 0])).subdivide()
+    pv, pf = np.asarray(pillar.vertices, float), np.asarray(pillar.faces)
+    straight = projected_paint.look(pv, pf, bare(pv, pf), 0, 400)
+    assert projected_paint.viewpoint(pv, pf, straight)[0] == (0, 0)
+
+    # The receipt of the model keeps the place, and everything that paints the part reads it there.
+    trimesh.Trimesh(v, f, process=False).export(tmp_path / "mesh.glb")
+    drawing.save(tmp_path / "front.png")
+    drawing.save(tmp_path / "geometry.png")
+    made = {"worker": "w", "parameters": {}, "mesh_sha256": "a"}
+    made["recipe"] = sculpting.sha256_json(["w", sculpting.sha256_file(tmp_path / "geometry.png"), {}])
+    (tmp_path / "geometry.json").write_text(json.dumps(made), encoding="utf-8")
+    with pytest.raises(ValueError, match="less than half of the outline"):
+        embody.painted(tmp_path)
+    assert sculpting._aim(tmp_path)["drawn_from"] == list(place)
+    report = embody.painted(tmp_path)[2].report
+    assert report["front_from"] == list(place) and report["front_overlap"] > 0.95
+    # A drawing of something else is refused, whatever share of the model it would cover.
+    with pytest.raises(ValueError, match="less than half of the outline"):
+        ring = np.zeros((400, 400, 4), np.uint8)
+        ring[:12], ring[-12:], ring[:, :12], ring[:, -12:] = [(*BARK, 255)] * 4
+        projected_paint.paint(v, f, {0: Image.fromarray(ring)})
 
 
 def test_a_building_is_cut_off_behind_its_front(art):

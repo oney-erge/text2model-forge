@@ -356,11 +356,12 @@ def _part(folder: Path, tone=None, deep: float | None = None):
 
 def _painted(folder: Path, vertices, faces, tone, whole=None, deep: float | None = None):
     """Paint a mesh with the drawings in its folder, held to the program's tone. The front drawing shows the `whole` model."""
-    receipt = folder / "geometry.json"
+    receipt, front = folder / "geometry.json", (0, 0)
     if receipt.is_file() and (folder / "geometry.png").is_file():
         made = json.loads(receipt.read_text(encoding="utf-8"))
         if made["recipe"] != sha256_json([made["worker"], sha256_file(folder / "geometry.png"), made["parameters"]]):
             raise ValueError(f"the model of {folder.name} was made from an earlier drawing. Run program sculpt again")
+        front = tuple(made.get("drawn_from", front))
     painted_on = folder / "sides.json"
     finished = json.loads(painted_on.read_text(encoding="utf-8")) if painted_on.is_file() else {}
     if finished and finished["mesh_sha256"] != sha256_file(folder / "mesh.glb"):
@@ -373,7 +374,7 @@ def _painted(folder: Path, vertices, faces, tone, whole=None, deep: float | None
             with Image.open(folder / f"{name}.png") as image:
                 drawings[place] = image.convert("RGBA")
     held, report = hold(list(drawings.values()), tone)
-    coat = paint(vertices, faces, dict(zip(drawings, held)), whole)
+    coat = paint(vertices, faces, dict(zip(drawings, held)), whole, front)
     return replace(coat, report={**coat.report, **report})
 
 

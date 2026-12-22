@@ -168,7 +168,8 @@ def test_eight_directions_with_contact_and_launch_point(tmp_path, blender):
         with Image.open(out / entry["file"]) as sheet:
             left, top, *_, x, _ = entry["cells"][0]
             assert sheet.convert("RGBA").getpixel((left + round(x), top + 20)) == (90, 90, 200 + i, 255)
-    # A second run replaces its own output, and nobody else's.
+    # A second run replaces its own output, also that of a run that failed before the manifest, and nobody else's.
+    (out / "sprites.json").unlink()
     spriting.sprites(program, data, report, out, blender="blender")
     (tmp_path / "notes").mkdir()
     (tmp_path / "notes" / "keep.txt").write_text("mine")
