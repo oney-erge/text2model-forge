@@ -604,3 +604,22 @@ def test_styled_calibration_walks_read_as_walks() -> None:
         clip, report = synthesize(parse(program)[0], spec)
         assert judge(spec, clip, action="walk", report=report).passed and not report.clamps, style
     assert all(B.STYLE_KIND[shown] != B.STYLE_KIND[claimed] for shown, claimed in STYLE_CASES if shown != claimed)
+
+
+def test_a_sheet_shows_the_whole_of_a_body_centred_on_its_hips(tmp_path, monkeypatch) -> None:
+    import numpy as np
+
+    from text2model_forge.articulation.motion import MotionClip
+    from text2model_forge.learn.synth import render
+    from text2model_forge.learn.synth.rigs import body_scale, make_rig
+
+    spec = make_rig("humanoid", seed=4)
+    h, seen = body_scale(spec), []
+    clip = MotionClip.rest(spec, 8)
+    clip.root_translation[:, 2] -= 0.5 * h                       # hips near zero, feet far below it
+    real = render.standing
+    monkeypatch.setattr(render, "standing", lambda world, height: seen.append(real(world, height)) or seen[-1])
+    render.contact_sheet(spec, clip, tmp_path / "sheet.png")
+    assert seen[0][..., 2].min() == 0.0 and (tmp_path / "sheet.png").exists()
+    ground = np.array([[[0.0, 0.0, -0.02 * h], [0.0, 0.0, h]]])
+    assert render.standing(ground, h) is ground                    # a toe just under the ground stays where it is

@@ -95,3 +95,23 @@ def test_glb_contains_model_rig_and_animated_root(tmp_path: Path) -> None:
     actual = np.frombuffer(data, dtype="<f4", offset=28 + json_size + view["byteOffset"],
                            count=accessor["count"] * 3).reshape(-1, 3)
     np.testing.assert_allclose(actual, clip.root_translation + np.asarray(root.translation), atol=1e-6)
+
+
+def test_the_product_samples_a_release_bundle_as_it_does_a_training_run(tmp_path, monkeypatch) -> None:
+    from forge_motion import make_motion, portable
+
+    (tmp_path / "model.safetensors").write_bytes(b"")
+    asked = []
+
+    class Bundle:
+        def __init__(self, folder, device):
+            asked.append((folder, device))
+
+        def sample_batch(self, requests, cfg):
+            asked.append((requests[0]["prompt"], requests[0]["seed"], requests[0]["props"], cfg))
+            return ["a clip"]
+
+    monkeypatch.setattr(portable, "Sampler", Bundle)
+    sample = make_motion.model_sampler(tmp_path, "cpu")
+    assert sample("a rig", "A person waves.", 7, "wave", [{"category": "sword"}]) == "a clip"
+    assert asked == [(tmp_path, "cpu"), ("A person waves.", 7, [{"category": "sword"}], 3.0)]

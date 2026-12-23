@@ -30,6 +30,13 @@ def _colours(spec: ArticulationSpec) -> list[str]:
     return out
 
 
+def standing(world: np.ndarray, h: float) -> np.ndarray:
+    """Joint positions as the sheets draw them, above a ground line at zero. A rig centred on its hips, as the product's own is, had
+    its legs cut off below the line, and a judge or a person saw half a body (22 December): it is lifted onto the ground."""
+    low = float(world[..., 2].min())
+    return world - np.array([0.0, 0.0, low]) if low < -0.1 * h else world
+
+
 def contact_sheet(spec: ArticulationSpec, clip: MotionClip, out: Path | str, *, title: str = "", layout: str = "a",
                   frames: int = 8) -> Path:
     import matplotlib
@@ -40,6 +47,7 @@ def contact_sheet(spec: ArticulationSpec, clip: MotionClip, out: Path | str, *, 
     out = Path(out)
     world = joint_positions(clip_world(spec, clip))
     h = body_scale(spec)
+    world = standing(world, h)
     count = clip.frames
     if layout == "a":
         picks = np.linspace(0, count - 1, frames).round().astype(int)

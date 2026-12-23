@@ -72,7 +72,17 @@ def load_rig(rig: str) -> ArticulationSpec:
 
 
 def model_sampler(run: Path, device: str = "cuda", cfg: float = 3.0):
-    """Sample an unmodified clip from a trained T2 run."""
+    """Sample an unmodified clip from a trained T2 run, or from the bundle a release holds (22 December: the product took only a
+    training folder with its cache, which nobody but its maker has)."""
+    if (Path(run) / "model.safetensors").exists():
+        from .portable import Sampler
+
+        bundle = Sampler(Path(run), device)
+
+        def from_bundle(spec: ArticulationSpec, prompt: str, seed: int, action: str = "", props: list[dict] | None = None) -> MotionClip:
+            return bundle.sample_batch([dict(spec=spec, prompt=prompt, seed=seed, props=props, loop=False)], cfg)[0]
+
+        return from_bundle
     from .core_body import sample_clips
     from .train import load_generator
 
