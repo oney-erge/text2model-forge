@@ -52,20 +52,22 @@ def ages(life: Life) -> list[float]:
 
 def _course(way: str, lean: float, x, y, reach: float):
     """A way through the picture: how far every point is along it and aside of it in metres, where it points there,
-    after how many metres along and aside the same place comes again, and where it begins. A straight way never comes
-    back and has no beginning."""
+    after how many metres along and aside the same place comes again, where it begins, and how much room a whirl has
+    there as a share of its room at the rim. A straight way never comes back and has no beginning."""
     if way in STRAIGHT:
         angle = math.radians(STRAIGHT[way] + lean)
         ahead = math.sin(angle), math.cos(angle)
-        return x * ahead[0] + y * ahead[1], x * ahead[1] - y * ahead[0], ahead, (None, None), -math.inf
+        return x * ahead[0] + y * ahead[1], x * ahead[1] - y * ahead[0], ahead, (None, None), -math.inf, 1.0
     far = np.maximum(np.hypot(x, y), 1e-9)
     # Metres along the rim of the effect, to the right from its top.
     rim = np.arctan2(x, y) * reach
+    # All ways around the middle or through it meet there. The nearer to it, the shorter is the same share of a turn.
+    room = np.minimum(far / reach, 1.0)
     if way in FROM_THE_MIDDLE:
         sign, begins = FROM_THE_MIDDLE[way]
-        return sign * far, rim, (sign * x / far, sign * y / far), (None, WHOLE * reach), begins
+        return sign * far, rim, (sign * x / far, sign * y / far), (None, WHOLE * reach), begins, room
     sign = AROUND[way]
-    return sign * rim, -sign * far, (sign * y / far, -sign * x / far), (WHOLE * reach, None), -math.inf
+    return sign * rim, -sign * far, (sign * y / far, -sign * x / far), (WHOLE * reach, None), -math.inf, room
 
 
 def _gone(age: float, loop: bool, drag: float) -> float:
@@ -77,9 +79,10 @@ def _whirls(flow, at: int, life: Life, course, span: dict, seed: int, age: float
     """How far the whirls of a flow move the matter at every place, in metres to the right and up.
 
     The whirls are waves that travel along the way at the speed of the flow. Matter moves along their crests, so it is
-    hardly pressed together or torn apart. Nothing moves at the source, where the way begins. In a loop every wave
+    hardly pressed together or torn apart. Nothing moves at the source, where the way begins, and a whirl moves the
+    matter by a share of its own size, so nothing moves in the middle of a way around it either. In a loop every wave
     passes a whole number of times, so the last frame leads back into the first."""
-    along, aside, ahead, again, _ = course
+    along, aside, ahead, again, _, room = course
     eddy = settings.get("effects.eddy") * 2 * span["reach"]
     # A whirl is drawn out along the way it travels. A way that comes back holds a whole number of whirls.
     length = [around / max(1, round(around / size)) if around else size for around, size in zip(again, (eddy * settings.get("effects.stretch"), eddy))]
@@ -98,7 +101,7 @@ def _whirls(flow, at: int, life: Life, course, span: dict, seed: int, age: float
             steep += strength ** 2 * ((m / length[0]) ** 2 + (n / length[1]) ** 2) / 2
     low, high = span[flow.to]
     free = 1.0 if again[0] else np.clip((along - low) / max(1e-9, high - low), 0, 1)
-    reach = free * settings.get("effects.bend") * eddy / math.sqrt(steep)
+    reach = free * room * settings.get("effects.bend") * eddy / math.sqrt(steep)
     return reach * (push_along * ahead[0] + push_aside * ahead[1]), reach * (push_along * ahead[1] - push_aside * ahead[0])
 
 
@@ -175,7 +178,7 @@ def shown(picture: Image.Image, metres: float, life: Life, moments: list[float],
         at_x, at_y, there, light = x, y, np.ones_like(x), 1.0
         # Back along everything that moved the whole effect, to where this matter is in the drawing.
         for _, drift in kinds["drift"]:
-            along, _, ahead, _, begins = _course(drift.to, lean, at_x, at_y, reach)
+            along, _, ahead, _, begins, _ = _course(drift.to, lean, at_x, at_y, reach)
             # Nothing comes from before the beginning of a way: what leaves the middle leaves it empty.
             there = there * (along - drift.metres * way >= begins)
             at_x, at_y = at_x - drift.metres * way * ahead[0], at_y - drift.metres * way * ahead[1]

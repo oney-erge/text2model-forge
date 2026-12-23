@@ -306,7 +306,7 @@ The two numbers after the part are the seconds it lives and its frames a second.
 
 | Motion | Meaning |
 | --- | --- |
-| `flow DIRECTION SPEED` | Its matter streams that way at so many metres a second, and its shape stays where it is. Whirls travel along it and bend it, more the further they are from where the flow begins: the foot of a flame stands still and its tips lick. |
+| `flow DIRECTION SPEED` | Its matter streams that way at so many metres a second, and its shape stays where it is. Whirls travel along it and bend it, more the further they are from where the flow begins: the foot of a flame stands still and its tips lick. The middle of a flow around it or to it stays as well. |
 | `drift DIRECTION METRES` | The whole of it travels that far over its life, as smoke rises. `drift out` lets a ring run outwards at its own thickness and leaves the middle empty. |
 | `grow FROM TO` | Its size at the start and at the end of its life, as shares of the size it was drawn at |
 | `spin DEGREES` | It turns about its middle by so many degrees a second, to the right if the number is positive |

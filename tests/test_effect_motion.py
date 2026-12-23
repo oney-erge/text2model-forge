@@ -144,6 +144,10 @@ def test_a_flow_bends_the_shape_from_its_source_on_and_keeps_its_matter():
     disc = moments("1 8", [0.5])[0]
     assert np.abs(out - disc)[66:74, 66:74].max() < 0.02 and np.abs(out - disc).max() > 0.2
     assert np.abs(moments("1 8 flow clockwise 0.5", [0.2])[0] - disc).max() > 0.2
+    # All ways around the middle or to it meet there, so a whirl has no room in the middle and what stands on it stays.
+    for way in ("clockwise", "in"):
+        around = np.abs(moments(f"1 8 flow {way} 0.5", [0.6], bar)[0] - still)
+        assert around[64:70].max() < 0.2 and around.max() > 0.25, way
     # Another seed gives other whirls, and the same seed the same ones.
     assert np.array_equal(moments("1 8 flow up 0.5", [0.2], bar, seed=7)[0], moments("1 8 flow up 0.5", [0.2], bar, seed=7)[0])
     assert np.abs(moments("1 8 flow up 0.5", [0.2], bar, seed=7)[0] - early).max() > 0.2
