@@ -31,19 +31,24 @@ def figure(tmp_path_factory):
     return path, vertices, faces, sample, vertices[:, 0] < -0.4
 
 
-def models(figure, *, boxed=range(F.VIEWS), wrong=(), blind=False):
+def models(figure, *, boxed=range(F.VIEWS), wrong=(), blind=False, named=None, asked=None):
     """A picture model and a segmenter that see the blade where it is drawn. ``boxed``: the first views it is boxed in; ``wrong``: first
-    views whose mask is the body; ``blind``: every second look marks the body."""
+    views whose mask is the body; ``blind``: every second look marks the body; ``named``: the only word it knows the blade by."""
     _, vertices, faces, sample, blade = figure
     points = sample(200_000)[0]
     centre, scale = F.frame(points)
-    turn = {"k": -1}
+    views, places = {}, {}
 
     def ask(picture, item):
-        turn["k"] += 1
-        k = turn["k"] % F.VIEWS
+        k = views.setdefault(picture.tobytes(), len(views))
+        if asked is not None:
+            asked.append(item)
+        if named is not None and item != named:
+            return None
         u, v, _ = F.project(points[points[:, 0] < -0.4], 2 * np.pi * k / F.VIEWS, 0.0, centre, scale)
-        return [1000 * u.min(), 1000 * v.min(), 1000 * u.max(), 1000 * v.max()] if k in boxed else None
+        box = [1000 * u.min(), 1000 * v.min(), 1000 * u.max(), 1000 * v.max()]
+        places[round(sum(box), 3)] = k
+        return box if k in boxed else None
 
     def mask(picture, box):
         size = picture.shape[0]
@@ -52,7 +57,8 @@ def models(figure, *, boxed=range(F.VIEWS), wrong=(), blind=False):
         ink = (picture != 245).any(axis=2)
         out[y1:y2 + 1, x1:x2 + 1] = ink[y1:y2 + 1, x1:x2 + 1]
         first = size == F.SIZE
-        return ink & ~out if (first and turn["k"] % F.VIEWS in wrong) or (not first and blind) else out
+        k = places.get(round(sum(1000 * v / size for v in box), 3))
+        return ink & ~out if (first and k in wrong) or (not first and blind) else out
 
     return ask, mask
 
@@ -111,3 +117,51 @@ def test_the_files_are_what_the_rig_reads(figure, tmp_path, monkeypatch) -> None
     found = welds.read_found(tmp_path / "out/held_items.npz")
     assert found["names"] == ["longsword"] and (found["labels"][blade] == 1).mean() > 0.95 and np.ptp(found["points"][:, 2]) == pytest.approx(1.8, abs=0.01)
     assert json.loads((tmp_path / "out/held_items.json").read_text(encoding="utf-8"))["items"]["longsword"]["verdict"] == "found"
+
+
+def test_the_other_half_is_found_when_the_segmenter_is_asked_for_the_whole_thing(figure) -> None:
+    # 23 December: two of three shields came out by half, because a box round the found half cannot reach the rest.
+    _, vertices, faces, sample, blade = figure
+    ask, plain = models(figure)
+    points = sample(600_000)[0]
+    middle, wide = F.frame(points)
+    top = float(np.median(vertices[blade][:, 2]))
+
+    def half(picture, box):                                               # every mask stops at the blade's middle
+        out = plain(picture, box)
+        size = picture.shape[0]
+        centre, scale = F.frame(sample(200_000)[0]) if size == F.SIZE else (middle, wide)
+        cut = int(F.project(np.array([[0.0, 0.0, top]]), 0.0, 0.0, centre, scale)[1][0] * size)
+        out[cut:] = False
+        return out
+
+    share = lambda mask: (F.find(vertices, faces, sample, ["longsword"], ask, mask, log=lambda _: None)[0][blade] == 1).mean()      # noqa: E731
+    assert share(half) < 0.7
+
+    def whole(picture, spots):
+        size = picture.shape[0]
+        ink = (picture != 245).any(axis=2)
+        x, y = np.array(spots).T.astype(int)
+        far = np.ones((size, size), bool)
+        far[:, max(0, x.min() - 60):x.max() + 60] = False
+        return [(ink & ~far, 0.95), (ink, 0.99), (ink & ~far, 0.5)]        # the thing, the whole figure (too large to be it), one it is not sure of
+
+    def both(picture, box):
+        x1, x2 = box[0], box[2]
+        return plain(picture, [x1, 0, x2, picture.shape[0]]) if picture.shape[0] == F.LOOK_SIZE else half(picture, box)
+
+    both.whole = whole
+    labels, report = F.find(vertices, faces, sample, ["longsword"], ask, both, log=lambda _: None)
+    assert (labels[blade] == 1).mean() > 0.9 and (labels[~blade] == 1).mean() < 0.05, report
+
+
+def test_an_item_that_came_out_as_another_thing_is_asked_for_by_its_kind(figure) -> None:
+    _, vertices, faces, sample, blade = figure
+    asked: list[str] = []
+    labels, report = F.find(vertices, faces, sample, ["spiked mace"], *models(figure, named="weapon", asked=asked), log=lambda _: None)
+    assert asked == ["spiked mace"] * 8 + ["weapon"] * 8
+    assert report["spiked mace"]["verdict"] == "found" and (labels[blade] == 1).mean() > 0.95
+    asked.clear()
+    F.find(vertices, faces, sample, ["spiked mace"], *models(figure, asked=asked), log=lambda _: None)
+    assert asked == ["spiked mace"] * 8                                   # seen well enough: nobody asks twice
+    assert F.kind_of("round wooden shield") == "shield"

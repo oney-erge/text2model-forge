@@ -7,7 +7,11 @@ A picture model knows a sword when it sees one, so this asks one:
 1. draw the character from eight sides and have the local vision model box each item the brief names;
 2. turn each box into a pixel mask with a segmenter (SAM 2.1, Apache-2.0) and carry the masks back to the surface: a vertex is the item when at
    least two views, and half of those that see it, say so;
-3. look again from twelve new angles, box the first answer's own outline, and let those masks vote in its place.
+3. give the segmenter points on what was found and ask for the whole thing they lie on, from twenty angles: a shield seen from the front came
+   out by half, and a box round that half cannot reach the rest (23 December: 34 of 37 characters right in place of 31, none lost);
+4. look again from twelve new angles, box the answer's own outline, and let those masks vote in its place.
+
+An item seen from fewer than three sides is asked for once more by its kind: the drawing may hold an axe where the brief said mace.
 
 Each item comes back ``found``, ``not sure`` or ``nothing held``. Only found items are written for the rig. The rule for that was fixed on 21
 December, before the characters it is tested on were made (docs/design/useful-models.md, section 6).
@@ -36,6 +40,8 @@ NEAR = 0.01                             # a vertex this close (of the picture's 
 SHARE, FEWEST = 0.5, 2                  # of the views that see a vertex, and at least so many, for it to be the item
 ROUNDS = 3                              # of majority over mesh edges, to tidy the edge
 SMALLEST_LOOK = 20                      # vertices of the first answer an angle must see to vote
+WHOLE_HOLDS, WHOLE_LARGEST, WHOLE_SURE, WHOLE_LOOKS = 0.8, 1 / 3, 0.80, 3      # a mask of the whole: of the part shown, of the character's
+#                                                                              # picture, how sure the segmenter is, and in how many pictures
 
 
 def verdict(boxed: int, looks: int, agreement: float, share: float) -> str:
@@ -161,6 +167,15 @@ def masker(weights: Path, device: str):
             out = model(**{k: (v.to(device) if hasattr(v, "to") else v) for k, v in inputs.items()}, multimask_output=False)
         return np.asarray(processor.post_process_masks(out.pred_masks.cpu(), inputs["original_sizes"])[0]).reshape(-1, *image.shape[:2])[0].astype(bool)
 
+    def whole(image: np.ndarray, points: list[list[float]]) -> list[tuple[np.ndarray, float]]:
+        """The things all ``points`` may lie on, each with how sure the segmenter is of it."""
+        inputs = processor(images=image, input_points=[[points]], input_labels=[[[1] * len(points)]], return_tensors="pt")
+        with torch.no_grad():
+            out = model(**{k: (v.to(device) if hasattr(v, "to") else v) for k, v in inputs.items()}, multimask_output=True)
+        found = np.asarray(processor.post_process_masks(out.pred_masks.cpu(), inputs["original_sizes"])[0]).reshape(-1, *image.shape[:2]).astype(bool)
+        return list(zip(found, out.iou_scores.float().cpu().numpy().reshape(-1).tolist()))
+
+    mask.whole = whole
     return mask
 
 
@@ -189,6 +204,43 @@ def vote(seen: np.ndarray, hit: np.ndarray, links, spread: int) -> np.ndarray:
     return label
 
 
+def spread_points(x: np.ndarray, y: np.ndarray, rng, count: int = 5) -> list[list[float]]:
+    """``count`` points of a patch of pixels, far from each other and drawn in from its rim."""
+    chosen = [int(rng.integers(len(x)))]
+    for _ in range(count - 1):
+        chosen.append(int(np.min([np.hypot(x - x[k], y - y[k]) for k in chosen], axis=0).argmax()))
+    out = []
+    for k in chosen:
+        near = np.argsort(np.hypot(x - x[k], y - y[k]))[:max(20, len(x) // 12)]
+        out.append([float(np.median(x[near])), float(np.median(y[near]))])
+    return out
+
+
+def grown(vertices, dense, first: np.ndarray, whole, links, middle, wide) -> np.ndarray:
+    """The first answer with the rest of the thing it lies on."""
+    from scipy import ndimage
+
+    seen, hit, used, rng = np.zeros(len(vertices)), np.zeros(len(vertices)), 0, np.random.default_rng(0)
+    for azimuth, elevation in LOOKS + [(2 * math.pi * k / VIEWS, 0.0) for k in range(VIEWS)]:
+        x, y, visible = seen_at(vertices, dense[0], azimuth, elevation, middle, wide, LOOK_SIZE)
+        shown = first & visible
+        if shown.sum() < 2 * SMALLEST_LOOK:
+            continue
+        image = draw(*dense, azimuth, elevation, middle, wide, LOOK_SIZE)
+        body = ndimage.binary_closing(image.min(axis=-1) < 240, iterations=2).sum()
+        fit = [(sure, mask) for mask, sure in whole(image, spread_points(x[shown], y[shown], rng))
+               if sure >= WHOLE_SURE and mask[y[shown], x[shown]].mean() >= WHOLE_HOLDS and mask.sum() <= WHOLE_LARGEST * body]
+        if fit:
+            used += 1
+            seen += visible
+            hit += visible & ndimage.binary_dilation(max(fit, key=lambda pair: pair[0])[1], iterations=1)[y, x]
+    return first | vote(seen, hit, links, spread=8) if used >= WHOLE_LOOKS else first
+
+
+def kind_of(item: str) -> str:
+    return "shield" if "shield" in item.lower() else "weapon"
+
+
 def find(vertices, faces, sample, items: list[str], ask, mask, *, log=print) -> tuple[np.ndarray, dict]:
     """Labels (0 body, k item k; found items only) and what was seen of each item."""
     from scipy import ndimage
@@ -202,8 +254,10 @@ def find(vertices, faces, sample, items: list[str], ask, mask, *, log=print) -> 
     for number, item in enumerate(items, 1):
         started = time.monotonic()
         seen, hit, boxed = np.zeros(len(vertices)), np.zeros(len(vertices)), 0
-        for k, picture in enumerate(pictures):
-            box = ask(picture, item)
+        boxes = [ask(picture, item) for picture in pictures]
+        if sum(box is not None for box in boxes) < 3 and kind_of(item) != item.lower():
+            boxes = [box if box is not None else ask(picture, kind_of(item)) for box, picture in zip(boxes, pictures)]
+        for k, (picture, box) in enumerate(zip(pictures, boxes)):
             if box is None:
                 continue
             boxed += 1
@@ -212,6 +266,8 @@ def find(vertices, faces, sample, items: list[str], ask, mask, *, log=print) -> 
             seen += visible
             hit += visible & inside[y, x]
         first = vote(seen, hit, links, spread=5) if boxed else np.zeros(len(vertices), bool)
+        if hasattr(mask, "whole") and first.sum() >= SMALLEST_LOOK:
+            first = grown(vertices, dense, first, mask.whole, links, middle, wide)
         seen, hit, looks = np.zeros(len(vertices)), np.zeros(len(vertices)), 0
         for azimuth, elevation in LOOKS if first.sum() >= SMALLEST_LOOK else ():
             x, y, visible = seen_at(vertices, dense[0], azimuth, elevation, middle, wide, LOOK_SIZE)
