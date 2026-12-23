@@ -115,3 +115,21 @@ def test_the_product_samples_a_release_bundle_as_it_does_a_training_run(tmp_path
     sample = make_motion.model_sampler(tmp_path, "cpu")
     assert sample("a rig", "A person waves.", 7, "wave", [{"category": "sword"}]) == "a clip"
     assert asked == [(tmp_path, "cpu"), ("A person waves.", 7, [{"category": "sword"}], 3.0)]
+
+
+def test_a_bundle_animates_from_the_model_alone_whatever_lies_on_this_machine(monkeypatch) -> None:
+    # 23 December: on the machine that made it, the stand-alone command quietly answered with stored captures.
+    from forge_motion import direct as D
+    from forge_motion.portable import Sampler
+    from text2model_forge.articulation.motion import MotionClip
+    from text2model_forge.learn.synth.rigs import make_rig
+
+    spec, asked = make_rig("humanoid", seed=4), []
+    bundle = Sampler.__new__(Sampler)
+    bundle._reader = type("Reader", (), {"ask": staticmethod(lambda *a: {})})
+    bundle.sample_batch = lambda requests, cfg=3.0: [asked.append(r["prompt"]) or MotionClip.rest(r["spec"], 120) for r in requests]
+    monkeypatch.setattr(D, "read_request", lambda text, family, ask, holding=(): [D.Step("walk_forward"), D.Step("wave", meanwhile="punch")])
+    monkeypatch.setattr(D, "captured_rows", lambda: (_ for _ in ()).throw(AssertionError("the stored captures were read")))
+    monkeypatch.setattr(D, "score", lambda spec, family, action, clip: {"pass": True, "rule": "x"})
+    made = bundle.direct(spec, "walk and wave")
+    assert asked and {step.get("source") for step in made["steps"] if step["made"]} <= {"model"}

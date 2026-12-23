@@ -4,6 +4,10 @@ T2 could be asked only about the Forge's own skeleton format, so nobody else cou
 glTF) or a BVH file, stood upright facing the way the training data faces, with its bones named by the roles the model knows. The
 clip then goes back into the same file: a GLB keeps its mesh, skin and materials and gains one animation; a BVH is written anew.
 
+An artist's bones each point their own way at rest; every skeleton T2 and T3 were trained on has bones aligned with the world. So
+the models see an aligned skeleton, and each bone's own direction is put back on the way out (23 December: read as they lay in the
+file, a hand's turn meant another movement on every rig).
+
 Only the standard library and numpy: no Blender, no engine."""
 from __future__ import annotations
 
@@ -32,6 +36,7 @@ class OwnSkeleton:
     scale: float
     shift: np.ndarray
     names: dict[str, str]                           # joint -> the bone's name in the file
+    rest: np.ndarray                                # (J, 3, 3) each bone's rotation at rest in the file's world, in spec order
     gltf: dict | None = None
     binary: bytes = b""
     nodes: dict[str, int] = field(default_factory=dict)        # joint -> node number
@@ -65,8 +70,9 @@ def _upright(places: np.ndarray, roles: list[str | None], up: np.ndarray, family
     return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]) @ base
 
 
-def _build(ids: list[str], parents: list[int], rotations: np.ndarray, places: np.ndarray, *, digest: str, family: str,
+def _build(ids: list[str], parents: list[int], places: np.ndarray, *, digest: str, family: str,
            up: np.ndarray, roles: dict[str, str] | None) -> tuple[ArticulationSpec, np.ndarray, float, np.ndarray]:
+    """The aligned spec, and the way from the file's world to it."""
     found = _roles(ids, roles)
     if family == "humanoid":
         missing = [role for role in NEEDED if role not in found]
@@ -81,14 +87,12 @@ def _build(ids: list[str], parents: list[int], rotations: np.ndarray, places: np
     root = parents.index(-1)
     shift = np.array([-stood[root, 0], -stood[root, 1], -stood[:, 2].min()])
     stood = stood + shift
-    world = turn @ rotations
     joints = []
     for n, name in enumerate(ids):
         parent = parents[n]
-        local = world[n] if parent < 0 else world[parent].T @ world[n]
-        offset = stood[n] if parent < 0 else world[parent].T @ (stood[n] - stood[parent])
+        offset = stood[n] if parent < 0 else stood[n] - stood[parent]
         joints.append(Joint(joint_id=name, parent_id=None if parent < 0 else ids[parent], kind="ball", semantic=found[n],
-                            translation=tuple(map(float, offset)), rotation_xyzw=tuple(map(float, matrix_to_quat(local[None])[0])), confidence=1.0))
+                            translation=tuple(map(float, offset)), rotation_xyzw=(0.0, 0.0, 0.0, 1.0), confidence=1.0))
     spec = ArticulationSpec(source_sha256=digest, family=family, coordinate_system="right-handed z-up, facing -y", joints=joints)
     return spec, turn, scale, shift
 
@@ -180,9 +184,9 @@ def _from_gltf(path: Path, family: str, roles: dict[str, str] | None) -> OwnSkel
         ids.append(name)
     places = np.array([worlds[n][:3, 3] for n in order])
     rotations = np.array([_turn_of(worlds[n]) for n in order])
-    spec, turn, scale, shift = _build(ids, [order.index(above(n)) if above(n) is not None else -1 for n in order], rotations, places,
+    spec, turn, scale, shift = _build(ids, [order.index(above(n)) if above(n) is not None else -1 for n in order], places,
                                       digest=hashlib.sha256(path.read_bytes()).hexdigest(), family=family, up=np.array([0.0, 1.0, 0.0]), roles=roles)
-    return OwnSkeleton(spec, turn, scale, shift, dict(zip(ids, ids)), gltf, binary, dict(zip(ids, order)), parents)
+    return OwnSkeleton(spec, turn, scale, shift, dict(zip(ids, ids)), rotations, gltf, binary, dict(zip(ids, order)), parents)
 
 
 def _from_bvh(path: Path, family: str, roles: dict[str, str] | None) -> OwnSkeleton:
@@ -195,9 +199,9 @@ def _from_bvh(path: Path, family: str, roles: dict[str, str] | None) -> OwnSkele
     spread = np.ptp(world[:, :3, 3], axis=0)
     up = np.array([0.0, 0.0, 1.0]) if spread[2] > 1.3 * spread[1] else np.array([0.0, 1.0, 0.0])
     given = {joint: (roles or {}).get(names[joint]) for joint in ids if (roles or {}).get(names[joint])}
-    spec, turn, scale, shift = _build(ids, [ids.index(j.parent_id) if j.parent_id else -1 for j in read.spec.joints], world[:, :3, :3], world[:, :3, 3],
+    spec, turn, scale, shift = _build(ids, [ids.index(j.parent_id) if j.parent_id else -1 for j in read.spec.joints], world[:, :3, 3],
                                       digest=read.spec.source_sha256, family=family, up=up, roles=given)
-    return OwnSkeleton(spec, turn, scale, shift, names)
+    return OwnSkeleton(spec, turn, scale, shift, names, world[:, :3, :3])
 
 
 def load_skeleton(path: Path | str, *, family: str = "humanoid", roles: dict[str, str] | None = None) -> OwnSkeleton:
@@ -210,7 +214,7 @@ def load_skeleton(path: Path | str, *, family: str = "humanoid", roles: dict[str
         return _from_bvh(path, family, roles)
     if kind == ".json":
         spec = ArticulationSpec.model_validate_json(path.read_text(encoding="utf-8"))
-        return OwnSkeleton(spec, np.eye(3), 1.0, np.zeros(3), {j.joint_id: j.joint_id for j in spec.joints})
+        return OwnSkeleton(spec, np.eye(3), 1.0, np.zeros(3), {j.joint_id: j.joint_id for j in spec.joints}, rest_world(spec)[:, :3, :3])
     raise ValueError(f"{path.suffix or 'a file without an ending'} is not read; use .glb, .gltf, .bvh or .json (from FBX: Blender exports all of these)")
 
 
@@ -218,12 +222,11 @@ def load_skeleton(path: Path | str, *, family: str = "humanoid", roles: dict[str
 def _clip_from_world(own: OwnSkeleton, turns: np.ndarray, tops: np.ndarray, fps: float, name: str) -> MotionClip:
     """A clip from every joint's rotation (T, J, 3, 3) and the top joint's place (T, 3) in the file's world."""
     index = {joint.joint_id: n for n, joint in enumerate(own.spec.joints)}
-    world, rest = own.turn @ turns, rest_world(own.spec)
+    world, rest = own.turn @ turns @ np.swapaxes(own.rest, -1, -2) @ own.turn.T, rest_world(own.spec)      # each bone's turn since rest
     local = np.empty_like(world)
     root = next(n for n, joint in enumerate(own.spec.joints) if joint.parent_id is None)
     for n, joint in enumerate(own.spec.joints):
-        bind = quat_to_matrix(np.array(joint.rotation_xyzw))
-        above = bind if joint.parent_id is None else world[:, index[joint.parent_id]] @ bind
+        above = np.eye(3) if joint.parent_id is None else world[:, index[joint.parent_id]]
         local[:, n] = np.swapaxes(np.broadcast_to(above, world[:, n].shape), -1, -2) @ world[:, n]
     travel = tops @ own.turn.T * own.scale + own.shift - rest[root, :3, 3]
     return MotionClip(fps=fps, joint_ids=[joint.joint_id for joint in own.spec.joints], rotations=matrix_to_quat(local), root_translation=travel, name=name)
@@ -326,7 +329,7 @@ def add_animation(own: OwnSkeleton, clip: MotionClip, path: Path | str, *, name:
     data = bytearray(own.binary)
     world = clip_world(own.spec, clip)
     back = own.turn.T
-    turned = back @ world[..., :3, :3]                              # each joint's rotation in the file's world
+    turned = back @ world[..., :3, :3] @ own.turn @ own.rest        # each bone's rotation in the file's world, its own direction put back
     places = ((world[..., :3, 3] - own.shift) / own.scale) @ own.turn
     index = {joint.joint_id: n for n, joint in enumerate(own.spec.joints)}
     worlds = _node_worlds(own.gltf, own.parents)

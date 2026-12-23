@@ -122,7 +122,7 @@ class Sampler:
                 made.update({(sentence, k): clip for k, clip in zip(numbers, clips)})
             return made[key]
 
-        return D.direct(spec, steps, sample=sample, references={}, seed=seed)
+        return D.direct(spec, steps, sample=sample, references={}, seed=seed, captured=False)
 
 
 def skeleton_glb(spec: ArticulationSpec, clip: MotionClip, path: Path) -> None:

@@ -25,7 +25,12 @@ def _bone(name: str) -> str:
     return MIXAMO_LIKE.get(name) or ({"l": "Left", "r": "Right"}.get(side, "") + parts[part] if part in parts else name)
 
 
-def _glb(path: Path, *, scale: float = 0.01, turned: bool = True, between: bool = True, matrix: bool = False):
+def _own_way(n: int) -> np.ndarray:
+    q = np.random.default_rng(n).normal(size=4)
+    return quat_to_matrix(q / np.linalg.norm(q))
+
+
+def _glb(path: Path, *, scale: float = 0.01, turned: bool = True, between: bool = True, matrix: bool = False, own_ways: bool = True):
     """A character as artists export it: centimetres under a scaled and turned armature, a helper node between two bones."""
     spec = make_rig("humanoid", seed=4)
     world, names = rest_world(spec), [_bone(j.semantic or j.joint_id) for j in spec.joints]
@@ -36,7 +41,7 @@ def _glb(path: Path, *, scale: float = 0.01, turned: bool = True, between: bool 
     ids = [j.joint_id for j in spec.joints]
     turns, spots = [], []
     for n, joint in enumerate(spec.joints):
-        turns.append(TO_FILE @ world[n, :3, :3])
+        turns.append(TO_FILE @ world[n, :3, :3] @ (_own_way(n) if own_ways else np.eye(3)))
         spots.append(TO_FILE @ world[n, :3, 3])
     for n, joint in enumerate(spec.joints):
         parent = ids.index(joint.parent_id) if joint.parent_id else None
@@ -102,7 +107,7 @@ def _moving(spec) -> MotionClip:
     return MotionClip(fps=30, joint_ids=[j.joint_id for j in spec.joints], rotations=turns, root_translation=np.cumsum(rng.normal(size=(20, 3)) * 0.02, axis=0))
 
 
-@pytest.mark.parametrize("odd", [{}, {"between": False, "turned": False, "scale": 1.0}, {"matrix": True}])
+@pytest.mark.parametrize("odd", [{}, {"between": False, "turned": False, "scale": 1.0}, {"matrix": True}, {"own_ways": False}])
 def test_a_character_file_comes_back_moving_as_the_clip_says(tmp_path, odd) -> None:
     truth, names = _glb(tmp_path / "me.glb", **odd)
     own = load_skeleton(tmp_path / "me.glb")
@@ -110,6 +115,7 @@ def test_a_character_file_comes_back_moving_as_the_clip_says(tmp_path, odd) -> N
     order = [names.index(j.joint_id) for j in own.spec.joints]
     assert np.abs((rest - rest.mean(0)) - (same[order] - same[order].mean(0))).max() < 1e-5        # upright, same size, facing the same way
     assert rest[:, 2].min() == pytest.approx(0.0, abs=1e-9)
+    assert all(j.rotation_xyzw == (0.0, 0.0, 0.0, 1.0) for j in own.spec.joints)                    # as every skeleton the models were trained on
     clip = _moving(own.spec)
     add_animation(own, clip, tmp_path / "moved.glb", name="dance")
     played = _played(tmp_path / "moved.glb", "dance")
@@ -177,3 +183,15 @@ def test_the_motion_of_a_bvh_is_read_with_its_skeleton(tmp_path) -> None:
     order = [next(n for n, j in enumerate(own.spec.joints) if own.names[j.joint_id] == name) for name in names]
     a = a[:, order] / np.ptp(rest_world(own.spec)[:, 2, 3]) * np.ptp(rest_world(spec)[:, 2, 3])
     assert np.abs((a - a[:1, :1]) - (b - b[:1, :1])).max() < 2e-3
+
+
+def test_the_same_clip_moves_two_files_alike_whichever_way_their_bones_point(tmp_path) -> None:
+    # What the model says must not depend on how an artist turned the bones: before, each rig read its rotations differently.
+    places = []
+    for name, own_ways in (("aligned", False), ("artist", True)):
+        _glb(tmp_path / f"{name}.glb", own_ways=own_ways)
+        own = load_skeleton(tmp_path / f"{name}.glb")
+        add_animation(own, _moving(own.spec), tmp_path / f"{name}-moved.glb", name="dance")
+        played = _played(tmp_path / f"{name}-moved.glb", "dance")
+        places.append(np.stack([played[joint.joint_id] for joint in own.spec.joints], axis=1))
+    assert np.abs(places[0] - places[1]).max() < 1e-4

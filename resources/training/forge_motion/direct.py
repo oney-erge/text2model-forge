@@ -341,13 +341,13 @@ def captured_rows() -> list[dict]:
 
 
 def arm_part(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.random.Generator, on_rig: dict, sample=None,
-             critic=None) -> tuple[MotionClip | None, dict]:
+             critic=None, captured: bool = True) -> tuple[MotionClip | None, dict]:
     """The clip whose arms do ``step.meanwhile``, trimmed to the action, and where it came from; None with the reason where no source's
     arms show the action on a still body (a sword swing lives in the trunk) or the body has no arms."""
     if not arm_chains(spec):
         return None, {"why": "the body has no arms"}
     for option in candidates(spec, Step(step.meanwhile, 1, step.holding, step.style), references=references, rng=rng, on_rig=on_rig,
-                             sample=sample, critic=critic):
+                             sample=sample, critic=critic, captured=captured):
         part = active_part(spec, option.clip)
         if score(spec, spec.family, step.meanwhile, arms_alone(spec, part))["pass"] is not False:      # passes, or no rule reads the action
             return part, {"source": option.how.get("source")}
@@ -370,7 +370,7 @@ def end_pose_cost(spec: ArticulationSpec, before: MotionClip | None, part: Motio
 
 
 def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.random.Generator, on_rig: dict, sample=None,
-               per_source: int = 3, critic=None) -> list[Candidate]:
+               per_source: int = 3, critic=None, captured: bool = True) -> list[Candidate]:
     """Clips that pass the step's rule (or the generator's checks where no rule reads the action), from every source."""
     family, out = spec.family, []
     rule_ok = lambda clip: score(spec, family, step.action, clip)["pass"] is not False      # noqa: E731
@@ -396,7 +396,7 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
                     break
         if kept is not None:
             out.append(Candidate(kept, {"source": "library", "recipe": recipe.key + (" on the spot" if on_the_spot else ""), "credit": "Mesh2Motion (CC0)"}, penalty))
-    if family == "humanoid" and step.action in CAPTURED_ACTIONS:
+    if captured and family == "humanoid" and step.action in CAPTURED_ACTIONS:
         from .manifest import _load_window, data_root, retarget_window
 
         adverb = T.STYLES[step.style][1] if step.style in T.STYLES else ""
@@ -582,9 +582,10 @@ def roughness(spec: ArticulationSpec, before: MotionClip | None, part: MotionCli
 
 
 def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references: dict | None = None, seed: int = 0,
-           critic=None) -> dict[str, Any]:
+           critic=None, captured: bool = True) -> dict[str, Any]:
     """The joined clip and what happened at each step. ``sample(spec, sentence, seed)`` is the trained model. For each step every
-    source offers clips that pass the step's rule, and the one that continues best from where the last step ended is taken."""
+    source offers clips that pass the step's rule, and the one that continues best from where the last step ended is taken.
+    ``captured`` False leaves out the stored captures: a person who has only the model's bundle has none of them."""
     family = spec.family
     references = references if references is not None else library_references(family)
     rng = np.random.default_rng(seed)
@@ -592,14 +593,14 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
     for step in steps:
         options, arm, arm_how, asked_times = [], None, {}, step.times
         if step.meanwhile:
-            arm, arm_how = arm_part(spec, step, references=references, rng=rng, on_rig=on_rig, sample=sample, critic=critic)
+            arm, arm_how = arm_part(spec, step, references=references, rng=rng, on_rig=on_rig, sample=sample, critic=critic, captured=captured)
             if arm is not None and step.action in LOOPS:          # the repeating action runs as long as the arm needs
                 need = math.ceil((arm.frames / arm.fps + 2 * LEAD_S) / LOOP_S.get(step.action, 2.0))
                 step = replace(step, times=max(step.times, need))
         for action, extra in ((step.action, 0.0), (STAND_IN.get(step.action), STAND_IN_PENALTY)):
             if action:                       # the stand-in competes: a clean death beats a fall that spins as it drops
                 for option in candidates(spec, Step(action, step.times, step.holding, step.style, step.direction, way=step.way), references=references, rng=rng,
-                                         on_rig=on_rig, sample=sample, critic=critic):
+                                         on_rig=on_rig, sample=sample, critic=critic, captured=captured):
                     option.penalty += extra
                     option.how["shows"] = action
                     option = the_way_asked(spec, step, option)
