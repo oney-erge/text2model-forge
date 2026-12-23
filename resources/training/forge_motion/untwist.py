@@ -97,3 +97,47 @@ def without_flips(spec: ArticulationSpec, clip: MotionClip) -> tuple[MotionClip,
         rotations[:, order[n]] = matrix_to_quat(np.swapaxes(above, -1, -2) @ turns[:, n])
     return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations, root_translation=clip.root_translation,
                       translations=clip.translations, name=clip.name, source=clip.source, licence=clip.licence), jumps
+
+
+CUT_DEG, CUT_TIMES, CUT_HALF = 60.0, 10.0, 3       # a turn in one frame, how many times its neighbours', and the frames eased each side
+
+
+def _slerp(first: np.ndarray, second: np.ndarray, share: float) -> np.ndarray:
+    dot = float(first @ second)
+    if dot < 0.0:
+        second, dot = -second, -dot
+    angle = float(np.arccos(min(dot, 1.0)))
+    if angle < 1e-6:
+        return first
+    out = (np.sin((1.0 - share) * angle) * first + np.sin(share * angle) * second) / np.sin(angle)
+    return out / np.linalg.norm(out)
+
+
+def without_cuts(clip: MotionClip) -> tuple[MotionClip, int]:
+    """A joint that is thrown round in one frame is carried there over a few, and how many joints were (23 December).
+
+    A sampled motion can hold a cut: a limb is in one pose and in another the next frame (118 of T2's 1,320 people's clips,
+    most of them in dance, learned from the flips of the dance source). The frames ``CUT_HALF`` to each side of the cut are
+    written again between the poses that frame them, so the limb gets there in a fifth of a second. A real turn is
+    never 60 degrees in one frame and ten times what it is around it."""
+    rotations, eased = clip.rotations.copy(), 0
+    last = len(rotations) - 1
+    for n in range(rotations.shape[1]):
+        for _ in range(4):
+            dot = np.abs((rotations[1:, n] * rotations[:-1, n]).sum(axis=-1)).clip(0.0, 1.0)
+            turned = np.degrees(2.0 * np.arccos(dot))
+            if turned.max(initial=0.0) <= CUT_DEG:
+                break
+            frame = int(turned.argmax())
+            near = np.concatenate([turned[max(0, frame - 4):max(0, frame - 1)], turned[frame + 2:frame + 5]])
+            if not len(near) or turned[frame] <= CUT_TIMES * max(float(np.median(near)), 1.0):
+                break
+            begin, end = max(0, frame - CUT_HALF), min(last, frame + CUT_HALF + 1)      # these two frames stay as they are
+            for t in range(begin + 1, end):
+                share = (t - begin) / (end - begin)
+                rotations[t, n] = _slerp(rotations[begin, n], rotations[end, n], share * share * (3.0 - 2.0 * share))
+            eased += 1
+    if not eased:
+        return clip, 0
+    return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations, root_translation=clip.root_translation,
+                      translations=clip.translations, name=clip.name, source=clip.source, licence=clip.licence), eased

@@ -202,13 +202,16 @@ def align_travel(spec: ArticulationSpec, clip: MotionClip, *, window_s: float = 
 
 
 def finish_for_delivery(spec: ArticulationSpec, action: str, clip: MotionClip) -> MotionClip:
-    """What delivery does to a sampled clip before it is checked and handed over: a forward walk's path turned to its
-    facing, feet planted (``ik.plant_feet``), then its shake smoothed away (``movement.settle``, no more than it needs).
+    """What delivery does to a sampled clip before it is checked and handed over: a joint thrown round in one frame is
+    carried there over a few (``untwist.without_cuts``), a forward walk's path is turned to its facing, the feet are
+    planted (``ik.plant_feet``), then its shake is smoothed away (``movement.settle``, no more than it needs).
     Smoothing after planting left 93% of T2's tries moving like real clips; before planting, 87% (21 December)."""
     from text2model_forge.articulation.ik import plant_feet
 
     from .movement import settle
+    from .untwist import without_cuts
 
+    clip, _ = without_cuts(clip)
     if action in ALIGNED:
         clip, _ = align_travel(spec, clip)
     clip, _ = settle(spec, action, plant_feet(clip, spec))

@@ -117,3 +117,28 @@ def test_a_training_window_with_a_thrown_joint_or_a_leap_is_left_out_and_the_oth
     assert [c["clip"] for c in index["clips"]] == ["0", "3"]                                         # a validation window stays as it is
     assert census["left_out"] == 2 and census["by_fault"] == {"jumps": 1, "leaps": 1} and (tmp_path / "new/stats.npz").exists()
 
+
+def test_a_joint_thrown_in_one_frame_is_carried_there_over_a_few_and_a_fast_limb_is_left_alone() -> None:
+    """23 December: 118 of T2's 1,320 people's clips held a cut, an arm raised in one frame and hanging in the next."""
+    from forge_motion.untwist import without_cuts
+
+    spec = make_rig("humanoid", seed=4)
+    names = [j.semantic for j in spec.joints]
+    arm = names.index("lower_arm_l")
+    clip = _swinging(spec, 60)
+    cut = MotionClip(fps=clip.fps, joint_ids=clip.joint_ids, rotations=clip.rotations.copy(), root_translation=clip.root_translation)
+    half = np.radians(150.0) / 2
+    cut.rotations[30:, arm] = quat_multiply(cut.rotations[30:, arm], np.broadcast_to([0.0, np.sin(half), 0.0, np.cos(half)], (30, 4)))
+    turn = lambda c: np.degrees(2 * np.arccos(np.abs((c.rotations[1:, arm] * c.rotations[:-1, arm]).sum(-1)).clip(0, 1)))   # noqa: E731
+    assert turn(cut).max() > 140.0
+    eased, count = without_cuts(cut)
+    assert count == 1 and turn(eased).max() < 45.0
+    assert np.allclose(eased.rotations[:27], cut.rotations[:27]) and np.allclose(eased.rotations[34:], cut.rotations[34:])   # only the frames beside it
+    assert np.allclose(np.delete(eased.rotations, arm, axis=1), np.delete(cut.rotations, arm, axis=1))                           # and only that joint
+    same, none = without_cuts(clip)
+    assert none == 0 and same is clip
+    fast = MotionClip(fps=clip.fps, joint_ids=clip.joint_ids, rotations=clip.rotations.copy(), root_translation=clip.root_translation)
+    for t in range(30, 60):                                                                # the same turn over five frames: a strike
+        part = np.radians(150.0) * min(1.0, (t - 29) / 5.0) / 2
+        fast.rotations[t, arm] = quat_multiply(fast.rotations[t, arm], np.array([0.0, np.sin(part), 0.0, np.cos(part)]))
+    assert without_cuts(fast)[1] == 0
