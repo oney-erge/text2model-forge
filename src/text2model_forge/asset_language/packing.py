@@ -7,6 +7,7 @@ goes. What a program delivers follows from what it says, so no list beside it ha
     sheet lines              sprites.json with its sheets, masks and the portrait
     a kit, a camera, no sheet  one still picture and still.json, which says where every placed thing stands in it
     finish lines             the pictures they name, at the size and with the edges they ask for
+    life lines               sprites.json with one sheet for each effect that moves, in place of its picture
 
 Everything is drawn, modelled and rendered in a work folder that keeps what has not changed: a program whose words,
 drawings and forge are the ones of the last build is not modelled or rendered again. Only finished files reach the
@@ -59,9 +60,10 @@ def compiled(program: Program, art: Path | None = None, kit: str | None = None):
 
 
 def delivered(program: Program) -> list:
-    """The parts whose pictures leave the forge: those a finish line names, and with `finish all` every picture but the materials."""
-    named = {f.target for f in program.finishes}
-    return [p for p in program.parts if p.picture and (p.id in named or ("all" in named and p.picture.use != "surface"))]
+    """The parts whose pictures leave the forge: those a finish line names, and with `finish all` every picture but the materials.
+    An effect with a life leaves as a sheet."""
+    named, moving = {f.target for f in program.finishes}, {life.part for life in program.lives}
+    return [p for p in program.parts if p.picture and p.id not in moving and (p.id in named or ("all" in named and p.picture.use != "surface"))]
 
 
 def kinds(program: Program) -> list[str]:
@@ -71,7 +73,7 @@ def kinds(program: Program) -> list[str]:
     elif program.camera and program.kit:
         # A camera alone may come from the lines a set shares. Only a program that names its kit is rendered.
         made.append("still")
-    return made + (["pictures"] if delivered(program) else [])
+    return made + (["effects"] if program.lives else []) + (["pictures"] if delivered(program) else [])
 
 
 def engines() -> dict[str, Path]:
@@ -223,6 +225,12 @@ def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: st
             files |= {"sprites.json": manifest} | {name: (folder / name).read_bytes() for name in _sheet_files(manifest) if name}
         else:
             files["still.png"], files["still.json"] = _still(folder, program)
+    if program.lives:
+        from .effect_motion import effects
+
+        folder = work / "effects" / member["name"]
+        manifest = (_whole(folder / "sprites.json", _sheet_files) if same else None) or effects(program, art, folder)
+        files |= {"sprites.json": manifest} | {name: (folder / name).read_bytes() for name in _sheet_files(manifest) if name}
     for part in delivered(program):
         folder = art / part.id
         with Image.open(next(path for path in (folder / "geometry.png", folder / "front.png") if path.is_file())) as image:
@@ -241,7 +249,8 @@ def _placed(member: dict, files: dict) -> dict[str, bytes | Image.Image]:
         files = files | {"sprites.json": {key: value for key, value in files["sprites.json"].items() if key != "portrait"}}
     if place.suffix.lower() in PICTURES:
         pictures = [name for name in files if name.endswith(".png") and name not in aside]
-        if len(pictures) != 1:
+        # Sheets are nothing without the file that says where their frames are.
+        if len(pictures) != 1 or "sprites.json" in files:
             raise ValueError(f"{member['to']} names one picture, but it delivers {', '.join(sorted(set(files) - set(aside)))}; name a folder")
         # What is known about a still goes where the pack sends it, or nowhere.
         return {member["to"]: files[pictures[0]]} | {where: files[name] for name, where in aside.items()}

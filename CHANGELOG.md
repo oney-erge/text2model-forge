@@ -43,6 +43,9 @@ period, minor versions may change experimental worker and UI contracts.
   by its path and the compiler finds the poses. `temper weight W fury F crouch C` changes how a figure does everything.
   `program ask` turns a plain sentence into either line with the local model.
 - **Effects.** `picture PART effect METRES "WORDS"` draws fire, lightning or smoke that shows what is behind it.
+- **Effects that move.** `life PART SECONDS FPS [loop]` gives an effect a life out of `flow`, `drift`, `grow`, `spin`, `fade`
+  and `flicker`. The frames are worked out from its one picture on the CPU. `program build` delivers them as a sheet in
+  `sprites.json`, and the Unity reader plays it like an action of a figure.
 - **Blade streaks.** `trail #RRGGBB` lets every swing leave a streak on the sprites, drawn from the weapon's real path.
 - What a program says itself wins over a line it includes, so one figure can move or be lit unlike its group.
 - **Drawings that start from another drawing.** `base` keeps soldiers of one army or the states of one building alike.

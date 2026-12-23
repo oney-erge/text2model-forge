@@ -306,6 +306,14 @@ def test_speed_defaults_resolve_in_every_profile_that_does_not_override_them():
         assert resolved.get("optimizer.stages") == ["D1", "D2", "D3", "D8", "D10"], profile
 
 
+def test_the_motion_of_effects_resolves_in_every_profile():
+    for profile in ("simple", "advanced"):
+        effects = resolve_settings(profile=profile).get("effects")
+        assert set(effects) == {"supersample", "coarse", "edge", "eddy", "stretch", "detail", "bend", "flicker_rate", "drag"}, profile
+        assert effects["supersample"] >= 1 and effects["coarse"] >= 1 and effects["detail"] >= 1 and effects["drag"] >= 1, profile
+        assert 0 < effects["edge"] < 0.5 and 0 < effects["eddy"] <= 1 and 0 < effects["bend"] < 1 and effects["flicker_rate"] > 0, profile
+
+
 def test_the_repair_chooser_is_a_setting():
     for profile in ("simple", "advanced"):
         assert resolve_settings(profile=profile).get("optimizer.chooser") == "model", profile

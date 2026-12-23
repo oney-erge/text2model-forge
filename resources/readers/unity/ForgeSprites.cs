@@ -13,7 +13,8 @@ namespace Text2ModelForge
     /// what Unity needs from it: sprites cut at every frame with the ground under the figure as
     /// their pivot, one animation clip for each state and one animator controller for each figure.
     /// What a figure is in a game, which states it must have and what plays when one is missing,
-    /// stays in the game.
+    /// stays in the game. The effects of a program that move come in the same file: one sheet
+    /// for each effect, with its middle as the pivot, and a state that has the name of the effect.
     ///
     ///     var figures = ForgeSprites.ReadAll("Assets/Art/Units");
     ///     ForgeSprites.Slice(figures, new ForgeSprites.Settings { pixelsPerUnit = 100f });
@@ -46,6 +47,8 @@ namespace Text2ModelForge
         public sealed class Sheet
         {
             public string sheet;
+
+            // The way the figure faces. Empty for an effect, which faces nowhere.
             public string direction;
             public string file;
 
@@ -67,6 +70,9 @@ namespace Text2ModelForge
             // the far end of the weapon is when the blow lands.
             public float[] launch_m;
             public float[] tip_m;
+
+            /// <summary>The name of its state: SHEET_DIRECTION, or the sheet alone where there is no direction.</summary>
+            public string StateName => string.IsNullOrEmpty(direction) ? sheet : sheet + "_" + direction;
 
             public float Rate => fps > 0f ? fps : 10f;
 
@@ -101,7 +107,7 @@ namespace Text2ModelForge
             [NonSerialized] public string folder;
 
             /// <summary>
-            /// The states of the animator. At first one for each sheet, named SHEET_DIRECTION. A game
+            /// The states of the animator. At first one for each sheet, named SHEET_DIRECTION, or after its effect. A game
             /// may take some out or add one that plays the sheet of another before it calls Animate.
             /// </summary>
             [NonSerialized] public List<State> states;
@@ -191,7 +197,7 @@ namespace Text2ModelForge
         {
             var path = folder + "/sprites.json";
             var figure = JsonUtility.FromJson<Figure>(File.ReadAllText(FilePath(path)));
-            // Every sheet comes from one model with a known hash. A quick look at one action is no figure.
+            // Every sheet comes from one model with a known hash, or from the drawings of the effects. A quick look at one action is no figure.
             if (figure == null
                 || figure.schema_version < Schema
                 || string.IsNullOrWhiteSpace(figure.model_sha256)
@@ -217,7 +223,7 @@ namespace Text2ModelForge
                 }
             }
 
-            figure.states = figure.sheets.Select(sheet => new State { name = sheet.sheet + "_" + sheet.direction, sheet = sheet }).ToList();
+            figure.states = figure.sheets.Select(sheet => new State { name = sheet.StateName, sheet = sheet }).ToList();
             return figure;
         }
 

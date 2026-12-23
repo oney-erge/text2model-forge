@@ -77,7 +77,7 @@ def test_new_lines_survive_expansion_and_leave_old_revisions_alone(tmp_path):
     # A camera that a set shares makes no still of a program that names no kit.
     assert packing.kinds(parse(THINGS + "camera 30 64\n")) == ["pictures"] and packing.kinds(parse(THINGS + "kit diorama\ncamera 30 64\n")) == ["still", "pictures"]
     examples = packing.build(Path(__file__).resolve().parents[1] / "examples/asset-language/pack/skirmish.pack", tmp_path / "work", tmp_path / "game", dry_run=True)
-    assert [m["delivers"] for m in examples["members"]] == [["sprites"], ["still"], ["pictures"]]
+    assert [m["delivers"] for m in examples["members"]] == [["sprites"], ["still"], ["effects", "pictures"]]
     # What a set shares is said once, and a program's own line wins.
     (tmp_path / "shared.forge").write_text("kit emblem\nfinish all 32 32\nfinish sword 16 16 outline 1\n", encoding="utf-8")
     (tmp_path / "own.forge").write_text(THINGS.replace("finish all 64 64 outline 2\n", 'include "shared.forge"\n') + "kit diorama\n", encoding="utf-8")

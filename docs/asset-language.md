@@ -257,6 +257,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `picture PART effect METRES "WORDS" [turn DEGREES]` | Fire, lightning, smoke or a shock wave. It is drawn on black and its brightness becomes its opacity, so it glows over whatever is behind it. The middle of the picture is the middle of the effect. `turn 90` lays an upright flame on its side, so that a game can point it along its flight. |
 | `finish PART [WIDTH HEIGHT] [outline PIXELS] [shadow DARKNESS] [round FRACTION]` | How a picture leaves the forge: its size in pixels, a dark rim around its outline, a soft shadow on the ground under it, round corners. `finish all` holds for every picture but the materials, `finish still` for the one picture of a set. See [Build a whole game](#build-a-whole-game). |
 | `finish PART [WIDTH HEIGHT] tint LIGHT` | For an effect whose color the game chooses. Red is its shade, green how much of it is light (1 for lightning, 0 for smoke), blue how white-hot a place is, alpha its shape. It fills the picture up to a clear rim. |
+| `life PART SECONDS FPS [loop] MOTIONS` | How an effect moves and how long it lives. It then leaves as a sheet of frames in place of its one picture. See [Give an effect a life](#give-an-effect-a-life). |
 | `size WIDTH LENGTH` | Metres of ground of a drawn set, 12 by 38 if left out |
 | `path WIDTH X Z X Z ...` | The road of a drawn set: its width and the points its middle runs through, from the far end to the near one. Straight down the middle if left out. |
 | `place PART X Z [TURN] [SCALE]` | One copy of a set piece at that spot |
@@ -281,6 +282,48 @@ A body is drawn from the front and the back in one picture. The front view becom
 Describe a bow as an ordinary bow: its drawn string and arrow are taken off before modelling, because the kit adds its own that move.
 
 A sculpted fighter has no cape, separate head or helmet, since the body is one surface. Its fists stay closed. What is still missing is in [the list of gaps](gaps.md). Check the result from several sides before you use it: the status stays `needs_review` whatever the command prints.
+
+### Give an effect a life
+
+A `picture ... effect` is one still picture. A `life` line says how long the effect lives and what it does in that time. The forge works out the frames from the still picture alone, on the CPU, and packs them into one sheet. A game plays that sheet the way it plays the action of a figure, and no longer scales, fades and slides a picture with code of its own.
+
+```text
+part flame static - - ember #F08A2C
+picture flame effect 1 "One tall tongue of fire standing upright, white-hot at its foot" turn 90
+part burst static flame scenery ember #F08A2C
+picture burst effect 2 "An explosion seen from the front, a ragged ball of fire"
+part smoke static flame scenery ember #A8A39A
+picture smoke effect 1.5 "One round billowing puff of pale grey smoke"
+finish flame 128 128 tint 0.85
+finish burst 256 256
+finish smoke 192 192 tint 0
+life flame 1 12 loop flow up 1 flicker 0.2
+life burst 0.5 24 grow 0.3 1 flow out 1.5 fade out 0.3
+life smoke 1.5 8 grow 0.6 1.15 drift up 0.3 flow up 0.4 fade in 0.15 fade out 0.8
+```
+
+The two numbers after the part are the seconds it lives and its frames a second. `loop` is for what goes on, such as a flame. Without it the effect happens once, such as a blast. Then come its motions, as many as it needs, in any order. They add up.
+
+| Motion | Meaning |
+| --- | --- |
+| `flow DIRECTION SPEED` | Its matter streams that way at so many metres a second, and its shape stays where it is. Whirls travel along it and bend it, more the further they are from where the flow begins: the foot of a flame stands still and its tips lick. |
+| `drift DIRECTION METRES` | The whole of it travels that far over its life, as smoke rises. `drift out` lets a ring run outwards at its own thickness and leaves the middle empty. |
+| `grow FROM TO` | Its size at the start and at the end of its life, as shares of the size it was drawn at |
+| `spin DEGREES` | It turns about its middle by so many degrees a second, to the right if the number is positive |
+| `fade in SECONDS`, `fade out SECONDS` | It comes out of nothing at the start, or goes back to nothing at the end |
+| `flicker SHARE` | Its light wavers and loses up to this share |
+
+A direction is `up`, `down`, `left`, `right`, `out` of the middle or `in` to it. A flow can also go `clockwise` or `counterclockwise`.
+
+- No motion knows what the picture shows, so an effect is a combination of them. A flame is a flow with a flicker. A whirling gate is `loop spin 180 flow clockwise 1`, a healing glow `loop grow 0.9 1.05 flicker 0.3`, a ring of dust `drift out 0.4 fade out 0.3`, a bolt of lightning `flicker 0.7 fade out 0.2`.
+- Directions are those of the effect as it was described. The flame above was laid on its side with `turn 90`, so it streams to the right, from its foot to its tip.
+- What grows or drifts starts fast and comes to rest, like everything that is thrown.
+- A loop comes back to its first frame. What grows or drifts in it goes and returns, so a glow breathes. Its whirls pass a whole number of times. It has to spin by whole turns and to fade in again if it fades out, and the line says so if it does not.
+- `finish` holds for every frame. Its size is that of a picture that holds the whole life: the widest moment fills it up to a clear rim, and an effect without motion is as large as its still picture. `tint` leaves the color to the game. Give a moving effect a size: without one its frames keep the pixels of the drawing.
+- The seed of the picture also chooses the whirls. The same program gives the same frames.
+- An effect has one life. The matter of the picture is all there is, so snow that falls or water that runs, where new matter keeps coming, is not possible yet.
+
+`program build` delivers the effects of a program that move as one `sprites.json` with a sheet for each, such as `sheets/flame.png`. It is the file a figure has: `frames`, `fps`, `loop`, `size` and `cells` for every sheet, and `pixels_per_metre` for each effect, since each fills its own picture. The point of a cell, `foot_x` and `foot_y`, is the middle of the effect. An effect faces nowhere, so its sheet has no `direction`. `model_sha256` is the hash of the drawings. The numbers behind the motions, such as the size of a whirl, are in `[effects]` of `profiles/base.toml`.
 
 ### Cut interface frames from drawn materials
 
@@ -358,6 +401,7 @@ With `mask` lines every sheet has a mask in `masks/`, named under `mask`. It is 
 | a `kit`, a `camera` and no sheets | One still picture, and `still.json` with its size, its pixels for a metre, the ground point and where every placed thing stands in it |
 | `frame` lines | The frames and `frames.json` |
 | `finish` lines | The pictures they name, one PNG for each part |
+| `life` lines | `sprites.json` with one sheet for each effect that moves, in place of its picture |
 
 A pack lists the programs of a game and where their work goes. The [example](../examples/asset-language/pack/skirmish.pack) has a figure, a projectile and a few things and effects:
 
@@ -389,7 +433,7 @@ The manifests carry no names of an engine and no units but pixels and metres. Wh
 
 ### Read it in Unity
 
-`ForgeSprites.cs` is an editor script. It reads every `sprites.json` under a folder and refuses a set of sheets that is not whole. It cuts the sheets into sprites whose pivot is the ground under the figure, gives each sheet its mask as a secondary texture, and writes one clip for each state and one controller for each figure. A second run leaves a sheet alone whose settings already match.
+`ForgeSprites.cs` is an editor script. It reads every `sprites.json` under a folder, of figures and of effects, and refuses a set of sheets that is not whole. It cuts the sheets into sprites whose pivot is the ground under the figure, gives each sheet its mask as a secondary texture, and writes one clip for each state and one controller for each figure. A second run leaves a sheet alone whose settings already match.
 
 ```csharp
 var figures = ForgeSprites.ReadAll("Assets/Art/Units");
@@ -401,6 +445,7 @@ ForgeSprites.Animate(figures, figure => "Assets/Animations/" + figure.asset);
 - `figure.controller` is the controller of a figure. Put the Animator on the object that holds the SpriteRenderer.
 - `figure.BodyHeight`, `sheet.ContactSeconds` and `figure.Launch` give the height of the head, the moment a blow lands and the place an arrow leaves, in seconds and world units.
 - `Settings` holds the pixels for a world unit, the largest texture, the name a shader finds the mask under and a texture format for each build target.
+- The effects of a program that move are read the same way: `ForgeSprites.Read("Assets/Art/Effects")` gives one sheet and one state for each, named after the effect, such as `burst`. The pivot is the middle of the effect, and `figure.Metre(sheet, settings)` is its size in world units for a metre.
 - `still.json` and `frames.json` are flat. Unity's `JsonUtility` reads each into a class of a few fields.
 
 There is no reader for another engine yet.
