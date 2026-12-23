@@ -528,6 +528,20 @@ def skinned(scene, bones, bind, vertices, coat, order, weights, glow=None):
     }, glow=glow)
 
 
+def checked(program: Program) -> dict[str, Piece]:
+    """The parts of a figure whose body is sculpted, or the reason why they cannot become one."""
+    if program.stands:
+        from .bodies import checked as carried
+
+        return carried(program)
+    parts = biped.checked(program)
+    if not parts["body"].sculpt:
+        raise ValueError("sculpt the body, or leave out --art to use the kit's own shapes")
+    if plain := [name for name, piece in parts.items() if name in PROPS and not piece.sculpt]:
+        raise ValueError(f"kit shapes do not match a sculpted body; add a sculpt line for {', '.join(plain)}")
+    return parts
+
+
 def preview(program: Program, art: Path):
     """Compile an armour kit program whose body and equipment were sculpted into `art`. Returns GLB bytes and a report.
 
@@ -536,14 +550,8 @@ def preview(program: Program, art: Path):
         from .bodies import preview as carried
 
         return carried(program, art)
-    program.require_unscored("armour")
-    parts = {name: sized(piece, art / name) for name, piece in biped._validate(program).items()}
+    parts = {name: sized(piece, art / name) for name, piece in checked(program).items()}
     body = parts["body"]
-    if not body.sculpt:
-        raise ValueError("sculpt the body, or leave out --art to use the kit's own shapes")
-    plain = [p.id for p in program.parts if p.id in PROPS and not p.sculpt]
-    if plain:
-        raise ValueError(f"kit shapes do not match a sculpted body; add a sculpt line for {', '.join(plain)}")
     height = body.sculpt.size
     raw, faces = _load(art / "body" / "mesh.glb")
     vertices, joints = measure(raw, faces, height, body.landmarks)

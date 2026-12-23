@@ -653,9 +653,12 @@ def _run(args):
         return generate_construction(read(args.program), args.out, seed=args.seed,
                                      comfy_url=args.comfy_url, dry_run=args.dry_run)
     if args.verb == "sculpt":
+        from .packing import check
         from .sculpting import sculpt
 
-        return sculpt(read(args.program), args.out, parts=args.part, stop_after=args.stop_after, comfy_url=args.comfy_url,
+        program = read(args.program)
+        check(program)
+        return sculpt(program, args.out, parts=args.part, stop_after=args.stop_after, comfy_url=args.comfy_url,
                       dry_run=args.dry_run, tries=args.tries, review=args.review)
     if args.verb == "sprites":
         from .spriting import sprites

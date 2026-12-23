@@ -337,6 +337,21 @@ def test_a_wrong_pack_says_why(tmp_path, drawn, lines, reason):
         packing.build(pack, tmp_path / "work", tmp_path / "game", blender="blender")
 
 
+def test_every_program_is_asked_before_the_first_is_drawn(tmp_path, drawn, capsys):
+    armed = BASE.replace("phase idle", 'sculpt body 1.8 "A squire"\nsculpt weapon 1.2 "A sword"\nphase idle', 1) + "kit armour\n" + VIEWS
+    pack = _pack(tmp_path, 'deliver "*.forge" to "Art/*"\n', axe=THINGS, bare=THINGS.split("finish")[0],
+                 spearman=armed.replace("hand_right sword", "hand_right spear"), plain=armed.replace('sculpt weapon 1.2 "A sword"\n', ""))
+    where = ["--work", str(tmp_path / "work"), "--out", str(tmp_path / "game")]
+    for more in ([], ["--dry-run"]):
+        assert main(["program", "build", str(pack), *where, *more]) == 2
+        said = capsys.readouterr().err
+        for reason in ("bare: it has nothing to deliver", "spearman: unsupported shape spear for weapon; use axe, club, dagger", "plain: kit shapes do not match a sculpted body; add a sculpt line for weapon"):
+            assert reason in said
+    # Not even the program without a fault was drawn, and a figure that cannot be built is not drawn on its own either.
+    assert not (tmp_path / "work").exists() and not (tmp_path / "game").exists()
+    assert main(["program", "sculpt", str(tmp_path / "spearman.forge"), "--out", str(tmp_path / "art")]) == 2 and not (tmp_path / "art").exists()
+
+
 def test_a_pack_brings_the_reader_that_knows_its_files(tmp_path, monkeypatch):
     """A reader copied by hand goes out of date. Every name it reads has to be one the forge writes."""
     run = subprocess.run

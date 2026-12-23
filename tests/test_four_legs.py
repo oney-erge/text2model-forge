@@ -394,4 +394,4 @@ def test_an_upright_figure_keeps_its_program_its_joints_and_its_moves():
 def test_the_example_reads_and_says_what_it_needs():
     wolf = read(EXAMPLES / "sculpt" / "wolf.forge")
     assert wolf.stands == 4 and wolf.kit == "armour" and parse(expanded_source(wolf)).revision == wolf.revision
-    assert bodies._validate(wolf).keys() == {"body", "head"} and [attack.id for attack in wolf.attacks] == ["snap"]
+    assert bodies.checked(wolf).keys() == {"body", "head"} and [attack.id for attack in wolf.attacks] == ["snap"]

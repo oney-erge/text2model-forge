@@ -34,6 +34,7 @@ from .program import Program, key
 from .syntax import read
 
 KITS = ("armour", "diorama", "emblem")
+NAME_A_KIT = f"kit {', kit '.join(KITS[:-1])} or kit {KITS[-1]}"
 PICTURES = (".png", ".jpg", ".jpeg")
 # Files of a member that a pack may send somewhere else than the rest.
 SIDE = {"facts": "still.json", "portrait": "portrait.png"}
@@ -55,8 +56,25 @@ def compiled(program: Program, art: Path | None = None, kit: str | None = None):
     elif kit == "emblem":
         from .emblem import preview
     else:
-        raise ValueError(f"say which kit compiles {program.asset}: add a line kit {', kit '.join(KITS[:-1])} or kit {KITS[-1]}")
+        raise ValueError(f"say which kit compiles {program.asset}: add a line {NAME_A_KIT}")
     return preview(program)
+
+
+def check(program: Program) -> None:
+    """Refuse what the program's kit cannot build. The text alone tells, so it is asked before anything is drawn or modelled."""
+    if not {"sprites", "still"} & set(kinds(program)):
+        return
+    if program.kit == "armour" and any(p.sculpt for p in program.parts):
+        from .embody import checked
+    elif program.kit == "armour":
+        from .biped import checked
+    elif program.kit == "diorama":
+        from .diorama import checked
+    elif program.kit == "emblem":
+        from .emblem import checked
+    else:
+        raise ValueError(f"say which kit compiles {program.asset}: add a line {NAME_A_KIT}")
+    checked(program)
 
 
 def delivered(program: Program) -> list:
@@ -184,15 +202,22 @@ def _sheet_files(manifest: dict) -> list:
     return [manifest.get("portrait"), *(name for sheet in manifest["sheets"] for name in (sheet["file"], sheet.get("mask")))]
 
 
+def _wanted(program: Program) -> list[str]:
+    """What a program delivers, or the reason why it cannot be made."""
+    made = kinds(program)
+    if not made:
+        raise ValueError("it has nothing to deliver. Give it frame lines, a camera, or a finish line for a picture")
+    check(program)
+    return made
+
+
 def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: str | None = None, before: dict | None = None) -> tuple[dict, dict[str, bytes | Image.Image]]:
     """Draw, model, render and finish one program in the work folder. Returns what it is and its finished files by name.
 
     `before` is what the last build wrote down about it. Frames and sheets that were made of the same things stay as they are.
     """
     program = read(member["program"])
-    made = kinds(program)
-    if not made:
-        raise ValueError("it has nothing to deliver. Give it frame lines, a camera, or a finish line for a picture")
+    made = _wanted(program)
     art, files, about = work / "art" / member["name"], {}, {}
     if any(p.sculpt or p.picture for p in program.parts):
         from .sculpting import sculpt
@@ -293,8 +318,17 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     if twice := sorted({place for _, place in places if [p for _, p in places].count(place) > 1}):
         raise ValueError(f"two programs would be delivered to {', '.join(twice)}")
     chosen = [member for member in found if not only or member["name"] in only]
+    # Every program is asked before the first is drawn, so nothing fails hours later that its text could have told.
+    wanted, refused = {}, []
+    for member in chosen:
+        try:
+            wanted[member["name"]] = _wanted(read(member["program"]))
+        except ValueError as reason:
+            refused.append(f"{member['name']}: {reason}")
+    if refused:
+        raise ValueError("\n".join(refused))
     if dry_run:
-        return {"pack": pack, "status": "dry_run", "readers": readers, "members": [{"name": m["name"], "delivers": kinds(read(m["program"])), "to": m["to"]} for m in chosen]}
+        return {"pack": pack, "status": "dry_run", "readers": readers, "members": [{"name": m["name"], "delivers": wanted[m["name"]], "to": m["to"]} for m in chosen]}
     index = work / "pack.json"
     before = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
     if before and (before.get("pack"), before.get("out")) != (pack, str(root)):

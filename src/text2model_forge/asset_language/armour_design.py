@@ -161,9 +161,9 @@ class ArmourDesign(StrictModel):
 
 def ask_kit(program: Program, request: str, client, model: str) -> Patch:
     """Limit proposals to operations the selected kit can actually perform."""
-    from .biped import SLOTS, _validate
+    from .biped import SLOTS, checked
 
-    parts = _validate(program)
+    parts = checked(program)
     if not request.strip() or len(request) > 2000:
         raise ValueError("one short edit required")
     options = ["unsupported"]
@@ -264,5 +264,5 @@ def ask_kit(program: Program, request: str, client, model: str) -> Patch:
         )
         edit = Sequence(op="sequence", phases=[*program.phases, phase])
     patch = Patch(base=program.revision, edits=[edit])
-    _validate(apply(program, patch))
+    checked(apply(program, patch))
     return patch

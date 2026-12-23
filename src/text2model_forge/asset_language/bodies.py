@@ -577,8 +577,9 @@ class Carried:
         return self._moved(_swept(self.scores[strike or "bite" if action == "swing" else action], u), start)
 
 
-def _validate(program: Program) -> dict[str, Piece]:
+def checked(program: Program) -> dict[str, Piece]:
     """What a body on four legs can be asked to do, with the reason when it cannot."""
+    program.require_unscored("armour")
     if program.reference_sha256:
         raise ValueError("this kit cannot reproduce a reference image")
     parts = {p.id: p for p in program.parts}
@@ -589,7 +590,7 @@ def _validate(program: Program) -> dict[str, Piece]:
     for name in ("body", "head"):
         kind, parent, socket, _ = SLOTS[name]
         if (kind, parent, socket) != (parts[name].kind, parts[name].parent, parts[name].socket) or parts[name].box:
-            raise ValueError(f"unsupported shape or attachment for {name}")
+            raise ValueError(f"unsupported attachment for {name}; write: part {name} {kind} {parent or '-'} {socket or '-'}")
     if not parts["body"].sculpt:
         raise ValueError("sculpt the body: a body on four legs is measured on its model")
     for unused, reason in (("stance", "a stance is how a weapon is carried"), ("temper", "temper changes the moves of a body on two legs"),
@@ -620,8 +621,7 @@ def preview(program: Program, art: Path):
     """Compile a program whose body stands on four legs and was sculpted into `art`. Returns GLB bytes and a report."""
     from ..settings import resolve_settings
 
-    program.require_unscored("armour")
-    parts = _validate(program)
+    parts = checked(program)
     settings = resolve_settings()
     raw, faces = _load(art / "body" / "mesh.glb")
     vertices, body, turn = measure(raw, faces, parts["body"].sculpt.size, program.stands, parts["body"].landmarks, settings)

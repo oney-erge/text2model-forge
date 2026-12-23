@@ -13,7 +13,7 @@ import numpy as np
 from .armour import FRONT, GOLD, STEEL
 from .folk import shade
 from .kit_mesh import Scene, axis, rz
-from .program import Program
+from .program import Piece, Program
 from .timing import _unpack_glb
 
 
@@ -176,7 +176,8 @@ SHAPES = {
 }
 
 
-def preview(program: Program):
+def checked(program: Program) -> Piece:
+    """The one part of an emblem, or the reason why this kit cannot build it."""
     program.require_unscored("emblem")
     if program.phases or program.motion or program.tracks or program.anatomy:
         raise ValueError("an emblem is still and takes no phases")
@@ -187,6 +188,11 @@ def preview(program: Program):
         raise ValueError("requires one static part named emblem")
     if part.shape not in SHAPES:
         raise ValueError(f"unsupported emblem {part.shape}; choose {', '.join(SHAPES)}")
+    return part
+
+
+def preview(program: Program):
+    part = checked(program)
     scene = Scene(program, palette(part.paint))
     scene.doc["asset"]["extras"]["kit"] = "emblem-v1"
     SHAPES[part.shape](scene.node("emblem", "emblem"))

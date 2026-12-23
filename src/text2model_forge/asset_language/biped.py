@@ -61,7 +61,9 @@ COMBAT = {
 SIDES = (("right", -1), ("left", 1))
 
 
-def _validate(program):
+def checked(program):
+    """The parts of a figure on two legs, or the reason why this kit cannot build it."""
+    program.require_unscored("armour")
     if program.reference_sha256:
         raise ValueError("this kit cannot reproduce a reference image")
     parts = {p.id: p for p in program.parts}
@@ -73,12 +75,10 @@ def _validate(program):
         if p.id not in SLOTS or p.box:
             raise ValueError(f"unsupported kit part {p.id}")
         kind, parent, socket, shapes = SLOTS[p.id]
-        if (kind, parent, socket) != (
-            p.kind,
-            p.parent,
-            p.socket,
-        ) or p.shape not in shapes:
-            raise ValueError(f"unsupported shape or attachment for {p.id}")
+        if (kind, parent, socket) != (p.kind, p.parent, p.socket):
+            raise ValueError(f"unsupported attachment for {p.id}; write: part {p.id} {kind} {parent or '-'} {socket or '-'}")
+        if p.shape not in shapes:
+            raise ValueError(f"unsupported shape {p.shape} for {p.id}; use {', '.join(sorted(shapes))}")
         if set(p.protect) - ({"left_eye", "right_eye"} if p.id == "head" else set()):
             raise ValueError("cannot locate the protected region")
     left = [i for i in ("shield", "offhand", "bow") if i in parts]
@@ -496,8 +496,7 @@ def record(scene, program, frame, paced, settle=lambda pose: pose):
 
 
 def preview(program: Program):
-    program.require_unscored("armour")
-    parts = _validate(program)
+    parts = checked(program)
     scene = Scene(program, armour.palette(parts))
     skin = _geometry(scene, parts)
     scene.meshes(skin)

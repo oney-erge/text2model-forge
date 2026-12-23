@@ -444,7 +444,9 @@ def _torch_arm(g, x, y, z):
 BUILDERS = {"ground": _ground, "road": _road, "border": _border, "camp": _camp}
 
 
-def _validate(program, art=None):
+def checked(program):
+    """The parts of a set, or the reason why this kit cannot build it."""
+    program.require_unscored("diorama")
     parts = {p.id: p for p in program.parts}
     if program.phases or program.motion or program.tracks or program.anatomy:
         raise ValueError("a diorama is still and takes no phases")
@@ -453,9 +455,6 @@ def _validate(program, art=None):
     root = next(p.id for p in program.parts if p.parent is None)
     if root not in ("ground", "gate"):
         raise ValueError("a diorama starts from its ground, or from a gate on its own")
-    generated = [p.id for p in program.parts if p.sculpt or p.picture]
-    if generated and art is None:
-        raise ValueError(f"run program sculpt and pass its folder with --art for {', '.join(generated)}")
     placed = {p.part for p in [*program.places, *program.scatters]}
     for p in program.parts:
         # A sculpted part may be anything. The kit's own shapes are limited to its slots.
@@ -480,8 +479,10 @@ def _validate(program, art=None):
 
 
 def preview(program: Program, art=None):
-    program.require_unscored("diorama")
-    parts = _validate(program, art)
+    parts = checked(program)
+    generated = [p.id for p in program.parts if p.sculpt or p.picture]
+    if generated and art is None:
+        raise ValueError(f"run program sculpt and pass its folder with --art for {', '.join(generated)}")
     scene = Scene(program, palette(parts))
     scene.doc["asset"]["extras"]["kit"] = "diorama-v1"
     seed = int.from_bytes(hashlib.sha256(program.asset.encode()).digest()[:4], "little")
