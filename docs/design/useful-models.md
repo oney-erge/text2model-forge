@@ -260,9 +260,12 @@ samples, what delivery makes of them, the training data by action and the rules 
 | **Data: dance** | T2 throws a joint in one frame in 42 of 48 dance clips | The flips of the dance source (1,032 of its 1,247 windows), learned before the repair | The repaired data is in `cache-steady`. 8,000 steps of fine-tuning took 9 of the 42 away and nothing a user gets changed, so the second fine-tune was dropped; a run from the start on the repaired data is the cure, with the next data |
 | **Model** | Soft, short actions: kick 46% of tries, jog 48%, turn 48%, with enough data | The rules pass 80 to 90% of real clips | Not solved. Named on the model card. Three tries and the pick answer 12 to 14 of 16 requests |
 | **Run safety** | The character maker ran outside the power ceiling and, with ComfyUI, took Windows' memory to 0.9 GiB | Training log | Hook, pacing and the maker repaired; the maker stops after the mesh |
+| **Engine: delivery** (found 14:00 to 14:35) | A jog's path was turned round by up to 180 degrees; a joint thrown in one frame went through as it was; the checker asked a flying bird for the floor | Jog 34 of 48 as sampled, 23 delivered. 118 samples with a thrown joint. 17 of 18 dive and flap clips flagged | A path is turned by 25 degrees at most; a thrown joint is eased over six frames; the floor is not asked of flight. People's clips without a fault 1,130 of 1,320, passing tries 644 of 840 |
+| **Data: faults in the training windows** | The checker finds a joint thrown in one frame in 756 people's windows and a leap in 413, 192 of them made by our own generator's foot planting | `rules2/datacheck.py` | `cache-clean` leaves 784 training windows out; `t2-clean-0` trains on it from the start, with a gate at 10,000 steps and a bar written first |
 
-**What this means for the hours left.** No more T2 training in this plan: the fine-tune moved nothing a user sees. The GPU goes to T1's
-twelve fresh characters, the release checks of `t2-core-0` and one live character, about 2.4 hours.
+**What this means for the hours left** (changed at 14:00, when the owner gave 5 GPU hours): the fine-tune moved nothing a user sees, so
+no more fine-tuning. One run from the start on the cleaned data (`t2-clean-0`, 2.2 hours with its gate), T1's twelve fresh characters, and the
+release checks of whichever model wins.
 
 ## 3. How every change is tried: short first
 
@@ -484,7 +487,17 @@ licence is Meta's own (not Apache or MIT; it travels with any redistribution).
 
 ## 8. Order, GPU time and dates
 
-**What is left, 23 December 14:00** (after the end-to-end pass, section 2D). It replaces the tables below it, which are kept as the record.
+**What is left, 23 December 14:35** (the owner gave 5 GPU hours at 14:00; this replaces the table of 14:00 under it, which is kept as the record):
+
+| Order | GPU | GPU hours | Without the GPU (same time) | Section |
+| --- | --- | --- | --- | --- |
+| 1 | T1: twelve fresh characters as far as the cleaned mesh (running since 13:56), a second pass for the cleanups | 1.1 | Delivery repairs, `cache-clean` | 6, 2D |
+| 2 | `t2-clean-0`: 40,000 steps on `cache-clean`, gate at 10,000 beside `t2-core-0` at 10,000 | 2.2 | Truth marks for the twelve characters, before their answers are opened | 2D |
+| 3 | Its exam with eight seeds (the first three are compared with `t2-core-0`; all eight say what more tries are worth) | 0.4 | Both models judged with the same code; the release picked by the bar | 2D, 3A |
+| 4 | T1's finder on the twelve; the winner's creatures' exam, open requests through the 9B, walking styles; confirmation once | 1.2 | Model cards | 6, 3A |
+| | **Still to run** | **about 4.9 of the 5 given** | | |
+
+**What was left at 14:00** (after the end-to-end pass, section 2D).
 Taken out: `t2-steady-ft2` and its exam (0.6 hours), because the first fine-tune changed nothing that is delivered.
 
 | Order | GPU | GPU hours | Without the GPU (same time) | Section |

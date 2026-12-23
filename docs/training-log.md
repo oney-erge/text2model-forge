@@ -7,6 +7,38 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**23 December, 14:35: the owner gives 5 more GPU hours ("do whatever is needed, get more data if needed"); three more delivery faults repaired; a run on cleaned data is queued.**
+
+- **The guard's stop was lifted by the owner at 13:56** and the new character maker ran: pictures for twelve characters in 9 minutes, then ComfyUI closed, then
+  the meshes at 3 to 4 minutes each. Windows never had under 12.2 GiB free (0.9 before). The 3D generator's sampling held 338 to 378 W. **Not held**: the local
+  9B judge (Ollama, not under the hook) reaches about 445 W for a second or two at each call, and the mesh extraction after the sampling, which runs outside
+  PyTorch, one to two seconds at up to 530 W for each character.
+- **Delivery, three more repairs, all found by reading the saved clips again** (`t2-core-0`, 1,320 people's clips; pictures in `t2mf-p5/rules2/look23`):
+  - **A jog was turned round.** `align_travel` reads the facing from the first second; a body that turns in it had its whole path turned by up to 180 degrees.
+    The jog passed 34 of 48 tries as sampled and 23 as delivered (another model: 29 and 20). Every walk that gains from the turn asks for under 25 degrees, so
+    that is now the most a path is turned (35697ec). Jog 34, walk 48 of 48.
+  - **A joint thrown in one frame** is carried to its new pose over six frames before the feet are planted (`untwist.without_cuts`, fc42b1f): clips with one
+    99 to 47, with a leap 36 to 26, no pass lost. The 47 left are made by the foot planting on a knee the sample has twisted (dance); a solver change that
+    keeps the knee's twist was tried, changed nothing and was taken out again.
+  - **The checker asked a flying bird for the floor** (17 of 18 dive and flap clips flagged): not asked of an action in the air or the water when it is named,
+    and the pick among tries names the action (7699b6c). Named, the checker also holds a clip to its own action's band for shake and slide.
+  - `t2-core-0` under the final delivery: **people 644 of 840 tries pass, 577 without a fault, 254 of 280 requests have a passing try and 234 one without a
+    fault; 1,130 of the 1,320 people's clips have no fault (964 this morning). Creatures 199 of 264, 134 without a fault, 77 and 60 of 88 requests.**
+- **The training data carries the same faults** (`rules2/datacheck.py`, the checker over all 34,727 windows of `cache-steady`): a joint thrown in one frame in
+  756 people's windows (two mocap sources 623 of them), a leap in 104, and a leap in 309 creature windows, 192 of them from our own generator, which plants
+  feet with the function repaired today. **`cache-clean`** (`clean_cache.py`, 0d4d6e0) leaves 784 of 27,044 training windows out and changes nothing else.
+- **`t2-clean-0` is queued**: the release recipe and code of `t2-core-0`, seed 0, 40,000 steps, on `cache-clean`. Bar written first (`t2mf-p5/clean-bar.md`):
+  a gate at 10,000 steps beside `t2-core-0`'s own 10,000-step checkpoint on 84 requests, then at the end more passing tries without a fault than 577 + 134 = 711
+  (a tie within 8), with at least 252 people's requests and 191 creature tries. Its exam runs with eight seeds, so the same clips also say what eight tries a
+  request are worth.
+- **No game-action data was added.** The hand-made clips T2 trains on are the free library that exists on disk; the surveyed sets with fights and reactions
+  need an answer on their terms first (BONES-SEED, AnimationGPT) or a reader that is not written. A new reader is not rushed into a two-hour run.
+- **Product fix**: a brief with only a shield failed at D0 every time; the local model says "left hand" for a strapped shield and the code refused its own
+  contract. A shield goes on the forearm in code now (034754c).
+- **T1's maker, two faults of the new script**: one call makes one attempt, so pictures the judge sent back were not tried again (t1t-51, t1t-53), and a call
+  that follows a 3D stage spends about 10 s before the next stage, more than the second it was given, so every cleanup stopped. Both repaired; a second pass
+  (`t1-make-fresh-d3`) finishes the meshes.
+
 **23 December, 14:00: the release run is done; an end-to-end pass finds two defects in the foot planting that every delivered clip went through, and the second fine-tune is dropped.**
 
 - **`t2-core-0` finished** at 11:02 (40,000 steps, validation loss 0.108). Coverage exam `coverage-v2`, rules 2026-12-22, as delivered: people 253 of 280
