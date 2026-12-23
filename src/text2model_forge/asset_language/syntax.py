@@ -24,7 +24,9 @@ from .program import (
     Finish,
     Frame,
     Glow,
+    Life,
     Light,
+    MOTIONS,
     Mask,
     Patch,
     Phase,
@@ -196,6 +198,24 @@ def _finish(tokens) -> Finish:
     return Finish(target=target, **size, **_options(options[len(size):], ("outline", "shadow", "round", "tint")))
 
 
+def _life(tokens) -> Life:
+    usage = ("expected life PART SECONDS FPS [loop] and then any of: flow DIRECTION SPEED, drift DIRECTION METRES, grow FROM TO, "
+             "spin DEGREES, fade in|out SECONDS, flicker SHARE")
+    if len(tokens) < 3:
+        raise ValueError(usage)
+    part, seconds, fps, *words = tokens
+    loop = words[:1] == ["loop"]
+    motions, words = [], words[loop:]
+    while words:
+        # The values of a motion follow its word, in the order of its fields. A direction is a word, everything else a number.
+        fields = list(MOTIONS[words[0]].model_fields) if words[0] in MOTIONS else []
+        if not fields or len(words) < len(fields):
+            raise ValueError(usage)
+        motions.append(dict(zip(fields, (v if v.isalpha() else float(v) for v in words))))
+        words = words[len(fields):]
+    return Life(part=part, seconds=float(seconds), fps=float(fps), loop=loop, motions=motions)
+
+
 def _size(tokens) -> Extent:
     if len(tokens) != 2:
         raise ValueError("expected size WIDTH LENGTH")
@@ -331,6 +351,7 @@ def parse(text: str) -> Program:
     masks = {}
     frames = []
     finishes = []
+    lives = []
     attacks = {}
     shared = {}
     facts = []
@@ -397,6 +418,8 @@ def parse(text: str) -> Program:
                 frames.append(_frame(args))
             elif op == "finish":
                 finishes.append(_finish(args))
+            elif op == "life":
+                lives.append(_life(args))
             elif op == "attack":
                 attack = _attack(args)
                 if attack.id in attacks:
@@ -482,6 +505,7 @@ def parse(text: str) -> Program:
         attacks=[a.model_dump() for a in attacks.values()],
         frames=[f.model_dump() for f in frames],
         finishes=[f.model_dump() for f in finishes],
+        lives=[life.model_dump() for life in lives],
         places=places,
         scatters=scatters,
         camera=camera,
@@ -560,7 +584,7 @@ def _included(text: str, folder: Path) -> str:
     What a program says about itself wins over what its set shares.
     """
     rows, own = [], {line.split(None, 1)[0] for line in text.splitlines() if line.strip()} & OWN
-    finished = {tuple(line.split()[:2]) for line in text.splitlines() if line.split(None, 1)[:1] == ["finish"]}
+    finished = {tuple(line.split()[:2]) for line in text.splitlines() if line.split(None, 1)[:1] in (["finish"], ["life"])}
     for n, line in enumerate(text.splitlines(), 1):
         if line.split(None, 1)[:1] != ["include"]:
             rows.append(_resolved(line, folder))
@@ -643,6 +667,8 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         rows.append(line("frame", f.id, f.width, f.height, f.border, "rim", f.rim, f.edge, "face", f.face, *(v for k, w in rest if w is not None for v in (k, w))))
     for f in program.finishes:
         rows.append(line("finish", f.target, *((f.width, f.height) if f.width else ()), "outline", f.outline, "shadow", f.shadow, "round", f.round, *(("tint", f.tint) if f.tint is not None else ())))
+    for life in program.lives:
+        rows.append(line("life", life.part, life.seconds, life.fps, *(["loop"] if life.loop else []), *(v for m in life.motions for v in m.model_dump().values())))
     rows.extend(row for a in program.attacks for row in attack_lines(a))
     for p in program.phases:
         values = [v for item in p.commands.items() for v in item]

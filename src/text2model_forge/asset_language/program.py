@@ -504,6 +504,89 @@ class Finish(StrictModel):
         return {k: v for k, v in handler(self).items() if v is not None}
 
 
+Way = Literal["up", "down", "left", "right", "out", "in"]
+Share = Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)]
+
+
+class Flow(StrictModel):
+    """Its matter streams this way while its shape stays where it is: up through a flame, around a whirl, out of a blast."""
+
+    motion: Literal["flow"]
+    to: Literal["up", "down", "left", "right", "out", "in", "clockwise", "counterclockwise"]
+    speed: Annotated[StrictFloat, Field(gt=0, le=100, allow_inf_nan=False)] = Field(description="Metres a second")
+
+
+class Drift(StrictModel):
+    """The whole of it travels this far over its life: smoke rises, a ring of dust runs outwards."""
+
+    motion: Literal["drift"]
+    to: Way
+    metres: Annotated[StrictFloat, Field(gt=0, le=100, allow_inf_nan=False)]
+
+
+class Fade(StrictModel):
+    """It comes out of nothing at the start of its life, or goes back to nothing at its end."""
+
+    motion: Literal["fade"]
+    to: Literal["in", "out"]
+    seconds: Seconds
+
+
+class Grow(StrictModel):
+    """Its size at the start and at the end of its life, as shares of the size it was drawn at."""
+
+    motion: Literal["grow"]
+    start: Annotated[StrictFloat, Field(ge=0.02, le=8, allow_inf_nan=False)]
+    end: Annotated[StrictFloat, Field(ge=0.02, le=8, allow_inf_nan=False)]
+
+
+class Spin(StrictModel):
+    """It turns about its middle."""
+
+    motion: Literal["spin"]
+    degrees: Annotated[StrictFloat, Field(ge=-3600, le=3600, allow_inf_nan=False)] = Field(description="Degrees a second, to the right if positive")
+
+
+class Flicker(StrictModel):
+    """Its light wavers."""
+
+    motion: Literal["flicker"]
+    depth: Share = Field(description="The share of its light that it loses at its dimmest")
+
+
+MOTIONS = {"flow": Flow, "drift": Drift, "fade": Fade, "grow": Grow, "spin": Spin, "flicker": Flicker}
+
+
+class Life(StrictModel):
+    """How an effect moves and how long it lives. Its frames leave as one sheet, which a game plays like the action of a figure.
+
+    The motions add up. Directions are those of the effect as it was described, so a flame that was laid on its side still
+    streams from its foot to its tip. A loop comes back to its first frame: what grows or travels there goes and returns."""
+
+    part: Id
+    seconds: Annotated[StrictFloat, Field(ge=0.05, le=60, allow_inf_nan=False)]
+    fps: Annotated[StrictFloat, Field(gt=0, le=120, allow_inf_nan=False)]
+    loop: bool = False
+    motions: list[Annotated[Flow | Drift | Fade | Grow | Spin | Flicker, Field(discriminator="motion")]] = Field(default_factory=list, max_length=8)
+
+    @property
+    def frames(self) -> int:
+        return round(self.seconds * self.fps)
+
+    @model_validator(mode="after")
+    def whole(self) -> Self:
+        if not 1 <= self.frames <= 64 or abs(self.frames - self.seconds * self.fps) > 1e-6:
+            raise ValueError(f"the life of {self.part} needs a whole number of frames, 1 to 64: its seconds times its frames a second")
+        if sum(m.seconds for m in self.motions if m.motion == "fade") > self.seconds + 1e-9:
+            raise ValueError(f"{self.part} fades for longer than it lives")
+        if self.loop and len({m.to for m in self.motions if m.motion == "fade"}) == 1:
+            raise ValueError(f"a loop comes back to its first frame, so what fades out in it has to fade in again. Leave out loop if {self.part} happens once")
+        turned = sum(m.degrees for m in self.motions if m.motion == "spin") * self.seconds
+        if self.loop and abs(turned - 360 * round(turned / 360)) > 1e-6:
+            raise ValueError(f"a loop closes after whole turns. In {self.seconds:g} seconds {self.part} can spin by a multiple of {360 / self.seconds:g} degrees a second")
+        return self
+
+
 class Light(StrictModel):
     """The lamps for sprites and sets. One line in a shared file puts figures and scenery into the same place and hour."""
 
@@ -556,6 +639,7 @@ class Program(StrictModel):
     portrait: Annotated[int, Field(ge=16, le=2048, strict=True)] | None = Field(
         None, description="Side in pixels of a square picture of the head and shoulders, cut from the drawing of the body")
     finishes: list[Finish] = Field(default_factory=list, max_length=64)
+    lives: list[Life] = Field(default_factory=list, max_length=64, description="The effects that move")
     facts: list[Text] = Field(default_factory=list, max_length=8, description="What every drawing has to show")
     parts: list[Piece] = Field(min_length=1, max_length=64)
     phases: list[Phase] = Field(default_factory=list, max_length=16)
@@ -598,6 +682,8 @@ class Program(StrictModel):
             data.pop("masks", None)
         if not self.finishes:
             data.pop("finishes", None)
+        if not self.lives:
+            data.pop("lives", None)
         if not self.facts:
             data.pop("facts", None)
         if not self.places:
@@ -665,6 +751,13 @@ class Program(StrictModel):
                 raise ValueError("finish still is for the one picture of a program without sheets and without a part of that name")
             if f.target not in ("all", "still") and not (f.target in parts and parts[f.target].picture):
                 raise ValueError(f"finish names a part with a picture line, still or all, not {f.target}")
+        if len({life.part for life in self.lives}) != len(self.lives):
+            raise ValueError("an effect has one life")
+        for life in self.lives:
+            if life.part not in parts or not parts[life.part].picture or parts[life.part].picture.use != "effect":
+                raise ValueError(f"life names a part with a picture effect line, not {life.part}")
+        if self.lives and self.sheets:
+            raise ValueError("the sheets of a figure and the lives of effects are two sets of sheets. Give the effects a program of their own")
         if self.portrait and not any(p.kind == "skin" and p.sculpt for p in self.parts):
             raise ValueError("a portrait is cut from the drawing of a sculpted body")
         marked = [name for mask in self.masks for name in mask.parts]

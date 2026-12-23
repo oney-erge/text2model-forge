@@ -362,6 +362,17 @@ geometry_timeout_seconds = 1800
 [deliver]                             # WIRED -- program build, see src/text2model_forge/asset_language/packing.py
 picture_quality = 90                  # of a picture that a pack delivers as a JPEG
 
+[effects]                             # WIRED -- the life of an effect, see src/text2model_forge/asset_language/effect_motion.py
+supersample = 2                       # frames are worked out larger and shrunk, for clean edges
+coarse = 4                            # motion is smooth, so where the matter was is worked out at every so many pixels
+edge = 0.04                           # the share of its width over which a drawing ends softly; a picture that moves shows its edge
+eddy = 0.4                            # the largest whirls of a flow, as a share of the width of the effect
+stretch = 2.5                         # a whirl is this many times longer along the flow than across it
+detail = 1                            # 2 adds whirls of half the size, which tear a soft edge into points
+bend = 0.1                            # how far a whirl moves the matter, as a share of its own size
+flicker_rate = 9                      # times a second that a flickering light wavers
+drag = 2.0                            # what grows or drifts starts this many times faster than its even speed, then comes to rest
+
 [sprites]                             # WIRED -- program sprites, see src/text2model_forge/asset_language/spriting.py
 graphics = ["vulkan", "opengl"]       # Blender starts with the first that works; OpenGL can take a minute to start and stop
 supersample = 2                       # frames are rendered larger and shrunk, for clean edges
