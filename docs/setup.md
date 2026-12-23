@@ -206,7 +206,7 @@ $python = "$triposg/venv/Scripts/python.exe"
 
 Then copy the `triposg.1.5b` block from `machine.example.toml` into `config.local.toml` and fill in the paths.
 
-Only TripoSG's weights are used, and they are MIT. TripoSG's own repository is not needed: its network file carries the Tencent Hunyuan Community License, so the networks were written again in `resources/adapters/triposg_network.py`. The worker is still marked `review_required` until a person has looked at this ([G1](gaps.md#g1-the-geometry-step-used-a-file-with-a-territory-limit)).
+Only TripoSG's weights are used, and they are MIT. TripoSG's own repository is not needed: its network file carries the Tencent Hunyuan Community License, so the networks were written again in `resources/adapters/triposg_network.py`.
 
 ## Repository layout
 

@@ -694,8 +694,9 @@ def _keep(piece: Piece, out: Path, job: dict, response, lineage, concept, candid
         raise ValueError("the worker did not confirm the requested seed")
     (out / "mesh.glb").write_bytes(found[0].read_bytes())
     mesh = sha256_file(out / "mesh.glb")
+    status = "cleared" if candidate.release_eligibility is ReleaseEligibility.permitted else "review_required"
     made = ArtifactLineage(artifact_id=f"mesh.{mesh[:24]}", artifact_sha256=mesh, stage=AssetStage.geometry.value, parent_artifact_ids=[lineage.artifact_id],
-                           producer_candidate_ids=[candidate.candidate_id], source_license_ids=[candidate.license_id], source_license_status="review_required")
+                           producer_candidate_ids=[candidate.candidate_id], source_license_ids=[candidate.license_id], source_license_status=status)
     decision = evaluate_research(made.artifact_id, {lineage.artifact_id: lineage, made.artifact_id: made}, registry)
     if not decision.allowed:
         raise ValueError(" ".join(decision.reasons))

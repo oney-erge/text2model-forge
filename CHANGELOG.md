@@ -74,8 +74,8 @@ period, minor versions may change experimental worker and UI contracts.
 - Binding with volume weights takes seconds instead of minutes on the CPU (Dijkstra on the solid cells, equal results).
 - **No Tencent code in the geometry step.** TripoSG's network source carries the Tencent Hunyuan Community License, so its
   two networks were written again and give the same meshes. The worker now needs only TripoSG's MIT weights: no checkout
-  of its repository and nine packages fewer. `TEXT2MODEL_FORGE_TRIPOSG_SOURCE` and `_COMPAT` are no longer read. The
-  candidate and worker are `review_required` until a person clears them.
+  of its repository and nine packages fewer. `TEXT2MODEL_FORGE_TRIPOSG_SOURCE` and `_COMPAT` are no longer read, and the
+  candidate and worker are cleared for release.
 
 - **The run checklist now steers the whole run.** Requirements keep positions ("on the front", "around the middle"),
   your words correct the model's list, and two system rows (one object, nothing floating) are added. The judge no longer
