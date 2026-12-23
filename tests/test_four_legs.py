@@ -5,14 +5,18 @@ from __future__ import annotations
 import json
 import re
 from math import pi, sin
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
+from test_program_sprites import FAKE
 from test_sculpted_fighter import Pose, person, silhouette, skin
 
 from text2model_forge.articulation.volume_weights import voxelize
-from text2model_forge.asset_language import biped, bodies, combat, embody, footfall, reviewing, sculpting
+from text2model_forge.asset_language import biped, bodies, combat, embody, footfall, reviewing, sculpting, spriting
 from text2model_forge.asset_language.syntax import expanded_source, parse, read
 from text2model_forge.asset_language.timing import _accessor, _unpack_glb
 from text2model_forge.settings import resolve_settings
@@ -243,6 +247,24 @@ def test_what_a_body_on_four_legs_cannot_do_is_refused_in_plain_words(art):
         embody.preview(parse(WORDS + "trail #FFFFFF\n"), art)
     with pytest.raises(ValueError, match="leave out the stance line"):
         embody.preview(parse(WORDS.replace("kit armour\n", "kit armour\nstance ready\n")), art)
+
+
+def test_its_portrait_is_cut_from_the_drawing_that_shows_its_face(art, tmp_path, monkeypatch):
+    run = subprocess.run
+    monkeypatch.setattr(spriting.subprocess, "run", lambda command, **options: run([sys.executable, "-c", FAKE, command[-1]], **options))
+    seen = parse(expanded_source(program(("idle", "body", 1.0))) + "portrait 64\ncamera 30 40\nsheet idle p0 2 4\n")
+    model = embody.preview(seen, art)
+    # The drawing its model was made from shows its flank, so without the other one there is no face to show.
+    with pytest.raises(ValueError, match=r"ahead\.png is missing; draw the sides"):
+        spriting.sprites(seen, *model, tmp_path / "blind", blender="blender", art=art)
+    ahead = Image.new("RGBA", (100, 200))
+    ahead.paste((180, 40, 40, 255), (30, 10, 70, 190))
+    (tmp_path / "body").mkdir()
+    ahead.save(tmp_path / "body" / "ahead.png")
+    Image.new("RGBA", (100, 200), (40, 180, 40, 255)).save(tmp_path / "body" / "front.png")
+    made = spriting.sprites(seen, *model, tmp_path / "made", blender="blender", art=tmp_path)
+    face = np.asarray(Image.open(tmp_path / "made" / made["portrait"]))
+    assert face.shape == (64, 64, 4) and tuple(face[30, 32]) == (180, 40, 40, 255)
 
 
 def test_it_compiles_to_one_skinned_clip_that_walks_on_planted_feet(art):

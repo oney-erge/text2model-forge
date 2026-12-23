@@ -326,7 +326,7 @@ It walks by the rule that moves a fighter's legs. Every leg stands while the bod
 
 A body that cannot be measured is refused, and the message says what to draw differently: legs that touch each other, a tail or a muzzle on the ground, a leg far shorter than the others. A tail end that is heavier than the head end cannot be told from it. The message then writes out a `landmark body head` line for each end, with the head where it was measured, and you copy the right one into the program.
 
-What such a body cannot have is refused as well: a weapon, a shield or a cape, `march`, `block`, `stance`, `temper`, `trail`, `portrait` and attacks written in numbers, which place hands. Its jaws do not open, since the head is part of one surface. `sprites.json` gives no `tip_m` for a bite. The gaits and the shares that place the joints are in `[bodies]` of `profiles/base.toml`.
+What such a body cannot have is refused as well: a weapon, a shield or a cape, `march`, `block`, `stance`, `temper`, `trail` and attacks written in numbers, which place hands. Its jaws do not open, since the head is part of one surface. `sprites.json` gives no `tip_m` for a bite. The gaits and the shares that place the joints are in `[bodies]` of `profiles/base.toml`.
 
 ### Give an effect a life
 
@@ -418,7 +418,7 @@ A program that says `kit armour`, `kit diorama` or `kit emblem` needs no flag he
 | `sheet NAME PHASE FRAMES FPS [loop]` | One action. A walk is drawn as one closed cycle from its middle. |
 | `contact FRAME` | The frame, counted from 0, on which the blow lands or the arrow leaves |
 | `view SHEET ELEVATION PIXELS [directions N]` | A camera of its own for one sheet, for example a large breathing figure for the page where a player dresses it |
-| `portrait PIXELS` | A square picture of the head and shoulders for a card or a shop, cut from the drawing of the body down to its measured chest. It is `portrait.png` beside the sheets. |
+| `portrait PIXELS` | A square picture of the head and shoulders for a card or a shop, cut from the drawing that looks the body in the face, down to its measured chest or below its muzzle if that hangs lower. For a body on four legs that is the view from ahead, `ahead.png`. The picture is `portrait.png` beside the sheets. |
 
 While you work on one motion, add `--only attack` (it can be repeated). Only that action is rendered, and `look.png` shows it with one row for each direction and one column for each frame. `sprites.json` then names the other actions under `missing`, so a half-finished set is not mistaken for a whole one.
 

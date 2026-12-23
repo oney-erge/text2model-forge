@@ -592,8 +592,8 @@ def _validate(program: Program) -> dict[str, Piece]:
             raise ValueError(f"unsupported shape or attachment for {name}")
     if not parts["body"].sculpt:
         raise ValueError("sculpt the body: a body on four legs is measured on its model")
-    for unused, reason in (("stance", "a stance is how a weapon is carried"), ("portrait", "a portrait is cut from the front view of an upright body"),
-                           ("temper", "temper changes the moves of a body on two legs"), ("trail", "a trail is the streak a blade leaves")):
+    for unused, reason in (("stance", "a stance is how a weapon is carried"), ("temper", "temper changes the moves of a body on two legs"),
+                           ("trail", "a trail is the streak a blade leaves")):
         if getattr(program, unused):
             raise ValueError(f"{reason}; leave out the {unused} line for a body on four legs")
     for attack in program.attacks:

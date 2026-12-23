@@ -147,8 +147,14 @@ def test_a_portrait_shows_the_head_down_to_the_measured_chest(tmp_path):
     assert face[-1, :, 3].max() == 0 and face[:, 0, 3].max() == 0 and face[1, 48, 3] == 0
     taller = np.asarray(finishing.portrait(tmp_path / "front.png", {"height": 1.8, "chest": 0.9}, 96))
     assert (taller[:, :, :3] == (210, 160, 130)).all(axis=2).sum() < (face[:, :, :3] == (210, 160, 130)).all(axis=2).sum()
+    # A muzzle that hangs in front of the chest is shown whole. One that is held above it changes nothing.
+    beast = {"height": 1.8, "chest": 1.08, "head": [1.0, 0.6], "nose": [0.9, 0.8]}
+    lowered = np.asarray(finishing.portrait(tmp_path / "front.png", beast, 96))
+    reaching = np.asarray(finishing.portrait(tmp_path / "front.png", {"height": 1.8, "chest": 0.8}, 96))
+    raised = np.asarray(finishing.portrait(tmp_path / "front.png", {**beast, "head": [1.6, 0.6], "nose": [1.5, 0.8]}, 96))
+    assert (lowered == reaching).all() and (raised == face).all()
     program = parse(BASE.replace("phase idle", 'sculpt body 1.8 "A squire"\nphase idle', 1) + VIEWS + "portrait 96\n")
-    assert parse(expanded_source(program)).portrait == 96
+    assert parse(expanded_source(program)).portrait == 96 and sculpting.facing(program, program.parts[0]) == "front"
     with pytest.raises(ValueError, match="pass the folder of program sculpt"):
         spriting.sprites(program, b"", {}, tmp_path / "sprites")
 

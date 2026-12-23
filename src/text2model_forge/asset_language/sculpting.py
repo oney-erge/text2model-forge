@@ -745,6 +745,11 @@ def views(program: Program, piece: Piece, step: int) -> dict[str, tuple[int, flo
     return {f"above_{turn}": (turn, program.camera.elevation) for turn in sorted(seen) if turn or program.camera.elevation}
 
 
+def facing(program: Program, piece: Piece) -> str:
+    """The drawing that looks a body in the face: the view from ahead where the model was made from another side, else the first."""
+    return next((name for name, (turn, _) in views(program, piece, 1).items() if turn == 0), "front")
+
+
 def finish(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict:
     """Paint what the drawings of a part leave out: the sides of a body, the upper surfaces of a set piece.
 

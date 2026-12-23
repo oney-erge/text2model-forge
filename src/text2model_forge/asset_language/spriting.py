@@ -27,6 +27,7 @@ from ..settings import resolve_settings
 from .finishing import outlined, portrait
 from .material import linear_rgb
 from .program import Camera, Program, Sheet
+from .sculpting import facing
 
 # Turned about the up axis by this many degrees, a figure faces that way. South faces the camera.
 YAW = {"south": 0, "southeast": 45, "east": 90, "northeast": 135, "north": 180, "northwest": -135, "west": -90, "southwest": -45}
@@ -360,7 +361,10 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     face = {}
     if program.portrait:
         body = next(p for p in program.parts if p.kind == "skin" and p.sculpt)
-        portrait(art / body.id / "front.png", report["joints"], program.portrait).save(out / "portrait.png", optimize=True)
+        drawing = art / body.id / f"{facing(program, body)}.png"
+        if not drawing.is_file():
+            raise ValueError(f"a portrait is cut from the drawing that shows the face, and {drawing} is missing; draw the sides (sculpt.side_keep above 0)")
+        portrait(drawing, report["joints"], program.portrait).save(out / "portrait.png", optimize=True)
         face = {"portrait": "portrait.png"}
     result = {
         "schema_version": 3, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(), **({} if only else {"made_from": made_from}),

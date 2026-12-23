@@ -115,15 +115,17 @@ def encoded(image: Image.Image, ending: str, quality: int) -> bytes:
 
 
 def portrait(drawing: Path, joints: dict, pixels: int) -> Image.Image:
-    """Head and shoulders of a figure, cut from the drawing its body was modelled from: a square from the top of the head to
-    the measured chest. The body leaves the picture at the sides and below, and fades there so that no straight cut shows."""
+    """Head and shoulders of a figure, cut from the drawing that looks it in the face: a square from the top of the figure to
+    the measured chest. A muzzle that hangs in front of the chest is shown whole, with as much room below it as it hangs
+    below the head. The body leaves the picture at the sides and below, and fades there so that no straight cut shows."""
     with Image.open(drawing) as image:
         front = image.convert("RGBA")
     box = front.getchannel("A").point(lambda value: 255 * (value > VISIBLE)).getbbox()
     if not box:
         raise ValueError(f"{drawing} shows nothing to cut a portrait from")
     left, top, right, bottom = box
-    side = round((bottom - top) * (1 - joints["chest"] / joints["height"]))
+    low = min(joints["chest"], 2 * joints["nose"][0] - joints["head"][0]) if "nose" in joints else joints["chest"]
+    side = round((bottom - top) * (1 - low / joints["height"]))
     left, top = (left + right - side) // 2, top - side // 20
     shown = front.crop((left, top, left + side, top + side)).resize((pixels, pixels), Image.Resampling.LANCZOS)
     across = np.linspace(0, 1, pixels)
