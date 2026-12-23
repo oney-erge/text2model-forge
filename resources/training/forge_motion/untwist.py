@@ -74,7 +74,9 @@ def without_flips(spec: ArticulationSpec, clip: MotionClip) -> tuple[MotionClip,
         if not jump.any():
             continue
         jumps += int(jump.sum())
-        back = np.concatenate([[0.0], -np.cumsum(np.where(jump, step, 0.0))])       # what each stretch between jumps must be turned by
+        calm = np.flatnonzero(~jump)                                                # across a jump the limb goes on turning as it did around it
+        goes_on = np.interp(np.arange(len(step)), calm, step[calm]) if len(calm) else np.zeros(len(step))
+        back = np.concatenate([[0.0], -np.cumsum(np.where(jump, step - goes_on, 0.0))])       # what each stretch between jumps must be turned by
         stretch = np.concatenate([[0], np.cumsum(jump)])
         longest = int(np.bincount(stretch).argmax())                                # the longest stretch is taken to be right
         turned = _about(along, back - back[int(np.flatnonzero(stretch == longest)[0])])
