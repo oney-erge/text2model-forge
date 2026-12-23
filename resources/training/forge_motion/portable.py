@@ -1,6 +1,7 @@
 """T2 by itself: export a trained run as a bundle, and animate a person's own character with it.
 
     forge-motion sample --model BUNDLE --rig my_character.glb --prompt "She turns around and waves." --out animated.glb
+    forge-motion check --clip animated.glb [--action punch]
     forge-motion judge --model T3-BUNDLE --clip animated.glb
     forge-motion export --run RUN --reader READER --out BUNDLE
 
@@ -246,6 +247,12 @@ def main() -> None:
     sample.add_argument("--out", type=Path, required=True, help="where to write: .glb, .bvh or .npz")
     sample.add_argument("--device", default="cpu")
     sample.add_argument("--raw", action="store_true", help="the model's first answer to the sentence as it stands, unread and unchecked")
+    checks = sub.add_parser("check", help="measure what is wrong with a motion, where and when; needs no model")
+    checks.add_argument("--clip", type=Path, required=True, help="an animated .glb or .bvh")
+    checks.add_argument("--animation", help="which animation of the GLB (default: every one)")
+    checks.add_argument("--action", help="also say whether it shows this action, by the action's rule")
+    checks.add_argument("--family", default="humanoid")
+    checks.add_argument("--bones", type=Path)
     judge = sub.add_parser("judge", help="does a motion hold together, where not, and which action does it show")
     judge.add_argument("--model", type=Path, required=True, help="the T3 bundle")
     judge.add_argument("--clip", type=Path, required=True, help="an animated .glb or .bvh")
@@ -254,9 +261,8 @@ def main() -> None:
     judge.add_argument("--bones", type=Path)
     judge.add_argument("--device", default="cpu")
     args = parser.parse_args()
-    if args.command == "judge":
+    if args.command in ("judge", "check"):
         from .own_skeleton import animations, load_skeleton, read_animation, read_bvh_motion
-        from .t3_d3 import Scorer
 
         try:
             own = load_skeleton(args.clip, family=args.family, roles=json.loads(args.bones.read_text(encoding="utf-8")) if args.bones else None)
@@ -264,6 +270,13 @@ def main() -> None:
                      else [read_animation(own, name) for name in ([args.animation] if args.animation else animations(own) or [None])])
         except ValueError as error:
             parser.error(str(error))
+        if args.command == "check":
+            from .check import check
+
+            print(json.dumps({clip.name: check(own.spec, clip, args.action) for clip in clips}, indent=1))
+            return
+        from .t3_d3 import Scorer
+
         scorer = Scorer(args.model, args.device)
         print(json.dumps({clip.name: judged(scorer, own.spec, clip) for clip in clips}, indent=1))
         return

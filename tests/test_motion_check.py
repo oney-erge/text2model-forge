@@ -1,0 +1,71 @@
+"""The measured checks name the fault, the joint and the moment (23 December)."""
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from forge_motion import check as C  # noqa: E402
+from text2model_forge.articulation.motion import MotionClip, standing_height  # noqa: E402
+from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
+
+
+def _walks(spec, frames: int = 90) -> MotionClip:
+    clip = MotionClip.rest(spec, frames)
+    for n, joint in enumerate(spec.joints):
+        name = joint.semantic or ""
+        if name.startswith(("thigh", "upper_arm", "calf", "lower_arm")):
+            half = np.radians(22.0) * np.sin(np.linspace(0, 6 * np.pi, frames) + (np.pi if name.endswith("_r") else 0)) / 2
+            clip.rotations[:, n, 0], clip.rotations[:, n, 3] = np.sin(half), np.cos(half)
+    return clip
+
+
+def _faults(spec, clip) -> dict:
+    return {f["fault"]: f for f in C.check(spec, clip)["faults"]}
+
+
+def test_each_fault_is_named_with_its_joint_and_moment_and_a_sound_clip_has_none() -> None:
+    spec = make_rig("humanoid", seed=4)
+    names = [j.semantic for j in spec.joints]
+    clip = _walks(spec)
+    assert not {"stops dead", "jumps", "through the floor"} & set(_faults(spec, clip))
+    arm = names.index("lower_arm_l")
+    stopped = MotionClip(fps=30, joint_ids=clip.joint_ids, rotations=clip.rotations.copy(), root_translation=clip.root_translation)
+    stopped.rotations[30:55, arm] = stopped.rotations[30, arm]
+    fault = _faults(spec, stopped)["stops dead"]
+    assert fault["joint"] == spec.joints[arm].joint_id and abs(fault["from_s"] - 1.0) < 0.07
+    thrown = MotionClip(fps=30, joint_ids=clip.joint_ids, rotations=clip.rotations.copy(), root_translation=clip.root_translation)
+    head = names.index("head")
+    thrown.rotations[45, head] = [np.sin(0.8), 0.0, 0.0, np.cos(0.8)]
+    fault = _faults(spec, thrown)["jumps"]
+    assert fault["joint"] == spec.joints[head].joint_id and abs(fault["from_s"] - 44 / 30) < 0.05
+    sunk = MotionClip(fps=30, joint_ids=clip.joint_ids, rotations=clip.rotations.copy(), root_translation=clip.root_translation.copy())
+    root = next(n for n, j in enumerate(spec.joints) if j.parent_id is None)
+    sunk.rotations[60:, root] = [np.sin(1.2), 0.0, 0.0, np.cos(1.2)]                      # it pitches forward and its head goes into the ground
+    sunk.root_translation[60:, 2] -= 0.5 * standing_height(spec)
+    assert _faults(spec, sunk)["through the floor"]["from_s"] >= 1.9
+
+
+def test_a_limb_that_comes_to_rest_and_a_body_that_holds_a_pose_are_no_faults() -> None:
+    spec = make_rig("humanoid", seed=4)
+    clip = _walks(spec)
+    rest = MotionClip(fps=30, joint_ids=clip.joint_ids, rotations=clip.rotations.copy(), root_translation=clip.root_translation)
+    rest.rotations[50:] = rest.rotations[50]                                             # everything holds: a pose
+    assert "stops dead" not in _faults(spec, rest)
+
+
+def test_the_command_reads_a_characters_own_file(tmp_path, monkeypatch, capsys) -> None:
+    from forge_motion import portable
+    from forge_motion.own_skeleton import add_animation, load_skeleton
+    from test_own_skeleton import _glb
+
+    _glb(tmp_path / "me.glb")
+    own = load_skeleton(tmp_path / "me.glb")
+    add_animation(own, _walks(own.spec), tmp_path / "moved.glb", name="walk")
+    monkeypatch.setattr(sys, "argv", ["forge-motion", "check", "--clip", str(tmp_path / "moved.glb"), "--action", "walk_in_place"])
+    portable.main()
+    said = json.loads(capsys.readouterr().out)["walk"]
+    assert said["action"]["asked"] == "walk_in_place" and "numbers" in said and not {"jumps", "stops dead"} & {f["fault"] for f in said["faults"]}

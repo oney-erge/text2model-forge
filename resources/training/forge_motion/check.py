@@ -1,7 +1,10 @@
 """What is wrong with a motion, measured (23 December): no model, a second a clip on a processor.
 
 T3, a trained critic, was to answer this. On faults nobody had made for its training it found a quarter at best while calling one
-clean clip in twenty bad. These measures are plain, name the joint and the moment, and each is held against what real clips do:
+clean clip in twenty bad. These measures are plain and name the joint and the moment. On 348 real clips of held-back performances they
+flag 12% of people's (some of those are faults of the capture) and more of creatures' (18% in all); of 245 clips with a limb that stops
+they find 90%, of 200 shaking ones 58%, and a pose carried to a skeleton it does not fit they do not see (12%). Each is held against
+what real clips do:
 
 * ``shakes`` and ``feet slide``: the movement band (``movement.py``), 1.5 times the limit real clips of that kind of body keep;
 * ``through the floor``: a joint well under the ground the feet stand on, for a tenth of a second or longer;
