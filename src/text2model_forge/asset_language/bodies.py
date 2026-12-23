@@ -60,6 +60,7 @@ class Body:
     neck: tuple[float, float, float]
     head: tuple[float, float, float]
     nose: tuple[float, float, float]
+    made: tuple[tuple[float, float, float], ...]  # the neck, the head and the nose where the model has them, before it looks ahead
     tail: tuple[tuple[float, float, float], ...]  # its joints from the root to the tip; none without a tail
     wide: float  # half the width of the trunk
 
@@ -173,8 +174,11 @@ def _beyond(trunk, cells, hip, shoulder, get, size):
     ahead = _chain(trunk, trunk & (np.abs(far - shoulder[2]) <= size), trunk & (far > shoulder[2] + size))
     if not np.isfinite(ahead).any():
         raise ValueError("no neck and head beyond the fore legs; draw the head forward of the body")
-    neck, head = (_along(ahead, cells, get(f"bodies.{name}_at")) * (0, 1, 1) for name in ("neck", "head"))
-    nose = cells[np.isfinite(ahead) & (far >= far[np.isfinite(ahead)].max() - 2 * size)].mean(axis=0) * (0, 1, 1)
+    neck, head = (_along(ahead, cells, get(f"bodies.{name}_at")) for name in ("neck", "head"))
+    # The nose is what reaches out furthest from the head, of all that lies beyond it, whichever way it was drawn to look.
+    there = cells[np.isfinite(ahead) & (ahead >= get("bodies.head_at") * ahead[np.isfinite(ahead)].max())]
+    out = np.hypot(there[:, 0] - head[0], there[:, 2] - head[2])
+    nose = there[out >= out.max() - 2 * size].mean(axis=0)
     rear = _chain(trunk, trunk & (np.abs(far - hip[2]) <= size), trunk & (far < hip[2] - size))
     tail = []
     if np.isfinite(rear).any():
@@ -254,6 +258,8 @@ def measure(vertices, faces, height: float, legs: int, hints: dict[str, tuple] |
             tail = [joint + at - tail[0] for joint in tail] if tail else [at, at - (0, 0, 0.1 * height), at - (0, 0, 0.2 * height)]
         else:
             found[name] = at
+    made = np.array([found["neck"], found["head"], nose])
+    found["neck"], found["head"], nose = _straight(made)
     limbs = []
     for pair, (_, ankle) in ends.items():
         root = found[JOINTS[pair]]
@@ -267,7 +273,21 @@ def measure(vertices, faces, height: float, legs: int, hints: dict[str, tuple] |
     moved = (v - (centre[0], 0, centre[1])) @ np.array([[out[0], 0, out[1]], [0, 1, 0], [forward[0], 0, forward[1]]]).T
     return moved, Body(
         height=height, limbs=tuple(limbs), hip=as_tuple(found["hip"]), shoulder=as_tuple(found["shoulder"]), neck=as_tuple(found["neck"]), head=as_tuple(found["head"]),
-        nose=as_tuple(nose), tail=tuple(as_tuple(point) for point in tail), wide=float(np.quantile(np.abs(cells[..., 0][inner]), 0.98))), float(np.degrees(np.arctan2(forward[0], forward[1])))
+        nose=as_tuple(nose), made=tuple(as_tuple(point) for point in made), tail=tuple(as_tuple(point) for point in tail),
+        wide=float(np.quantile(np.abs(cells[..., 0][inner]), 0.98))), float(np.degrees(np.arctan2(forward[0], forward[1])))
+
+
+def _aside(made) -> list[float]:
+    """How far the neck and the head of the model are turned to the body's left, in radians, from the neck, the head and the nose."""
+    return [atan2(b[0] - a[0], b[2] - a[2]) for a, b in zip(made, made[1:])]
+
+
+def _straight(made) -> list[np.ndarray]:
+    """The same three points when the body looks where it goes: as long and as high, in its middle."""
+    points = [np.array(made[0]) * (0, 1, 1)]
+    for a, b in zip(made, made[1:]):
+        points.append(points[-1] + (0, b[1] - a[1], np.hypot(b[0] - a[0], b[2] - a[2])))
+    return points
 
 
 # Joints and skin
@@ -295,10 +315,10 @@ def skeleton(body: Body) -> dict[str, tuple[str | None, np.ndarray]]:
 
 
 def _bones(body: Body, joints) -> np.ndarray:
-    """The line inside the body that each joint moves, in the order of the joints."""
+    """The line inside the model that each joint moves, in the order of the joints. The neck and the head are where they were made."""
     at = {name: place for name, (_, place) in joints.items()}
     third, thirds = at["hips"] + (at["chest"] - at["hips"]) / 3, at["hips"] + 2 * (at["chest"] - at["hips"]) / 3
-    ends = {"body": (third, thirds), "hips": (at["hips"], third), "chest": (thirds, at["chest"]), "neck": (at["neck"], at["head"]), "head": (at["head"], np.array(body.nose))}
+    ends = {"body": (third, thirds), "hips": (at["hips"], third), "chest": (thirds, at["chest"]), "neck": tuple(np.array(body.made[:2])), "head": tuple(np.array(body.made[1:]))}
     chain = [name for name in joints if name.startswith("tail")]
     for name, end in zip(chain, body.tail[1:]):
         ends[name] = (at[name], np.array(end))
@@ -319,6 +339,18 @@ def _weights(vertices, faces, body: Body, joints, resolution=128):
     dense = taper_weights(smooth_weights(vertices, faces, dense, iterations=32))
     order, values = dense_to_sparse(dense, 4)
     return order, values, {"method": "volume-smooth", **report}
+
+
+def _looking_ahead(vertices, order, weights, body: Body, joints) -> np.ndarray:
+    """The skin with its neck and its head turned to where the body goes. An animal is often drawn looking at whoever sees
+    it, and would run and bite with its face to one side."""
+    names, points = list(joints), np.array(body.made)
+    straight = np.array(_straight(points))
+    moved = np.array(vertices, float)
+    for n, (name, angle) in enumerate(zip(("neck", "head"), _aside(points))):
+        share = np.where(order == names.index(name), weights, 0.0).sum(axis=1)[:, None]
+        moved += share * ((vertices - points[n]) @ _r(-angle, 1).T + straight[n] - vertices)
+    return moved
 
 
 # Motion
@@ -632,6 +664,7 @@ def preview(program: Program, art: Path):
     for name, (parent, at) in joints.items():
         scene.node(name, "head" if name == "head" else "body", parent, tuple(float(x) for x in (at - joints[parent][1] if parent else at)))
     order, weights, bound = _weights(vertices, faces, body, joints)
+    vertices = _looking_ahead(vertices, order, weights, body, joints)
     skinned(scene, list(joints), {name: (at, np.eye(3)) for name, (_, at) in joints.items()}, vertices, coat, order, weights, program.glow)
     mover = Carried(body, joints, {name: Gait(**values) for name, values in settings.get("bodies.gait").items()}, program.attacks)
 
@@ -648,7 +681,7 @@ def preview(program: Program, art: Path):
     return data, {
         "revision": program.revision, "source_sha256": hashlib.sha256(data).hexdigest(), "status": "unreviewed preview",
         "kit": "embody-v1", "parts": dict(scene.bindings), "intervals": intervals, "clip": program.asset if intervals else None,
-        "triangles": len(faces), "stands": program.stands, "turned": round(turn, 2),
+        "triangles": len(faces), "stands": program.stands, "turned": round(turn, 2), "looked_aside": [round(float(np.degrees(angle)), 1) for angle in _aside(body.made)],
         "joints": {"height": body.height, "chest": body.shoulder[1], "shoulder": list(body.shoulder), "hip": list(body.hip), "neck": [body.neck[1], body.neck[2]],
                    "head": [body.head[1], body.head[2]], "nose": [body.nose[1], body.nose[2]], "tail": [list(joint) for joint in body.tail], "wide": body.wide,
                    "limbs": {limb.name: {"root": list(limb.root), "knee": list(limb.knee), "ankle": list(limb.ankle)} for limb in body.limbs}},

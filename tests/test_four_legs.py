@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from math import pi, sin
+from math import cos, pi, radians, sin
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from PIL import Image
+from scipy.spatial import cKDTree
 from test_program_sprites import FAKE
 from test_sculpted_fighter import Pose, person, silhouette, skin
 
@@ -32,10 +33,15 @@ FORE, HIND, OUT = 0.27, -0.28, 0.11  # where its legs stand, in metres from its 
 EXAMPLES = Path(__file__).parents[1] / "examples" / "asset-language"
 
 
-def beast(*, head="up", tail=0.035, fur=False, fused=False, trailing=False, turn=0.0):
-    """One surface on four legs, about a metre high, facing +Z before it is turned. Its joints are known."""
+def beast(*, head="up", tail=0.035, fur=False, fused=False, trailing=False, turn=0.0, aside=None):
+    """One surface on four legs, about a metre high, facing +Z before it is turned. Its joints are known. `aside` is how many
+    degrees its neck and its head are turned to its left."""
     limbs = [((0, 0.60, -0.30), (0, 0.62, 0.30), 0.15)]
-    if head == "up":
+    if aside:
+        neck, look = ((sin(radians(angle)), cos(radians(angle))) for angle in aside)
+        top = (0.20 * neck[0], 0.36 + 0.20 * neck[1])
+        limbs += [((0, 0.66, 0.36), (top[0], 0.85, top[1]), 0.085), ((top[0], 0.86, top[1]), (top[0] + 0.18 * look[0], 0.84, top[1] + 0.18 * look[1]), 0.08)]
+    elif head == "up":
         limbs += [((0, 0.66, 0.36), (0, 0.84, 0.54), 0.085), ((0, 0.86, 0.56), (0, 0.84, 0.74), 0.08)]
         limbs += [((0.05 * s, 0.93, 0.56), (0.06 * s, 0.99, 0.55), 0.025) for s in (-1, 1)]
     else:
@@ -314,6 +320,29 @@ def test_it_compiles_to_one_skinned_clip_that_walks_on_planted_feet(art):
     # The body joint is the root, over the middle of the feet, and it goes forward with the walk.
     body = np.array([clip.world("body", frame)[:3, 3] for frame in (0, clip.at(walk["end_s"]))])
     assert doc["nodes"][doc["skins"][0]["joints"][0]]["name"] == "body" and abs(body[0, 2]) < 1e-6 and body[1, 2] == pytest.approx(walk["end_z"], abs=1e-3)
+
+
+@pytest.mark.parametrize("aside", [(0, 0.01), (15, 55), (-30, -80)])
+def test_an_animal_drawn_looking_aside_looks_where_it_goes(aside, tmp_path):
+    (tmp_path / "body").mkdir()
+    mesh = beast(aside=aside)
+    mesh.export(tmp_path / "body" / "mesh.glb")
+    silhouette(mesh, (120, 110, 100)).save(tmp_path / "body" / "front.png")
+    made = bodies.measure(np.asarray(mesh.vertices), np.asarray(mesh.faces), 1.0, 4)[0]
+    data, report = embody.preview(program(("idle", "body", 1.0)), tmp_path)
+    # How far it looked aside is measured. The joints of the neck and the head are in the middle, with the nose ahead of them.
+    assert np.allclose(report["looked_aside"], aside, atol=14)
+    head, nose = report["joints"]["head"], report["joints"]["nose"]
+    assert head[1] < nose[1] and nose[1] == pytest.approx(0.82, abs=0.08)
+    doc, blob = _unpack_glb(data)
+    figure = next(m for m in doc["meshes"] if m["name"] == "figure")["primitives"][0]
+    place = _accessor(doc, blob, figure["attributes"]["POSITION"], "VEC3")
+    # The skin went with them: what is furthest ahead is the nose, in the middle, and nothing of the head is left at the side.
+    tip = place[place[:, 2] > place[:, 2].max() - 0.05]
+    assert place[:, 2].max() == pytest.approx(0.82, abs=0.08) and abs(tip[:, 0].mean()) < 0.05
+    assert np.abs(place[(place[:, 2] > 0.5) & (place[:, 1] > 0.6)][:, 0]).max() < 0.16
+    # The rest of the body stands as it was made.
+    assert cKDTree(made).query(place[place[:, 2] < 0.1])[0].max() < 0.01
 
 
 def test_it_bites_with_its_head_first_is_hit_and_dies_on_its_side(art):
