@@ -1,0 +1,90 @@
+"""What is wrong with a motion, measured (23 December): no model, a second a clip on a processor.
+
+T3, a trained critic, was to answer this. On faults nobody had made for its training it found a quarter at best while calling one
+clean clip in twenty bad. These measures are plain, name the joint and the moment, and each is held against what real clips do:
+
+* ``shakes`` and ``feet slide``: the movement band (``movement.py``), 1.5 times the limit real clips of that kind of body keep;
+* ``through the floor``: a joint well under the ground the feet stand on, for a tenth of a second or longer;
+* ``stops dead``: an arm or a leg that does not move at all while it moved before or after and the rest goes on;
+* ``jumps``: a joint thrown out of its path for a frame or two, or a cut in the motion;
+* the action's own rule (``exam_rules``), when the action is named."""
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from text2model_forge.articulation.contracts import ArticulationSpec
+from text2model_forge.articulation.motion import MotionClip, clip_world, joint_positions, standing_height
+from text2model_forge.learn.synth.rigs import legs
+
+UNDER_H, UNDER_S = 0.15, 0.1                 # body heights under the ground, and for how long
+STILL_DEG, STILL_S, MOVED_DEG, REST_MOVES_DEG = 0.02, 0.4, 1.0, 0.2      # a turn a frame that is none; how long; a limb that moves; a body that does
+JUMP_DEG, JUMP_TIMES = 60.0, 10.0            # a turn a frame, and how many times its neighbours' it must be
+LIMBS = ("upper_arm", "lower_arm", "hand", "thigh", "calf", "foot", "front_", "back_", "leg_", "wing")
+
+
+def _turns(clip: MotionClip) -> np.ndarray:
+    """(T - 1, J) degrees each joint turns from frame to frame."""
+    dot = np.abs((clip.rotations[1:] * clip.rotations[:-1]).sum(axis=-1)).clip(0.0, 1.0)
+    return np.degrees(2.0 * np.arccos(dot))
+
+
+def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], mask.astype(int), [0]])))
+    return list(zip(edges[::2], edges[1::2]))
+
+
+def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -> dict[str, Any]:
+    """``{"sound": bool, "faults": [{"fault", "joint", "from_s", "to_s", "how_much"}], "numbers", "action"}``."""
+    from .movement import MARGIN, METRICS, load_band, movement_numbers
+
+    fps, height, faults = clip.fps, standing_height(spec) or 1.0, []
+    names = [joint.joint_id for joint in spec.joints]
+    order = [clip.joint_ids.index(name) for name in names]
+    places = joint_positions(clip_world(spec, clip))
+    numbers, band = movement_numbers(spec, clip), (load_band() or {}).get(spec.family)
+    if band is not None:
+        limits = {**band, **{k: v for k, v in band.get("actions", {}).get(action or "", {}).items() if k in METRICS and v is not None}}
+        for metric, name in (("jerk", "shakes"), ("jitter", "shakes"), ("foot_slide", "feet slide")):
+            if numbers.get(metric) is not None and limits.get(metric) is not None and numbers[metric] > MARGIN * limits[metric]:
+                if not any(fault["fault"] == name for fault in faults):
+                    faults.append({"fault": name, "joint": None, "from_s": 0.0, "to_s": round(clip.frames / fps, 2),
+                                   "how_much": f"{numbers[metric] / limits[metric]:.1f} times what real clips do"})
+    index = {name: n for n, name in enumerate(names)}
+    feet = [index[leg.effector] for leg in legs(spec)]
+    if feet:
+        ground = float(np.percentile(places[:, feet, 2].min(axis=1), 5))
+        under = (ground - places[..., 2]) / height
+        worst = int(under.max(axis=0).argmax())
+        for start, end in _runs(under.max(axis=1) > UNDER_H):
+            if (end - start) / fps >= UNDER_S:
+                worst = int(under[start:end].max(axis=0).argmax())
+                faults.append({"fault": "through the floor", "joint": names[worst], "from_s": round(start / fps, 2), "to_s": round(end / fps, 2),
+                               "how_much": f"{under[start:end, worst].max():.2f} body heights under"})
+    turned = _turns(clip)[:, order]
+    limb = [n for n, joint in enumerate(spec.joints) if (joint.semantic or "").startswith(LIMBS) and turned[:, n].max(initial=0.0) > MOVED_DEG]
+    body = np.median(turned[:, limb], axis=1) if limb else np.zeros(len(turned))
+    for n in limb:
+        for start, end in _runs(turned[:, n] < STILL_DEG):
+            # A limb that comes to rest slows down first; one that drops out stops within a frame and starts again as suddenly.
+            near = np.concatenate([turned[max(0, start - 6):start, n], turned[end:end + 6, n]])
+            sudden = start > 0 and end < len(turned) and min(turned[start - 1, n], turned[end, n]) > MOVED_DEG
+            if sudden and (end - start) / fps >= STILL_S and body[start:end].mean() > REST_MOVES_DEG:
+                faults.append({"fault": "stops dead", "joint": names[n], "from_s": round(start / fps, 2), "to_s": round(end / fps, 2),
+                               "how_much": f"{np.median(near):.1f} degrees a frame before and after"})
+    for n in range(len(names)):
+        for frame in np.flatnonzero(turned[:, n] > JUMP_DEG):
+            near = np.concatenate([turned[max(0, frame - 4):max(0, frame - 1), n], turned[frame + 2:frame + 5, n]])
+            if len(near) and turned[frame, n] > JUMP_TIMES * max(float(np.median(near)), 1.0):
+                faults.append({"fault": "jumps", "joint": names[n], "from_s": round(frame / fps, 2), "to_s": round((frame + 1) / fps, 2),
+                               "how_much": f"{turned[frame, n]:.0f} degrees in a frame"})
+                break
+    out: dict[str, Any] = {"sound": not faults, "faults": faults,
+                           "numbers": {k: None if v is None else round(float(v), 4) for k, v in numbers.items()}}
+    if action:
+        from .exam_rules import score
+
+        verdict = score(spec, spec.family, action, clip)
+        out["action"] = {"asked": action, "shown": verdict["pass"], "rule": verdict.get("rule")}
+    return out

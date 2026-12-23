@@ -1,0 +1,97 @@
+"""Limbs whose twist jumps from one frame to the next, made continuous (23 December).
+
+Motion fitted to joint positions does not know how a limb is turned about its own length: with the knee or the elbow nearly
+straight the answer flips by up to 180 degrees within a frame. 1,771 of 27,185 training windows had such a flip, 1,032 of the 1,247
+of one dance source, and T2 learned it (41 of its 48 dance clips). No test saw it, because every joint stays where it is; a
+character's skin is wrung. Here the turn about the bone is followed from frame to frame, and what jumps is taken out. Only a
+hand's or a foot's own tip can move with it; every other joint stays where it was, so the rules' verdicts hold."""
+from __future__ import annotations
+
+import numpy as np
+
+from text2model_forge.articulation.contracts import ArticulationSpec
+from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_to_quat, quat_to_matrix
+
+JUMP_DEG = 45.0             # a turn about the bone in one frame (at 30 a second) that no limb makes
+LIMBS = ("clavicle", "upper_arm", "lower_arm", "thigh", "calf")
+ENDS = ("hand", "foot")
+
+
+def _about(axis: np.ndarray, angle: np.ndarray) -> np.ndarray:
+    """(T, 3, 3) turns by ``angle`` about the unit ``axis`` of each frame."""
+    x, y, z = axis.T
+    zero = np.zeros_like(x)
+    k = np.stack([np.stack([zero, -z, y], -1), np.stack([z, zero, -x], -1), np.stack([-y, x, zero], -1)], -2)
+    s, c = np.sin(angle)[:, None, None], np.cos(angle)[:, None, None]
+    return np.eye(3) + s * k + (1.0 - c) * (k @ k)
+
+
+def _carried(first: np.ndarray, second: np.ndarray) -> np.ndarray:
+    """(T, 3, 3) the shortest turn that takes each unit vector of ``first`` to the one of ``second``."""
+    axis = np.cross(first, second)
+    size = np.linalg.norm(axis, axis=1)
+    angle = np.arctan2(size, (first * second).sum(axis=1))
+    unit = np.where(size[:, None] > 1e-9, axis / np.maximum(size, 1e-12)[:, None], np.array([1.0, 0.0, 0.0]))
+    return _about(unit, np.where(size > 1e-9, angle, 0.0))
+
+
+def _roughness(turns: np.ndarray) -> float:
+    """The largest turn from one frame to the next, in radians."""
+    trace = np.einsum("tij,tij->t", turns[1:], turns[:-1])
+    return float(np.arccos(np.clip((trace - 1.0) / 2.0, -1.0, 1.0)).max())
+
+
+def twist_steps(turns: np.ndarray, bone: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For a joint's world turns (T, 3, 3) and its bone in its own frame: the bone's direction (T, 3), and how far the joint turns
+    about it from each frame to the next (T - 1, radians), what the bone's own swing explains left out."""
+    along = turns @ bone
+    along = along / np.maximum(np.linalg.norm(along, axis=1, keepdims=True), 1e-12)
+    side = np.cross(bone, np.eye(3)[int(np.abs(bone).argmin())])
+    side = side / np.linalg.norm(side)
+    before = np.einsum("tij,tjk,k->ti", _carried(along[:-1], along[1:]), turns[:-1], side)
+    after = turns[1:] @ side
+    return along, np.arctan2((np.cross(before, after) * along[1:]).sum(axis=1), (before * after).sum(axis=1))
+
+
+def without_flips(spec: ArticulationSpec, clip: MotionClip) -> tuple[MotionClip, int]:
+    """The clip with every limb's twist continuous, and how many jumps were taken out (0: the clip itself)."""
+    if clip.frames < 3 or spec.family != "humanoid":
+        return clip, 0
+    index = {joint.joint_id: n for n, joint in enumerate(spec.joints)}
+    order = [clip.joint_ids.index(joint.joint_id) for joint in spec.joints]
+    children = spec.children()
+    turns = clip_world(spec, clip)[..., :3, :3].copy()
+    limit, jumps = np.radians(JUMP_DEG * 30.0 / max(clip.fps, 30.0)), 0
+    for n, joint in enumerate(spec.joints):
+        below = children.get(joint.joint_id, [])
+        if not (joint.semantic or "").startswith(LIMBS) or not below:
+            continue
+        bone = np.asarray(max((spec.joints[index[name]].translation for name in below), key=lambda t: float(np.dot(t, t))), float)
+        if np.linalg.norm(bone) < 1e-6:
+            continue
+        along, step = twist_steps(turns[:, n], bone / np.linalg.norm(bone))
+        jump = np.abs(step) > limit
+        if not jump.any():
+            continue
+        jumps += int(jump.sum())
+        back = np.concatenate([[0.0], -np.cumsum(np.where(jump, step, 0.0))])       # what each stretch between jumps must be turned by
+        stretch = np.concatenate([[0], np.cumsum(jump)])
+        longest = int(np.bincount(stretch).argmax())                                # the longest stretch is taken to be right
+        turned = _about(along, back - back[int(np.flatnonzero(stretch == longest)[0])])
+        turns[:, n] = turned @ turns[:, n]
+        # A hand or a foot that jumped with its limb goes back with it; one that did not keeps its own way.
+        for name in below:
+            m = index[name]
+            if (spec.joints[m].semantic or "").startswith(ENDS):
+                with_it = turned @ turns[:, m]
+                if _roughness(with_it) < _roughness(turns[:, m]):
+                    turns[:, m] = with_it
+    if not jumps:
+        return clip, 0
+    rotations = clip.rotations.copy()
+    for n, joint in enumerate(spec.joints):
+        bind = quat_to_matrix(np.asarray(joint.rotation_xyzw, float))
+        above = np.broadcast_to(bind, (clip.frames, 3, 3)) if joint.parent_id is None else turns[:, index[joint.parent_id]] @ bind
+        rotations[:, order[n]] = matrix_to_quat(np.swapaxes(above, -1, -2) @ turns[:, n])
+    return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations, root_translation=clip.root_translation,
+                      translations=clip.translations, name=clip.name, source=clip.source, licence=clip.licence), jumps
