@@ -7,6 +7,25 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**22 December, 18:35: the release run of T2 is paused at step 27,995 of 40,000 by the owner; the tools a stranger needs are built.**
+
+- **`t2-core-0`** (cache-core, the reference recipe, seed 0, code cb1c81b): 17:05 to 18:30, 0.17 s a step, saved at 27,995. Validation loss 0.158 at 10,000 and
+  0.132 at 20,000 (on data without fingers, so not to be compared with the reference's 0.167 and 0.139). About 35 minutes are left. Resume with
+  `m4-queue/p5_start.cmd`; its exams, T3's test and T1's shield test follow by themselves.
+- **Power, measured**: training 350 to 357 W on average and no second above 375 W; sampling no second above 382 W. Inside a compiled training step, a tenth of a
+  second long, the instant reading still reaches 505 to 556 W. The ceiling is 380 W. The game watch has not met a real game yet.
+- **T2 is sampled in 28 network passes in place of 80** (`t2mf-p5/sampler/bench.py`, 198 tries, bodies like the product's; limits written first): 16 steps that begin
+  three times finer, guided to half way, pass 147 tries where 40 even steps pass 149 and 150, and cost 40 J a clip in place of 115. 20 even steps pass 132. Not yet
+  tried on creatures. Several samplers were compared on the same tries, so the 147 is slightly favoured.
+- **A person's own character** (`forge-motion sample --rig my.glb --prompt "..." --out animated.glb`): GLB, glTF and BVH in; the same GLB with one more animation, a
+  BVH or the arrays out; the small reader inside the bundle; no OpenAI `clip` package needed (the same weights through transformers agree exactly). Tried on the
+  processor with a 66-bone character and "She turns around and waves.": both actions made and checked. An independent player in the tests reads the file back.
+- **T3 as a tool** (`forge-motion judge`): written, its tests pass, not yet run with a real model on a real file. Its test on faults nobody made for it is queued
+  (`t3-use/real_faults.py`: a pose carried to a skeleton it does not fit, a limb that stops, T2's shaking tries; lines written first).
+- **Queued after the run**: its exams beside the reference's, T3's test on three critics, T1's grown look on the 37 characters already seen, a gap for the owner's
+  other session, creatures, the two remade T1 characters, open requests, ways sheet, picture judge. Written, not queued: the exam of the product's own four clips
+  (`t2mf-p5/product_exam.py`). Still to plan in: twelve fresh T1 characters, one live strike, the confirmation.
+
 **22 December, 16:50: a power ceiling for every job, exam rules that refuse empty clips, and training data without fingers. No GPU used.**
 
 - **Power** (owner: do not push the card, do not touch its own limit, he plays games on it). The safety hook now cuts a job's work into slices of a few
