@@ -7,6 +7,56 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**23 December, 14:00: the release run is done; an end-to-end pass finds two defects in the foot planting that every delivered clip went through, and the second fine-tune is dropped.**
+
+- **`t2-core-0` finished** at 11:02 (40,000 steps, validation loss 0.108). Coverage exam `coverage-v2`, rules 2026-12-22, as delivered: people 253 of 280
+  requests and 630 of 840 single tries, creatures 197 of 264 tries (the reference `t2-falls-0`: 248 of 276, 588 of 828, 188). On the 792 tries both were asked:
+  604 against 572 (66 better, 40 worse, p = 0.015). By skeleton: the product's 164 of 210 tries, the 65-bone mannequin 148 (it was 54% of tries before the core
+  body). The product's own four clips: idle, walk and attack answered 72 of 72 each, **death 20 of 72** (the reference 33): the library's death clip serves it.
+- **Limb flips** (`untwist.py`, `cache-steady`): 1,771 of 27,185 training windows had a limb that flips about its own length, 1,032 of AIST++'s 1,247; repaired
+  to 458 of 27,044. `t2-steady-ft` (8,000 steps from `t2-core-0` on the repaired data): people 248 of 280 and 637 of 840, creatures 203; raw clips with a flip,
+  dance 41 to 26 of 48 and all others 77 to 53. Its written bar (10 and 40) was not met.
+- **End-to-end pass, asked by the owner** (results, model, inputs, data, tests; section 2D of the plan). What it found:
+  - **No test saw a limb that is somewhere else in the next frame.** A joint that moves a tenth of the body's height against the hips in one frame, four times
+    more than in the frames beside it: 10 of 3,000 real windows, 77 of `t2-core-0`'s 1,320 people's samples, **302 after the foot planting** and 105 as delivered.
+  - **The foot planting made them** (`ik.plant_contacts`, product code). A low, slow swing reads as contact, so a walk came out as two plants one frame apart
+    with a stride between their lock points, and the foot crossed it in that frame. The solver also kept the bend of its last plant, which can be the other way to
+    fold the leg. Fixed (6e2b93d): a plant gives up the frames whose release does not fit into the swing beside it, a new plant starts from the posed leg, and
+    while a plant eases the bend goes over to the animation's.
+  - **The planting pulled bent legs dead straight**: in 175 of the 1,320 delivered clips a knee the model had bent 10 to 40 degrees sat at its limit for half a
+    second to two (the checker's "stops dead"; none in the samples). A lock point is as low as the foot ever is and the body moves on above it. Fixed: a plant may
+    stretch the leg as far as the animation does, beyond that softly, never to the last hundredth.
+  - After both: delivered people's clips **without any measured fault 964 to 1,109 of 1,320** (creatures 244 to 258 of 330), leaps 105 to 36, straight held legs
+    175 to 2. The exam's verdicts did not move (people 632 of 840 and 253 of 280, creatures 199) and the feet still do not slide (median 0.32 as sampled, 0.03
+    as delivered). Four regression tests, each shown to fail without its part.
+  - **What is left in delivered people's clips**: a body part under the floor in 106 (crawl 27, fall 22, sit 12, get up 11: the model's own), a joint thrown in
+    one frame in 99 (dance 42 of 48: learned from the flips in the dance data), a leap in 36.
+  - **The pick among tries reads the checker now** (`check.soundest` as `animate`'s judge on the GPU; a processor keeps the first passing try). A request has a
+    passing try in 253 of 280 cases and a passing try without a fault in 232; the first passing try had a fault in about one request in eight. This is the job
+    T3 was trained for and did not do.
+  - **The fine-tune does not change what is delivered**: passing tries without a fault 560 of 840 for `t2-core-0` and 557 for `t2-steady-ft`, requests 232 and 230,
+    creatures 141 and 144 tries. **`t2-steady-ft2` is taken out of the queue (38 GPU minutes) and `t2-core-0` is the release.** The bar of 11:49 would have run it;
+    it was written on raw flips, before delivered clips had been read by the checker.
+  - **The exam rules hold on real clips** (kick 90%, jog 90%, crouch 92%, lie 98%, turn 80%, hit reaction 82% of 40 real windows each), so T2's weak actions are
+    the model's: hit reaction 5 of 36 tries, kick 22 of 48, jog 23 of 48, turn 23 of 48, lie 11 of 24. **The game actions are thin in the data**: hit reaction 11
+    performances, die 14, block 7, shoot 4, cast 9, dodge 10, all hand-made game clips; walks, jumps and dances have 400 to 2,100.
+- **Power and memory, three faults of mine, found by watching** (`gpu-safety`, not in this repository):
+  - The character maker ran outside the power ceiling at 12:50: **528 W over a second, 623 W at an instant.** ComfyUI asks where torch is before it imports it,
+    and the hook left at that question; the workers in WSL never got the marker. Paused at 12:56, both fixed with a test, checked on a dry start of each.
+  - Under the ceiling ComfyUI then rested for its idle time (105 s in five minutes, a picture 14 s in place of 2). Fixed with a test: a rest is sized from the
+    last second at most. Measured: mean 154 to 260 W, one second at 451 W while the first model loaded, 399 W at most after it.
+  - **The guard stopped GPU work at 13:16: Windows had 0.9 GiB of memory free.** The 3D generator in WSL takes about 31 GiB with its page cache while ComfyUI
+    keeps about 13; it was the first time that worker ran under the guard. The same dip is in the guard's log of 20, 21 and 22 December (0.1, 0.2 and 1.2 GiB),
+    unseen. The maker now makes every character's pictures first, closes ComfyUI, then makes the meshes, one stage a call, drops WSL's cache under 14 GiB free
+    and stops after the cleaned mesh (a character went on to its paint before, which no test read). The stop is the owner's to lift.
+- **T1**: the grown look passes 34 of the 37 characters already seen, with the ask by kind 35 (31 before; none lost). Twelve fresh characters decide (10 of 12).
+  Two findings on the way: a brief with the shield on the left arm fails at D0 every time ("Qwen violated the explicit left-shield contract"), and the test
+  characters are made as static models (no rig), which the test does not need.
+- **T3**: its test on faults nobody made for it failed (bar 70% found at 5% false alarms; best 31% of misfits, 32% of frozen limbs, 74% of shaking). Not released
+  as a judge. `forge-motion check` measures instead: frozen 90%, shaking 58%, misfit 12%, and now leaps.
+- **GPU**: 26.7 hours used. Left: twelve T1 characters and their test (about 1.2), the release checks of `t2-core-0` (creatures, open requests, ways, picture
+  judge, confirmation; about 1), one live character (0.2).
+
 **22 December, 18:35: the release run of T2 is paused at step 27,995 of 40,000 by the owner; the tools a stranger needs are built.**
 
 - **`t2-core-0`** (cache-core, the reference recipe, seed 0, code cb1c81b): 17:05 to 18:30, 0.17 s a step, saved at 27,995. Validation loss 0.158 at 10,000 and

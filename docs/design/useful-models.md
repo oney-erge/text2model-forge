@@ -15,6 +15,14 @@ one has shown that the change helps.
 | **T3**, motion judge | "Give it a clip: is the motion sound, and which action does it show?" Given several tries it picks the right one | Finds synthetic damage (AUROC 0.94). Its pick agrees with the exam rule in about 73% of the cases where tries differ (chance 53%). **That test asks what the rule already knows**: where no rule exists it names the asked action on 7 to 10% of tries | Its pick is right on 75% of 300 pairs from cells without a rule, judged by a person or a checked picture judge; names the action of a real clip 90% of the time; physical AUROC 0.95 at 5% false alarms |
 | **T1**, held-object finder | "Give it a fused character: which part is the weapon?" so the weapon stays rigid when the character moves | On 11 old characters with corrected labels (21 December), every held item counted, at 90% found and at most 3% of the body: T1 alone 7, picture masks 10, T1 with masks two views agree on 10 and never over 1.6% of the body. The 11 were used to choose the rule, so the 40 new ones decide | On 40 real fused characters it never saw: 36 with at least 90% of every held item found and at most 3% of the body taken, "nothing held" said for the empty-handed ones, "not sure" on the rest, and the item stays rigid through a strike |
 
+**Standing on 23 December, 14:00, after the end-to-end pass** (section 2D; [the training log](../training-log.md) has the numbers):
+
+| Model | What it is for | Shown | Not shown | Next |
+| --- | --- | --- | --- | --- |
+| **T1** | A held item stays rigid when the character is rigged. On Hugging Face: the finder as a tool | 35 of the 37 characters already seen, never over 0.6% of a body | The same on characters nobody has looked at | Twelve fresh characters (10 must pass), then on by default and one live strike |
+| **T2** | Text to motion on a person's own skeleton, and typed requests in the product | `t2-core-0`: people 253 of 280 requests within three tries, 632 of 840 single tries; creatures 199 of 264 tries. 84% of delivered people's clips have no measured fault (73% before the planting was repaired). A request gets a passing clip without a fault in 232 of 280 cases | Game actions: a hit reaction 5 of 36 tries, death 20 of 72 in the product's exam, block, dodge, cast and shoot never judged, each learned from 4 to 14 hand-made clips. Dance: a joint thrown in one frame in 42 of 48 clips. 14 of people's 36 actions have no rule | Release checks of `t2-core-0`, then the release. More data for game actions is the next lever, not more steps |
+| **T3** | Nothing as a trained model | The measured checker (`forge-motion check`) finds a limb that stops (90%), shaking (58%), leaps, a body under the floor; it now picks among T2's tries | A trained critic that finds real faults (31% at best) | No training. The checker is released with T2 |
+
 **Standing on 22 December, 15:30, after the full re-evaluation** (section 2C; the tables under it are the record):
 
 | Model | What it is for | Shown | Not shown | Next |
@@ -237,6 +245,25 @@ tries), so the reader ships with T2 and the encoder stays. More sampler settings
 token: four changes in a row inside the band. The long run as a goal: one release run, as long as its own checkpoints
 say is worth it, on the data that passed.
 
+## 2D. End-to-end pass, 23 December: what was plainly wrong
+
+The owner's question after the release run: is something obviously wrong, in the engine, the inputs, the data or the tests. The run's
+samples, what delivery makes of them, the training data by action and the rules on real clips were read again. Evidence:
+`t2mf-p5/rules2` (`pops.py`, `pops_steps.py`, `plant_debug.py`, `sound.py`, `stiff.py`) and the training log of that day.
+
+| Where | What was wrong | Evidence | What changed |
+| --- | --- | --- | --- |
+| **Engine: foot planting** (`ik.plant_contacts`, every delivered clip goes through it) | It threw a foot across a stride in one frame, and it pulled bent legs dead straight and held them | A limb that leaps: 77 of 1,320 samples, 302 after planting. A knee at its limit for 0.5 to 2 s: 0 samples, 175 delivered clips | Four repairs with tests. Delivered people's clips without a measured fault 964 to 1,109 of 1,320 |
+| **Tests** | No rule looked for a leap, and the exam's pass said nothing about faults in a passing clip | 105 delivered clips with a leap passed unseen; of 632 passing people's tries 72 carry a fault | `check.leaps`; every judged exam counts leaps; **a passing try without a fault** is the number given beside the pass |
+| **Engine: the pick** | The first passing try was handed over | A fault in the first passing try in about one request in eight, with a clean one among the three | The checker picks among the tries (`check.soundest`) |
+| **Data** | Game actions are a handful of hand-made clips | Hit reaction 11 performances, die 14, block 7, shoot 4, cast 9, dodge 10; walks and jumps 400 to 2,100. The rules pass 80 to 98% of real clips of these actions, so the miss is the model's | No step count cures it. Options, cheapest first: more free game-animation packs carried to the training skeletons; falls, knock-backs and deaths made by a rag-doll simulation on our own skeletons (no licence question, any number); the owner's word on the two packs still open |
+| **Data: dance** | T2 throws a joint in one frame in 42 of 48 dance clips | The flips of the dance source (1,032 of its 1,247 windows), learned before the repair | The repaired data is in `cache-steady`. 8,000 steps of fine-tuning took 9 of the 42 away and nothing a user gets changed, so the second fine-tune was dropped; a run from the start on the repaired data is the cure, with the next data |
+| **Model** | Soft, short actions: kick 46% of tries, jog 48%, turn 48%, with enough data | The rules pass 80 to 90% of real clips | Not solved. Named on the model card. Three tries and the pick answer 12 to 14 of 16 requests |
+| **Run safety** | The character maker ran outside the power ceiling and, with ComfyUI, took Windows' memory to 0.9 GiB | Training log | Hook, pacing and the maker repaired; the maker stops after the mesh |
+
+**What this means for the hours left.** No more T2 training in this plan: the fine-tune moved nothing a user sees. The GPU goes to T1's
+twelve fresh characters, the release checks of `t2-core-0` and one live character, about 2.4 hours.
+
 ## 3. How every change is tried: short first
 
 No run over two hours starts unless the change has passed the two shorter steps before it.
@@ -456,6 +483,18 @@ licence is Meta's own (not Apache or MIT; it travels with any redistribution).
 - One action list, one set of exam rigs and one set of reserved sentences serve all of it.
 
 ## 8. Order, GPU time and dates
+
+**What is left, 23 December 14:00** (after the end-to-end pass, section 2D). It replaces the tables below it, which are kept as the record.
+Taken out: `t2-steady-ft2` and its exam (0.6 hours), because the first fine-tune changed nothing that is delivered.
+
+| Order | GPU | GPU hours | Without the GPU (same time) | Section |
+| --- | --- | --- | --- | --- |
+| 1 | T1: twelve fresh characters as far as the cleaned mesh (pictures first, then meshes), and the finder on them | 1.2 | Truth marks for the twelve, before their answers are opened | 6 |
+| 2 | `t2-core-0`: creatures' exam, open requests through the 9B, the walking styles sheet, the picture judge on real clips | 0.8 | A repair for a joint thrown in one frame at delivery (dance), tried on the saved clips | 2D, 4.5 |
+| 3 | Confirmation once: reserved sentences and a fresh open set. One character made live with the finder on, if T1 passed | 0.4 | Model cards with the score by skeleton, the faults measured and the actions not served | 3A, 6 |
+| | **Still to run** | **about 2.4** | | |
+
+Used by 23 December 14:00: 26.7 hours. With 2.4 more that is about 29 of the 45 to 50 planned.
 
 **Timetable of 22 December 15:30** (after the full re-evaluation, section 2C). It replaces the tables below it, which are kept as the
 record. Taken out of the queue because nothing had earned them: the two clean-motion runs with their exams (6 hours), T3's new tries and three
