@@ -109,3 +109,17 @@ def test_the_try_without_a_fault_is_handed_over_and_not_the_first_that_passes(mo
     picked = A.animate(spec, "humanoid", "walk_in_place", "A person walks on the spot.", sample=sample, character=False, use_library=False,
                        judge=C.soundest)
     assert first["seed"] == 1 and picked["seed"] == 2 and picked["picked_by"] == "check" and picked["choices"] == 3
+
+
+def test_the_floor_is_not_asked_of_an_action_in_the_air() -> None:
+    """23 December: a flying bird's wing tips and its beak in a dive were under "the ground its feet stand on" in 17 of 18 clips."""
+    spec = make_rig("humanoid", seed=4)
+    clip = _walks(spec)
+    sunk = MotionClip(fps=30, joint_ids=clip.joint_ids, rotations=clip.rotations.copy(), root_translation=clip.root_translation.copy())
+    root = next(n for n, j in enumerate(spec.joints) if j.parent_id is None)
+    sunk.rotations[60:, root] = [np.sin(1.2), 0.0, 0.0, np.cos(1.2)]
+    sunk.root_translation[60:, 2] -= 0.5 * standing_height(spec)
+    named = lambda action: {f["fault"] for f in C.check(spec, sunk, action)["faults"]}          # noqa: E731
+    assert "through the floor" in named(None) and "through the floor" in named("walk_forward")
+    assert "through the floor" not in named("dive") and "through the floor" not in named("swim")
+

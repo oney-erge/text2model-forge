@@ -7,7 +7,9 @@ they find 90%, of 200 shaking ones 58%, and a pose carried to a skeleton it does
 what real clips do:
 
 * ``shakes`` and ``feet slide``: the movement band (``movement.py``), 1.5 times the limit real clips of that kind of body keep;
-* ``through the floor``: a joint well under the ground the feet stand on, for a tenth of a second or longer;
+* ``through the floor``: a joint well under the ground the feet stand on, for a tenth of a second or longer. Not asked of an
+  action in the air or the water when it is named: a flying bird's feet are tucked up, and its wing tips and its beak in a dive
+  were read as under their ground in 17 of 18 clips (23 December). Without the action's name a flying body can still be flagged;
 * ``stops dead``: an arm or a leg that does not move at all while it moved before or after and the rest goes on;
 * ``jumps``: a joint thrown out of its path for a frame or two, or a cut in the motion;
 * ``leaps``: a hand, a foot or a knee that is somewhere else in the next frame and goes on from there. Of real windows 11 in 3,000
@@ -28,6 +30,7 @@ UNDER_H, UNDER_S = 0.15, 0.1                 # body heights under the ground, an
 STILL_DEG, STILL_S, MOVED_DEG, REST_MOVES_DEG = 0.02, 0.4, 1.0, 0.2      # a turn a frame that is none; how long; a limb that moves; a body that does
 JUMP_DEG, JUMP_TIMES = 60.0, 10.0            # a turn a frame, and how many times its neighbours' it must be
 LEAP_H, LEAP_TIMES, LEAP_REST_H = 0.10, 4.0, 0.005   # body heights in one frame against the hips, times the frames beside it, and their floor
+OFF_THE_GROUND = {"fly_flap", "glide", "dive", "hover", "take_off", "land", "swim"}      # no foot stands: the ground is not known
 LIMBS = ("upper_arm", "lower_arm", "hand", "thigh", "calf", "foot", "front_", "back_", "leg_", "wing")
 
 
@@ -76,7 +79,7 @@ def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -
                                    "how_much": f"{numbers[metric] / limits[metric]:.1f} times what real clips do"})
     index = {name: n for n, name in enumerate(names)}
     feet = [index[leg.effector] for leg in legs(spec)]
-    if feet:
+    if feet and action not in OFF_THE_GROUND:
         ground = float(np.percentile(places[:, feet, 2].min(axis=1), 5))
         under = (ground - places[..., 2]) / height
         worst = int(under.max(axis=0).argmax())
@@ -121,7 +124,7 @@ def soundest(spec: ArticulationSpec, action: str, prompt: str, clips: list[Motio
     the first try without one is handed over. Of T2's 280 ruled requests for people 253 had a passing try and 232 a passing
     try without a fault; the first passing try had a fault in about one request in eight (23 December). This is the job the
     trained critic was meant to do."""
-    return [float(len(check(spec, clip)["faults"])) for clip in clips]
+    return [float(len(check(spec, clip, action)["faults"])) for clip in clips]
 
 
 soundest.name = "check"
