@@ -363,11 +363,14 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     built = [known[member["name"]] for member in chosen]
     # The figures of a pack are one set. Three of them are enough to say which one does not belong.
     figures = [work / "sprites" / m["name"] for m in found if "sprites" in known.get(m["name"], {}).get("delivers", ())]
-    odd = {}
+    # The manifest of a figure comes last. A build that was stopped leaves one without it, which is made again when it is asked for.
+    unfinished = [folder.name for folder in figures if not (folder / "sprites.json").is_file()]
+    figures = [folder for folder in figures if folder.name not in unfinished]
+    odd = {"unfinished": unfinished} if unfinished else {}
     if len(figures) >= 3:
         from .toning import compare
 
-        odd = {"compare": str(work / "compare" / "compare.png"), "outside": compare(figures, work / "compare")["outside"]}
+        odd |= {"compare": str(work / "compare" / "compare.png"), "outside": compare(figures, work / "compare")["outside"]}
     return {
         "pack": pack, "status": "needs_review", "index": str(index), **odd, "readers": [{key: reader[key] for key in ("engine", "to", "written")} for reader in read_by],
         "files": sum(len(m["files"]) for m in built), "written": sum(m["written"] for m in built),

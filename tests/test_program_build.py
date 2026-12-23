@@ -266,6 +266,22 @@ def test_a_pack_delivers_a_figure_whole(tmp_path, blender):
     assert three["outside"] == json.loads((tmp_path / "work/compare/compare.json").read_text(encoding="utf-8"))["outside"] and (tmp_path / "work/compare/compare.png").is_file()
 
 
+def test_a_figure_a_stopped_build_left_unfinished_does_not_stop_the_next(tmp_path, blender):
+    pack = _pack(tmp_path, 'deliver "*.forge" to "Units/*"\n', **{name: BASE + "kit armour\n" + VIEWS for name in ("one", "two", "three", "four")})
+
+    def built(*only):
+        return packing.build(pack, tmp_path / "work", tmp_path / "game", only=list(only), blender="blender")
+
+    assert "unfinished" not in built()
+    manifest = tmp_path / "work/sprites/two/sprites.json"
+    manifest.unlink()
+
+    other = built("one")
+    assert other["unfinished"] == ["two"] and "compare" in other
+
+    assert "unfinished" not in built("two") and manifest.is_file()
+
+
 def test_the_line_endings_of_a_checkout_are_no_change(tmp_path):
     for name, text in {"unix": b"one = 1\ntwo = 2\n", "windows": b"one = 1\r\ntwo = 2\r\n", "other": b"one = 1\ntwo = 3\n"}.items():
         (tmp_path / name / "code").mkdir(parents=True)
