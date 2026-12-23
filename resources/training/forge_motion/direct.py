@@ -31,6 +31,7 @@ from text2model_forge.learn.synth.rigs import body_scale
 from .animate import animate, library_recipes, library_references
 from .splice import LEAD_S, arm_chains, arms_alone, spliced
 from .ways import PHRASES, way_in, way_of_caption
+from .check import soundest
 from .deliver import finish_for_delivery, in_place, retime
 from .exam_rules import score
 from .mirror import mirror_clip, partners
@@ -425,7 +426,7 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
         ask, sample = sample, lambda spec, sentence, seed: as_asked(family, step.action, ask(spec, sentence, seed))
         got = animate(spec, family, step.action, known_sentence(family, step.action, step.style, step.direction, step.holding, step.way), sample=sample,
                       seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False,
-                      judge=critic)                                   # with a critic: the best of the tries, not the first
+                      judge=critic or soundest)                       # the try with the fewest measured faults, not the first
         if got["clip"] is not None and got.get("checked"):
             out.append(Candidate(got["clip"], {"source": "model", "seed": got.get("seed"), "credit": "Text2Model Forge T2",
                                                 **({"way_shown": "asked"} if step.way else {})}, 0.1))        # asked of the model, not checked by a rule

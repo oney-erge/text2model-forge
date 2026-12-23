@@ -29,6 +29,7 @@ from text2model_forge.articulation.contracts import ArticulationSpec
 from text2model_forge.articulation.motion import MotionClip
 
 from .animate import animate
+from .check import soundest
 from .deliver import finish_for_delivery
 
 
@@ -110,7 +111,7 @@ def make_motion(spec: ArticulationSpec, prompt: str, out: Path, *, action: str |
         inner = model_sampler(Path(run), device)
         sample = lambda s, p, seed: inner(s, p, seed, action)          # noqa: E731
     started = time.monotonic()
-    result = animate(spec, family, action, prompt, sample=sample, seeds=seeds, finish=finish_for_delivery)
+    result = animate(spec, family, action, prompt, sample=sample, seeds=seeds, finish=finish_for_delivery, judge=soundest)
     record = {"prompt": prompt, "family": family, "action": action, "source": result["source"],
               "mode": result.get("mode"),
               "character": result.get("character"), "recipe": result.get("recipe"), "reference": result.get("reference"),

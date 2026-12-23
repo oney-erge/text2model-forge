@@ -357,6 +357,23 @@ def test_two_plants_a_frame_apart_do_not_throw_the_foot_across_the_stride() -> N
     assert still.max() < 1e-3                                      # and a held foot does not move
 
 
+def test_a_plant_does_not_pull_a_bent_leg_straight() -> None:
+    """23 December: a lock point is as low as the foot ever is, and the body moves on above it. In 175 of T2's 1,320 delivered
+    clips the knee, bent 10 to 40 degrees in the sample, was pulled to its limit and held dead straight for up to two seconds.
+    A plant may stretch the leg as far as the animation does, beyond that softly, and never to the last of it."""
+    from text2model_forge.articulation.ik import _hinge_angle, plant_contacts
+
+    spec, ids, clip = _gliding_leg(60, 0.0)
+    clip.root_translation[:, 2] = np.linspace(0.0, 0.25, 60) * body_scale(spec)       # the body rises over a held foot
+    contacts = np.zeros((60, 1), dtype=bool)
+    contacts[5:55, 0] = True
+    planted = plant_contacts(clip, spec, ["foot_r"], contacts, loop=False)
+    knee = ids.index("calf_r")
+    bend = np.degrees([_hinge_angle(planted.rotations[t, knee], spec.joint("calf_r").axis) for t in range(30, 55)])
+    assert bend.min() > 10.0                                       # 0.0 before: the limit
+    assert np.abs(np.diff(bend)).max() > 0.02                      # and it goes on moving with the body
+
+
 def _two_way_knee():
     """The gliding leg on a rig whose knee may fold either way, with the animation folding it the other way from frame 15."""
     from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat

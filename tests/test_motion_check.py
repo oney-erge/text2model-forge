@@ -94,3 +94,18 @@ def test_a_limb_that_is_somewhere_else_in_the_next_frame_is_named_and_a_fast_lim
     fast.rotations[:, thigh] = np.stack([w * s_ + x * c_, y * c_ + z * s_, z * c_ - y * s_, w * c_ - x * s_], axis=1)
     assert "leaps" not in _faults(spec, fast)
 
+
+def test_the_try_without_a_fault_is_handed_over_and_not_the_first_that_passes(monkeypatch) -> None:
+    from forge_motion import animate as A
+
+    spec = make_rig("humanoid", seed=4)
+    clean = _walks(spec)
+    thrown = MotionClip(fps=30, joint_ids=clean.joint_ids, rotations=clean.rotations.copy(), root_translation=clean.root_translation)
+    thrown.rotations[45, [j.semantic for j in spec.joints].index("head")] = [np.sin(0.8), 0.0, 0.0, np.cos(0.8)]
+    monkeypatch.setattr(A, "score", lambda *a, **k: {"pass": True, "rule": "any"})
+    tries = {1: thrown, 2: clean, 3: thrown}
+    sample = lambda spec, prompt, seed: tries[seed]                                    # noqa: E731
+    first = A.animate(spec, "humanoid", "walk_in_place", "A person walks on the spot.", sample=sample, character=False, use_library=False)
+    picked = A.animate(spec, "humanoid", "walk_in_place", "A person walks on the spot.", sample=sample, character=False, use_library=False,
+                       judge=C.soundest)
+    assert first["seed"] == 1 and picked["seed"] == 2 and picked["picked_by"] == "check" and picked["choices"] == 3

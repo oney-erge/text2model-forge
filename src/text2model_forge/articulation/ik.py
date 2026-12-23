@@ -243,6 +243,27 @@ def _standing(intervals: list[np.ndarray], positions: np.ndarray, fastest: float
     return [interval for interval in intervals if len(interval)]
 
 
+SOFT_FROM, SOFT_TO = 0.96, 0.99              # of the leg's length: where a plant's pull on the leg begins to give, and what it never passes
+
+
+def _within_reach(targets: np.ndarray, animated: np.ndarray, hip: np.ndarray, leg: float) -> np.ndarray:
+    """A plant's targets, drawn towards the hip where they would stretch the leg further than the animation does.
+
+    A lock point is as low as the foot ever is in its interval, and the body moves on above it: in 175 of T2's 1,320
+    delivered exam clips a knee the model had bent 10 to 40 degrees was pulled to its limit, dead straight, and held
+    there for half a second to two (23 December). A plant may use the extension the animated leg itself has; beyond
+    that it gives softly and never reaches the last hundredth of the leg."""
+    reach = targets - hip
+    asked = np.linalg.norm(reach, axis=1)
+    start, end = SOFT_FROM * leg, SOFT_TO * leg
+    soft = np.where(asked > start, end - (end - start) * np.exp(-(asked - start) / (end - start)), asked)
+    most = np.maximum(np.linalg.norm(animated - hip, axis=1), soft)
+    over = asked > most
+    out = targets.copy()
+    out[over] = hip[over] + reach[over] * (most[over] / asked[over])[:, None]
+    return out
+
+
 def plant_feet(clip: MotionClip, spec: ArticulationSpec) -> MotionClip:
     """``plant_contacts`` on every foot and paw the rig has (generated motion slides its feet; M4 results, 10 December).
 
@@ -266,7 +287,8 @@ def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[
     ``max_blend_frames``, and at most half the swing to the foot's next or previous contact). A slow walk with a long
     stance ended its plant with the foot 0.2 body heights behind its animated place and snapped it back in 3 frames
     (board review, 9 December: walk_cautious). A plant whose entry or release does not fit into the swing beside it
-    is shortened first (``_standing``), and the clip's ``contacts`` are the frames each foot is held in.
+    is shortened first (``_standing``), and the clip's ``contacts`` are the frames each foot is held in. A plant does
+    not stretch the leg further than the animation does (``_within_reach``).
     """
     if contacts is None:
         contacts = detect_contacts(spec, clip, effector_ids)
@@ -319,6 +341,8 @@ def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[
                     if 0 <= frame < result.frames and weights[frame] < fade:
                         weights[frame] = fade
                         targets[frame] = positions[frame] + offset
+        if len(chain) == 3:
+            targets = _within_reach(targets, positions, world[:, index[chain[2]], :3, 3], leg)
         result = two_bone_ik(result, spec, effector_id, targets, weights)
     return MotionClip(fps=result.fps, joint_ids=list(result.joint_ids), rotations=result.rotations,
                       root_translation=result.root_translation, translations=result.translations,

@@ -90,6 +90,7 @@ class Sampler:
 
     def animate(self, spec: ArticulationSpec, prompt: str, action: str, seeds: tuple[int, ...]) -> dict:
         from .animate import animate
+        from .check import soundest
         from .deliver import finish_for_delivery
 
         clips = {}
@@ -103,7 +104,10 @@ class Sampler:
             return clips[seed]
 
         return animate(spec, spec.family, action, prompt, seeds=seeds, character=False, use_library=False,
-                       sample=sample, finish=finish_for_delivery)
+                       sample=sample, finish=finish_for_delivery,
+                       # On the GPU every try is made in one batch, so the one with the fewest faults is taken; on a
+                       # processor a try takes long, and the first that passes is handed over.
+                       judge=soundest if self.device.startswith("cuda") else None)
 
 
     def direct(self, spec: ArticulationSpec, prompt: str, *, seed: int = 0) -> dict:

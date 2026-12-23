@@ -128,7 +128,7 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
     if passed:
         s, mode, candidate, rule = best(passed)
         return {"clip": candidate, "source": "model", "mode": mode, "seed": s, "checked": True, "rule": rule,
-                "picked_by": "critic", "choices": len(passed), "tried": tried}
+                "picked_by": getattr(judge, "name", "critic"), "choices": len(passed), "tried": tried}
     if unruled:
         unchecked = best(unruled)
     from text2model_forge.learn.synth import v3

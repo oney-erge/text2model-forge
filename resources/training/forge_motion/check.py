@@ -114,3 +114,14 @@ def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -
         verdict = score(spec, spec.family, action, clip)
         out["action"] = {"asked": action, "shown": verdict["pass"], "rule": verdict.get("rule")}
     return out
+
+
+def soundest(spec: ArticulationSpec, action: str, prompt: str, clips: list[MotionClip]) -> list[float]:
+    """For ``animate``'s pick among the tries that pass the action's rule (or that no rule reads): how many faults each has, so
+    the first try without one is handed over. Of T2's 280 ruled requests for people 253 had a passing try and 232 a passing
+    try without a fault; the first passing try had a fault in about one request in eight (23 December). This is the job the
+    trained critic was meant to do."""
+    return [float(len(check(spec, clip)["faults"])) for clip in clips]
+
+
+soundest.name = "check"
