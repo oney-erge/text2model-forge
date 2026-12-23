@@ -166,6 +166,10 @@ def in_place(loop: MotionClip) -> MotionClip:
 
 ALIGNED = ("walk_forward", "jog", "run")     # forward locomotion whose path is turned to the body's facing
 ALIGN_MIN_DEG = 2.0
+# A crab walk is a few degrees off (run 9: 4 to 22). A larger turn is no crab walk: the facing is read from the first second, and a
+# body that turns in it sent the whole path up to 180 degrees round, so a jog ran backwards (23 December: 11 of 48 jogs lost their
+# pass this way, and none of the walks, whose turns are all under 25 degrees, needs more).
+ALIGN_MAX_DEG = 25.0
 
 
 def align_travel(spec: ArticulationSpec, clip: MotionClip, *, window_s: float = 1.0) -> tuple[MotionClip, float]:
@@ -187,7 +191,7 @@ def align_travel(spec: ArticulationSpec, clip: MotionClip, *, window_s: float = 
         return clip, 0.0                                          # hardly travels: nothing to align
     turn = float(np.arctan2(np.sin(facing - np.arctan2(root[-1, 1], root[-1, 0])),
                             np.cos(facing - np.arctan2(root[-1, 1], root[-1, 0]))))
-    if abs(np.degrees(turn)) < ALIGN_MIN_DEG:
+    if not ALIGN_MIN_DEG <= abs(np.degrees(turn)) <= ALIGN_MAX_DEG:
         return clip, 0.0
     c, s_ = np.cos(turn), np.sin(turn)
     path = clip.root_translation.copy()

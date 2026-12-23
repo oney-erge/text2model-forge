@@ -99,6 +99,8 @@ def test_a_crab_walk_is_turned_to_its_facing_and_a_straight_or_stationary_one_is
     assert abs(turned + 15.0) < 0.5 and measure(spec, fixed)["lateral_h"] < 0.02
     assert align_travel(spec, walk(0.0))[1] == 0.0                   # already straight
     assert align_travel(spec, walk(15.0, length=0.1))[1] == 0.0      # hardly travels
+    # 23 December: a path far off the facing of the first second is no crab walk; turned, T2's jogs ran backwards.
+    assert align_travel(spec, walk(120.0))[1] == 0.0 and align_travel(spec, walk(-170.0))[0].root_translation[-1, 1] > 0
 
 
 def test_the_library_dives_from_the_familys_glide() -> None:
