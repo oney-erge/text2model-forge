@@ -444,6 +444,11 @@ def _torch_arm(g, x, y, z):
 BUILDERS = {"ground": _ground, "road": _road, "border": _border, "camp": _camp}
 
 
+def _aside(program, piece) -> bool:
+    """Whether a scan is only for the game: a sky, or another surface for the ground that the game lays itself. A set has no place for them."""
+    return bool(program.model and piece.scan and not piece.solid and piece.id not in ("ground", "road"))
+
+
 def checked(program):
     """The parts of a set, or the reason why this kit cannot build it."""
     program.require_unscored("diorama")
@@ -456,18 +461,21 @@ def checked(program):
     if root not in ("ground", "gate"):
         raise ValueError("a diorama starts from its ground, or from a gate on its own")
     placed = {p.part for p in [*program.places, *program.scatters]}
+    drawn = {p.id for p in program.parts if p.covers is not None}
     for p in program.parts:
-        # A sculpted part may be anything. The kit's own shapes are limited to its slots.
+        if p.scan and not (p.solid or _aside(program, p) or p.id in ("ground", "road") and p.id in drawn):
+            raise ValueError(f"a set has no place for the {p.scan.use} {p.id}. With a model line it leaves for the game that lays its own ground")
+        # A sculpted or scanned part may be anything. The kit's own shapes are limited to its slots.
         known = p.id in SLOTS and p.shape in SLOTS[p.id]
-        if p.kind != "static" or p.box or p.protect or not (p.sculpt or known):
+        if p.kind != "static" or p.box or p.protect or not (p.solid or known or _aside(program, p)):
             raise ValueError(f"unsupported diorama part {p.id} {p.shape}")
-        if p.picture and (p.id not in ("ground", "road") or p.picture.use != "surface"):
+        if p.picture and not (p.id in ("ground", "road") and p.id in drawn):
             raise ValueError("only the ground and the road take a picture, as a surface")
-        if p.id in placed and not p.sculpt:
-            raise ValueError(f"{p.id} has a fixed place in the kit; only sculpted parts can be placed")
-    if "road" in parts and bool(parts["road"].picture) != bool(parts.get("ground") and parts["ground"].picture):
+        if p.id in placed and not p.solid:
+            raise ValueError(f"{p.id} has a fixed place in the kit; only sculpted and scanned parts can be placed")
+    if "road" in parts and ("road" in drawn) != ("ground" in drawn):
         raise ValueError("paint both the ground and the road, or neither")
-    if (program.size or program.path) and not ("ground" in parts and parts["ground"].picture):
+    if (program.size or program.path) and "ground" not in drawn:
         raise ValueError("only a drawn ground has a size and a path of its own. The kit's meadow is 12 by 38 metres with a straight road")
     if program.path and "road" not in parts:
         raise ValueError("a path needs a road to paint along it")
@@ -480,32 +488,35 @@ def checked(program):
 
 def preview(program: Program, art=None):
     parts = checked(program)
-    generated = [p.id for p in program.parts if p.sculpt or p.picture]
+    generated = [p.id for p in program.parts if p.made and not _aside(program, p)]
     if generated and art is None:
         raise ValueError(f"run program sculpt and pass its folder with --art for {', '.join(generated)}")
     scene = Scene(program, palette(parts))
     scene.doc["asset"]["extras"]["kit"] = "diorama-v1"
     seed = int.from_bytes(hashlib.sha256(program.asset.encode()).digest()[:4], "little")
     root = next(p for p in program.parts if p.parent is None)
-    half, generated = (program.size.width / 2, program.size.length / 2) if program.size else (HALF_WIDTH, HALF_LENGTH), []
+    half = (program.size.width / 2, program.size.length / 2) if program.size else (HALF_WIDTH, HALF_LENGTH)
 
     def stream(name):
         # Each part has its own, so adding one leaves the others where they were.
         order = list(SLOTS).index(name) if name in SLOTS else int.from_bytes(hashlib.sha256(name.encode()).digest()[:4], "little")
         return np.random.default_rng([seed, order])
 
-    if any(p.sculpt or p.picture for p in program.parts):
+    if generated:
         from .scenery import Road, extents, ground_picture, painted, set_piece, textured_ground
 
         sizes, road = extents(program, art), Road(half, _road_half, program.path)
         coats = painted(program, art, lambda: ground_picture(art, parts, road, stream("ground")))
+    generated = []
     for p in sorted(program.parts, key=lambda p: p.parent is not None):
+        if _aside(program, p):
+            continue
         rng, parent = stream(p.id), None if p is root else root.id
-        if p.sculpt:
-            generated.append(set_piece(scene, program, p, parent, coats[p.id], road, rng, sizes))
+        if p.solid:
+            generated.append(set_piece(scene, program, p, parent, coats.get(p.id), road, rng, sizes, art))
             continue
         g = scene.node(p.id, p.id, parent)
-        if p.picture:
+        if p.covers is not None:
             # The road is painted into the ground.
             if p.id == "ground":
                 textured_ground(scene, p.id, coats[p.id], half)

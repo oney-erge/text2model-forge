@@ -1,0 +1,27 @@
+# A place made only of real things from open libraries. It needs no graphics card and no model:
+#   python -m text2model_forge program build examples/asset-language/real/glade.pack --work W --out DIR
+# "program find object rock" lists what else there is.
+asset 1 glade "a mossy clearing in the woods"
+look real
+kit diorama
+
+part ground static - - meadow #48504C
+part boulder static ground scenery rock #6E7274
+part rock static ground scenery rock #6E7274
+part moss static ground scenery moss #4A4C44
+part sky static ground scenery sky #7FC0FF
+
+scan ground surface "polyhaven:brown_mud_leaves_01"
+scan boulder object "polyhaven:boulder_01" size 1.8
+# This one is a set of several stones, so the program says which.
+scan rock object "polyhaven:rock_moss_set_01" piece 3
+# Nothing places these two. They are for the game: a second ground and the light of the day.
+scan moss surface "ambientcg:Moss002" size 2
+scan sky sky "polyhaven:kloofendal_48d_partly_cloudy_puresky"
+
+place boulder -1.5 -1 20
+place boulder 3 -3.5 130 0.7
+place rock 1.6 1.4 0
+place rock -3 2.5 80 1.3
+
+model 8000 levels 3 texture 1024

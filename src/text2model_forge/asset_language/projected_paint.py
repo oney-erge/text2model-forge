@@ -31,6 +31,22 @@ class Coat:
     uv: np.ndarray
     image: Image.Image
     report: dict
+    gloss: Image.Image | None = None  # roughness in green and metal in blue, where the paint came with them
+
+
+@dataclass(frozen=True)
+class Own:
+    """The surface that a generator made itself: where every corner of a triangle lies on its picture, and what is there."""
+
+    uv: np.ndarray
+    image: Image.Image
+    gloss: Image.Image | None
+
+    def coat(self, faces) -> Coat:
+        """The same surface as paint. A point is split where the picture is cut."""
+        corner = np.column_stack([faces.reshape(-1, 1), np.round(self.uv.reshape(-1, 2) * 2**20).astype(np.int64)])
+        _, first, back = np.unique(corner, axis=0, return_index=True, return_inverse=True)
+        return Coat(faces.ravel()[first], back.reshape(-1, 3), self.uv.reshape(-1, 2)[first], self.image, {"own_surface": True, "texture": list(self.image.size)}, self.gloss)
 
 
 def _sample(image, x, y):
@@ -312,8 +328,8 @@ def _atlas(vertices, faces, views, colour, report):
     return Coat(source, corner, np.concatenate(uv), Image.fromarray(np.rint(image).astype(np.uint8)), report)
 
 
-def textures(coat: Coat, glow=None) -> tuple[bytes, bytes | None]:
-    """The colours of a coat as a file, and what of them gives light of its own."""
+def textures(coat: Coat, glow=None) -> tuple[bytes, bytes | None, bytes | None]:
+    """The colours of a coat as a file, what of them gives light of its own, and its gloss."""
     from .toning import shine
 
     def file(image):
@@ -322,12 +338,12 @@ def textures(coat: Coat, glow=None) -> tuple[bytes, bytes | None]:
         return stream.getvalue()
 
     light = shine(coat.image, glow)
-    return file(coat.image), file(light) if light and light.getbbox() else None
+    return file(coat.image), file(light) if light and light.getbbox() else None, file(coat.gloss) if coat.gloss else None
 
 
 def paint_mesh(scene, node, vertices, coat: Coat, extra=None, name=None, glow=None, files=None):
     """Attach a painted mesh to a node and return its index, so copies can share it. `files` are its `textures` if they are made already."""
-    colour, light = files or textures(coat, glow)
+    colour, light, gloss = files or textures(coat, glow)
     texture = scene.image(colour, "image/png")
     owner = scene.doc["nodes"][scene.ids[node]]["extras"]["part_id"]
     index = len(scene.doc["meshes"])
@@ -335,6 +351,8 @@ def paint_mesh(scene, node, vertices, coat: Coat, extra=None, name=None, glow=No
     scene.doc["nodes"][scene.ids[node]]["mesh"] = index
     finish = {"name": name or node + "_paint", "pbrMetallicRoughness": {
         "baseColorTexture": {"index": texture}, "metallicFactor": 0.0, "roughnessFactor": 0.75}}
+    if gloss:
+        finish["pbrMetallicRoughness"].update(metallicRoughnessTexture={"index": scene.image(gloss, "image/png")}, metallicFactor=1.0, roughnessFactor=1.0)
     if light:
         # The factor stops at one. Brighter light needs the strength extension.
         finish.update(emissiveTexture={"index": scene.image(light, "image/png")}, emissiveFactor=[1.0, 1.0, 1.0],

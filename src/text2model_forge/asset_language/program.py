@@ -90,8 +90,9 @@ class Picture(StrictModel):
     seed: Annotated[int, Field(ge=0, lt=2**32, strict=True)] = 42
     turn: Annotated[StrictFloat, Field(ge=-180, le=180, allow_inf_nan=False)] | None = Field(
         None, description="Degrees the finished object or effect leans to the right. Things are drawn upright; a sword fills a square better at a slant, and a flame that flies points along its way")
-    view: Literal["above"] | None = Field(
-        None, description="above: the object lies on the ground, like a trap or a puddle, and is seen from in front and above. Upright and from the front if omitted")
+    view: Literal["above", "wide"] | None = Field(
+        None, description="above: the object lies on the ground, like a trap or a puddle, and is seen from in front and above. Upright and from the front if omitted. "
+                          "wide: a scene that lies across, for a screen. It stands upright if omitted")
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -101,8 +102,33 @@ class Picture(StrictModel):
     def valid(self) -> Self:
         if self.turn is not None and self.use not in ("object", "effect"):
             raise ValueError("only an object or an effect can be turned. The other pictures fill their page")
-        if self.view is not None and (self.use != "object" or self.turn is not None):
+        if self.view == "above" and (self.use != "object" or self.turn is not None):
             raise ValueError("only an object can be seen from above, and it lies on the ground, so it is not turned")
+        if self.view == "wide" and self.use != "scene":
+            raise ValueError("only a scene can be wide")
+        return self
+
+
+class Scan(StrictModel):
+    """Something real that a library gives away to everybody. It is taken as it is, and no model draws any of it."""
+
+    use: Literal["surface", "object", "sky"] = Field(
+        description="surface: one material that repeats, with its relief and its gloss. object: a thing with its own paint. sky: the light and the sight all around")
+    source: Annotated[str, Field(pattern=r"^[a-z]+:[A-Za-z0-9_.-]{1,100}$")] = Field(description="LIBRARY:NAME, as program find lists it")
+    size: Annotated[StrictFloat, Field(ge=0.05, le=100, allow_inf_nan=False)] | None = Field(
+        None, description="Metres. Width of a surface, height of an object. As it was scanned if omitted")
+    piece: Annotated[int, Field(ge=1, le=64, strict=True)] | None = Field(None, description="Which one, where the library keeps several things in one file")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        return {name: value for name, value in handler(self).items() if value is not None}
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        if self.use != "object" and self.piece is not None:
+            raise ValueError("only an object comes in pieces")
+        if self.use == "sky" and self.size is not None:
+            raise ValueError("a sky has no size")
         return self
 
 
@@ -132,6 +158,7 @@ class Piece(StrictModel):
     box: Box | None = None
     sculpt: Sculpt | None = None
     picture: Picture | None = None
+    scan: Scan | None = None
     landmarks: dict[Id, Vector] = Field(default_factory=dict, max_length=16)
     base: Base | None = None
     facts: list[Text] = Field(default_factory=list, max_length=8, description="What a drawing of this part has to show")
@@ -144,6 +171,8 @@ class Piece(StrictModel):
             data.pop("sculpt", None)
         if self.picture is None:
             data.pop("picture", None)
+        if self.scan is None:
+            data.pop("scan", None)
         if not self.landmarks:
             data.pop("landmarks", None)
         if self.base is None:
@@ -158,6 +187,8 @@ class Piece(StrictModel):
             raise ValueError("only a body, a set piece or rigid equipment without a box can be sculpted")
         if self.picture and (self.sculpt or self.box or self.kind != "static"):
             raise ValueError("a picture belongs to a static part that is not sculpted")
+        if self.scan and (self.sculpt or self.picture or self.box or self.kind != "static"):
+            raise ValueError("a scan belongs to a static part that is neither sculpted nor drawn")
         if self.landmarks and not self.sculpt:
             raise ValueError("landmarks correct a sculpted part")
         if self.facts and not (self.sculpt or self.picture):
@@ -171,6 +202,22 @@ class Piece(StrictModel):
         if len(set(self.protect)) != len(self.protect):
             raise ValueError("duplicate protected region")
         return self
+
+    @property
+    def made(self) -> bool:
+        """Whether this part gets its look from outside the program: a model here draws it, or a library has it."""
+        return bool(self.sculpt or self.picture or self.scan)
+
+    @property
+    def solid(self) -> bool:
+        """Whether that is a thing with a shape, which can stand anywhere."""
+        return bool(self.sculpt or (self.scan and self.scan.use == "object"))
+
+    @property
+    def covers(self) -> float | None:
+        """Metres that one repeat of its surface covers. A scan may leave that to the library, which is zero here."""
+        words = self.picture or self.scan
+        return (words.size or 0.0) if words and words.use == "surface" else None
 
     def part(self) -> Part:
         attrs = {
@@ -446,6 +493,14 @@ class Sheet(StrictModel):
         return self
 
 
+class Model(StrictModel):
+    """What a real-time engine may spend on this: triangles of a figure or of each piece of a set, and lighter versions for far away."""
+
+    faces: Annotated[int, Field(ge=100, le=2_000_000, strict=True)] = Field(description="Triangles at the closest distance")
+    levels: Annotated[int, Field(ge=1, le=5, strict=True)] = Field(1, description="How many versions, each lighter than the one before")
+    texture: Literal[256, 512, 1024, 2048, 4096, 8192] = Field(2048, description="Pixels along one side of the largest texture")
+
+
 class Tone(StrictModel):
     """The range that drawn paint is held to, so parts drawn on different days still belong together.
 
@@ -628,6 +683,8 @@ class Program(StrictModel):
     style: Looks | None = Field(None, description="Art direction shared by every sculpted part")
     setting: Looks | None = Field(None, description="Art direction of scenery and flat materials. The style if omitted")
     dress: Looks | None = Field(None, description="What every figure of one group wears, added to the words of its body")
+    look: Literal["painted", "real"] | None = Field(None, description="What drawings are asked to be: paintings, or photographs of something real. Painted if omitted")
+    model: Model | None = Field(None, description="Deliver models for a real-time engine")
     tone: Tone | None = None
     light: Light | None = None
     glow: Glow | None = None
@@ -676,7 +733,7 @@ class Program(StrictModel):
             data.pop("anatomy", None)
         if not self.tracks:
             data.pop("tracks", None)
-        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "stands", "temper", "trail", "kit", "portrait", "size", "path"):
+        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "stands", "temper", "trail", "kit", "portrait", "size", "path", "look", "model"):
             if getattr(self, name) is None:
                 data.pop(name, None)
         if not self.masks:

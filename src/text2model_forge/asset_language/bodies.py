@@ -21,7 +21,7 @@ from ..articulation.volume_weights import geodesic_field, voxelize
 from .biped import COMBAT, SLOTS, record
 from .blows import FEET, _place, rhythm
 from .combat import _curve, _r, body_frame, quaternion, slerp
-from .embody import _between, _load, _painted, skinned
+from .embody import _between, _made, _painted, bound, skinned
 from .folk import PLATE
 from .footfall import lags, smooth, step, travel
 from .kit_mesh import Scene
@@ -655,15 +655,15 @@ def preview(program: Program, art: Path):
 
     parts = checked(program)
     settings = resolve_settings()
-    raw, faces = _load(art / "body" / "mesh.glb")
+    raw, faces, own = _made(art / "body" / "mesh.glb")
     vertices, body, turn = measure(raw, faces, parts["body"].sculpt.size, program.stands, parts["body"].landmarks, settings)
     # The drawings were made of the model as it stood, so the paint goes on before the body is turned to face the front.
-    coat = _painted(art / "body", raw, faces, program.tone)
+    coat = _painted(art / "body", raw, faces, program.tone, own=own)
     joints = skeleton(body)
     scene = Scene(program, {})
     for name, (parent, at) in joints.items():
         scene.node(name, "head" if name == "head" else "body", parent, tuple(float(x) for x in (at - joints[parent][1] if parent else at)))
-    order, weights, bound = _weights(vertices, faces, body, joints)
+    order, weights, binding = bound(lambda points, triangles: _weights(points, triangles, body, joints), vertices, faces, own)
     vertices = _looking_ahead(vertices, order, weights, body, joints)
     skinned(scene, list(joints), {name: (at, np.eye(3)) for name, (_, at) in joints.items()}, vertices, coat, order, weights, program.glow)
     mover = Carried(body, joints, {name: Gait(**values) for name, values in settings.get("bodies.gait").items()}, program.attacks)
@@ -685,5 +685,5 @@ def preview(program: Program, art: Path):
         "joints": {"height": body.height, "chest": body.shoulder[1], "shoulder": list(body.shoulder), "hip": list(body.hip), "neck": [body.neck[1], body.neck[2]],
                    "head": [body.head[1], body.head[2]], "nose": [body.nose[1], body.nose[2]], "tail": [list(joint) for joint in body.tail], "wide": body.wide,
                    "limbs": {limb.name: {"root": list(limb.root), "knee": list(limb.knee), "ankle": list(limb.ankle)} for limb in body.limbs}},
-        "paint": coat.report, "binding": bound, "equipment": [],
+        "paint": coat.report, "binding": binding, "equipment": [],
     }

@@ -7,6 +7,7 @@ import hashlib
 
 import numpy as np
 
+from .gltf_parts import KEPT, Carrier
 from .program import Patch, Program, apply
 from .timing import _pack_glb, _unpack_glb
 
@@ -136,62 +137,11 @@ def replace_prop(program: Program, patch: Patch, source: bytes, donor: bytes, do
 
 
 def _copy_mesh(updated, blob, replacement, donor_blob, mesh_index):
-    mapped = {}
-
-    def append(section, old_index):
-        token = (section, old_index)
-        if token in mapped:
-            return mapped[token]
-        item = copy.deepcopy(replacement[section][old_index])
-        if item.get("extensions"):
-            raise ValueError("extended donor resources require a dedicated importer")
-        if section == "bufferViews":
-            start = item.get("byteOffset", 0)
-            end = start + item["byteLength"]
-            if item.get("buffer", 0) != 0 or not 0 <= start < end <= len(donor_blob):
-                raise ValueError("invalid donor buffer view")
-            blob.extend(b"\0" * (-len(blob) % 4))
-            item["byteOffset"] = len(blob)
-            blob.extend(donor_blob[start:end])
-        elif section == "accessors":
-            if "sparse" in item or "bufferView" not in item:
-                raise ValueError("expected a dense donor mesh accessor")
-            item["bufferView"] = append("bufferViews", item["bufferView"])
-        elif section == "images":
-            if "uri" in item or "bufferView" not in item:
-                raise ValueError("donor textures must be embedded")
-            item["bufferView"] = append("bufferViews", item["bufferView"])
-        elif section == "textures":
-            item["source"] = append("images", item["source"])
-            if "sampler" in item:
-                item["sampler"] = append("samplers", item["sampler"])
-        elif section == "materials":
-            for group in (item, item.get("pbrMetallicRoughness", {})):
-                for name, value in group.items():
-                    if name.endswith("Texture") and isinstance(value, dict):
-                        if value.get("extensions"):
-                            raise ValueError("extended texture coordinates are unsupported")
-                        value["index"] = append("textures", value["index"])
-        elif section == "meshes":
-            for primitive in item["primitives"]:
-                if (primitive.get("extensions") or primitive.get("targets") or any(
-                        key.startswith(("JOINTS_", "WEIGHTS_")) for key in primitive["attributes"])):
-                    raise ValueError("donor must be rigid, uncompressed geometry")
-                primitive["attributes"] = {k: append("accessors", v) for k, v in primitive["attributes"].items()}
-                if "indices" in primitive:
-                    primitive["indices"] = append("accessors", primitive["indices"])
-                if "material" in primitive:
-                    primitive["material"] = append("materials", primitive["material"])
-        values = updated.setdefault(section, [])
-        mapped[token] = len(values)
-        values.append(item)
-        return mapped[token]
-
-    return append("meshes", mesh_index)
+    return Carrier(replacement, donor_blob, updated, blob, plain=True).take("meshes", mesh_index)
 
 
 def _restore_resources(restored, doc):
-    for section in ("meshes", "materials", "textures", "images", "samplers", "accessors", "bufferViews"):
+    for section in KEPT:
         if section in doc:
             restored[section] = restored[section][:len(doc[section])]
         else:

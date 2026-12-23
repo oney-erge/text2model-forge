@@ -27,6 +27,8 @@ unresolved.
 | UniRig | Optional D4–D6 backend | MIT; installed separately. Current upstream release status and checkpoint terms must still be recorded |
 | Instant Meshes | Optional D3 tool | BSD-3-Clause; installed separately |
 | AutoRemesher | Optional D3 tool | MIT; installed separately |
+| Poly Haven | Optional library of the `scan` line | CC0-1.0 for every asset; downloaded on request, recorded with its makers in `scans.json`. Its [API terms](https://polyhaven.com/our-api) ask a program to say its name and to credit Poly Haven where its content is shown |
+| ambientCG | Optional library of the `scan` line | CC0-1.0 for every asset; downloaded on request and recorded in `scans.json` |
 | Quaternius Universal Animation Library | Optional D7 donor | CC0-1.0; downloaded separately and recorded in `motion_library/catalog.example.json` |
 | Unity | Optional D10 validator | Unity's separate editor/software terms apply; no Unity binaries or packages are distributed here |
 

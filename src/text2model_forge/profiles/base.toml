@@ -359,6 +359,39 @@ set_faces = 60000                     # copies share one mesh
 image_timeout_seconds = 600
 geometry_timeout_seconds = 1800
 
+# What workers are asked for that paint the surface together with the shape: color, gloss and metal, all the way round. Their
+# models keep that surface, so nothing is painted over them. They need a card with 24 GB. Set geometry = "trellis2.4b" on such a machine.
+[sculpt.surface.trellis2_4b]
+detail = "1536_cascade"               # cells along the longest side: 512, 1024, 1024_cascade or 1536_cascade
+texture = 4096                        # pixels along one side
+body_faces = 1000000                  # an engine with virtual geometry draws these as they are; a model line makes lighter ones
+held_faces = 300000
+set_faces = 1000000
+
+[library]                             # WIRED -- the scan line and program find, see src/text2model_forge/asset_language/library.py
+resolution = "2k"                     # of surfaces and things: 1k, 2k, 4k or 8k pixels along a side, or the next smaller one there is
+sky_resolution = "4k"                 # of a sky, which reaches all the way round
+largest_mb = 200                      # one tree of 478 MB is why this is asked before a download starts
+folder = ""                           # where downloads are kept for all programs; runtime/library if empty
+user_agent = "text2model-forge"       # Poly Haven asks every program to say its name. Nothing else about you or your game is sent
+timeout_seconds = 120
+
+[models]                              # WIRED -- the model line, see src/text2model_forge/asset_language/models.py
+level_share = 0.35                    # each level has this share of the triangles of the one before, and half its texture
+least_faces = 60                      # of any level
+smallest_texture = 128
+least_outline = 0.95                  # a level whose outline agrees less than this with the full model is refused, seen at the size that level is for
+most_paint = 0.15                     # and so is one with an area whose paint is this far away. 1 is from black to white. Good ones have 0.02 to 0.1, a spoiled arm 0.37
+frames = 60                           # poses a second in a clip
+crumb = 0.0001                        # loose bits with less of the surface than this are left out
+charts_smooth = 12                    # how often the direction of the surface is evened out before it is cut into pieces for the texture
+small_chart = 0.004                   # pieces with less of the surface than this join their neighbour
+unwrap_steps = 20                     # how long a piece is evened out while it is laid flat
+margin_pixels = 6                     # between two pieces, so that they do not bleed into each other far away
+samples = 8                           # rays for each pixel of a baked texture
+at_once = 3                           # meshes worked on side by side. Each takes about a gigabyte
+timeout_seconds = 900
+
 [bodies]                              # WIRED -- sculpted bodies that stand on four legs, see src/text2model_forge/asset_language/bodies.py
 ground = 0.04                         # of the height; a leg stands on the ground when it starts this close to the lowest point of the body
 shortest_leg = 0.5                    # of the longest leg; anything shorter is a toe or a stone, and the body is refused

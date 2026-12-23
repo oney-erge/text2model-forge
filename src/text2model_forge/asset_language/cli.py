@@ -127,6 +127,15 @@ def register(subparsers) -> None:
     draw.add_argument("--blender", type=Path, help="Blender executable, default from the configured worker")
     draw.add_argument("--only", action="append", default=[], metavar="SHEET", help="render just this sheet for a quick look; repeat for more")
     draw.add_argument("--out", type=Path, required=True, help="folder for the model, frames, sheets and sprites.json")
+    light = verbs.add_parser("model", help="make the light models of a program's model line: few triangles, baked pictures, several levels, a clip for each action")
+    light.add_argument("program", type=Path)
+    light.add_argument("--art", type=Path, help="sculpted and scanned parts from program sculpt")
+    light.add_argument("--blender", type=Path, help="Blender executable, default from the configured worker")
+    light.add_argument("--out", type=Path, required=True, help="folder for the models, model.json and compare.png")
+    seek = verbs.add_parser("find", help="look for free scans of real things for the scan line")
+    seek.add_argument("use", choices=("surface", "object", "sky"))
+    seek.add_argument("words", nargs="+", help="what it should be, such as: mossy rock")
+    seek.add_argument("--limit", type=int, default=12)
     match = verbs.add_parser("compare", help="put finished sprite sets side by side at one scale and name the ones that do not match")
     match.add_argument("sprites", type=Path, nargs="+", help="output folders of program sprites")
     match.add_argument("--out", type=Path, required=True, help="folder for compare.png and compare.json")
@@ -665,6 +674,17 @@ def _run(args):
 
         program = read(args.program)
         return sprites(program, *_kit(program, args), args.out, blender=args.blender, only=args.only, art=args.art)
+    if args.verb == "model":
+        from .models import models
+        from .packing import compiled
+
+        program = read(args.program)
+        return models(program, *compiled(program, args.art), args.out, blender=args.blender, reuse=True)
+    if args.verb == "find":
+        from ..settings import resolve_settings
+        from .library import find
+
+        return {"use": args.use, "found": find(args.use, " ".join(args.words), resolve_settings(), args.limit)}
     if args.verb == "build":
         from .packing import build
 

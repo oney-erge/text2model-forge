@@ -335,3 +335,19 @@ def test_bodies_on_four_legs_are_measured_and_walk_by_named_settings():
         assert resolved.get("bodies.gait.walk.lag") == 0.25 and resolved.get("bodies.gait.run.lag") == 0.5, profile
         assert set(resolved.get("bodies.gait.walk")) == set(resolved.get("bodies.gait.run")), profile
     assert resolve_settings(run_overrides={"bodies": {"gait": {"walk": {"stride": 1.0}}}}).get("bodies.gait.walk.stride") == 1.0
+
+
+def test_a_machine_chooses_how_the_asset_language_works(tmp_path):
+    """A card with 24 GB sculpts with another worker than one with 8 GB, and nobody edits a checked-in file for that."""
+    from text2model_forge.config import load_local_config
+
+    machine = tmp_path / "machine.toml"
+    machine.write_text('schema_version = 1\nworkspace_root = "runs"\n[asset_defaults.sculpt]\ngeometry = "trellis2.4b"\n[asset_defaults.library]\nresolution = "4k"\n', encoding="utf-8")
+    settings, plain = resolve_settings(machine_path=machine), resolve_settings(machine_path=tmp_path / "absent")
+    assert (settings.get("sculpt.geometry"), settings.get("library.resolution"), settings.origin["sculpt.geometry"]) == ("trellis2.4b", "4k", "machine")
+    assert settings.get("sculpt.body_faces") == plain.get("sculpt.body_faces") and plain.get("sculpt.geometry") == "triposg.1.5b"
+    assert load_local_config(machine).asset_defaults["library"] == {"resolution": "4k"}
+    for name in ("sclupt", "studio"):
+        machine.write_text(f"[asset_defaults.{name}]\nx = 1\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=f"no table {name}"):
+            resolve_settings(machine_path=machine)

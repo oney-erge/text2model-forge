@@ -240,7 +240,8 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | --- | --- |
 | `style "WORDS"` | How everything is drawn and painted. It also applies to weapons and trees, so leave words about bodies out of it. |
 | `setting "WORDS"` | The same for scenery, `surface` and `effect` pictures, in place of `style`. A style that names steel and leather puts armour on the grass and straps on a gravestone. |
-| `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. What a program says itself about its `kit`, `style`, `setting`, `dress`, `stance`, `stands`, `tone`, `light`, `glow`, `temper`, `trail`, `portrait`, `size`, `path` or `camera` wins over the shared line, and so does its own `finish` of a picture. |
+| `look real` or `look painted` | Whether drawings are asked for as photographs or as painted game art, which is what it is without this line. `style` still says the rest. |
+| `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. What a program says itself about its `kit`, `look`, `style`, `setting`, `dress`, `stance`, `stands`, `tone`, `light`, `glow`, `temper`, `trail`, `portrait`, `size`, `path` or `camera` wins over the shared line, and so does its own `finish` of a picture. |
 | `like "FILE" [keep F]` | Everything this program does not say is as in that one: a captain needs three lines on top of his soldier. A part with new words is drawn again, starting from the drawing it had, and `keep` is how much of that stays (0.25 if left out). The [captain](../examples/asset-language/sculpt/captain.forge) is a later rank of the sentinel. The other program has to describe its parts itself, so name the first one of a line and not a rank of a rank. |
 | `dress "WORDS"` | What everyone of one group wears. It is added to the words of bodies only, never to weapons or scenery. |
 | `tone light L contrast C color S [within FRACTION]` | The range drawn paint is held to. Paint inside it is left alone, paint outside is moved to its edge. |
@@ -254,7 +255,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest`. [A body on four legs](#a-body-on-four-legs) has `hip`, `shoulder`, `neck`, `head` and `tail`. |
 | `stands on four legs` | The body is carried by four legs under a level trunk, see [A body on four legs](#a-body-on-four-legs). Every other program stands on two. |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
-| `picture PART icon METRES "WORDS"`, `scene`, `object [turn DEGREES] [view above]` | A square painting, a tall painting that fills a phone's page, or one thing cut out. All stop at the drawing. An `object` leaves the shadow and the glow behind that were painted on its backdrop. A shape name on its part, such as `sword` or `bow`, gets it the same checks as a weapon in a hand. `turn DEGREES` lets it lean to the right, so that a long thing fills a square. `view above` is for what lies on the ground, such as a trap or a puddle. Everything else is drawn upright and from the front. |
+| `picture PART icon METRES "WORDS"`, `scene [view wide]`, `object [turn DEGREES] [view above]` | A square painting, a tall painting that fills a phone's page, or one thing cut out. `view wide` lays the scene across a screen. All stop at the drawing. An `object` leaves the shadow and the glow behind that were painted on its backdrop. A shape name on its part, such as `sword` or `bow`, gets it the same checks as a weapon in a hand. `turn DEGREES` lets it lean to the right, so that a long thing fills a square. `view above` is for what lies on the ground, such as a trap or a puddle. Everything else is drawn upright and from the front. |
 | `picture PART effect METRES "WORDS" [turn DEGREES]` | Fire, lightning, smoke or a shock wave. It is drawn on black and its brightness becomes its opacity, so it glows over whatever is behind it. The middle of the picture is the middle of the effect. `turn 90` lays an upright flame on its side, so that a game can point it along its flight. |
 | `finish PART [WIDTH HEIGHT] [outline PIXELS] [shadow DARKNESS] [round FRACTION]` | How a picture leaves the forge: its size in pixels, a dark rim around its outline, a soft shadow on the ground under it, round corners. `finish all` holds for every picture but the materials, `finish still` for the one picture of a set. See [Build a whole game](#build-a-whole-game). |
 | `finish PART [WIDTH HEIGHT] tint LIGHT` | For an effect whose color the game chooses. Red is its shade, green how much of it is light (1 for lightning, 0 for smoke), blue how white-hot a place is, alpha its shape. It fills the picture up to a clear rim. |
@@ -278,11 +279,35 @@ The words of a set piece ask for no side, so some come drawn from a corner or fr
 
 A drawing from the front does not say how far a building goes back either, and the model guesses. A gate drawn between two towers came back as a whole castle with four. `deep 1.5` keeps a metre and a half, or more where the front shows something further back, such as a wall between two towers.
 
+On a card with 24 GB or more, two lines in `config.local.toml` take [TRELLIS.2](worker-guide.md) in place of TripoSG: `[asset_defaults.sculpt]` and below it `geometry = "trellis2.4b"`. It makes the surface together with the shape: up to a million triangles with their own color, gloss and metal, all the way round. That surface stays as it is, and the steps below that paint a model with its drawings are left out. This route has been tested with stand-ins and not yet with the model itself, see [the gap](gaps.md#g56-a-better-generator-lost-its-own-surface).
+
 A body is drawn from the front and the back in one picture. The front view becomes geometry. Its joints are measured from cross-sections of the A-pose, which also works for goblins, ogres and closed helmets, and the volume solver binds it to the kit's skeleton. The drawings themselves are the texture. Sides that neither drawing shows take the colours around them.
 
 Describe a bow as an ordinary bow: its drawn string and arrow are taken off before modelling, because the kit adds its own that move.
 
 A sculpted fighter has no cape, separate head or helmet, since the body is one surface. Its fists stay closed. What is still missing is in [the list of gaps](gaps.md). Check the result from several sides before you use it: the status stays `needs_review` whatever the command prints.
+
+### Real things from open libraries
+
+A drawing has a color and nothing else. Real ground also has relief and gloss, and thousands of real materials, stones, plants and skies have been scanned and given away. A `scan` line takes one of them for a part, in place of `sculpt` or `picture`. The [glade](../examples/asset-language/real/glade.forge) is made only of them and needs neither a graphics card nor a model.
+
+```powershell
+python -m text2model_forge program find surface mossy rock
+python -m text2model_forge program find object boulder --limit 5
+python -m text2model_forge program build examples/asset-language/real/glade.pack --work "$work/glade" --out "$game/Assets"
+```
+
+| Line | Meaning |
+| --- | --- |
+| `scan PART surface "LIBRARY:NAME" [size METRES]` | One material that repeats: its color, relief, gloss and height. `size` is how many metres it covers, and is needed where the library does not say. |
+| `scan PART object "LIBRARY:NAME" [size METRES] [piece N]` | A thing with its own model and paint. `size` is its height, or as it was scanned if left out. `piece` says which one, where a library keeps several in one file. |
+| `scan PART sky "LIBRARY:NAME"` | The light and the sight all around, as an HDR picture |
+
+- `find` prints the name to write into the program, with its size and its maker. The program names the scan, so a later build takes the same one.
+- The libraries are [Poly Haven](https://polyhaven.com/license) and [ambientCG](https://docs.ambientcg.com/license/). Both publish everything under CC0. The build writes `scans.json` with the makers all the same.
+- `sculpt`, `preview` and `sprites` work with scanned parts as with drawn ones. Scans keep their own paint, so `style`, `tone` and `glow` do not touch them.
+- A set uses a scanned `surface` for its ground and its road. It has no place for a sky or for a second ground. With a `model` line they are delivered for the engine to use.
+- Downloads are kept in one folder for all programs and compared with the checksum of the library where it publishes one. `[library]` in `src/text2model_forge/profiles/base.toml` has the resolution, the largest download and the folder. `[asset_defaults.library]` in `config.local.toml` changes them on one machine.
 
 ### A body on four legs
 
@@ -436,6 +461,31 @@ The folder holds the compiled model, one PNG for each action and direction in `s
 
 With `mask` lines every sheet has a mask in `masks/`, named under `mask`. It is laid out like its sheet at half the size (`sprites.mask_scale`), so the same texture coordinates find a frame and its mask. Red, green and blue are shares of a pixel from 0 to 1, not colors: read the file as linear data.
 
+## Models for a real-time engine
+
+What `preview` writes is made to be rendered once. A `model` line makes files that an engine can draw many times in every picture:
+
+```text
+model 20000 levels 3 texture 2048
+```
+
+That is 20,000 triangles up close, two lighter versions for further away and a texture of 2048 pixels. Each level has about a third of the triangles of the one before and half its texture.
+
+```powershell
+python -m text2model_forge program model archer.forge --art "$work/archer" --out "$work/archer/model"
+```
+
+| It writes | With |
+| --- | --- |
+| `archer.glb`, `archer_LOD1.glb`, `archer_LOD2.glb` | The figure with its skeleton, a normal map and one clip for each phase. A `march` or a `run` stays on the spot, and `model.json` says how fast it goes. |
+| `boulder.glb` and its levels, for each piece of a set | The thing by itself, standing on the ground. `stands` in `model.json` lists where the set placed it. |
+| `model.json` | Triangles, texture and size of every file, how closely it agrees with the full model, and the seconds, contact time and speed of every clip |
+| `compare.png` | The full model and its levels side by side, for you to look at |
+
+A level that lost too much of its outline or its paint stops the command with the numbers. Give it more triangles or fewer levels then. Leaves of scanned plants stay cut out, and things that glow keep their glow. The ground of a set is not among the models, because a game lays its own; its material is delivered instead if it is a scan.
+
+It needs Blender and runs on the processor, about 45 seconds for a figure with three levels. `[models]` in `src/text2model_forge/profiles/base.toml` holds the limits. The reasons are in [the design](design/real-time-models.md).
+
 ## Build a whole game
 
 `program build` goes from words to the files a game loads in one command. It draws and models what is new, renders, finishes every picture and puts the results into the game's folders. What a program delivers follows from what it says:
@@ -444,6 +494,8 @@ With `mask` lines every sheet has a mask in `masks/`, named under `mask`. It is 
 | --- | --- |
 | `sheet` lines | `sprites.json` with its sheets, masks and `portrait.png` |
 | a `kit`, a `camera` and no sheets | One still picture, and `still.json` with its size, its pixels for a metre, the ground point and where every placed thing stands in it |
+| a `model` line | The GLB files of [its figure or its set pieces](#models-for-a-real-time-engine) and `model.json` |
+| `scan` lines | Its scanned grounds and skies as files, and `scans.json` with the makers. A scanned thing goes with the `model` line. |
 | `frame` lines | The frames and `frames.json` |
 | `finish` lines | The pictures they name, one PNG for each part |
 | `life` lines | `sprites.json` with one sheet for each effect that moves, in place of its picture |

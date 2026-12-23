@@ -6,6 +6,8 @@ goes. What a program delivers follows from what it says, so no list beside it ha
     frame lines              the interface frames and frames.json
     sheet lines              sprites.json with its sheets, masks and the portrait
     a kit, a camera, no sheet  one still picture and still.json, which says where every placed thing stands in it
+    a model line             model.json and light models with their levels and clips, a file for each figure or piece of a set
+    scan lines               the surfaces and skies as they are, for a game that lays its own ground, and scans.json with their credits
     finish lines             the pictures they name, at the size and with the edges they ask for
     life lines               sprites.json with one sheet for each effect that moves, in place of its picture
 
@@ -62,7 +64,9 @@ def compiled(program: Program, art: Path | None = None, kit: str | None = None):
 
 def check(program: Program) -> None:
     """Refuse what the program's kit cannot build. The text alone tells, so it is asked before anything is drawn or modelled."""
-    if not {"sprites", "still"} & set(kinds(program)):
+    if not {"sprites", "still", "models"} & set(kinds(program)):
+        if loose := [p.id for p in program.parts if p.solid and p.scan]:
+            raise ValueError(f"{', '.join(loose)}: a scanned object leaves the forge as a model. Add the lines kit diorama and model")
         return
     if program.kit == "armour" and any(p.sculpt for p in program.parts):
         from .embody import checked
@@ -84,6 +88,11 @@ def delivered(program: Program) -> list:
     return [p for p in program.parts if p.picture and p.id not in moving and (p.id in named or ("all" in named and p.picture.use != "surface"))]
 
 
+def scanned(program: Program) -> list:
+    """The parts whose scans leave the forge as they are. A set that is only rendered uses them up, and its picture needs no credits."""
+    return [p for p in program.parts if p.scan and not p.solid] if program.model or not program.kit else []
+
+
 def kinds(program: Program) -> list[str]:
     made = ["frames"] if program.frames else []
     if program.sheets:
@@ -91,6 +100,10 @@ def kinds(program: Program) -> list[str]:
     elif program.camera and program.kit:
         # A camera alone may come from the lines a set shares. Only a program that names its kit is rendered.
         made.append("still")
+    if program.model:
+        made.append("models")
+    if scanned(program):
+        made.append("scans")
     return made + (["effects"] if program.lives else []) + (["pictures"] if delivered(program) else [])
 
 
@@ -138,10 +151,28 @@ def _sources(report: dict) -> dict:
     geometry = [part["geometry"] for part in parts if "geometry" in part]
     drawn = sorted({part["drawing"]["model"] for part in parts if "model" in part.get("drawing", {})})
     licences = {catalog_model("concept-z-image-turbo").license_name} if drawn else set()
+    scans = [part["scan"] for part in parts if "scan" in part]
+    credits = {scan["source"]: {key: scan[key] for key in ("source", "title", "library", "authors", "licence", "page")} for scan in scans}
     return {
         "models": sorted({*drawn, *(made["worker"] for made in geometry)}),
-        "licences": sorted(licences | {name for made in geometry for name in made.get("licences", {}).values()}),
+        "licences": sorted(licences | {name for made in geometry for name in made.get("licences", {}).values()} | {scan["licence"] for scan in scans}),
+        **({"scans": [credits[source] for source in sorted(credits)]} if credits else {}),
     }
+
+
+def _scans(program: Program, art: Path) -> dict:
+    """The scanned surfaces and skies of a program under the names of their parts, and one file that says what they are and who made them."""
+    from .library import brought
+
+    files, about = {}, []
+    for part in program.parts:
+        if not part.scan:
+            continue
+        scan = brought(art / part.id)
+        own = {} if part.solid else {role: f"{part.id}_{file}" if role != "sky" else f"{part.id}.hdr" for role, file in scan["files"].items()}
+        files |= {own[role]: (art / part.id / file).read_bytes() for role, file in scan["files"].items() if role in own}
+        about.append({"part": part.id, **{key: scan[key] for key in ("use", "source", "title", "library", "authors", "licence", "page", "metres", "normal") if key in scan}, "files": own})
+    return files | {"scans.json": {"schema_version": 1, "asset": program.asset, "revision": program.revision, "scans": about}}
 
 
 def _still(folder: Path, program: Program) -> tuple[Image.Image, dict]:
@@ -149,6 +180,7 @@ def _still(folder: Path, program: Program) -> tuple[Image.Image, dict]:
     made = json.loads((folder / "sprites.json").read_text(encoding="utf-8"))
     sheet = made["sheets"][0]
     with Image.open(folder / sheet["file"]) as image:
+        image.load()  # without a finish line it is handed on as it is, after the file was closed
         picture = finished(image, program.finish_of("still"))
     grow = [new / old for new, old in zip(picture.size, sheet["size"])]
 
@@ -206,7 +238,7 @@ def _wanted(program: Program) -> list[str]:
     """What a program delivers, or the reason why it cannot be made."""
     made = kinds(program)
     if not made:
-        raise ValueError("it has nothing to deliver. Give it frame lines, a camera, or a finish line for a picture")
+        raise ValueError("it has nothing to deliver. Give it frame lines, a camera, a model line, or a finish line for a picture")
     check(program)
     return made
 
@@ -219,7 +251,7 @@ def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: st
     program = read(member["program"])
     made = _wanted(program)
     art, files, about = work / "art" / member["name"], {}, {}
-    if any(p.sculpt or p.picture for p in program.parts):
+    if any(p.made for p in program.parts):
         from .sculpting import sculpt
 
         about = _sources(sculpt(program, art, comfy_url=comfy_url))
@@ -234,6 +266,7 @@ def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: st
         folder = work / "frames" / member["name"]
         report = (_whole(folder / "frames.json", lambda made: [frame["file"] for frame in made["frames"]]) if same else None) or frames(program, art, folder)
         files |= {name: (folder / name).read_bytes() for name in ["frames.json", *(frame["file"] for frame in report["frames"])]}
+    full = cache(lambda: compiled(program, art))
     if {"sprites", "still"} & set(made):
         from .spriting import sprites
 
@@ -241,7 +274,7 @@ def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: st
         kept = _whole(folder / "sprites.json", _sheet_files) if same else None
         # The model is only needed again when the sheets are not the ones this program was last built into.
         if kept is None or not kept.get("made_from") or kept["made_from"] != before.get("sheets_of"):
-            about["reused"] = bool(sprites(program, *compiled(program, art), folder, blender=blender, art=art, reuse=True).get("reused"))
+            about["reused"] = bool(sprites(program, *full(), folder, blender=blender, art=art, reuse=True).get("reused"))
         else:
             about["reused"] = True
         manifest = json.loads((folder / "sprites.json").read_text(encoding="utf-8"))
@@ -250,6 +283,17 @@ def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: st
             files |= {"sprites.json": manifest} | {name: (folder / name).read_bytes() for name in _sheet_files(manifest) if name}
         else:
             files["still.png"], files["still.json"] = _still(folder, program)
+    if program.model:
+        from .models import files_of, models
+
+        folder = work / "models" / member["name"]
+        manifest = _whole(folder / "model.json", files_of) if same else None
+        if manifest is None or manifest["made_from"] != before.get("models_of"):
+            manifest = models(program, *full(), folder, blender=blender, reuse=True)
+        about["models_of"] = manifest["made_from"]
+        files |= {"model.json": {key: value for key, value in manifest.items() if key != "reused"}} | {name: (folder / name).read_bytes() for name in files_of(manifest)}
+    if "scans" in made or program.model and any(p.scan for p in program.parts):
+        files |= _scans(program, art)
     if program.lives:
         from .effect_motion import effects
 

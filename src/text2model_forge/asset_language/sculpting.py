@@ -46,6 +46,12 @@ from .projected_paint import look, viewpoint
 SIDES = 1  # raise it when the sides of a body would come out differently
 CUTTING = 9  # raise it when a drawing would be cut out differently, so kept drawings are cut again
 STYLE = "Hand-painted game art with large simple shapes and a strong silhouette."
+# What each kind of drawing is called, by the look of the program. A word such as "painting" beats every style line that asks for something real.
+LOOKS = {
+    "painted": {"style": STYLE, "surface": "Hand-painted game texture of one material", "picture": "fantasy painting", "effect": "painted magic effect", "set": "game set piece"},
+    "real": {"style": "Photograph of something real, with natural materials, natural wear and fine detail.", "surface": "Photograph of one real material",
+             "picture": "photograph of a real place", "effect": "magic effect, filmed in a dark room", "set": "real object"},
+}
 # The views a body sheet can show, in the words of its prompt.
 SHEETS = {
     ("front", "back"): "on the left the straight front view, on the right the straight back view",
@@ -84,7 +90,8 @@ def role(piece: Piece) -> str:
 
 def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[str, ...] = ("front", "back")) -> tuple[str, str]:
     words = piece.sculpt or piece.picture
-    looks, style = words.looks.strip().rstrip("."), (program.manner(piece) or STYLE).strip().rstrip(".")
+    called = LOOKS[program.look or "painted"]
+    looks, style = words.looks.strip().rstrip("."), (program.manner(piece) or called["style"]).strip().rstrip(".")
     if program.dress and piece.kind == "skin":
         # Said about a sword, words for cloth and leather hang rags on the blade.
         looks = f"{looks}. {program.dress.strip().rstrip('.')}"
@@ -103,17 +110,18 @@ def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[
             f"{pose} visible in both views, generous margin. Soft even light, {ground}", key)
     if kind == "surface":
         return (
-            f"Hand-painted game texture of one material, seen from directly above. {looks}. {style}. It fills the whole picture edge to edge with an even "
+            f"{called['surface']}, seen from directly above. {looks}. {style}. It fills the whole picture edge to edge with an even "
             "spread and the same scale everywhere. Flat even light, no horizon, no perspective, no border, no text.", "none")
     if kind == "icon":
         # The word "icon" itself brings a rounded card on a white page with it.
-        return (f"Full-bleed square fantasy painting whose scene continues past all four edges of the picture. {looks}. {style}. "
+        return (f"Full-bleed square {called['picture']} whose scene continues past all four edges of the picture. {looks}. {style}. "
                 "Close view, the subject is large and centered, dramatic light, no text.", "none")
     if kind == "scene":
-        return (f"Full-page fantasy painting in a tall upright format whose scene continues past all four edges of the picture. {looks}. {style}. "
+        shape = "wide landscape" if piece.picture.view == "wide" else "tall upright"
+        return (f"Full-page {called['picture']} in a {shape} format whose scene continues past all four edges of the picture. {looks}. {style}. "
                 "Deep space with a clear foreground, middle and far distance, dramatic light, no frame, no text.", "none")
     if kind == "effect":
-        return (f"{looks}. A single painted magic effect, all of it visible, centered on a pure black empty background with wide black margins on every side. {style}. "
+        return (f"{looks}. A single {called['effect']}, all of it visible, centered on a pure black empty background with wide black margins on every side. {style}. "
                 "It is lit only by itself. No ground, no people, no weapons, no frame, no text.", "none")
     if piece.shape == "recurve":
         # Every drawing of a bow has a string, whatever the words say. Ask for a plain one and take it off afterwards.
@@ -129,7 +137,7 @@ def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[
             f"{style}. Soft even light, no hand, {ground}", key)
     angle = "straight front view, symmetrical perspective" if "front" in views else "seen from high above so that its upper surfaces show"
     return (
-        f"{looks}. One single isolated game set piece, {angle}, complete, centered with a margin on every side. "
+        f"{looks}. One single isolated {called['set']}, {angle}, complete, centered with a margin on every side. "
         f"{style}. Soft even light, no people, no ground, {ground}", key)
 
 
@@ -499,6 +507,8 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
     width, height = {
         "body": ("sheet_width", "sheet_height"), "held": ("object_width", "object_height"), "scene": ("scene_width", "scene_height"),
     }.get(kind, ("set_piece_side",) * 2)
+    if kind == "scene" and piece.picture.view == "wide":
+        width, height = height, width
     words, key = prompt(program, piece, key, drawn(program, piece))
     seed = (piece.sculpt or piece.picture).seed
     base = _from(program, piece, key, out, settings, comfy_url=comfy_url, dry_run=dry_run) if piece.base else None
@@ -663,14 +673,22 @@ def model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_u
     return reports
 
 
+def _asked(worker: str, kind: str, settings) -> dict:
+    """What a geometry worker is asked for. One that paints its own surface has a table of its own in the settings, under its name."""
+    own = settings.get("sculpt.surface").get(worker.replace(".", "_"))
+    if own:
+        return {"decimation_target": own[f"{kind}_faces"], "texture_size": own["texture"], "pipeline_type": own["detail"]}
+    return {
+        "num_inference_steps": settings.get("sculpt.steps"), "guidance_scale": settings.get("sculpt.guidance"),
+        "dense_octree_depth": settings.get("sculpt.dense_octree_depth"), "hierarchical_octree_depth": settings.get("sculpt.octree_depth"),
+        "decimation_target": settings.get(f"sculpt.{kind}_faces"),
+    }
+
+
 def _modelled(piece: Piece, out: Path, settings, *, dry_run: bool) -> dict:
     """The report of a model that is still right, or the job that makes it."""
     worker = settings.get("sculpt.geometry")
-    parameters = {
-        "seed": piece.sculpt.seed, "num_inference_steps": settings.get("sculpt.steps"), "guidance_scale": settings.get("sculpt.guidance"),
-        "dense_octree_depth": settings.get("sculpt.dense_octree_depth"), "hierarchical_octree_depth": settings.get("sculpt.octree_depth"),
-        "decimation_target": settings.get(f"sculpt.{role(piece)}_faces"),
-    }
+    parameters = {"seed": piece.sculpt.seed, **_asked(worker, role(piece), settings)}
     image = out / "geometry.png"
     if dry_run and not image.is_file():
         return {"worker": worker, "parameters": parameters, "status": "dry_run"}
@@ -683,6 +701,14 @@ def _modelled(piece: Piece, out: Path, settings, *, dry_run: bool) -> dict:
     if dry_run:
         return {"worker": worker, "parameters": parameters, "recipe": recipe, "status": "dry_run"}
     return {"job": {"worker": worker, "parameters": parameters, "recipe": recipe, "digest": digest}}
+
+
+def _paints(mesh: Path) -> bool:
+    """Whether a model came with a painted surface."""
+    from .timing import _unpack_glb
+
+    doc, _ = _unpack_glb(mesh.read_bytes())
+    return any("baseColorTexture" in material.get("pbrMetallicRoughness", {}) for material in doc.get("materials", ()))
 
 
 def _keep(piece: Piece, out: Path, job: dict, response, lineage, concept, candidate, registry) -> dict:
@@ -704,6 +730,8 @@ def _keep(piece: Piece, out: Path, job: dict, response, lineage, concept, candid
         "worker": job["worker"], "recipe": job["recipe"], "parameters": job["parameters"], "mesh_sha256": mesh, "diagnostics": response.diagnostics,
         "licences": {"drawing": concept.license_name, "geometry": candidate.license_id}, "status": "needs_review",
     }
+    if _paints(out / "mesh.glb"):
+        report["own_surface"] = True
     (out / "geometry.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
@@ -766,6 +794,9 @@ def finish(program: Program, piece: Piece, out: Path, settings, *, comfy_url: st
     if not keep or not wanted:
         clear()
         return {"status": "off"}
+    if _receipt(out / "geometry.json").get("own_surface"):
+        clear()
+        return {"status": "the model has its own surface"}
     if dry_run and not (out / "mesh.glb").is_file():
         return {"status": "dry_run"}
     from .embody import depth, painted, sized
@@ -861,15 +892,16 @@ def _make_room(url: str, manifest, settings) -> None:
 
 def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_after: str = "geometry",
            comfy_url: str | None = None, dry_run: bool = False, tries: int = 0, review: bool = False) -> dict:
-    """Draw and model every sculpted part into `out/<part>`. All drawings come first, so each model loads once.
+    """Draw and model every sculpted part into `out/<part>`, and bring what the program takes from a library. All drawings
+    come before all models, so each model loads once.
 
     `review` asks the local vision model about every drawing and draws the refused ones again.
 
     `tries` only draws, once per seed counting up from the program's, into `out/<part>/tries/<seed>`. Write the seed
     you like into the program."""
-    chosen = [p for p in program.parts if (p.sculpt or p.picture) and (not parts or p.id in parts)]
+    chosen = [p for p in program.parts if p.made and (not parts or p.id in parts)]
     if unknown := set(parts or ()) - {p.id for p in chosen}:
-        raise ValueError(f"no sculpt or picture line for {', '.join(sorted(unknown))}")
+        raise ValueError(f"no sculpt, picture or scan line for {', '.join(sorted(unknown))}")
     if not chosen:
         raise ValueError('add a line such as: sculpt body 1.8 "what it looks like"')
     if tries and review:
@@ -877,6 +909,7 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
     settings = resolve_settings()
     out = out.resolve()
     report = {"schema_version": 1, "revision": program.revision, "asset": program.asset, "review_required": True, "parts": {}}
+    scans, chosen = [p for p in chosen if p.scan], [p for p in chosen if not p.scan]
     if tries:
         for piece in chosen:
             field = "sculpt" if piece.sculpt else "picture"
@@ -891,9 +924,15 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
                     drawn = {"seed": seed, "error": str(reason)}
                 report["parts"][piece.id]["tries"][str(seed)] = drawn
         return report
+    if scans:
+        from .library import bring
+
+        # They come first. A name that no library knows should be told before an hour of drawing.
+        for piece in scans:
+            report["parts"][piece.id] = {"scan": bring(piece, out / piece.id, settings, dry_run=dry_run)}
     for piece in chosen:
         report["parts"][piece.id] = {"drawing": draw(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=dry_run)}
-    if review and not dry_run:
+    if review and chosen and not dry_run:
         for name, answer in _review(program, chosen, out, settings, comfy_url=comfy_url).items():
             report["parts"][name] = {"drawing": _receipt(out / name / "drawing.json") | {"review": answer}}
     if stop_after == "drawing":

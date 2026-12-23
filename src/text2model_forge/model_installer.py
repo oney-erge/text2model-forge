@@ -271,7 +271,11 @@ def file_is_present(item: ModelFile, root: Path, *, verify: bool = False) -> boo
 
 
 def _sha256(path: Path, on_bytes: Callable[[int], None] | None = None) -> str:
-    digest = hashlib.sha256()
+    return _digest(path, "sha256", on_bytes)
+
+
+def _digest(path: Path, kind: str, on_bytes: Callable[[int], None] | None = None) -> str:
+    digest = hashlib.new(kind, usedforsecurity=False)
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
             digest.update(chunk)
@@ -346,7 +350,8 @@ def download_verified(
     destination: Path,
     *,
     size: int,
-    sha256: str,
+    sha256: str | None = None,
+    md5: str | None = None,
     progress: FileProgress,
     cancel: threading.Event,
     client: httpx.Client | None = None,
@@ -354,7 +359,9 @@ def download_verified(
 ) -> None:
     """Fetch ``url`` into ``destination``, resuming a partial file, and move it into place only if its digest matches.
 
-    A short or corrupted file is deleted rather than left where something might load it as a model.
+    A short or corrupted file is deleted rather than left where something might load it as a model. Whoever publishes no
+    SHA-256 may publish an MD5, which finds a broken download as well. With neither only the size is checked, and the
+    caller has to write that down.
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_name(destination.name + ".partial")
@@ -394,9 +401,9 @@ def download_verified(
                 if partial.stat().st_size != size:
                     raise DownloadError(f"received {partial.stat().st_size:,} bytes, expected {size:,}")
                 progress.state, progress.speed = "verifying", 0.0
-                if _sha256(partial) != sha256:
+                if (sha256 and _sha256(partial) != sha256) or (md5 and _digest(partial, "md5") != md5):
                     partial.unlink(missing_ok=True)
-                    raise DownloadError("the downloaded file does not match its pinned SHA-256 and was deleted")
+                    raise DownloadError(f"the downloaded file does not match its pinned {'SHA-256' if sha256 else 'MD5'} and was deleted")
                 os.replace(partial, destination)
                 progress.state, progress.done = "done", size
                 return

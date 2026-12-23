@@ -17,7 +17,6 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 | 1 | [G9](#g9-bodies-have-no-hands-that-open-or-hold) Hands | The most visible flaw at close range |
 | 2 | [G14](#g14-no-cloth-on-sculpted-bodies) Cloth | Skirts and coats bend with the legs like rubber |
 | 3 | [G11](#g11-no-check-looks-at-a-generated-picture-or-fighter) Review of the finished fighter | Drawings are checked, the model and its motion are not |
-| 4 | [G8](#g8-meshes-are-heavy-and-have-no-lower-levels-of-detail) Lighter models | Only sprites can use what comes out |
 
 ## From words to shape
 
@@ -63,7 +62,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done later:** the sides of a body only repeated the colours around them, and coloured light on the rim of a drawing turned half a steel helmet blue. A side drawn from words would not fit the model, so `sculpt` starts it from a picture of the model itself (`look` in `projected_paint.py`, `finish` in `sculpting.py`). The painter takes any number of drawings, each with its angle.
 - **Done for equipment:** where a model has the same outline from the side as from the front, as a mace, a maul or a lamp has, its front drawing is also used there. The sides of flat blades still take the colours around them.
 - **Done after that:** a set piece is painted from the height of the camera in the same way ([G35](#g35-set-pieces-had-no-paint-where-the-camera-looks)).
-- **Still open:** undersides, and what neither the camera nor a drawing sees. There is no clean UV layout, so the texture is hard to edit by hand.
+- **Still open:** undersides, and what neither the camera nor a drawing sees. There is no clean UV layout in what `preview` writes, so that texture is hard to edit by hand. The lighter files of a `model` line have one ([G8](#g8-meshes-are-heavy-and-have-no-lower-levels-of-detail)).
 
 ### G6. A single picture can disagree with the shape
 
@@ -100,10 +99,20 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ### G8. Meshes are heavy and have no lower levels of detail
 
-**Status: Open.**
+**Status: Closed for figures and set pieces. Open for clean edge loops.**
 
 - **Seen:** the extractor returns about 1.2 million faces for a body. They are reduced to 120,000 (`[sculpt].body_faces`). That is right for baking sprites and far too much for hundreds of real-time characters.
-- **Suggested:** connect the existing retopology workers, bake the drawings onto the new surface, and write two or three levels into one file.
+- **Done:** a program with `model 20000 levels 3 texture 2048` leaves as GLB files that an engine can draw many times. Each level has fewer triangles, a new UV layout, the paint of the full model baked onto it and a normal map for what the triangles no longer show. A figure keeps its skeleton, the skin weights follow the new surface, and every phase is a clip of its own. Code: `models.py` and `resources/blender/build_program_models.py`. Tests: `test_real_time_models.py`. Why it is built this way is in [the design](design/real-time-models.md).
+- **Checked:** every level is compared with the full model from four sides, at the size on the screen that it is meant for. A level whose outline or paint differs too much stops the build. `compare.png` shows full model and levels side by side.
+
+  | Measured on the processor of an RTX 3080 Laptop, 23 December 2026 | Full | Level 0 | Level 1 | Level 2 | Time |
+  | --- | --- | --- | --- | --- | --- |
+  | An archer with his bow and seven clips, triangles | 149,760 | 19,862 | 6,864 | 2,312 | 45 s |
+  | A scanned boulder, triangles | 66,122 | 8,000 | 2,800 | 980 | 21 s with a second stone and the downloads kept |
+
+- **Tried and changed:** unwrapping by angles gave the front of a body much more texture than its back and left an arm black. Blender's newer method broke on parts shaped like a ring. The surface is now cut by the six directions it faces, rings are opened first, and a piece that still comes out folded is laid flat by projection. An average over the whole picture passed the black arm, so the paint is judged by its worst area.
+- **Found on a guardian with a cape:** 659 edges of his model belong to more than two triangles, and the reduction cannot collapse those. His first level is right, the lighter ones are refused. Taking the mesh apart at these edges first made the second level right and tore the hood of the first, so that was left out.
+- **Still open:** the triangles come from a reduction and follow no edge loops. That is fine to draw and hard to edit by hand. The retopology workers are still not connected.
 
 ## Rig and motion
 
@@ -141,6 +150,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** three faults that can be measured are handled without a person: weapons drawn upside down are turned, ground under the feet is cut away, and a blade with its crossguard in the middle is refused and drawn again from another seed (`[sculpt].redraws`). `program compare` measures whether finished figures belong together.
 - **Done later:** faults of meaning. `must PART "FACT"` says what a drawing has to show, `sculpt --review` asks the local vision model and draws again after a clear no. Code: `reviewing.py`, on top of the existing `asset_judge.py`. On 64 facts about our own drawings the 4B model was right 61 times, at 2.8 s each. Skin colour, a missing hood or a stray flame are caught. A sword with a blade at both ends is not, so that stays a measurement on the outline.
 - **Done later:** `program build` runs `program compare` on the figures of a pack and names the ones that do not belong ([G50](#g50-a-game-needed-scripts-of-its-own-between-the-forge-and-its-engine)).
+- **Done later:** the lighter files of a `model` line are compared with the full model, and a level that lost too much of its outline or paint is refused ([G8](#g8-meshes-are-heavy-and-have-no-lower-levels-of-detail)). That compares a model with itself. It does not say that the model is good.
 - **Still open:** nothing looks at the motion of the finished fighter.
 - **Suggested:** render eight directions of each phase and check for detached pieces, stretched skin and feet below the ground.
 
@@ -475,7 +485,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ### G22. The forge ended at a GLB
 
-**Status: Closed for sprites, stills, frames and pictures.**
+**Status: Closed for sprites, stills, frames, pictures and models.**
 
 - **Seen:** the older sprite renderer cannot read a program's phases or contact times. The game had its own Blender scripts for eight directions, contact frames, sheets, lights and camera, and they had to be kept in step with this repository by hand.
 - **Done:** the language has `camera` and `sheet`, and `program sprites` renders and packs. The consuming project only copies files and writes its own manifest. Code: `spriting.py` and `resources/blender/render_program_sprites.py`. Tests: `test_program_sprites.py`.
@@ -493,7 +503,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Corrected later:** Blender's Vulkan backend was first left out because one picture took 1 to 2 seconds. That missed the time Blender needs to start and stop, see [G42](#g42-trying-a-small-change-took-minutes).
 - **Tried and left out:** fewer samples, smaller shadow maps and leaving out the compositor saved little.
 - **Done later:** the forge still ended at a folder of its own, and the game carried everything from there. `program build` ends at the files a game loads ([G50](#g50-a-game-needed-scripts-of-its-own-between-the-forge-and-its-engine)).
-- **Still open:** Blender starts once for each program. Left and right views of a fighter without a shield could share frames. There are no normal maps and no shared atlas over several actions.
+- **Still open:** Blender starts once for each program. Left and right views of a fighter without a shield could share frames. Sprites have no normal maps and no shared atlas over several actions.
+- **Done later:** a game that draws models instead of sprites gets them from the same pack ([G54](#g54-a-pack-could-not-deliver-a-model)).
 
 ### G50. A game needed scripts of its own between the forge and its engine
 
@@ -519,6 +530,43 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** the forge has a reader for Unity, [ForgeSprites.cs](../resources/readers/unity/ForgeSprites.cs). A pack line `reader unity to "PLACE"` delivers it with the art, so the reader a game has is always the one that fits the manifests it gets. It reads every `sprites.json` under a folder, refuses one it does not know, slices sheets and masks with the feet as pivot, and makes one clip for each sheet and one controller for each figure. What a unit is stays in the game, see [Read it in Unity](asset-language.md#read-it-in-unity). Test: `test_a_pack_brings_the_reader_that_knows_its_files`: every field the reader declares is one the forge writes, and its schema number is the forge's.
 - **Measured:** the importer of the game that found these gaps went from 748 to 242 lines. Unity 6 compiled the delivered reader and built 27 figures with their clips, and the game's own checks passed.
 - **Still open:** there is no reader for Godot or another engine. `frames.json` and `still.json` are flat and are read with the engine's own JSON reader. This repository does not start Unity, so the reader is compiled by the game that uses it.
+
+### G53. Nothing real could be used
+
+**Status: Closed for ground, things and skies from two libraries.**
+
+- **Seen:** every stone, bark and patch of ground was invented from words by a small image model. For a figure in a painted style that is right. For a place that has to look real it is the hard way: thousands of real ones have been photographed and measured, with their relief and their gloss, and are given away. A drawing has neither, only a color.
+- **Done:** `scan PART surface|object|sky "LIBRARY:NAME"` gives a part a real thing. `program find` searches. The two libraries it knows, Poly Haven and ambientCG, publish everything under CC0, so no build has to weigh a licence. Every file is checked against the checksum of its library where there is one, its size is known before it is loaded, and it is kept in one folder for all programs. `scans.json` names the makers. Code: `library.py`. Tests: `test_library.py`, which use a stand-in for both sites.
+- **Decided:** libraries with a licence for each item stay out, and so do free ones that belong to one engine. The reasons are in [the design](design/real-time-models.md#decisions).
+- **Found on the way:** the leaves of a scanned plant are flat cards with a picture, and the library keeps the mask that cuts them out as a separate file its model does not mention. Without it a fern is a bundle of grey sheets. The mask is now joined to the picture.
+- **Still open:** a whole tree has up to half a gigabyte and is refused by `library.largest_mb`. Bodies and hands of real people are not among the scans ([G9](#g9-bodies-have-no-hands-that-open-or-hold)).
+
+### G54. A pack could not deliver a model
+
+**Status: Closed for GLB. Open for readers of an engine.**
+
+- **Seen:** the second game that used a pack walks among its things and needs models. A pack delivered sprites, stills, pictures, frames and effects. That game had its own loop around `sculpt` and `preview` and copied each GLB, and its engine got one clip as long as all actions together.
+- **Done:** a program with a `model` line delivers its GLB files and `model.json`: triangles, texture and measured likeness of every level, the box of each thing, where a set placed it, and the seconds, contact time and speed of every clip. A program with a `scan` line delivers its ground and sky as files an engine loads directly. Both are kept between builds and rewritten only when they changed. Code: `packing.py`. Tests: `test_real_time_models.py`.
+- **Found on the way and fixed:** a program with a `camera` and no `finish still` line stopped with an error after its picture was made, because the picture was handed on as a path. Test: `test_a_still_needs_no_finish_line`.
+- **Still open:** no reader puts the levels of one model together in an engine, as `ForgeSprites.cs` does for sprites. The files were loaded and posed in Blender and were not yet loaded in Unity or Unreal.
+
+### G55. Every picture was asked to look painted
+
+**Status: Closed.**
+
+- **Seen:** the prompts said "hand-painted game art" whatever `style` asked for, so a program that wanted a photograph argued with itself. A `scene` was always a tall page for a phone.
+- **Done:** `look real` asks for photographs and leaves out what painted figures need, `look painted` is what it was and stays the default. `view wide` lays a scene across a screen. Code: `LOOKS` in `sculpting.py`.
+- **Checked:** the prompts and drawing jobs of 205 programs of the first game are the same, letter for letter, as before the change.
+- **Still open:** what the image model makes of the new words has not been looked at, because no graphics card was free.
+
+### G56. A better generator lost its own surface
+
+**Status: Closed in tests with a stand-in. Not yet run with the model itself.**
+
+- **Seen:** a card with 24 GB can run TRELLIS.2, which makes about a million triangles together with their color, gloss and metal, all the way round. `sculpt` could name it as its worker and would have got the worst of both. It painted the drawing over that surface, and it took the pieces its texture is cut into for crumbs and threw most of the body away.
+- **Done:** a mesh that comes with a picture keeps it. Points are joined by their place, and a piece is a crumb only if there is air around it. Skin weights are worked out on a closed and simple copy of the body, and the detailed surface follows it, so nothing opens where the texture is cut. The sides are not painted again. Gloss and metal go into the GLB and are baked for the lighter levels of a `model` line. A level that may have as many triangles as there are is the model itself. Code: `Own` in `projected_paint.py`, `_made`, `stand_in` and `bound` in `embody.py`. What the worker is asked for is in `[sculpt.surface.trellis2_4b]`. Tests: `test_own_surface.py`.
+- **Checked:** two finished figures were cut finer and into loose pieces, with a gloss of their own. An archer with 478,688 triangles in 6,536 pieces kept all of them and compiled in 42 seconds. He was posed and rendered without a gap. The models and drawings of all other programs are the same to the byte.
+- **Still open:** no figure has been made with TRELLIS.2 through `sculpt` yet, because the card of this machine has 8 GB. Its surface may have flaws the stand-in does not have. It is the first thing to do on a larger one.
 
 ### G23. Two tests only passed on one machine
 

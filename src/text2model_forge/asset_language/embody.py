@@ -24,7 +24,7 @@ from .armour import STEEL
 from .folk import Build
 from .kit_mesh import Scene
 from .program import Piece, Program, Sculpt
-from .projected_paint import paint, paint_mesh, turned
+from .projected_paint import Own, normals, paint, paint_mesh, turned
 from .rig_import import BASIS
 from .skin_import import solve_weights
 from .toning import hold
@@ -59,21 +59,123 @@ class Joints:
 
 
 def _load(path: Path):
+    """The shape of a part without its crumbs."""
+    return _made(path)[:2]
+
+
+def _made(path: Path):
+    """A part as its generator made it: points, triangles, and its own surface if it brought one."""
     import trimesh
 
     mesh = trimesh.load(path, force="mesh", process=False)
-    mesh.merge_vertices()
+    own = own_surface(mesh)
+    # A picture cuts its surface into many pieces, which are one body all the same.
+    mesh.merge_vertices(**({"merge_tex": True, "merge_norm": True} if own else {}))
     vertices, faces = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64)
     # Reconstruction leaves crumbs that belong to nothing.
+    label = _near(vertices, faces) if own else _joined(len(vertices), faces)
+    keep = np.isin(label, _belonging(vertices, faces, label, _drawn(path.parent, vertices, faces)))[faces].all(axis=1)
+    used, inverse = np.unique(faces[keep], return_inverse=True)
+    return vertices[used], inverse.reshape(-1, 3), replace(own, uv=own.uv[keep]) if own else None
+
+
+def own_surface(mesh) -> Own | None:
+    """The picture a generator painted on its mesh, with its gloss. Most of them make only the shape."""
+    material, uv = getattr(mesh.visual, "material", None), getattr(mesh.visual, "uv", None)
+    image = getattr(material, "baseColorTexture", None)
+    if image is None or uv is None:
+        return None
+    gloss = getattr(material, "metallicRoughnessTexture", None)
+    # This library counts a picture from its bottom, and a GLB from its top.
+    return Own(np.column_stack([uv[:, 0], 1 - uv[:, 1]])[mesh.faces], image.convert("RGB"), gloss.convert("RGB") if gloss else None)
+
+
+def _joined(count, faces):
+    """The piece of every point, where pieces share no triangle."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
     edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]]])
-    _, label = connected_components(coo_matrix((np.ones(len(edges)), edges.T), shape=(len(vertices),) * 2), directed=False)
-    keep = np.isin(label, _belonging(vertices, faces, label, _drawn(path.parent, vertices, faces)))
-    faces = faces[keep[faces].all(axis=1)]
-    used, inverse = np.unique(faces, return_inverse=True)
-    return vertices[used], inverse.reshape(-1, 3)
+    return connected_components(coo_matrix((np.ones(len(edges)), edges.T), shape=(count, count)), directed=False)[1]
+
+
+def _near(vertices, faces, cells=256):
+    """The piece of every point, where pieces have air between them. A detailed surface comes as many shells that lie against each other."""
+    from scipy.ndimage import label
+
+    low = vertices.min(axis=0)
+    at = np.floor((vertices - low) / (np.ptp(vertices, axis=0).max() / cells)).astype(int)
+    filled = np.zeros(at.max(axis=0) + 1, bool)
+    filled[tuple(at.T)] = True
+    lump, count = label(filled, np.ones((3, 3, 3)))
+    lump = lump[tuple(at.T)] - 1
+    # A triangle longer than a cell joins what it reaches.
+    return _joined(count, lump[faces])[lump]
+
+
+def stand_in(vertices, faces, cells=192):
+    """A closed and simple copy of a body. A surface of many shells has holes and seams that weights must not notice, so they
+    are worked out here and the real surface follows."""
+    grid = voxelize(vertices, faces, cells, close=1)
+    solid, quads = np.pad(grid["solid"], 1), []
+    for axis in range(3):
+        along, across = (axis + 1) % 3, (axis + 2) % 3
+        for ahead in (0, 1):
+            # A side of a filled cell with air behind it.
+            here = np.argwhere(solid & ~np.roll(solid, -1 if ahead else 1, axis))
+            corner = np.repeat(here[:, None], 4, axis=1)
+            corner[:, :, axis] += ahead
+            corner[:, [1, 2], along] += 1
+            corner[:, [2, 3], across] += 1
+            quads.append(corner if ahead else corner[:, ::-1])
+    quads = np.concatenate(quads)
+    flat = np.ravel_multi_index(quads.reshape(-1, 3).T, np.array(solid.shape) + 1)
+    used, inverse = np.unique(flat, return_inverse=True)
+    points = np.column_stack(np.unravel_index(used, np.array(solid.shape) + 1)).astype(float)
+    quad = inverse.reshape(-1, 4)
+    triangles = np.concatenate([quad[:, [0, 1, 2]], quad[:, [0, 2, 3]]])
+    # Without its steps it faces where the body faces.
+    from scipy.sparse import coo_matrix, diags
+
+    ends = np.concatenate([quad[:, [0, 1]], quad[:, [1, 2]], quad[:, [2, 3]], quad[:, [3, 0]]])
+    graph = coo_matrix((np.ones(2 * len(ends)), (np.r_[ends[:, 0], ends[:, 1]], np.r_[ends[:, 1], ends[:, 0]])), shape=(len(points),) * 2).tocsr()
+    graph.data[:] = 1
+    graph = diags(1 / np.asarray(graph.sum(axis=1)).ravel()) @ graph
+    for _ in range(6):
+        points = (points + graph @ points) / 2
+    return grid["origin"] + (points - 1) * grid["size"], triangles
+
+
+def followed(points, facing, joints, weights, to, towards):
+    """Bones and weights for the points `to` beside a skinned surface: those of the nearest points that face the same way, so a sleeve
+    does not follow the ribs."""
+    from scipy.spatial import cKDTree
+
+    far, near = cKDTree(points).query(to, k=12)
+    alike = np.einsum("ijk,ik->ij", facing[near], towards) > 0.3
+    alike[~alike.any(axis=1)] = True
+    share = alike / np.maximum(far, 1e-6) ** 2
+    share /= share.sum(axis=1, keepdims=True)
+    full = np.zeros((len(to), int(joints.max()) + 1))
+    rows = np.repeat(np.arange(len(to)), near.shape[1] * 4)
+    np.add.at(full, (rows, joints[near].reshape(-1)), (weights[near] * share[..., None]).reshape(-1))
+    best = np.argsort(-full, axis=1, kind="stable")[:, :4]
+    if best.shape[1] < 4:
+        best = np.pad(best, ((0, 0), (0, 4 - best.shape[1])))
+        kept = np.take_along_axis(full, best, axis=1) * (np.arange(4) < full.shape[1])
+    else:
+        kept = np.take_along_axis(full, best, axis=1)
+    return best.astype(np.uint16), kept / kept.sum(axis=1, keepdims=True)
+
+
+def bound(solve, vertices, faces, own: Own | None):
+    """Bones and weights of a body. `solve` works them out for a clean surface."""
+    if own is None:
+        return solve(vertices, faces)
+    points, triangles = stand_in(vertices, faces)
+    order, weights, report = solve(points, triangles)
+    order, weights = followed(points, normals(points, triangles), order, weights, vertices, normals(vertices, faces))
+    return order, weights, {**report, "stand_in_triangles": len(triangles)}
 
 
 def _drawn(folder: Path, vertices, faces):
@@ -373,23 +475,36 @@ def _behind(vertices, faces, deep: float) -> float:
 
 def _part(folder: Path, tone=None, deep: float | None = None):
     """A part with its paint. What lies further back than `deep` says is cut away, in a straight line."""
-    whole, faces = _load(folder / "mesh.glb")
+    whole, faces, own = _made(folder / "mesh.glb")
     if deep is None:
-        return whole, faces, _painted(folder, whole, faces, tone)
+        return whole, faces, _painted(folder, whole, faces, tone, own=own)
     from trimesh.intersections import slice_faces_plane
 
-    vertices, faces, _ = slice_faces_plane(whole, faces, plane_normal=(0, 0, 1), plane_origin=(0, 0, _behind(whole, faces, deep)))
-    return vertices, faces, _painted(folder, vertices, faces, tone, whole, deep)
+    cut = {"plane_normal": (0, 0, 1), "plane_origin": (0, 0, _behind(whole, faces, deep))}
+    if own:
+        # Every corner has a point of its own here, so the cut finds its place on the picture too.
+        vertices, faces, uv = slice_faces_plane(whole[faces].reshape(-1, 3), np.arange(faces.size).reshape(-1, 3), uv=own.uv.reshape(-1, 2), **cut)
+        own = replace(own, uv=uv[faces])
+        vertices, same = np.unique(vertices, axis=0, return_inverse=True)
+        faces = same.reshape(-1)[faces]
+    else:
+        vertices, faces, _ = slice_faces_plane(whole, faces, **cut)
+    return vertices, faces, _painted(folder, vertices, faces, tone, whole, deep, own)
 
 
-def _painted(folder: Path, vertices, faces, tone, whole=None, deep: float | None = None):
-    """Paint a mesh with the drawings in its folder, held to the program's tone. The front drawing shows the `whole` model."""
+def _painted(folder: Path, vertices, faces, tone, whole=None, deep: float | None = None, own: Own | None = None):
+    """Paint a mesh with the drawings in its folder, held to the program's tone. The front drawing shows the `whole` model.
+    A mesh that brought its `own` surface keeps that: it was made with the shape, all the way round."""
     receipt, front, faces_to = folder / "geometry.json", (0, 0), None
     if receipt.is_file() and (folder / "geometry.png").is_file():
         made = json.loads(receipt.read_text(encoding="utf-8"))
         if made["recipe"] != sha256_json([made["worker"], sha256_file(folder / "geometry.png"), made["parameters"]]):
             raise ValueError(f"the model of {folder.name} was made from an earlier drawing. Run program sculpt again")
         front, faces_to = tuple(made.get("drawn_from", front)), made.get("faces")
+    if own:
+        (image,), report = hold([own.image], tone)
+        coat = replace(own, image=image.convert("RGB")).coat(faces)
+        return replace(coat, report={**coat.report, **report})
     painted_on = folder / "sides.json"
     finished = json.loads(painted_on.read_text(encoding="utf-8")) if painted_on.is_file() else {}
     if finished and finished["mesh_sha256"] != sha256_file(folder / "mesh.glb"):
@@ -422,8 +537,7 @@ def painted_prop(folder: Path, length: float, grip: float, roll: float, tone=Non
 
 def _bow(folder: Path, tone=None):
     """A bow drawn from the side with its tips to the right, fitted to the kit's string and arrow."""
-    vertices, faces = _load(folder / "mesh.glb")
-    coat = _painted(folder, vertices, faces, tone)
+    vertices, _, coat = _part(folder, tone)
     y, z = folk.BOW_TIP
     low, high = vertices.min(axis=0), vertices.max(axis=0)
     size = 2.06 * y / (high[1] - low[1])
@@ -553,9 +667,9 @@ def preview(program: Program, art: Path):
     parts = {name: sized(piece, art / name) for name, piece in checked(program).items()}
     body = parts["body"]
     height = body.sculpt.size
-    raw, faces = _load(art / "body" / "mesh.glb")
+    raw, faces, own = _made(art / "body" / "mesh.glb")
     vertices, joints = measure(raw, faces, height, body.landmarks)
-    coat = _painted(art / "body", vertices, faces, program.tone)
+    coat = _painted(art / "body", vertices, faces, program.tone, own=own)
     build = build_for(joints, folk.BUILDS.get(body.shape, folk.PLATE))
     if "bow" in parts:
         build = replace(build, gear=parts["bow"].sculpt.size / (2 * folk.BOW_TIP[0]))
@@ -563,7 +677,7 @@ def preview(program: Program, art: Path):
     wood = parts["bow"].paint if "bow" in parts else "#6E4A2E"
     scene = Scene(program, {"timber": (wood, 0.0, 0.8), "quiver": ("#8F897C", 0.0, 0.8), STEEL: ("#7F878E", 0.3, 0.5), "ivory": ("#B5AB92", 0.0, 0.7)})
     bind = _skeleton(scene, joints, build)
-    order, weights, bound = _weights(vertices, faces, joints, bind)
+    order, weights, binding = bound(lambda points, triangles: _weights(points, triangles, joints, bind), vertices, faces, own)
     skinned(scene, BONES, bind, vertices, coat, order, weights, program.glow)
     elbow, turn = bind["forearm_left"]
     arm = np.isin(order, [BONES.index("forearm_left"), BONES.index("hand_left")])
@@ -579,7 +693,7 @@ def preview(program: Program, art: Path):
         "kit": "embody-v1", "parts": dict(scene.bindings), "intervals": intervals, "clip": program.asset if intervals else None,
         "triangles": len(faces) + sum(e["triangles"] for e in equipment),
         "joints": {k: v if isinstance(v, float) else list(v) for k, v in joints.__dict__.items()},
-        "paint": coat.report, "binding": bound, "equipment": equipment,
+        "paint": coat.report, "binding": binding, "equipment": equipment,
     }
 
 

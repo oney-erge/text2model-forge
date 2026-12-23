@@ -7,6 +7,7 @@ from math import cos, pi, sin
 
 import numpy as np
 
+from .gltf_parts import picture, store
 from .material import linear_rgb
 from .timing import _pack_glb
 
@@ -152,43 +153,11 @@ class Scene:
         self.bindings = defaultdict(list)
 
     def store(self, values, kind, target=0, component=5126):
-        data = np.ascontiguousarray(
-            values, dtype={5125: "<u4", 5126: "<f4", 5123: "<u2"}[component]
-        )
-        if not np.isfinite(data).all():
-            raise ValueError("non-finite glTF attribute")
-        view = {"buffer": 0, "byteOffset": len(self.binary), "byteLength": data.nbytes}
-        if target:
-            view["target"] = target
-        acc = {
-            "bufferView": len(self.doc["bufferViews"]),
-            "componentType": component,
-            "count": len(data),
-            "type": kind,
-        }
-        if kind in ("SCALAR", "VEC3") and component == 5126:
-            acc.update(
-                min=np.atleast_1d(data.min(0)).tolist(),
-                max=np.atleast_1d(data.max(0)).tolist(),
-            )
-        self.binary.extend(data.tobytes())
-        self.binary.extend(b"\0" * (-len(self.binary) % 4))
-        self.doc["bufferViews"].append(view)
-        self.doc["accessors"].append(acc)
-        return len(self.doc["accessors"]) - 1
+        return store(self.doc, self.binary, values, kind, target, component)
 
     def image(self, data, media_type):
         """Store an encoded picture inside the file and return its texture index."""
-        for key in ("images", "samplers", "textures"):
-            self.doc.setdefault(key, [])
-        self.doc["images"].append({"bufferView": len(self.doc["bufferViews"]), "mimeType": media_type})
-        self.doc["bufferViews"].append({"buffer": 0, "byteOffset": len(self.binary), "byteLength": len(data)})
-        self.binary.extend(data)
-        self.binary.extend(b"\0" * (-len(self.binary) % 4))
-        # Clamped edges and mipmaps
-        self.doc["samplers"].append({"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071})
-        self.doc["textures"].append({"source": len(self.doc["images"]) - 1, "sampler": len(self.doc["samplers"]) - 1})
-        return len(self.doc["textures"]) - 1
+        return picture(self.doc, self.binary, data, media_type)
 
     def node(self, name, owner, parent=None, at=(0, 0, 0)):
         if name in self.ids or bool(self.ids) != bool(parent):

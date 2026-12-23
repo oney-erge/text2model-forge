@@ -86,3 +86,10 @@ command_prefix = [
   "--env", "LIBRARY_PATH=/usr/lib/wsl/lib",
 ]
 [workers."instantmesh.large".environment]
+
+# What the asset language does on this machine. The tables are those of src/text2model_forge/profiles/base.toml.
+# With a 24 GB card and a working "trellis2.4b" above, figures and things keep up to a million triangles and their own materials:
+# [asset_defaults.sculpt]
+# geometry = "trellis2.4b"
+# [asset_defaults.library]
+# resolution = "4k"

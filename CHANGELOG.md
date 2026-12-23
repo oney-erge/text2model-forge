@@ -17,6 +17,15 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **Real things from open libraries.** `scan PART surface|object|sky "LIBRARY:NAME"` gives a part scanned ground, a scanned
+  thing or a measured sky from Poly Haven or ambientCG, both public domain. `program find` searches them.
+- **Models for real-time engines.** `model TRIANGLES levels N texture PIXELS` with `program model` makes light GLB files with
+  their own UV layout, baked paint, a normal map, lighter levels and one clip for each phase. Each level is compared with the
+  full model. `program build` delivers models and scans beside sprites and pictures.
+- **Generators that make their own surface.** With `sculpt.geometry = "trellis2.4b"` on a card with 24 GB, `sculpt` keeps the
+  million triangles, the color, the gloss and the metal of the model, gives it a skeleton and paints nothing over it.
+- **Photographs instead of paintings.** `look real` changes what drawings are asked for, and `picture ... scene view wide` fills
+  a screen. Programs without these lines keep their prompts, revisions and files.
 - **Fighters and sets from words.** The asset language has `style`, `sculpt`, `landmark`, `picture`, `place`,
   `scatter` and `include`. `program sculpt` draws each part with the local image model and models it with TripoSG 1.5B on an 8 GB
   card. `program preview --armour|--diorama PROGRAM --art FOLDER` measures the body's joints, paints it with its own

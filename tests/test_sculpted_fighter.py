@@ -467,7 +467,7 @@ def test_drawings_are_reused_until_their_words_change(tmp_path, monkeypatch):
     assert (tmp_path / "body" / "front.png").read_bytes() == before
     with pytest.raises(ValueError, match="only draws"):
         sculpting.sculpt(other, tmp_path, parts=["body"], tries=2, review=True)
-    with pytest.raises(ValueError, match="no sculpt or picture line for head"):
+    with pytest.raises(ValueError, match="no sculpt, picture or scan line for head"):
         sculpting.sculpt(squire, tmp_path, parts=["head"])
 
 

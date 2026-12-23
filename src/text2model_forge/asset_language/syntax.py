@@ -28,6 +28,7 @@ from .program import (
     Light,
     MOTIONS,
     Mask,
+    Model,
     Patch,
     Phase,
     Picture,
@@ -37,6 +38,7 @@ from .program import (
     Put,
     Remove,
     Retime,
+    Scan,
     Scatter,
     Sculpt,
     Sequence,
@@ -77,7 +79,7 @@ def _options(tokens, allowed):
     values = dict(zip(tokens[::2], tokens[1::2]))
     if extra := set(values) - set(allowed):
         raise ValueError(f"unknown option {', '.join(sorted(extra))}; use {', '.join(allowed)}")
-    return {k: int(v) if k in ("seed", "directions", "outline") else v if k in ("figure", "dress", "view") else float(v) for k, v in values.items()}
+    return {k: int(v) if k in ("seed", "directions", "outline", "piece", "levels", "texture") else v if k in ("figure", "dress", "view") else float(v) for k, v in values.items()}
 
 
 def _sculpt(tokens) -> tuple[str, Sculpt]:
@@ -96,9 +98,22 @@ def _base(tokens) -> tuple[str, Base]:
 
 def _picture(tokens) -> tuple[str, Picture]:
     if len(tokens) < 4:
-        raise ValueError('expected picture PART surface|icon|scene|object|effect METRES "LOOKS" [seed N] [turn DEGREES] [view above]')
+        raise ValueError('expected picture PART surface|icon|scene|object|effect METRES "LOOKS" [seed N] [turn DEGREES] [view above|wide]')
     part, use, size, looks, *options = tokens
     return part, Picture(use=use, looks=looks, size=float(size), **_options(options, ("seed", "turn", "view")))
+
+
+def _scan(tokens) -> tuple[str, Scan]:
+    if len(tokens) < 3:
+        raise ValueError('expected scan PART surface|object|sky "LIBRARY:NAME" [size METRES] [piece N]')
+    part, use, source, *options = tokens
+    return part, Scan(use=use, source=source, **_options(options, ("size", "piece")))
+
+
+def _model(tokens) -> Model:
+    if not tokens:
+        raise ValueError("expected model TRIANGLES [levels N] [texture PIXELS]")
+    return Model(faces=int(tokens[0]), **_options(tokens[1:], ("levels", "texture")))
 
 
 def _scatter(tokens) -> Scatter:
@@ -250,8 +265,8 @@ def _stands(tokens) -> int | None:
     return LEGS[tokens[1]]
 
 
-SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "stands": _stands, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path}
-ONCE = {"style", "setting", "dress", "stance", "kit", *SHARED}  # said once in a program
+SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "stands": _stands, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path, "model": _model}
+ONCE = {"style", "setting", "dress", "stance", "kit", "look", *SHARED}  # said once in a program
 OWN = ONCE | {"camera"}  # and what a program says itself wins over a line it includes
 
 
@@ -407,6 +422,11 @@ def parse(text: str) -> Program:
                 if parts[who].picture:
                     raise ValueError("a part has one picture")
                 parts[who].picture = picture
+            elif op == "scan":
+                who, scan = _scan(args)
+                if parts[who].scan:
+                    raise ValueError("a part has one scan")
+                parts[who].scan = scan
             elif op == "place":
                 places.append(_place(args))
             elif op == "scatter":
@@ -576,10 +596,14 @@ def _like(rows: list[str], folder: Path) -> list[str]:
     theirs = _blocks(_included(source.read_text(encoding="utf-8-sig"), source.parent).splitlines())
     asset = [own.pop(about) for about in list(own) if about[0] == "asset"]
     drawn = {about[1]: about for about in own if about[0] in ("sculpt", "picture")}
+    scanned = {about[1] for about in own if about[0] == "scan"}
     out = [row for block in asset for row in block]
     for about, block in theirs.items():
         part = about[1] if len(about) > 1 else None
         if about[0] == "asset" or (part in drawn and about[0] in ("base", "must", "landmark")):
+            continue
+        # Something real takes the place of what was drawn, and the other way round.
+        if (part in scanned and about[0] in ("sculpt", "picture", "base", "must", "landmark")) or (part in drawn and about[0] == "scan"):
             continue
         if about == drawn.get(part) and ("base", part) not in own:
             block = [_resolved(shlex.join(["base", part, "from", name, *keep]), folder), *own.pop(about)]
@@ -635,9 +659,11 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     rows = [line("asset", program.version, program.asset, program.brief)]
     if program.reference_sha256:
         rows.append(line("reference", program.reference_sha256))
-    for name in ("kit", "style", "setting", "dress", "stance", "portrait"):
+    for name in ("kit", "look", "style", "setting", "dress", "stance", "portrait"):
         if value := getattr(program, name):
             rows.append(line(name, value))
+    if m := program.model:
+        rows.append(line("model", m.faces, "levels", m.levels, "texture", m.texture))
     if t := program.tone:
         rows.append(line("tone", "light", t.light, "contrast", t.contrast, "color", t.color, "within", t.within))
     if lamp := program.light:
@@ -662,6 +688,8 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
             rows.extend(line("landmark", part.id, name, *at) for name, at in part.landmarks.items())
         if s := part.picture:
             rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed, *(w for name in ("turn", "view") if getattr(s, name) is not None for w in (name, getattr(s, name)))))
+        if s := part.scan:
+            rows.append(line("scan", part.id, s.use, s.source, *(w for name in ("size", "piece") if getattr(s, name) is not None for w in (name, getattr(s, name)))))
         if b := part.base:
             rows.append(line("base", part.id, b.looks, "seed", b.seed, "keep", b.keep, *(w for name in ("figure", "dress") if getattr(b, name) for w in (name, getattr(b, name)))))
         rows.extend(line("must", part.id, fact) for fact in part.facts)

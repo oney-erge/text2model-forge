@@ -161,6 +161,8 @@ class Text2ModelLocalConfig(StrictModel):
     studio_defaults: dict[str, Any] = Field(default_factory=dict)
     # Per-stage counterpart of studio_defaults; see settings.resolve_settings.
     stage_defaults: dict[str, Any] = Field(default_factory=dict)
+    # The same for the tables of the asset language, such as [asset_defaults.sculpt].
+    asset_defaults: dict[str, Any] = Field(default_factory=dict)
 
 
 class ExternalWorkerRequest(StrictModel):
