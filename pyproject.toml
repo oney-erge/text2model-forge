@@ -30,7 +30,7 @@ dependencies = [
   "numpy>=1.26,<3",
   "Pillow>=13.0,<14",
   "pydantic>=2.8,<3",
-  "trimesh>=4.4,<6",
+  "trimesh>=5,<6",
 ]
 
 [project.optional-dependencies]

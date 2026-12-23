@@ -525,7 +525,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ### G24. The skin importer needs a newer trimesh than the package allows
 
-**Status: Open.**
+**Status: Closed.**
 
-- **Seen:** `pyproject.toml` allows trimesh 4.4, but skin binding relies on behaviour from version 5.
-- **Suggested:** raise the lower bound, or add a test that runs on the oldest allowed version.
+- **Seen:** `pyproject.toml` allowed trimesh 4.4, but skin binding relies on behaviour from version 5. It asks for mesh nodes at the root of the scene, and version 4 writes them below a node called `world`.
+- **Done:** the lower bound is 5. With 4.4.7, 28 tests failed, all with "mesh nodes must be at scene root". Some of them still failed with 4.11.5. With 5.0.0 the whole suite passes. The locked version stays 5.2.2.
+- **Still open:** CI runs only with the locked versions, so a bound that is too low for another package would not be noticed.
