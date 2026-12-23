@@ -220,7 +220,21 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** a `recurve` part is drawn as an ordinary bow. `without_lines` then removes everything thinner than a stave, and the kit adds its own string and arrow, which move.
 - **Found later and fixed:** the geometry of a side view curved the limbs up to 9 cm out of their plane, so the string hung in the air beside both tips and the grip lay next to the fist. A bow lies in one plane, so the fit now takes this bend out. A test holds both tips and the grip to the string and the fist.
 - **Done later:** one line in a shared file, `must all "FACT"`, asks the local reviewer about every drawing of a set. A cart track through a graveyard had come out as asphalt with yellow lines. Asked whether everything in it could exist in the Middle Ages or in a fantasy tale, a 4B model refused that drawing and passed ten good ones. Asked whether a drawing "belongs to dark medieval fantasy" it was unsure about seven of the ten, and "free of anything modern" refused four good ones. So the fact has to name what is allowed. Test: `test_set_consistency.py`.
-- **Still open:** the general form is choosing one object out of a drawing by name. A local segmentation model could cut out "the shield" and drop the rest. Until then, describe the look and avoid names that carry a scene with them.
+- **Tried and left out:** choosing one object out of a drawing by its name with local models. Grounding DINO base finds a name such as "a shield" and SAM 2.1 small draws its outline. What stood outside was painted over with the backdrop and the drawing was cut out again. Both are Apache-2.0 for code and weights ([Grounding DINO](https://github.com/IDEA-Research/GroundingDINO/blob/main/LICENSE), [SAM 2](https://github.com/facebookresearch/sam2/blob/main/LICENSE)), need no account, take 1.1 GB and ran on the CPU in ComfyUI's own Python in about 13 seconds for each drawing. An `only PART "NAME"` line asked for it. It worked from end to end, but it damaged good drawings, so none of it is in the engine.
+
+  | Real drawings | First set, the rules were made on it | Second set, new words, rules fixed before |
+  | --- | --- | --- |
+  | Came with company | 15 | 11 |
+  | Only the thing was left, and whole | 6 | 4 |
+  | Something wrong was left | 2 (an axe with a second head, a banner without its pole) | 2 (a hammer with a hand on it, a helmet without its horns) |
+  | Refused, to be drawn again | 2 | 1 |
+  | Stayed as it was, company and all | 5 | 4 |
+  | Were good | 23 | 5 |
+  | Good ones damaged | 0 | 1 (a hay wagon lost its hay) |
+
+- **Why it fails:** the outline of the named thing was mostly right. What fails is the decision about the rest. A plume, a pole and a load are left out of the outline just as a warrior is, and neither their size nor how well the name fits tells them apart. Leaving everything whole when less than a quarter of the drawing is outside saved the plume and the pole in the first set. The hay was 29%, and boots behind a shield are 14%. A larger limit would save the hay and lose a lantern in a hand (29%). It would also be fitted to these drawings.
+- **Also tried:** the words of the program in place of a plain name cut the hilt off the sentinel's sword and left only the painted wolf of a banner. Naming the parts as well ("a banner", "a pole") lost the crossbar, sacks from a cart and the handle of a flail. LLMDet with SAM 2.1 took a whole figure for the shield. Grounding DINO tiny with the first SAM drew worse outlines. Florence-2 large took over two minutes for a picture on a busy CPU. SAM 3 was not tried: its licence forbids some uses, can be changed later and needs an approved download.
+- **Still open:** something has to say whether the rest is a stranger or a part. One lead: asked whether a drawing shows "a shield and nothing else", held by nobody and standing on nothing, the 4B reviewer refused all 15 drawings of the first set that came with company, but also 11 of the 23 good ones. As a check in front of the outline it would still have let a banner lose its pole. The other way round, naming what has to go ("a warrior"), was not tried. Until then, describe the look and avoid names that carry a scene with them, and let `--review` refuse the drawing.
 
 ### G28. A repeating surface has marks that show the repeat
 
