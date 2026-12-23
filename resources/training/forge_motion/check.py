@@ -10,6 +10,9 @@ what real clips do:
 * ``through the floor``: a joint well under the ground the feet stand on, for a tenth of a second or longer;
 * ``stops dead``: an arm or a leg that does not move at all while it moved before or after and the rest goes on;
 * ``jumps``: a joint thrown out of its path for a frame or two, or a cut in the motion;
+* ``leaps``: a hand, a foot or a knee that is somewhere else in the next frame and goes on from there. Of real windows 11 in 3,000
+  have one; of T2's delivered exam clips 105 in 1,320 had one until 23 December, most of them made by the foot planting, and no
+  rule saw it because the turn of each joint stayed under ``jumps``' 60 degrees;
 * the action's own rule (``exam_rules``), when the action is named."""
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ from text2model_forge.learn.synth.rigs import legs
 UNDER_H, UNDER_S = 0.15, 0.1                 # body heights under the ground, and for how long
 STILL_DEG, STILL_S, MOVED_DEG, REST_MOVES_DEG = 0.02, 0.4, 1.0, 0.2      # a turn a frame that is none; how long; a limb that moves; a body that does
 JUMP_DEG, JUMP_TIMES = 60.0, 10.0            # a turn a frame, and how many times its neighbours' it must be
+LEAP_H, LEAP_TIMES, LEAP_REST_H = 0.10, 4.0, 0.005   # body heights in one frame against the hips, times the frames beside it, and their floor
 LIMBS = ("upper_arm", "lower_arm", "hand", "thigh", "calf", "foot", "front_", "back_", "leg_", "wing")
 
 
@@ -36,6 +40,22 @@ def _turns(clip: MotionClip) -> np.ndarray:
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
     edges = np.flatnonzero(np.diff(np.concatenate([[0], mask.astype(int), [0]])))
     return list(zip(edges[::2], edges[1::2]))
+
+
+def leaps(spec: ArticulationSpec, clip: MotionClip, places: np.ndarray | None = None) -> list[tuple[str, int, float]]:
+    """(joint, frame, body heights) for each joint that is somewhere else in the next frame: it moves ``LEAP_H`` against the hips
+    in one frame and ``LEAP_TIMES`` more than in the frame before and the frame after. A fast limb takes several frames."""
+    places = joint_positions(clip_world(spec, clip)) if places is None else places
+    if len(places) < 3:
+        return []
+    root = next((n for n, joint in enumerate(spec.joints) if joint.parent_id is None), 0)
+    moved = np.linalg.norm(np.diff(places - places[:, root:root + 1], axis=0), axis=-1) / (standing_height(spec) or 1.0)
+    found = []
+    for n in np.flatnonzero(moved[1:-1].max(axis=0, initial=0.0) > LEAP_H):
+        frame = 1 + int(moved[1:-1, n].argmax())
+        if moved[frame, n] > LEAP_TIMES * max(float(moved[frame - 1, n]), float(moved[frame + 1, n]), LEAP_REST_H):
+            found.append((spec.joints[n].joint_id, frame, float(moved[frame, n])))
+    return found
 
 
 def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -> dict[str, Any]:
@@ -83,6 +103,9 @@ def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -
                 faults.append({"fault": "jumps", "joint": names[n], "from_s": round(frame / fps, 2), "to_s": round((frame + 1) / fps, 2),
                                "how_much": f"{turned[frame, n]:.0f} degrees in a frame"})
                 break
+    for name, frame, size in leaps(spec, clip, places)[:1]:
+        faults.append({"fault": "leaps", "joint": name, "from_s": round(frame / fps, 2), "to_s": round((frame + 1) / fps, 2),
+                       "how_much": f"{size:.2f} body heights in a frame"})
     out: dict[str, Any] = {"sound": not faults, "faults": faults,
                            "numbers": {k: None if v is None else round(float(v), 4) for k, v in numbers.items()}}
     if action:

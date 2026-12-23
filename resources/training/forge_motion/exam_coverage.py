@@ -226,8 +226,10 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
 _SPECS: dict[str, ArticulationSpec] = {}          # a judging process keeps the skeletons it has read
 
 
-def _judge(job: tuple[str, str, str, str, bool]) -> tuple[bool | None, str | None]:
-    """One saved clip's verdict and its rule: (skeleton as JSON, family, action, file, as delivered)."""
+def _judge(job: tuple[str, str, str, str, bool]) -> tuple[bool | None, str | None, bool]:
+    """One saved clip's verdict, its rule and whether a limb leaps in it: (skeleton as JSON, family, action, file, as delivered)."""
+    from .check import leaps
+
     spec_json, family, action, file, delivered = job
     spec = _SPECS.get(spec_json)
     if spec is None:
@@ -238,7 +240,7 @@ def _judge(job: tuple[str, str, str, str, bool]) -> tuple[bool | None, str | Non
 
         clip = finish_for_delivery(spec, action, clip)
     verdict = score(spec, family, action, clip)
-    return None if verdict["pass"] is None else bool(verdict["pass"]), verdict.get("rule")
+    return None if verdict["pass"] is None else bool(verdict["pass"]), verdict.get("rule"), bool(leaps(spec, clip))
 
 
 def rescore(run: Path, name: str = EXAM, *, delivered: bool = True, workers: int | None = None, log=print) -> dict:
@@ -262,15 +264,21 @@ def rescore(run: Path, name: str = EXAM, *, delivered: bool = True, workers: int
     rows = []
     for row in saved["rows"]:
         got = [next(verdicts) for _ in row["files"]]
-        rows.append({**row, "rule": next((rule for _, rule in got if rule), None), "by_seed": [passed for passed, _ in got]})
+        rows.append({**row, "rule": next((rule for _, rule, _ in got if rule), None), "by_seed": [passed for passed, _, _ in got],
+                     "leaps": [leap for _, _, leap in got]})
+    # No rule sees a limb that is somewhere else in the next frame (23 December): counted for every clip, ruled or not.
+    leaping = {kind: [sum(sum(row["leaps"]) for row in rows if (row["family"] == "humanoid") == (kind == "people")),
+                      sum(len(row["leaps"]) for row in rows if (row["family"] == "humanoid") == (kind == "people"))]
+               for kind in ("people", "creatures")}
     cells = {tuple(key.split(" ", 1)): cell for key, cell in saved["summary"]["cells"].items()}
     final = {**saved, "rows": rows, "summary": summarise(rows, cells), "rescored_from": f"{name}.json",
-             "rules": RULES_VERSION, "judged": "as delivered" if delivered else "as sampled"}
+             "rules": RULES_VERSION, "judged": "as delivered" if delivered else "as sampled", "clips_with_a_leap": leaping}
     (run / "exam" / f"{name}-rescored.json").write_text(json.dumps(final, indent=1), encoding="utf-8")
     s = final["summary"]
     log(f"{run.name} {name}, rules {RULES_VERSION}: {s['sentences_delivered']} of {s['sentences_judged']} requests answered, "
         f"{s['tries_passed']} of {s['tries_judged']} tries, {s['judged_cells']} cells judged, {len(s['unjudged_cells'])} without a rule; "
         f"under 70%: {', '.join(s['cells_under_70']) or 'none'}")
+    log("  clips with a limb that leaps in one frame: " + ", ".join(f"{kind} {n} of {of}" for kind, (n, of) in leaping.items()))
     for rig, r in s["by_rig"].items():
         log(f"  {rig}: {r['answered']} of {r['requests']} requests, {r['passed']} of {r['tries']} tries ({r['passed'] / r['tries']:.0%})")
     return final

@@ -109,6 +109,7 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
     for t in range(clip.frames):
         w = float(weights[t])
         if w <= 0:
+            previous = None                     # the next plant starts from the posed leg, not from the last plant's
             continue
         frame = world[t]
         pa, pb, pc = frame[a, :3, 3], frame[b, :3, 3], frame[c, :3, 3]
@@ -132,10 +133,19 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
             # at about 40 degrees). Solve reach(angle) = distance exactly: reach^2 = c0 + A cos + B sin. Of the
             # solutions inside the limits, keep the one nearest the posed angle; with none inside, the nearer limit.
             # The previous frame's solution is the reference once there is one (continuity), else the posed angle.
-            reference = previous if previous is not None else _hinge_angle(rotations[t, position[middle.joint_id]], axis_local)
+            posed_bend = _hinge_angle(rotations[t, position[middle.joint_id]], axis_local)
+            reference = previous if previous is not None else posed_bend
             angle = _hinge_for_reach(parent_rotation @ middle_bind, axis_local, lower_vector, pb - pa, distance,
                                      lower, upper_limit, reference, reach)
             previous = angle
+            if w < 1.0:
+                # While a plant eases in or out, the bend goes over to the animation's with the weight. The solver follows
+                # its own last answer, which after a long plant can be the other way to fold the leg; at the end of the
+                # ease the knee then jumped back to the animation in one frame (strafe and dance clips of T2,
+                # 23 December). Where both are the same answer nothing changes.
+                home = _hinge_for_reach(parent_rotation @ middle_bind, axis_local, lower_vector, pb - pa, distance,
+                                        lower, upper_limit, posed_bend, reach)
+                angle = home + w * (angle - home)
         else:
             options = [sign * needed_bend for sign in (1.0, -1.0)]
             angle = min(options, key=lambda value: abs(reach(value) - distance))
@@ -198,6 +208,41 @@ def _intervals(flags: np.ndarray, circular: bool) -> list[np.ndarray]:
     return pieces
 
 
+def _standing(intervals: list[np.ndarray], positions: np.ndarray, fastest: float, max_blend_frames: int) -> list[np.ndarray]:
+    """One foot's contact intervals, each shortened until its entry and its release fit into the swing beside it.
+
+    Contacts are guessed from height and speed, and a low, slow swing reads as contact. T2's walks came out as two plants
+    a frame apart with a whole stride between their lock points; the foot was held through its swing and crossed the
+    stride in that one frame (302 of 1,320 clips, 23 December). An ease has half of the free frames to the foot's
+    neighbouring plant. Where the foot would have to move more than ``fastest`` a frame in them, the plant gives up its
+    outermost frame: the foot is not standing there, and the lock point moves towards where it does stand."""
+    intervals = [np.asarray(interval) for interval in intervals]
+    trimmed = True
+    while trimmed:
+        trimmed = False
+        intervals = [interval for interval in intervals if len(interval)]
+        starts = sorted(int(interval[0]) for interval in intervals)
+        ends = sorted(int(interval[-1]) for interval in intervals)
+        for n, interval in enumerate(intervals):
+            for edge in (0, -1):
+                if not len(interval):
+                    break
+                if edge == 0:
+                    gap = min((int(interval[0]) - end for end in ends if end < interval[0]), default=None)
+                else:
+                    gap = min((start - int(interval[-1]) for start in starts if start > interval[-1]), default=None)
+                if gap is None:                               # the clip's own first or last plant on that side
+                    continue
+                lock = positions[interval[len(interval) // 2]].copy()
+                lock[2] = positions[interval, 2].min()
+                needed = int(np.ceil(1.5 * np.linalg.norm(lock - positions[interval[edge]]) / fastest - 1e-9))
+                if needed > min(max_blend_frames, (gap - 1) // 2):
+                    interval = interval[1:] if edge == 0 else interval[:-1]
+                    intervals[n] = interval
+                    trimmed = True
+    return [interval for interval in intervals if len(interval)]
+
+
 def plant_feet(clip: MotionClip, spec: ArticulationSpec) -> MotionClip:
     """``plant_contacts`` on every foot and paw the rig has (generated motion slides its feet; M4 results, 10 December).
 
@@ -220,7 +265,8 @@ def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[
     so the foot moves back to its animated place at no more than ``max_correction_speed`` leg lengths a second (at most
     ``max_blend_frames``, and at most half the swing to the foot's next or previous contact). A slow walk with a long
     stance ended its plant with the foot 0.2 body heights behind its animated place and snapped it back in 3 frames
-    (board review, 9 December: walk_cautious).
+    (board review, 9 December: walk_cautious). A plant whose entry or release does not fit into the swing beside it
+    is shortened first (``_standing``), and the clip's ``contacts`` are the frames each foot is held in.
     """
     if contacts is None:
         contacts = detect_contacts(spec, clip, effector_ids)
@@ -230,6 +276,7 @@ def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[
         start, end = clip.rotations[0], clip.rotations[-1]
         loop = bool(np.max(2 * np.arccos(np.abs(np.sum(start * end, axis=1)).clip(0, 1))) < 0.35)
     result = clip
+    held = contacts.copy()                                # the frames each foot is really held in
     rest = clip_world(spec, MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=clip.rotations[:1],
                                        root_translation=clip.root_translation[:1]))[0, :, :3, 3]
     for e, effector_id in enumerate(effector_ids):
@@ -242,7 +289,11 @@ def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[
         per_frame = max_correction_speed * leg / clip.fps
         targets = positions.copy()
         weights = np.zeros(result.frames)
-        intervals = _intervals(contacts[:, e], loop)
+        # A release may run at twice the eased speed when the swing is short, never faster: see _standing.
+        intervals = _standing(_intervals(contacts[:, e], loop), positions, 2.0 * per_frame, max_blend_frames)
+        held[:, e] = False
+        for interval in intervals:
+            held[interval, e] = True
         starts = sorted(int(i[0]) for i in intervals)
         ends = sorted(int(i[-1]) for i in intervals)
         for interval in intervals:
@@ -271,7 +322,7 @@ def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[
         result = two_bone_ik(result, spec, effector_id, targets, weights)
     return MotionClip(fps=result.fps, joint_ids=list(result.joint_ids), rotations=result.rotations,
                       root_translation=result.root_translation, translations=result.translations,
-                      contacts=contacts, contact_ids=list(effector_ids), name=result.name, source=result.source,
+                      contacts=held, contact_ids=list(effector_ids), name=result.name, source=result.source,
                       licence=result.licence)
 
 

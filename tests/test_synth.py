@@ -323,6 +323,79 @@ def test_a_long_release_never_reaches_into_a_short_swing() -> None:
     assert np.linalg.norm(joint_positions(clip_world(spec, planted))[15, k] - animated) < 0.08 * h
 
 
+def _gliding_leg(frames: int, glide_h: float):
+    """A humanoid whose right leg is bent and whose body glides ``glide_h`` body heights along -y over the clip."""
+    from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat
+
+    spec = make_rig("humanoid", seed=3)
+    ids = [j.joint_id for j in spec.joints]
+    rotations = np.tile([0.0, 0.0, 0.0, 1.0], (frames, len(ids), 1))
+    axis = np.tile(np.asarray(spec.joint("calf_r").axis, float), (frames, 1))
+    rotations[:, ids.index("calf_r")] = axis_angle_to_quat(axis, np.full(frames, np.radians(45)))
+    rotations[:, ids.index("thigh_r")] = axis_angle_to_quat(axis, np.full(frames, np.radians(-25)))
+    root = np.zeros((frames, 3))
+    root[:, 1] = -np.linspace(0.0, glide_h, frames) * body_scale(spec)
+    return spec, ids, MotionClip(fps=30.0, joint_ids=ids, rotations=rotations, root_translation=root)
+
+
+def test_two_plants_a_frame_apart_do_not_throw_the_foot_across_the_stride() -> None:
+    """23 December: a low, slow swing reads as contact, so a generated walk came out as two plants one frame apart with a
+    whole stride between their lock points, and the foot crossed it in that frame (302 of T2's 1,320 exam clips). A plant
+    now gives up the frames whose release does not fit into the swing beside it."""
+    from text2model_forge.articulation.ik import plant_contacts
+
+    spec, ids, clip = _gliding_leg(60, 0.8)
+    h = body_scale(spec)
+    contacts = np.zeros((60, 1), dtype=bool)
+    contacts[5:30, 0] = contacts[31:58, 0] = True                  # the "swing" is frame 30 alone
+    planted = plant_contacts(clip, spec, ["foot_r"], contacts, loop=False)
+    foot = joint_positions(clip_world(spec, planted))[:, ids.index("foot_r")]
+    assert (np.linalg.norm(np.diff(foot, axis=0), axis=1) / h).max() < 0.06     # 0.2 h in one frame before
+    held = planted.contacts[:, 0]
+    assert held.sum() >= 20 and not held[28:33].any()              # both stances are still planted, the swing is free
+    still = np.linalg.norm(np.diff(foot[:, :2], axis=0), axis=1)[np.flatnonzero(held[1:] & held[:-1])] / h
+    assert still.max() < 1e-3                                      # and a held foot does not move
+
+
+def _two_way_knee():
+    """The gliding leg on a rig whose knee may fold either way, with the animation folding it the other way from frame 15."""
+    from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat
+
+    spec, ids, clip = _gliding_leg(30, 0.0)
+    spec = spec.model_copy(update={"joints": [j.model_copy(update={"lower": -2.6}) if j.joint_id == "calf_r" else j for j in spec.joints]})
+    rotations = clip.rotations.copy()
+    axis = np.tile(np.asarray(spec.joint("calf_r").axis, float), (15, 1))
+    rotations[15:, ids.index("calf_r")] = axis_angle_to_quat(axis, np.full(15, np.radians(-45)))
+    rotations[15:, ids.index("thigh_r")] = axis_angle_to_quat(axis, np.full(15, np.radians(25)))
+    clip = MotionClip(fps=30.0, joint_ids=ids, rotations=rotations, root_translation=clip.root_translation)
+    return spec, ids, clip, joint_positions(clip_world(spec, clip))
+
+
+def test_a_plant_that_ends_hands_the_knee_back_to_the_animation() -> None:
+    """23 December: the solver follows its own last bend, which after a long plant can be the other way to fold the leg.
+    At the end of the ease the knee jumped back to the animated side in one frame (T2's strafe clips). The bend now goes
+    over to the posed one with the weight."""
+    from text2model_forge.articulation.ik import two_bone_ik
+
+    spec, ids, clip, animated = _two_way_knee()
+    weights = np.concatenate([np.ones(20), [0.8, 0.6, 0.4, 0.2, 0.05], np.zeros(5)])
+    solved = joint_positions(clip_world(spec, two_bone_ik(clip, spec, "foot_r", animated[:, ids.index("foot_r")], weights)))
+    knee, h = solved[:, ids.index("calf_r")], body_scale(spec)
+    assert np.linalg.norm(knee[25] - knee[24]) / h < 0.03          # 0.2 h in the frame after the ease before
+    assert np.abs(solved[:20, ids.index("foot_r")] - animated[:20, ids.index("foot_r")]).max() / h < 1e-3   # held where it was asked
+
+
+def test_a_new_plant_starts_from_the_posed_leg() -> None:
+    """23 December: the bend of the last plant was kept as the reference of the next one, however long ago it ended, so a
+    leg that the animation had since folded the other way was folded back for the whole plant (T2's dance clips)."""
+    from text2model_forge.articulation.ik import two_bone_ik
+
+    spec, ids, clip, animated = _two_way_knee()
+    weights = np.concatenate([np.ones(10), np.zeros(10), np.ones(10)])
+    solved = joint_positions(clip_world(spec, two_bone_ik(clip, spec, "foot_r", animated[:, ids.index("foot_r")], weights)))
+    assert np.linalg.norm(solved[25, ids.index("calf_r")] - animated[25, ids.index("calf_r")]) / body_scale(spec) < 0.01
+
+
 @pytest.mark.parametrize("family", ["quadruped", "dragon", "bird"])
 def test_zigzag_legs_flex_the_natural_way(family: str) -> None:
     """Reviewer, 5 December (11A item 10): a raised foot target folds a stifle forward-flexed and a hock (or a bird's

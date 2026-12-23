@@ -69,3 +69,28 @@ def test_the_command_reads_a_characters_own_file(tmp_path, monkeypatch, capsys) 
     portable.main()
     said = json.loads(capsys.readouterr().out)["walk"]
     assert said["action"]["asked"] == "walk_in_place" and "numbers" in said and not {"jumps", "stops dead"} & {f["fault"] for f in said["faults"]}
+
+
+def test_a_limb_that_is_somewhere_else_in_the_next_frame_is_named_and_a_fast_limb_is_not() -> None:
+    """23 December: the foot planting moved a foot a whole stride in one frame in 302 of T2's 1,320 exam clips, and nothing saw it:
+    every joint turned less than the 60 degrees that ``jumps`` asks."""
+    spec = make_rig("humanoid", seed=4)
+    names = [j.semantic for j in spec.joints]
+    clip = _walks(spec)
+    assert "leaps" not in _faults(spec, clip) and not C.leaps(spec, clip)
+    thigh = names.index("thigh_l")
+    cut = MotionClip(fps=30, joint_ids=clip.joint_ids, rotations=clip.rotations.copy(), root_translation=clip.root_translation)
+    half = np.radians(40.0) / 2
+    turn = np.array([np.sin(half), 0.0, 0.0, np.cos(half)])
+    x, y, z, w = cut.rotations[50:, thigh].T                                     # from frame 50 on the leg is 40 degrees further round
+    cut.rotations[50:, thigh] = np.stack([w * turn[0] + x * turn[3], y * turn[3] + z * turn[0], z * turn[3] - y * turn[0], w * turn[3] - x * turn[0]], axis=1)
+    faults = _faults(spec, cut)
+    assert "jumps" not in faults and abs(faults["leaps"]["from_s"] - 49 / 30) < 0.05
+    assert faults["leaps"]["joint"] in {j.joint_id for j in spec.joints if (j.semantic or "").startswith(("calf_l", "foot_l", "toe_l"))}
+    fast = MotionClip(fps=30, joint_ids=clip.joint_ids, rotations=clip.rotations.copy(), root_translation=clip.root_translation)
+    angle = np.radians(40.0) * np.clip((np.arange(clip.frames) - 48) / 4.0, 0.0, 1.0) / 2      # the same turn over four frames: a kick
+    x, y, z, w = fast.rotations[:, thigh].T
+    s_, c_ = np.sin(angle), np.cos(angle)
+    fast.rotations[:, thigh] = np.stack([w * s_ + x * c_, y * c_ + z * s_, z * c_ - y * s_, w * c_ - x * s_], axis=1)
+    assert "leaps" not in _faults(spec, fast)
+
