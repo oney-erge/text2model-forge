@@ -384,12 +384,12 @@ def _part(folder: Path, tone=None, deep: float | None = None):
 
 def _painted(folder: Path, vertices, faces, tone, whole=None, deep: float | None = None):
     """Paint a mesh with the drawings in its folder, held to the program's tone. The front drawing shows the `whole` model."""
-    receipt, front = folder / "geometry.json", (0, 0)
+    receipt, front, faces_to = folder / "geometry.json", (0, 0), None
     if receipt.is_file() and (folder / "geometry.png").is_file():
         made = json.loads(receipt.read_text(encoding="utf-8"))
         if made["recipe"] != sha256_json([made["worker"], sha256_file(folder / "geometry.png"), made["parameters"]]):
             raise ValueError(f"the model of {folder.name} was made from an earlier drawing. Run program sculpt again")
-        front = tuple(made.get("drawn_from", front))
+        front, faces_to = tuple(made.get("drawn_from", front)), made.get("faces")
     painted_on = folder / "sides.json"
     finished = json.loads(painted_on.read_text(encoding="utf-8")) if painted_on.is_file() else {}
     if finished and finished["mesh_sha256"] != sha256_file(folder / "mesh.glb"):
@@ -402,7 +402,7 @@ def _painted(folder: Path, vertices, faces, tone, whole=None, deep: float | None
             with Image.open(folder / f"{name}.png") as image:
                 drawings[place] = image.convert("RGBA")
     held, report = hold(list(drawings.values()), tone)
-    coat = paint(vertices, faces, dict(zip(drawings, held)), whole, front)
+    coat = paint(vertices, faces, dict(zip(drawings, held)), whole, front, faces_to)
     return replace(coat, report={**coat.report, **report})
 
 
@@ -509,8 +509,33 @@ def sized(piece: Piece, folder: Path) -> Piece:
     return piece.model_copy(update={"sculpt": piece.sculpt.model_copy(update={"size": size})})
 
 
+def skinned(scene, bones, bind, vertices, coat, order, weights, glow=None):
+    """Hang the painted body on its joints. `bind` holds the place and the axes every joint has in the pose the body was sculpted in."""
+    inverse = []
+    for name in bones:
+        world = np.eye(4)
+        world[:3, 3], world[:3, :3] = bind[name]
+        inverse.append(np.linalg.inv(world).T.ravel())
+    scene.node("figure", "body", "body")
+    index = scene.ids["figure"]
+    # Skinned geometry follows its joints only.
+    scene.doc["nodes"][0]["children"].remove(index)
+    scene.doc["scenes"][0]["nodes"].append(index)
+    scene.doc["skins"] = [{"name": "figure", "joints": [scene.ids[b] for b in bones], "skeleton": 0, "inverseBindMatrices": scene.store(inverse, "MAT4")}]
+    scene.doc["nodes"][index]["skin"] = 0
+    paint_mesh(scene, "figure", vertices, coat, {
+        "JOINTS_0": scene.store(order[coat.source], "VEC4", 34962, 5123), "WEIGHTS_0": scene.store(weights[coat.source], "VEC4", 34962),
+    }, glow=glow)
+
+
 def preview(program: Program, art: Path):
-    """Compile an armour kit program whose body and equipment were sculpted into `art`. Returns GLB bytes and a report."""
+    """Compile an armour kit program whose body and equipment were sculpted into `art`. Returns GLB bytes and a report.
+
+    A body that stands on four legs has no hands for the kit's equipment, so `bodies` measures and moves it."""
+    if program.stands:
+        from .bodies import preview as carried
+
+        return carried(program, art)
     program.require_unscored("armour")
     parts = {name: sized(piece, art / name) for name, piece in biped._validate(program).items()}
     body = parts["body"]
@@ -531,21 +556,7 @@ def preview(program: Program, art: Path):
     scene = Scene(program, {"timber": (wood, 0.0, 0.8), "quiver": ("#8F897C", 0.0, 0.8), STEEL: ("#7F878E", 0.3, 0.5), "ivory": ("#B5AB92", 0.0, 0.7)})
     bind = _skeleton(scene, joints, build)
     order, weights, bound = _weights(vertices, faces, joints, bind)
-    inverse = []
-    for name in BONES:
-        world = np.eye(4)
-        world[:3, 3], world[:3, :3] = bind[name]
-        inverse.append(np.linalg.inv(world).T.ravel())
-    scene.node("figure", "body", "body")
-    index = scene.ids["figure"]
-    # Skinned geometry follows its joints only.
-    scene.doc["nodes"][0]["children"].remove(index)
-    scene.doc["scenes"][0]["nodes"].append(index)
-    scene.doc["skins"] = [{"name": "figure", "joints": [scene.ids[b] for b in BONES], "skeleton": 0, "inverseBindMatrices": scene.store(inverse, "MAT4")}]
-    scene.doc["nodes"][index]["skin"] = 0
-    paint_mesh(scene, "figure", vertices, coat, {
-        "JOINTS_0": scene.store(order[coat.source], "VEC4", 34962, 5123), "WEIGHTS_0": scene.store(weights[coat.source], "VEC4", 34962),
-    }, glow=program.glow)
+    skinned(scene, BONES, bind, vertices, coat, order, weights, program.glow)
     elbow, turn = bind["forearm_left"]
     arm = np.isin(order, [BONES.index("forearm_left"), BONES.index("hand_left")])
     forearm = (vertices[(weights * arm).sum(axis=1) > 0.5] - elbow) @ turn

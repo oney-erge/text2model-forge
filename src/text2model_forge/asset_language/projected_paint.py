@@ -19,6 +19,7 @@ from PIL import Image
 ROUND = 0.75  # this much of the outline from the front has to be there from the side
 CELL = 4  # pixels along one side of a cell, which holds one triangle
 TURNS, TILTS, STEP = range(-60, 61, 15), (0, 15, 30, 45), 15  # degrees; where the camera of a drawing may have stood
+BESIDE = range(-105, 106, 15)  # and where it may have stood for something that is drawn from its side
 
 
 @dataclass(frozen=True)
@@ -99,8 +100,8 @@ def _steps(field):
     return gaussian_filter(np.minimum(np.sqrt((down**2 + across**2).sum(axis=2)), 1), 1.2)
 
 
-def viewpoint(vertices, faces, image: Image.Image) -> tuple[tuple[int, int], float]:
-    """The turn and tilt a drawing was made from, and the share of both outlines that agrees there.
+def viewpoint(vertices, faces, image: Image.Image, wide: bool = False) -> tuple[tuple[int, int], float]:
+    """The turn and tilt a drawing was made from, and the share of both outlines that agrees there. `wide` also looks beside the model.
 
     A reconstructed model stands straight and faces the front, whatever corner of it the drawing shows. The outline finds that
     corner. A round or a square thing has nearly the same outline from many sides, so the edges inside it count too: a drawing
@@ -134,7 +135,7 @@ def viewpoint(vertices, faces, image: Image.Image) -> tuple[tuple[int, int], flo
         return fits[place][0]
 
     straight = (0, 0)
-    best = max(((turn, tilt) for tilt in TILTS for turn in TURNS), key=fit)
+    best = max(((turn, tilt) for tilt in TILTS for turn in (BESIDE if wide else TURNS)), key=fit)
     if fit(best) <= 1.03 * fit(straight):
         return straight, round(fits[straight][1], 4)
     for step in (STEP // 2, STEP // 4):
@@ -211,10 +212,11 @@ def _spread(faces, colour, trust):
     return colour
 
 
-def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image], whole=None, front: tuple[int, int] = (0, 0)) -> Coat:
+def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image], whole=None, front: tuple[int, int] = (0, 0), faces_to: float | None = None) -> Coat:
     """Texture a mesh that was reconstructed from the drawing at turn 0. Without a back, as on equipment, the front is used twice,
     and also on the sides of round things such as a mace or a lamp, which look the same from there. `front` is the place that
-    drawing was made from, see `viewpoint`.
+    drawing was made from, see `viewpoint`. `faces_to` is the turn a body faces whose left and right sides are alike: its
+    drawing shows the other side too, as a mirror image from the mirrored place.
 
     A drawing is filed under its turn, or under its turn and tilt. The first ones show the `whole` model, of which this mesh
     may be a piece. One with a tilt was painted on this mesh."""
@@ -226,7 +228,10 @@ def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image],
     report = {"front_overlap": round(views[0].overlap, 4)}
     if front != (0, 0):
         report["front_from"] = [around, above]
-    if 180 not in drawings:
+    if faces_to is not None:
+        views.append(_view(vertices, faces, facing, drawings[0], 2 * faces_to - around, True, above, whole))
+        report["mirrored_from"] = [2 * faces_to - around, above]
+    elif 180 not in drawings:
         # The outline from the exact opposite side is the mirror image. Opposite to above is below.
         views.append(_view(vertices, faces, facing, drawings[0], around + 180, True, -above, whole))
         if whole is None and _alike(vertices, faces, 90) > ROUND:
@@ -239,7 +244,7 @@ def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image],
         report.update(back_overlap=round(options[flip].overlap, 4), back_mirrored=bool(flip))
     for place, picture in drawings.items():
         turn, tilt = place if isinstance(place, tuple) else (place, 0.0)
-        if tilt or turn % 180:
+        if tilt or turn % 180 or (faces_to is not None and isinstance(place, tuple)):
             views.append(_view(vertices, faces, facing, picture, turn, False, tilt, None if tilt else whole, exact=True))
     colour = sum(v.colour * v.trust[:, None] for v in views)
     total = sum(v.trust for v in views)

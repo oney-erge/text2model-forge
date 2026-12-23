@@ -31,6 +31,16 @@ def _mix(a, b, t):
     return tuple((1 - t) * np.asarray(a, float) + t * np.asarray(b, float))
 
 
+def rhythm(blow: Blow) -> tuple[float, float, float, float, float]:
+    """The moments of a blow, as shares of its time: gathered, how long it hangs there, landing, through and held.
+    Heavy blows gather longer, wait at the top and then come down faster. Whatever body strikes keeps this time."""
+    w, leap = blow.weight, blow.feet == "leap"
+    gathered = 0.22 + 0.12 * w + 0.16 * leap
+    hung = 0.10 * max(0.0, w - 0.3)
+    contact = gathered + hung + 0.15 - 0.03 * w
+    return gathered, hung, contact, contact + 0.10, contact + 0.17 + 0.08 * w
+
+
 def poses(blow: Blow, both: bool) -> tuple[float, list[tuple[float, dict]]]:
     """When the blow lands and the poses before and after it. Hands in arm lengths, feet in leg lengths, angles in radians."""
     (a, high), (b, low) = _place(blow.start), _place(blow.end)
@@ -40,12 +50,7 @@ def poses(blow: Blow, both: bool) -> tuple[float, list[tuple[float, dict]]]:
     force = 0.75 + 0.6 * w
     step, rear, reach = FEET[blow.feet]
     leap = blow.feet == "leap"
-
-    # Heavy blows gather longer, wait at the top and then come down faster.
-    gathered = 0.22 + 0.12 * w + 0.16 * leap
-    hung = 0.10 * max(0.0, w - 0.3)
-    contact = gathered + hung + 0.15 - 0.03 * w
-    through, stay = contact + 0.10, contact + 0.17 + 0.08 * w
+    gathered, hung, contact, through, stay = rhythm(blow)
 
     if point:
         # A point stays on its target. The arm draws it back along its own line.

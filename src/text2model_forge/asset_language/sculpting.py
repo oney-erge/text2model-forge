@@ -46,11 +46,33 @@ from .projected_paint import look, viewpoint
 SIDES = 1  # raise it when the sides of a body would come out differently
 CUTTING = 9  # raise it when a drawing would be cut out differently, so kept drawings are cut again
 STYLE = "Hand-painted game art with large simple shapes and a strong silhouette."
-# The two views a body sheet can show, in the words of its prompt.
+# The views a body sheet can show, in the words of its prompt.
 SHEETS = {
     ("front", "back"): "on the left the straight front view, on the right the straight back view",
     ("left", "right"): "on the left the exact side view facing left, on the right the exact side view facing right",
+    ("front",): "seen from its side and a little from the front, so that all four legs show",
+    ("ahead", "behind"): "on the left seen from straight ahead, face on, on the right seen from straight behind, tail on",
 }
+# How a body is drawn, by the legs it stands on: the views its model is made from, and the pose that lets its joints be measured.
+# The model is made from the first view, so that view shows the most of the body. An upright body is widest from the front and
+# is drawn again from the back. One on four legs is longest from its side. Its other side is the mirror image, so one view is
+# enough, and the image model draws that view from wherever it likes: the place is found afterwards, as for a set piece.
+BODIES = {
+    None: (("front", "back"), "Standing upright in a symmetrical relaxed A-pose, straight arms held well away from the body, both hands closed in tight fists "
+                              "holding nothing, legs apart. No weapon, no shield, no cape. Full body from head to feet"),
+    4: (("front",), "Standing still and square on all four legs, the legs straight and apart, every leg clear of the others and of the tail from the "
+                    "body down to the ground. Head held up and forward, mouth closed. Whole animal from nose to tail"),
+}
+
+
+def drawn(program: Program, piece: Piece) -> tuple[str, ...]:
+    """The views that the first drawing of a part shows."""
+    return BODIES[program.stands][0] if role(piece) == "body" else ("front",)
+
+
+def placed(program: Program, piece: Piece) -> bool:
+    """Whether the place a drawing was made from has to be found. Words fix it for upright bodies and for equipment."""
+    return role(piece) == "set" or (role(piece) == "body" and len(drawn(program, piece)) == 1)
 
 
 def role(piece: Piece) -> str:
@@ -72,10 +94,13 @@ def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[
     kind = role(piece)
     if kind == "body":
         who = program.brief.strip().rstrip(".")
+        who, pose = who[0].lower() + who[1:], BODIES[program.stands][1]
+        if len(views) == 1:
+            return (f"One single {who} alone, {SHEETS[views]}. {style}. {looks}. {pose} visible, centered with a generous margin on every side. "
+                    f"Soft even light, {ground}", key)
         return (
-            f"Character turnaround sheet of the same {who[0].lower() + who[1:]} shown twice at identical scale: {SHEETS[views]}. {style}. {looks}. Standing upright in a symmetrical relaxed A-pose, straight "
-            "arms held well away from the body, both hands closed in tight fists holding nothing, legs apart. No weapon, no shield, no cape. "
-            f"Full body from head to feet visible in both views, generous margin. Soft even light, {ground}", key)
+            f"Character turnaround sheet of the same {who} shown twice at identical scale: {SHEETS[views]}. {style}. {looks}. "
+            f"{pose} visible in both views, generous margin. Soft even light, {ground}", key)
     if kind == "surface":
         return (
             f"Hand-painted game texture of one material, seen from directly above. {looks}. {style}. It fills the whole picture edge to edge with an even "
@@ -399,9 +424,10 @@ def _trim(view: Image.Image) -> Image.Image:
     return view.crop(view.getchannel("A").point(lambda a: 255 * (a >= 128)).getbbox())
 
 
-def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = "", own: bool = False, picture: Picture | None = None) -> dict:
+def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = "", own: bool = False, picture: Picture | None = None, stands: bool = False) -> dict:
     """One trimmed cutout per view, and the square geometry input made from the first. `shape` is the kit's name for held equipment.
-    `own` says that the subject itself has the backdrop's color. A `picture` is shown as it is cut, so it leaves its glow and its shadow behind and leans as asked."""
+    `own` says that the subject itself has the backdrop's color. A `picture` is shown as it is cut, so it leaves its glow and its shadow behind and leans as asked.
+    A body `stands` on the ground, which is drawn under its feet."""
     metrics = make_chroma_alpha(source, out / "cutout.png", key=key)
     with Image.open(out / "cutout.png") as image:
         # Bodies lose their shadow with the ground under their feet, and scenery has black twigs and arrows that a shadow looks like.
@@ -409,7 +435,7 @@ def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = 
             with Image.open(source) as drawing:
                 image = (without_glow if picture else without_shadow)(image, drawing)
         parts = [_trim(close_gaps(p, key)) for p in figures(image, len(views))]
-    if len(views) > 1 or picture:
+    if len(views) > 1 or picture or stands:
         parts = [clear_floor(p, key) for p in parts]
     if not own:
         parts = [without_spill(p, key) for p in parts]
@@ -473,7 +499,7 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
     width, height = {
         "body": ("sheet_width", "sheet_height"), "held": ("object_width", "object_height"), "scene": ("scene_width", "scene_height"),
     }.get(kind, ("set_piece_side",) * 2)
-    words, key = prompt(program, piece, key)
+    words, key = prompt(program, piece, key, drawn(program, piece))
     seed = (piece.sculpt or piece.picture).seed
     base = _from(program, piece, key, out, settings, comfy_url=comfy_url, dry_run=dry_run) if piece.base else None
     start = {"start": f"text2model_forge/{sha256_file(base)[:32]}.png", "keep": piece.base.keep} if base else {}
@@ -504,7 +530,7 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
                 image.convert("RGB").save(out / "front.png")
         else:
             own = names_backdrop(key, f"{program.brief} {(piece.sculpt or piece.picture).looks} {program.dress or ''}")
-            record.update(cut(raw, out, key, ("front", "back") if kind == "body" else ("front",), piece.shape if kind in ("held", "object") else "", own, piece.picture))
+            record.update(cut(raw, out, key, drawn(program, piece), piece.shape if kind in ("held", "object") else "", own, piece.picture, kind == "body"))
             record.update(cutting=CUTTING, **({"turn": turn} if turn else {}), geometry_input_sha256=sha256_file(out / "geometry.png"))
         receipt.write_text(json.dumps(record, indent=2), encoding="utf-8")
         return record
@@ -681,17 +707,25 @@ def _keep(piece: Piece, out: Path, job: dict, response, lineage, concept, candid
     return report
 
 
-def _aim(out: Path) -> dict:
-    """Note where the drawing of a set piece was made from. Its words ask for no side, so many are drawn from a corner or from
-    a little above, while the model stands straight. Bodies and equipment are drawn straight."""
+def _aim(out: Path, piece: Piece | None = None, stands: int | None = None) -> dict:
+    """Note where the drawing of a part was made from. The words of a set piece ask for no side, so many are drawn from a corner
+    or from a little above, while the model stands straight. Upright bodies and equipment are drawn straight.
+
+    A body on four legs is drawn from somewhere beside it. It is measured here, so a body that cannot be measured is refused
+    before anything is painted on it, and the way it faces is kept: its other side is the mirror image in the plane that halves it."""
     from .embody import _load
 
     receipt = out / "geometry.json"
     report = _receipt(receipt)
     if "drawn_from" not in report:
+        model = _load(out / "mesh.glb")
         with Image.open(out / "front.png") as image:
-            place, fit = viewpoint(*_load(out / "mesh.glb"), image)
+            place, fit = viewpoint(*model, image, wide=bool(stands))
         report.update(drawn_from=list(place), outline_fit=fit)
+        if stands:
+            from .bodies import measure
+
+            report["faces"] = round(measure(*model, piece.sculpt.size, stands, piece.landmarks)[2])
         receipt.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
@@ -701,7 +735,7 @@ def views(program: Program, piece: Piece, step: int) -> dict[str, tuple[int, flo
 
     A body turns around on the spot. A set piece is seen from the height of the program's camera, once for each way it is turned."""
     if role(piece) == "body":
-        return {"left": (90, 0.0), "right": (-90, 0.0)}
+        return {"left": (90, 0.0), "right": (-90, 0.0)} if len(drawn(program, piece)) > 1 else {"ahead": (0, 0.0), "behind": (180, 0.0)}
     if role(piece) != "set" or program.camera is None:
         return {}
     turns = [p.turn for p in program.places if p.part == piece.id] or [0.0]
@@ -731,13 +765,17 @@ def finish(program: Program, piece: Piece, out: Path, settings, *, comfy_url: st
     from .embody import depth, painted, sized
 
     drawing = _receipt(out / "drawing.json")
+    if placed(program, piece) and body:
+        # The two ends of a body on four legs, as it faces.
+        faces = _receipt(out / "geometry.json").get("faces", 0)
+        wanted = {name: (turn + faces, tilt) for name, (turn, tilt) in wanted.items()}
     words, key = prompt(program, piece, drawing["backdrop"], tuple(wanted))
     # The sides of a body share one picture, so they agree.
     sheets = [tuple(wanted)] if body else [(name,) for name in wanted]
     width, height = (settings.get(f"sculpt.{side}") for side in (("sheet_width", "sheet_height") if body else ("set_piece_side",) * 2))
     record = {"prompt": words, "seed": piece.sculpt.seed, "keep": keep, "backdrop": key, "size": [width, height],
               "drawing_sha256": drawing["raw_sha256"], "mesh_sha256": sha256_file(out / "mesh.glb")}
-    if not body:
+    if placed(program, piece):
         record["views"] = {name: list(place) for name, place in wanted.items()}
         if any(place := _receipt(out / "geometry.json").get("drawn_from", ())):
             record["drawn_from"] = place  # the paint these views start from
@@ -858,8 +896,8 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
     for name, made in model(program, solid, out, settings, comfy_url=comfy_url, dry_run=dry_run).items():
         report["parts"][name]["geometry"] = made
     for piece in solid:
-        if role(piece) == "set" and not dry_run:
-            report["parts"][piece.id]["geometry"] = {**report["parts"][piece.id]["geometry"], **_aim(out / piece.id)}
+        if placed(program, piece) and not dry_run:
+            report["parts"][piece.id]["geometry"] = {**report["parts"][piece.id]["geometry"], **_aim(out / piece.id, piece, program.stands if role(piece) == "body" else None)}
         # Equipment is thin, so its drawing shows nearly all of it.
         if role(piece) != "held":
             report["parts"][piece.id]["sides"] = finish(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=dry_run)
