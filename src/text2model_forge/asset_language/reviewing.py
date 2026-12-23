@@ -15,14 +15,18 @@ from .program import Piece, Program
 
 # What every drawing of one kind has to show, whatever its words are.
 ALWAYS = {
-    "body": ("It shows the same figure twice, once from the front and once from the back, each complete from head to feet",),
     "held": ("It shows a single piece of equipment by itself, and nobody and nothing stands behind it or carries it",),
     "surface": ("It shows one flat material only, with no pieces of armour, weapons, straps or other made objects lying on it",),
+}
+# A body is drawn the way its program says it stands: on two legs from the front and the back, on four legs once.
+BODY = {
+    None: ("It shows the same figure twice, once from the front and once from the back, each complete from head to feet",),
+    4: ("It shows one single animal by itself, standing on its four legs, complete from its nose to its tail",),
 }
 
 
 def facts(program: Program, piece: Piece, kind: str) -> list[str]:
-    return [*ALWAYS.get(kind, ()), *program.facts, *piece.facts]
+    return [*(BODY[program.stands] if kind == "body" else ALWAYS.get(kind, ())), *program.facts, *piece.facts]
 
 
 def reviewer(settings) -> ChecklistJudge:

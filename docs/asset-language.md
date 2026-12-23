@@ -240,7 +240,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | --- | --- |
 | `style "WORDS"` | How everything is drawn and painted. It also applies to weapons and trees, so leave words about bodies out of it. |
 | `setting "WORDS"` | The same for scenery, `surface` and `effect` pictures, in place of `style`. A style that names steel and leather puts armour on the grass and straps on a gravestone. |
-| `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. What a program says itself about its `kit`, `style`, `setting`, `dress`, `stance`, `tone`, `light`, `glow`, `temper`, `trail`, `portrait`, `size`, `path` or `camera` wins over the shared line, and so does its own `finish` of a picture. |
+| `include "FILE"` | Puts the lines of another file here, for example one `style` for a whole set. The path starts at this file. What a program says itself about its `kit`, `style`, `setting`, `dress`, `stance`, `stands`, `tone`, `light`, `glow`, `temper`, `trail`, `portrait`, `size`, `path` or `camera` wins over the shared line, and so does its own `finish` of a picture. |
 | `like "FILE" [keep F]` | Everything this program does not say is as in that one: a captain needs three lines on top of his soldier. A part with new words is drawn again, starting from the drawing it had, and `keep` is how much of that stays (0.25 if left out). The [captain](../examples/asset-language/sculpt/captain.forge) is a later rank of the sentinel. The other program has to describe its parts itself, so name the first one of a line and not a rank of a rank. |
 | `dress "WORDS"` | What everyone of one group wears. It is added to the words of bodies only, never to weapons or scenery. |
 | `tone light L contrast C color S [within FRACTION]` | The range drawn paint is held to. Paint inside it is left alone, paint outside is moved to its edge. |
@@ -251,7 +251,8 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `base PART from "FILE" [keep F]` | The same, with the words and seed of that part in another program. A gate and its ruin stay one building. |
 | `must PART "FACT"` | What a drawing of this part has to show, in one plain sentence that can be answered with yes or no. `sculpt --review` asks. |
 | `must all "FACT"` | The same for every drawing of the program. In an included file it holds for the whole set, for example that nothing modern is in it. |
-| `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest` |
+| `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest`. [A body on four legs](#a-body-on-four-legs) has `hip`, `shoulder`, `neck`, `head` and `tail`. |
+| `stands on four legs` | The body is carried by four legs under a level trunk, see [A body on four legs](#a-body-on-four-legs). Every other program stands on two. |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
 | `picture PART icon METRES "WORDS"`, `scene`, `object [turn DEGREES] [view above]` | A square painting, a tall painting that fills a phone's page, or one thing cut out. All stop at the drawing. An `object` leaves the shadow and the glow behind that were painted on its backdrop. A shape name on its part, such as `sword` or `bow`, gets it the same checks as a weapon in a hand. `turn DEGREES` lets it lean to the right, so that a long thing fills a square. `view above` is for what lies on the ground, such as a trap or a puddle. Everything else is drawn upright and from the front. |
 | `picture PART effect METRES "WORDS" [turn DEGREES]` | Fire, lightning, smoke or a shock wave. It is drawn on black and its brightness becomes its opacity, so it glows over whatever is behind it. The middle of the picture is the middle of the effect. `turn 90` lays an upright flame on its side, so that a game can point it along its flight. |
@@ -281,6 +282,50 @@ A body is drawn from the front and the back in one picture. The front view becom
 Describe a bow as an ordinary bow: its drawn string and arrow are taken off before modelling, because the kit adds its own that move.
 
 A sculpted fighter has no cape, separate head or helmet, since the body is one surface. Its fists stay closed. What is still missing is in [the list of gaps](gaps.md). Check the result from several sides before you use it: the status stays `needs_review` whatever the command prints.
+
+### A body on four legs
+
+`stands on four legs` makes the body of a program an animal such as a wolf, a boar or a horse. Everything else stays: the same `sculpt`, `phase`, `sheet` and `camera` lines and the same commands. The [wolf](../examples/asset-language/sculpt/wolf.forge) is one.
+
+```text
+kit armour
+stands on four legs
+part body skin - - plate #6F6A62
+sculpt body 0.95 "A large grey wolf with thick fur, a pale muzzle and belly, pointed ears and yellow eyes" seed 12
+part head skin body neck visor #6F6A62
+attack snap from high-left to low point planted weight 0.3
+phase move walk body 3 1 "walk"
+phase trot run body 2 1 "trot"
+phase attack swing head 0.8 1 "lunge and bite"
+phase snap swing head 0.7 1 "snap at the legs"
+strike snap snap
+phase death fall body 1.4 1 "collapse on its side"
+```
+
+```powershell
+$art = "$work/wolf"
+python -m text2model_forge program sculpt examples/asset-language/sculpt/wolf.forge --out $art
+python -m text2model_forge program sprites examples/asset-language/sculpt/wolf.forge --art $art --out "$work/wolf-sprites"
+```
+
+Say what the animal is and how it looks. The pose is asked for you: standing square, seen from its side and a little from the front, with all four legs apart. `METRES` is its height from the ground to the top of its head or ears. Only one drawing is made, because the image model draws an animal the same way twice when it is asked for two sides. The other flank is painted as the mirror image of the drawn one. The views from straight ahead and from behind are worked out on the model, as the sides of a fighter are.
+
+The joints are measured from the shape. Nothing is learned from examples and no kind of animal is named, so a wolf, a boar and a horse go the same way. A level rises from the ground, and what stands apart under it are the legs. There have to be four from the start. A tail that hangs or a lowered head does not reach the ground, so it is not a leg. The end with more of the trunk beyond its legs holds the head, and the model has to face the same way. The neck and the tail are then followed through the body, however they bend. The report of `program preview` lists what was found under `joints`.
+
+| Line | Meaning |
+| --- | --- |
+| `phase NAME walk body SECONDS RATE "WORDS"` | A walk. Every foot lands on its own, each hind foot before the fore foot of its side. |
+| `phase NAME run body ...` | A trot. The legs that lie across from each other move together and all four leave the ground. |
+| `phase NAME swing head ...` | A strike with the head. Without a `strike` line it is `bite`: the head is drawn back and the jaws go forward on a lunge. |
+| `attack NAME from PLACE to PLACE [point] [planted, step, lunge or leap] weight W` | A strike of its own, in the words of [Describe an attack](#describe-an-attack). `from` is where the head gathers and `to` is where the jaws go. The feet and the weight mean what they mean for a blade. |
+| `idle`, `hit`, `stagger`, `fall` | As for a fighter. It dies on its side. |
+| `landmark body NAME OUT UP FORWARD` | Corrects `hip`, `shoulder`, `neck`, `head` or `tail`, as fractions of the height. `OUT` is from the middle of the body to its left, `UP` from the ground and `FORWARD` from the middle between the fore and the hind legs towards the head. A negative `FORWARD` for `head` says that the head is at the other end. |
+
+It walks by the rule that moves a fighter's legs. Every leg stands while the body passes over it, then lifts and reaches forward, and each further pair of legs steps a set share of a cycle after the pair behind it. Each end of the trunk comes down as far as its legs need to reach their feet, so a foot on the ground stays there.
+
+A body that cannot be measured is refused, and the message says what to draw differently: legs that touch each other, a tail or a muzzle on the ground, a leg far shorter than the others. A tail end that is heavier than the head end cannot be told from it. The message then writes out a `landmark body head` line for each end, with the head where it was measured, and you copy the right one into the program.
+
+What such a body cannot have is refused as well: a weapon, a shield or a cape, `march`, `block`, `stance`, `temper`, `trail`, `portrait` and attacks written in numbers, which place hands. Its jaws do not open, since the head is part of one surface. `sprites.json` gives no `tip_m` for a bite. The gaits and the shares that place the joints are in `[bodies]` of `profiles/base.toml`.
 
 ### Cut interface frames from drawn materials
 

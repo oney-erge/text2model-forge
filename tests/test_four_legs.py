@@ -5,14 +5,15 @@ from __future__ import annotations
 import json
 import re
 from math import pi, sin
+from pathlib import Path
 
 import numpy as np
 import pytest
 from test_sculpted_fighter import Pose, person, silhouette, skin
 
 from text2model_forge.articulation.volume_weights import voxelize
-from text2model_forge.asset_language import bodies, combat, embody, footfall, sculpting
-from text2model_forge.asset_language.syntax import expanded_source, parse
+from text2model_forge.asset_language import biped, bodies, combat, embody, footfall, reviewing, sculpting
+from text2model_forge.asset_language.syntax import expanded_source, parse, read
 from text2model_forge.asset_language.timing import _accessor, _unpack_glb
 from text2model_forge.settings import resolve_settings
 
@@ -24,6 +25,7 @@ sculpt body 1.0 "A grey hound" seed 3
 part head skin body neck visor #6F6A62
 """
 FORE, HIND, OUT = 0.27, -0.28, 0.11  # where its legs stand, in metres from its middle
+EXAMPLES = Path(__file__).parents[1] / "examples" / "asset-language"
 
 
 def beast(*, head="up", tail=0.035, fur=False, fused=False, trailing=False, turn=0.0):
@@ -159,7 +161,7 @@ def test_two_legs_and_four_legs_are_found_by_one_rule():
     # The limbs that carry a body are what stands apart on the ground. An upright fighter has two of them.
     mesh = person()
     grid = voxelize(np.asarray(mesh.vertices), np.asarray(mesh.faces), 128, close=1)
-    columns = bodies._standing(grid["solid"], 2, 4)
+    columns = bodies._standing(grid["solid"], 2, 4, 2)
     out = sorted(float(np.mean([grid["origin"][0] + (np.argwhere(cells)[:, 0].mean() + 0.5) * grid["size"] for _, cells in column])) for column in columns)
     assert len(columns) == 2 and np.allclose(out, (-0.2, 0.2), atol=0.06)
     measured_up = embody.measure(np.asarray(mesh.vertices), np.asarray(mesh.faces), 1.8)[1]
@@ -221,6 +223,9 @@ def test_it_is_drawn_once_from_its_side_and_an_upright_body_as_before():
         "away from the body, both hands closed in tight fists holding nothing, legs apart. No weapon, no shield, no cape. Full body from head to feet visible in both views, "
         "generous margin. Soft even light, flat pure chroma-key green (#00ff00) background, no cast shadow, no text.")
     assert set(sculpting.views(upright, upright.parts[0], 60)) == {"left", "right"}
+    # The reviewer is asked about what was asked for.
+    assert "standing on its four legs" in reviewing.facts(beast_program, beast_program.parts[0], "body")[0]
+    assert "once from the front and once from the back" in reviewing.facts(upright, upright.parts[0], "body")[0]
 
 
 def test_what_a_body_on_four_legs_cannot_do_is_refused_in_plain_words(art):
@@ -340,3 +345,31 @@ def test_the_report_names_what_was_measured(art):
     _, report = embody.preview(program(("idle", "body", 1.0)), art)
     assert set(report["joints"]) >= {"height", "chest", "shoulder", "hip", "neck", "head", "nose", "tail", "limbs", "wide"} and report["kit"] == "embody-v1"
     assert json.dumps(report["joints"]) and set(report["joints"]["limbs"]) == {"hind_right", "hind_left", "fore_right", "fore_left"}
+
+
+def test_an_upright_figure_keeps_its_program_its_joints_and_its_moves():
+    """The raider as it compiled before any body could stand on four legs: where it is in its run, its cut, its parry and
+    its fall. The numbers were taken from the code of that time."""
+    program = read(EXAMPLES / "armour" / "raider.forge")
+    assert program.stands is None and program.revision == "636244f7df891a0b502cbce21674f43b7684c692ce472979dcd36d7ec39b8bbe"
+    clip = Pose(biped.preview(program)[0])
+    assert [node["name"] for node in clip.nodes] == [
+        "body", "head", "right_eye", "thigh_right", "shin_right", "foot_right", "arm_right", "forearm_right", "hand_right", "left_eye", "thigh_left", "shin_left",
+        "foot_left", "arm_left", "forearm_left", "hand_left", "helmet", "weapon", "offhand"]
+    was = {
+        0.4: [0.0, 0.46632, 0.67188, 0.105, 0.15549, 0.55017, -0.105, 0.085, 0.83313, -0.19657, 0.52245, 0.78563, 0.01756, 0.81332, 0.87755],
+        1.3: [0.0, 0.43068, 2.6875, 0.105, 0.20752, 2.73957, -0.105, 0.085, 2.62479, -0.19795, 0.48656, 2.71143, 0.02061, 0.77737, 2.89344],
+        2.2: [0.0, 0.4006, 4.10728, 0.1308, 0.08691, 4.15698, -0.1308, 0.085, 3.94985, 0.0853, 0.71345, 4.60618, 0.10203, 0.73409, 4.31074],
+        2.9: [0.0, 0.41857, 4.03053, 0.1265, 0.085, 4.09575, -0.1351, 0.085, 3.95385, -0.09163, 0.79654, 4.36179, 0.0147, 0.79453, 4.17703],
+        3.6: [0.0, 0.23696, 3.93805, 0.15861, 0.10277, 4.15232, -0.15456, 0.08994, 4.02053, -0.40685, 0.236, 4.10104, -0.08787, 0.58737, 3.75771],
+        4.2: [0.0, 0.09185, 3.87645, 0.1867, 0.085, 4.20755, -0.1738, 0.085, 4.17315, -0.51451, 0.05475, 3.93203, -0.05146, 0.17497, 3.4847],
+    }
+    for seconds, places in was.items():
+        now = [x for name in ("body", "foot_left", "foot_right", "hand_right", "head") for x in clip.world(name, clip.at(seconds))[:3, 3]]
+        assert np.allclose(now, places, atol=2e-5), seconds
+
+
+def test_the_example_reads_and_says_what_it_needs():
+    wolf = read(EXAMPLES / "sculpt" / "wolf.forge")
+    assert wolf.stands == 4 and wolf.kit == "armour" and parse(expanded_source(wolf)).revision == wolf.revision
+    assert bodies._validate(wolf).keys() == {"body", "head"} and [attack.id for attack in wolf.attacks] == ["snap"]

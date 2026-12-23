@@ -31,7 +31,6 @@ SIDES = (("right", -1), ("left", 1))
 PAIRS = ("hind", "fore")  # from the back to the front
 BEND = {"hind": -1.0, "fore": 1.0}  # the middle joint of a hind leg folds backwards as a hock does, that of a fore leg forwards as a knee does
 JOINTS = {"hind": "hip", "fore": "shoulder"}  # the name of the joint in the trunk that each pair of legs turns on
-GROW = 2  # cells; a limb's cross-section widens by no more than this from one level to the next, so a tail that touches it stays out
 COUNTED = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
 
 
@@ -71,13 +70,14 @@ class Body:
 NAMED = ("hip", "shoulder", "neck", "head", "tail")  # what a landmark line can correct
 
 
-def _standing(solid, count: int, ground: int):
+def _standing(solid, count: int, ground: int, flare: int):
     """The limbs that stand on the ground: for each one its level cross-sections from the floor up, as (level, cells).
 
     A plane rises from the floor. What lies under it falls into pieces, and those that reach the floor are the limbs. There
     must be `count` of them from the start: pieces only ever join as the plane rises, so a tail on the ground cannot pass for
     a leg once two legs have met. A limb ends where its piece joins another limb's. A tail that hangs down or a lowered head
-    is a piece too, but it does not reach the floor."""
+    is a piece too, but it does not reach the floor. Above the floor a limb's cross-section widens by no more than `flare` cells
+    from one level to the next, so a tail that touches it stays out."""
     from scipy.ndimage import binary_dilation, label
 
     lowest = int(np.argmax(solid.any(axis=(0, 2))))
@@ -110,7 +110,7 @@ def _standing(solid, count: int, ground: int):
         cells = marks[:, floor, :] == piece
         column = [(level, marks[:, level, :] == piece) for level in range(lowest, floor)] + [(floor, cells)]
         for level in range(floor + 1, (top if top is not None else split) + 1):
-            near, _ = label(solid[:, level, :] & binary_dilation(cells, iterations=GROW))
+            near, _ = label(solid[:, level, :] & binary_dilation(cells, iterations=flare))
             if not near.any():
                 break
             cells = near == np.bincount(near[near > 0]).argmax()
@@ -181,11 +181,12 @@ def _beyond(trunk, cells, hip, shoulder, get, size):
         end = rear[np.isfinite(rear)].max()
         steps = np.arange(0.0, end, 2.0)
         thick = np.array([(np.abs(rear - d) <= 1.0).sum() for d in steps])
-        thin = thick < get("bodies.tail_thin") * thick[: max(1, len(thick) // 8)].max()
-        if thin.any() and thin[-1]:
-            # A tail begins where the body has thinned for good.
-            begins = steps[len(thin) - int(np.argmin(thin[::-1]))] if not thin.all() else 0.0
-            tail = [_along(rear, cells, (begins + share * (end - begins)) / end) * (0, 1, 1) for share in (0.0, 0.5, 1.0)]
+        thin = thick < get("bodies.tail_thin") * thick.max()
+        # A tail begins where the body has thinned for good, and it is longer than it is thick there. The round end of a
+        # rump thins as well, but over less than its own width.
+        first = 0 if thin.all() else len(thin) - int(np.argmin(thin[::-1]))
+        if thin[-1] and end - steps[first] > (2 * thick[first] / pi) ** 0.5:
+            tail = [_along(rear, cells, (steps[first] + share * (end - steps[first])) / end) * (0, 1, 1) for share in (0.0, 0.5, 1.0)]
     return neck, head, nose, tail
 
 
@@ -204,7 +205,7 @@ def measure(vertices, faces, height: float, legs: int, hints: dict[str, tuple] |
     grid = voxelize(v, faces, 128, close=1)
     solid, origin, size = grid["solid"], grid["origin"], grid["size"]
     place = np.stack(np.meshgrid(*[origin[k] + (np.arange(n) + 0.5) * size for k, n in enumerate(solid.shape)], indexing="ij"), axis=-1)
-    columns = _standing(solid, legs, max(1, round(get("bodies.ground") * height / size)))
+    columns = _standing(solid, legs, max(1, round(get("bodies.ground") * height / size)), get("bodies.flare"))
     if min(map(len, columns)) < get("bodies.shortest_leg") * max(map(len, columns)):
         raise ValueError("one of its legs is far shorter than the others; draw every leg apart and down to the ground")
     owned = np.zeros(solid.shape, bool)

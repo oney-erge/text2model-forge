@@ -367,7 +367,8 @@ ankle = 0.12                          # of the free leg, up from the ground
 knee = 0.5                            # of the way from the ankle up to the joint in the trunk
 neck_at = 0.25                        # of the way from the shoulders to the nose, through the body
 head_at = 0.6
-tail_thin = 0.3                       # a tail begins where the body behind the hips is thinner than this share of the rump
+tail_thin = 0.3                       # a tail begins where the body behind the hips has thinned for good to this share of its thickest
+flare = 2                             # cells; a leg's cross-section widens by no more than this for each cell it rises, so a tail that touches it stays out
 flex = 0.07                           # of the leg's length; how far its middle joint stands off the straight line, so a standing leg can give
 
 # How a body on four legs covers ground, by the rule in footfall.py. Lengths are in legs, as for the strides of the kit: a leg
