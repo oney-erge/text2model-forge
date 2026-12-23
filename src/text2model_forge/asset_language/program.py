@@ -496,7 +496,7 @@ class Sheet(StrictModel):
 class Model(StrictModel):
     """What a real-time engine may spend on this: triangles of a figure or of each piece of a set, and lighter versions for far away."""
 
-    faces: Annotated[int, Field(ge=100, le=2_000_000, strict=True)] = Field(description="Triangles at the closest distance")
+    faces: Annotated[int, Field(ge=100, le=10_000_000, strict=True)] = Field(description="Triangles at the closest distance")
     levels: Annotated[int, Field(ge=1, le=5, strict=True)] = Field(1, description="How many versions, each lighter than the one before")
     texture: Literal[256, 512, 1024, 2048, 4096, 8192] = Field(2048, description="Pixels along one side of the largest texture")
 

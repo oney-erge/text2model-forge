@@ -59,7 +59,7 @@ Nothing here knows a game. A program without these lines keeps its revision, its
 
 Gloss and metal are baked too, where the full model has them. That is for things with one picture and no relief of their own, which is what `sculpt` makes. A thing with its own normal map or with several materials, as every scan is, keeps its layout. It only loses triangles, and its pictures are made smaller. This also keeps the leaves of a plant cut out. Parts without a picture, and faces that blend from one shape to another, are left as they are.
 
-An engine with virtual geometry, such as Nanite in Unreal, thins out triangles by itself and wants the full model. `model 2000000 texture 4096` gives it: a level that may have more triangles than there are is the model as it was made.
+An engine with virtual geometry, such as Nanite in Unreal, thins out triangles by itself and wants the full model. `model 10000000 texture 4096` gives it: a level that may have more triangles than there are is the model as it was made. The largest scanned trees have two million.
 
 ## How it is measured
 
