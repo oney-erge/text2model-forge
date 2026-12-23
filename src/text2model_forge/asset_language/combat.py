@@ -14,6 +14,9 @@ import numpy as np
 
 from .blows import poses
 from .folk import BOW_TIP
+from .footfall import lags, step
+from .footfall import smooth as _smooth
+from .footfall import travel as _covered
 from .program import Temper
 
 SIDES = (("right", -1), ("left", 1))
@@ -414,11 +417,6 @@ AIMS = {"aim", "left_aim"}
 
 def _at(channel, times, values, u):
     return _aimed(times, values, u) if channel in AIMS else _curve(times, values, u)
-
-
-def _smooth(t):
-    t = min(1.0, max(0.0, t))
-    return t * t * (3 - 2 * t)
 
 
 ANGLES = {"turn", "lean", "roll", "nod", "look"}
@@ -841,8 +839,8 @@ def gait(actor, name) -> Stride:
 
 
 def _stride(actor, name, u, start, cycles):
-    """Alternating steps. Stance feet move back at the speed of the body, so they hold still on the ground
-    once it is up to speed. The first and last half cycles blend from and to standing.
+    """Alternating steps, by the rule in `footfall` for one pair of legs. Stance feet move back at the speed of the body,
+    so they hold still on the ground once it is up to speed. The first and last half cycles blend from and to standing.
     """
     b, leg, g = actor.build, actor.build.leg, gait(actor, name)
     out = {}
@@ -866,15 +864,12 @@ def _stride(actor, name, u, start, cycles):
         carried["right"] = (hand + ride, aim + 0.06 * ramp * np.array([sin(2 * pi * phase), 0, 0]))
         if actor.stance.both:
             carried = actor.both_hands(carried["right"], frame, actor.stance.spread)
-    for side, s in SIDES:
-        p = (phase + (0.0 if s < 0 else 0.5)) % 1.0
-        if p < duty:
-            z, lift = stride * (0.5 - p / duty), 0.0
+    for (side, s), lag in zip(SIDES, lags(1)[0]):
+        p = (phase + lag) % 1.0
+        z, lift, t = step(p, duty, stride, g.lift * leg)
+        if t is None:
             pitch = g.push * max(0, p / duty - 0.6) / 0.4 - g.heel * max(0, 1 - p / duty / 0.2)
         else:
-            t = (p - duty) / (1 - duty)
-            z = stride * (-0.5 + _smooth(t))
-            lift = g.lift * leg * sin(pi * t) ** 1.4
             pitch = g.push + 0.45 * sin(pi * t) - (g.push + g.heel if g.heel else 0.75) * t
         actor.leg(out, side, s, body, hips,
                   (s * actor.at["thigh_left"][0], b.ankle + ramp * lift, body_z + ramp * z), 0.0, ramp * pitch)
@@ -902,16 +897,7 @@ def _stride(actor, name, u, start, cycles):
 
 def travel(actor, u, cycles, name="run"):
     """Integrate the speed. One cycle at full speed covers stride / duty."""
-    full = STRIDES[name].stride * actor.build.leg / STRIDES[name].duty
-
-    def ramped(x):  # Integral of the smoothstep over the first half cycle.
-        t = min(1.0, x / 0.5)
-        return 0.5 * (t**3 - t**4 / 2) + max(0.0, x - 0.5)
-
-    phase = u * cycles
-    if phase <= cycles / 2:
-        return full * ramped(phase)
-    return full * (2 * ramped(cycles / 2) - ramped(cycles - phase))
+    return _covered(STRIDES[name].stride * actor.build.leg / STRIDES[name].duty, u, cycles)
 
 
 def posture(actor, pose, start, roll=0.0):

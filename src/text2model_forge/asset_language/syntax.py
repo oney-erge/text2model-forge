@@ -221,7 +221,16 @@ def _trail(tokens) -> Trail:
     return Trail(paint=tokens[0], **_named(tokens[1:], ("seconds", "strength"), "trail #RRGGBB [seconds S] [strength FRACTION]"))
 
 
-SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path}
+LEGS = {"two": None, "four": 4}  # a body stands on two unless its program says otherwise
+
+
+def _stands(tokens) -> int | None:
+    if len(tokens) != 3 or (tokens[0], tokens[2]) != ("on", "legs") or tokens[1] not in LEGS:
+        raise ValueError(f"expected stands on {' or '.join(LEGS)} legs")
+    return LEGS[tokens[1]]
+
+
+SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "stands": _stands, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path}
 ONCE = {"style", "setting", "dress", "stance", "kit", *SHARED}  # said once in a program
 OWN = ONCE | {"camera"}  # and what a program says itself wins over a line it includes
 
@@ -609,6 +618,8 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         rows.append(line("tone", "light", t.light, "contrast", t.contrast, "color", t.color, "within", t.within))
     if lamp := program.light:
         rows.append(line("light", lamp.mood, "strength", lamp.strength))
+    if program.stands:
+        rows.append(line("stands", "on", next(word for word, legs in LEGS.items() if legs == program.stands), "legs"))
     if m := program.temper:
         rows.append(line("temper", "weight", m.weight, "fury", m.fury, "crouch", m.crouch))
     if g := program.glow:

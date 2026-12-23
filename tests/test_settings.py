@@ -316,3 +316,14 @@ def test_the_hands_off_profile_never_asks_and_releases_without_a_person():
     assert resolved.get("autonomy.level") == 3
     assert resolved.get("autonomy.release_requires_human") is False
     assert resolve_settings(profile="simple").get("autonomy.release_requires_human") is True
+
+
+def test_bodies_on_four_legs_are_measured_and_walk_by_named_settings():
+    for profile in ("simple", "advanced"):
+        resolved = resolve_settings(profile=profile)
+        # Where the joints of a body on four legs are taken from its shape.
+        assert resolved.get("bodies.ground") == 0.04 and resolved.get("bodies.root") == 0.5, profile
+        # In a walk every foot lands on its own. In a trot the legs that lie across from each other move together.
+        assert resolved.get("bodies.gait.walk.lag") == 0.25 and resolved.get("bodies.gait.run.lag") == 0.5, profile
+        assert set(resolved.get("bodies.gait.walk")) == set(resolved.get("bodies.gait.run")), profile
+    assert resolve_settings(run_overrides={"bodies": {"gait": {"walk": {"stride": 1.0}}}}).get("bodies.gait.walk.stride") == 1.0

@@ -359,6 +359,43 @@ set_faces = 60000                     # copies share one mesh
 image_timeout_seconds = 600
 geometry_timeout_seconds = 1800
 
+[bodies]                              # WIRED -- sculpted bodies that stand on four legs, see src/text2model_forge/asset_language/bodies.py
+ground = 0.04                         # of the height; a leg stands on the ground when it starts this close to the lowest point of the body
+shortest_leg = 0.5                    # of the longest leg; anything shorter is a toe or a stone, and the body is refused
+root = 0.5                            # where a leg turns inside the trunk: this share of the way from where it leaves the trunk up to the back
+ankle = 0.12                          # of the free leg, up from the ground
+knee = 0.5                            # of the way from the ankle up to the joint in the trunk
+neck_at = 0.25                        # of the way from the shoulders to the nose, through the body
+head_at = 0.6
+tail_thin = 0.3                       # a tail begins where the body behind the hips is thinner than this share of the rump
+flex = 0.07                           # of the leg's length; how far its middle joint stands off the straight line, so a standing leg can give
+
+# How a body on four legs covers ground, by the rule in footfall.py. Lengths are in legs, as for the strides of the kit: a leg
+# is half the way from the joint in the trunk to the ankle. Times are in cycles and angles in radians.
+[bodies.gait.walk]                    # every foot lands on its own and three are down at any time
+duty = 0.7                            # share of a cycle each foot is down
+stride = 1.3
+lag = 0.25                            # of a cycle; how long after the hind legs the fore legs step
+lift = 0.3
+bounce = 0.0                          # in legs; how far each end of the trunk falls onto its standing leg. A walk needs none: the trunk already comes down as far as its legs need to reach their feet
+sway = 0.05
+turn = 0.06
+roll = 0.03
+nod = 0.05
+cycles = 0.8                          # per second for legs as long as the plate body's
+
+[bodies.gait.run]                     # a trot: the legs that lie across from each other move together, and all four leave the ground
+duty = 0.42
+stride = 1.9
+lag = 0.5
+lift = 0.5
+bounce = 0.10
+sway = 0.0
+turn = 0.05
+roll = 0.02
+nod = 0.03
+cycles = 1.5
+
 [deliver]                             # WIRED -- program build, see src/text2model_forge/asset_language/packing.py
 picture_quality = 90                  # of a picture that a pack delivers as a JPEG
 

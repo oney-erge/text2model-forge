@@ -51,9 +51,13 @@ def person(*worn):
         limbs += [(SHOULDER * side, WRIST * side, 0.055), (WRIST * side, (0.68 * s, 0.76, 0), 0.075),
                   ((0.11 * s, 0.9, 0), ANKLE * side, 0.085), ((0.24 * s, 0.07, 0), (0.24 * s, 0.07, 0.17), 0.07)]
         limbs += [(np.multiply(a, side), np.multiply(b, side), r) for a, b, r in worn]
-    # Join the limbs the way a reconstruction does: one skin around their union.
-    size, low = 0.02, np.array([-0.84, -0.06, -0.3])
-    grid = np.zeros([86, 97, 34], bool)
+    return skin(limbs, (-0.84, -0.06, -0.3), (86, 97, 34))
+
+
+def skin(limbs, low, cells, size=0.02):
+    """Join capsules the way a reconstruction does: one skin around their union."""
+    low = np.array(low, float)
+    grid = np.zeros(cells, bool)
     points = np.stack(np.meshgrid(*[np.arange(n) for n in grid.shape], indexing="ij"), axis=-1).reshape(-1, 3) * size + low
     grid.reshape(-1)[np.any([inside(points, *limb) for limb in limbs], axis=0)] = True
     quads = []

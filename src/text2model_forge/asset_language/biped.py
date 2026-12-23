@@ -399,7 +399,7 @@ def _pose(action, u, seconds, start, steps, cloth, build=PLATE):
 
 
 def _motion(scene, program, build=PLATE, settle=lambda pose: pose):
-    """Sample every phase at 60 Hz and write one clip. `settle` may adjust each pose to the body that carries it."""
+    """The clip of a body on two legs. `settle` may adjust each pose to the body that carries it."""
     cloth = "cape" in scene.ids
     if program.temper:
         build = replace(build, lean=build.lean + 0.34 * program.temper.crouch, sway=build.sway + 0.04 * max(program.temper.weight, 0))
@@ -429,12 +429,8 @@ def _motion(scene, program, build=PLATE, settle=lambda pose: pose):
                 combat._string(pose, actor, folk.BOW_TIP[1], True)
         return pose
 
-    clock, intervals, poses = [], [], []
-    z = start = 0.0
-    for p in program.phases:
-        duration = p.seconds / p.rate
+    def paced(p, start, duration):
         steps = max(2, min(16, round(p.seconds * 2)))
-        frames = ceil(60 * duration)
         travel = (steps - 1) * build.step if p.action == "walk" else 0.0
         extra = {}
         if p.action in combat.STRIDES:
@@ -446,6 +442,22 @@ def _motion(scene, program, build=PLATE, settle=lambda pose: pose):
             extra = {"contact_s": start + duration * actor.contact[combat.score(actor, p.action, p.strike)]}
             if p.action in ("swing", "shoot"):
                 extra["strike"] = combat.score(actor, p.action, p.strike)
+        return steps, travel, extra
+
+    return record(scene, program, frame, paced, settle)
+
+
+def record(scene, program, frame, paced, settle=lambda pose: pose):
+    """Sample every phase at 60 Hz and write one clip, for a body on any number of legs.
+
+    `frame` gives the pose of an action at one moment. `paced` says how many steps or cycles a phase takes, how far it
+    travels and what else is known about it, such as the moment a blow lands."""
+    clock, intervals, poses = [], [], []
+    z = start = 0.0
+    for p in program.phases:
+        duration = p.seconds / p.rate
+        frames = ceil(60 * duration)
+        steps, travel, extra = paced(p, start, duration)
         intervals.append(
             {
                 "phase": p.id,
