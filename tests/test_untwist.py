@@ -86,3 +86,34 @@ def test_the_cache_gets_the_mended_window_and_loses_the_one_that_cannot_be_mende
     mended = features_to_clip(spec, np.load(index["clips"][1]["file"]))
     assert not thrown_joints(spec, mended) and thrown_joints(spec, features_to_clip(spec, np.load(old / "clip_1.npy")))
     assert (tmp_path / "new/stats.npz").exists()                                                 # the old statistics: a model goes on from where it is
+
+
+def test_a_training_window_with_a_thrown_joint_or_a_leap_is_left_out_and_the_others_stay(tmp_path) -> None:
+    """23 December: the checker found a joint thrown in one frame in 756 of the people's training windows and a leap in 104."""
+    from forge_motion import clean_cache
+
+    spec = make_rig("humanoid", seed=4)
+    old = tmp_path / "old"
+    old.mkdir()
+    np.savez(old / "skel.npz", skeleton=skeleton_features(spec), graph=graph_distances(spec).astype(np.int16),
+             names=np.array([j.semantic or j.joint_id for j in spec.joints]), spec_json=np.array(spec.model_dump_json()))
+    names = [j.semantic for j in spec.joints]
+    sound, thrown, cut = _swinging(spec), _swinging(spec), _swinging(spec)
+    thrown.rotations[20, names.index("hand_l")] = [np.sin(1.2), 0.0, 0.0, np.cos(1.2)]           # a hand, which the steady cache keeps
+    half = np.radians(40.0) / 2
+    x, y, z, w = cut.rotations[20:, names.index("thigh_l")].T                                       # the leg is 40 degrees further round from here on
+    cut.rotations[20:, names.index("thigh_l")] = np.stack([w * np.sin(half) + x * np.cos(half), y * np.cos(half) + z * np.sin(half),
+                                                           z * np.cos(half) - y * np.sin(half), w * np.cos(half) - x * np.sin(half)], axis=1)
+    clips = []
+    for n, (clip, split) in enumerate(((sound, "train"), (thrown, "train"), (cut, "train"), (thrown, "val"))):
+        np.save(old / f"clip_{n}.npy", clip_features(spec, clip))
+        clips.append({"clip": str(n), "file": f"clip_{n}.npy", "skeleton": "a", "family": "humanoid", "split": split, "frames": 40, "caption": "x",
+                      "action": "dance", "source_id": "test"})
+    (old / "index.json").write_text(json.dumps({"window": 40, "clips": clips, "skeletons": {"a": {"file": "skel.npz", "joints": len(names), "root": 0}}}), encoding="utf-8")
+    np.savez(old / "captions.npz", texts=np.array(["x"]), embeddings=np.zeros((1, 4), np.float32))
+    np.savez(old / "stats.npz", mean=np.zeros(12), std=np.ones(12))
+    census = clean_cache.build(old, tmp_path / "new", workers=1, log=lambda _: None)
+    index = json.loads((tmp_path / "new/index.json").read_text(encoding="utf-8"))
+    assert [c["clip"] for c in index["clips"]] == ["0", "3"]                                         # a validation window stays as it is
+    assert census["left_out"] == 2 and census["by_fault"] == {"jumps": 1, "leaps": 1} and (tmp_path / "new/stats.npz").exists()
+
