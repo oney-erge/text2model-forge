@@ -266,3 +266,61 @@ python -m text2model_forge run-worker --worker-id trellis2.4b --request C:/Text2
 Swap `--worker-id instantmesh.large` for the InstantMesh path. Results, hashes, and environment versions from this
 exact run are recorded in `resources/qualifications/trellis2-4b_wsl2_rtx5090.json` and
 `resources/qualifications/instantmesh-large_wsl2_rtx5090.json`.
+
+## 10. A card of the 30 or 40 series, without conda and without root for the worker
+
+Built on 23 December 2026 on an RTX 3080 Laptop with 8 GB, in the same distro. These cards run the pair TRELLIS.2's
+own `setup.sh` names, `torch==2.6.0+cu124`, with the CUDA 12.4 toolkit. Sections 2 to 4 and 6 are not needed.
+
+As root, once. The small toolkit alone is not enough: the extensions need `cusparse.h` and `libnvrtc`.
+
+```bash
+apt-get install -y build-essential git ninja-build cuda-minimal-build-12-4 cuda-libraries-dev-12-4
+useradd -m -s /bin/bash forge      # the worker gets a user of its own and never runs as root
+```
+
+As that user. `uv` brings Python 3.10 with its headers, so no conda is needed.
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH=~/.local/bin:/usr/local/cuda-12.4/bin:/usr/bin:/bin CUDA_HOME=/usr/local/cuda-12.4
+export LD_LIBRARY_PATH=/usr/lib/wsl/lib:/usr/local/cuda-12.4/lib64 LIBRARY_PATH=/usr/lib/wsl/lib
+mkdir -p ~/t2mf && cd ~/t2mf
+git clone https://github.com/microsoft/TRELLIS.2.git && cd TRELLIS.2
+git checkout 75fbf0183001ed9876c8dbb35de6b68552ee08bd && git submodule update --init --recursive && cd ..
+uv venv --seed --python 3.10 venv && PY=~/t2mf/venv/bin/python
+printf 'torch==2.6.0\ntorchvision==0.21.0\n' > constraints.txt
+uv pip install --python $PY torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
+uv pip install --python $PY -c constraints.txt imageio imageio-ffmpeg tqdm easydict opencv-python-headless ninja trimesh \
+  transformers==5.13.1 tensorboard pandas lpips zstandard kornia timm pillow psutil "setuptools<70" wheel networkx \
+  "git+https://github.com/EasternJournalist/utils3d.git@9a4eb15e4021b67b12c460c7057d642626897ec8"
+# A wheel that is already built. Building flash-attn from its source takes far longer.
+uv pip install --python $PY -c constraints.txt \
+  https://github.com/Dao-AILab/flash-attention/releases/download/v2.7.4.post1/flash_attn-2.7.4.post1+cu12torch2.6cxx11abiFALSE-cp310-cp310-linux_x86_64.whl
+mkdir ext
+git clone -b v0.4.0 https://github.com/NVlabs/nvdiffrast.git ext/nvdiffrast
+git clone -b renderutils https://github.com/JeffreyXiang/nvdiffrec.git ext/nvdiffrec
+git clone --recursive https://github.com/JeffreyXiang/CuMesh.git ext/CuMesh
+git clone --recursive https://github.com/JeffreyXiang/FlexGEMM.git ext/FlexGEMM
+cp -r TRELLIS.2/o-voxel ext/o-voxel
+for name in nvdiffrast nvdiffrec CuMesh FlexGEMM o-voxel; do
+  $PY -m pip install ext/$name --no-build-isolation -c constraints.txt
+done
+$PY -c "from huggingface_hub import snapshot_download; snapshot_download('microsoft/TRELLIS.2-4B')"
+$PY -c "import torch; print((torch.ones(4, device='cuda') * 2).sum().item())"    # the real test of section 3
+```
+
+What it took here: one minute for PyTorch and the packages, three minutes for the wheel of flash-attn, two minutes for
+nvdiffrast, eleven for CuMesh, two for FlexGEMM, three for o-voxel, and six minutes for 16 GB of weights. 8 GB of disk
+for the environment. Revisions that were built: CuMesh `12289e1`, FlexGEMM `6dd94a8`, nvdiffrec `b296927`.
+
+Meta's image model still needs the login of section 5, as that user: `~/t2mf/venv/bin/hf auth login`.
+
+The binding in `config.local.toml` names the user, see `machine.example.toml`:
+
+```toml
+  "--distro", "Ubuntu-24.04", "--user", "forge",
+  "--wsl-python", "/home/forge/t2mf/venv/bin/python",
+  "--env", "HOME=/home/forge",
+  "--env", "TEXT2MODEL_FORGE_TRELLIS2_SOURCE=/home/forge/t2mf/TRELLIS.2",
+```

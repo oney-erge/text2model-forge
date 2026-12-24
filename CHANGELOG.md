@@ -27,6 +27,9 @@ period, minor versions may change experimental worker and UI contracts.
 - **A card smaller than the model.** A worker's manifest can name the least memory it runs in (`least_bound_gb`). The admission
   then admits a job for what is free and tells the worker that bound. TRELLIS.2 keeps one of its parts on the card at a time,
   reports the peak of every stage and confirms the bound, so a card with 8 GB is no longer refused. Not yet run on such a card.
+- **A worker in WSL with a user of its own.** `wsl_launch.py --user NAME` runs the worker as that Linux user and not as the
+  distro's default one, which is often root. `build_smoke_request.py --text KEY=VALUE` and `--parameter KEY=VALUE` set what a
+  test request asks for, such as `pipeline_type`.
 - **Photographs instead of paintings.** `look real` changes what drawings are asked for, and `picture ... scene view wide` fills
   a screen. Programs without these lines keep their prompts, revisions and files.
 - **Fighters and sets from words.** The asset language has `style`, `sculpt`, `landmark`, `picture`, `place`,

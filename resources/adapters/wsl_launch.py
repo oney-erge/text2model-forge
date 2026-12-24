@@ -94,6 +94,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--request", type=Path, required=True)
     parser.add_argument("--response", type=Path, required=True)
     parser.add_argument("--distro", required=True, help="WSL distro name, e.g. Ubuntu-24.04")
+    parser.add_argument("--user", help="Linux user the worker runs as. The distro's default user, often root, if left out")
     parser.add_argument("--wsl-python", required=True, help="absolute Linux-side interpreter path")
     parser.add_argument("--wsl-script", required=True, help="absolute Linux-side worker script path")
     parser.add_argument("--memory-high-gib", type=int, help="worker RAM reclaim threshold in GiB")
@@ -155,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         "wsl.exe",
         "-d",
         args.distro,
+        *(["-u", args.user] if args.user else []),
         "--exec",
         *scope,
         "env",

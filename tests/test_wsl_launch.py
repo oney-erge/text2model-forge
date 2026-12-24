@@ -217,3 +217,28 @@ def test_only_the_admitted_gpu_bound_reaches_the_worker(tmp_path, monkeypatch, a
     assert namespace["main"]([*_worker_args(tmp_path), "--env", f"{name}=30"]) == 0
     cmd, = commands
     assert [v for v in cmd if v.startswith(name)] == ([f"{name}={admitted}"] if admitted else [])
+
+
+@pytest.mark.parametrize("user", [None, "maker"])
+def test_the_worker_runs_as_the_linux_user_that_was_named(tmp_path, monkeypatch, user):
+    namespace = _load_adapter_namespace()
+    commands = []
+    monkeypatch.setattr(namespace["subprocess"], "run", lambda cmd: commands.append(cmd) or namespace["subprocess"].CompletedProcess(cmd, 0))
+    assert namespace["main"](_worker_args(tmp_path) + (["--user", user] if user else [])) == 0
+    cmd, = commands
+    assert cmd[:cmd.index("--exec")] == ["wsl.exe", "-d", "test", *(["-u", user] if user else [])]
+
+
+def test_a_smoke_request_takes_more_parameters(tmp_path):
+    import runpy
+
+    builder = runpy.run_path(str(Path(__file__).resolve().parents[1] / "resources" / "adapters" / "build_smoke_request.py"))
+    image = Path(__file__).resolve().parent / "fixtures" / "concepts" / "short_biped_fixture_rgba_v1.png"
+    out = tmp_path / "request.json"
+    assert builder["main"]([
+        "--image", str(image), "--output-directory", str(tmp_path / "out"), "--job-id", "smoke.v1", "--out", str(out),
+        "--text", "pipeline_type=512", "--parameter", "texture_size=2048", "--parameter", "remesh=false",
+    ]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["parameters"] == {"seed": 42, "pipeline_type": "512", "texture_size": 2048, "remesh": False}
+    with pytest.raises(SystemExit, match="KEY=VALUE"):
+        builder["main"](["--image", str(image), "--output-directory", str(tmp_path), "--job-id", "smoke.v2", "--out", str(out), "--parameter", "512"])

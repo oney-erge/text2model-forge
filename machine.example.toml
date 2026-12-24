@@ -61,6 +61,7 @@ command_prefix = [
   "C:/path/to/python.exe",
   "C:/path/to/text2model-forge/resources/adapters/wsl_launch.py",
   "--distro", "Ubuntu-24.04",
+  "--user", "<user>",                    # leave out to run as the distro's default user, which is often root
   "--wsl-python", "/home/<user>/miniconda3/envs/trellis2/bin/python",
   "--wsl-script", "/mnt/c/path/to/text2model-forge/resources/adapters/trellis2_worker.py",
   "--env", "TEXT2MODEL_FORGE_TRELLIS2_WEIGHTS=microsoft/TRELLIS.2-4B",
