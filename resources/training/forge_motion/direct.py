@@ -28,7 +28,7 @@ from text2model_forge.learn.synth import v3
 from text2model_forge.learn.synth.judge import JudgeLimits, judge
 from text2model_forge.learn.synth.rigs import body_scale
 
-from .animate import animate, library_recipes, library_references
+from .animate import MODEL_TRIES, animate, library_recipes, library_references
 from .splice import LEAD_S, arm_chains, arms_alone, spliced
 from .ways import PHRASES, way_in, way_of_caption
 from .check import soundest
@@ -63,7 +63,6 @@ WAY_MISSED_PENALTY = 1.0      # a clip that does the action but not in the way a
 LOOPS = {"idle", "walk_forward", "walk_in_place", "walk_backward", "run", "jog", "strafe", "crawl", "swim", "dance", "trot", "gallop",
          "fly_flap", "glide", "slither", "eat", "sleep"}
 LOOP_S = {"idle": 1.2, "sleep": 3.0, "dance": 4.0}     # how long one pass of a repeating action lasts (others 2 s)
-MODEL_TRIES = 8                                        # a known sentence passes on about 6 tries in 10
 # What the legs or the whole body do. Two of these cannot be done at once by taking an arm from one clip (splice.py): they follow each other.
 LEGS = LOOPS | {"turn", "jump", "sit", "stand_up", "get_up", "lie", "crouch", "kick", "dodge", "fall", "die", "climb", "hit_react", "take_off", "land",
                 "dive"}

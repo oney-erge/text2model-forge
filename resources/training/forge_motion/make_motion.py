@@ -28,7 +28,7 @@ import numpy as np
 from text2model_forge.articulation.contracts import ArticulationSpec
 from text2model_forge.articulation.motion import MotionClip
 
-from .animate import animate
+from .animate import MODEL_TRIES, animate
 from .check import soundest
 from .deliver import finish_for_delivery
 
@@ -99,7 +99,7 @@ def model_sampler(run: Path, device: str = "cuda", cfg: float = 3.0):
 
 
 def make_motion(spec: ArticulationSpec, prompt: str, out: Path, *, action: str | None = None, run: Path | None = None,
-                device: str = "cuda", seeds: tuple[int, ...] = (1, 2, 3), glb: bool = False) -> dict[str, Any]:
+                device: str = "cuda", seeds: tuple[int, ...] = tuple(range(1, MODEL_TRIES + 1)), glb: bool = False) -> dict[str, Any]:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     family = spec.family
@@ -144,7 +144,7 @@ def main() -> None:
     parser.add_argument("--action")
     parser.add_argument("--run", type=Path, help="a trained T2 run folder (its best checkpoint); omit for lookup and library")
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--seeds", default="1,2,3")
+    parser.add_argument("--seeds", default=",".join(str(n) for n in range(1, MODEL_TRIES + 1)))
     parser.add_argument("--glb", action="store_true", help="also write a textured GLB (the warrior only)")
     args = parser.parse_args()
     record = make_motion(load_rig(args.rig), args.prompt, args.out, action=args.action, run=args.run, device=args.device,

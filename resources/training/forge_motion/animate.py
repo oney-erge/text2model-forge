@@ -24,6 +24,9 @@ from .exam_rules import score
 
 Sample = Callable[[ArticulationSpec, str, int], MotionClip]
 LIBRARY_TRIES = 3              # variants of each library recipe tried before the next recipe
+# Tries of the model for one request. Of the release model's 280 ruled requests for people 254 have a passing try among three and 272
+# among eight, one without a measured fault 234 and 255 (23 December). A try costs about 40 joules and, in a batch, 0.3 s.
+MODEL_TRIES = 8
 
 
 def library_recipes(family: str, action: str) -> list:

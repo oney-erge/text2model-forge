@@ -312,7 +312,9 @@ def main() -> None:
         clip, = sampler.sample_batch([dict(spec=spec, prompt=args.prompt, seed=args.seed)])
         result = {"source": "model", "mode": "raw", "checked": False, "clip": clip}
     elif action:
-        result = {**sampler.animate(spec, args.prompt, action, (args.seed, args.seed + 1, args.seed + 2)), "action": action}
+        from .animate import MODEL_TRIES
+
+        result = {**sampler.animate(spec, args.prompt, action, tuple(range(args.seed, args.seed + MODEL_TRIES))), "action": action}
     else:
         result = sampler.direct(spec, args.prompt, seed=args.seed)
     clip = result.pop("clip")

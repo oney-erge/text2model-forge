@@ -133,3 +133,24 @@ def test_a_bundle_animates_from_the_model_alone_whatever_lies_on_this_machine(mo
     monkeypatch.setattr(D, "score", lambda spec, family, action, clip: {"pass": True, "rule": "x"})
     made = bundle.direct(spec, "walk and wave")
     assert asked and {step.get("source") for step in made["steps"] if step["made"]} <= {"model"}
+
+
+def test_the_command_gives_a_named_action_as_many_tries_as_the_product_does(monkeypatch, tmp_path):
+    """23 December: the command stopped at three tries where the product's typed requests take eight (254 against 272 of 280 requests)."""
+    from forge_motion import animate, direct, portable
+
+    spec = make_rig("bird", seed=31)
+    rig = tmp_path / "bird.json"
+    rig.write_text(spec.model_dump_json(), encoding="utf-8")
+    asked = []
+
+    class SamplerStub:
+        def animate(self, spec, prompt, action, seeds):
+            asked.append(tuple(seeds))
+            return {"clip": MotionClip.rest(spec, frames=8), "source": "model", "checked": True}
+
+    monkeypatch.setattr(portable, "Sampler", lambda *args: SamplerStub())
+    monkeypatch.setattr(sys, "argv", ["forge-motion", "sample", "--model", str(tmp_path), "--rig", str(rig), "--action", "take_off", "--seed", "5",
+                                      "--prompt", "A bird takes off.", "--out", str(tmp_path / "clip.npz")])
+    portable.main()
+    assert asked == [tuple(range(5, 13))] and direct.MODEL_TRIES == animate.MODEL_TRIES == 8
