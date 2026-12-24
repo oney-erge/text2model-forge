@@ -7,10 +7,12 @@ character's skin is wrung. Here the turn about the bone is followed from frame t
 hand's or a foot's own tip can move with it; every other joint stays where it was, so the rules' verdicts hold."""
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from text2model_forge.articulation.contracts import ArticulationSpec
-from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_to_quat, quat_to_matrix
+from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_to_quat, quat_multiply, quat_to_matrix
 
 JUMP_DEG = 45.0             # a turn about the bone in one frame (at 30 a second) that no limb makes
 LIMBS = ("clavicle", "upper_arm", "lower_arm", "thigh", "calf")
@@ -141,3 +143,52 @@ def without_cuts(clip: MotionClip) -> tuple[MotionClip, int]:
         return clip, 0
     return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations, root_translation=clip.root_translation,
                       translations=clip.translations, name=clip.name, source=clip.source, licence=clip.licence), eased
+
+
+def limbs_turned_back(spec: ArticulationSpec, clip: MotionClip) -> tuple[MotionClip, int]:
+    """A leg or an arm that is stored half a turn round for the whole clip, turned back; and how many were (23 December).
+
+    A thigh turned 180 degrees about its length with its knee bent backwards puts every joint where the right leg puts it, so no
+    picture of the skeleton shows it, but the skin is wrung and foot planting throws the knee. The dance source stores 1,235 of its
+    1,247 training windows with a hinged knee this way, each such leg in all of its bent frames and none in some, and T2 learned it (36
+    of 48 dance samples). One turn for the whole clip is exact, no joint moves, and nothing jumps. A limb with bent frames of both
+    kinds is left as it is."""
+    where = {joint_id: n for n, joint_id in enumerate(clip.joint_ids)}
+    rotations, turned = clip.rotations.copy(), 0
+    for joint in spec.joints:
+        hinge = joint.kind == "revolute" and joint.axis is not None and joint.lower is not None and joint.upper is not None
+        if not hinge or not joint.parent_id or not (joint.semantic or joint.joint_id).startswith(("calf", "lower_arm")):
+            continue
+        upper = spec.joint(joint.parent_id)
+        ends = [other for other in spec.joints if other.parent_id == joint.joint_id]
+        beside = [other for other in spec.joints if other.parent_id == upper.joint_id]
+        if len(ends) != 1 or len(beside) != 1 or any(j.joint_id not in where for j in (upper, joint, ends[0])):
+            continue                                                       # twist bones or two ends: left as it is
+        a, b, c = where[upper.joint_id], where[joint.joint_id], where[ends[0].joint_id]
+        axis = np.asarray(joint.axis, float) / max(float(np.linalg.norm(joint.axis)), 1e-12)
+        q = rotations[:, b] * np.where(rotations[:, b, 3:4] >= 0, 1.0, -1.0)
+        bend = np.degrees(2.0 * np.arctan2(q[:, :3] @ axis, q[:, 3]))
+        low, high = math.degrees(joint.lower), math.degrees(joint.upper)
+        wrong = ((bend < low - WRONG_DEG) | (bend > high + WRONG_DEG)) & (-bend >= low - 1.0) & (-bend <= high + 1.0)
+        right = (bend >= low) & (bend <= high) & (np.abs(bend) > WRONG_DEG)
+        if wrong.mean() <= WRONG_SHARE or right.mean() > WRONG_SHARE:
+            continue
+        turned += 1
+        about_upper, about_lower = _half_turn(joint.translation), _half_turn(ends[0].translation)
+        bind, end_bind = np.asarray(joint.rotation_xyzw, float), np.asarray(ends[0].rotation_xyzw, float)
+        back = np.array([-1.0, -1.0, -1.0, 1.0])
+        lower = quat_multiply(quat_multiply(quat_multiply(bind * back, about_upper * back), bind), rotations[:, b])
+        end = quat_multiply(quat_multiply(quat_multiply(end_bind * back, about_lower * back), end_bind), rotations[:, c])
+        rotations[:, a], rotations[:, b], rotations[:, c] = quat_multiply(rotations[:, a], about_upper), quat_multiply(lower, about_lower), end
+    if not turned:
+        return clip, 0
+    return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations, root_translation=clip.root_translation,
+                      translations=clip.translations, name=clip.name, source=clip.source, licence=clip.licence), turned
+
+
+WRONG_DEG, WRONG_SHARE = 15.0, 0.03        # a bend this far past the hinge's limit, in more than this part of the clip
+
+
+def _half_turn(about) -> np.ndarray:
+    axis = np.asarray(about, float)
+    return np.concatenate([axis / max(float(np.linalg.norm(axis)), 1e-12), [0.0]])          # 180 degrees, as x, y, z, w
