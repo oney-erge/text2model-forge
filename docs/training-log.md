@@ -22,6 +22,8 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   rule passes 474 instead of 473 of 684. The pictures also show what a lift cannot repair: a dragon that "sits" or "lies" comes down out of the air and stays standing.
 - **One route.** `--action salute` asked the model with a plain sentence and took the first clip that passed; it now goes the way of the plain words (closest taught sentence, checker, recordings).
   `--seed` counts there too. On a processor the tries end at the first clip without a fault: "The soldier salutes, then takes a knee" takes 35 s instead of 146.
+- **The app had stayed behind.** Its motion stage asked requests in the plain sentence only, and its four standard clips (idle, walk, attack, death) took the first try that passed. Both now go the
+  way of the bundle's own command (`studio_motion`): the closest taught sentence, and the cleanest of up to eight tries.
 - The bar for the run in training is read with the code before this step (7780f33), so that "as delivered" means the same for both models.
 
 **24 December, 10:45: the product threw away what it was asked for. Fixed in code, without training (`forge_motion/said.py`).**

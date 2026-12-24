@@ -65,3 +65,48 @@ def test_a_walk_whose_loop_fails_is_handed_over_as_made_and_said_so(tmp_path, mo
     assert report["passed"] is True and report["not_looped"] == ["walk"] and report["unchecked"] == ["death"]
     assert "not looped" in report["clips"]["walk"]["not_looped"] and not report["clips"]["walk"].get("refused")
     assert sorted(p.name for p in (tmp_path / "out").glob("*.npz")) == ["attack.npz", "death.npz", "idle.npz", "walk.npz"]
+
+
+def _asked(tmp_path, monkeypatch, phrase):
+    """One request through ``studio_motion`` with a bundle that holds its taught sentences: the steps that reach the director."""
+    spec, steps = make_rig("humanoid", "L2", seed=1), []
+    rest = MotionClip.rest(spec)
+    clip = MotionClip(fps=30.0, joint_ids=rest.joint_ids, rotations=np.repeat(rest.rotations, 30, axis=0), root_translation=np.zeros((30, 3)))
+    bundle, judged = tmp_path / "bundle", []
+    bundle.mkdir()
+    (bundle / "taught.json").write_text('{"humanoid": {"kick": {"A person throws a front kick.": 1.0}}}', encoding="utf-8")
+    (tmp_path / "asked.json").write_text('[{"name": "request_1", "text": "He front-kicks the door."}]', encoding="utf-8")
+    (tmp_path / "character.json").write_text('{"display_name": "guard", "equipment": []}', encoding="utf-8")
+    from forge_motion import make_motion as M
+
+    def animate(spec_, family, action, prompt, **how):
+        judged.append(how.get("judge"))
+        return {"clip": clip, "source": "model", "checked": True, "tried": [{}], "rule": "m1"}
+
+    monkeypatch.setattr(S, "rig_from_blend", lambda target, out, blender=None: spec)
+    monkeypatch.setattr(S, "animate", animate)
+    monkeypatch.setattr(S, "delivered_loop", lambda spec_, name, action, made: (made, {"action": action, "rule": "m1", "pass": True}))
+    monkeypatch.setattr(M, "model_sampler", lambda run, device: lambda *_: clip)
+    monkeypatch.setattr(S, "phrase", phrase)
+    monkeypatch.setattr(D, "library_references", lambda family: {})
+    monkeypatch.setattr(D, "read_request", lambda text, family, **_: [D.Step("kick", 1, words=text)])
+    monkeypatch.setattr(D, "direct", lambda spec_, got, **_: steps.extend(got) or {"clip": clip, "steps": [], "complete": True})
+    report = S.studio_motion(tmp_path / "rig.blend", tmp_path / "character.json", tmp_path / "out", run=bundle, requests=tmp_path / "asked.json")
+    return report["requests"][0], steps, judged
+
+
+def test_a_request_in_the_app_is_asked_in_the_closest_taught_sentence_and_the_cleanest_try_is_taken(tmp_path, monkeypatch):
+    def phrase(steps, family, taught):
+        steps[0].sentence = next(iter(taught[family][steps[0].action]))
+
+    record, steps, judged = _asked(tmp_path, monkeypatch, phrase)
+    assert steps[0].sentence == "A person throws a front kick." == record["read"][0]["sentence"]
+    assert len(judged) == 4 and all(judge is S.soundest for judge in judged)
+
+
+def test_without_the_encoder_the_app_asks_the_plain_sentence_and_says_so(tmp_path, monkeypatch):
+    def phrase(steps, family, taught):
+        raise OSError("no such model on this machine")
+
+    record, steps, _ = _asked(tmp_path, monkeypatch, phrase)
+    assert steps and steps[0].sentence == "" and "no such model" in record["plain_sentences"] and "error" not in record

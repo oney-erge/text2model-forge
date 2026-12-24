@@ -28,9 +28,11 @@ import numpy as np
 
 from text2model_forge.articulation.motion import clip_world
 
-from .animate import animate
+from .animate import MODEL_TRIES, animate
+from .check import soundest
 from .deliver import LOOPED, best_loop, cycle_travel, finish_for_delivery, in_place, repeat
 from .exam_rules import score
+from .said import phrase
 
 CLIPS = {"idle": "idle", "walk": "walk_forward", "attack": "attack_strike", "death": "die"}
 IN_PLACE = {"walk": "walk_in_place"}        # clips handed over in place, and the rule the in-place loop must pass
@@ -101,9 +103,13 @@ def save_clip(spec, clip, path: Path) -> None:
                         fps=np.float64(clip.fps))
 
 
-def directed(spec, character: dict, requests: list[dict], out: Path, *, reader: str, reader_model: str, sample=None) -> list[dict]:
+def directed(spec, character: dict, requests: list[dict], out: Path, *, reader: str, reader_model: str, sample=None,
+             taught: dict | None = None) -> list[dict]:
     """Each request in everyday words made by the director (``direct``) and saved as ``<name>.npz``: what was read, where every step
-    came from and what it was checked against. A request the director cannot make whole is still saved with its gaps reported."""
+    came from and what it was checked against. A request the director cannot make whole is still saved with its gaps reported.
+
+    ``taught`` (a bundle's ``taught.json``): each step is asked of the model in the taught sentence closest to its words, as the bundle's
+    own command does. Without the small encoder that finds it the plain sentences are asked, and the record says so."""
     from . import direct as D
 
     references = D.library_references("humanoid")
@@ -114,7 +120,13 @@ def directed(spec, character: dict, requests: list[dict], out: Path, *, reader: 
         try:
             steps = D.read_request(request["text"], "humanoid", holding=holding,
                                    ask=lambda system, user, schema: D.ask_ollama(system, user, schema, model=reader_model, url=reader))
-            entry["read"] = [{"action": s.action, "times": s.times, "style": s.style} for s in steps]
+            if taught and sample is not None:
+                try:
+                    phrase(steps, "humanoid", taught)
+                except (ImportError, OSError) as error:                 # the encoder is not on this machine and cannot be fetched
+                    entry["plain_sentences"] = f"{type(error).__name__}: {error}"[:200]
+            entry["read"] = [{"action": s.action, "times": s.times, "style": s.style, **({"sentence": s.sentence} if s.sentence else {})}
+                             for s in steps]
             made = D.direct(spec, steps, references=references, sample=sample)
         except Exception as error:  # noqa: BLE001  (one request that cannot be read does not stop the others)
             entry["error"] = f"{type(error).__name__}: {error}"[:300]
@@ -185,7 +197,9 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
         if run is not None:
             sample = lambda s, p, seed, a=action: inner(s, p, seed, a, [weapon] if weapon else None)   # noqa: E731
         accept = swings_with(weapon["hand"]) if weapon and name == "attack" else None
-        result = animate(spec, "humanoid", action, prompt, sample=sample, accept=accept, finish=finish_for_delivery)
+        # The cleanest try that passes, as every other route takes it; the first one could shake or slide (24 December).
+        result = animate(spec, "humanoid", action, prompt, sample=sample, seeds=tuple(range(1, MODEL_TRIES + 1)), accept=accept,
+                         finish=finish_for_delivery, judge=soundest)
         clip = result["clip"]
         entry = {"prompt": prompt, "action": action, "source": result["source"], "mode": result.get("mode"),
                  "character": result.get("character"),
@@ -221,7 +235,9 @@ def studio_motion(target: Path, character_spec: Path, out: Path, *, run: Path | 
         model = None
         if run is not None:
             model = lambda s, sentence, seed: inner(s, sentence, seed, "")       # noqa: E731
-        report["requests"] = directed(spec, character, asked, out, reader=reader, reader_model=reader_model, sample=model)
+        lessons = Path(run) / "taught.json" if run is not None else None
+        taught = json.loads(lessons.read_text(encoding="utf-8")) if lessons is not None and lessons.exists() else None
+        report["requests"] = directed(spec, character, asked, out, reader=reader, reader_model=reader_model, sample=model, taught=taught)
     (out / "motion.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     return report
 
