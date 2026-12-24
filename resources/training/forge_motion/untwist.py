@@ -152,7 +152,7 @@ def limbs_turned_back(spec: ArticulationSpec, clip: MotionClip) -> tuple[MotionC
     A thigh turned 180 degrees about its length with its knee bent backwards puts every joint where the right leg puts it, so no
     picture of the skeleton shows it, but the skin is wrung and foot planting throws the knee. The dance source stores 1,235 of its
     1,247 training windows with a hinged knee this way, each such leg in all of its bent frames and none in some, and T2 learned it (36
-    of 48 dance samples). One turn for the whole clip is exact, no joint moves, and nothing jumps. A limb with bent frames of both
+    of 48 dance samples). One turn for the whole clip is exact, no joint of the limb moves, and nothing jumps. A limb with bent frames of both
     kinds is left as it is."""
     where = {joint_id: n for n, joint_id in enumerate(clip.joint_ids)}
     rotations, turned = clip.rotations.copy(), 0
@@ -172,14 +172,19 @@ def limbs_turned_back(spec: ArticulationSpec, clip: MotionClip) -> tuple[MotionC
         low, high = math.degrees(joint.lower), math.degrees(joint.upper)
         wrong = ((bend < low - WRONG_DEG) | (bend > high + WRONG_DEG)) & (-bend >= low - 1.0) & (-bend <= high + 1.0)
         right = (bend >= low) & (bend <= high) & (np.abs(bend) > WRONG_DEG)
-        if wrong.mean() <= WRONG_SHARE or right.mean() > WRONG_SHARE:
-            continue
-        turned += 1
         about_upper, about_lower = _half_turn(joint.translation), _half_turn(ends[0].translation)
         bind, end_bind = np.asarray(joint.rotation_xyzw, float), np.asarray(ends[0].rotation_xyzw, float)
         back = np.array([-1.0, -1.0, -1.0, 1.0])
-        lower = quat_multiply(quat_multiply(quat_multiply(bind * back, about_upper * back), bind), rotations[:, b])
         end = quat_multiply(quat_multiply(quat_multiply(end_bind * back, about_lower * back), end_bind), rotations[:, c])
+        if wrong.mean() <= WRONG_SHARE or right.mean() > WRONG_SHARE:
+            if _from_rest(rotations[:, c]) > 120.0 and _from_rest(end) < 60.0:       # a sound leg with its foot the wrong way round
+                rotations[:, c], turned = end, turned + 1
+            continue
+        turned += 1
+        lower = quat_multiply(quat_multiply(quat_multiply(bind * back, about_upper * back), bind), rotations[:, b])
+        # The dance source has no ankles: its feet go with the shin, so they pointed backwards, and stayed there half a turn from rest until
+        # planting ran into the ankle's limit (24 December). Such an end goes round with the shin.
+        end = min(end, rotations[:, c], key=_from_rest)
         rotations[:, a], rotations[:, b], rotations[:, c] = quat_multiply(rotations[:, a], about_upper), quat_multiply(lower, about_lower), end
     if not turned:
         return clip, 0
@@ -188,6 +193,11 @@ def limbs_turned_back(spec: ArticulationSpec, clip: MotionClip) -> tuple[MotionC
 
 
 WRONG_DEG, WRONG_SHARE = 15.0, 0.03        # a bend this far past the hinge's limit, in more than this part of the clip
+
+
+def _from_rest(turns: np.ndarray) -> float:
+    """How far a joint is from its rest over a clip, in degrees."""
+    return float(np.degrees(2.0 * np.arccos(np.abs(turns[:, 3]).clip(0.0, 1.0))).mean())
 
 
 def _half_turn(about) -> np.ndarray:

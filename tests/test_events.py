@@ -163,6 +163,22 @@ def test_a_leg_stored_half_a_turn_round_is_turned_back_and_no_joint_moves() -> N
     assert limbs_turned_back(spec, clip) == (clip, 0)
 
 
+def test_a_foot_that_points_backwards_is_turned_round_with_its_leg_or_alone() -> None:
+    """The dance source has no ankles: the foot goes with the shin. Turned back without it, its toes pointed backwards (24 December)."""
+    spec = make_rig("humanoid", seed=4)
+    clip = _bent_leg(spec)
+    foot = _joint(spec, "foot_l")
+    turned_foot = _turned_round(spec, clip).rotations[:, foot]
+    wrung = _turned_round(spec, clip)
+    wrung.rotations[:, foot] = clip.rotations[:, foot]
+    alone = MotionClip(fps=clip.fps, joint_ids=clip.joint_ids, rotations=clip.rotations.copy(), root_translation=clip.root_translation)
+    alone.rotations[:, foot] = turned_foot
+    for wrong in (wrung, alone):
+        assert np.abs(clip_world(spec, wrong) - clip_world(spec, clip)).max() > 1.0
+        right, turned = limbs_turned_back(spec, wrong)
+        assert turned == 1 and np.abs(clip_world(spec, right) - clip_world(spec, clip)).max() < 1e-6
+
+
 def _cache(tmp_path: Path, spec, clips: list[tuple[dict, MotionClip]]) -> Path:
     old = tmp_path / "old"
     old.mkdir()
