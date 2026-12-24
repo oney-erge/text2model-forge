@@ -3,6 +3,7 @@ pictures back to the surface, and what it refuses to be sure of."""
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -188,3 +189,18 @@ def test_one_failed_answer_of_the_model_server_does_not_lose_the_character(monke
     else:
         with pytest.raises(urllib.error.HTTPError):
             ask(np.zeros((8, 8, 3), np.uint8), "sword")
+
+
+def test_all_that_the_finder_imports_is_installed_with_the_motion_extra() -> None:
+    """23 December: scipy was in nobody's list, so on a fresh install the finder failed and the rig went back to the guess."""
+    import ast
+    import tomllib
+
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    listed = {re.split(r"[<>=~ \[]", name)[0].lower() for name in [*project["dependencies"], *project["optional-dependencies"]["motion"]]}
+    tree = ast.parse((root / "resources/adapters/held_item_finder.py").read_text(encoding="utf-8"))
+    used = {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+    used |= {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
+    outside = {{"PIL": "pillow"}.get(name, name) for name in used - set(sys.stdlib_module_names)}
+    assert outside and outside <= listed, outside - listed

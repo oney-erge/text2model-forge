@@ -41,6 +41,8 @@ local-ai = [
 ]
 motion = [
   "safetensors>=0.5,<1",
+  # The held-item finder carries its masks over the mesh with it (resources/adapters/held_item_finder.py).
+  "scipy>=1.13,<2",
   "torch>=2.6,<3",
   "torchvision>=0.21,<1",
   # The sentence encoders (CLIP's text side and the small reader's MiniLM), fetched from Hugging Face at first use.
