@@ -67,7 +67,7 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
             character: str | bool | None = None, character_references: tuple | None = None,
             accept: Callable[[ArticulationSpec, MotionClip], str | None] | None = None,
             finish: Callable[[ArticulationSpec, str, MotionClip], MotionClip] | None = None,
-            use_library: bool = True,
+            use_library: bool = True, ruled: bool = True,
             judge: Callable[[ArticulationSpec, str, str, list[MotionClip]], Sequence[float]] | None = None) -> dict[str, Any]:
     """The first model sample that passes the action's rule, else a library clip that does (see the module).
 
@@ -78,7 +78,10 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
 
     ``judge(spec, action, prompt, clips)`` scores clips, lower is better (the motion critic). With it every seed is tried,
     and the critic's best is taken among the samples that pass the rule, or among those no rule can read. The rule still
-    decides what may be handed over: the critic never brings back a clip the rule failed."""
+    decides what may be handed over: the critic never brings back a clip the rule failed.
+
+    ``ruled`` False: the action's rule cannot read this prompt (it fails the recordings the prompt was taught with), so a clip that
+    fails it is handed over like one no rule reads, marked unchecked."""
     tried: list[dict[str, Any]] = []
     if character is None and family == "humanoid":
         from .characters import archetype_of
@@ -105,6 +108,8 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
             versions.insert(0, ("corrected", finish(spec, action, clip)))
         for mode, candidate in versions:
             verdict = score(spec, family, action, candidate)
+            if not ruled and not verdict["pass"]:
+                verdict = {"rule": None, "pass": None}
             refused = accept(spec, candidate) if accept is not None else None
             tried.append({"source": "model", "mode": mode, "seed": s, "rule": verdict["rule"],
                           "pass": verdict["pass"], "refused": refused})

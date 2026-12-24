@@ -7,6 +7,22 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**24 December, 10:45: the product threw away what it was asked for. Fixed in code, without training (`forge_motion/said.py`).**
+
+- **Lost clips.** Asked in everyday words, a bundle made nothing for a nod, a throw, a dodge or a block: `direct.candidates` kept a clip of the model only when a rule had passed it, and
+  eleven actions have no rule (gesture, throw, dodge, block, cast, pick up, stand up, bow, dance, climb, roar). Named with `--action` the same clips were handed over. They are now
+  offered as "not checked", behind any source that is known to show the action.
+- **Lost words.** The model is taught 227 sentences about people (14 windows or more each), and the product asked for every action with one of them. The words of a step now pick the closest
+  sentence of its action (public MiniLM encoder; the side, the thing in the hand and the count may not differ). Right sentence, the action given: **92 of 96** requests written before the
+  rules existed, the plain sentence 18 of 96; 84 of 87 on the set they were built on.
+- **A second opinion for the reader.** How close a request comes to each action's taught sentences now counts beside the small reader's score: 86 of 96 actions instead of 77, 101 of the 108
+  sealed sentences about people instead of 100, joined requests for two actions read exactly 228 instead of 220 of 293. The weight (10) was set where the development sentences are flat, 8 to 20.
+  **From the plain request to the sentence asked: 162 of 183** (81 of 87 and 81 of 96; both sets were seen by the end of this step, so a fresh one is owed).
+- **A rule that cannot read a sentence no longer judges it.** A bundle's `taught.json` holds the share of each sentence's own recordings that pass the action's rule: 0 to 17% for the pushes and
+  staggers, 42% for a jump with a running start. Under half, the clip is handed over unchecked.
+- Not shown yet: that the model does what the sentence says. `t2mf-p5/said/detail_judge.py` learns from real windows which sentence of its action a clip shows (87% right on 1,230 unseen
+  windows, up to 25 sentences an action); both models are asked for all of them after the run.
+
 **24 December, 09:45: T1 told nothing passes 22 of 22 characters and now looks at every character; T2's run goes on after the second look.**
 
 - **T1 without any names** (`teacher/no_brief.py`, the product's own finder at f15113d, 77 seconds at most a character): **22 of 22**, the twelve of the deciding test and every

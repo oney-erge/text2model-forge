@@ -91,6 +91,7 @@ class SmallReader:
 
     def __init__(self, head, families: list[str], actions: list[str], embedder=embed):
         self.head, self.families, self.actions, self.embedder = head.eval(), families, actions, embedder
+        self.taught: dict = {}                                    # a bundle's taught sentences (said.py): a second opinion on the action
 
     @classmethod
     def load(cls, folder: Path, encoder: str | Path | None = None) -> "SmallReader":
@@ -109,8 +110,9 @@ class SmallReader:
         where = encoder or (beside if beside.is_dir() else saved.get("encoder"))
         return cls(head, saved["families"], saved["actions"], lambda texts: embed(texts, where))
 
-    def classify(self, family: str, texts: list[str], allowed: list[str] | None = None) -> list[tuple[str, float]]:
-        """Each text's most likely action among ``allowed`` (all, if None) and its probability."""
+    def classify(self, family: str, texts: list[str], allowed: list[str] | None = None, advised: bool = False) -> list[tuple[str, float]]:
+        """Each text's most likely action among ``allowed`` (all, if None) and its probability. ``advised``: how close the text comes to
+        a sentence each action was taught with counts too (people only; ``said.nearness``)."""
         import torch
 
         if not texts:
@@ -123,6 +125,10 @@ class SmallReader:
             if allowed is not None:
                 keep = torch.tensor([a in allowed for a in self.actions])
                 logits = logits.masked_fill(~keep, float("-inf"))
+            if advised and family == "humanoid" and self.taught.get(family):
+                from .said import SECOND_OPINION, nearness
+
+                logits = logits + SECOND_OPINION * torch.as_tensor(nearness(texts, self.taught[family], self.actions))
             chance = logits.softmax(-1)
         best = chance.argmax(-1)
         return [(self.actions[int(i)], float(chance[n, i])) for n, i in enumerate(best)]
@@ -165,7 +171,7 @@ class SmallReader:
         allowed = schema["properties"]["steps"]["items"]["properties"]["action"].get("enum")
         parts = [piece for part in split_request(text) for piece in self.pieces(family, part, allowed)]
         steps, on_the_spot = [], False
-        for part, (action, chance) in zip(parts, self.classify(family, parts, allowed)):
+        for part, (action, chance) in zip(parts, self.classify(family, parts, allowed, advised=True)):
             sides = [side.strip(" ,") for side in WHILE.split(part, maxsplit=1)]
             if len(sides) == 2 and all(sides):
                 (first, sure), (second, also_sure) = self.classify(family, sides, allowed)

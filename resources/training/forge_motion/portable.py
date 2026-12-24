@@ -59,6 +59,9 @@ def export_bundle(run: Path, out: Path, reader: Path | None = None, not_taught: 
         if own:
             shutil.copytree(Path(folder) / "encoder", place / "encoder")
         (place / "reader.json").write_text(json.dumps({k: v for k, v in saved.items() if k != "head"} | {"encoder": "encoder" if own else SENTENCES}, indent=1), encoding="utf-8")
+    from .said import lessons
+
+    (out / "taught.json").write_text(json.dumps(lessons(Path(meta["cache"])), indent=1) + "\n", encoding="utf-8")
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     return config
 
@@ -84,10 +87,12 @@ class Sampler:
         self.device = device
         self.text_cache: dict = {}
         self._reader = self._other = None
+        self.taught = json.loads((bundle / "taught.json").read_text(encoding="utf-8")) if (bundle / "taught.json").exists() else {}
         if (bundle / "reader/reader.json").exists():
             from .reader_small import SmallReader
 
             self._reader = SmallReader.load(bundle / "reader")
+            self._reader.taught = self.taught
             if (bundle / "reader/not-taught/reader.json").exists():
                 self._other = SmallReader.load(bundle / "reader/not-taught")
 
@@ -133,6 +138,10 @@ class Sampler:
             raise ValueError("this bundle has no reader: name the action with --action")
         ask = functools.partial(D.ask_ollama, model=reader_model) if reader_model else self._reader.ask
         steps = D.read_request(prompt, spec.family, ask=ask)
+        if getattr(self, "taught", None):
+            from .said import phrase
+
+            phrase(steps, spec.family, self.taught)
         made: dict = {}
 
         def sample(spec, sentence, number, *_, **__):

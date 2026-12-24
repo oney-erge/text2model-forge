@@ -59,6 +59,7 @@ STAND_IN = {"fall": "die", "jog": "run", "lie": "sleep",  # the nearest action t
             "stand_up": "get_up", "trot": "walk_forward"}                          # (the reader says "stand up"; the captured motion is called get_up)
                                                          # (an animal's sleep lies down; there is no lie recipe for one)
 STAND_IN_PENALTY = 0.5
+UNCHECKED_PENALTY = 0.5       # the model's clip of an action no rule reads: a source that is known to show it comes first
 WAY_MISSED_PENALTY = 1.0      # a clip that does the action but not in the way asked: taken only where nothing shows the way
 LOOPS = {"idle", "walk_forward", "walk_in_place", "walk_backward", "run", "jog", "strafe", "crawl", "swim", "dance", "trot", "gallop",
          "fly_flap", "glide", "slither", "eat", "sleep"}
@@ -78,6 +79,9 @@ class Step:
     speed: str = ""                           # "slow" or "fast", if said
     way: str = ""                             # a 100STYLE way of moving (ways.py: march, akimbo, ...), if said; it says more than the style
     meanwhile: str = ""                       # a second action the arms do at the same time ("wave while walking"), if said
+    words: str = ""                           # the piece of the request that asked for this step
+    sentence: str = ""                        # the taught sentence that says those words, where one is closer than the plain one (said.py)
+    ruled: bool = True                        # False where the action's rule fails the sentence's own lessons too (a stagger is no flinch)
 
 
 @dataclass
@@ -142,7 +146,12 @@ def with_way_and_speed(text: str, steps: list[Step]) -> list[Step]:
                 continue
             pairs.append((steps[named], piece))
             at = named + 1
+    pieces = [piece for piece in _PIECES.split(text) if piece]
+    if len(pieces) == len(steps) > len(pairs):                       # "he agrees, then salutes": one piece for each step, in their order
+        for step, piece in zip(steps, pieces):
+            step.words = piece
     for step, piece in pairs:
+        step.words = piece
         if step.action in SIDED:
             step.direction = one_of(_LEFT, _RIGHT, ("left", "right"), piece)
         step.speed = one_of(_SLOW, _FAST, ("slow", "fast"), piece)
@@ -408,6 +417,7 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
         shows = (lambda r: way_of_caption(r["caption"]) == step.way) if step.way else (lambda r: not adverb or adverb in r["caption"])
         pool = [r for r in captured_rows() if r["action"] == step.action and shows(r)
                 and not (travels and " in place" in r["caption"])]          # a run asked for goes somewhere
+        pool = [r for r in pool if step.sentence and r["caption"] == step.sentence] or pool      # recordings of the very sentence, where there are some
         tried = 0
         for k in rng.permutation(len(pool))[:4 * per_source]:
             row = pool[int(k)]
@@ -417,23 +427,30 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
                 moved, _ = retarget_window(source, clip, spec, by_leg=True)
             except Exception:  # noqa: BLE001
                 continue
-            if moved is not None and rule_ok(moved):
+            said = bool(step.sentence) and row["caption"] == step.sentence
+            if moved is not None and ((said and not step.ruled) or rule_ok(moved)):
                 held = 0.4 if step.holding and step.action in WEAPON_ACTIONS else 0.0
                 extra = 0.15 if step.style == "neutral" and not step.way and ("," in row["caption"] or way_of_caption(row["caption"])) else 0.0       # a manner nobody asked for
                 out.append(Candidate(moved, {"source": "capture", "caption": row["caption"], "credit": row["credit"], "licence": row["licence"],
-                                             **({"way_shown": True} if step.way else {})},
-                                     held + extra))
+                                             **({"way_shown": True} if step.way or said else {})},
+                                     held + (0.0 if said else extra)))
                 if sum(c.how["source"] == "capture" for c in out) >= per_source:
                     break
     if sample is not None:
         ask, sample = sample, lambda spec, sentence, seed: as_asked(family, step.action, ask(spec, sentence, seed))
-        got = animate(spec, family, step.action, known_sentence(family, step.action, step.style, step.direction, step.holding, step.way), sample=sample,
-                      seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False,
-                      judge=critic or soundest)                       # the try with the fewest measured faults, not the first
-        if got["clip"] is not None and got.get("checked"):
-            out.append(Candidate(got["clip"], {"source": "model", "seed": got.get("seed"), "credit": "Text2Model Forge T2",
-                                                **({"way_shown": "asked"} if step.way else {})}, 0.1))        # asked of the model, not checked by a rule
-    if step.way:
+        plain = known_sentence(family, step.action, step.style, step.direction, step.holding, step.way)
+        for sentence, ruled in ([(step.sentence, step.ruled)] if step.sentence else []) + [(plain, True)]:
+            got = animate(spec, family, step.action, sentence, sample=sample, ruled=ruled,
+                          seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False,
+                          judge=critic or soundest)                   # the try with the fewest measured faults, not the first
+            if got["clip"] is None:
+                continue                                              # no try of the closer sentence passed: the plain one is asked
+            # Until 24 December a clip no rule could read was thrown away here, so a bundle made no nod, throw, dodge or block at all.
+            shown = {"way_shown": "asked"} if step.way or sentence == step.sentence else {}      # asked of the model, not checked by a rule
+            out.append(Candidate(got["clip"], {"source": "model", "seed": got.get("seed"), "sentence": sentence, "checked": bool(got.get("checked")),
+                                                "credit": "Text2Model Forge T2", **shown}, 0.1 if got.get("checked") else UNCHECKED_PENALTY))
+            break
+    if step.way or step.sentence:
         for option in out:
             if not option.how.get("way_shown"):
                 option.how["way_shown"] = False
@@ -603,8 +620,9 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
                 step = replace(step, times=max(step.times, need))
         for action, extra in ((step.action, 0.0), (STAND_IN.get(step.action), STAND_IN_PENALTY)):
             if action:                       # the stand-in competes: a clean death beats a fall that spins as it drops
-                for option in candidates(spec, Step(action, step.times, step.holding, step.style, step.direction, way=step.way), references=references, rng=rng,
-                                         on_rig=on_rig, sample=sample, critic=critic, captured=captured):
+                said = {"sentence": step.sentence, "ruled": step.ruled} if action == step.action else {}
+                for option in candidates(spec, Step(action, step.times, step.holding, step.style, step.direction, way=step.way, **said),
+                                         references=references, rng=rng, on_rig=on_rig, sample=sample, critic=critic, captured=captured):
                     option.penalty += extra
                     option.how["shows"] = action
                     option = the_way_asked(spec, step, option)
@@ -634,6 +652,7 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
                           if step.meanwhile else {}),
                        **({"direction": step.direction, "right_way": best.how.get("way") == step.direction} if step.direction else {}),
                        **({"speed": step.speed} if step.speed else {}), **({"way_asked": step.way} if step.way else {}),
+                       **({"sentence_asked": step.sentence} if step.sentence else {}),
                        "seconds": round(sum(p.frames for p in pieces) / best.clip.fps, 2), "choices": len(options), "cost": round(cost, 3),
                        "smooth_alone": bool(own_smooth), "glitch_free_alone": bool(own_clean),
                        "joins_smooth": not any(seam_rough(spec, x, y, step.action) for x, y in joins), **best.how})
@@ -674,10 +693,17 @@ def main() -> None:
     if args.reader_model:
         from .reader_small import SmallReader
 
-        ask = SmallReader.load(args.reader_model).ask
+        reader = SmallReader.load(args.reader_model)
+        if args.run and (args.run / "taught.json").exists():
+            reader.taught = json.loads((args.run / "taught.json").read_text(encoding="utf-8"))
+        ask = reader.ask
     else:
         ask = lambda s, u, schema: ask_ollama(s, u, schema, cpu=args.reader_cpu)          # noqa: E731
     steps = read_request(args.request, spec.family, holding=tuple(i for i in args.holding.split(",") if i), ask=ask)
+    if args.run and (args.run / "taught.json").exists():             # a bundle knows which sentences its model was taught
+        from .said import phrase
+
+        phrase(steps, spec.family, json.loads((args.run / "taught.json").read_text(encoding="utf-8")))
     read_s = time.monotonic() - began
     sample = None
     if args.run:

@@ -188,9 +188,13 @@ def test_an_encoder_that_was_trained_along_comes_with_the_reader_and_goes_into_t
     (reader / "encoder/config.json").write_text("{}", encoding="utf-8")
     (run / "cache").mkdir(parents=True)
     (run / "cache" / portable_stats()).write_bytes(b"stats")
+    taught = [{"family": "quadruped", "action": "bite", "caption": "A four-legged animal bites.", "split": "train", "skeleton": 0, "file": "x"}] * 14
+    (run / "cache/index.json").write_text(json.dumps({"clips": taught, "skeletons": [{"file": "s"}]}), encoding="utf-8")
     (run / "meta.json").write_text(json.dumps({"kind": "t2", "cache": str(run / "cache")}), encoding="utf-8")
     torch.save({"step": 1, "ema": {"weight": torch.zeros(2)}}, run / "best.pt")
     portable.export_bundle(run, tmp_path / "bundle", reader, plain)
+    # 24 December: the sentences the model was taught go along, for the words of a request to choose from.
+    assert json.loads((tmp_path / "bundle/taught.json").read_text(encoding="utf-8")) == {"quadruped": {"bite": {"A four-legged animal bites.": None}}}
 
     asked: list[str] = []
     monkeypatch.setattr(R, "embed", lambda texts, where=None: asked.append(str(where)) or fake_embed(texts))
