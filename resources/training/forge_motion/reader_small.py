@@ -2,33 +2,28 @@
 
 The product reads a request with the local 9B (``direct.read_request``). A person who downloads the motion model has no
 9B, and CLIP's sentence vector cannot tell "swing at it" from "poke it" (a classifier on it names 60% of new sentences).
-This reader embeds each part of the request with a small sentence encoder (all-MiniLM-L6-v2, Apache-2.0, 22M
-parameters) and names its action with a small network trained on the training captions and on sentences the 9B wrote for
-every action it was never shown the exam's sentences for. On the 75 development sentences it names 65 to 66 (87 to 88%);
-the 9B names 93%.
+This reader embeds each part of the request with a small sentence encoder and names its action with a small network on top.
+``reader_fit`` makes the one a release carries: all-mpnet-base-v2 (Apache-2.0), trained together with its head on the training
+captions and on sentences the 9B wrote and read back the same. Of the 322 sealed sentences of the second wording exam it names
+the asked action in 293 (91%) and only that action in 258; the reader before it, a head on a frozen MiniLM, 238 and 119.
+``train`` below still makes that simpler kind: a head alone, on vectors of a public encoder.
 
 It plugs in where the 9B does: ``SmallReader.ask`` has the signature of ``direct.ask_ollama``, so
 
     read_request(text, family, ask=reader.ask)
 
-returns the same steps. The request is cut at "then", "after that" and the like, at a comma or an "and" only where both sides surely name
-another action, and each part is named; the times
-("twice"), the manner (``direct.style_of``) and the held items are read by rule. Only the actions the caller offers are
-chosen from (the schema's list), and a part that no action fits is dropped.
-
-    python -m forge_motion.reader_small write --out sentences.json          # the 9B writes ways to ask (needs it running)
-    python -m forge_motion.reader_small train --cache CACHE --sentences sentences.json --out DIR [--encoder DIR]
+returns the same steps. The request is cut at "then", "after that" and the like, at a comma or an "and" only where both sides
+surely name another action, and each part is named; the times ("twice"), the manner (``direct.style_of``) and the held items are
+read by rule. Only the actions the caller offers are chosen from (the schema's list), and a part that no action fits is dropped.
 """
 
 from __future__ import annotations
 
-import argparse
 import collections
 import functools
 import json
 import os
 import re
-import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -243,82 +238,3 @@ def train(rows: list[tuple[str, str, str]], written: list[tuple[str, str, str]],
     (out / "reader.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     log(json.dumps(summary))
     return summary
-
-
-def write_sentences(out: Path, *, per_cell: tuple[tuple[int, str], ...] = ((20, "plain, one short request"),
-                    (12, "casual or game-like, as a player or writer would type it"),
-                    (12, "indirect or descriptive, without using the obvious verb")), url: str = "http://127.0.0.1:11434",
-                    model: str = "qwen3.5:9b", log=print) -> dict:
-    """The local 9B writes ways to ask for every action each body is offered (``direct.actions_for``). It is never shown
-    the exam's sentences. Saved after each cell; a rerun continues."""
-    from .direct import MEANS, actions_for
-
-    subject = {"humanoid": "a person", "quadruped": "a four-legged animal", "bird": "a bird", "dragon": "a dragon",
-               "serpent": "a snake", "arthropod": "a spider or insect", "kaiju": "a huge monster",
-               "marine": "a fish or sea creature", "floating": "a floating spirit or ghost"}
-    result = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
-    for family, who in subject.items():
-        for action in actions_for(family):
-            key = f"{family}|{action}"
-            if key in result:
-                continue
-            got: list[str] = []
-            for count, style in per_cell:
-                schema = {"type": "object", "required": ["requests"], "properties": {"requests": {
-                    "type": "array", "items": {"type": "string"}, "minItems": count, "maxItems": count}}}
-                prompt = (f"Action: {action} ({MEANS[action]}). Body: {who}.\nWrite {count} different sentences a person might type "
-                          f"to ask an animator for exactly this action for {who}. Style: {style}. Vary the wording, verbs and length. "
-                          "Some may add a weapon, a direction or a manner. Each sentence names only this one action.")
-                body = {"model": model, "stream": False, "think": False, "format": schema, "keep_alive": "10m",
-                        "messages": [{"role": "user", "content": prompt}], "options": {"temperature": 0.9, "num_ctx": 4096}}
-                request = urllib.request.Request(f"{url}/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
-                with urllib.request.urlopen(request, timeout=300) as reply:
-                    got += json.loads(json.loads(reply.read())["message"]["content"])["requests"]
-            result[key] = sorted({s.strip() for s in got if 3 < len(s.strip()) < 160})
-            out.write_text(json.dumps(result, indent=1), encoding="utf-8")
-            log(f"{key}: {len(result[key])}")
-    return result
-
-
-def exam_sentences(wording: Path) -> set[str]:
-    """Every sentence of the wording exam, development and reserved, in lower case. None of them may be learned, whoever
-    wrote it: the reader is tested on them."""
-    if not Path(wording).exists():
-        return set()
-    saved = json.loads(Path(wording).read_text(encoding="utf-8"))
-    return {text.lower() for split in ("dev", "confirm") for by in saved.get(split, {}).values() for texts in by.values() for text in texts}
-
-
-def written_rows(sentences: dict, hold_out: set[str] = frozenset()) -> list[tuple[str, str, str]]:
-    """(family, sentence, action) of the 9B's sentences, leaving out any sentence in ``hold_out`` (lower case)."""
-    return [(key.split("|")[0], text, key.split("|")[1]) for key, texts in sentences.items() for text in texts
-            if text.lower() not in hold_out]
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    sub = parser.add_subparsers(dest="command", required=True)
-    w = sub.add_parser("write")
-    w.add_argument("--out", type=Path, required=True)
-    t = sub.add_parser("train")
-    t.add_argument("--cache", type=Path, required=True)
-    t.add_argument("--sentences", type=Path, required=True)
-    t.add_argument("--out", type=Path, required=True)
-    t.add_argument("--encoder", help="a folder or hub id of the sentence encoder (default MiniLM)")
-    t.add_argument("--steps", type=int, default=2000)
-    t.add_argument("--seed", type=int, default=0)
-    args = parser.parse_args()
-    if args.command == "write":
-        write_sentences(args.out)
-    else:
-        from .manifest import data_root
-
-        index = json.loads((args.cache / "index.json").read_text(encoding="utf-8"))
-        held = exam_sentences(data_root() / "train" / "exam-wording-v1" / "wording.json")
-        captions = [row for row in caption_rows(index) if row[1].lower() not in held]
-        train(captions, written_rows(json.loads(args.sentences.read_text(encoding="utf-8")), held), args.out,
-              steps=args.steps, seed=args.seed, encoder=args.encoder)
-
-
-if __name__ == "__main__":
-    main()

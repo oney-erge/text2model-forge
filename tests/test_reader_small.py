@@ -86,14 +86,13 @@ def test_a_part_no_action_fits_is_dropped_and_a_request_of_nothing_still_gets_it
 def test_sentences_written_by_the_model_teach_what_the_captions_do_not(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(R, "embed", fake_embed)
     plain = _reader(tmp_path / "plain")
-    written = R.written_rows({"humanoid|block": ["hold your ground against the strike", "defend yourself from the blow"],
-                              "humanoid|walk_forward": ["amble over there"]})
+    written = [("humanoid", "hold your ground against the strike", "block"), ("humanoid", "defend yourself from the blow", "block"),
+               ("humanoid", "amble over there", "walk_forward")]
     taught = _reader(tmp_path / "taught", written)
     ask = "Body: humanoid. Request: "
     schema = {"properties": {"steps": {"items": {"properties": {"action": {"enum": ["block", "walk_forward", "attack_strike"]}}}}}}
     assert taught.ask("", ask + "defend yourself", schema)["steps"][0]["action"] == "block"
     assert taught.ask("", ask + "amble", schema)["steps"][0]["action"] == "walk_forward"
-    assert R.written_rows({"humanoid|block": ["Defend Yourself", "other"]}, {"defend yourself"}) == [("humanoid", "other", "block")]
     saved = tmp_path / "taught" / "reader.pt"
     assert saved.is_file() and (tmp_path / "taught" / "reader.json").is_file()
     assert plain.head is not taught.head
@@ -111,17 +110,6 @@ def test_caption_rows_keep_only_sentences_that_name_one_action_and_use_training_
     assert ("humanoid", "A person walks in place.", "walk_in_place") in rows        # the form the reader offers
     assert not any(text == "A person does a thing." for _, text, _ in rows)       # two actions share it: left out
     assert not any(action == "kick" for _, _, action in rows)                      # validation is never read
-
-
-def test_the_exams_sentences_are_held_out_of_what_the_reader_learns(tmp_path) -> None:
-    wording = tmp_path / "wording.json"
-    wording.write_text(json.dumps({"version": "v1", "dev": {"humanoid": {"jump": ["Leave The Ground."]}},
-                                   "confirm": {"humanoid": {"turn": ["Pivot on one heel."]}}}), encoding="utf-8")
-    held = R.exam_sentences(wording)
-    assert held == {"leave the ground.", "pivot on one heel."}
-    rows = R.written_rows({"humanoid|jump": ["leave the ground.", "hop up"], "humanoid|turn": ["Pivot on one heel."]}, held)
-    assert rows == [("humanoid", "hop up", "jump")]
-    assert R.exam_sentences(tmp_path / "missing.json") == set()
 
 
 def test_and_cuts_a_request_only_where_its_two_sides_name_different_actions(tmp_path, monkeypatch) -> None:

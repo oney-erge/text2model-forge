@@ -176,7 +176,7 @@ def main() -> None:
     parser.add_argument("--rigs", nargs="+")
     parser.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3])
     parser.add_argument("--cfg", type=float, default=3.0, help="guidance strength of the sampler (3 is the usual)")
-    parser.add_argument("--reader-model", type=Path, help="a folder made by reader_small train: read the sentences with it, not the 9B")
+    parser.add_argument("--reader-model", type=Path, help="a folder made by reader_fit: read the sentences with it, not the 9B")
     parser.add_argument("--reader", action="store_true",
                         help="send each sentence through the local 9B reader first, as the product does")
     args = parser.parse_args()

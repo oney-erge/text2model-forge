@@ -662,7 +662,7 @@ def main() -> None:
     parser.add_argument("--run", type=Path, help="a trained model's run folder")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--reader-cpu", action="store_true", help="run the language model on the CPU")
-    parser.add_argument("--reader-model", type=Path, help="a folder made by reader_small train: read the request without the 9B")
+    parser.add_argument("--reader-model", type=Path, help="a folder made by reader_fit: read the request without the 9B")
     parser.add_argument("--critic", type=Path, help="a motion critic's run folder: it chooses among the model's tries")
     args = parser.parse_args()
     from .make_motion import load_rig, model_sampler
