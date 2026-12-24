@@ -163,3 +163,57 @@ def test_two_things_at_once_are_one_step_with_a_second_action_where_both_sides_n
     assert [(s["action"], s.get("meanwhile")) for s in both] == [("wave", "walk_forward")]
     one = reader.ask("", "Body: humanoid. Request: walk ahead while it rains", schema)["steps"]
     assert [(s["action"], s.get("meanwhile")) for s in one] == [("walk_forward", None)]               # a side that names no action adds none
+
+
+def test_an_encoder_that_was_trained_along_comes_with_the_reader_and_goes_into_the_bundle(tmp_path, monkeypatch) -> None:
+    """23 December: the encoder is trained together with the head. The public encoder's vectors mean nothing to such a head."""
+    import torch
+    from forge_motion import portable
+
+    run, reader, plain = tmp_path / "run", tmp_path / "reader", tmp_path / "plain"
+    R.train(ROWS, [], reader, steps=5, embedder=fake_embed, log=lambda _: None)
+    R.train(ROWS, [], plain, steps=5, embedder=fake_embed, log=lambda _: None)
+    (reader / "encoder").mkdir()
+    (reader / "encoder/config.json").write_text("{}", encoding="utf-8")
+    (run / "cache").mkdir(parents=True)
+    (run / "cache" / portable_stats()).write_bytes(b"stats")
+    (run / "meta.json").write_text(json.dumps({"kind": "t2", "cache": str(run / "cache")}), encoding="utf-8")
+    torch.save({"step": 1, "ema": {"weight": torch.zeros(2)}}, run / "best.pt")
+    portable.export_bundle(run, tmp_path / "bundle", reader, plain)
+
+    asked: list[str] = []
+    monkeypatch.setattr(R, "embed", lambda texts, where=None: asked.append(str(where)) or fake_embed(texts))
+    for folder in (reader, tmp_path / "bundle/reader", tmp_path / "bundle/reader/not-taught"):
+        R.SmallReader.load(folder).classify("humanoid", ["swing"])
+    assert asked == [str(reader / "encoder"), str(tmp_path / "bundle/reader/encoder"), portable.SENTENCES]
+    assert (tmp_path / "bundle/reader/encoder/config.json").is_file() and not (tmp_path / "bundle/reader/not-taught/encoder").exists()
+
+
+def portable_stats() -> str:
+    from forge_motion.data import stats_file
+
+    return stats_file("world")
+
+
+def test_a_half_precision_encoder_is_read_in_full(tmp_path) -> None:
+    transformers = pytest.importorskip("transformers")
+    import torch
+
+    config = transformers.BertConfig(vocab_size=30, hidden_size=16, num_hidden_layers=1, num_attention_heads=2, intermediate_size=16)
+    transformers.BertModel(config).half().save_pretrained(tmp_path)
+    (tmp_path / "vocab.txt").write_text("\n".join(["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "swing", "it"]), encoding="utf-8")
+    transformers.BertTokenizer(str(tmp_path / "vocab.txt")).save_pretrained(tmp_path)
+    assert next(R._encoder(str(tmp_path))[1].parameters()).dtype == torch.float32
+    assert R.embed(["swing it", "it"], tmp_path).dtype == np.float32
+
+
+@pytest.mark.parametrize(("theirs", "then"), [(None, "NO"), ("YES", "YES")])
+def test_no_routine_is_fetched_from_the_internet_unless_a_person_wants_it(theirs, then) -> None:
+    """23 December: transformers 5 asked its server for replacement routines at every change between training and use, and its limit ended a run."""
+    import os
+    import subprocess
+
+    env = {k: v for k, v in os.environ.items() if k != "USE_HUB_KERNELS"} | ({"USE_HUB_KERNELS": theirs} if theirs else {})
+    env["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).resolve().parents[1] / "resources" / "training"), env.get("PYTHONPATH", "")])
+    said = subprocess.run([sys.executable, "-c", "import forge_motion, os; print(os.environ['USE_HUB_KERNELS'])"], env=env, capture_output=True, text=True, timeout=60)
+    assert said.stdout.strip() == then, said.stderr

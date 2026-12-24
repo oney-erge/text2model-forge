@@ -48,16 +48,17 @@ def export_bundle(run: Path, out: Path, reader: Path | None = None, not_taught: 
     out.mkdir(parents=True, exist_ok=True)
     save_file({name: tensor.contiguous() for name, tensor in state["ema"].items()}, out / "model.safetensors")
     shutil.copyfile(Path(meta["cache"]) / stats, out / stats)
-    if reader is not None:                                 # the small reader: everyday words to the actions T2 was taught
-        saved = torch.load(Path(reader) / "reader.pt", map_location="cpu", weights_only=True)
-        (out / "reader").mkdir()
-        save_file({name: tensor.contiguous() for name, tensor in saved["head"].items()}, out / "reader/reader.safetensors")
-        (out / "reader/reader.json").write_text(json.dumps({k: v for k, v in saved.items() if k != "head"} | {"encoder": SENTENCES}, indent=1), encoding="utf-8")
-        if not_taught is not None:                         # a second reader that knows what nobody taught: it only tells the person
-            saved = torch.load(Path(not_taught) / "reader.pt", map_location="cpu", weights_only=True)
-            (out / "reader/not-taught").mkdir()
-            save_file({name: tensor.contiguous() for name, tensor in saved["head"].items()}, out / "reader/not-taught/reader.safetensors")
-            (out / "reader/not-taught/reader.json").write_text(json.dumps({k: v for k, v in saved.items() if k != "head"} | {"encoder": SENTENCES}, indent=1), encoding="utf-8")
+    # The small reader: everyday words to the actions T2 was taught; and a second one that knows what nobody taught: it only tells the person.
+    for folder, place in ((reader, out / "reader"), (not_taught if reader is not None else None, out / "reader/not-taught")):
+        if folder is None:
+            continue
+        saved = torch.load(Path(folder) / "reader.pt", map_location="cpu", weights_only=True)
+        place.mkdir()
+        save_file({name: tensor.contiguous() for name, tensor in saved["head"].items()}, place / "reader.safetensors")
+        own = (Path(folder) / "encoder").is_dir()          # a sentence encoder that was trained along goes with it; else the public one is used
+        if own:
+            shutil.copytree(Path(folder) / "encoder", place / "encoder")
+        (place / "reader.json").write_text(json.dumps({k: v for k, v in saved.items() if k != "head"} | {"encoder": "encoder" if own else SENTENCES}, indent=1), encoding="utf-8")
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     return config
 

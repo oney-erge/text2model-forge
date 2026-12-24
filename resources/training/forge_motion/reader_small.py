@@ -70,7 +70,7 @@ def _encoder(where: str):
     """The tokenizer and encoder, loaded once: loading them again for every request took longer than reading it."""
     from transformers import AutoModel, AutoTokenizer
 
-    return AutoTokenizer.from_pretrained(where), AutoModel.from_pretrained(where).eval()
+    return AutoTokenizer.from_pretrained(where), AutoModel.from_pretrained(where).eval().float()      # a bundle keeps it in half precision
 
 
 def embed(texts: list[str], encoder: str | Path | None = None) -> np.ndarray:
@@ -106,7 +106,8 @@ class SmallReader:
             saved = torch.load(Path(folder) / "reader.pt", map_location="cpu", weights_only=True)
         head = make_head(saved["inputs"], len(saved["actions"]))
         head.load_state_dict(saved["head"])
-        where = encoder or saved.get("encoder")
+        beside = Path(folder) / "encoder"                         # an encoder that was trained along comes with the reader
+        where = encoder or (beside if beside.is_dir() else saved.get("encoder"))
         return cls(head, saved["families"], saved["actions"], lambda texts: embed(texts, where))
 
     def classify(self, family: str, texts: list[str], allowed: list[str] | None = None) -> list[tuple[str, float]]:
