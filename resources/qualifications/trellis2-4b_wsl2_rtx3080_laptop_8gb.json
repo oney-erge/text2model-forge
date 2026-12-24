@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "candidate_id": "trellis2-4b",
+  "worker_id": "trellis2.4b",
+  "source_revision": "75fbf0183001ed9876c8dbb35de6b68552ee08bd",
+  "weights_revision": "af44b45f2e35a493886929c6d786e563ec68364d",
+  "code_license": "MIT",
+  "weights_license": "MIT (microsoft/TRELLIS.2-4B); image encoder facebook/dinov3-vitl16-pretrain-lvd1689m is gated by Meta, revision ea8dc2863c51be0a264bab82070e3e8836b02d51, access granted to the owner",
+  "tested_at": "2026-12-23T22:25:00-06:00",
+  "host_gpu": "NVIDIA GeForce RTX 3080 Laptop GPU, 8 GB",
+  "environment": {
+    "distro": "WSL2 Ubuntu-24.04",
+    "cuda_toolkit": "12.4",
+    "python": "3.10.22",
+    "torch": "2.6.0+cu124",
+    "torchvision": "0.21.0+cu124",
+    "transformers": "5.13.1",
+    "flash_attn": "2.7.4.post1",
+    "nvdiffrast": "0.4.0 (253ac4f)",
+    "nvdiffrec_render": "0.0.0 (b296927)",
+    "cumesh": "0.0.1 (12289e1)",
+    "flex_gemm": "1.0.0 (6dd94a8)",
+    "o_voxel": "0.0.1"
+  },
+  "weight_sha256": {
+    "facebook/dinov3-vitl16-pretrain-lvd1689m/model.safetensors": "dcb2e45127cccbf1601e5f42fef165eea275c8e5213197e8dcf3f48822718179"
+  },
+  "status": "partial",
+  "observed": {
+    "input_contract": "tests/fixtures/concepts/short_biped_fixture_rgba_v1.png, RGBA with its own alpha",
+    "pipeline_type": "512",
+    "seed": 42,
+    "decimation_target": 1000000,
+    "texture_size": 4096,
+    "remesh": true,
+    "staged": true,
+    "gpu_bound_gb": 6.73,
+    "torch_cap_gib": 5.23,
+    "worker_elapsed_seconds": 319.983,
+    "peak_vram_bytes": 3122620416,
+    "host_gpu_used_before_gb": 0.343,
+    "host_gpu_peak_used_gb": 5.361,
+    "vertices": 739590,
+    "vertices_after_merge_vertices": 471975,
+    "faces": 957766,
+    "connected_surface_components_after_merge_vertices": 168,
+    "watertight": false,
+    "glb_sha256": "69615738a5cdd1f50e77a2bc8a6ed77ecf6afb507c9671396f40b9edf7a8b168",
+    "glb_file_size_bytes": 65435144,
+    "looked_at": "Points of the surface drawn from the front, the side, the back and close to the head: one whole figure with its paint all the way round. No hole and no loose piece was seen."
+  },
+  "excluded_dependencies": [
+    "briaai/RMBG-2.0: gated, non-commercial; never downloaded or constructed, see trellis2-4b_wsl2_rtx5090.json"
+  ],
+  "known_risks": [
+    "One run of one figure at pipeline_type 512. 1024, 1024_cascade and 1536_cascade have not been run on this card: a run at 1024 was stopped by the owner while its weights were loading.",
+    "The peak of each stage is missing. The worker did not watch its stages when only a bound asked for it, which this run brought to light and which is fixed since.",
+    "The card also ran the desktop and other programs during the measurement, so the time is an upper bound.",
+    "The figure was made through run-worker and not through program sculpt.",
+    "Not compared with the same figure from a larger card."
+  ]
+}

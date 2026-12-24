@@ -73,6 +73,8 @@ GIB = 1024 ** 3
 # A 4B model can hold both a half-precision checkpoint and the module
 # receiving its weights. Check the host before each load, including WSL.
 HOST_RAM_FLOOR_GIB = 16
+# A staged job holds one part of the model, of 2.6 GB at most, or two in a cascade, and reads one more beside them.
+STAGED_HOST_RAM_FLOOR_GIB = 8
 BOUND_ENV = "TEXT2MODEL_FORGE_GPU_BOUND_GB"
 # CUDA's own context, the sparse kernels, the mesh tools and the baking allocate beside PyTorch.
 OUTSIDE_GIB = 1.5
@@ -108,6 +110,15 @@ def _host_ram_gib():
         if line.startswith("MemAvailable:"):
             return int(line.split()[1]) / 1024**2
     raise RuntimeError("Cannot determine available host RAM")
+
+
+def _peak_process_ram():
+    """The most memory of the computer this process held, where the system says it."""
+    try:
+        import resource
+    except ImportError:
+        return None
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
 
 
 def _check_stop(directory):
@@ -153,8 +164,6 @@ class _MemoryBudget:
         self.cap = params.get("torch_cap_gib")
         self.reserve = params.get("reserve_gib", 0)
         requested_margin = request.get("gpu_safety_margin_gb", 0.75)
-        self.managed = bool(self.guard or self.staged or self.cap is not None)
-        self.min_host_ram = max(HOST_RAM_FLOOR_GIB, policy.get("warn_ram_free_gib", 0))
         self.host_min_seen = None
         self.host_smi = None
         if self.cap is None and "reserve_gib" in params:
@@ -178,6 +187,10 @@ class _MemoryBudget:
                 raise ValueError(f"{BOUND_ENV} must be more than the {self.outside} GiB taken beside PyTorch")
             self.staged = True
             self.cap = min(self.cap or math.inf, self.bound - self.outside)
+        # A job with a guard, a limit or a bound is watched between its stages. A bound sets both of the others.
+        self.managed = bool(self.guard or self.staged or self.cap is not None)
+        floor = STAGED_HOST_RAM_FLOOR_GIB if self.staged else HOST_RAM_FLOOR_GIB
+        self.min_host_ram = max(floor, policy.get("warn_ram_free_gib", 0))
         self.max_job = policy.get("max_job_gib", math.inf)
         self.min_job = policy.get("min_job_gib", 0)
         if self.cap is not None and not self.min_job <= self.cap <= self.max_job:
@@ -224,10 +237,14 @@ class _MemoryBudget:
             # CUDA in WSL can report nearly the whole GPU as free even when
             # Windows is training. Take the smallest reading for safety if
             # host and guest use different GPU ordering.
-            rows = subprocess.check_output(
-                [self.host_smi, "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-                text=True, timeout=10,
-            )
+            try:
+                rows = subprocess.check_output(
+                    [self.host_smi, "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                    text=True, timeout=10,
+                )
+            except subprocess.CalledProcessError as error:
+                # The tool says what is wrong on its standard output, and an exit code alone does not.
+                raise RuntimeError(f"{self.host_smi} could not read the card: {(error.output or '').strip() or error}") from None
             free = min(free, min(int(row) for row in rows.splitlines() if row.strip()) * 1024 ** 2)
         return free, total
 
@@ -533,6 +550,7 @@ def _run(request: dict) -> tuple[Path, dict]:
         diagnostics.update({f"peak_bytes.{name}": peak for name, peak in budget.peaks.items()})
         diagnostics["min_sampled_host_ram_gib"] = budget.host_min_seen
         diagnostics["host_ram_floor_gib"] = budget.min_host_ram
+        diagnostics["peak_process_ram_bytes"] = _peak_process_ram()
         diagnostics["guard_active"] = budget.guard is not None
     if budget.bound is not None:
         diagnostics.update(gpu_bound_gb=budget.bound, outside_gib=budget.outside)

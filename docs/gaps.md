@@ -570,13 +570,14 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ### G57. A card smaller than the model was refused before it could try
 
-**Status: Closed in tests with a stand-in. Not yet run on a small card.**
+**Status: Closed. `512` runs on a card with 8 GB. The finer settings are not measured.**
 
 - **Seen:** `sculpt` with TRELLIS.2 ended with "GPU admission denied" on a card with 8 GB. The worker's need is listed as 24 GB.
 - **Cause:** that number is an estimate for the whole model at its finest detail, and the admission knew no other. The model is five networks of 2.6 GB and two decoders, and only one has to be on the card at a time. The worker could do that, and `sculpt` never asked for it.
 - **Done:** a worker's manifest can name the least it runs in. The admission then admits a job for what is free, tells the worker that bound, and the worker holds one part on the card at a time, limits PyTorch, reports the peak of every stage and confirms the bound. An answer that does not confirm it is refused. The readings of the whole card are added to every answer. Design: [a model larger than the card](design/small-cards.md). Code: `admit_gpu_job` in `gpu.py`, `WorkerManager.run`, `_measured` in `external_worker.py`, `_MemoryBudget` in `trellis2_worker.py`.
-- **Checked:** with stand-ins only. Workers without the new field are admitted exactly as before.
-- **Still open:** no run on a card below 24 GB. Which `detail` fits on 8 GB is not known: `512` is likely, `1024` and above need decoders that work in tiles, which are not built. Under Windows the driver may page into the memory of the computer instead of failing, which shows as a warning and a very long run.
+- **Checked:** on an RTX 3080 Laptop with 8 GB, one figure at `512` in 320 seconds. The whole card stood at 5.4 GiB at its highest, inside the 6.7 GiB it was admitted for. While another program held the card, the job was refused with the reason. Workers without the new field are admitted exactly as before.
+- **Found on the way and fixed:** a job with a bound did not watch its stages, it asked for as much memory of the computer as the whole model, and `nvidia-smi.exe` could not start from a worker, because its environment did not say where Windows keeps its programs. Tests: `test_a_bound_alone_makes_the_worker_watch_its_stages`, `test_a_worker_knows_where_windows_keeps_its_programs`.
+- **Still open:** whether `1024` and above fit on 8 GB. If not, they need decoders that work in tiles, which are not built. Under Windows the driver may page into the memory of the computer instead of failing, which shows as a warning and a very long run.
 
 ### G23. Two tests only passed on one machine
 

@@ -62,6 +62,12 @@ class WorkerManager:
             "PATHEXT",
             "SYSTEMROOT",
             "WINDIR",
+            # Where Windows keeps its programs and their data. Its own tools need them: without ProgramFiles
+            # nvidia-smi.exe answers "Failed to initialize NVML", also when a worker in WSL calls it.
+            "SYSTEMDRIVE",
+            "PROGRAMFILES",
+            "PROGRAMW6432",
+            "PROGRAMDATA",
             "TEMP",
             "TMP",
             "TMPDIR",

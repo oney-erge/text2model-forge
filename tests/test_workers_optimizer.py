@@ -373,3 +373,25 @@ def test_only_the_admission_tells_a_worker_its_bound(tmp_path, monkeypatch, free
     assert seen.get(BOUND_ENV) == bound and BOUND_ENV not in os.environ
     assert result.gpu_bound_gb == (float(bound) if bound else None)
     assert result.gpu_admission_required_gb == (float(bound) if bound else 24)
+
+
+def test_a_worker_knows_where_windows_keeps_its_programs(tmp_path, monkeypatch) -> None:
+    """Found on the first run of a worker in WSL that asked Windows for the memory of the card: nvidia-smi.exe
+    could not start its library, because the worker's environment did not say where the programs are."""
+    seen = {}
+
+    class Process:
+        returncode = 0
+
+        def __init__(self, command, env, **kwargs):
+            seen.update(env)
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setenv("ProgramFiles", "C:/Program Files")
+    monkeypatch.setenv("SECRET_OF_THE_OWNER", "x")
+    monkeypatch.setattr("text2model_forge.workers.subprocess.Popen", Process)
+    WorkerManager(tmp_path).run(WorkerJob(job_id="where", run_id="run", worker_id="worker", command=["worker"], cwd=str(tmp_path)))
+    passed = {name.upper(): value for name, value in seen.items()}
+    assert passed["PROGRAMFILES"] == "C:/Program Files" and "SECRET_OF_THE_OWNER" not in passed

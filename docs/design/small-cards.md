@@ -48,17 +48,35 @@ A stage that does not fit ends the job and names the stage, the bound and the ne
 
 In tests, with a stand-in for the model: admission for what is free, refusal below the least, the bound reaching the worker only from the admission, a worker that keeps to it, one that names the stage that did not fit, and an answer without a confirmed bound. Files: `test_workers_optimizer.py`, `test_trellis2_contract.py`, `test_external_worker_failures.py`, `test_wsl_launch.py`.
 
-**Not measured: a run on a card below 24 GB.** The machine this was written on has no TRELLIS.2 installed and its card was in use. The first run on a small card fills this table from the worker's diagnostics, once for each `detail`:
+On a card, one row for each `detail`, from the worker's diagnostics. Each row has a record in `resources/qualifications/`:
 
-| Card | `detail` | Bound | Largest stage in PyTorch | Whole card at its highest | Time | Result |
+| Card | `detail` | Bound | Most in PyTorch | Whole card at its highest | Time | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | |
+| RTX 3080 Laptop, 8 GB | `512` | 6.73 GiB | 2.91 GiB | 5.36 GiB, of which 0.34 were taken before | 320 s | 957,766 triangles with 4K materials, one whole figure ([record](../../resources/qualifications/trellis2-4b_wsl2_rtx3080_laptop_8gb.json)) |
+| RTX 3080 Laptop, 8 GB | `1024`, `1024_cascade`, `1536_cascade` | | | | | **Not run yet.** The first run at `1024` was stopped by the owner while its weights were loading |
 
-Two things can spoil such a run and both are shown. Under Windows the driver may move memory of the card into the memory of the computer instead of failing, and a job then takes many times as long. PyTorch does not see this, the reading of the whole card does, and the answer then carries a warning. And `least_bound_gb = 6.0` is an estimate from the reports above.
+So `512` fits with 1.4 GiB to spare, and the tools beside PyTorch take about as much of the card as the model does. To fill in the next row, with a job name that has not been used:
+
+```powershell
+python resources/adapters/build_smoke_request.py --image tests/fixtures/concepts/short_biped_fixture_rgba_v1.png `
+  --output-directory C:/AssetForgeRuns/small-card/t1024/output --job-id trellis2.small-card.1024.v1 `
+  --artifact-id concept.goblin.smoke.v1 --out C:/AssetForgeRuns/small-card/t1024/request.json --text pipeline_type=1024
+python -m text2model_forge run-worker --worker-id trellis2.4b --request C:/AssetForgeRuns/small-card/t1024/request.json --timeout 3000
+```
+
+What the first runs brought to light, and no stand-in had shown:
+
+| Seen | Cause | Fixed in |
+| --- | --- | --- |
+| The answer had no peak for each stage, and nobody watched the memory of the computer | The worker decided whether to watch its stages before it had read its bound | `_MemoryBudget` |
+| "14 GiB host RAM free, need at least 16" | The floor was the one for a whole model. A job that holds one part at a time needs less | `STAGED_HOST_RAM_FLOOR_GIB`, 8 GiB. An estimate. The answer now says how much the worker held, in `peak_process_ram_bytes` |
+| `nvidia-smi.exe` failed with exit code 255 | A worker's environment did not say where Windows keeps its programs, and NVIDIA's library cannot start without that | The variables `WorkerManager.run` passes on |
+
+Two things can spoil such a run and both are shown. Under Windows the driver may move memory of the card into the memory of the computer instead of failing, and a job then takes many times as long. PyTorch does not see this, the reading of the whole card does, and the answer then carries a warning. And `least_bound_gb = 6.0` is still an estimate. The run at `512` took 5.0 GiB of the card for itself.
 
 ## Next: decoders that work in tiles
 
-With weights out of the way, the decoders are what keeps `1024` and above off a small card. The method is the same that lets a language model run on a card smaller than itself: plan what has to be on the card at once, and refuse with a reason where it does not fit.
+With weights out of the way, the decoders are what is expected to keep `1024` and above off a small card. Run `1024` once before building this: it may fit. The method is the same that lets a language model run on a card smaller than itself: plan what has to be on the card at once, and refuse with a reason where it does not fit.
 
 1. Free the conditioning and the latents of earlier stages before decoding. One report brought a peak from 21 to 11 GB with that alone ([issue 188](https://github.com/microsoft/TRELLIS.2/issues/188)).
 2. Decode the sparse latent in blocks that overlap by the reach of the convolutions, and keep the inner part of each block.

@@ -111,6 +111,18 @@ conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
   up to several days** — budget for that lead time on a fresh machine; it is not a technical step you can skip or
   script around.
 
+Once access is granted, a token is not the only way. A browser that is logged in can download `config.json`,
+`preprocessor_config.json` and `model.safetensors` (1.2 GB) from the model page. Put them where the library looks, and
+it never asks the network. Done this way on 23 December 2026, with revision `ea8dc2863c51be0a264bab82070e3e8836b02d51`:
+
+```bash
+D=~/.cache/huggingface/hub/models--facebook--dinov3-vitl16-pretrain-lvd1689m
+R=ea8dc2863c51be0a264bab82070e3e8836b02d51          # from the page "Commit history" of the model
+mkdir -p $D/refs $D/snapshots/$R && printf %s $R > $D/refs/main
+cp config.json preprocessor_config.json model.safetensors $D/snapshots/$R/
+sha256sum $D/snapshots/$R/model.safetensors          # compare with the one the model page shows
+```
+
 ## 6. TRELLIS.2 environment (conda env `trellis2`)
 
 ```bash
@@ -314,7 +326,7 @@ What it took here: one minute for PyTorch and the packages, three minutes for th
 nvdiffrast, eleven for CuMesh, two for FlexGEMM, three for o-voxel, and six minutes for 16 GB of weights. 8 GB of disk
 for the environment. Revisions that were built: CuMesh `12289e1`, FlexGEMM `6dd94a8`, nvdiffrec `b296927`.
 
-Meta's image model still needs the login of section 5, as that user: `~/t2mf/venv/bin/hf auth login`.
+Meta's image model still needs section 5, as that user: `~/t2mf/venv/bin/hf auth login`, or the files by browser.
 
 The binding in `config.local.toml` names the user, see `machine.example.toml`:
 

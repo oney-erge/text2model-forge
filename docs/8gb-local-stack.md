@@ -57,7 +57,8 @@ card the original D2 worker was refused: TRELLIS.2-4B is listed with 24 GB for
 the whole model at its finest detail. That single mismatch is what made "text
 to 3D" unreachable, not any bug in the orchestration. Since December 2026 the
 worker is admitted for what a card has free and keeps one part of the model on
-it at a time. No such run has been measured yet, see
+it at a time. On an RTX 3080 Laptop one figure at its coarsest detail took five
+minutes, and the finer ones are not measured yet, see
 [a model larger than the card](design/small-cards.md).
 
 | Stage | Tool | VRAM | License |

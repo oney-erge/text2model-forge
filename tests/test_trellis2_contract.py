@@ -373,6 +373,30 @@ def test_trellis2_keeps_within_the_bound_it_was_admitted_for(run_adapter, monkey
     assert result["peak_vram_bytes"] == 4_600
 
 
+def test_a_bound_alone_makes_the_worker_watch_its_stages(run_adapter, monkeypatch, tmp_path):
+    """Found by the first run on a card with 8 GB: without a guard on the machine, a job that was admitted for a bound
+    reported no stage and never looked at the memory of the computer."""
+    for name in ("GPU_GUARD_DIR", "GPU_SAFETY"):
+        monkeypatch.delenv(name)
+    monkeypatch.delitem(sys.modules, "gpu_safety_hook")
+    monkeypatch.setattr(run_adapter.worker["Path"], "home", lambda: tmp_path / "nobody")
+    monkeypatch.setenv(run_adapter.worker["BOUND_ENV"], "6.5")
+    looked = []
+    run_adapter.worker["_host_ram_gib"] = lambda: looked.append(1) or 48
+    peaks = iter([10, 3_600, 4_600, 2_000, 0])
+    run_adapter.torch.cuda.max_memory_allocated.side_effect = lambda: next(peaks)
+
+    def sampler(image, **kwargs):
+        run_adapter.pipeline.models["shape"]
+        return [Mock()]
+
+    result = run_adapter(sampler, pipeline_type="512")
+    assert result["guard_active"] is False and looked
+    # One part at a time needs less of the computer's memory than the whole model does.
+    assert result["host_ram_floor_gib"] == 8
+    assert {name: result[f"peak_bytes.{name}"] for name in ("load", "sample", "shape", "bake")} == {"load": 10, "sample": 3_600, "shape": 4_600, "bake": 2_000}
+
+
 def test_trellis2_names_the_stage_that_did_not_fit_and_does_not_try_again(run_adapter, monkeypatch):
     monkeypatch.setenv(run_adapter.worker["BOUND_ENV"], "6.5")
 
