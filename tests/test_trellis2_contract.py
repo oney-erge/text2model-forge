@@ -352,3 +352,48 @@ def test_trellis2_worker_enforces_registered_job_limits(run_adapter):
     for cap in (1, 21):
         with pytest.raises(ValueError, match="registered GPU guard policy"):
             run_adapter(lambda image, **opts: [Mock()], torch_cap_gib=cap)
+
+
+def test_trellis2_keeps_within_the_bound_it_was_admitted_for(run_adapter, monkeypatch):
+    """On a card smaller than the whole model the worker stages its parts and gives PyTorch the bound less what its
+    other tools take. It says what each stage took, so the next card knows what to expect."""
+    monkeypatch.setenv(run_adapter.worker["BOUND_ENV"], "6.5")
+    peaks = iter([10, 3_600, 4_600, 2_000, 0])
+    run_adapter.torch.cuda.max_memory_allocated.side_effect = lambda: next(peaks)
+
+    def sampler(image, **kwargs):
+        assert run_adapter.pipeline.low_vram is True
+        run_adapter.pipeline.models["shape"]
+        return [Mock()]
+
+    result = run_adapter(sampler, pipeline_type="512")
+    run_adapter.torch.cuda.set_per_process_memory_fraction.assert_called_once_with(5.0 / 32, 0)
+    assert result["staged"] is True and result["gpu_bound_gb"] == 6.5 and result["outside_gib"] == 1.5
+    assert {name: result[f"peak_bytes.{name}"] for name in ("load", "sample", "shape", "bake")} == {"load": 10, "sample": 3_600, "shape": 4_600, "bake": 2_000}
+    assert result["peak_vram_bytes"] == 4_600
+
+
+def test_trellis2_names_the_stage_that_did_not_fit_and_does_not_try_again(run_adapter, monkeypatch):
+    monkeypatch.setenv(run_adapter.worker["BOUND_ENV"], "6.5")
+
+    class Full(RuntimeError):
+        pass
+
+    run_adapter.torch.cuda.OutOfMemoryError = Full
+    calls = []
+
+    def sampler(image, **kwargs):
+        calls.append(kwargs)
+        run_adapter.pipeline.models["shape"]
+        raise Full("CUDA out of memory")
+
+    with pytest.raises(RuntimeError, match="shape did not fit: the job was admitted for 6.50 GiB.*smaller pipeline_type than 1024"):
+        run_adapter(sampler, pipeline_type="1024")
+    assert len(calls) == 1
+    sys.modules["o_voxel"].postprocess.to_glb.assert_not_called()
+
+
+def test_trellis2_refuses_a_bound_that_leaves_nothing_for_the_model(run_adapter, monkeypatch):
+    monkeypatch.setenv(run_adapter.worker["BOUND_ENV"], "1.5")
+    with pytest.raises(ValueError, match="must be more than the 1.5 GiB"):
+        run_adapter(lambda image, **opts: [Mock()])

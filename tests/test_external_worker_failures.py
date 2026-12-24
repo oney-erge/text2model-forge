@@ -104,3 +104,33 @@ def test_studio_runs_workers_in_its_own_workspace_not_the_machine_default(tmp_pa
     assert coordinator._execute_worker_traced("blender", request, timeout_seconds=5) == "ok"
     assert seen["workspace"] == store.workspace
     coordinator.close()
+
+
+@pytest.mark.parametrize(("confirms", "problem"), [(6.55, None), (None, "did not confirm"), (8.0, "did not confirm")])
+def test_a_worker_admitted_for_less_has_to_confirm_its_bound(tmp_path, monkeypatch, confirms, problem):
+    """A job that is let onto a small card on its word has to give that word back, and the card's own reading is kept."""
+    from text2model_forge.gpu import BOUND_ENV
+
+    worker = tmp_path / "worker.py"
+    worker.write_text(
+        'import argparse,json,os\n'
+        'p=argparse.ArgumentParser(); p.add_argument("--request"); p.add_argument("--response"); a=p.parse_args()\n'
+        f'r=json.load(open(a.request)); d={{"seen":os.environ["{BOUND_ENV}"]}}\n'
+        f'if {confirms!r} is not None: d["gpu_bound_gb"]={confirms!r}\n'
+        'json.dump({"job_id":r["job_id"],"status":"succeeded","diagnostics":d},open(a.response,"w"))\n',
+        encoding="utf-8",
+    )
+    readings = iter([{"device": {"free_gb": 7.3, "used_gb": 0.7}}])
+    monkeypatch.setattr("text2model_forge.gpu.gpu_memory_snapshot", lambda: next(readings, {"device": {"free_gb": 0.2, "used_gb": 7.9}}))
+    monkeypatch.setattr("text2model_forge.workers.gpu_memory_snapshot", lambda: None)
+    request = ExternalWorkerRequest(job_id="small.card", run_id="run", operation_id="geometry.generate_from_rgba",
+                                    stage=AssetStage.geometry, inputs=[], input_paths={}, output_directory=str(tmp_path / "output"))
+    adapter = SubprocessWorkerAdapter(WorkerManager(tmp_path), load_manifests()["trellis2.4b"], [sys.executable, worker])
+    if problem:
+        with pytest.raises(ExternalWorkerContractError, match=problem):
+            adapter.execute(request)
+        return
+    answer = adapter.execute(request)
+    assert answer.diagnostics["seen"] == "6.55" and answer.diagnostics["host_gpu_bound_gb"] == 6.55
+    assert answer.diagnostics["host_gpu_used_before_gb"] == 0.7 and answer.diagnostics["host_gpu_peak_used_gb"] == 7.9
+    assert any("7.20 GiB more in use" in warning for warning in answer.warnings)

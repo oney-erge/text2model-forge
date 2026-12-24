@@ -210,6 +210,41 @@ def admit_gpu_memory(
     return observed
 
 
+BOUND_ENV = "TEXT2MODEL_FORGE_GPU_BOUND_GB"
+
+
+def admit_gpu_job(
+    required_gb: float | None,
+    *,
+    least_bound_gb: float | None = None,
+    safety_margin_gb: float = 0.75,
+    require_measurement: bool = False,
+    snapshot: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, float | None]:
+    """Admit a job for its whole need, or for what is free if its worker can hold itself to that.
+
+    Returns the snapshot and the bound the job has to keep. The bound is None for a job that got its whole need.
+    """
+
+    observed = snapshot if snapshot is not None else gpu_memory_snapshot()
+    try:
+        return admit_gpu_memory(
+            required_gb, safety_margin_gb=safety_margin_gb, require_measurement=require_measurement, snapshot=observed
+        ), None
+    except GpuMemoryAdmissionError:
+        free_gb = ((observed or {}).get("device") or {}).get("free_gb")
+        if least_bound_gb is None or required_gb is None or not isinstance(free_gb, (int, float)):
+            raise
+        bound_gb = int((float(free_gb) - float(safety_margin_gb)) * 100) / 100
+        if bound_gb < least_bound_gb:
+            raise GpuMemoryAdmissionError(
+                f"GPU admission denied: job needs {required_gb:.2f} GiB, or {least_bound_gb:.2f} GiB if it keeps "
+                f"one part of its model on the card at a time, plus {safety_margin_gb:.2f} GiB safety headroom, "
+                f"but only {free_gb:.2f} GiB is free"
+            ) from None
+        return observed, bound_gb
+
+
 def wait_for_free_vram(
     required_gb: float,
     *,

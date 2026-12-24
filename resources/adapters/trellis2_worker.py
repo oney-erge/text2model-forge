@@ -24,6 +24,14 @@ Optional request parameters:
   A machine with gpu_safety_hook installed requires GPU_SAFETY=1 before
   interpreter startup. The worker never starts or clears a stopped guard.
 
+A card smaller than the whole model: the forge admits the job for what is
+free and names that bound in TEXT2MODEL_FORGE_GPU_BOUND_GB. The worker then
+runs staged, gives PyTorch the bound less outside_gib (what CUDA itself, the
+mesh tools and the baking take beside PyTorch) and confirms the bound in its
+diagnostics. Staging changes how the weights are held, not what is computed.
+A stage that does not fit ends the job with its name; nothing is retried
+with other settings.
+
 Background removal (found by reading trellis2/pipelines/trellis2_image_to_3d.py
 directly after a live smoke test failed): `preprocess_image()` uses the input
 image's own alpha channel unchanged whenever it already carries real
@@ -65,6 +73,9 @@ GIB = 1024 ** 3
 # A 4B model can hold both a half-precision checkpoint and the module
 # receiving its weights. Check the host before each load, including WSL.
 HOST_RAM_FLOOR_GIB = 16
+BOUND_ENV = "TEXT2MODEL_FORGE_GPU_BOUND_GB"
+# CUDA's own context, the sparse kernels, the mesh tools and the baking allocate beside PyTorch.
+OUTSIDE_GIB = 1.5
 
 
 def _wsl():
@@ -157,6 +168,16 @@ class _MemoryBudget:
         if self.cap == 0:
             raise ValueError("torch_cap_gib must be positive")
         self.reserve = max(self.reserve, requested_margin, policy.get("reserve_gib", 0))
+        self.bound, self.outside = os.environ.get(BOUND_ENV), params.get("outside_gib", OUTSIDE_GIB)
+        self.stage, self.peaks, self.reserved = None, {}, 0
+        if self.bound is not None:
+            self.bound = float(self.bound)
+            if type(self.outside) not in (int, float) or not math.isfinite(self.outside) or self.outside < 0:
+                raise ValueError("outside_gib must be a nonnegative finite number")
+            if not math.isfinite(self.bound) or self.bound <= self.outside:
+                raise ValueError(f"{BOUND_ENV} must be more than the {self.outside} GiB taken beside PyTorch")
+            self.staged = True
+            self.cap = min(self.cap or math.inf, self.bound - self.outside)
         self.max_job = policy.get("max_job_gib", math.inf)
         self.min_job = policy.get("min_job_gib", 0)
         if self.cap is not None and not self.min_job <= self.cap <= self.max_job:
@@ -210,9 +231,18 @@ class _MemoryBudget:
             free = min(free, min(int(row) for row in rows.splitlines() if row.strip()) * 1024 ** 2)
         return free, total
 
+    def note(self, stage):
+        """Close the stage that ran until now and keep its peak."""
+        if self.stage is not None:
+            self.peaks[self.stage] = max(self.peaks.get(self.stage, 0), int(self.cuda.max_memory_allocated()))
+        self.reserved = max(self.reserved, int(self.cuda.max_memory_reserved()))
+        self.cuda.reset_peak_memory_stats()
+        self.stage = stage
+
     def check(self, stage):
         if not self.managed:
             return
+        self.note(stage)
         gc.collect()
         self.cuda.empty_cache()
         self._check_host(stage)
@@ -438,27 +468,38 @@ def _run(request: dict) -> tuple[Path, dict]:
             raise ValueError("Installed TRELLIS.2 run() does not support pipeline_type") from exc
         options["pipeline_type"] = pipeline_type
     budget.check("sample")
-    pipeline.cuda()
-    mesh = pipeline.run(image, **options)[0]
+    try:
+        pipeline.cuda()
+        mesh = pipeline.run(image, **options)[0]
 
-    effective_type = pipeline_type or getattr(pipeline, "default_pipeline_type", None)
-    low_vram = getattr(pipeline, "low_vram", None)
-    if budget.staged:
-        # Drop the last decoder and DINO weights before baking the mesh.
-        del pipeline
-    budget.check("bake")
-    glb = o_voxel.postprocess.to_glb(
-        vertices=mesh.vertices,
-        faces=mesh.faces,
-        attr_volume=mesh.attrs,
-        coords=mesh.coords,
-        attr_layout=mesh.layout,
-        voxel_size=mesh.voxel_size,
-        aabb=[[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]],
-        decimation_target=decimation_target,
-        texture_size=texture_size,
-        remesh=remesh,
-    )
+        effective_type = pipeline_type or getattr(pipeline, "default_pipeline_type", None)
+        low_vram = getattr(pipeline, "low_vram", None)
+        if budget.staged:
+            # Drop the last decoder and DINO weights before baking the mesh.
+            del pipeline
+        budget.check("bake")
+        glb = o_voxel.postprocess.to_glb(
+            vertices=mesh.vertices,
+            faces=mesh.faces,
+            attr_volume=mesh.attrs,
+            coords=mesh.coords,
+            attr_layout=mesh.layout,
+            voxel_size=mesh.voxel_size,
+            aabb=[[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]],
+            decimation_target=decimation_target,
+            texture_size=texture_size,
+            remesh=remesh,
+        )
+    except Exception as exc:
+        full = getattr(torch.cuda, "OutOfMemoryError", None)
+        if budget.bound is None or not (isinstance(full, type) and isinstance(exc, full)):
+            raise
+        # Say which stage did not fit. The same request is never tried again with less.
+        raise RuntimeError(
+            f"{budget.stage} did not fit: the job was admitted for {budget.bound:.2f} GiB of graphics memory, "
+            f"{budget.cap:.2f} GiB of it for PyTorch. Ask for a smaller pipeline_type than "
+            f"{pipeline_type or 'the default'}, or free the card and run it again."
+        ) from exc
 
     budget._check_host("export")
     output_root = Path(request["output_directory"]).resolve()
@@ -470,8 +511,10 @@ def _run(request: dict) -> tuple[Path, dict]:
     # universally-supported fallback and cost only file size, not quality.
     glb.export(str(output_path), extension_webp=False)
 
+    if budget.managed:
+        budget.note(None)
     diagnostics = {
-        "peak_vram_bytes": int(torch.cuda.max_memory_allocated()),
+        "peak_vram_bytes": max([int(torch.cuda.max_memory_allocated()), *budget.peaks.values()]),
         "seed": seed,
         "per_call_seed": "seed" in options,
         "pipeline_type": effective_type,
@@ -485,10 +528,14 @@ def _run(request: dict) -> tuple[Path, dict]:
         "background_removal": "owned_rgba_alpha_passthrough_no_rmbg",
     }
     if budget.managed:
-        diagnostics["peak_reserved_bytes"] = int(torch.cuda.max_memory_reserved())
+        diagnostics["peak_reserved_bytes"] = budget.reserved
+        # What each stage took of PyTorch's memory, so the next card knows what to expect.
+        diagnostics.update({f"peak_bytes.{name}": peak for name, peak in budget.peaks.items()})
         diagnostics["min_sampled_host_ram_gib"] = budget.host_min_seen
         diagnostics["host_ram_floor_gib"] = budget.min_host_ram
         diagnostics["guard_active"] = budget.guard is not None
+    if budget.bound is not None:
+        diagnostics.update(gpu_bound_gb=budget.bound, outside_gib=budget.outside)
     if budget.cap is not None:
         diagnostics.update(torch_cap_gib=budget.cap, reserve_gib=budget.reserve,
                            host_vram_check=bool(budget.host_smi))

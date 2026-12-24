@@ -32,6 +32,7 @@ import subprocess
 from pathlib import Path
 
 _WSL_MOUNT_RE = re.compile(r"^/mnt/([a-z])/(.*)$")
+BOUND_ENV = "TEXT2MODEL_FORGE_GPU_BOUND_GB"
 
 
 class WslPathError(ValueError):
@@ -146,6 +147,10 @@ def main(argv: list[str] | None = None) -> int:
     if has_guard:
         args.env = [v for v in args.env if not v.startswith("GPU_GUARD_DIR=")]
         args.env.append(f"GPU_GUARD_DIR={windows_path_to_wsl(str(guard))}")
+    # Only the forge's admission says how much graphics memory this job has. A binding cannot set or widen it.
+    args.env = [v for v in args.env if not v.startswith(f"{BOUND_ENV}=")]
+    if BOUND_ENV in os.environ:
+        args.env.append(f"{BOUND_ENV}={os.environ[BOUND_ENV]}")
     command = [
         "wsl.exe",
         "-d",

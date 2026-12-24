@@ -566,7 +566,17 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** a card with 24 GB can run TRELLIS.2, which makes about a million triangles together with their color, gloss and metal, all the way round. `sculpt` could name it as its worker and would have got the worst of both. It painted the drawing over that surface, and it took the pieces its texture is cut into for crumbs and threw most of the body away.
 - **Done:** a mesh that comes with a picture keeps it. Points are joined by their place, and a piece is a crumb only if there is air around it. Skin weights are worked out on a closed and simple copy of the body, and the detailed surface follows it, so nothing opens where the texture is cut. The sides are not painted again. Gloss and metal go into the GLB and are baked for the lighter levels of a `model` line. A level that may have as many triangles as there are is the model itself. Code: `Own` in `projected_paint.py`, `_made`, `stand_in` and `bound` in `embody.py`. What the worker is asked for is in `[sculpt.surface.trellis2_4b]`. Tests: `test_own_surface.py`.
 - **Checked:** two finished figures were cut finer and into loose pieces, with a gloss of their own. An archer with 478,688 triangles in 6,536 pieces kept all of them and compiled in 42 seconds. He was posed and rendered without a gap. The models and drawings of all other programs are the same to the byte.
-- **Still open:** no figure has been made with TRELLIS.2 through `sculpt` yet, because the card of this machine has 8 GB. Its surface may have flaws the stand-in does not have. It is the first thing to do on a larger one.
+- **Still open:** no figure has been made with TRELLIS.2 through `sculpt` yet. Its surface may have flaws the stand-in does not have. A card with 8 GB is no longer refused, see [G57](#g57-a-card-smaller-than-the-model-was-refused-before-it-could-try).
+
+### G57. A card smaller than the model was refused before it could try
+
+**Status: Closed in tests with a stand-in. Not yet run on a small card.**
+
+- **Seen:** `sculpt` with TRELLIS.2 ended with "GPU admission denied" on a card with 8 GB. The worker's need is listed as 24 GB.
+- **Cause:** that number is an estimate for the whole model at its finest detail, and the admission knew no other. The model is five networks of 2.6 GB and two decoders, and only one has to be on the card at a time. The worker could do that, and `sculpt` never asked for it.
+- **Done:** a worker's manifest can name the least it runs in. The admission then admits a job for what is free, tells the worker that bound, and the worker holds one part on the card at a time, limits PyTorch, reports the peak of every stage and confirms the bound. An answer that does not confirm it is refused. The readings of the whole card are added to every answer. Design: [a model larger than the card](design/small-cards.md). Code: `admit_gpu_job` in `gpu.py`, `WorkerManager.run`, `_measured` in `external_worker.py`, `_MemoryBudget` in `trellis2_worker.py`.
+- **Checked:** with stand-ins only. Workers without the new field are admitted exactly as before.
+- **Still open:** no run on a card below 24 GB. Which `detail` fits on 8 GB is not known: `512` is likely, `1024` and above need decoders that work in tiles, which are not built. Under Windows the driver may page into the memory of the computer instead of failing, which shows as a warning and a very long run.
 
 ### G23. Two tests only passed on one machine
 

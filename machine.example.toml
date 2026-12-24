@@ -88,8 +88,11 @@ command_prefix = [
 [workers."instantmesh.large".environment]
 
 # What the asset language does on this machine. The tables are those of src/text2model_forge/profiles/base.toml.
-# With a 24 GB card and a working "trellis2.4b" above, figures and things keep up to a million triangles and their own materials:
+# With a working "trellis2.4b" above, figures and things keep up to a million triangles and their own materials:
 # [asset_defaults.sculpt]
 # geometry = "trellis2.4b"
+# A card with less than 24 GB is admitted for what it has free. The finest detail may not fit there, so start low:
+# [asset_defaults.sculpt.surface.trellis2_4b]
+# detail = "512"
 # [asset_defaults.library]
 # resolution = "4k"

@@ -199,3 +199,21 @@ def test_invalid_wsl_memory_scope_never_launches(tmp_path, monkeypatch, limits):
         namespace["main"](_worker_args(tmp_path) + limits)
     assert error.value.code == 2
     assert not (tmp_path / "request.wsl.json").exists()
+
+
+@pytest.mark.parametrize("admitted", ["6.55", None])
+def test_only_the_admitted_gpu_bound_reaches_the_worker(tmp_path, monkeypatch, admitted):
+    """Windows variables do not cross into WSL. The bound the forge admitted has to, and a binding cannot set one."""
+    namespace = _load_adapter_namespace()
+    monkeypatch.delenv("GPU_GUARD_DIR", raising=False)
+    monkeypatch.delenv("GPU_SAFETY", raising=False)
+    monkeypatch.setattr(namespace["Path"], "home", lambda: tmp_path)
+    name = namespace["BOUND_ENV"]
+    monkeypatch.delenv(name, raising=False)
+    if admitted:
+        monkeypatch.setenv(name, admitted)
+    commands = []
+    monkeypatch.setattr(namespace["subprocess"], "run", lambda cmd: commands.append(cmd) or namespace["subprocess"].CompletedProcess(cmd, 0))
+    assert namespace["main"]([*_worker_args(tmp_path), "--env", f"{name}=30"]) == 0
+    cmd, = commands
+    assert [v for v in cmd if v.startswith(name)] == ([f"{name}={admitted}"] if admitted else [])

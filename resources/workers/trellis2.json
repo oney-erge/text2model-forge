@@ -15,7 +15,8 @@
       "backend": "CUDA",
       "precision": "mixed",
       "cpu_compute_allowed": true,
-      "notes": "Conservative admission envelope until whole-device telemetry replaces the partial torch allocation measurement."
+      "least_bound_gb": 6.0,
+      "notes": "Conservative admission envelope until whole-device telemetry replaces the partial torch allocation measurement. least_bound_gb is an estimate too: the largest of the model's parts is 2.6 GB and only one is on the card at a time, and others report 3.6 GiB while sampling and 4.2 to 6.9 GiB of the whole card while a 1024 mesh is written. No run of this worker on a card below 24 GB has been recorded."
     },
     "supports_cancel": true,
     "deterministic": false,

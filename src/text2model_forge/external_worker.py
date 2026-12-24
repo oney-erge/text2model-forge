@@ -82,6 +82,7 @@ class SubprocessWorkerAdapter:
                     if envelope is not None
                     else None
                 ),
+                gpu_least_bound_gb=envelope.least_bound_gb if envelope is not None else None,
                 gpu_safety_margin_gb=request.gpu_safety_margin_gb,
                 require_gpu_measurement=(
                     request.device_policy in {"gpu_compute_only", "strict_device_only"}
@@ -96,10 +97,32 @@ class SubprocessWorkerAdapter:
             try:
                 # A session that broke off has still finished the requests before that.
                 finished = len(requests) > 1 and (root / "response.json").is_file()
-                answers.append(self._accept(one, root / "response.json", None if finished else result))
+                answer = self._accept(one, root / "response.json", None if finished else result)
+                answers.append(self._measured(answer, result))
             except ExternalWorkerContractError as reason:
                 answers.append(reason)
         return answers
+
+    def _measured(self, response: ExternalWorkerResponse, result) -> ExternalWorkerResponse:
+        """Add what the whole card showed while the worker had it, and hold a worker to the bound it was admitted for."""
+        used = ((result.gpu_before or {}).get("device") or {}).get("used_gb")
+        seen = {"host_gpu_used_before_gb": used, "host_gpu_peak_used_gb": result.gpu_peak_used_gb, "host_gpu_bound_gb": result.gpu_bound_gb}
+        response.diagnostics.update({name: value for name, value in seen.items() if value is not None})
+        if result.gpu_bound_gb is not None:
+            kept = response.diagnostics.get("gpu_bound_gb")
+            if isinstance(kept, bool) or not isinstance(kept, (int, float)) or kept > result.gpu_bound_gb + 0.01:
+                raise ExternalWorkerContractError(
+                    f"worker {self.manifest.capability.worker_id} was admitted for {result.gpu_bound_gb:.2f} GiB of "
+                    "graphics memory and did not confirm that it kept to it"
+                )
+            taken = None if used is None or result.gpu_peak_used_gb is None else result.gpu_peak_used_gb - used
+            if taken is not None and taken > result.gpu_bound_gb + 0.25:
+                # The worker bounds PyTorch. What its other tools take is an estimate until a run like this one shows it.
+                response.warnings.append(
+                    f"The card showed {taken:.2f} GiB more in use during this job, which was admitted for "
+                    f"{result.gpu_bound_gb:.2f} GiB. The part beside PyTorch is larger than the worker assumes."
+                )
+        return response
 
     def _job_root(self, request: ExternalWorkerRequest) -> Path:
         job_root = self.manager.workspace / "jobs" / request.job_id

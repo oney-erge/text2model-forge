@@ -53,9 +53,12 @@ workers, and troubleshooting.
 ## Why this stack
 
 The pipeline was originally qualified against an RTX 5090 (32 GB). On an 8 GB
-card the original D2 worker cannot run at all — TRELLIS.2-4B needs 16–24 GB.
-That single mismatch is what made "text to 3D" unreachable, not any bug in the
-orchestration.
+card the original D2 worker was refused: TRELLIS.2-4B is listed with 24 GB for
+the whole model at its finest detail. That single mismatch is what made "text
+to 3D" unreachable, not any bug in the orchestration. Since December 2026 the
+worker is admitted for what a card has free and keeps one part of the model on
+it at a time. No such run has been measured yet, see
+[a model larger than the card](design/small-cards.md).
 
 | Stage | Tool | VRAM | License |
 |---|---|---|---|

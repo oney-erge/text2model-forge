@@ -22,8 +22,11 @@ period, minor versions may change experimental worker and UI contracts.
 - **Models for real-time engines.** `model TRIANGLES levels N texture PIXELS` with `program model` makes light GLB files with
   their own UV layout, baked paint, a normal map, lighter levels and one clip for each phase. Each level is compared with the
   full model. `program build` delivers models and scans beside sprites and pictures.
-- **Generators that make their own surface.** With `sculpt.geometry = "trellis2.4b"` on a card with 24 GB, `sculpt` keeps the
+- **Generators that make their own surface.** With `sculpt.geometry = "trellis2.4b"`, `sculpt` keeps the
   million triangles, the color, the gloss and the metal of the model, gives it a skeleton and paints nothing over it.
+- **A card smaller than the model.** A worker's manifest can name the least memory it runs in (`least_bound_gb`). The admission
+  then admits a job for what is free and tells the worker that bound. TRELLIS.2 keeps one of its parts on the card at a time,
+  reports the peak of every stage and confirms the bound, so a card with 8 GB is no longer refused. Not yet run on such a card.
 - **Photographs instead of paintings.** `look real` changes what drawings are asked for, and `picture ... scene view wide` fills
   a screen. Programs without these lines keep their prompts, revisions and files.
 - **Fighters and sets from words.** The asset language has `style`, `sculpt`, `landmark`, `picture`, `place`,

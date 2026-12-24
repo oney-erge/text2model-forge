@@ -885,7 +885,9 @@ def _make_room(url: str, manifest, settings) -> None:
         pass
     try:
         _unload(url)
-        wait_for_free_vram(needed, safety_margin_gb=margin, timeout_seconds=settings.get("studio.gpu_unload_timeout_seconds"))
+        # A worker that can run in less is not kept waiting for memory this card does not have.
+        wait_for_free_vram(manifest.capability.gpu_memory.least_bound_gb or needed, safety_margin_gb=margin,
+                           timeout_seconds=settings.get("studio.gpu_unload_timeout_seconds"))
     except (StudioComfyError, GpuMemoryAdmissionError):
         pass  # the worker's own admission says what is still holding the card
 
