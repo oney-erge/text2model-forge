@@ -123,7 +123,7 @@ starlette==1.10.0
 sympy==1.14.0
 tokenizers==0.22.2
 tomlkit==0.14.0
-torch==2.7.0+cu128
+torch==2.13.0
 torchaudio==2.7.0+cu128
 torchmetrics==1.9.0
 torchvision==0.22.0+cu128
