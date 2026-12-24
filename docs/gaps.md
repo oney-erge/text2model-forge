@@ -611,6 +611,15 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **What it costs:** of the flat side of the bow a camera 30 degrees above the ground sees 21 of 100 from the front and the back, where it saw nothing. From the side of the string hand it sees 57 where it saw 87, and from the two corners beside that 34 where it saw 61. All other directions see more. At 35 degrees the front gains 8 and those corners lose 13 more.
 - **Still open:** an arrow lies on the string all the time, also at rest, although no hand holds it there.
 
+### G61. An effect came with the ground it stands on
+
+**Status: Partly closed. No effect has been drawn with the new words yet.**
+
+- **Seen:** a flame and a pillar of light were drawn on burnt ground, which a game then shows in the air around them. The flame was drawn again after its program said "floating alone in empty darkness" and "no ground", and it came out free. The pillar did not have these words. Every program would have had to repeat them.
+- **Cause:** the words of the kind `effect` asked for a black background and named the ground only in a list at their end. The drawing model takes no negative prompt, and fire comes with a floor ([G27](#g27-things-are-drawn-with-what-usually-comes-with-them)). For `look real` they even asked for a dark room.
+- **Done:** the kind says it itself, in the words that worked and in the first place: one single effect floating alone in empty darkness. The words of the program follow. The darkness goes on past all four edges, which is how full pictures already ask for no frame. `program sculpt --review` asks the reviewer about it, too. Code: `prompt` in `sculpting.py`, `ALWAYS` in `reviewing.py`. Test: `test_an_effect_is_asked_for_alone_whatever_its_words_are`.
+- **Still open:** the evidence is one flame, drawn with these words in its own description. It also got another seed, and lost "standing upright" and "at its foot", which may have asked for a floor as well. The pillar still says "at its foot". How the effects come out has to be looked at when they are drawn again. Every effect counts as out of date now, because its words have changed.
+
 ### G23. Two tests only passed on one machine
 
 **Status: Closed.**

@@ -50,7 +50,7 @@ STYLE = "Hand-painted game art with large simple shapes and a strong silhouette.
 LOOKS = {
     "painted": {"style": STYLE, "surface": "Hand-painted game texture of one material", "picture": "fantasy painting", "effect": "painted magic effect", "set": "game set piece"},
     "real": {"style": "Photograph of something real, with natural materials, natural wear and fine detail.", "surface": "Photograph of one real material",
-             "picture": "photograph of a real place", "effect": "magic effect, filmed in a dark room", "set": "real object"},
+             "picture": "photograph of a real place", "effect": "photographed magic effect", "set": "real object"},
 }
 # The views a body sheet can show, in the words of its prompt.
 SHEETS = {
@@ -133,8 +133,10 @@ def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[
         return (f"Full-page {called['picture']} in a {shape} format whose scene continues past all four edges of the picture. {looks}. {style}. "
                 "Deep space with a clear foreground, middle and far distance, dramatic light, no frame, no text.", "none")
     if kind == "effect":
-        return (f"{looks}. A single {called['effect']}, all of it visible, centered on a pure black empty background with wide black margins on every side. {style}. "
-                "It is lit only by itself. No ground, no people, no weapons, no frame, no text.", "none")
+        # Fire and light come with the ground they stand on. Said at the end, "no ground" did not keep it away. That the thing floats, said first, does.
+        return (f"One single {called['effect']} floating alone in empty darkness: {looks}. All of it is visible in the middle of the picture, and the same "
+                f"pure black emptiness goes on below it, above it and past all four edges of the picture. {style}. "
+                "It is lit only by itself. No ground, no wall, no people, no weapons, no frame, no text.", "none")
     if piece.shape == "recurve":
         # Every drawing of a bow has a string, whatever the words say. Ask for a plain one and take it off afterwards.
         return (

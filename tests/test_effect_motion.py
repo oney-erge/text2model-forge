@@ -11,7 +11,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageFilter
 from test_program_sprites import BASE, VIEWS
 
-from text2model_forge.asset_language import effect_motion, finishing, packing, sculpting, spriting
+from text2model_forge.asset_language import effect_motion, finishing, packing, reviewing, sculpting, spriting
 from text2model_forge.asset_language.syntax import expanded_source, parse, read
 from text2model_forge.settings import resolve_settings
 
@@ -206,6 +206,21 @@ def test_a_life_leaves_as_one_sheet_that_holds_every_moment():
     assert effect_motion.sheet(drawing(), 2.0, bare.lives[0], bare.finish_of("burst"))[1]["pixels_per_metre"] == SIDE / 2
     with pytest.raises(ValueError, match="shows nothing"):
         effect_motion.sheet(Image.new("RGBA", (SIDE, SIDE)), 1.0, program.lives[0], None)
+
+
+@pytest.mark.parametrize("look", ("", "look real\n"))
+def test_an_effect_is_asked_for_alone_whatever_its_words_are(look):
+    """A pillar of light and a flame were drawn on burnt ground, unless their own words said that they float."""
+    program = parse(STILL.replace("\n", "\n" + look, 1))
+    for part in program.parts[:2]:
+        words, backdrop = sculpting.prompt(program, part)
+        first, rest = words.split(": ", 1)
+        assert backdrop == "none" and first.startswith("One single ") and first.endswith("floating alone in empty darkness")
+        # The words of the program follow whole, and what must not be there is named once more at the end.
+        assert rest.startswith(part.picture.looks) and "past all four edges" in rest and rest.endswith("No ground, no wall, no people, no weapons, no frame, no text.")
+        assert "background" not in words and "room" not in words
+        (fact,) = reviewing.facts(program, part, sculpting.role(part))
+        assert "no ground" in fact
 
 
 def test_a_moving_effect_leaves_its_color_to_the_game_and_fills_its_picture_like_a_still():

@@ -164,6 +164,8 @@ period, minor versions may change experimental worker and UI contracts.
 - **A bow that can be seen.** A bow leans over by 25 degrees to the side of the string hand and is no longer a line from the
   front and from behind. The arrow still points at the target. Between shots an archer holds it low before the body, where it
   does not go through the legs.
+- **An effect is asked for alone.** `picture PART effect` now says itself that the thing floats in empty darkness, without
+  ground, wall or frame, and `--review` checks it. No program has to say so. The next `program sculpt` draws every effect again.
 - `qwen3.5:9b` is the default reviewer (installer, launchers and profiles, through Ollama). Hidden reasoning is off for
   structured calls unless a caller asks for it.
 

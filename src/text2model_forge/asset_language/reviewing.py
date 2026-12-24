@@ -17,6 +17,7 @@ from .program import Piece, Program
 ALWAYS = {
     "held": ("It shows a single piece of equipment by itself, and nobody and nothing stands behind it or carries it",),
     "surface": ("It shows one flat material only, with no pieces of armour, weapons, straps or other made objects lying on it",),
+    "effect": ("It floats by itself in black emptiness, and no ground, wall, frame or person is drawn with it",),
 }
 # A body is drawn the way its program says it stands: on two legs from the front and the back, on four legs once.
 BODY = {
