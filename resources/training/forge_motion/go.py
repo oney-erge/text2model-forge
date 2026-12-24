@@ -369,6 +369,8 @@ def main() -> None:
     parser.add_argument("--cell-power", type=float, default=0.0,
                         help="weigh each body and action by (its performances) ** this, not all equally (needs --balanced-sampling)")
     parser.add_argument("--people-share", type=float, default=0.0, help="share of all draws that show a person")
+    parser.add_argument("--show-more", nargs="+", default=[], metavar="ACTION=TIMES",
+                        help="draw these people's actions this many times as often (lie=4 sit=3; needs --balanced-sampling)")
     parser.add_argument("--batch", type=int, help="override the recipe's clips a step")
     parser.add_argument("--max-tokens", type=int, help="override the recipe's token budget a step (clips x frames x joints)")
     parser.add_argument("--lr", type=float, help="override the recipe's learning rate")
@@ -389,8 +391,8 @@ def main() -> None:
         raise SystemExit(run_recipe(spec, args, root))
     if args.balanced_sampling and not args.release:
         parser.error("--balanced-sampling requires --release")
-    if (args.cell_power or args.people_share) and not args.balanced_sampling:
-        parser.error("--cell-power and --people-share require --balanced-sampling")
+    if (args.cell_power or args.people_share or args.show_more) and not args.balanced_sampling:
+        parser.error("--cell-power, --people-share and --show-more require --balanced-sampling")
     if args.in_place_share and (not args.balanced_sampling or not 0 < args.in_place_share < 1):
         parser.error("--in-place-share requires balanced sampling and a fraction between zero and one")
     if args.paired_props and not spec["train"].get("v2"):
@@ -499,7 +501,8 @@ def main() -> None:
                    pause_file=args.pause_file, compile_model=args.compile, power_target_w=args.power_target,
                    contact_loss_weight=args.contact_loss, root_mode="heading" if args.heading_root else "world",
                    style_tokens=args.style_tokens, action_tokens=args.action_tokens, in_place_share=args.in_place_share, seed=args.seed,
-                   validation_windows=args.validation_windows, cell_power=args.cell_power, people_share=args.people_share)
+                   validation_windows=args.validation_windows, cell_power=args.cell_power, people_share=args.people_share,
+                   show_more={action: float(times) for action, times in (pair.split("=", 1) for pair in args.show_more)})
     if result.get("paused"):
         log(f"paused at step {result['steps']}: remove {args.pause_file} and run again with --resume")
         raise SystemExit(75)
