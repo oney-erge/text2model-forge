@@ -7,7 +7,7 @@ goes. What a program delivers follows from what it says, so no list beside it ha
     sheet lines              sprites.json with its sheets, masks and the portrait
     a kit, a camera, no sheet  one still picture and still.json, which says where every placed thing stands in it
     a model line             model.json and light models with their levels and clips, a file for each figure or piece of a set
-    scan lines               the surfaces and skies as they are, for a game that lays its own ground, and scans.json with their credits
+    scan lines               the surfaces, skies and lands as they are, for a game that lays its own ground, and scans.json with their credits
     finish lines             the pictures they name, at the size and with the edges they ask for
     life lines               sprites.json with one sheet for each effect that moves, in place of its picture
 
@@ -161,7 +161,7 @@ def _sources(report: dict) -> dict:
 
 
 def _scans(program: Program, art: Path) -> dict:
-    """The scanned surfaces and skies of a program under the names of their parts, and one file that says what they are and who made them."""
+    """The scanned surfaces, skies and lands of a program under the names of their parts, and one file that says what they are and who made them."""
     from .library import brought
 
     files, about = {}, []
@@ -171,7 +171,7 @@ def _scans(program: Program, art: Path) -> dict:
         scan = brought(art / part.id)
         own = {} if part.solid else {role: f"{part.id}_{file}" if role != "sky" else f"{part.id}.hdr" for role, file in scan["files"].items()}
         files |= {own[role]: (art / part.id / file).read_bytes() for role, file in scan["files"].items() if role in own}
-        about.append({"part": part.id, **{key: scan[key] for key in ("use", "source", "title", "library", "authors", "licence", "page", "metres", "normal") if key in scan}, "files": own})
+        about.append({"part": part.id, **{key: scan[key] for key in ("use", "source", "title", "library", "authors", "licence", "page", "metres", "normal", "points", "lowest", "highest", "boxes") if key in scan}, "files": own})
     return files | {"scans.json": {"schema_version": 1, "asset": program.asset, "revision": program.revision, "scans": about}}
 
 

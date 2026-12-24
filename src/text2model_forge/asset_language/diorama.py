@@ -445,7 +445,7 @@ BUILDERS = {"ground": _ground, "road": _road, "border": _border, "camp": _camp}
 
 
 def _aside(program, piece) -> bool:
-    """Whether a scan is only for the game: a sky, or another surface for the ground that the game lays itself. A set has no place for them."""
+    """Whether a scan is only for the game: a sky, a land, or another surface for the ground that the game lays itself. A set has no place for them."""
     return bool(program.model and piece.scan and not piece.solid and piece.id not in ("ground", "road"))
 
 
