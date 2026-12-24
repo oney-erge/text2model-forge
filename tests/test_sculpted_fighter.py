@@ -367,6 +367,17 @@ def test_a_drawn_bow_loses_its_string_and_arrow():
     assert "string on the right" in words and "no arrow" in words
 
 
+@pytest.mark.parametrize("brief, drawn", [
+    ("Deserter with a longbow", "same deserter shown"),
+    ("Old master of the bow", "same old master shown"),
+    ("Bowman with a red cloak", "same bowman with a red cloak shown"),
+])
+def test_the_body_is_drawn_without_the_bow_that_its_name_mentions(brief, drawn):
+    """A deserter with a longbow was drawn with one leaning on him, and the finished figure had two."""
+    named = parse(BOWMAN.replace('"Bowman"', f'"{brief}"'))
+    assert drawn in sculpting.prompt(named, named.parts[0])[0]
+
+
 def test_the_string_meets_both_tips_of_a_bow_that_curves_sideways(tmp_path):
     """The geometry of a side view curved the limbs out of their plane, so the string hung in the air beside them."""
     stave = trimesh.creation.box((0.05, 1.0, 0.04))

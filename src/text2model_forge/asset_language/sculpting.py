@@ -25,6 +25,7 @@ from ..lineage import evaluate_research
 from ..manifests import load_manifests
 from ..model_installer import catalog_model
 from ..registry import load_registry
+from ..requirements import names_carried, thing_nouns, without_carried
 from ..schemas import ArtifactLineage, ArtifactRecord, AssetStage, ExternalWorkerRequest, ReleaseEligibility
 from ..settings import resolve_settings
 from ..studio_comfy import (
@@ -100,6 +101,16 @@ def role(piece: Piece) -> str:
     return "body" if piece.kind == "skin" else "set" if piece.kind == "static" else "held"
 
 
+def unarmed(program: Program) -> str:
+    """Who the program is about, without the things that are parts of their own.
+
+    The name of a figure says what it carries, and an image model draws what it reads: the body of a "deserter with a
+    longbow" came back with a bow leaning on it, and the finished figure had two."""
+    carried = thing_nouns((part.id, part.sculpt.looks) for part in program.parts if part.sculpt and role(part) == "held")
+    brief = program.brief.strip()
+    return without_carried(brief, carried) if names_carried(brief, carried) else brief
+
+
 def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[str, ...] = ("front", "back")) -> tuple[str, str]:
     words = piece.sculpt or piece.picture
     called = LOOKS[program.look or "painted"]
@@ -112,7 +123,7 @@ def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[
     ground = f"flat pure chroma-key {key} ({BACKDROPS[key][0]}) background, no cast shadow, no text."
     kind = role(piece)
     if kind == "body":
-        who = program.brief.strip().rstrip(".")
+        who = unarmed(program).rstrip(".")
         who, pose = who[0].lower() + who[1:], BODIES[program.stands][1]
         if len(views) == 1:
             return (f"One single {who} alone, {SHEETS[views]}. {style}. {looks}. {pose} visible, centered with a generous margin on every side. "

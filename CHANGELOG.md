@@ -17,6 +17,9 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **A body without the weapon that its name mentions.** The name of a program ("Deserter with a longbow") is part of what its body is
+  drawn from. What a held part is called is now left out there, because the figure came back with two bows. Bodies whose name says
+  such a word are drawn anew at their next build.
 - **Real things from open libraries.** `scan PART surface|object|sky "LIBRARY:NAME"` gives a part scanned ground, a scanned
   thing or a measured sky from Poly Haven or ambientCG, both public domain. `program find` searches them.
 - **Models for real-time engines.** `model TRIANGLES levels N texture PIXELS` with `program model` makes light GLB files with

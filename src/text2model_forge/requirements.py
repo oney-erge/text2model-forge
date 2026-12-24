@@ -9,6 +9,7 @@ measurement answers it where one can, and a failure names the stage that can cha
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any, Literal
 
 from pydantic import Field
@@ -685,17 +686,20 @@ def summarize(requirements: list[Requirement], stages: list[Any]) -> list[dict[s
 
 
 def carried_nouns(spec: Any) -> list[str]:
-    """What the character's weapons and shields are called ("sword", "longsword", "shield"), longest first: the prop
-    each item names and the last word of its id."""
+    """What the character's weapons and shields are called ("sword", "longsword", "shield"), longest first."""
+    return thing_nouns((item.equipment_id, item.description) for item in getattr(spec, "equipment", None) or []
+                       if item.category in {"weapon", "shield"})
+
+
+def thing_nouns(things: Iterable[tuple[str, str]]) -> list[str]:
+    """What things are called that have an id and a description: the prop each one names and the last word of its id."""
     from .articulation.props import prop_word
 
     nouns: set[str] = set()
-    for item in getattr(spec, "equipment", None) or []:
-        if item.category not in {"weapon", "shield"}:
-            continue
-        words = re.findall(r"[a-z]+", f"{item.equipment_id.replace('_', ' ')} {item.description}".lower())
-        nouns.update(name for name in map(prop_word, words) if name)
-        nouns.update(re.findall(r"[a-z]+", item.equipment_id.lower())[-1:])
+    for name, description in things:
+        words = re.findall(r"[a-z]+", f"{name.replace('_', ' ')} {description}".lower())
+        nouns.update(prop for prop in map(prop_word, words) if prop)
+        nouns.update(re.findall(r"[a-z]+", name.lower())[-1:])
     return sorted(nouns, key=lambda noun: (-len(noun), noun))
 
 
@@ -721,7 +725,8 @@ def without_carried(text: str, nouns: list[str]) -> str:
     visible." becomes "A knight in plate armour, whole body visible." An image or paint model draws every thing it is
     told of, so a body described with its sword was drawn with one (19 December). Each clause is cut into phrases at
     its carry words (holding, with, and ...); a phrase that names a carried thing goes, and so does a "with ..." right
-    after it, which describes that thing. The opening phrase is the character itself and only loses the word."""
+    after it, which describes that thing. The opening phrase is the character itself and only loses the word, and what led
+    up to it: a "master of the pike" is a master."""
     if not nouns:
         return text.strip()
     sentences: list[str] = []
@@ -737,7 +742,8 @@ def without_carried(text: str, nouns: list[str]) -> str:
                 describes_dropped = dropped is not None and re.match(r"\s*with\b", phrase, re.I)
                 if opening:
                     if names_carried(phrase, nouns):
-                        phrase = " ".join(word for word in phrase.split() if not names_carried(word, nouns)) + " "
+                        phrase = " ".join(word for word in phrase.split() if not names_carried(word, nouns))
+                        phrase = re.sub(r"(?:\s+(?:of|the|an?|his|her|their|its))+$", "", phrase, flags=re.I) + " "
                     kept.append(phrase)
                 elif names_carried(phrase, nouns) or describes_dropped:
                     dropped = phrase
