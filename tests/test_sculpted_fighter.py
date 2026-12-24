@@ -690,6 +690,54 @@ def test_sides_are_painted_over_a_picture_of_the_model(art, tmp_path, monkeypatc
         embody.painted(folder)
 
 
+def test_the_inside_of_a_shield_does_not_show_its_emblem(tmp_path, monkeypatch):
+    """A shield without a back of its own wore its front on both sides, so from behind its carrier seemed to hold it the wrong way round."""
+    board = trimesh.creation.box((0.6, 1, 0.06)).subdivide().subdivide().subdivide()
+    board.export(tmp_path / "mesh.glb")
+    front = Image.new("RGBA", (300, 500), (130, 90, 50, 255))
+    ImageDraw.Draw(front).ellipse((90, 190, 210, 310), fill=(200, 20, 20, 255))
+    front.save(tmp_path / "front.png")
+    (tmp_path / "drawing.json").write_text(json.dumps({"backdrop": "green", "raw_sha256": "a" * 64}), encoding="utf-8")
+
+    class Painter(FakeComfy):
+        asked: list = []
+
+        def upload_image(self, name, data, subfolder):
+            self.start = np.asarray(Image.open(io.BytesIO(data)).convert("RGB")).copy()
+
+        def generate(self, *, workflow, destination, timeout_seconds):
+            Painter.asked.append(workflow["4"]["inputs"]["text"])
+            thing = (self.start != (0, 255, 0)).any(axis=2)
+            assert np.ptp(self.start[thing] @ (1, -1, 0)) < 30  # brown all over: nothing of the red emblem
+            self.start[thing] = (90, 100, 150)
+            Image.fromarray(self.start).save(destination / "painted.png")
+            return [destination / "painted.png"]
+
+    monkeypatch.setattr(sculpting, "StudioComfyClient", Painter)
+    settings = sculpting.resolve_settings()
+
+    def carried(line):
+        made = parse(WORDS.replace('sculpt shield 0.8 "A shield"', line))
+        piece = next(p for p in made.parts if p.id == "shield")
+        return made, piece, sculpting.finish(made, piece, tmp_path, settings, comfy_url=None, dry_run=False)
+
+    made, piece, _ = carried('sculpt shield 0.8 "A board with a red emblem"')
+    v, f, coat = embody.painted(tmp_path)
+    middle = {}
+    for turn in (0, 180):
+        seen = np.asarray(projected_paint.look(v, f, coat, turn, 300)).astype(float)
+        middle[turn] = seen[145:155, seen.shape[1] // 2 - 4:seen.shape[1] // 2 + 4, :3].reshape(-1, 3).mean(axis=0)
+    assert middle[0].argmax() == 0 and middle[180].argmax() == 2
+    assert "leather strap" in Painter.asked[0] and "emblem" not in Painter.asked[0]
+    # The words of the program win, and they survive a round trip.
+    made, piece, _ = carried('sculpt shield 0.8 "A board with a red emblem" back "Black iron with a chain"')
+    assert "Black iron with a chain" in Painter.asked[1]
+    assert parse(expanded_source(made)) == made
+    # A sword has the same two sides, so nothing is painted for it.
+    sword = next(p for p in made.parts if p.id == "weapon")
+    assert sculpting.views(made, sword, 60) == {}
+
+
 def test_a_crumb_that_floats_beside_a_pike_does_not_move_it(tmp_path):
     """The reconstruction left ten centimetres of nothing half a metre in front of a pike. Its outline, and with it the grip, moved by half of that."""
     def shaft(size, at):

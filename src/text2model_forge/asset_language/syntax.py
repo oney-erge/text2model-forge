@@ -79,14 +79,14 @@ def _options(tokens, allowed):
     values = dict(zip(tokens[::2], tokens[1::2]))
     if extra := set(values) - set(allowed):
         raise ValueError(f"unknown option {', '.join(sorted(extra))}; use {', '.join(allowed)}")
-    return {k: int(v) if k in ("seed", "directions", "outline", "piece", "levels", "texture") else v if k in ("figure", "dress", "view") else float(v) for k, v in values.items()}
+    return {k: int(v) if k in ("seed", "directions", "outline", "piece", "levels", "texture") else v if k in ("figure", "dress", "view", "back") else float(v) for k, v in values.items()}
 
 
 def _sculpt(tokens) -> tuple[str, Sculpt]:
     if len(tokens) < 3:
-        raise ValueError('expected sculpt PART METRES "LOOKS" [seed N] [grip FRACTION] [roll DEGREES] [deep METRES]')
+        raise ValueError('expected sculpt PART METRES "LOOKS" [seed N] [grip FRACTION] [roll DEGREES] [deep METRES] [back "LOOKS"]')
     part, size, looks, *options = tokens
-    return part, Sculpt(looks=looks, size=float(size), **_options(options, ("seed", "grip", "roll", "deep")))
+    return part, Sculpt(looks=looks, size=float(size), **_options(options, ("seed", "grip", "roll", "deep", "back")))
 
 
 def _base(tokens) -> tuple[str, Base]:
@@ -684,7 +684,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         if part.box:
             rows.append(line("box", part.id, *part.box.pivot, *part.box.centre, *part.box.size))
         if s := part.sculpt:
-            rows.append(line("sculpt", part.id, s.size, s.looks, "seed", s.seed, "grip", s.grip, "roll", s.roll, *(("deep", s.deep) if s.deep else ())))
+            rows.append(line("sculpt", part.id, s.size, s.looks, "seed", s.seed, "grip", s.grip, "roll", s.roll, *(("deep", s.deep) if s.deep else ()), *(("back", s.back) if s.back else ())))
             rows.extend(line("landmark", part.id, name, *at) for name, at in part.landmarks.items())
         if s := part.picture:
             rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed, *(w for name in ("turn", "view") if getattr(s, name) is not None for w in (name, getattr(s, name)))))

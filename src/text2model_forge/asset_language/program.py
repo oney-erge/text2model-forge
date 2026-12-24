@@ -70,13 +70,12 @@ class Sculpt(StrictModel):
         0.0, description="Degrees about its own length. At zero the drawn side faces the actor's heading")
     deep: Annotated[StrictFloat, Field(ge=0.02, le=40, allow_inf_nan=False)] | None = Field(
         None, description="Metres from its front to where it is cut off. A drawing from the front does not say how far a building goes back")
+    back: Looks | None = Field(
+        None, description="What held equipment looks like from behind, if that is not its front again")
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
-        data = handler(self)
-        if self.deep is None:
-            data.pop("deep", None)
-        return data
+        return {name: value for name, value in handler(self).items() if value is not None}
 
 
 class Picture(StrictModel):

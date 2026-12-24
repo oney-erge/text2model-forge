@@ -41,7 +41,7 @@ from ..workers import WorkerManager
 from . import reviewing
 from .local_construction import _loopback, _NoRedirect
 from .program import Picture, Piece, Program
-from .projected_paint import look, viewpoint
+from .projected_paint import look, plain, viewpoint
 
 SIDES = 1  # raise it when the sides of a body would come out differently
 CUTTING = 9  # raise it when a drawing would be cut out differently, so kept drawings are cut again
@@ -69,6 +69,18 @@ BODIES = {
     4: (("front",), "Standing still and square on all four legs, the legs straight and apart, every leg clear of the others and of the tail from the "
                     "body down to the ground. Head held up and forward, mouth closed. Whole animal from nose to tail"),
 }
+
+# Whoever carries a shield sees the side that its drawing does not show, and so does everyone behind them.
+# The word "shield" itself brings a boss and an emblem with it, so this says what is there instead.
+INSIDE = ("Plain flat back of a wooden board: old bare brown planks side by side, held together by two horizontal wooden battens with iron nails, "
+          "one wide brown leather strap across the upper half and a short leather-wrapped handle below it")
+
+
+def behind(piece: Piece) -> str | None:
+    """What a held thing looks like from the back, or nothing where that is its front again, as on a sword."""
+    if role(piece) != "held" or not piece.sculpt:
+        return None
+    return piece.sculpt.back or (INSIDE if piece.id == "shield" else None)
 
 
 def drawn(program: Program, piece: Piece) -> tuple[str, ...]:
@@ -128,6 +140,10 @@ def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[
         return (
             f"{looks}. One single bow alone, seen exactly from the side, standing perfectly upright, its curved limbs on the left and one thin "
             f"straight string on the right, centered with a margin on every side. {style}. Soft even light, no arrow, no hand, {ground}", key)
+    if views == ("back",):
+        return (
+            f"{behind(piece).strip().rstrip('.')}. One single object alone, seen from straight behind, standing perfectly vertical, centered with a margin "
+            f"on every side. {style}. Soft even light, no hand, {ground}", key)
     if kind in ("held", "object"):
         # Something flat cannot stand upright. Asked for both, the model plants a pole in the middle of it. A word for the ground gets it painted.
         lies = kind == "object" and piece.picture.view == "above"
@@ -762,7 +778,10 @@ def _aim(out: Path, piece: Piece | None = None, stands: int | None = None) -> di
 def views(program: Program, piece: Piece, step: int) -> dict[str, tuple[int, float]]:
     """The views of a part that its drawings do not show and a player sees: how far the camera went around it, and how far it rose.
 
-    A body turns around on the spot. A set piece is seen from the height of the program's camera, once for each way it is turned."""
+    A body turns around on the spot. A set piece is seen from the height of the program's camera, once for each way it is turned.
+    Something held has a back of its own only where the words say so, see `behind`."""
+    if behind(piece):
+        return {"back": (180, 0.0)}
     if role(piece) == "body":
         return {"left": (90, 0.0), "right": (-90, 0.0)} if len(drawn(program, piece)) > 1 else {"ahead": (0, 0.0), "behind": (180, 0.0)}
     if role(piece) != "set" or program.camera is None:
@@ -779,16 +798,16 @@ def facing(program: Program, piece: Piece) -> str:
 
 
 def finish(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict:
-    """Paint what the drawings of a part leave out: the sides of a body, the upper surfaces of a set piece.
+    """Paint what the drawings of a part leave out: the sides of a body, the upper surfaces of a set piece, the inside of a shield.
 
     A side drawn from words alone would never fit the model. So the picture to start from is the model itself, seen
     from there with the paint it has. The image model keeps its shape and works out what is missing."""
-    keep, receipt = settings.get("sculpt.side_keep"), out / "sides.json"
-    wanted, body = views(program, piece, settings.get("sculpt.view_step")), role(piece) == "body"
+    wanted, body, held = views(program, piece, settings.get("sculpt.view_step")), role(piece) == "body", role(piece) == "held"
+    keep, receipt = settings.get("sculpt.back_keep" if held else "sculpt.side_keep"), out / "sides.json"
     before = _receipt(receipt)
 
     def clear():
-        for path in (receipt, *(out / f"{name}.png" for name in {*wanted, *before.get("views", {})})):
+        for path in (receipt, *(out / f"{name}.png" for name in {*wanted, *before.get("views", {}), *(("back",) if held else ())})):
             path.unlink(missing_ok=True)
 
     if not keep or not wanted:
@@ -809,7 +828,7 @@ def finish(program: Program, piece: Piece, out: Path, settings, *, comfy_url: st
     words, key = prompt(program, piece, drawing["backdrop"], tuple(wanted))
     # The sides of a body share one picture, so they agree.
     sheets = [tuple(wanted)] if body else [(name,) for name in wanted]
-    width, height = (settings.get(f"sculpt.{side}") for side in (("sheet_width", "sheet_height") if body else ("set_piece_side",) * 2))
+    width, height = (settings.get(f"sculpt.{side}") for side in (("sheet_width", "sheet_height") if body else ("object_width", "object_height") if held else ("set_piece_side",) * 2))
     record = {"prompt": words, "seed": piece.sculpt.seed, "keep": keep, "backdrop": key, "size": [width, height],
               "drawing_sha256": drawing["raw_sha256"], "mesh_sha256": sha256_file(out / "mesh.glb")}
     if placed(program, piece):
@@ -825,6 +844,9 @@ def finish(program: Program, piece: Piece, out: Path, settings, *, comfy_url: st
         return {**record, "status": "dry_run"}
     clear()
     model = painted(out, deep)
+    if held:
+        # Its front must not show through on the back: no emblem, no boss. What stays is the shape in the colour of the material.
+        model = *model[:2], plain(model[2])
     client = StudioComfyClient(_loopback(comfy_url or settings.get("studio.comfy_url")), timeout=15, opener=build_opener(ProxyHandler({}), _NoRedirect()))
     own = names_backdrop(key, f"{program.brief} {piece.sculpt.looks} {program.dress or ''}")
     started, made = monotonic(), []
@@ -945,7 +967,5 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
     for piece in solid:
         if placed(program, piece) and not dry_run:
             report["parts"][piece.id]["geometry"] = {**report["parts"][piece.id]["geometry"], **_aim(out / piece.id, piece, program.stands if role(piece) == "body" else None)}
-        # Equipment is thin, so its drawing shows nearly all of it.
-        if role(piece) != "held":
-            report["parts"][piece.id]["sides"] = finish(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=dry_run)
+        report["parts"][piece.id]["sides"] = finish(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=dry_run)
     return report

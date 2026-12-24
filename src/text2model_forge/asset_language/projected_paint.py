@@ -11,7 +11,7 @@ finished drawing was made from.
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from PIL import Image
@@ -106,6 +106,13 @@ def look(vertices, faces, coat: Coat, turn: float, height: int, tilt: float = 0.
     out[hit, :3] = np.clip(_sample(texture, at[:, 0], at[:, 1]) * (0.55 + 0.68 * np.clip(normal @ lamp, 0, 1))[:, None], 0, 255)
     out[hit, 3] = 255
     return Image.fromarray(out)
+
+
+def plain(coat: Coat) -> Coat:
+    """The same surface in the one colour that is most of it."""
+    texture = np.asarray(coat.image.convert("RGB"), float)
+    colour = np.median(_sample(texture, *(coat.uv * (texture.shape[1], texture.shape[0]) - 0.5).T), axis=0)
+    return replace(coat, image=Image.new("RGB", coat.image.size, tuple(int(c) for c in colour)))
 
 
 def _steps(field):
@@ -229,7 +236,7 @@ def _spread(faces, colour, trust):
 
 
 def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image], whole=None, front: tuple[int, int] = (0, 0), faces_to: float | None = None) -> Coat:
-    """Texture a mesh that was reconstructed from the drawing at turn 0. Without a back, as on equipment, the front is used twice,
+    """Texture a mesh that was reconstructed from the drawing at turn 0. Without a back, as on a sword, the front is used twice,
     and also on the sides of round things such as a mace or a lamp, which look the same from there. `front` is the place that
     drawing was made from, see `viewpoint`. `faces_to` is the turn a body faces whose left and right sides are alike: its
     drawing shows the other side too, as a mirror image from the mirrored place.
