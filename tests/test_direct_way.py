@@ -120,7 +120,7 @@ def test_a_rig_whose_first_bone_never_turns_still_faces_where_its_hips_do(monkey
 
 @pytest.mark.parametrize(("family", "action", "options", "sentence"), [
     ("humanoid", "strafe", {}, "A person steps sideways to the left."), ("humanoid", "strafe", {"direction": "right"}, "A person steps sideways to the right."),
-    ("humanoid", "turn", {}, "A person turns around."), ("humanoid", "turn", {"direction": "right"}, "A person turns around, turning right."),
+    ("humanoid", "turn", {}, "A person turns around, turning left."), ("humanoid", "turn", {"direction": "right"}, "A person turns around, turning right."),
     ("bird", "turn", {}, "A bird turns around, turning left."), ("serpent", "turn", {"direction": "right"}, "A snake turns around, turning right."),
     ("humanoid", "lie", {}, "A person lies asleep."), ("humanoid", "swim", {}, "A person swims."), ("humanoid", "stand_up", {}, "A person stands up from the ground."),
     ("humanoid", "shoot", {"holding": ("rifle",)}, "A person aims and fires a rifle."), ("humanoid", "shoot", {}, "A person aims and fires a pistol."),

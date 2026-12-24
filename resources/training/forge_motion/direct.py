@@ -250,7 +250,8 @@ def read_request(text: str, family: str, *, holding: tuple[str, ...] = (), ask: 
 
 # Where the action's plain sentence is not one the model was taught (21 December, three versions of T2, 36 or 9 tries a sentence): "steps
 # sideways forward" passed 9 of 36, "to the left" and "to the right" 25 and 26; "lies down" 5, "lies asleep" 25. No creature was ever
-# captioned as turning without its side: "turns around" passed 2 of 9 for a four-legged animal and 4 for a snake, with a side 8 and 9.
+# captioned as turning without its side: "turns around" passed 2 of 9 for a four-legged animal and 4 for a snake, with a side 8 and 9. Nine
+# of ten captions of a turning person name the side too: "turns around" passed 16 of 32, to the left 25, to the right 26 (23 December).
 TAUGHT = {("humanoid", "lie"): "lies asleep", ("humanoid", "stand_up"): "stands up from the ground", ("humanoid", "swim"): "swims"}
 GUNS = ("pistol", "rifle")
 
@@ -264,7 +265,7 @@ def known_sentence(family: str, action: str, style: str = "neutral", direction: 
         return f"{T.FAMILY_SUBJECT.get(family, 'A creature')} walks in place."          # the caption the training data has
     if action == "strafe":
         return T.caption(family, action, style=style, phrase=PHRASES.get(way, ""), direction=f"to the {direction or 'left'}")
-    if action == "turn" and (direction or family != "humanoid"):
+    if action == "turn":
         return T.caption(family, action, style=style, phrase=PHRASES.get(way, ""), turn_deg=-90.0 if direction == "right" else 90.0)
     if action == "shoot":
         return T.caption(family, action, style=style, verb=f"aims and fires a {next((g for g in GUNS if g in holding), GUNS[0])}")
