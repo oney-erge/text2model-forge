@@ -978,17 +978,31 @@ def backdrop_for(words: str) -> str:
     return "green"
 
 
-def _keyed_pixels(rgb: np.ndarray, key: str) -> np.ndarray:
+# How far the channels of a backdrop stand above the others, at least, where the backdrop is as strong as it was asked for.
+STRONG = 1.20
+
+
+def _keyed_pixels(rgb: np.ndarray, key: str, lead: float = STRONG) -> np.ndarray:
     red, green, blue = rgb[:, :, 0].astype(np.float64), rgb[:, :, 1].astype(np.float64), rgb[:, :, 2].astype(np.float64)
     if key == "magenta":
-        return (red >= green * 1.20) & (blue >= green * 1.20)
+        return (red >= green * lead) & (blue >= green * lead)
     if key == "blue":
-        return (blue >= red * 1.20) & (blue >= green * 1.20)
+        return (blue >= red * lead) & (blue >= green * lead)
     # Green-over-BLUE is the reliable discriminator, and green-over-red only has to be near-neutral. Measured on
     # a real SDXL knight render: backdrop pixels ran g/b 1.24-2.08 (including vignetted corners as dark as
     # (30,30,16)), while plate armour ran g/b 0.98-1.32 and the red surcoat far below on g/r. Requiring
     # g >= r * 1.18, as this once did, rejected those dark corners -- half the backdrop survived into the mesh.
-    return (green >= blue * 1.20) & (green >= red * 0.95)
+    return (green >= blue * lead) & (green >= red * 0.95)
+
+
+def _lead(rgb: np.ndarray, key: str) -> float:
+    """How far the channels of this backdrop have to stand above the others. A drawing that starts from another one takes over
+    its backdrop and washes it out further: magenta came back as (179, 129, 157), and patches of it stayed around the figure.
+    So a pale backdrop has to show only half the lead that the border of its own picture has."""
+    rim = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]]).astype(np.float64).clip(1)
+    red, green, blue = np.median(rim, axis=0)
+    seen = {"magenta": min(red, blue) / green, "blue": blue / max(red, green)}.get(key, green / blue)
+    return min(STRONG, 1 + (seen - 1) / 2) if seen > 1 else STRONG
 
 
 def _screen_pixels(rgb: np.ndarray, key: str, tolerance: int) -> np.ndarray:
@@ -998,7 +1012,7 @@ def _screen_pixels(rgb: np.ndarray, key: str, tolerance: int) -> np.ndarray:
     satisfy the magenta rule. A flood entering either can sever the limb.
     Estimate the observed envelope on the four borders before the fill.
     """
-    candidate = _keyed_pixels(rgb, key)
+    candidate = _keyed_pixels(rgb, key, _lead(rgb, key))
     peak = rgb.max(axis=2)
     candidate &= peak > 0
     chroma = rgb.astype(np.float32) * (255.0 / peak.clip(1).astype(np.float32))[:, :, None]

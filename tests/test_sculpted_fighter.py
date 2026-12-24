@@ -815,6 +815,45 @@ def test_a_ruin_keeps_the_scale_of_its_building(tmp_path):
     assert embody.sized(gate, tmp_path).sculpt.size == pytest.approx(2.5)
 
 
+def test_a_model_that_shows_something_else_is_made_again(tmp_path, monkeypatch):
+    """A thin bow came back edge on. The run stopped much later, while it was painted, and nothing tried another seed."""
+    piece, settings = next(p for p in program().parts if p.id == "weapon"), sculpting.resolve_settings()
+    folder, asked = tmp_path / "weapon", []
+    folder.mkdir()
+    Image.new("RGBA", (300, 500), (130, 90, 50, 255)).save(folder / "front.png")
+    Image.new("RGB", (8, 8)).save(folder / "geometry.png")
+
+    def modelled(turned_until):
+        def made(program, pieces, out, settings, *, comfy_url, dry_run):
+            kept = sculpting._modelled(piece, folder, settings, dry_run=False)
+            if "job" not in kept:
+                return {piece.id: kept}
+            seed = kept["job"]["parameters"]["seed"]
+            asked.append(seed)
+            trimesh.creation.box((0.03, 1, 0.6) if len(asked) <= turned_until else (0.6, 1, 0.03)).export(folder / "mesh.glb")
+            report = {k: kept["job"][k] for k in ("worker", "recipe", "parameters", "misfits")} | {"mesh_sha256": sha256_file(folder / "mesh.glb")}
+            (folder / "geometry.json").write_text(json.dumps(report), encoding="utf-8")
+            return {piece.id: report}
+        return made
+
+    monkeypatch.setattr(sculpting, "_model", modelled(1))
+    model = lambda: sculpting.model(program(), [piece], tmp_path, settings, comfy_url=None, dry_run=False)  # noqa: E731
+    model()
+    first = piece.sculpt.seed
+    assert asked == [first, first + 101]
+    report = json.loads((folder / "geometry.json").read_text(encoding="utf-8"))
+    assert report["outline_fit"] > 0.95 and [(m["seed"], m["outline_fit"] < 0.2) for m in report["misfits"]] == [(first, True)]
+    # The next run knows which seed it was.
+    assert model()["weapon"]["reused"] and len(asked) == 2
+    # Another drawing starts from the first seed again, and a model that never fits ends the search.
+    Image.new("RGB", (9, 9)).save(folder / "geometry.png")
+    asked.clear()
+    monkeypatch.setattr(sculpting, "_model", modelled(99))
+    model()
+    assert asked == [first + 101 * step for step in range(settings.get("sculpt.redraws") + 1)]
+    assert model()["weapon"]["reused"]
+
+
 def test_geometry_refuses_a_worker_that_is_not_ready(tmp_path, monkeypatch):
     monkeypatch.setattr(sculpting, "StudioComfyClient", FakeComfy)
     manifests = sculpting.load_manifests()

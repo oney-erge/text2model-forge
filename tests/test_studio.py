@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 
+import numpy as np
 from PIL import Image
 import pytest
 from patience import PATIENCE
@@ -1121,6 +1122,22 @@ def test_chroma_alpha_preserves_fabric_touching_screen(tmp_path, key, screen, cl
         for row in (35, 68):
             assert result.getpixel((5, row))[3] == 0
             assert result.getpixel((24, row)) == (*cloth, 255)
+
+
+def test_chroma_alpha_removes_a_washed_out_screen(tmp_path):
+    """The second drawing of a set takes over the backdrop of the first and washes it out. Patches of it stayed around the figure."""
+    source, output = tmp_path / "input.png", tmp_path / "cutout.png"
+    pixels = np.random.default_rng(3).normal((179, 129, 157), 1.5, (120, 120, 3))
+    pixels[20:110, 40:80] = (92, 66, 52)  # brown leather
+    pixels[30:60, 50:70] = (70, 74, 88)  # steel
+    Image.fromarray(pixels.clip(0, 255).astype(np.uint8)).save(source)
+    make_chroma_alpha(source, output, key="magenta")
+    with Image.open(output) as result:
+        alpha = np.asarray(result)[:, :, 3]
+    assert (alpha[22:108, 42:78] == 255).all()
+    alpha = alpha.copy()
+    alpha[17:113, 37:83] = 0
+    assert not alpha.any()
 
 
 def test_chroma_alpha_removes_only_edge_connected_green(tmp_path: Path) -> None:

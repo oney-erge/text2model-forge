@@ -41,10 +41,10 @@ from ..workers import WorkerManager
 from . import reviewing
 from .local_construction import _loopback, _NoRedirect
 from .program import Picture, Piece, Program
-from .projected_paint import look, plain, viewpoint
+from .projected_paint import FITS, look, outline_fit, plain, viewpoint
 
 SIDES = 1  # raise it when the sides of a body would come out differently
-CUTTING = 9  # raise it when a drawing would be cut out differently, so kept drawings are cut again
+CUTTING = 10  # raise it when a drawing would be cut out differently, so kept drawings are cut again
 STYLE = "Hand-painted game art with large simple shapes and a strong silhouette."
 # What each kind of drawing is called, by the look of the program. A word such as "painting" beats every style line that asks for something real.
 LOOKS = {
@@ -642,6 +642,38 @@ def _review(program: Program, chosen: list[Piece], out: Path, settings, *, comfy
 
 
 def model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict[str, dict]:
+    """A model of every part, from its front drawing. One that shows something else is made again from the next seed, a few times
+    at most, as a drawing is. A thin bow came back edge on: a tenth of its outline agreed with the drawing."""
+    reports, waiting = {}, pieces
+    while waiting:
+        made = _model(program, waiting, out, settings, comfy_url=comfy_url, dry_run=dry_run)
+        reports |= made
+        waiting = [] if dry_run else [
+            piece for piece in waiting
+            if not made[piece.id].get("reused") and _misses(program, piece, out / piece.id, settings.get("sculpt.redraws"))
+        ]
+    return reports
+
+
+def _misses(program: Program, piece: Piece, out: Path, most: int) -> bool:
+    """Note how well a new model fits its drawing, and whether it should be made again."""
+    from .embody import _load
+
+    # The camera of these may have stood anywhere, see `_aim`.
+    if placed(program, piece):
+        return False
+    receipt = out / "geometry.json"
+    report = _receipt(receipt)
+    with Image.open(out / "front.png") as image:
+        report["outline_fit"] = round(outline_fit(*_load(out / "mesh.glb"), image), 4)
+    again = report["outline_fit"] < FITS and len(report.get("misfits", ())) < most
+    if again:
+        report["misfits"] = [*report.get("misfits", ()), {key: report[key] for key in ("recipe", "outline_fit")} | {"seed": report["parameters"]["seed"]}]
+    receipt.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return again
+
+
+def _model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict[str, dict]:
     """Reconstruct the front drawing of every part with the configured worker, which loads its model once for all of them."""
     reports, jobs = {}, []
     for piece in pieces:
@@ -709,14 +741,20 @@ def _modelled(piece: Piece, out: Path, settings, *, dry_run: bool) -> dict:
     if dry_run and not image.is_file():
         return {"worker": worker, "parameters": parameters, "status": "dry_run"}
     digest = sha256_file(image)
-    recipe = sha256_json([worker, digest, parameters])
     receipt = out / "geometry.json"
     before = _receipt(receipt)
+    recipe = sha256_json([worker, digest, parameters])
+    misfits = []
+    for misfit in before.get("misfits", ()):
+        if misfit["recipe"] == recipe:
+            misfits.append(misfit)
+            parameters = {**parameters, "seed": parameters["seed"] + 101}
+            recipe = sha256_json([worker, digest, parameters])
     if before.get("recipe") == recipe and (out / "mesh.glb").is_file() and sha256_file(out / "mesh.glb") == before["mesh_sha256"]:
         return {**before, "reused": True}
     if dry_run:
         return {"worker": worker, "parameters": parameters, "recipe": recipe, "status": "dry_run"}
-    return {"job": {"worker": worker, "parameters": parameters, "recipe": recipe, "digest": digest}}
+    return {"job": {"worker": worker, "parameters": parameters, "recipe": recipe, "digest": digest, "misfits": misfits}}
 
 
 def _paints(mesh: Path) -> bool:
@@ -732,7 +770,7 @@ def _keep(piece: Piece, out: Path, job: dict, response, lineage, concept, candid
     found = [Path(o.path) for o in response.outputs if o.role == "geometry_candidate" and o.media_type == "model/gltf-binary"]
     if len(found) != 1:
         raise ValueError("expected one mesh from the geometry worker")
-    if response.diagnostics.get("seed") != piece.sculpt.seed:
+    if response.diagnostics.get("seed") != job["parameters"]["seed"]:
         raise ValueError("the worker did not confirm the requested seed")
     (out / "mesh.glb").write_bytes(found[0].read_bytes())
     mesh = sha256_file(out / "mesh.glb")
@@ -746,6 +784,8 @@ def _keep(piece: Piece, out: Path, job: dict, response, lineage, concept, candid
         "worker": job["worker"], "recipe": job["recipe"], "parameters": job["parameters"], "mesh_sha256": mesh, "diagnostics": response.diagnostics,
         "licences": {"drawing": concept.license_name, "geometry": candidate.license_id}, "status": "needs_review",
     }
+    if job["misfits"]:
+        report["misfits"] = job["misfits"]
     if _paints(out / "mesh.glb"):
         report["own_surface"] = True
     (out / "geometry.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

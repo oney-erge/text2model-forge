@@ -19,6 +19,7 @@ from PIL import Image
 ROUND = 0.75  # this much of the outline from the front has to be there from the side
 CELL = 4  # pixels along one side of a cell, which holds one triangle
 TURNS, TILTS, STEP = range(-60, 61, 15), (0, 15, 30, 45), 15  # degrees; where the camera of a drawing may have stood
+FITS = 0.5  # the share of both outlines that agrees, at least, where a drawing and a model show the same thing
 BESIDE = range(-105, 106, 15)  # and where it may have stood for something that is drawn from its side
 
 
@@ -206,6 +207,14 @@ def _view(vertices, faces, facing, image, turn, mirrored, tilt=0.0, outline=None
     return _View(_sample(grown, px, py), facing * seen * cover, overlap, np.column_stack([px, py]), grown, shown)
 
 
+def outline_fit(vertices, faces, image: Image.Image) -> float:
+    """The share of both outlines that agrees where a drawing shows its model straight from the front, as upright bodies and equipment
+    are drawn. Both fill the picture there, so the wrong proportions count against it."""
+    wide, tall, _ = np.ptp(vertices, axis=0)
+    shape = wide / tall * image.height / image.width
+    return _view(vertices, faces, normals(vertices, faces), image, 0, False).overlap * min(shape, 1 / shape)
+
+
 def _alike(vertices, faces, turn) -> float:
     """How much of the outline from the front and from another side is the same, at one scale."""
     from .appearance_audit import _first_hit
@@ -273,7 +282,7 @@ def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image],
     total = sum(v.trust for v in views)
     known = total > 0.25
     # How much of a mesh a drawing shows says little: a cart hides most of itself. The outline tells whether they belong together.
-    if views[0].overlap < 0.5 or not known.any():
+    if views[0].overlap < FITS or not known.any():
         raise ValueError(f"less than half of the outline of the drawing fits the model ({views[0].overlap:.2f}). Run program sculpt again, with another seed if it stays")
     colour[known] /= total[known, None]
     if not known.all():
