@@ -51,28 +51,53 @@ def test_unrecognised_checked_prompt_reports_usage_before_loading_weights(monkey
     assert "--action" in capsys.readouterr().err
 
 
-def test_cpu_sampler_generates_only_the_seeds_tried_by_the_gate(monkeypatch):
-    from forge_motion import animate, deliver, portable
+def _bundle(spec, monkeypatch, passes, *, device="cpu", faults=lambda clip: 0):
+    """A bundle whose clips are named by their seed; ``passes`` says which the rule takes."""
+    from forge_motion import animate, check, direct, portable
 
-    spec = make_rig("bird", seed=31)
-    sampler = object.__new__(portable.Sampler)
-    sampler.device = "cpu"
-    tried = []
+    sampler, tried = object.__new__(portable.Sampler), []
+    sampler.device, sampler._reader, sampler._other, sampler.taught = device, None, None, {}
 
     def samples(requests):
-        clips = []
-        for req in requests:
-            tried.append(req["seed"])
-            clip = MotionClip.rest(spec, frames=3)
-            clip.name = str(req["seed"])
-            clips.append(clip)
+        clips = [MotionClip.rest(spec, frames=60) for _ in requests]
+        for clip, request in zip(clips, requests):
+            clip.name = str(request["seed"])
+            tried.append((request["prompt"], request["seed"]))
         return clips
 
     monkeypatch.setattr(sampler, "sample_batch", samples)
-    monkeypatch.setattr(deliver, "finish_for_delivery", lambda spec, action, clip: clip)
-    monkeypatch.setattr(animate, "score", lambda spec, family, act, clip: {"rule": "test", "pass": clip.name == "2"})
-    result = sampler.animate(spec, "A bird takes off.", "take_off", (1, 2, 3))
-    assert result["checked"] and result["seed"] == 2 and tried == [1, 2]
+    monkeypatch.setattr(direct, "finish_for_delivery", lambda spec, action, clip: clip)
+    monkeypatch.setattr(animate, "score", lambda spec, family, action, clip: {"rule": "test", "pass": passes(clip)})
+    monkeypatch.setattr(check, "check", lambda spec, clip, action=None: {"faults": [{"fault": "x"}] * faults(clip)})
+    return sampler, tried
+
+
+def test_a_processor_makes_no_try_after_the_first_faultless_one(monkeypatch):
+    spec = make_rig("bird", seed=31)
+    sampler, tried = _bundle(spec, monkeypatch, lambda clip: clip.name != "1", faults=lambda clip: int(clip.name == "2"))
+    made = sampler.direct(spec, "A bird takes off.", action="take_off")
+    assert made["steps"][0]["seed"] == 3 and [seed for _, seed in tried] == [1, 2, 3]        # 1 fails the rule, 2 has a fault, 3 is clean
+    on_card, together = _bundle(spec, monkeypatch, lambda clip: clip.name != "1", device="cuda", faults=lambda clip: int(clip.name == "2"))
+    assert on_card.direct(spec, "A bird takes off.", action="take_off")["steps"][0]["seed"] == 3 and len(together) == 8
+    never, all_tried = _bundle(spec, monkeypatch, lambda clip: True, faults=lambda clip: 9 - int(clip.name))
+    assert never.direct(spec, "A bird takes off.", action="take_off")["steps"][0]["seed"] == 8 and len(all_tried) == 8      # the fewest faults
+
+
+def test_a_named_action_is_asked_in_a_taught_sentence_and_the_seed_counts(monkeypatch):
+    """24 December: a named action was asked in the person's raw words, and every --seed gave a sentence the same clip."""
+    from forge_motion import direct, said
+
+    spec = make_rig("humanoid", seed=4)
+    sampler, tried = _bundle(spec, monkeypatch, lambda clip: True)
+    sampler.direct(spec, "boot him in the ribs", action="kick")
+    sampler.direct(spec, "boot him in the ribs", action="kick", seed=9)
+    assert tried == [(direct.known_sentence("humanoid", "kick"), 1), (direct.known_sentence("humanoid", "kick"), 9)]
+    sampler.taught = {"humanoid": {"kick": {"A person kicks as if kicking a ball with the right foot.": 1.0}}}
+    monkeypatch.setattr(said, "closest", lambda words, action, plain, taught, embed, holding: taught[0])
+    sampler.direct(spec, "score the penalty", action="kick")
+    assert tried[-1][0].endswith("kicking a ball with the right foot.")
+    with pytest.raises(ValueError, match="no action of this body; it has .*kick"):
+        sampler.direct(spec, "anything", action="moonwalk")
 
 
 def test_glb_contains_model_rig_and_animated_root(tmp_path: Path) -> None:
@@ -135,7 +160,7 @@ def test_a_bundle_animates_from_the_model_alone_whatever_lies_on_this_machine(mo
     assert asked and {step.get("source") for step in made["steps"] if step["made"]} <= {"model"}
 
 
-def test_the_command_gives_a_named_action_as_many_tries_as_the_product_does(monkeypatch, tmp_path):
+def test_the_command_hands_a_named_action_and_the_seed_to_the_director(monkeypatch, tmp_path, capsys):
     """23 December: the command stopped at three tries where the product's typed requests take eight (254 against 272 of 280 requests)."""
     from forge_motion import animate, direct, portable
 
@@ -145,15 +170,21 @@ def test_the_command_gives_a_named_action_as_many_tries_as_the_product_does(monk
     asked = []
 
     class SamplerStub:
-        def animate(self, spec, prompt, action, seeds):
-            asked.append(tuple(seeds))
-            return {"clip": MotionClip.rest(spec, frames=8), "source": "model", "checked": True}
+        def direct(self, spec, prompt, *, seed, reader_model, action):
+            asked.append((prompt, seed, action))
+            if action == "moonwalk":
+                raise ValueError("'moonwalk' is no action of this body")
+            return {"clip": MotionClip.rest(spec, frames=8), "steps": [{"action": action, "made": True}]}
 
     monkeypatch.setattr(portable, "Sampler", lambda *args: SamplerStub())
-    monkeypatch.setattr(sys, "argv", ["forge-motion", "sample", "--model", str(tmp_path), "--rig", str(rig), "--action", "take_off", "--seed", "5",
-                                      "--prompt", "A bird takes off.", "--out", str(tmp_path / "clip.npz")])
+    command = ["forge-motion", "sample", "--model", str(tmp_path), "--rig", str(rig), "--seed", "5", "--prompt", "A bird takes off.", "--out", str(tmp_path / "clip.npz"), "--action"]
+    monkeypatch.setattr(sys, "argv", [*command, "take_off"])
     portable.main()
-    assert asked == [tuple(range(5, 13))] and direct.MODEL_TRIES == animate.MODEL_TRIES == 8
+    assert asked == [("A bird takes off.", 5, "take_off")] and direct.MODEL_TRIES == animate.MODEL_TRIES == 8
+    monkeypatch.setattr(sys, "argv", [*command, "moonwalk"])
+    with pytest.raises(SystemExit):
+        portable.main()
+    assert "no action of this body" in capsys.readouterr().err
 
 
 def test_a_request_that_nobody_taught_is_made_as_the_nearest_action_and_the_person_is_told(monkeypatch, tmp_path, capsys) -> None:
@@ -191,7 +222,7 @@ def test_a_request_that_nobody_taught_is_made_as_the_nearest_action_and_the_pers
     portable.main()
     shown = capsys.readouterr()
     assert "note:" in shown.err and "not_taught" in shown.out and json.loads(shown.out)["faults"] == []
-    bundle.direct = lambda spec, prompt, seed=0, reader_model=None: {"clip": None, "steps": [{"action": "idle", "made": False}],      # no try passes:
+    bundle.direct = lambda spec, prompt, seed=0, reader_model=None, action=None: {"clip": None, "steps": [{"action": "idle", "made": False}],      # no try passes:
                                                                      "not_taught": "not an action this model was taught"}             # both are still said
     with pytest.raises(SystemExit) as stopped:
         portable.main()

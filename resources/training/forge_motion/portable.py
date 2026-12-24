@@ -102,42 +102,33 @@ class Sampler:
         return sample_clips(self.model, self.config, self.stats, requests, source="forge-t2", frames=self.config["window"],
                             cfg=cfg, device=self.device, text_cache=self.text_cache)
 
-    def animate(self, spec: ArticulationSpec, prompt: str, action: str, seeds: tuple[int, ...]) -> dict:
-        from .animate import animate
-        from .check import soundest
-        from .deliver import finish_for_delivery
-
-        clips = {}
-        if self.device.startswith("cuda") and seeds:
-            requests = [dict(spec=spec, prompt=prompt, seed=seed) for seed in seeds]
-            clips = dict(zip(seeds, self.sample_batch(requests), strict=True))
-
-        def sample(spec, prompt, seed):
-            if seed not in clips:
-                clips[seed], = self.sample_batch([dict(spec=spec, prompt=prompt, seed=seed)])
-            return clips[seed]
-
-        return animate(spec, spec.family, action, prompt, seeds=seeds, character=False, use_library=False,
-                       sample=sample, finish=finish_for_delivery,
-                       # On the GPU every try is made in one batch, so the one with the fewest faults is taken; on a
-                       # processor a try takes long, and the first that passes is handed over.
-                       judge=soundest if self.device.startswith("cuda") else None)
-
-
-    def direct(self, spec: ArticulationSpec, prompt: str, *, seed: int = 0, reader_model: str | None = None) -> dict:
+    def direct(self, spec: ArticulationSpec, prompt: str, *, seed: int = 1, reader_model: str | None = None, action: str | None = None) -> dict:
         """A request in everyday words, with several actions if it names them: read, each action sampled and checked, joined.
 
         ``reader_model``: a language model in Ollama reads the request in place of the bundle's small reader. On the 50 reserved
         sentences qwen3.5:9b named the action in 15 of 18 people's and 32 of 32 creatures' where the small reader named 13 and 24, and
-        every request whose action was named got a passing clip (23 December)."""
+        every request whose action was named got a passing clip (23 December).
+
+        ``action``: the one action, named by the person; the words still say how (24 December: a named action was asked in the raw
+        words, which the model answers less often than a sentence it was taught). ``seed``: another number, another eight tries."""
         import functools
 
         from . import direct as D
 
-        if self._reader is None and not reader_model:
+        if action:
+            from .reader_small import items_in, times_in
+
+            if action not in D.actions_for(spec.family):
+                raise ValueError(f"{action!r} is no action of this body; it has {', '.join(sorted(D.actions_for(spec.family)))}")
+            named = D.Step(action, times_in(prompt), tuple(items_in(prompt)), D.style_of(prompt))
+            steps = D.with_way_and_speed(prompt, [named])
+            if spec.family != "humanoid":
+                named.way = ""
+        elif self._reader is None and not reader_model:
             raise ValueError("this bundle has no reader: name the action with --action")
-        ask = functools.partial(D.ask_ollama, model=reader_model) if reader_model else self._reader.ask
-        steps = D.read_request(prompt, spec.family, ask=ask)
+        else:
+            ask = functools.partial(D.ask_ollama, model=reader_model) if reader_model else self._reader.ask
+            steps = D.read_request(prompt, spec.family, ask=ask)
         if getattr(self, "taught", None):
             from .said import phrase
 
@@ -146,14 +137,14 @@ class Sampler:
 
         def sample(spec, sentence, number, *_, **__):
             key = (sentence, number)
-            if key not in made:                             # the director asks for eight tries one at a time: sample them together
-                numbers = range(number, number + 8)
-                clips = self.sample_batch([dict(spec=spec, prompt=sentence, seed=k) for k in numbers])
+            if key not in made:                             # the director asks for eight tries one at a time: a GPU makes them together
+                numbers = range(number, number + (8 if str(getattr(self, "device", "cuda")).startswith("cuda") else 1))
+                clips = self.sample_batch([dict(spec=spec, prompt=sentence, seed=k + seed - 1) for k in numbers])
                 made.update({(sentence, k): clip for k, clip in zip(numbers, clips)})
             return made[key]
 
         result = D.direct(spec, steps, sample=sample, references={}, seed=seed, captured=False)
-        if getattr(self, "_other", None) is not None and self._other.not_taught(spec.family, prompt):
+        if not action and getattr(self, "_other", None) is not None and self._other.not_taught(spec.family, prompt):
             nearest = ", ".join(step.action for step in steps) or "none"
             result["not_taught"] = f'"{prompt}" does not read as an action this model was taught. The nearest taught action is: {nearest}.'
         return result
@@ -344,12 +335,11 @@ def main() -> None:
     if args.raw:
         clip, = sampler.sample_batch([dict(spec=spec, prompt=args.prompt, seed=args.seed)])
         result = {"source": "model", "mode": "raw", "checked": False, "clip": clip}
-    elif action:
-        from .animate import MODEL_TRIES
-
-        result = {**sampler.animate(spec, args.prompt, action, tuple(range(args.seed, args.seed + MODEL_TRIES))), "action": action}
     else:
-        result = sampler.direct(spec, args.prompt, seed=args.seed, reader_model=args.reader_model)
+        try:
+            result = sampler.direct(spec, args.prompt, seed=args.seed, reader_model=args.reader_model, action=action)
+        except ValueError as error:
+            parser.error(str(error))
     clip = result.pop("clip")
     if result.get("not_taught"):
         print("note: " + result["not_taught"], file=sys.stderr)
@@ -357,7 +347,7 @@ def main() -> None:
         # Say how the request was read: a misread sentence was every miss on the reserved sentences (23 December).
         read = ", ".join(step["action"] for step in result.get("steps", []))
         parser.exit(1, (result.get("why") or "no clip passed its check")
-                    + (f" (the request was read as: {read}; if that is not what you meant, name the action with --action)" if read else "") + "\n")
+                    + (f" (the request was read as: {read}; if that is not what you meant, name the action with --action)" if read and not action else "") + "\n")
     from .check import check
 
     made = [step["action"] for step in result.get("steps", []) if step.get("made")] or ([action] if action else [])

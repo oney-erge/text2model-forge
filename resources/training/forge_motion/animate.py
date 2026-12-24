@@ -80,6 +80,9 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
     and the critic's best is taken among the samples that pass the rule, or among those no rule can read. The rule still
     decides what may be handed over: the critic never brings back a clip the rule failed.
 
+    A judge with a ``perfect`` mark (the checker: no fault) ends the tries at the first clip that reaches it. The first of the best
+    marks is what is handed over, so the clip is the same and the tries after it need not be made (24 December).
+
     ``ruled`` False: the action's rule cannot read this prompt (it fails the recordings the prompt was taught with), so a clip that
     fails it is handed over like one no rule reads, marked unchecked."""
     tried: list[dict[str, Any]] = []
@@ -101,7 +104,19 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
     unchecked = None
     passed: list[tuple] = []                                  # with a judge: each seed's passing version, to choose among
     unruled: list[tuple] = []
+    marked: dict[tuple, float] = {}                           # (seed, mode) -> the judge's mark, where it was asked at once
+    perfect = getattr(judge, "perfect", None)
+
+    def enough(entry: tuple) -> bool:
+        if perfect is None:
+            return False
+        marked[entry[:2]] = float(judge(spec, action, prompt, [entry[2]])[0])
+        return marked[entry[:2]] <= perfect
+
+    done = False
     for s in seeds if sample is not None else ():
+        if done:
+            break
         clip = sample(spec, prompt, s)
         versions = [("raw", clip)]
         if finish is not None:
@@ -120,16 +135,19 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
                     return {"clip": candidate, "source": "model", "mode": mode, "seed": s, "checked": True,
                             "rule": verdict["rule"], "tried": tried}
                 passed.append((s, mode, candidate, verdict["rule"]))
+                done = enough(passed[-1])
                 break
             if verdict["pass"] is None:
                 if unchecked is None:
                     unchecked = (s, mode, candidate)
                 if judge is not None:
                     unruled.append((s, mode, candidate))
+                    done = enough(unruled[-1]) and not passed
                     break
 
     def best(found: list[tuple]) -> tuple:
-        marks = list(judge(spec, action, prompt, [entry[2] for entry in found]))
+        marks = ([marked[entry[:2]] for entry in found] if all(entry[:2] in marked for entry in found)
+                 else list(judge(spec, action, prompt, [entry[2] for entry in found])))
         order = [n for n, mark in enumerate(marks) if mark == mark]       # a mark that is not a number decides nothing
         return found[min(order, key=lambda n: marks[n])] if order else found[0]
 

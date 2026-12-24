@@ -108,7 +108,7 @@ def test_the_try_without_a_fault_is_handed_over_and_not_the_first_that_passes(mo
     first = A.animate(spec, "humanoid", "walk_in_place", "A person walks on the spot.", sample=sample, character=False, use_library=False)
     picked = A.animate(spec, "humanoid", "walk_in_place", "A person walks on the spot.", sample=sample, character=False, use_library=False,
                        judge=C.soundest)
-    assert first["seed"] == 1 and picked["seed"] == 2 and picked["picked_by"] == "check" and picked["choices"] == 3
+    assert first["seed"] == 1 and picked["seed"] == 2 and picked["picked_by"] == "check" and picked["choices"] == 2          # the third is not made
 
 
 def test_the_floor_is_not_asked_of_an_action_in_the_air() -> None:
