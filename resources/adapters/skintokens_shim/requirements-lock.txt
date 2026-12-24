@@ -130,7 +130,7 @@ torchvision==0.22.0+cu128
 tornado==6.6.2
 tqdm==4.70.2
 traitlets==5.16.1
-transformers==4.57.1
+transformers==5.25.0
 trimesh==5.2.5
 triton==3.3.0
 truststore==0.10.5
