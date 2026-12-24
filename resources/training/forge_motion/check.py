@@ -82,6 +82,9 @@ def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -
     if feet and action not in OFF_THE_GROUND:
         ground = float(np.percentile(places[:, feet, 2].min(axis=1), 5))
         under = (ground - places[..., 2]) / height
+        # A parentless bone with no body part only marks where the character stands (as in ``learn.synth.judge``): inside a clip it goes
+        # down with the hips, and every crouch on such a skeleton was "through the floor, root" (24 December).
+        under[:, [n for n, joint in enumerate(spec.joints) if joint.parent_id is None and not joint.semantic]] = -np.inf
         worst = int(under.max(axis=0).argmax())
         for start, end in _runs(under.max(axis=1) > UNDER_H):
             if (end - start) / fps >= UNDER_S:

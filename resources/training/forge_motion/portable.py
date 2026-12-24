@@ -233,7 +233,9 @@ def write_clip(own, clip: MotionClip, path: Path, name: str) -> None:
     if kind == ".glb" and own.gltf is not None:
         add_animation(own, clip, path, name=safe_name(name))
     elif kind == ".glb":
-        skeleton_glb(own.spec, clip, path)
+        from .own_skeleton import root_on_the_floor
+
+        skeleton_glb(own.spec, root_on_the_floor(own.spec, clip), path)
     elif kind == ".bvh":
         from .package_dataset import write_bvh
 

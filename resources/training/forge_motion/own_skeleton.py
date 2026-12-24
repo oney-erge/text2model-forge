@@ -218,9 +218,59 @@ def load_skeleton(path: Path | str, *, family: str = "humanoid", roles: dict[str
     raise ValueError(f"{path.suffix or 'a file without an ending'} is not read; use .glb, .gltf, .bvh or .json (from FBX: Blender exports all of these)")
 
 
+# --------------------------------------------------------------------------- a root bone on the floor
+# Most game skeletons hang the hips under a bone on the floor that says where the character stands. A clip has no place of its own for
+# the hips, so inside it that bone goes down with them. A game reads it as the character's place: a crouch sank into the ground
+# (24 December). In a file it stays on the floor and only travels and turns, and the hips carry the height and the tilt.
+def under_marker(spec: ArticulationSpec) -> int | None:
+    """The bone that carries the whole body under a parentless bone with no body part; None where the skeleton has no such bone."""
+    index = {joint.joint_id: n for n, joint in enumerate(spec.joints)}
+    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+    if spec.joints[root].semantic:
+        return None
+    carriers = set()
+    for n, joint in enumerate(spec.joints):
+        if joint.semantic:
+            while joint.parent_id is not None and index[joint.parent_id] != root:
+                n = index[joint.parent_id]
+                joint = spec.joints[n]
+            carriers.add(n)
+    return carriers.pop() if len(carriers) == 1 else None
+
+
+def root_on_the_floor(spec: ArticulationSpec, clip: MotionClip) -> MotionClip:
+    """The same motion of the body with the bone on the floor staying there; the clip as it is for a skeleton without one."""
+    body = under_marker(spec)
+    if body is None or clip.translations is not None:
+        return clip
+    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+    if spec.joints[root].joint_id not in clip.joint_ids or spec.joints[body].joint_id not in clip.joint_ids:
+        return clip
+    world, rest = clip_world(spec, clip), rest_world(spec)
+    turned = matrix_to_quat(world[:, root, :3, :3] @ rest[root, :3, :3].T)
+    turn = turned * [0.0, 0.0, 1.0, 1.0]                                  # the part of its turning that is about the vertical
+    sure = np.linalg.norm(turn, axis=1) > 0.05                            # upside down it has none: the last one is kept
+    at = np.maximum.accumulate(np.where(sure, np.arange(len(turn)), 0))
+    turn = np.where(sure.any(), turn[at], [0.0, 0.0, 0.0, 1.0])
+    norm = np.linalg.norm(turn, axis=1, keepdims=True)
+    heading = quat_to_matrix(np.where(norm > 1e-9, turn / np.maximum(norm, 1e-9), [0.0, 0.0, 0.0, 1.0]))
+    stands = world[:, body, :3, 3] - heading @ (rest[body, :3, 3] - rest[root, :3, 3])
+    stands[:, 2] = rest[root, 2, 3]
+    now = heading @ rest[root, :3, :3]                                    # the root's new rotation in the world
+    back, bind = np.swapaxes(now, -1, -2), np.linalg.inv(rest[root]) @ rest[body]
+    rotations, moved = clip.rotations.copy(), np.zeros((clip.frames, len(clip.joint_ids), 3))
+    top, hips = (clip.joint_ids.index(spec.joints[n].joint_id) for n in (root, body))
+    rotations[:, top] = matrix_to_quat(rest[root, :3, :3].T @ now)
+    rotations[:, hips] = matrix_to_quat(bind[:3, :3].T @ back @ world[:, body, :3, :3])
+    moved[:, hips] = ((back @ (world[:, body, :3, 3] - stands)[..., None])[..., 0] - bind[:3, 3]) @ bind[:3, :3]
+    return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations, root_translation=stands - rest[root, :3, 3],
+                      translations=moved, name=clip.name, source=clip.source, licence=clip.licence)
+
+
 # --------------------------------------------------------------------------- the motion a file holds
-def _clip_from_world(own: OwnSkeleton, turns: np.ndarray, tops: np.ndarray, fps: float, name: str) -> MotionClip:
-    """A clip from every joint's rotation (T, J, 3, 3) and the top joint's place (T, 3) in the file's world."""
+def _clip_from_world(own: OwnSkeleton, turns: np.ndarray, tops: np.ndarray, fps: float, name: str, hips: np.ndarray | None = None) -> MotionClip:
+    """A clip from every joint's rotation (T, J, 3, 3) and the top joint's place (T, 3) in the file's world. ``hips``: the place of
+    the bone ``under_marker`` names. A file that keeps its root bone on the floor moves that one, and the clip's root goes with it."""
     index = {joint.joint_id: n for n, joint in enumerate(own.spec.joints)}
     world, rest = own.turn @ turns @ np.swapaxes(own.rest, -1, -2) @ own.turn.T, rest_world(own.spec)      # each bone's turn since rest
     local = np.empty_like(world)
@@ -229,6 +279,9 @@ def _clip_from_world(own: OwnSkeleton, turns: np.ndarray, tops: np.ndarray, fps:
         above = np.eye(3) if joint.parent_id is None else world[:, index[joint.parent_id]]
         local[:, n] = np.swapaxes(np.broadcast_to(above, world[:, n].shape), -1, -2) @ world[:, n]
     travel = tops @ own.turn.T * own.scale + own.shift - rest[root, :3, 3]
+    body = under_marker(own.spec) if hips is not None else None
+    if body is not None:
+        travel = hips @ own.turn.T * own.scale + own.shift - world[:, root] @ (rest[body, :3, 3] - rest[root, :3, 3]) - rest[root, :3, 3]
     return MotionClip(fps=fps, joint_ids=[joint.joint_id for joint in own.spec.joints], rotations=matrix_to_quat(local), root_translation=travel, name=name)
 
 
@@ -301,7 +354,9 @@ def read_animation(own: OwnSkeleton, name: str | None = None, *, fps: float = 30
 
     turns = np.stack([np.stack([_turn_of(frame) for frame in world(own.nodes[joint.joint_id])]) for joint in own.spec.joints], axis=1)
     top = next(joint.joint_id for joint in own.spec.joints if joint.parent_id is None)
-    return _clip_from_world(own, turns, world(own.nodes[top])[:, :3, 3], fps, name or held[0])
+    body = under_marker(own.spec)
+    return _clip_from_world(own, turns, world(own.nodes[top])[:, :3, 3], fps, name or held[0],
+                            None if body is None else world(own.nodes[own.spec.joints[body].joint_id])[:, :3, 3])
 
 
 def read_bvh_motion(own: OwnSkeleton, path: Path | str) -> MotionClip:
@@ -322,11 +377,14 @@ def _steady(quats: np.ndarray) -> np.ndarray:
 
 
 def add_animation(own: OwnSkeleton, clip: MotionClip, path: Path | str, *, name: str) -> None:
-    """The character's own GLB with one more animation: every bone's rotation, and the top bone's place."""
+    """The character's own GLB with one more animation: every bone's rotation, the top bone's place, and the hips' own where the top
+    bone is a marker on the floor."""
     if own.gltf is None:
         raise ValueError("this skeleton did not come from a GLB")
     gltf = json.loads(json.dumps(own.gltf))
     data = bytearray(own.binary)
+    clip = root_on_the_floor(own.spec, clip)
+    moves = {joint for n, joint in enumerate(clip.joint_ids) if clip.translations is not None and np.abs(clip.translations[:, n]).max() > 1e-9}
     world = clip_world(own.spec, clip)
     back = own.turn.T
     turned = back @ world[..., :3, :3] @ own.turn @ own.rest        # each bone's rotation in the file's world, its own direction put back
@@ -362,6 +420,12 @@ def add_animation(own: OwnSkeleton, clip: MotionClip, path: Path | str, *, name:
         if above is None:
             into = np.linalg.inv(worlds[parent]) if parent is not None else np.eye(4)
             tracks.append(("translation", places[:, index[joint]] @ into[:3, :3].T + into[:3, 3], "VEC3"))
+        elif joint in moves:                                         # its place in its parent, which has moved since rest as ``above`` has
+            carried, first = index[joint_of[above]], worlds[above]
+            since = turned[:, carried] @ _turn_of(first).T
+            seen = (np.swapaxes(since, -1, -2) @ (places[:, index[joint]] - places[:, carried])[..., None])[..., 0] + first[:3, 3]
+            into = np.linalg.inv(worlds[parent])
+            tracks.append(("translation", seen @ into[:3, :3].T + into[:3, 3], "VEC3"))
         if "matrix" in gltf["nodes"][node]:                          # an animated node must not carry a matrix
             still = _local(gltf["nodes"][node])
             del gltf["nodes"][node]["matrix"]

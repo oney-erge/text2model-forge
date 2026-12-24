@@ -20,6 +20,10 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   **From the plain request to the sentence asked: 162 of 183** (81 of 87 and 81 of 96; both sets were seen by the end of this step, so a fresh one is owed).
 - **A rule that cannot read a sentence no longer judges it.** A bundle's `taught.json` holds the share of each sentence's own recordings that pass the action's rule: 0 to 17% for the pushes and
   staggers, 42% for a jump with a running start. Under half, the clip is handed over unchecked.
+- **A game character's root bone stays on the floor.** Most game skeletons hang the hips under a bone on the floor that marks where the character stands. A clip has no place of its own for
+  the hips, so that bone went down with them: in the first file made after the fixes above (a salute, then a knee) it sank 0.67 m into the ground, and the checker called it a fault. In a GLB it now
+  only travels and turns, and the hips carry the height and the tilt (`own_skeleton.root_on_the_floor`); every body joint is where it was. Files made that way are also read whole now: a still root
+  with moving hips lost its height. A BVH still moves the root bone, because programs disagree on what a joint's own position means there.
 - Not shown yet: that the model does what the sentence says. `t2mf-p5/said/detail_judge.py` learns from real windows which sentence of its action a clip shows (87% right on 1,230 unseen
   windows, up to 25 sentences an action); both models are asked for all of them after the run.
 

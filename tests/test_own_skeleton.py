@@ -10,7 +10,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
 
-from forge_motion.own_skeleton import _read_gltf, add_animation, animations, load_skeleton, read_animation, read_bvh_motion  # noqa: E402
+from forge_motion.check import check  # noqa: E402
+from forge_motion.own_skeleton import _read_gltf, add_animation, animations, load_skeleton, read_animation, read_bvh_motion, root_on_the_floor, under_marker  # noqa: E402
 from forge_motion.package_dataset import write_bvh  # noqa: E402
 from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_to_quat, quat_to_matrix, rest_world  # noqa: E402
 from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
@@ -25,14 +26,21 @@ def _bone(name: str) -> str:
     return MIXAMO_LIKE.get(name) or ({"l": "Left", "r": "Right"}.get(side, "") + parts[part] if part in parts else name)
 
 
+def _marked(spec):
+    """The same body under a bone on the floor, as Unreal's mannequin and most game characters have it."""
+    hips = next(j for j in spec.joints if j.parent_id is None)
+    root = hips.model_copy(update={"joint_id": "root", "semantic": None, "translation": (0.0, 0.0, 0.0), "rotation_xyzw": (0.0, 0.0, 0.0, 1.0)})
+    return spec.model_copy(update={"joints": [root] + [j.model_copy(update={"parent_id": "root"}) if j is hips else j for j in spec.joints]})
+
+
 def _own_way(n: int) -> np.ndarray:
     q = np.random.default_rng(n).normal(size=4)
     return quat_to_matrix(q / np.linalg.norm(q))
 
 
-def _glb(path: Path, *, scale: float = 0.01, turned: bool = True, between: bool = True, matrix: bool = False, own_ways: bool = True):
+def _glb(path: Path, *, scale: float = 0.01, turned: bool = True, between: bool = True, matrix: bool = False, own_ways: bool = True, marker: bool = False):
     """A character as artists export it: centimetres under a scaled and turned armature, a helper node between two bones."""
-    spec = make_rig("humanoid", seed=4)
+    spec = _marked(make_rig("humanoid", seed=4)) if marker else make_rig("humanoid", seed=4)
     world, names = rest_world(spec), [_bone(j.semantic or j.joint_id) for j in spec.joints]
     half = np.sqrt(0.5)
     armature = {"name": "Armature", "scale": [scale] * 3, "rotation": [half, 0, 0, half] if turned else [0, 0, 0, 1], "translation": [0.3, 0.0, -0.2], "children": []}
@@ -195,3 +203,54 @@ def test_the_same_clip_moves_two_files_alike_whichever_way_their_bones_point(tmp
         played = _played(tmp_path / f"{name}-moved.glb", "dance")
         places.append(np.stack([played[joint.joint_id] for joint in own.spec.joints], axis=1))
     assert np.abs(places[0] - places[1]).max() < 1e-4
+
+
+def _crouch(spec, *, lean: float = 1.2) -> MotionClip:
+    """Down by 0.4 while walking off, turning left and leaning over, as the model writes it: the root bone goes with the hips."""
+    t = np.linspace(0, 1, 90)
+    turn, tip = quat_to_matrix(np.stack([0 * t, 0 * t, np.sin(t), np.cos(t)], 1)), quat_to_matrix(np.stack([np.sin(lean * t / 2), 0 * t, 0 * t, np.cos(lean * t / 2)], 1))
+    rotations = np.tile([0.0, 0.0, 0.0, 1.0], (90, len(spec.joints), 1))
+    rotations[:, 0] = matrix_to_quat(turn @ tip)
+    return MotionClip(fps=30, joint_ids=[j.joint_id for j in spec.joints], rotations=rotations, root_translation=np.stack([0.5 * t, -t, -0.4 * t], 1))
+
+
+@pytest.mark.parametrize("odd", [{}, {"between": False, "turned": False, "scale": 1.0}, {"matrix": True}, {"own_ways": False}])
+def test_a_root_bone_on_the_floor_stays_there_and_the_body_moves_as_the_clip_says(tmp_path, odd) -> None:
+    """24 December: asked to take a knee, a game character's root bone sank 0.42 body heights into the ground."""
+    _glb(tmp_path / "me.glb", marker=True, **odd)
+    own = load_skeleton(tmp_path / "me.glb")
+    root, body = own.spec.joints[0].joint_id, under_marker(own.spec)
+    assert body == 1 and own.spec.joints[0].semantic is None
+    for clip in (_crouch(own.spec), _moving(own.spec)):
+        add_animation(own, clip, tmp_path / "moved.glb", name="crouch")
+        played = {name: own.turn @ place.T * own.scale + own.shift[:, None] for name, place in _played(tmp_path / "moved.glb", "crouch").items()}
+        want = clip_world(own.spec, clip)[..., :3, 3]
+        assert np.abs(played[root][2]).max() < 1e-4                                                  # never under the floor, never over it
+        for n, joint in enumerate(own.spec.joints[1:], 1):
+            assert np.abs(played[joint.joint_id].T - want[:, n]).max() < 1e-4, joint.joint_id
+        again = load_skeleton(tmp_path / "moved.glb")                                                # a still root and moving hips are read whole
+        back = clip_world(again.spec, read_animation(again, "crouch"))[..., :3, 3]
+        assert np.abs(back[:, 1:] - want[:, 1:]).max() < 1e-4
+
+
+def test_the_bone_on_the_floor_travels_and_turns_with_the_body() -> None:
+    spec = _marked(make_rig("humanoid", seed=4))
+    clip = _crouch(spec, lean=0.0)
+    settled = root_on_the_floor(spec, clip)
+    assert np.allclose(settled.root_translation[:, :2], clip.root_translation[:, :2]) and np.allclose(settled.root_translation[:, 2], 0.0)
+    assert np.allclose(np.abs((settled.rotations[:, 0] * clip.rotations[:, 0]).sum(1)), 1.0)
+    leaning = root_on_the_floor(spec, _crouch(spec))
+    assert np.abs(leaning.rotations[:, 0, :2]).max() < 1e-6                                          # it turns, it never tips over
+    plain = make_rig("humanoid", seed=4)
+    same = _crouch(plain)
+    assert under_marker(plain) is None and root_on_the_floor(plain, same) is same                    # hips on top: nothing to do
+
+
+def test_the_bone_on_the_floor_is_no_body_part_to_the_checker() -> None:
+    spec = _marked(make_rig("humanoid", seed=4))
+    names, clip = [j.semantic for j in spec.joints], _crouch(spec, lean=0.0)
+    for side in "lr":                                                                                # knees bend, so the feet stay where they are
+        for part, sign in (("thigh", 1.0), ("calf", -2.0), ("foot", 1.0)):
+            angle = sign * np.linspace(0, 1, 90) * 0.7
+            clip.rotations[:, names.index(f"{part}_{side}")] = np.stack([np.sin(angle / 2), 0 * angle, 0 * angle, np.cos(angle / 2)], 1)
+    assert not [f for f in check(spec, clip, "crouch")["faults"] if f["joint"] == "root"]
