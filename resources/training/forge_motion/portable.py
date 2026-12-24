@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import sys
 import struct
 from pathlib import Path
 
@@ -27,7 +28,7 @@ MODEL_FIELDS = ("dim", "depth", "heads", "v2", "paired_props", "styles", "action
                 "parameters", "manifest_sha256", "licence")
 
 
-def export_bundle(run: Path, out: Path, reader: Path | None = None) -> dict:
+def export_bundle(run: Path, out: Path, reader: Path | None = None, not_taught: Path | None = None) -> dict:
     import torch
     from safetensors.torch import save_file
 
@@ -52,6 +53,11 @@ def export_bundle(run: Path, out: Path, reader: Path | None = None) -> dict:
         (out / "reader").mkdir()
         save_file({name: tensor.contiguous() for name, tensor in saved["head"].items()}, out / "reader/reader.safetensors")
         (out / "reader/reader.json").write_text(json.dumps({k: v for k, v in saved.items() if k != "head"} | {"encoder": SENTENCES}, indent=1), encoding="utf-8")
+        if not_taught is not None:                         # a second reader that knows what nobody taught: it only tells the person
+            saved = torch.load(Path(not_taught) / "reader.pt", map_location="cpu", weights_only=True)
+            (out / "reader/not-taught").mkdir()
+            save_file({name: tensor.contiguous() for name, tensor in saved["head"].items()}, out / "reader/not-taught/reader.safetensors")
+            (out / "reader/not-taught/reader.json").write_text(json.dumps({k: v for k, v in saved.items() if k != "head"} | {"encoder": SENTENCES}, indent=1), encoding="utf-8")
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     return config
 
@@ -76,11 +82,13 @@ class Sampler:
         self.stats = load_stats(bundle, config.get("root_mode", "world"))
         self.device = device
         self.text_cache: dict = {}
-        self._reader = None
+        self._reader = self._other = None
         if (bundle / "reader/reader.json").exists():
             from .reader_small import SmallReader
 
             self._reader = SmallReader.load(bundle / "reader")
+            if (bundle / "reader/not-taught/reader.json").exists():
+                self._other = SmallReader.load(bundle / "reader/not-taught")
 
     def sample_batch(self, requests: list[dict], cfg: float = 3.0) -> list[MotionClip]:
         from .core_body import sample_clips
@@ -110,13 +118,20 @@ class Sampler:
                        judge=soundest if self.device.startswith("cuda") else None)
 
 
-    def direct(self, spec: ArticulationSpec, prompt: str, *, seed: int = 0) -> dict:
-        """A request in everyday words, with several actions if it names them: read, each action sampled and checked, joined."""
+    def direct(self, spec: ArticulationSpec, prompt: str, *, seed: int = 0, reader_model: str | None = None) -> dict:
+        """A request in everyday words, with several actions if it names them: read, each action sampled and checked, joined.
+
+        ``reader_model``: a language model in Ollama reads the request in place of the bundle's small reader. On the 50 reserved
+        sentences qwen3.5:9b named the action in 15 of 18 people's and 32 of 32 creatures' where the small reader named 13 and 24, and
+        every request whose action was named got a passing clip (23 December)."""
+        import functools
+
         from . import direct as D
 
-        if self._reader is None:
+        if self._reader is None and not reader_model:
             raise ValueError("this bundle has no reader: name the action with --action")
-        steps = D.read_request(prompt, spec.family, ask=self._reader.ask)
+        ask = functools.partial(D.ask_ollama, model=reader_model) if reader_model else self._reader.ask
+        steps = D.read_request(prompt, spec.family, ask=ask)
         made: dict = {}
 
         def sample(spec, sentence, number, *_, **__):
@@ -127,7 +142,11 @@ class Sampler:
                 made.update({(sentence, k): clip for k, clip in zip(numbers, clips)})
             return made[key]
 
-        return D.direct(spec, steps, sample=sample, references={}, seed=seed, captured=False)
+        result = D.direct(spec, steps, sample=sample, references={}, seed=seed, captured=False)
+        if getattr(self, "_other", None) is not None and self._other.not_taught(spec.family, prompt):
+            nearest = ", ".join(step.action for step in steps) or "none"
+            result["not_taught"] = f'"{prompt}" does not read as an action this model was taught. The nearest one was made: {nearest}.'
+        return result
 
 
 def skeleton_glb(spec: ArticulationSpec, clip: MotionClip, path: Path) -> None:
@@ -240,6 +259,7 @@ def main() -> None:
     export.add_argument("--out", type=Path, required=True)
     export.add_argument("--calibration", type=Path, help="for T3: a JSON file with the score above which a clip counts as damaged")
     export.add_argument("--reader", type=Path, help="a trained small reader to put in the bundle")
+    export.add_argument("--not-taught", type=Path, help="a reader trained with a class for untaught actions: the bundle then says when a request is none it knows")
     sample = sub.add_parser("sample", help="animate a character from a sentence")
     sample.add_argument("--model", type=Path, required=True, help="the bundle")
     sample.add_argument("--rig", type=Path, required=True, help="your character: .glb, .gltf, .bvh or a Forge .json")
@@ -247,6 +267,7 @@ def main() -> None:
     sample.add_argument("--family", default="humanoid", help="the kind of body: humanoid, quadruped, bird, dragon, serpent, arthropod")
     sample.add_argument("--bones", type=Path, help='a JSON file that names bones the reader does not know: {"MyThighBone.L": "thigh_l"}')
     sample.add_argument("--action", help="one action by name, checked by its rule; without it the bundle's reader reads the sentence")
+    sample.add_argument("--reader-model", help="a language model in Ollama (qwen3.5:9b) reads the request in place of the small reader: better on unusual wording")
     sample.add_argument("--seed", type=int, default=1)
     sample.add_argument("--out", type=Path, required=True, help="where to write: .glb, .bvh or .npz")
     sample.add_argument("--device", default="cpu")
@@ -290,7 +311,7 @@ def main() -> None:
 
             print(json.dumps(export_critic(args.run, args.out, calibration=json.loads(args.calibration.read_text(encoding="utf-8")) if args.calibration else None), indent=2))
             return
-        print(json.dumps(export_bundle(args.run, args.out, args.reader), indent=2))
+        print(json.dumps(export_bundle(args.run, args.out, args.reader, args.not_taught), indent=2))
         return
     from .own_skeleton import load_skeleton
 
@@ -300,7 +321,7 @@ def main() -> None:
         own = load_skeleton(args.rig, family=args.family, roles=json.loads(args.bones.read_text(encoding="utf-8")) if args.bones else None)
     except ValueError as error:
         parser.error(str(error))
-    spec, reads, action = own.spec, (args.model / "reader/reader.json").exists(), args.action
+    spec, reads, action = own.spec, (args.model / "reader/reader.json").exists() or bool(args.reader_model), args.action
     if not args.raw and not action and not reads:                 # say so before the model is loaded
         from .make_motion import action_of
 
@@ -316,10 +337,19 @@ def main() -> None:
 
         result = {**sampler.animate(spec, args.prompt, action, tuple(range(args.seed, args.seed + MODEL_TRIES))), "action": action}
     else:
-        result = sampler.direct(spec, args.prompt, seed=args.seed)
+        result = sampler.direct(spec, args.prompt, seed=args.seed, reader_model=args.reader_model)
     clip = result.pop("clip")
+    if result.get("not_taught"):
+        print("note: " + result["not_taught"], file=sys.stderr)
     if clip is None:
-        parser.exit(1, f"{result.get('why') or 'no clip passed its check'}\n")
+        # Say how the request was read: a misread sentence was every miss on the reserved sentences (23 December).
+        read = ", ".join(step["action"] for step in result.get("steps", []))
+        parser.exit(1, (result.get("why") or "no clip passed its check")
+                    + (f" (the request was read as: {read}; if that is not what you meant, name the action with --action)" if read else "") + "\n")
+    from .check import check
+
+    made = [step["action"] for step in result.get("steps", []) if step.get("made")] or ([action] if action else [])
+    result["faults"] = check(spec, clip, made[0] if len(made) == 1 else None)["faults"]          # what the checker still finds in the clip handed over
     write_clip(own, clip, args.out, args.prompt)
     print(json.dumps(result, default=str))
 

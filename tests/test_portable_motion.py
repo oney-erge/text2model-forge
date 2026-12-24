@@ -154,3 +154,63 @@ def test_the_command_gives_a_named_action_as_many_tries_as_the_product_does(monk
                                       "--prompt", "A bird takes off.", "--out", str(tmp_path / "clip.npz")])
     portable.main()
     assert asked == [tuple(range(5, 13))] and direct.MODEL_TRIES == animate.MODEL_TRIES == 8
+
+
+def test_a_request_that_nobody_taught_is_made_as_the_nearest_action_and_the_person_is_told(monkeypatch, tmp_path, capsys) -> None:
+    """23 December: "do a backflip" came back as a clean walk backward, and nothing said so (14 of 19 such requests)."""
+    from forge_motion import direct as D, portable
+    from forge_motion.portable import Sampler
+    from forge_motion.reader_small import OTHER, SmallReader
+
+    spec = make_rig("humanoid", seed=4)
+    bundle = Sampler.__new__(Sampler)
+    bundle._reader = type("Reader", (), {"ask": staticmethod(lambda *a: {})})
+    bundle.sample_batch = lambda requests, cfg=3.0: [MotionClip.rest(r["spec"], 120) for r in requests]
+    monkeypatch.setattr(D, "read_request", lambda text, family, ask, holding=(): [D.Step("idle")])
+    monkeypatch.setattr(D, "score", lambda spec, family, action, clip: {"pass": True, "rule": "x"})
+    reads = {"do a backflip": OTHER, "stand still": "idle"}
+    other = SmallReader.__new__(SmallReader)
+    other.actions = ["idle", OTHER]
+    other.classify = lambda family, texts, allowed=None: [(reads[text], 0.9) for text in texts]
+    bundle._other = other
+    assert "not_taught" not in bundle.direct(spec, "stand still")
+    told = bundle.direct(spec, "do a backflip")
+    assert "idle" in told["not_taught"] and told["steps"][0]["made"]                         # still made, and said
+    bundle._other = None
+    assert "not_taught" not in bundle.direct(spec, "do a backflip")                           # a bundle without the second reader says nothing
+    without = SmallReader.__new__(SmallReader)
+    without.actions, without.classify = ["idle"], other.classify
+    assert without.not_taught("humanoid", "do a backflip") is False                           # nor does a reader without the class
+    rig = tmp_path / "person.json"
+    rig.write_text(spec.model_dump_json(), encoding="utf-8")
+    monkeypatch.setattr(portable, "Sampler", lambda *args: bundle)
+    bundle._other = other
+    (tmp_path / "reader").mkdir()
+    (tmp_path / "reader/reader.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["forge-motion", "sample", "--model", str(tmp_path), "--rig", str(rig), "--prompt", "do a backflip", "--out", str(tmp_path / "a.npz")])
+    portable.main()
+    shown = capsys.readouterr()
+    assert "note:" in shown.err and "not_taught" in shown.out and json.loads(shown.out)["faults"] == []
+    bundle.direct = lambda spec, prompt, seed=0, reader_model=None: {"clip": None, "steps": [{"action": "idle", "made": False}],      # no try passes:
+                                                                     "not_taught": "not an action this model was taught"}             # both are still said
+    with pytest.raises(SystemExit) as stopped:
+        portable.main()
+    failed = capsys.readouterr().err
+    assert stopped.value.code == 1 and "note:" in failed and "read as: idle" in failed and "--action" in failed
+
+
+def test_a_language_model_reads_the_request_when_one_is_named(monkeypatch) -> None:
+    """23 December: on the reserved sentences the 9B named 32 of 32 creature actions where the bundle's reader named 24."""
+    from forge_motion import direct as D
+    from forge_motion.portable import Sampler
+
+    spec, asked = make_rig("humanoid", seed=4), []
+    bundle = Sampler.__new__(Sampler)
+    bundle._reader = bundle._other = None                                                   # a bundle without its own reader can still be asked this way
+    bundle.sample_batch = lambda requests, cfg=3.0: [MotionClip.rest(r["spec"], 120) for r in requests]
+    monkeypatch.setattr(D, "ask_ollama", lambda system, user, schema, model="?", **more: asked.append(model) or {"holding": [], "steps": [{"action": "idle", "times": 1}]})
+    monkeypatch.setattr(D, "score", lambda spec, family, action, clip: {"pass": True, "rule": "x"})
+    made = bundle.direct(spec, "wait there", reader_model="qwen3.5:9b")
+    assert asked == ["qwen3.5:9b"] and made["steps"][0]["action"] == "idle"
+    with pytest.raises(ValueError, match="no reader"):
+        bundle.direct(spec, "wait there")

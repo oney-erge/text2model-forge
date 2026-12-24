@@ -40,6 +40,7 @@ CUT = re.compile(r"\s*(?:,?\s+and\s+then\s+|,?\s+then\s+|,?\s+after\s+that\s+|,?
 TIMES = re.compile(r"\b(?:(once|twice|thrice)|(\d+|one|two|three|four|five)\s*(?:times|x))\b", re.IGNORECASE)
 LEAST_SURE = 0.30           # a part whose best action is less likely than this names no action (a "slowly", a "please")
 AND = re.compile(r"\s+and\s+", re.IGNORECASE)
+OTHER = "other"             # the class of a reader that was also shown what nobody taught (134 actions for people, 34 for animals)
 AND_SURE = 0.50             # "and" cuts a part only where both sides name an action this surely, and not the same one
 BACK = re.compile(r"\b(?:walk|walks|go|goes|come|comes|head|heads)\s+back\b", re.IGNORECASE)
 WHILE = re.compile(r"\s+while\s+|\s+as\s+(?:he|she|it|they|you)\s+", re.IGNORECASE)      # two things at once: "wave while walking"
@@ -125,6 +126,15 @@ class SmallReader:
             chance = logits.softmax(-1)
         best = chance.argmax(-1)
         return [(self.actions[int(i)], float(chance[n, i])) for n, i in enumerate(best)]
+
+    def not_taught(self, family: str, text: str) -> bool:
+        """Whether the request reads as an action nobody taught ("do a backflip"). Only a reader with the class ``OTHER`` can say so.
+
+        The readers answer with the nearest taught action whatever is asked: of 19 open requests for untaught actions all 19 were read
+        as a taught one, and 14 of them came back as a clean clip of the wrong action (23 December). This reader marks 14 of the 19,
+        5 of 48 taught requests and none of the wording exam's 75 development sentences. It decides nothing: the action is still
+        chosen as before, and the person is told."""
+        return OTHER in self.actions and bool(text.strip()) and self.classify(family, [text])[0][0] == OTHER
 
     def split_at_and(self, family: str, part: str, allowed: list[str] | None = None) -> list[str]:
         """``part`` cut at "and" where the two sides name different actions: "turn around and wave" is two, "raise the
