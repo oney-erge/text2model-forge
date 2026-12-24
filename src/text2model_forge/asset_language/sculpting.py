@@ -643,14 +643,15 @@ def _review(program: Program, chosen: list[Piece], out: Path, settings, *, comfy
 
 def model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict[str, dict]:
     """A model of every part, from its front drawing. One that shows something else is made again from the next seed, a few times
-    at most, as a drawing is. A thin bow came back edge on: a tenth of its outline agreed with the drawing."""
+    at most, as a drawing is. A thin bow came back edge on: a tenth of its outline agreed with the drawing. A model that was kept
+    is judged as well when nobody has yet."""
     reports, waiting = {}, pieces
     while waiting:
         made = _model(program, waiting, out, settings, comfy_url=comfy_url, dry_run=dry_run)
         reports |= made
         waiting = [] if dry_run else [
             piece for piece in waiting
-            if not made[piece.id].get("reused") and _misses(program, piece, out / piece.id, settings.get("sculpt.redraws"))
+            if "outline_fit" not in made[piece.id] and _misses(program, piece, out / piece.id, settings.get("sculpt.redraws"))
         ]
     return reports
 

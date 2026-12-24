@@ -845,6 +845,14 @@ def test_a_model_that_shows_something_else_is_made_again(tmp_path, monkeypatch):
     assert report["outline_fit"] > 0.95 and [(m["seed"], m["outline_fit"] < 0.2) for m in report["misfits"]] == [(first, True)]
     # The next run knows which seed it was.
     assert model()["weapon"]["reused"] and len(asked) == 2
+    # A model kept from before anybody judged is judged as well.
+    del report["misfits"], report["outline_fit"]
+    trimesh.creation.box((0.03, 1, 0.6)).export(folder / "mesh.glb")
+    report |= {"mesh_sha256": sha256_file(folder / "mesh.glb"), "parameters": {**report["parameters"], "seed": first}}
+    report["recipe"] = sha256_json([report["worker"], sha256_file(folder / "geometry.png"), report["parameters"]])
+    (folder / "geometry.json").write_text(json.dumps(report), encoding="utf-8")
+    model()
+    assert asked == [first, first + 101, first + 101]
     # Another drawing starts from the first seed again, and a model that never fits ends the search.
     Image.new("RGB", (9, 9)).save(folder / "geometry.png")
     asked.clear()
