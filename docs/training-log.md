@@ -7,6 +7,29 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**24 December, 11:35: every clip trembled, and that is gone; the foot planting threw knees over (`forge_motion/calm.py`, `articulation/ik.py`).**
+
+- **The fault.** Each sample carries the same small noise at every frame in every joint. In the clips as delivered the hands, the feet and the head of a person of 1.75 m buzzed by 2 to 4 mm
+  a frame; in recordings by 0.2 to 0.3. The smoothing (`movement.settle`) has one strength for a whole clip and stops at the limits of real clips, which the wildest recordings set (381 for
+  any action without a limit of its own; a person lying asleep measured 212, a recording of it 0). So it left most clips as they were.
+- **The step.** Each joint is averaged over the widest window that still agrees with every narrower one within the clip's own noise: half a second at rest, nothing in a strike. The noise is
+  read from the fourth difference, which no body movement reaches. Typical buzz: lying 3.7 to 0.9 mm, sitting 3.4 to 1.0, hit reactions 2.1 to 0.5, gestures 1.7 to 0.45, standing 0.84 to 0.30. The fastest
+  joint keeps its speed (3.75 and 3.80 m/s), no passing clip of 280 lost its rule and three hits won theirs.
+- **Thrown knees.** With the buzz gone, one-frame jumps stood out that it had hidden, and they came from our own foot planting: where the model bends a knee past the short side of its limits (-36
+  degrees where 0 to 150 are allowed) the solver insisted on the limits and threw it over, 60 to 165 degrees in the frame the plant took hold. It now solves such a frame on the side it is posed on: jumps
+  made by planting 7 to 2 of 440 clips. A leg that is stored half a turn round for the whole clip is turned back before (`limbs_turned_back`, until now used on training data only): 11 to 3 of 440.
+- **Creatures were called shaking when they were not.** Their limits for calm actions came from drawn curves (a standing bird 0.2; a real person standing 71). They are never below the latter now.
+- **What a user gets, the same model and the same 3,628 clips:**
+
+  | | Before today | With the floor step | With this |
+  |---|---|---|---|
+  | People: requests with a clip that shows the action and has no fault | 255 of 280 | 266 | **266** |
+  | People: single tries that show the action | 1,731 of 2,240 | 1,736 | **1,752** |
+  | Creatures: requests with such a clip | not measured | 132 of 202 | **175** |
+  | Creatures: single tries that show the action | 992 of 1,388 | 993 | **1,014** |
+
+  Most of the creatures' step from 132 to 175 is the corrected limit, not the motion.
+
 **24 December, 11:00: nothing of a body goes through the floor any more (`forge_motion/floor.py`), and one route for every request.**
 
 - **The fault.** Of the release's 1,320 exam clips of people, as delivered, 278 had the toes and 240 the body more than 3% of the height under the floor for longer than a twentieth of the

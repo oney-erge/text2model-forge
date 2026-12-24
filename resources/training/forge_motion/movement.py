@@ -107,12 +107,37 @@ def make_band(rows: list[dict]) -> dict:
     return band
 
 
-def inside_band(numbers: dict, band: dict, family: str, action: str | None = None) -> bool | None:
+def limits_for(band: dict, family: str, action: str | None = None, size: float = 1.0) -> dict | None:
+    """The three limits of an action (or its family's); None for a family with no band.
+
+    Where a family was measured on made-up clips (basis "training"), a calm action's limit is that of a drawn curve: a standing bird
+    was allowed a jerk of 0.2, and 48 clips of 48 were called shaking that move less than a real person standing still (24 December).
+    Such a limit is never held below what the quietest real recordings show, people standing idle. ``size``: the body's length over its
+    standing height, because a snake or a spider is measured against a height that is a small part of it."""
+    own = band.get(family)
+    if own is None:
+        return None
+    limits = {metric: own.get(metric) for metric in METRICS}
+    limits.update({k: v for k, v in own.get("actions", {}).get(action, {}).items() if k in METRICS and v is not None})
+    quiet = band.get("humanoid", {}).get("actions", {}).get("idle")
+    if own.get("basis") == "training" and quiet:
+        for metric in METRICS:
+            if limits[metric] is not None and quiet.get(metric) is not None:
+                limits[metric] = max(limits[metric], quiet[metric] * (1.0 if metric == "jitter" else size))
+    return limits
+
+
+def size_of(spec: ArticulationSpec) -> float:
+    from text2model_forge.learn.synth.judge import body_scale
+
+    return max(1.0, body_scale(spec) / (standing_height(spec) or 1.0))
+
+
+def inside_band(numbers: dict, band: dict, family: str, action: str | None = None, size: float = 1.0) -> bool | None:
     """Whether every applicable number is within the action's band (or the family's); None for a family with no band."""
-    limits = band.get(family)
+    limits = limits_for(band, family, action, size)
     if limits is None:
         return None
-    limits = {**limits, **{k: v for k, v in limits.get("actions", {}).get(action, {}).items() if k in METRICS and v is not None}}
     return all(numbers.get(metric) is None or limits.get(metric) is None or numbers[metric] <= MARGIN * limits[metric]
                for metric in METRICS)
 
@@ -158,7 +183,8 @@ def settle(spec: ArticulationSpec, action: str, clip: MotionClip, *, band: dict 
         return clip, 0.0
     rule = rule or score
     family = spec.family
-    inside = lambda moved: inside_band(movement_numbers(spec, moved), band, family, action)     # noqa: E731
+    size = size_of(spec)
+    inside = lambda moved: inside_band(movement_numbers(spec, moved), band, family, action, size)     # noqa: E731
     if inside(clip) is not False:
         return clip, 0.0
     passed = rule(spec, family, action, clip)["pass"]

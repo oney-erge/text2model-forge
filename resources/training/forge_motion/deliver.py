@@ -202,21 +202,26 @@ def align_travel(spec: ArticulationSpec, clip: MotionClip, *, window_s: float = 
 
 
 def finish_for_delivery(spec: ArticulationSpec, action: str, clip: MotionClip) -> MotionClip:
-    """What delivery does to a sampled clip before it is checked and handed over: a joint thrown round in one frame is
-    carried there over a few (``untwist.without_cuts``), a forward walk's path is turned to its facing, the feet are
-    planted (``ik.plant_feet``), then its shake is smoothed away (``movement.settle``, no more than it needs), and last the
-    body and a person's toes are kept out of the floor (``floor.above_the_floor``). Smoothing after planting left 93% of T2's tries moving like real clips; before planting, 87% (21 December)."""
+    """What delivery does to a sampled clip before it is checked and handed over: the tremble that every sample carries is taken out
+    (``calm.without_tremble``), a joint thrown round in one frame is carried there over a few (``untwist.without_cuts``), a leg that is
+    stored half a turn round for the whole clip is turned back (``untwist.limbs_turned_back``), a forward walk's path is turned to its
+    facing, the feet are planted (``ik.plant_feet``), what still shakes is smoothed (``movement.settle``, no more than it needs), and last
+    the body and a person's toes are kept out of the floor (``floor.above_the_floor``). Smoothing after planting left 93% of T2's tries moving like real clips; before planting, 87% (21 December)."""
     from text2model_forge.articulation.ik import plant_feet
 
+    from .calm import without_tremble
     from .check import OFF_THE_GROUND
     from .floor import above_the_floor
     from .movement import settle
-    from .untwist import without_cuts
+    from .untwist import STEP_DEG, STEP_TIMES, limbs_turned_back, without_cuts
 
-    clip, _ = without_cuts(clip)
+    clip, _ = without_cuts(without_tremble(clip))
+    clip, _ = without_cuts(clip, STEP_DEG, STEP_TIMES)
+    clip, _ = limbs_turned_back(spec, clip)
     if action in ALIGNED:
         clip, _ = align_travel(spec, clip)
     clip, _ = settle(spec, action, plant_feet(clip, spec))
+    clip, _ = without_cuts(clip, STEP_DEG, STEP_TIMES)                   # a plant that lets go in a frame, a leg thrown by it
     return clip if action in OFF_THE_GROUND else above_the_floor(spec, clip)
 
 

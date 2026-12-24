@@ -102,6 +102,7 @@ def without_flips(spec: ArticulationSpec, clip: MotionClip) -> tuple[MotionClip,
 
 
 CUT_DEG, CUT_TIMES, CUT_HALF = 60.0, 10.0, 3       # a turn in one frame, how many times its neighbours', and the frames eased each side
+STEP_DEG, STEP_TIMES = 30.0, 4.0                   # a smaller step, looked for once the tremble is out of the frames beside it
 
 
 def _slerp(first: np.ndarray, second: np.ndarray, share: float) -> np.ndarray:
@@ -115,24 +116,24 @@ def _slerp(first: np.ndarray, second: np.ndarray, share: float) -> np.ndarray:
     return out / np.linalg.norm(out)
 
 
-def without_cuts(clip: MotionClip) -> tuple[MotionClip, int]:
+def without_cuts(clip: MotionClip, deg: float = CUT_DEG, times: float = CUT_TIMES) -> tuple[MotionClip, int]:
     """A joint that is thrown round in one frame is carried there over a few, and how many joints were (23 December).
 
     A sampled motion can hold a cut: a limb is in one pose and in another the next frame (118 of T2's 1,320 people's clips,
     most of them in dance, learned from the flips of the dance source). The frames ``CUT_HALF`` to each side of the cut are
     written again between the poses that frame them, so the limb gets there in a fifth of a second. A real turn is
-    never 60 degrees in one frame and ten times what it is around it."""
+    never 60 degrees in one frame and ten times what it is around it. ``deg`` and ``times``: other lines (``STEP_DEG``)."""
     rotations, eased = clip.rotations.copy(), 0
     last = len(rotations) - 1
     for n in range(rotations.shape[1]):
         for _ in range(4):
             dot = np.abs((rotations[1:, n] * rotations[:-1, n]).sum(axis=-1)).clip(0.0, 1.0)
             turned = np.degrees(2.0 * np.arccos(dot))
-            if turned.max(initial=0.0) <= CUT_DEG:
+            if turned.max(initial=0.0) <= deg:
                 break
             frame = int(turned.argmax())
             near = np.concatenate([turned[max(0, frame - 4):max(0, frame - 1)], turned[frame + 2:frame + 5]])
-            if not len(near) or turned[frame] <= CUT_TIMES * max(float(np.median(near)), 1.0):
+            if not len(near) or turned[frame] <= times * max(float(np.median(near)), 1.0):
                 break
             begin, end = max(0, frame - CUT_HALF), min(last, frame + CUT_HALF + 1)      # these two frames stay as they are
             for t in range(begin + 1, end):

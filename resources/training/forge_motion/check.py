@@ -65,15 +65,14 @@ def leaps(spec: ArticulationSpec, clip: MotionClip, places: np.ndarray | None = 
 
 def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -> dict[str, Any]:
     """``{"sound": bool, "faults": [{"fault", "joint", "from_s", "to_s", "how_much"}], "numbers", "action"}``."""
-    from .movement import MARGIN, METRICS, load_band, movement_numbers
+    from .movement import MARGIN, limits_for, load_band, movement_numbers, size_of
 
     fps, height, faults = clip.fps, standing_height(spec) or 1.0, []
     names = [joint.joint_id for joint in spec.joints]
     order = [clip.joint_ids.index(name) for name in names]
     places = joint_positions(clip_world(spec, clip))
-    numbers, band = movement_numbers(spec, clip), (load_band() or {}).get(spec.family)
-    if band is not None:
-        limits = {**band, **{k: v for k, v in band.get("actions", {}).get(action or "", {}).items() if k in METRICS and v is not None}}
+    numbers, limits = movement_numbers(spec, clip), limits_for(load_band() or {}, spec.family, action, size_of(spec))
+    if limits is not None:
         for metric, name in (("jerk", "shakes"), ("jitter", "shakes"), ("foot_slide", "feet slide")):
             if numbers.get(metric) is not None and limits.get(metric) is not None and numbers[metric] > MARGIN * limits[metric]:
                 if not any(fault["fault"] == name for fault in faults):

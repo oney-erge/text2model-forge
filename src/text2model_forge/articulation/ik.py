@@ -11,6 +11,9 @@ from .contracts import ArticulationSpec
 from .motion import MotionClip, axis_angle_to_quat, bind_matrices, clip_world, matrix_to_quat, quat_multiply
 
 
+WRONG_SIDE = np.radians(5.0)            # a joint posed this far outside its limits is meant to be there
+
+
 def _local_delta(spec: ArticulationSpec, world_frame: np.ndarray, joint_index: int, rotation_world: np.ndarray,
                  index: dict[str, int], bind: np.ndarray) -> np.ndarray:
     """Delta rotation (quaternion) that gives ``joint_index`` the requested world rotation."""
@@ -139,9 +142,15 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
             # at about 40 degrees). Solve reach(angle) = distance exactly: reach^2 = c0 + A cos + B sin. Of the
             # solutions inside the limits, keep the one nearest the posed angle; with none inside, the nearer limit.
             # The previous frame's solution is the reference once there is one (continuity), else the posed angle.
+            # A sampled motion can bend the knee to the far side of its limits (-36 degrees where 0 to 150 are allowed). The limits
+            # threw it over to the other side in the frame a plant took hold, 60 to 165 degrees at once (24 December): moving a
+            # foot by a hand's width is no reason to turn a leg over, so such a frame may be solved on the side it is posed on.
+            low, high = lower, upper_limit
+            if not lower - WRONG_SIDE <= posed_bend <= upper_limit + WRONG_SIDE:
+                low, high = -max(abs(lower), abs(upper_limit)), max(abs(lower), abs(upper_limit))
             reference = previous if previous is not None else posed_bend
             angle = _hinge_for_reach(hinge_frame, axis_local, lower_vector, pb - pa, distance,
-                                     lower, upper_limit, reference, reach)
+                                     low, high, reference, reach)
             previous = angle
             if w < 1.0:
                 # While a plant eases in or out, the bend goes over to the animation's with the weight. The solver follows
@@ -149,7 +158,7 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
                 # ease the knee then jumped back to the animation in one frame (strafe and dance clips of T2,
                 # 23 December). Where both are the same answer nothing changes.
                 home = _hinge_for_reach(hinge_frame, axis_local, lower_vector, pb - pa, distance,
-                                        lower, upper_limit, posed_bend, reach)
+                                        low, high, posed_bend, reach)
                 angle = home + w * (angle - home)
         else:
             options = [sign * needed_bend for sign in (1.0, -1.0)]
