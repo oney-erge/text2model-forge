@@ -169,7 +169,7 @@ class SmallReader:
         family, text = (found.group(1).strip(), found.group(2).strip()) if found else ("", user)
         allowed = schema["properties"]["steps"]["items"]["properties"]["action"].get("enum")
         parts = [piece for part in split_request(text) for piece in self.pieces(family, part, allowed)]
-        steps = []
+        steps, on_the_spot = [], False
         for part, (action, chance) in zip(parts, self.classify(family, parts, allowed)):
             sides = [side.strip(" ,") for side in WHILE.split(part, maxsplit=1)]
             if len(sides) == 2 and all(sides):
@@ -178,6 +178,7 @@ class SmallReader:
                     steps.append({"action": first, "times": times_in(part), "manner": part if style_of(part) != "neutral" else "",
                                   "meanwhile": second})
                     continue
+            on_the_spot |= action == "walk_in_place" and chance >= PIECE_SURE
             if chance >= LEAST_SURE:
                 # After turning around, "walk back" is walking forward again (the 9B is told the same); so is "walk away".
                 if action == "walk_backward" and (AWAY.search(part)
@@ -187,7 +188,7 @@ class SmallReader:
         if not steps:                                                         # no part names one: the whole request does
             action, _ = self.classify(family, [text], allowed)[0]
             steps = [{"action": action, "times": times_in(text), "manner": text if style_of(text) != "neutral" else ""}]
-        return {"holding": items_in(text), "steps": steps}
+        return {"holding": items_in(text), "steps": steps, "on_the_spot": on_the_spot}
 
 
 def make_head(inputs: int, actions: int):

@@ -153,3 +153,13 @@ def test_a_creatures_walk_on_the_spot_is_its_walk_forward_without_the_travel(mon
     assert sentence == same == D.known_sentence("quadruped", "walk_forward") and plain is walk
     assert np.ptp(made.root_translation[:, :2], axis=0).max() < 0.05 < np.ptp(walk.root_translation[:, 1]) and C.as_asked is D.as_asked
     assert D.known_sentence("humanoid", "walk_in_place") == "A person walks in place." and D.as_asked("humanoid", "walk_in_place", walk) is walk
+
+
+@pytest.mark.parametrize(("text", "sure", "action"), [
+    ("march but do not advance an inch", True, "walk_in_place"), ("march but do not advance an inch", False, "walk_forward"),
+    ("march but stay put", False, "walk_in_place"), ("keep stepping while remaining stationary", False, "walk_in_place"),
+    ("march without gaining ground", False, "walk_in_place"), ("wave while walking", False, "walk_forward")])
+def test_a_reader_that_is_sure_of_a_walk_on_the_spot_is_not_overruled(text, sure, action) -> None:
+    """24 December: the words alone decided, and 862 of 1,230 requests for a walk on the spot walked away."""
+    steps = D.read_request(text, "humanoid", ask=lambda *_: {"holding": [], "steps": [{"action": "walk_in_place", "times": 1}], "on_the_spot": sure})
+    assert [step.action for step in steps] == [action]
