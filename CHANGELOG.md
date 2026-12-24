@@ -161,6 +161,9 @@ period, minor versions may change experimental worker and UI contracts.
   measured from the foe and no longer from the trunk: leave them out unless the figure is to look somewhere else. A strike
   bends the back by at most 26 degrees, and the hips and knees take a part of the rest. Every upright figure moves differently, so
   its sheets are rendered again at the next build. Drawings and models are kept.
+- **A bow that can be seen.** A bow leans over by 25 degrees to the side of the string hand and is no longer a line from the
+  front and from behind. The arrow still points at the target. Between shots an archer holds it low before the body, where it
+  does not go through the legs.
 - `qwen3.5:9b` is the default reviewer (installer, launchers and profiles, through Ollama). Hidden reasoning is off for
   structured calls unless a caller asks for it.
 

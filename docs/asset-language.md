@@ -153,6 +153,8 @@ The weapon chooses the attack unless the program names one after its phase, as i
 
 The eyes of an upright figure stay on its foe in everything it does by itself. The head turns back against the trunk, as far as a neck goes: 80 degrees to a side and 55 up or down. Only a hit, a stagger and a fall take the head along with the body. The back bends forward by at most 26 degrees in a strike, whatever its numbers and the `temper` ask for. The hips and the knees go down and forward for a part of the rest, so the force of a blow is seen in the legs and the figure does not fold in half.
 
+A bow always leans over by 25 degrees to the side of the string hand. Held upright it would be a line to whoever stands before or behind the archer. It leans about the arrow, so the arrow still points at the target, and both fists lean with it. Between shots the archer holds it low before the body and does not swing it while walking, so its tips stay clear of the legs.
+
 A figure without a weapon strikes with its hands: claws, fists or paws. It is written `phase claw swing body 0.9 1 "rakes"`, and `flurry` is what it does by itself. All strikes of the table work, and described attacks too. Where a weapon would be held with both hands, each hand strikes on its own side. The wrist follows the arm, so `aim` has no meaning there. With a `shield` the free hand strikes alone. A figure that holds something strikes with that.
 
 A `stance` line changes how the weapon rests between actions: `ready` holds it across the body with both hands, `spear` levels a long shaft past the hip and `staff` stands it upright beside the body. `ready` and `spear` need both hands free, so they do not go with a shield, a bow or an off-hand weapon.

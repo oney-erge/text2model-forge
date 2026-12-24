@@ -425,8 +425,9 @@ def _motion(scene, program, build=PLATE, settle=lambda pose: pose):
                 # Weight rolls over the planted foot, starting and ending upright.
                 roll = build.sway * sin(pi * u * steps) * min(1, 2 * u * steps, 2 * (1 - u) * steps)
             combat.posture(actor, pose, start, roll)
-            if actor.stance:
-                pose.update({k: v for k, v in actor.rest.items() if k[0].startswith(("arm_", "forearm_", "hand_"))})
+            # A weapon in a stance and a bow stay as they are held. Other arms swing.
+            still = ("right", "left") if actor.stance else ("left",) if "bow" in scene.ids else ()
+            pose.update({k: v for k, v in actor.rest.items() if k[0].startswith(("arm_", "forearm_", "hand_")) and k[0].endswith(still)})
             if "bow" in scene.ids:
                 combat._string(pose, actor, folk.BOW_TIP[1], True)
         return pose

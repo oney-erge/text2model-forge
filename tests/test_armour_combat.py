@@ -494,6 +494,31 @@ def test_bowstring_meets_the_nock_until_the_arrow_leaves():
     assert heading[2] / np.linalg.norm(heading) > 0.95
 
 
+def test_a_bow_leans_over_so_it_is_seen_from_the_front():
+    """Held upright it was a line to whoever stood before or behind the archer, and beside the hip it went through the running legs."""
+    clip = Clip(program("ranger", ("idle", "body", 1), ("walk", "body", 1), ("run", "body", 1), ("shoot", "bow", 1.0), ("hit", "body", 0.5)))
+    held = [clip.world("bow", f)[:3, :3] for f in range(len(clip.times))]
+    leans = np.degrees([np.arctan2(-m[0, 1], m[1, 1]) for m in held])
+    assert leans.min() > 18 and leans.max() < 36
+    # It leans about the arrow, which flies straight ahead, and the string hand leans with the string.
+    shot = clip.report["intervals"][3]
+    assert shot["action"] == "shoot"
+    for f in range(clip.at(shot["start_s"] + 0.20), clip.at(shot["contact_s"]) - 1):
+        way = clip.world("arrow", f)[:3, 2]
+        assert way[2] / np.linalg.norm(way) > 0.9998
+        fist, string = (clip.world(name, f)[:3, 1] for name in ("hand_right", "bow"))
+        assert np.dot(fist, string) / np.linalg.norm(fist) / np.linalg.norm(string) > 0.99
+    # The limbs stay clear of both legs and of the trunk.
+    limb = np.array([(0, y, z, 1) for y, z in ((0.47, -0.154), (0.3, -0.07), (-0.3, -0.07), (-0.47, -0.154))])
+    for f in range(0, len(clip.times), 2):
+        m, at = clip.world("bow", f), lambda name, f=f: clip.world(name, f)[:3, 3]
+        bones = [(at(a + side), at(b + side)) for side in ("left", "right") for a, b in (("thigh_", "shin_"), ("shin_", "foot_"))] + [(at("body"), at("head"))]
+        for point in (limb @ m.T)[:, :3]:
+            for a, b in bones:
+                along = np.clip((point - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+                assert np.linalg.norm(point - a - along * (b - a)) > 0.15
+
+
 def test_turns_take_the_short_way_between_keys():
     """Blender blends the four numbers of a rotation. A pike whose sign changed between two keys swept over its bearer's head."""
     for name, *phases in (("knight", ("swing", "weapon", 0.8), ("block", "shield", 0.6), ("fall", "body", 1)), ("ogre", ("walk", "body", 3), ("swing", "weapon", 1))):

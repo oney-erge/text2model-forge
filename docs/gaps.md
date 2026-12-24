@@ -600,6 +600,17 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Left as it is:** a wolf holds its head level in every frame of its walk, and lowers it into a bite on purpose.
 - **Still open:** a sculpted body has one joint for the whole neck, so a long neck would turn at its foot and not along its length. In a heavy blow the feet of a figure of 2.3 metres are 0.4 metres apart, which is narrow from the side.
 
+### G60. A bow could not be seen from the front
+
+**Status: Closed.**
+
+- **Seen:** an archer that faces the camera, or stands with its back to it, held a thin upright line. In the shot that line ran through the middle of its face. At rest and in the run it was the same, and in the run the lower limb went through the thigh: it came within 0.06 metres of the middle of the leg.
+- **Cause:** a bow is flat, and every pose kept it upright in the plane of the arrow. Between shots nothing said how a bow is carried. It hung from an arm that swings beside the hip.
+- **Done:** a bow leans over by 25 degrees to the side of the string hand in everything an archer does. It leans about the arrow, so the arrow keeps its way, and both fists lean with it. Between shots it is held low before the body and only rides the steps, like a weapon in a `stance`. Code: `CANT` and `READY_BOW` in `combat.py`, used by the poses `shoot` and `power`, by `Actor.hold` and by the strides.
+- **Checked:** all eight directions of a sculpted archer at rest, walking and shooting, side by side with those of before. The arrow points exactly ahead from the moment the string is taken until it leaves, the string hand stays on the nock, and the bow keeps 0.38 metres from the legs in the run and 0.23 in the shot. Test: `test_a_bow_leans_over_so_it_is_seen_from_the_front`.
+- **What it costs:** of the flat side of the bow a camera 30 degrees above the ground sees 21 of 100 from the front and the back, where it saw nothing. From the side of the string hand it sees 57 where it saw 87, and from the two corners beside that 34 where it saw 61. All other directions see more. At 35 degrees the front gains 8 and those corners lose 13 more.
+- **Still open:** an arrow lies on the string all the time, also at rest, although no hand holds it there.
+
 ### G23. Two tests only passed on one machine
 
 **Status: Closed.**

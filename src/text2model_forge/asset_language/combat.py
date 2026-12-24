@@ -8,7 +8,7 @@ Hand positions are in arm lengths from the middle of the shoulders: +X left, +Y 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from math import acos, asin, atan2, cos, hypot, pi, radians, sin
+from math import acos, asin, atan2, cos, hypot, pi, radians, sin, tan
 
 import numpy as np
 
@@ -48,6 +48,9 @@ NECK = radians(80), radians(55), radians(35)
 LEVEL = -0.045  # a head that looks straight ahead is held a little up
 # How far a back bends forward in a blow, and how much of the way that is asked for beyond that the hips and the knees go.
 BACK, GIVE = radians(26), 0.4
+# A bow leans over to the string hand by 25 degrees, which is so far across for every unit up. Upright it is a line to whoever
+# stands before or behind the archer. It leans about the arrow, so the arrow still flies straight.
+CANT = -tan(radians(25))
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,8 @@ STANCES = {
     # Upright beside the body with its foot on the ground.
     "staff": Stance((-0.60, -0.42, 0.38), (-0.03, 1.0, 0.05), False),
 }
+# Where a bow is between shots, hand and direction: low before the body, with its tips clear of the chest and the legs.
+READY_BOW = np.array([0.54, -0.40, 0.62]), np.array([CANT, 0.92, 0.32])
 
 # u, then only the channels that change. Channels missing from a key pass through it.
 # right/left: hand position. aim: weapon direction. turn/lean/roll: torso, radians.
@@ -221,23 +226,23 @@ SCORES = {
                     lean=0.26, sink=0.24, ahead=0.34, lf=(0.12, 0.62, 0), rf=(0.12, -0.34, 0))),
     ],
     "shoot": [
-        (0.16, dict(left=(0.08, 0.08, 0.84), left_aim=(0.0, 1.0, 0.0), right=(0.04, 0.08, 0.55), turn=-0.85, lean=0.0, sink=0.06,
+        (0.16, dict(left=(0.08, 0.08, 0.84), left_aim=(CANT, 1.0, 0.0), right=(0.04, 0.08, 0.55), aim=(CANT, 1.0, 0.0), turn=-0.85, lean=0.0, sink=0.06,
                     rf=(0.1, -0.30, 0.0), lf=(0.0, 0.28, 0.0))),
-        (0.48, dict(left=(0.0, 0.20, 0.99), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.20, 0.10), turn=-1.10, lean=-0.05, sink=0.10,
+        (0.48, dict(left=(0.0, 0.20, 0.99), left_aim=(CANT, 1.0, 0.0), right=(-0.02, 0.20, 0.10), aim=(CANT, 1.0, 0.0), turn=-1.10, lean=-0.05, sink=0.10,
                     ahead=0.02)),
-        (0.60, dict(left=(0.0, 0.20, 1.0), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.20, 0.07), turn=-1.13, lean=-0.06, sink=0.11)),
-        (0.66, dict(left=(0.02, 0.17, 0.98), left_aim=(-0.05, 0.92, 0.38), right=(-0.30, 0.22, -0.24), turn=-1.20, lean=-0.02, ahead=-0.03)),
-        (0.80, dict(left=(0.06, 0.08, 0.94), left_aim=(-0.02, 0.96, 0.25), right=(-0.40, 0.02, -0.10), turn=-1.0, sink=0.08,
+        (0.60, dict(left=(0.0, 0.20, 1.0), left_aim=(CANT, 1.0, 0.0), right=(-0.02, 0.20, 0.07), aim=(CANT, 1.0, 0.0), turn=-1.13, lean=-0.06, sink=0.11)),
+        (0.66, dict(left=(0.02, 0.17, 0.98), left_aim=(CANT, 0.92, 0.38), right=(-0.30, 0.22, -0.24), turn=-1.20, lean=-0.02, ahead=-0.03)),
+        (0.80, dict(left=(0.06, 0.08, 0.94), left_aim=(CANT, 0.96, 0.25), right=(-0.40, 0.02, -0.10), turn=-1.0, sink=0.08,
                     rf=(0.1, -0.30, 0), lf=(0.0, 0.28, 0))),
     ],
     # The same shot from a lower stance, drawn past the ear and held before it goes.
     "power": [
-        (0.14, dict(left=(0.10, -0.04, 0.80), left_aim=(0.0, 1.0, 0.0), right=(0.04, -0.04, 0.52), turn=-0.80, lean=0.06, sink=0.16,
+        (0.14, dict(left=(0.10, -0.04, 0.80), left_aim=(CANT, 1.0, 0.0), right=(0.04, -0.04, 0.52), aim=(CANT, 1.0, 0.0), turn=-0.80, lean=0.06, sink=0.16,
                     rf=(0.1, -0.42, 0.0), lf=(0.0, 0.34, 0.0))),
-        (0.42, dict(left=(0.0, 0.24, 0.99), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.22, 0.06), turn=-1.14, lean=-0.12, sink=0.26, ahead=-0.06)),
-        (0.68, dict(left=(0.0, 0.24, 1.0), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.22, 0.02), turn=-1.20, lean=-0.15, sink=0.30, ahead=-0.08)),
-        (0.74, dict(left=(0.04, 0.20, 0.96), left_aim=(-0.05, 0.84, 0.54), right=(-0.48, 0.26, -0.40), turn=-1.34, lean=-0.04, sink=0.22, ahead=-0.16)),
-        (0.88, dict(left=(0.08, 0.04, 0.90), left_aim=(-0.02, 0.94, 0.32), right=(-0.44, -0.02, -0.14), turn=-1.0, sink=0.12, ahead=-0.06,
+        (0.42, dict(left=(0.0, 0.24, 0.99), left_aim=(CANT, 1.0, 0.0), right=(-0.02, 0.22, 0.06), aim=(CANT, 1.0, 0.0), turn=-1.14, lean=-0.12, sink=0.26, ahead=-0.06)),
+        (0.68, dict(left=(0.0, 0.24, 1.0), left_aim=(CANT, 1.0, 0.0), right=(-0.02, 0.22, 0.02), aim=(CANT, 1.0, 0.0), turn=-1.20, lean=-0.15, sink=0.30, ahead=-0.08)),
+        (0.74, dict(left=(0.04, 0.20, 0.96), left_aim=(CANT, 0.84, 0.54), right=(-0.48, 0.26, -0.40), turn=-1.34, lean=-0.04, sink=0.22, ahead=-0.16)),
+        (0.88, dict(left=(0.08, 0.04, 0.90), left_aim=(CANT, 0.94, 0.32), right=(-0.44, -0.02, -0.14), turn=-1.0, sink=0.12, ahead=-0.06,
                     rf=(0.1, -0.40, 0), lf=(0.0, 0.32, 0))),
     ],
     # guard: how far the shield arm has closed in front of the body.
@@ -487,6 +492,8 @@ class Actor:
             h = f @ matrix(rest["hand_" + side, "rotation"])
             p = offset + a @ (0, -upper, 0) + f @ (0, -fore, 0)
             self.neutral[side] = ((p - self.chest) / self.reach, self.grip(side, h)[:, 1])
+        if self.held["left"] == "bow":
+            self.hold("left", *READY_BOW)
 
     def learn(self, attacks):
         """Add the attacks a program writes itself to the ones built in."""
@@ -509,14 +516,16 @@ class Actor:
         targets = {"right": (np.array(stance.right), _unit(stance.aim))}
         if stance.both:
             targets = self.both_hands(targets["right"], np.eye(3), stance.spread)
-        held = {}
-        for side, s in SIDES:
-            if side in targets:
-                hand, aim = targets[side]
-                self.arm(held, side, s, self.chest + hand * self.reach, upright_to(aim), 1.0)
-                self.neutral[side] = (hand, aim)
-        self.rest = {**self.rest, **held}
+        for side, target in targets.items():
+            self.hold(side, *target)
         self.stance = stance
+
+    def hold(self, side, hand, aim):
+        """Rest with this hand here and what it holds pointing there."""
+        held = {}
+        self.arm(held, side, dict(SIDES)[side], self.chest + hand * self.reach, upright_to(aim), 1.0)
+        self.rest = {**self.rest, **held}
+        self.neutral[side] = (hand, aim)
 
     def grip(self, side, hand):
         """World axes of the thing in this hand, or of the hand itself."""
@@ -909,13 +918,13 @@ def _stride(actor, name, u, start, cycles):
     hips = _waist(actor, out, frame, body_frame(-0.7 * turn, 0.45 * lean, tilt))
     body = np.array([0, b.hip - actor.low - actor.slouch * (1 - ramp) - g.sink * leg * ramp + bounce, body_z])
     carried = {}
-    if actor.stance:
-        # A weapon held in a stance stays there and only rides the steps.
-        hand, aim = actor.neutral["right"]
+    # A weapon held in a stance and a bow stay there and only ride the steps.
+    for side in ("right",) * bool(actor.stance) + ("left",) * ("bow" in actor.ids):
+        hand, aim = actor.neutral[side]
         ride = ramp * np.array([0.02 * sin(2 * pi * phase), 0.03 * cos(4 * pi * phase), 0.05 * sin(2 * pi * phase)])
-        carried["right"] = (hand + ride, aim + 0.06 * ramp * np.array([sin(2 * pi * phase), 0, 0]))
-        if actor.stance.both:
-            carried = actor.both_hands(carried["right"], frame, actor.stance.spread)
+        carried[side] = (hand + ride, aim + 0.06 * ramp * np.array([sin(2 * pi * phase), 0, 0]))
+    if actor.stance and actor.stance.both:
+        carried = actor.both_hands(carried["right"], frame, actor.stance.spread)
     for (side, s), lag in zip(SIDES, lags(1)[0]):
         p = (phase + lag) % 1.0
         z, lift, t = step(p, duty, stride, g.lift * leg)
@@ -930,8 +939,6 @@ def _stride(actor, name, u, start, cycles):
         rest = actor.neutral[side]
         hand = np.array([s * g.hand[0], g.hand[1], g.hand[2] - g.pump * swing])
         aim = np.array([s * g.aim[0], g.aim[1], g.aim[2] - 0.83 * g.pump * swing])
-        if side == "left" and "bow" in actor.ids:
-            aim = np.array([0.25, 0.75, 0.6])
         if side in carried:
             hand, aim = carried[side]
         else:
