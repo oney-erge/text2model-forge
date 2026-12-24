@@ -1,0 +1,6 @@
+asset 1 corner "Approach, turn left on the spot and walk on"
+part body skin - - drake "#3f8176"
+part wings skin body shoulders membrane "#cda364"
+walk enter body 2.4 steps 6 stride 0.54 lift 0.09 swing 18
+turn pivot body 3.2 90 steps 8 lift 0.08 swing 12
+walk exit body 2.4 steps 6 stride 0.54 lift 0.09 swing 18

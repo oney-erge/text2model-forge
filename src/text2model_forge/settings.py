@@ -110,7 +110,8 @@ def resolve_settings(
     """Resolve the layered configuration for one run.
 
     Layer order (later wins): base.toml, profiles/<profile>.toml,
-    config.local.toml's [studio_defaults] table if present, run_overrides,
+    config.local.toml's [studio_defaults], [stage_defaults] and
+    [asset_defaults] tables if present, run_overrides,
     stage_overrides.
 
     profiles/base.toml is read from ./profiles (relative to repo_root, or
@@ -158,6 +159,14 @@ def resolve_settings(
             merged = _deep_merge(merged, {"stages": stage_overlay})
             for key in _flatten({"stages": stage_overlay}):
                 origin[key] = "machine"
+        # [asset_defaults.TABLE] does the same for the tables of the asset language, such as [sculpt] and [library].
+        # Which geometry worker sculpts a figure depends on the memory of this machine's card.
+        asset_overlay = machine_data.get("asset_defaults") or {}
+        if unknown := sorted(name for name in asset_overlay if name in ("studio", "stages") or not isinstance(merged.get(name), dict)):
+            raise ValueError(f"[asset_defaults] in {machine_target.name} has no table {', '.join(unknown)}")
+        merged = _deep_merge(merged, asset_overlay)
+        for key in _flatten(asset_overlay):
+            origin[key] = "machine"
 
     if run_overrides:
         merged = _deep_merge(merged, run_overrides)

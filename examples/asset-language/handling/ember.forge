@@ -1,0 +1,6 @@
+asset 1 ember "A tall athletic Black woman orbital pilot"
+part body skin - - "Dark brown skin, short tight black curls, high cheekbones, detailed adult face. Fitted burnt orange and graphite sci-fi pilot suit, sculpted ceramic shoulder plates, narrow utility belt and black knee-high armored boots. Slim charcoal gloves covering all five fingers, hands open and clearly separated from hips. Detailed realistic game character" reference
+protect body left_eye
+protect body right_eye
+protect body closed_torso
+part weapon rigid_held body hand_l sword steel

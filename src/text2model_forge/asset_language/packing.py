@@ -1,0 +1,422 @@
+"""From words to the files a game loads, in one command.
+
+`program build` takes one program, or a pack: a file that lists the programs of a game and says where each one's work
+goes. What a program delivers follows from what it says, so no list beside it has to repeat that:
+
+    frame lines              the interface frames and frames.json
+    sheet lines              sprites.json with its sheets, masks and the portrait
+    a kit, a camera, no sheet  one still picture and still.json, which says where every placed thing stands in it
+    a model line             model.json and light models with their levels and clips, a file for each figure or piece of a set
+    scan lines               the surfaces, skies and lands as they are, for a game that lays its own ground, and scans.json with their credits
+    finish lines             the pictures they name, at the size and with the edges they ask for
+    life lines               sprites.json with one sheet for each effect that moves, in place of its picture
+
+Everything is drawn, modelled and rendered in a work folder that keeps what has not changed: a program whose words,
+drawings and forge are the ones of the last build is not modelled or rendered again. Only finished files reach the
+game, a file that is the same as before is not written again, and a file that is no longer made is taken away.
+A pack can also ask for the reader of its engine, the code that turns these files into what the engine plays, so the
+reader in a game is always the one that knows the files beside it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shlex
+from functools import cache
+from pathlib import Path
+from time import monotonic
+
+from PIL import Image
+
+from ..paths import as_written, resource_root
+from ..settings import resolve_settings
+from .finishing import encoded, finished
+from .program import Program, key
+from .syntax import read
+
+KITS = ("armour", "diorama", "emblem")
+NAME_A_KIT = f"kit {', kit '.join(KITS[:-1])} or kit {KITS[-1]}"
+PICTURES = (".png", ".jpg", ".jpeg")
+# Files of a member that a pack may send somewhere else than the rest.
+SIDE = {"facts": "still.json", "portrait": "portrait.png"}
+
+
+def compiled(program: Program, art: Path | None = None, kit: str | None = None):
+    """The model of a program and what was measured on it, from its own shapes or from sculpted parts."""
+    kit = kit or program.kit
+    if kit == "armour" and art:
+        from .embody import preview
+
+        return preview(program, art)
+    if kit == "armour":
+        from .biped import preview
+    elif kit == "diorama":
+        from .diorama import preview
+
+        return preview(program, art)
+    elif kit == "emblem":
+        from .emblem import preview
+    else:
+        raise ValueError(f"say which kit compiles {program.asset}: add a line {NAME_A_KIT}")
+    return preview(program)
+
+
+def check(program: Program) -> None:
+    """Refuse what the program's kit cannot build. The text alone tells, so it is asked before anything is drawn or modelled."""
+    if not {"sprites", "still", "models"} & set(kinds(program)):
+        if loose := [p.id for p in program.parts if p.solid and p.scan]:
+            raise ValueError(f"{', '.join(loose)}: a scanned object leaves the forge as a model. Add the lines kit diorama and model")
+        return
+    if program.kit == "armour" and any(p.sculpt for p in program.parts):
+        from .embody import checked
+    elif program.kit == "armour":
+        from .biped import checked
+    elif program.kit == "diorama":
+        from .diorama import checked
+    elif program.kit == "emblem":
+        from .emblem import checked
+    else:
+        raise ValueError(f"say which kit compiles {program.asset}: add a line {NAME_A_KIT}")
+    checked(program)
+
+
+def delivered(program: Program) -> list:
+    """The parts whose pictures leave the forge: those a finish line names, and with `finish all` every picture but the materials.
+    An effect with a life leaves as a sheet."""
+    named, moving = {f.target for f in program.finishes}, {life.part for life in program.lives}
+    return [p for p in program.parts if p.picture and p.id not in moving and (p.id in named or ("all" in named and p.picture.use != "surface"))]
+
+
+def scanned(program: Program) -> list:
+    """The parts whose scans leave the forge as they are. A set that is only rendered uses them up, and its picture needs no credits."""
+    return [p for p in program.parts if p.scan and not p.solid] if program.model or not program.kit else []
+
+
+def kinds(program: Program) -> list[str]:
+    made = ["frames"] if program.frames else []
+    if program.sheets:
+        made.append("sprites")
+    elif program.camera and program.kit:
+        # A camera alone may come from the lines a set shares. Only a program that names its kit is rendered.
+        made.append("still")
+    if program.model:
+        made.append("models")
+    if scanned(program):
+        made.append("scans")
+    return made + (["effects"] if program.lives else []) + (["pictures"] if delivered(program) else [])
+
+
+def engines() -> dict[str, Path]:
+    """The game engines this forge has a reader for, and the folder of each reader."""
+    return {folder.name: folder for folder in sorted((resource_root() / "readers").iterdir()) if folder.is_dir()}
+
+
+def members(source: Path) -> tuple[str, list[dict], dict[str, str]]:
+    """The programs of a pack and where their work goes, and where the readers it asks for go. One program is a pack of itself."""
+    text = source.read_text(encoding="utf-8-sig")
+    rows = [(n, shlex.split(line)) for n, line in enumerate(text.splitlines(), 1) if line.strip() and not line.lstrip().startswith("#")]
+    if not rows or rows[0][1][:1] != ["pack"]:
+        return source.stem, [{"name": source.stem, "program": source, "to": "."}], {}
+    if len(rows[0][1]) != 3 or rows[0][1][1] != "1":
+        raise ValueError("start with pack 1 NAME")
+    found, readers = [], {}
+    for n, tokens in rows[1:]:
+        if tokens[0] == "reader":
+            if len(tokens) != 4 or tokens[2] != "to" or tokens[1] not in engines() or tokens[1] in readers:
+                raise ValueError(f'line {n}: expected reader ENGINE to "PLACE", once for an engine, with one of: {", ".join(engines())}')
+            readers[tokens[1]] = tokens[3]
+            continue
+        usage = f'line {n}: expected deliver "PROGRAM" to "PLACE" [{" ".join(f"{name} PLACE" for name in SIDE)}]'
+        if len(tokens) < 4 or len(tokens) % 2 or tokens[0] != "deliver" or tokens[2] != "to" or set(tokens[4::2]) - set(SIDE) or len(set(tokens[4::2])) != len(tokens[4::2]):
+            raise ValueError(usage)
+        programs = sorted(source.parent.glob(tokens[1])) if "*" in tokens[1] else [source.parent / tokens[1]]
+        if not programs:
+            raise ValueError(f"line {n}: no program matches {tokens[1]}")
+        for program in programs:
+            # A star stands for the name of each program that the line matches.
+            place = {name: where.replace("*", program.stem) for name, where in zip(["to", *tokens[4::2]], tokens[3::2])}
+            found.append({"name": program.stem, "program": program, **place})
+    names = [member["name"] for member in found]
+    if twice := sorted({name for name in names if names.count(name) > 1}):
+        raise ValueError(f"two programs of the pack are called {', '.join(twice)}; their work would share a folder")
+    return rows[0][1][2], found, readers
+
+
+def _sources(report: dict) -> dict:
+    """Which models made the parts of a program, and under which licences. A build never clears them."""
+    from ..model_installer import catalog_model
+
+    parts = report.get("parts", {}).values()
+    geometry = [part["geometry"] for part in parts if "geometry" in part]
+    drawn = sorted({part["drawing"]["model"] for part in parts if "model" in part.get("drawing", {})})
+    licences = {catalog_model("concept-z-image-turbo").license_name} if drawn else set()
+    scans = [part["scan"] for part in parts if "scan" in part]
+    credits = {scan["source"]: {key: scan[key] for key in ("source", "title", "library", "authors", "licence", "page")} for scan in scans}
+    return {
+        "models": sorted({*drawn, *(made["worker"] for made in geometry)}),
+        "licences": sorted(licences | {name for made in geometry for name in made.get("licences", {}).values()} | {scan["licence"] for scan in scans}),
+        **({"scans": [credits[source] for source in sorted(credits)]} if credits else {}),
+    }
+
+
+def _scans(program: Program, art: Path) -> dict:
+    """The scanned surfaces, skies and lands of a program under the names of their parts, and one file that says what they are and who made them."""
+    from .library import brought
+
+    files, about = {}, []
+    for part in program.parts:
+        if not part.scan:
+            continue
+        scan = brought(art / part.id)
+        own = {} if part.solid else {role: f"{part.id}_{file}" if role != "sky" else f"{part.id}.hdr" for role, file in scan["files"].items()}
+        files |= {own[role]: (art / part.id / file).read_bytes() for role, file in scan["files"].items() if role in own}
+        about.append({"part": part.id, **{key: scan[key] for key in ("use", "source", "title", "library", "authors", "licence", "page", "metres", "normal", "points", "lowest", "highest", "boxes") if key in scan}, "files": own})
+    return files | {"scans.json": {"schema_version": 1, "asset": program.asset, "revision": program.revision, "scans": about}}
+
+
+def _still(folder: Path, program: Program) -> tuple[Image.Image, dict]:
+    """The one picture of a set, and where its things stand in the finished picture."""
+    made = json.loads((folder / "sprites.json").read_text(encoding="utf-8"))
+    sheet = made["sheets"][0]
+    with Image.open(folder / sheet["file"]) as image:
+        image.load()  # without a finish line it is handed on as it is, after the file was closed
+        picture = finished(image, program.finish_of("still"))
+    grow = [new / old for new, old in zip(picture.size, sheet["size"])]
+
+    def at(point):
+        return [round(value * scale, 2) for value, scale in zip(point, grow)]
+
+    facts = {
+        "schema_version": 1, "asset": made["asset"], "revision": made["revision"], "status": made["status"], "size": list(picture.size),
+        "pixels_per_metre": round(made["pixels_per_metre"] * grow[0], 3), "elevation": made["elevation"],
+        # The point on the ground that the program measures from.
+        "origin": at([sheet["cells"][0]["foot_x"], sheet["cells"][0]["foot_y"]]),
+        "placed": [{**thing, "foot": at(thing["foot"]), "top": at(thing["top"])} for thing in sheet.get("placed", [])],
+    }
+    return picture, facts
+
+
+def _folders(roots) -> str:
+    """Every file under these folders as one number."""
+    digest = hashlib.sha256()
+    for root in roots:
+        for path in sorted(root.rglob("*"), key=lambda found: found.relative_to(root).as_posix()):
+            if path.is_file() and "__pycache__" not in path.parts:
+                digest.update(path.relative_to(root).as_posix().encode() + as_written(path))
+    return digest.hexdigest()
+
+
+@cache
+def _forge() -> str:
+    """This forge as one number: its code, its profiles and everything it hands to other programs."""
+    return _folders((Path(__file__).resolve().parents[1], resource_root()))
+
+
+def made_of(program: Program, art: Path | None) -> str:
+    """Everything the work on a program follows from: its words, each drawing and part made for it, this forge and its settings."""
+    digest = hashlib.sha256(f"{program.revision} {_forge()} {key(resolve_settings().values)}".encode())
+    for path in sorted(art.rglob("*")) if art else ():
+        if path.is_file():
+            digest.update(path.relative_to(art).as_posix().encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+def _whole(index: Path, names) -> dict | None:
+    """What a finished folder says about itself, if every file it names is still there."""
+    if not index.is_file():
+        return None
+    made = json.loads(index.read_text(encoding="utf-8"))
+    return made if all((index.parent / name).is_file() for name in names(made) if name) else None
+
+
+def _sheet_files(manifest: dict) -> list:
+    return [manifest.get("portrait"), *(name for sheet in manifest["sheets"] for name in (sheet["file"], sheet.get("mask")))]
+
+
+def _wanted(program: Program) -> list[str]:
+    """What a program delivers, or the reason why it cannot be made."""
+    made = kinds(program)
+    if not made:
+        raise ValueError("it has nothing to deliver. Give it frame lines, a camera, a model line, or a finish line for a picture")
+    check(program)
+    return made
+
+
+def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: str | None = None, before: dict | None = None) -> tuple[dict, dict[str, bytes | Image.Image]]:
+    """Draw, model, render and finish one program in the work folder. Returns what it is and its finished files by name.
+
+    `before` is what the last build wrote down about it. Frames and sheets that were made of the same things stay as they are.
+    """
+    program = read(member["program"])
+    made = _wanted(program)
+    art, files, about = work / "art" / member["name"], {}, {}
+    if any(p.made for p in program.parts):
+        from .sculpting import sculpt
+
+        about = _sources(sculpt(program, art, comfy_url=comfy_url))
+    else:
+        art = None
+    # Asked after the drawing, which is part of what the rest is made of.
+    about["made_of"] = made_of(program, art)
+    same = (before or {}).get("made_of") == about["made_of"]
+    if program.frames:
+        from .framing import frames
+
+        folder = work / "frames" / member["name"]
+        report = (_whole(folder / "frames.json", lambda made: [frame["file"] for frame in made["frames"]]) if same else None) or frames(program, art, folder)
+        files |= {name: (folder / name).read_bytes() for name in ["frames.json", *(frame["file"] for frame in report["frames"])]}
+    full = cache(lambda: compiled(program, art))
+    if {"sprites", "still"} & set(made):
+        from .spriting import sprites
+
+        folder = work / "sprites" / member["name"]
+        kept = _whole(folder / "sprites.json", _sheet_files) if same else None
+        # The model is only needed again when the sheets are not the ones this program was last built into.
+        if kept is None or not kept.get("made_from") or kept["made_from"] != before.get("sheets_of"):
+            about["reused"] = bool(sprites(program, *full(), folder, blender=blender, art=art, reuse=True).get("reused"))
+        else:
+            about["reused"] = True
+        manifest = json.loads((folder / "sprites.json").read_text(encoding="utf-8"))
+        about["sheets_of"] = manifest.get("made_from")
+        if program.sheets:
+            files |= {"sprites.json": manifest} | {name: (folder / name).read_bytes() for name in _sheet_files(manifest) if name}
+        else:
+            files["still.png"], files["still.json"] = _still(folder, program)
+    if program.model:
+        from .models import files_of, models
+
+        folder = work / "models" / member["name"]
+        manifest = _whole(folder / "model.json", files_of) if same else None
+        if manifest is None or manifest["made_from"] != before.get("models_of"):
+            manifest = models(program, *full(), folder, blender=blender, reuse=True)
+        about["models_of"] = manifest["made_from"]
+        files |= {"model.json": {key: value for key, value in manifest.items() if key != "reused"}} | {name: (folder / name).read_bytes() for name in files_of(manifest)}
+    if "scans" in made or program.model and any(p.scan for p in program.parts):
+        files |= _scans(program, art)
+    if program.lives:
+        from .effect_motion import effects
+
+        folder = work / "effects" / member["name"]
+        manifest = (_whole(folder / "sprites.json", _sheet_files) if same else None) or effects(program, art, folder)
+        files |= {"sprites.json": manifest} | {name: (folder / name).read_bytes() for name in _sheet_files(manifest) if name}
+    for part in delivered(program):
+        folder = art / part.id
+        with Image.open(next(path for path in (folder / "geometry.png", folder / "front.png") if path.is_file())) as image:
+            files[f"{part.id}.png"] = finished(image, program.finish_of(part.id), effect=part.picture.use == "effect")
+    return {"name": member["name"], "program": str(member["program"]), "asset": program.asset, "revision": program.revision, "delivers": made, **about}, files
+
+
+def _placed(member: dict, files: dict) -> dict[str, bytes | Image.Image]:
+    """Every finished file under the place the pack gives it."""
+    place = Path(member["to"])
+    for name, file in SIDE.items():
+        if name in member and file not in files:
+            raise ValueError(f"it makes no {file} to send to {member[name]}")
+    aside = {file: member[name] for name, file in SIDE.items() if name in member}
+    if "portrait.png" in aside:
+        files = files | {"sprites.json": {key: value for key, value in files["sprites.json"].items() if key != "portrait"}}
+    if place.suffix.lower() in PICTURES:
+        pictures = [name for name in files if name.endswith(".png") and name not in aside]
+        # Sheets are nothing without the file that says where their frames are.
+        if len(pictures) != 1 or "sprites.json" in files:
+            raise ValueError(f"{member['to']} names one picture, but it delivers {', '.join(sorted(set(files) - set(aside)))}; name a folder")
+        # What is known about a still goes where the pack sends it, or nowhere.
+        return {member["to"]: files[pictures[0]]} | {where: files[name] for name, where in aside.items()}
+    return {aside.get(name) or (place / name).as_posix(): file for name, file in files.items()}
+
+
+def _bytes(file, name: str, quality: int) -> bytes:
+    if isinstance(file, dict):
+        return (json.dumps(file, indent=2) + "\n").encode("utf-8")
+    return file if isinstance(file, bytes) else encoded(file, Path(name).suffix, quality)
+
+
+def _deliver(root: Path, files: dict[str, bytes], before: list[str]) -> int:
+    """Write the files that changed and take away those of an earlier build that are no longer made. Returns how many were written."""
+    written = 0
+    for name, data in files.items():
+        target = root / name
+        # A game engine imports every file that changes, so one that is the same stays untouched.
+        if not target.is_file() or target.read_bytes() != data:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            written += 1
+    # What is no longer made would stay in the game unused, with the notes an engine keeps beside it.
+    for old in set(before) - set(files):
+        for path in (root / old, *(root / old).parent.glob(f"{Path(old).name}.*")):
+            path.unlink(missing_ok=True)
+    return written
+
+
+def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None, blender: Path | None = None, comfy_url: str | None = None, dry_run: bool = False) -> dict:
+    """Build a program or a pack into `out`. `work` keeps drawings, models and sheets between runs, and what was delivered."""
+    pack, found, readers = members(source)
+    if unknown := sorted(set(only or ()) - {member["name"] for member in found}):
+        raise ValueError(f"the pack has no program {', '.join(unknown)}")
+    root = out.resolve()
+    places = [(member["name"], member[name]) for member in found for name in ("to", *SIDE) if name in member] + [(f"reader {engine}", place) for engine, place in readers.items()]
+    for owner, place in places:
+        if not (root / place).resolve().is_relative_to(root):
+            raise ValueError(f"{owner}: {place} is not inside {out}")
+    if twice := sorted({place for _, place in places if [p for _, p in places].count(place) > 1}):
+        raise ValueError(f"two programs would be delivered to {', '.join(twice)}")
+    chosen = [member for member in found if not only or member["name"] in only]
+    # Every program is asked before the first is drawn, so nothing fails hours later that its text could have told.
+    wanted, refused = {}, []
+    for member in chosen:
+        try:
+            wanted[member["name"]] = _wanted(read(member["program"]))
+        except ValueError as reason:
+            refused.append(f"{member['name']}: {reason}")
+    if refused:
+        raise ValueError("\n".join(refused))
+    if dry_run:
+        return {"pack": pack, "status": "dry_run", "readers": readers, "members": [{"name": m["name"], "delivers": wanted[m["name"]], "to": m["to"]} for m in chosen]}
+    index = work / "pack.json"
+    before = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
+    if before and (before.get("pack"), before.get("out")) != (pack, str(root)):
+        raise ValueError(f"{work} holds the work of the pack {before.get('pack')} for {before.get('out')}; use another work folder")
+    known = {member["name"]: member for member in before.get("members", [])}
+    quality = resolve_settings().get("deliver.picture_quality")
+    # The reader goes first: it is the one that knows the files this build is about to write.
+    read_by = []
+    for engine, place in readers.items():
+        files = {(Path(place) / file.relative_to(engines()[engine])).as_posix(): file.read_bytes() for file in sorted(engines()[engine].rglob("*")) if file.is_file()}
+        earlier = [name for old in before.get("readers", []) if old["engine"] == engine for name in old["files"]]
+        read_by.append({"engine": engine, "to": place, "files": sorted(files), "written": _deliver(root, files, earlier)})
+    for old in before.get("readers", []):
+        if old["engine"] not in readers:
+            _deliver(root, {}, old["files"])
+
+    def record():
+        index.parent.mkdir(parents=True, exist_ok=True)
+        index.write_text(json.dumps({"schema_version": 1, "pack": pack, "out": str(root), "status": "needs_review", "readers": read_by, "members": [known[m["name"]] for m in found if m["name"] in known]}, indent=2) + "\n", encoding="utf-8")
+
+    record()
+    for member in chosen:
+        started = monotonic()
+        try:
+            about, files = make(member, work, blender=blender, comfy_url=comfy_url, before=known.get(member["name"]))
+            files = {name: _bytes(file, name, quality) for name, file in _placed(member, files).items()}
+        except (ValueError, OSError) as reason:
+            raise ValueError(f"{member['name']}: {reason}") from reason
+        written = _deliver(root, files, known.get(member["name"], {}).get("files", []))
+        known[member["name"]] = {**about, "to": member["to"], "files": sorted(files), "written": written, "seconds": round(monotonic() - started, 1)}
+        record()
+    built = [known[member["name"]] for member in chosen]
+    # The figures of a pack are one set. Three of them are enough to say which one does not belong.
+    figures = [work / "sprites" / m["name"] for m in found if "sprites" in known.get(m["name"], {}).get("delivers", ())]
+    # The manifest of a figure comes last. A build that was stopped leaves one without it, which is made again when it is asked for.
+    unfinished = [folder.name for folder in figures if not (folder / "sprites.json").is_file()]
+    figures = [folder for folder in figures if folder.name not in unfinished]
+    odd = {"unfinished": unfinished} if unfinished else {}
+    if len(figures) >= 3:
+        from .toning import compare
+
+        odd |= {"compare": str(work / "compare" / "compare.png"), "outside": compare(figures, work / "compare")["outside"]}
+    return {
+        "pack": pack, "status": "needs_review", "index": str(index), **odd, "readers": [{key: reader[key] for key in ("engine", "to", "written")} for reader in read_by],
+        "files": sum(len(m["files"]) for m in built), "written": sum(m["written"] for m in built),
+        "members": [{key: m[key] for key in ("name", "delivers", "to", "written", "seconds")} | {"files": len(m["files"])} for m in built],
+    }

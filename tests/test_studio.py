@@ -8,8 +8,10 @@ import sys
 import threading
 import time
 
+import numpy as np
 from PIL import Image
 import pytest
+from patience import PATIENCE
 
 from text2model_forge.studio_comfy import (
     concept_workflow,
@@ -579,7 +581,7 @@ class BlockingControlFakeComfy(ControlFakeComfy):
         self.interrupted.set()
 
 
-def wait_for(store: StudioStore, run_id: str, state: str, timeout: float = 5):
+def wait_for(store: StudioStore, run_id: str, state: str, timeout: float = PATIENCE):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         run = store.load(run_id)
@@ -601,7 +603,7 @@ _SETTLED_STAGE_STATES = {
 }
 
 
-def _wait_for_stage_settled(store: StudioStore, run_id: str, stage_id: str, timeout: float = 5):
+def _wait_for_stage_settled(store: StudioStore, run_id: str, stage_id: str, timeout: float = PATIENCE):
     """Wait for one stage to stop doing work. Unlike wait_for(), which watches
     run.state, this watches a specific stage -- needed for stages like D2 that
     have no human gate and so never park the run in awaiting_review."""
@@ -1100,6 +1102,44 @@ def test_numeric_history_stays_bounded_after_many_iterations() -> None:
     assert len(_history(stage)) < 12_000
 
 
+@pytest.mark.parametrize(
+    "key,screen,cloth",
+    [
+        ("green", (38, 170, 85), (226, 216, 158)),
+        ("magenta", (212, 29, 212), (40, 25, 41)),
+    ],
+)
+def test_chroma_alpha_preserves_fabric_touching_screen(tmp_path, key, screen, cloth):
+    source, output = tmp_path / "input.png", tmp_path / "cutout.png"
+    image = Image.new("RGB", (100, 100), screen)
+    # A dimmer area of the same backdrop and a sleeve both touch the screen.
+    image.paste(tuple(v // 2 for v in screen), (0, 60, 100, 100))
+    image.paste((106, 74, 30), (40, 12, 60, 88))
+    image.paste(cloth, (15, 28, 40, 77))
+    image.save(source)
+    make_chroma_alpha(source, output, key=key)
+    with Image.open(output) as result:
+        for row in (35, 68):
+            assert result.getpixel((5, row))[3] == 0
+            assert result.getpixel((24, row)) == (*cloth, 255)
+
+
+def test_chroma_alpha_removes_a_washed_out_screen(tmp_path):
+    """The second drawing of a set takes over the backdrop of the first and washes it out. Patches of it stayed around the figure."""
+    source, output = tmp_path / "input.png", tmp_path / "cutout.png"
+    pixels = np.random.default_rng(3).normal((179, 129, 157), 1.5, (120, 120, 3))
+    pixels[20:110, 40:80] = (92, 66, 52)  # brown leather
+    pixels[30:60, 50:70] = (70, 74, 88)  # steel
+    Image.fromarray(pixels.clip(0, 255).astype(np.uint8)).save(source)
+    make_chroma_alpha(source, output, key="magenta")
+    with Image.open(output) as result:
+        alpha = np.asarray(result)[:, :, 3]
+    assert (alpha[22:108, 42:78] == 255).all()
+    alpha = alpha.copy()
+    alpha[17:113, 37:83] = 0
+    assert not alpha.any()
+
+
 def test_chroma_alpha_removes_only_edge_connected_green(tmp_path: Path) -> None:
     source = tmp_path / "source.png"
     output = tmp_path / "rgba.png"
@@ -1294,7 +1334,7 @@ def test_manual_qwen_image_prompt_is_preserved_rendered_and_reviewed(tmp_path: P
             "Use natural human proportions, a broad opaque shield, and a straight readable sword.",
             seed=12345,
         ) is True
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             result = store.load("footman-manual-qwen")
             stage = result.stage("D1")
@@ -1360,7 +1400,7 @@ def test_control_stops_active_direct_qwen_render_and_preserves_run(tmp_path: Pat
         accepted, message = coordinator.stop("footman-stop")
         assert accepted is True
         assert "Stop requested" in message
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             stopped = store.load("footman-stop")
             if stopped.state == "blocked":
@@ -3014,7 +3054,7 @@ def test_stop_flag_is_retired_once_the_stopped_job_ends(tmp_path: Path) -> None:
         assert comfy.started.wait(timeout=2)
         assert coordinator.stop("stop-clears")[0] is True
         assert coordinator.stopping("stop-clears") is True
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and coordinator.busy("stop-clears"):
             time.sleep(0.02)
         assert coordinator.busy("stop-clears") is False
@@ -4023,6 +4063,17 @@ def test_glb_summary_reads_skins_animations_colours_and_triangles(tmp_path: Path
     assert glb_summary(tmp_path / "missing.glb") == {}
 
 
+def measured_footman(*actions):
+    return {
+        "actions": {action: {"stretch": 0.013, "pieces": [0.0, 0.0]} for action in actions},
+        "pieces": [
+            {"bone": "hand_l", "kind": "held", "vertices": 900, "equipment_id": "sword"},
+            {"bone": "elbow_r", "kind": "mounted", "vertices": 1200, "equipment_id": "shield"},
+        ],
+        "worst_stretch": 0.013, "worst_piece": 0.0,
+    }
+
+
 @pytest.mark.parametrize("animated", [True, False])
 def test_an_animated_characters_painted_rigged_glb_is_what_the_bundle_delivers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, animated: bool
@@ -4035,6 +4086,7 @@ def test_an_animated_characters_painted_rigged_glb_is_what_the_bundle_delivers(
     summary = ({"skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death", "request_1"], "colours": True, "triangles": 5120}
                if animated else {"skins": 0, "joints": 0, "animations": [], "colours": True, "triangles": 5120})
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: summary)
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured_footman("idle"))
 
     class Painted(FakeScriptRunner):
         def _script_run_motion_candidate_pipeline(self, command):
@@ -4144,7 +4196,8 @@ def test_cleanup_asks_whether_the_policy_is_allowed_whoever_chose_it(tmp_path: P
     assert asked and asked[0] == ("keep_largest", 1.0) and repair.parameters["component_policy"] == "none"
 
 
-def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_sprite_step_runs(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("bending", [False, True])
+def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_sprite_step_runs(tmp_path, monkeypatch, bending) -> None:
     """Sprites were required of every character: the slowest step of a make (46 seconds to 6 minutes), and the only
     pictures delivery showed. With D9 ``sprites`` off the character's own file is measured in motion, shown action by
     action, and delivered; the sprite and Unity steps do not run."""
@@ -4153,8 +4206,9 @@ def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_spr
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
         "skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death", "request_1"], "colours": True, "triangles": 5120})
-    measured = {"actions": {"idle": {"stretch": 0.001, "pieces": [0.0]}, "attack": {"stretch": 0.013, "pieces": [0.02]}},
-                "pieces": [{"bone": "hand_l", "kind": "held", "vertices": 900}], "worst_stretch": 0.013, "worst_piece": 0.02}
+    measured = measured_footman("idle", "attack")
+    if bending:
+        measured["actions"]["attack"]["pieces"][0] = measured["worst_piece"] = 0.02
     monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured)
 
     class Painted(FakeScriptRunner):
@@ -4186,8 +4240,14 @@ def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_spr
         coordinator.submit("glb-only-v1")
         for gate in ("D1", "D4", "D7", "D8"):
             _approve_gate(store, coordinator, "glb-only-v1", gate)
-        run = _wait_for_stage_settled(store, "glb-only-v1", "D10")
+        run = _wait_for_stage_settled(store, "glb-only-v1", "D9" if bending else "D10")
 
+    if bending:
+        assert run.stage("D9").state == "failed" and "bending" in run.stage("D9").error
+        assert any(item.metrics.get("role") == "delivery_measurement" for item in run.stage("D9").evidence)
+        assert not any(str(part).endswith("render_character_actions.py") for cmd in scripts.commands for part in cmd)
+        assert find_deliverable(run)[2] == "candidate"
+        return
     assert run.stage("D9").state == "approved" and run.stage("D10").error is None
     stops = [cmd[cmd.index("--stop-after") + 1] for cmd in scripts.commands
              if any(str(part).endswith("run_motion_candidate_pipeline.py") for part in cmd) and "--stop-after" in cmd]
@@ -4195,7 +4255,7 @@ def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_spr
     assert any(str(part).endswith("render_character_actions.py") for cmd in scripts.commands for part in cmd)
     d9 = run.stage("D9")
     assert d9.metrics["delivery"] == "character_glb" and d9.metrics["worst_stretch"] == 0.013
-    assert d9.metrics["pieces_past_rigid_limit"] == 1 and d9.metrics["worst_piece_bend"] == 0.02   # the bend is on the record
+    assert d9.metrics["pieces_past_rigid_limit"] == 0 and d9.metrics["worst_piece_bend"] == 0.0
     roles = {item.metrics.get("role") for item in d9.evidence}
     assert {"candidate_runtime_glb", "delivery_board", "delivery_manifest", "delivery_measurement"} <= roles
     item, stage_id, quality = find_deliverable(run)
@@ -4264,8 +4324,7 @@ def test_props_made_apart_are_joined_to_the_character_at_delivery(tmp_path, monk
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
         "skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death"], "colours": True, "triangles": 5120})
-    measured = {"actions": {"idle": {"stretch": 0.001, "pieces": [0.0]}}, "pieces": [{"bone": "hand_l", "kind": "held", "vertices": 900}],
-                "worst_stretch": 0.001, "worst_piece": 0.0}
+    measured = measured_footman("idle")
     monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured)
     monkeypatch.setattr("text2model_forge.articulation.delivered.Delivered",
                         lambda path: type("Rest", (), {"rest": np.array([[0, 0, 0], [0, 1.8, 0]])})())
@@ -4319,7 +4378,7 @@ def test_props_made_apart_are_joined_to_the_character_at_delivery(tmp_path, monk
         coordinator.submit("props-v1")
         for gate in ("D1", "D4", "D7", "D8"):
             _approve_gate(store, coordinator, "props-v1", gate)
-        run = _wait_for_stage_settled(store, "props-v1", "D10")
+        run = _wait_for_stage_settled(store, "props-v1", "D10" if attach_works else "D9")
 
     assert placed == [("sword.glb", "A steel longsword", 1.8), ("shield.glb", "A round shield", 1.8)]
     command = Attaching.attach_commands[-1]
@@ -4333,7 +4392,7 @@ def test_props_made_apart_are_joined_to_the_character_at_delivery(tmp_path, monk
         assert "props_attached" in events and character.read_bytes() == b"armed character"
     else:
         assert "props_not_attached" in events and character.read_bytes() == (folder / "character_empty_handed.glb").read_bytes()
-    assert run.stage("D9").state == "approved"
+    assert run.stage("D9").state == ("approved" if attach_works else "failed")
 
 
 def test_with_props_made_apart_the_concept_is_drawn_empty_handed_and_the_weapon_is_checked_at_the_end(tmp_path) -> None:

@@ -1,0 +1,8 @@
+cast 1
+perform wayfarer
+perform sentinel
+limit all grip.rms 0.05 arm
+limit all blade.rms 3 deg
+limit all mount.drift 1 mm
+limit all sole.slip 3 mm
+limit sentinel cloth.strain 15 percent

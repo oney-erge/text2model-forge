@@ -10,32 +10,30 @@
     "requires_gpu": true,
     "exclusive_gpu": true,
     "gpu_memory": {
-      "peak_vram_gb": 4.79,
+      "peak_vram_gb": 3.5,
       "status": "measured",
       "backend": "CUDA 12.8 / torch 2.7.1",
       "precision": "FP16",
-      "qualification_id": "resources/qualifications/triposg-1.5b_windows_rtx5090.json",
+      "qualification_id": "resources/qualifications/triposg-1.5b_windows_rtx3080_laptop_8gb.json",
       "cpu_compute_allowed": true,
-      "notes": "Measured torch peak for the qualified low-step run; scikit-image marching cubes is deterministic CPU post-processing."
+      "notes": "Measured on the whole 8 GB laptop card at 50 steps and 512 cells: the worker added 3.4 GiB, of which torch used 3.1. One model is on the card at a time and the weights wait in about 4 GB of main memory. Marching cubes and the reduction to a face count are CPU post-processing."
     },
     "supports_cancel": true,
     "deterministic": false,
-    "environment_digest": "torch-2.7.1+cu128-python-3.10",
+    "environment_digest": "torch-2.7.1+cu128-python-3.12",
     "input_media_types": ["image/png"],
     "output_media_types": ["model/gltf-binary", "application/json"]
   },
   "adapter": "subprocess",
-  "lifecycle": "discovered",
+  "lifecycle": "research_ready",
   "source_url": "https://github.com/VAST-AI-Research/TripoSG",
   "pinned_revision": "fc5c40990181e2a756c4e0b1c2f4d6b5202faf8c",
   "environment_kind": "windows",
   "executable_candidates": ["%TEXT2MODEL_FORGE_TRIPOSG_PYTHON%"],
   "license_gate": "permitted",
+  "sessions": true,
   "blockers": [
-    "The local environment (venv, weights, repo clone) was removed 2026-07-12 to reclaim 14 GB and to retire the now-unused Python 3.10 install it depended on. This worker requires a rebuild (a fresh venv against Python 3.12, weights re-download) before it can run again; lifecycle demoted from 'research_ready' back to 'discovered' until that happens.",
-    "TripoSG is kept only as the native-Windows offline fallback for machines without a WSL2 geometry environment.",
-    "One RTX 5090 smoke candidate previously passed transport and mesh-health capture (see resources/qualifications/triposg-1.5b_windows_rtx5090.json); corpus-level quality qualification never happened because the observed candidate had 17 disconnected surface components and is not a production deformation body.",
     "Inputs must contain a valid alpha mask; BRIA RMBG is intentionally excluded.",
-    "The flash DiSo extractor is disabled until a separately isolated compiler toolchain is qualified."
+    "Results are unreviewed candidates: geometry only, no texture, UV map or low-polygon topology."
   ]
 }

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Forge · Joint inspector</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/anatomy/studio.css">
+  <script defer src="/anatomy/app.js"></script>
+</head>
+<body>
+<header>
+  <svg viewBox="0 0 30 30" width="28" height="28" aria-hidden="true">
+    <path fill="currentColor" d="M3 3h25l-4 6H10v5h12l-4 6h-8v7H3z"/>
+  </svg>
+  <strong>Forge</strong><span class="slash">/</span>Joint inspector
+  <a href="/" id="characters" hidden>Unity actors</a>
+  <span id="status" role="status">Loading</span>
+</header>
+<main>
+<section class="screen">
+  <div class="row heading">
+    <h1 id="title">Anatomy</h1>
+    <nav id="views" aria-label="Camera">
+      <button data-view="orbit" class="on">Orbit</button>
+      <button data-view="top">Top</button>
+      <button data-view="front">Front</button>
+      <button data-view="side">Side</button>
+      <button data-view="fit" title="Restore the original view">Fit</button>
+    </nav>
+  </div>
+  <div id="stage">
+    <canvas id="canvas" aria-label="Interactive 3D joint graph. Drag to rotate or select a joint."></canvas>
+    <div id="badge">Assembly</div>
+    <div id="overlays">
+      <label><input type="checkbox" id="axis" checked> Axis</label>
+      <label><input type="checkbox" id="trace" checked> Path</label>
+      <label><input type="checkbox" id="ghost"> Rest</label>
+    </div>
+    <div id="stats"></div>
+  </div>
+  <div class="row transport">
+    <button id="play" class="accent" disabled>Play</button>
+    <button id="restart" aria-label="Restart" title="Restart">↺</button>
+    <input id="seek" type="range" step="any" min="0" max="1" value="0" aria-label="Time">
+    <output id="time">0.00 / 0.00</output>
+    <select id="speed" aria-label="Playback speed">
+      <option value=".25">¼×</option>
+      <option value=".5">½×</option>
+      <option value="1" selected>1×</option>
+      <option value="1.5">1.5×</option>
+    </select>
+  </div>
+  <div id="poses" aria-label="Jump to a solved pose"></div>
+  <p id="target" hidden></p>
+  <article id="inspector">
+    <div class="row">
+      <label for="joint">Joint</label>
+      <select id="joint" aria-label="Select joint"></select>
+      <output id="angle">—</output>
+    </div>
+    <div id="meter"><div id="sweep"></div><div id="cursor"></div></div>
+    <div class="row numbers"><span id="low"></span><span id="used"></span><span id="high"></span></div>
+    <div class="row labels"><span id="driver"></span><span id="direction"></span></div>
+  </article>
+  <p class="tips">Drag to orbit · Scroll to zoom · Select a joint to inspect its axis and endpoint path.</p>
+</section>
+<aside>
+  <article>
+    <label for="example" class="section">Anatomy</label>
+    <select id="example"></select>
+    <p id="description"></p>
+    <div class="row">
+      <label for="poseEdit">Pose</label><select id="poseEdit"></select>
+      <select id="controlEdit" aria-label="Control"></select>
+    </div>
+    <div class="row" id="adjust">
+      <input id="amount" type="range" aria-label="Pose control" step="1">
+      <output id="percent"></output>
+      <button id="change" title="Recalculate motion and check constraints">Update</button>
+    </div>
+    <form id="edit">
+      <label for="command">Edit by name</label>
+      <div class="row"><input id="command" type="text" maxlength="400" placeholder="set fan in spread to 50%"><button>Set</button></div>
+    </form>
+  </article>
+  <article>
+    <div class="row">
+      <label for="code" class="section">Forge source</label>
+      <input id="openFile" type="file" accept=".forge,.json" hidden>
+      <button id="load" class="text">Open</button>
+      <button id="save" class="text">Save</button>
+      <button id="reset" class="text">Reset</button>
+    </div>
+    <textarea spellcheck="false" id="code" autocapitalize="off" wrap="off"></textarea>
+    <p id="feedback" role="status"></p>
+    <div class="row controls">
+      <button class="accent" id="apply" disabled>Apply &amp; play</button>
+      <button id="download" disabled>Save GLB</button>
+    </div>
+    <p class="tips">This preview exports an animated joint model. It does not generate a character surface.</p>
+  </article>
+  <details>
+    <summary>Joint ranges</summary>
+    <div id="ranges"></div>
+  </details>
+  <details>
+    <summary>Use landmark measurements</summary>
+    <p class="tips">Choose a 3D marker sequence in JSON. Use @marker names in the source. Reset restores the example measurements.</p>
+    <input id="observations" type="file" accept=".json,application/json">
+    <button id="draftHand" disabled>Draft hand from 21 landmarks</button>
+    <p class="tips">For a neutral hand with a left or right label, replace the source with estimated axes and editable limits.</p>
+  </details>
+</aside>
+</main>
+</body>
+</html>

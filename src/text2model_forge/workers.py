@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .gpu_drawing import wsl_gpu_drawing_environment
-from .gpu import GpuLease, GpuPeakSampler, admit_gpu_memory, gpu_memory_snapshot
+from .gpu import BOUND_ENV, GpuLease, GpuPeakSampler, admit_gpu_job, gpu_memory_snapshot
 from .schemas import WorkerJob, WorkerResult
 
 
@@ -62,6 +62,12 @@ class WorkerManager:
             "PATHEXT",
             "SYSTEMROOT",
             "WINDIR",
+            # Where Windows keeps its programs and their data. Its own tools need them: without ProgramFiles
+            # nvidia-smi.exe answers "Failed to initialize NVML", also when a worker in WSL calls it.
+            "SYSTEMDRIVE",
+            "PROGRAMFILES",
+            "PROGRAMW6432",
+            "PROGRAMDATA",
             "TEMP",
             "TMP",
             "TMPDIR",
@@ -84,17 +90,23 @@ class WorkerManager:
             lease.acquire(timeout_seconds=job.timeout_seconds)
         gpu_before = None
         admission_free_gb = None
+        bound_gb = None
         sampler = GpuPeakSampler()
+        # Only this admission may say how much a worker has. A value from outside would not have been admitted.
+        environment.pop(BOUND_ENV, None)
         if job.exclusive_gpu:
             try:
-                gpu_before = admit_gpu_memory(
+                gpu_before, bound_gb = admit_gpu_job(
                     job.gpu_memory_gb,
+                    least_bound_gb=job.gpu_least_bound_gb,
                     safety_margin_gb=job.gpu_safety_margin_gb,
                     require_measurement=job.require_gpu_measurement,
                 )
             except Exception:
                 lease.release()
                 raise
+            if bound_gb is not None:
+                environment[BOUND_ENV] = f"{bound_gb:.2f}"
             admission_free_gb = ((gpu_before or {}).get("device") or {}).get("free_gb")
             sampler.start()
         started_at = datetime.now(timezone.utc)
@@ -152,6 +164,7 @@ class WorkerManager:
             gpu_before=gpu_before,
             gpu_after=gpu_after,
             gpu_peak_used_gb=gpu_peak_used_gb,
-            gpu_admission_required_gb=job.gpu_memory_gb,
+            gpu_admission_required_gb=bound_gb if bound_gb is not None else job.gpu_memory_gb,
             gpu_admission_free_gb=admission_free_gb,
+            gpu_bound_gb=bound_gb,
         )

@@ -1,0 +1,7 @@
+# The programs of a small game and where their finished files go, below the folder named with --out.
+pack 1 skirmish
+# The forge's reader for Unity comes with the build. Leave the line out for another engine.
+reader unity to "Editor/Forge"
+deliver "squire.forge" to "Units/*"
+deliver "bolt.forge" to "Projectiles/bolt.png" facts "Data/bolt.json"
+deliver "things.forge" to "Pictures"

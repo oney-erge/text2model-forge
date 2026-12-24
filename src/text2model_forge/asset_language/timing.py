@@ -174,7 +174,7 @@ def _read(data: bytes, clip: str) -> _Clip:
             target = channel["target"]
             n, path = target["node"], target["path"]
             _require(
-                path in ("translation", "rotation", "scale")
+                path in ("translation", "rotation", "scale", "weights")
                 and not target.get("extensions")
                 and "matrix" not in _item(doc["nodes"], n)
                 and (n, path) not in tracks,
@@ -188,7 +188,14 @@ def _read(data: bytes, clip: str) -> _Clip:
                 keys = _accessor(doc, blob, index, "SCALAR").ravel()
                 _require(keys[0] >= 0 and (np.diff(keys) > 0).all(), "non-increasing key times")
                 times[index] = keys
-            values = _accessor(doc, blob, sampler["output"], "VEC4" if path == "rotation" else "VEC3")
+            if path == "weights":
+                mesh = _item(doc["meshes"], doc["nodes"][n]["mesh"])
+                counts = {len(p.get("targets", [])) for p in mesh["primitives"]}
+                _require(len(counts) == 1 and next(iter(counts)) > 0, "inconsistent morph target count")
+                width = next(iter(counts))
+                values = _accessor(doc, blob, sampler["output"], "SCALAR").reshape(-1, width)
+            else:
+                values = _accessor(doc, blob, sampler["output"], "VEC4" if path == "rotation" else "VEC3")
             _require(len(values) == len(times[index]), "time and pose counts differ")
             if path == "rotation":
                 _require(np.allclose(np.linalg.norm(values, axis=1), 1, atol=1e-4), "invalid quaternion")

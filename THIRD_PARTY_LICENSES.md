@@ -22,11 +22,14 @@ unresolved.
 | Qwen image/reviewer models | Optional D0/D1/review models | The exact model card and weight license apply; record the model identifier and digest |
 | Hunyuan3D-2 | Optional D2 backend | Tencent Hunyuan 3D 2.0 Community License; excluded in the EU, UK, and South Korea and subject to notice/use restrictions. It is never a globally cleared default |
 | TRELLIS.2 | Optional D2 backend | Core code/weights are MIT; DINO encoders and NVIDIA rendering dependencies carry separate terms. Native texture paths are not globally/commercially cleared by Text2Model Forge |
-| TripoSG | Optional D2 backend | MIT code and recorded MIT weights; caller-owned foreground masking is required to avoid non-commercial background-removal weights |
+| TripoSG | Optional D2 backend | Recorded MIT weights. Its own network source carries the Tencent Hunyuan Community License and is not used or distributed; `resources/adapters/triposg_network.py` is this project's implementation. Caller-owned foreground masking is required to avoid non-commercial background-removal weights |
 | InstantMesh | Optional D2 backend | Apache-2.0 code; checkpoint licensing remains review-required where the model card is not explicit |
 | UniRig | Optional D4–D6 backend | MIT; installed separately. Current upstream release status and checkpoint terms must still be recorded |
 | Instant Meshes | Optional D3 tool | BSD-3-Clause; installed separately |
 | AutoRemesher | Optional D3 tool | MIT; installed separately |
+| Poly Haven | Optional library of the `scan` line | CC0-1.0 for every asset; downloaded on request, recorded with its makers in `scans.json`. Its [API terms](https://polyhaven.com/our-api) ask a program to say its name and to credit Poly Haven where its content is shown |
+| ambientCG | Optional library of the `scan` line | CC0-1.0 for every asset; downloaded on request and recorded in `scans.json` |
+| swisstopo swissALTI3D | Optional library of the `scan` line for land | [Open data](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) for every use, also a commercial one; the source ©swisstopo has to be named. Downloaded on request and recorded in `scans.json` |
 | Quaternius Universal Animation Library | Optional D7 donor | CC0-1.0; downloaded separately and recorded in `motion_library/catalog.example.json` |
 | Unity | Optional D10 validator | Unity's separate editor/software terms apply; no Unity binaries or packages are distributed here |
 

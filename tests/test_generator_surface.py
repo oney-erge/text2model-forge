@@ -41,8 +41,8 @@ def _deliver(tmp_path, monkeypatch, *, has_texture: bool, skin_writes: bool, set
     monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
         "skins": 1, "joints": 21, "animations": ["idle"], "colours": False, "triangles": 280000,
         "textured": Path(path).read_bytes() == b"generator body"})
-    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: {
-        "actions": {"idle": {"stretch": 0.001, "pieces": []}}, "pieces": [], "worst_stretch": 0.001, "worst_piece": None})
+    from test_studio import measured_footman
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured_footman("idle"))
 
     class Skinning(FakeScriptRunner):
         skinned: list = []
@@ -137,7 +137,7 @@ def test_the_blender_scripts_keep_the_generators_surface() -> None:
     skin = (ROOT / "resources/adapters/skin_generator_mesh.py").read_text(encoding="utf-8")
     assert "if mean > MAX_MEAN or p99 > MAX_P99:" in skin and "return NOT_THE_SAME_SHAPE" in skin
     attach = (ROOT / "resources/adapters/attach_props.py").read_text(encoding="utf-8")
-    assert "if textured_body:" in attach and "_vertex_colour_material(" in attach
+    assert 'material.name = f"forge_equipment_{index}"' in attach and "_vertex_colour_material(" in attach
     render = (ROOT / "resources/adapters/render_character_actions.py").read_text(encoding="utf-8")
     assert "if any(textured(material) for material in mesh.data.materials):" in render
     # A texture is lit from all round on the same dark backdrop: under two suns alone a silver breastplate rendered near
@@ -156,8 +156,16 @@ def test_the_final_review_judges_the_delivered_file_with_the_whole_specification
             seen.append((spec, dict(metrics)))
             return super().review_delivery(spec, stage, selected_concept, delivery_board, metrics)
 
+    joined = [
+        {"equipment_id": "sword", "bone": "hand_l", "mode": "hand", "sha256": "a" * 64},
+        {"equipment_id": "shield", "bone": "elbow_r", "mode": "forearm", "sha256": "b" * 64},
+    ]
+    monkeypatch.setattr(StudioCoordinator, "_attach_props", lambda self, run, output: (output, {
+        "skins": 1, "joints": 21, "animations": ["idle"], "colours": False, "textured": True,
+        "triangles": 280000, "equipment_joined": joined,
+    }))
     run, _, folder, _ = _deliver(tmp_path, monkeypatch, has_texture=True, skin_writes=True, qwen=Watching,
-                                 overrides={"D1": {"equipment": "apart"}})
+                                 settings={"props": json.dumps(joined)}, overrides={"D1": {"equipment": "apart"}})
     roles = {item.metrics.get("role"): item for item in run.stage("D9").evidence}
     assert {"judge_view_front", "judge_view_quarter", "judge_view_right", "judge_view_back"} <= set(roles)
     from text2model_forge.studio_store import StudioStore as Store
@@ -170,6 +178,14 @@ def test_the_final_review_judges_the_delivered_file_with_the_whole_specification
     assert "shows the body only" in metrics["note"]
     assert not run.spec.equipment
     assert roles["judge_view_front"].metrics.get("source_glb_sha256") == roles["candidate_runtime_glb"].sha256
+
+
+def test_missing_separate_equipment_cannot_deliver_the_unarmed_fallback(tmp_path, monkeypatch):
+    run, _, folder, _ = _deliver(tmp_path, monkeypatch, has_texture=True, skin_writes=True,
+                                 overrides={"D1": {"equipment": "apart"}}, expect="failed")
+    assert "sword" in run.stage("D9").error and "shield" in run.stage("D9").error
+    assert not (folder / "actions").exists() and run.stage("D10").state == "pending"
+    assert {row["status"] for row in json.loads((folder / "equipment.json").read_text())["equipment"]} == {"missing"}
 
 
 def test_a_failed_prop_or_a_shipped_generator_surface_never_routes_back(tmp_path, monkeypatch) -> None:
@@ -223,8 +239,8 @@ def assembled(tmp_path, monkeypatch):
                 "actions": {"idle": ["idle.png"]}, "size": 64, "views": self._character_views(command),
             }), encoding="utf-8")
 
-    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **kwargs: {
-        "actions": {"idle": {"stretch": 0.0, "pieces": []}}, "pieces": [], "worst_stretch": 0.0, "worst_piece": None})
+    from test_studio import measured_footman
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **kwargs: measured_footman("idle"))
     store = StudioStore(tmp_path)
     run = store.create("assembled-v1", DESCRIPTION, {"stage_parameters": {
         "D1": {"equipment": "apart"}, "D9": {"sprites": "off"}}})
@@ -263,11 +279,13 @@ def test_d10_uses_joined_views_for_material_and_shape_and_records_the_asset(asse
     assert {item.artifact for item in run.stage("D10").requirement_results} == {digest}
 
 
-@pytest.mark.parametrize("change", ["view", "missing", "source", "board", "spec"])
+@pytest.mark.parametrize("change", ["view", "missing", "source", "board", "spec", "measurement"])
 def test_d10_rejects_unbound_assembly_evidence_before_review(assembled, change):
     coordinator, run, folder, _, seen = assembled
     view = next(e for e in run.stage("D9").evidence if e.metrics.get("role") == "judge_view_back")
-    if change == "spec":
+    if change == "measurement":
+        (folder / "delivery_measurement.json").write_text("{}")
+    elif change == "spec":
         spec = coordinator.store.run_root(run.run_id) / "D0_brief" / "asset_spec.json"
         spec.write_text(run.spec.model_dump_json(), encoding="utf-8")
     elif change == "source":

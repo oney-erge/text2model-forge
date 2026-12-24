@@ -4,7 +4,9 @@ Build a local 3D asset from a text brief or a reference image. Studio shows the 
 
 **Developer preview.** The static-prop pipeline can deliver a GLB. Visual quality still needs human inspection. Rigging and donor-clip animation are experimental. [Current capabilities](#what-works-today)
 
-The [Forge language examples](docs/asset-language.md) let you change equipment on a character or adjust a dragon's flight. The dragon has its own geometry, skeleton and movement code. The [project plan](docs/plan.md#work-queue) covers using the same instructions on other bodies and editing an asset after import.
+The [Forge language examples](docs/asset-language.md) let you change equipment on a character or adjust a dragon's flight. Open **Editable assets** in Studio to build, save and reopen revisions, preview separate animations and export them for a game. The [project plan](docs/plan.md#work-queue) covers adapting the same instructions to new bodies.
+
+The language can also [make a fighter or a whole set from words](docs/asset-language.md#sculpt-a-fighter-or-a-set-from-words) on an 8 GB card, give it armed attacks, and [render it as sprites](docs/asset-language.md#draw-a-program-as-game-sprites) in eight directions. The [list of gaps](docs/gaps.md) says what is still missing.
 
 ## Try Studio
 
@@ -186,7 +188,8 @@ waits for you; `make --resume ID --max-minutes N` raises it.
 | `make`, `export`, `report`, MCP server | beta; `make` delivered GLBs on native Windows and in WSL; MCP driven with fakes |
 | Live text-to-final-asset quality | Static props work on one RTX 5090. Five of five stools passed the mechanical checks (median 117 s native), and a barrel, chair, crate and sword came out usable. The AI final judge is often uncertain, and no person has reviewed these assets. [Evidence](docs/plan-record-2026-12.md#the-product) |
 | Rigging | The [warrior and mage](docs/design/character-integration.md#warrior-and-mage) illustrate how a fused weapon can bend with the hand. The separate equipment experiment still uses manually identified landmarks. |
-| Motion | Studio can select captured motion and library clips. The [flight example](docs/asset-language.md#dragon-flight) calculates the movement for one skeleton. Transfer to a different skeleton remains open. |
+| Motion | Studio can select captured motion and library clips. The [flight example](docs/asset-language.md#dragon-flight) calculates its movement and exports separate clips. The [45-joint transfer experiment](docs/design/editable-assets.md#implementation-results) has remaining contact errors. |
+| Editable previews | Studio stores revisions of supported procedural assets and explicitly bound imports. The textured warrior's prop swap and the dragon's separate clips have independent Unity measurements. [Current results](docs/design/editable-assets.md#implementation-results) |
 | Trained motion model | T2 generates candidate motion from text and a rig. Check [scores and limits](docs/plan.md#training-and-hugging-face) separately from playback of scripted examples. |
 | TRELLIS.2 | works in WSL2 with manual setup; no container worker yet |
 

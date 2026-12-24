@@ -1,0 +1,14 @@
+performance 1
+prefer measured 0.8
+prefer authored 0.2
+require sole.slip 3.0 mm
+require mount.drift 1.0 mm
+require blade.rms 3.0 deg
+require grip.rms 0.05 arm
+grip
+walk forward 2.4 steps 6 stride 0.54 lift 0.09 swing 18.0 turn 0.0 lead auto
+turn face 3.2 90.0 steps 8 lift 0.08 swing 12.0 lead auto
+strike first 1.35
+jump vault 1.6 height 0.14
+wait pause 0.65
+release

@@ -1,0 +1,6 @@
+asset 1 sentinel "An athletic adult woman ranger with a short forest green hood"
+part body skin - - "Adult woman, dark hair tucked under a fitted forest green hood framing her face. Green leather vest over a dark green undershirt, brown bracers, distinct belt, slim dark trousers, tall leather boots. Empty gloved hands held away from her hips, palms open, five clearly separated fingers. Realistic high detail 3D game character render" reference
+protect body left_eye
+protect body right_eye
+part weapon rigid_held body hand_r sword steel
+part cape cloth body chest "Shoulder-pinned red cape" #962036

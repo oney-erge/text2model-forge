@@ -7,6 +7,7 @@ from math import cos, pi, sin
 
 import numpy as np
 
+from .gltf_parts import picture, store
 from .material import linear_rgb
 from .timing import _pack_glb
 
@@ -152,30 +153,11 @@ class Scene:
         self.bindings = defaultdict(list)
 
     def store(self, values, kind, target=0, component=5126):
-        data = np.ascontiguousarray(
-            values, dtype={5125: "<u4", 5126: "<f4", 5123: "<u2"}[component]
-        )
-        if not np.isfinite(data).all():
-            raise ValueError("non-finite glTF attribute")
-        view = {"buffer": 0, "byteOffset": len(self.binary), "byteLength": data.nbytes}
-        if target:
-            view["target"] = target
-        acc = {
-            "bufferView": len(self.doc["bufferViews"]),
-            "componentType": component,
-            "count": len(data),
-            "type": kind,
-        }
-        if kind in ("SCALAR", "VEC3") and component == 5126:
-            acc.update(
-                min=np.atleast_1d(data.min(0)).tolist(),
-                max=np.atleast_1d(data.max(0)).tolist(),
-            )
-        self.binary.extend(data.tobytes())
-        self.binary.extend(b"\0" * (-len(self.binary) % 4))
-        self.doc["bufferViews"].append(view)
-        self.doc["accessors"].append(acc)
-        return len(self.doc["accessors"]) - 1
+        return store(self.doc, self.binary, values, kind, target, component)
+
+    def image(self, data, media_type):
+        """Store an encoded picture inside the file and return its texture index."""
+        return picture(self.doc, self.binary, data, media_type)
 
     def node(self, name, owner, parent=None, at=(0, 0, 0)):
         if name in self.ids or bool(self.ids) != bool(parent):
@@ -194,19 +176,21 @@ class Scene:
     def material(self, name):
         if name not in self.mats:
             self.mats[name] = len(self.mats)
-            color, metal, rough = self.palette[name]
+            color, metal, rough, *glow = self.palette[name]
             pbr = {
                 "baseColorFactor": [*linear_rgb(color), 1],
                 "metallicFactor": metal,
                 "roughnessFactor": rough,
             }
-            self.doc["materials"].append(
-                {
-                    "name": name,
-                    "pbrMetallicRoughness": pbr,
-                    "doubleSided": name.startswith("cloth"),
-                }
-            )
+            material = {
+                "name": name,
+                "pbrMetallicRoughness": pbr,
+                "doubleSided": name.startswith("cloth"),
+            }
+            if glow:
+                # Core glTF caps emission at one, so a stronger glow only saturates it.
+                material["emissiveFactor"] = [min(1.0, glow[0] * c) for c in linear_rgb(color)]
+            self.doc["materials"].append(material)
         return self.mats[name]
 
     def meshes(self, skin=None):
@@ -257,6 +241,11 @@ class Scene:
         for (joint, prop), values in tracks.items():
             if len(values) != len(times):
                 raise ValueError("incomplete track")
+            if prop == "rotation":
+                # q and -q are one rotation, but whoever blends the four numbers runs through a wild pose between them.
+                values = np.asarray(values, float)
+                turned = np.cumsum((values[1:] * values[:-1]).sum(axis=1) < 0) % 2
+                values = np.concatenate([values[:1], np.where(turned[:, None], -values[1:], values[1:])])
             channels.append(
                 {
                     "sampler": len(samplers),

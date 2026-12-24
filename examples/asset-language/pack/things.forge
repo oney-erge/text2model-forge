@@ -1,0 +1,16 @@
+asset 1 things "What lies in a camp and what burns there"
+include "shared.forge"
+part sword static - - sword #E4EEF7
+picture sword object 1 "An old soldier's sword with a leather grip" turn 40
+part shield static sword scenery round #6A4A2A
+picture shield object 1 "A battered round wooden shield with an iron boss"
+part flame static sword scenery ember #F08A2C
+picture flame effect 1 "One tall tongue of fire standing upright, white-hot at its foot" turn 90
+part smoke static sword scenery ember #A8A39A
+picture smoke effect 1 "One round billowing puff of pale grey smoke"
+finish all 256 256 outline 5
+finish flame 128 128 tint 0.85
+finish smoke 128 128 tint 0
+# The flame burns on and the smoke rises once. Each leaves as a sheet of frames in place of its picture.
+life flame 1 12 loop flow up 1 flicker 0.2
+life smoke 1.5 8 grow 0.6 1.15 drift up 0.3 flow up 0.4 fade in 0.15 fade out 0.8

@@ -1,0 +1,15 @@
+asset 1 forest_road "An old road between dark firs and mossy rocks"
+style "Stylized hand-painted fantasy strategy game art. Chunky readable shapes, large simple color areas with painted light and shadow, few small details, limited palette"
+part ground static - - meadow #5E7A3C
+picture ground surface 7 "Short rough meadow grass in muted moss and olive green with a few small bare spots of brown earth" seed 5
+part road static ground surface dirt #7C6448
+picture road surface 5 "Trampled dry brown dirt with faint cart ruts and a few half-buried pebbles" seed 5
+part fir static ground scenery tree #2F4A33
+sculpt fir 3.7 "A tall dark fir tree with heavy drooping layers of deep blue-green needles and a thick brown trunk" seed 5
+part boulder static ground scenery rock #7E8790
+sculpt boulder 0.8 "A big grey boulder with broad chiseled facets and a little dark moss on top" seed 5
+part tower static ground scenery building #8E949E
+sculpt tower 4.5 "A round stone watchtower with a timber lookout and a slate cone roof" seed 5
+place tower -4.2 -9 20
+scatter fir 30 1.0 2.8 0.9
+scatter boulder 14 0.3 1.6

@@ -805,6 +805,7 @@ def _weave(scene):
 
 
 def build(program, root):
+    program.require_unscored("robed")
     parts = _check(program)
     scene = Scene(program, _palette(parts))
     scene.doc["asset"]["extras"].update(kit="robed-v1", head_source=REVISION)

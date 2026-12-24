@@ -1,0 +1,14 @@
+asset 1 survey "Look left, look right, nod and return to neutral"
+part body skin - - "Existing weighted character" original
+skeleton body mm
+point shoulders - @chest
+point neck shoulders @neck
+point head neck @head
+hinge neck look along(shoulders,neck) -28 28 18
+hinge head look along(neck,head) -25 25 14
+hinge head nod x -15 22 15
+pose left 0.75 look 1
+pose right 1.2 look -1
+pose center 0.6 look 0
+pose lower 0.52 nod 1
+pose return 0.52 nod 0

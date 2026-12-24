@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "candidate_id": "triposg-1.5b",
+  "worker_id": "triposg.1.5b",
+  "source_revision": "fc5c40990181e2a756c4e0b1c2f4d6b5202faf8c",
+  "weights_revision": "2c1c516d22d58db486a058d98d31bb6177344e06",
+  "code_license": "MIT: this repository's triposg_network.py. The recorded run of 2026-12-21 still used triposg_transformer.py (Tencent Hunyuan Community License)",
+  "weights_license": "MIT",
+  "tested_at": "2026-12-21T20:26:24-06:00",
+  "host_gpu": "NVIDIA GeForce RTX 3080 Laptop GPU, 8 GB",
+  "environment": {
+    "python": "3.12",
+    "torch": "2.7.1+cu128",
+    "torchvision": "0.22.1+cu128",
+    "diffusers": "0.30.3",
+    "transformers": "4.46.3",
+    "numpy": "1.26.4",
+    "scikit-image": "0.24.0",
+    "trimesh": "4.4.7",
+    "worker_sha256": "0a4d1644ceabd6dd6c8ccaa6e78ea9535c4de365c5b85a0889ec8fddba3ac746"
+  },
+  "weight_sha256": {
+    "image_encoder_dinov2/model.safetensors": "399fba97a95f22c36834418bc69373364a99af3a1153da1c0fb31db567c92e23",
+    "transformer/diffusion_pytorch_model.safetensors": "9192b5923f7b605b394192809aa2ceb73bf0f4009674d8e3b999b45bb97d4bf2",
+    "vae/diffusion_pytorch_model.safetensors": "a2e667c24927a5a35e5f19fcb4c75890e9399aa966b6db8131d7df733a750c8b"
+  },
+  "status": "partial",
+  "observed": {
+    "input_contract": "RGBA PNG cut out of a chroma-key drawing",
+    "background_removal_model": "none",
+    "extractor": "TripoSG official use_flash_decoder=false scikit-image path",
+    "operation": "program sculpt, one full body",
+    "num_inference_steps": 50,
+    "guidance_scale": 7.0,
+    "dense_octree_depth": 8,
+    "hierarchical_octree_depth": 9,
+    "seed": 32,
+    "worker_elapsed_seconds": 97.5,
+    "peak_vram_bytes": 5661314048,
+    "extracted_faces": 977284,
+    "vertices": 60002,
+    "faces": 120000,
+    "watertight": false,
+    "mesh_sha256": "e8b0c4f89f33b97a7d5bd7c3e72a2c99603e48b928ad93e176525eadc032301b"
+  },
+  "excluded_dependencies": [
+    "briaai/RMBG-1.4: non-commercial weights; not downloaded and not used",
+    "triposg/models/transformers/triposg_transformer.py: Tencent Hunyuan Community License; not loaded since 2026-12-22",
+    "diso and the FlashVDM decoder: Tencent license that also excludes the United Kingdom and South Korea; not loaded since 2026-12-22"
+  ],
+  "known_risks": [
+    "A person has not yet confirmed that the new network source settles the licence question.",
+    "The card also ran the desktop and other programs during the measurement, so the time is an upper bound.",
+    "The mesh is not watertight after its faces are reduced.",
+    "The output is geometry only. program sculpt paints it with the drawing it was made from.",
+    "This is one recorded run, not a comparison with other generators."
+  ],
+  "later_check": {
+    "tested_at": "2026-12-22",
+    "change": "The networks were replaced by resources/adapters/triposg_network.py. Nothing of TripoSG's source is loaded.",
+    "worker_sha256": "fa2447008355a2105d1484b5c9b696c68c2d21524086a357f5d7d6b44bff2402",
+    "network_sha256": "f371f8f5f59d915ac12aae703e7aa48e604eddd498caf9183688dc18c0c46c54",
+    "result": "Two drawings at 50 steps and 512 cells gave the same GLB files, byte for byte, as the worker before the change.",
+    "mesh_sha256": [
+      "1a6a70d4a0207ed45f934b23f011180e45090b095760912da927c0e9625790fb",
+      "dfccd5623e86f8394731afe1b957c316212b8718144a17b730185d76821d7394"
+    ],
+    "peak_vram_bytes": 3243300352,
+    "seconds": {
+      "load": 5.9,
+      "generate": 30.1,
+      "decode": [
+        16.8,
+        6.8
+      ],
+      "mesh": [
+        8.1,
+        2.3
+      ]
+    }
+  }
+}

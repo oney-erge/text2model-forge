@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
 
@@ -77,6 +78,7 @@ def _asked(tmp_path, monkeypatch, phrase):
     (bundle / "taught.json").write_text('{"humanoid": {"kick": {"A person throws a front kick.": 1.0}}}', encoding="utf-8")
     (tmp_path / "asked.json").write_text('[{"name": "request_1", "text": "He front-kicks the door."}]', encoding="utf-8")
     (tmp_path / "character.json").write_text('{"display_name": "guard", "equipment": []}', encoding="utf-8")
+    (tmp_path / "rig.blend").write_bytes(b"a rig")            # its fingerprint goes with the requests
     from forge_motion import make_motion as M
 
     def animate(spec_, family, action, prompt, **how):
@@ -110,3 +112,23 @@ def test_without_the_encoder_the_app_asks_the_plain_sentence_and_says_so(tmp_pat
 
     record, steps, _ = _asked(tmp_path, monkeypatch, phrase)
     assert steps and steps[0].sentence == "" and "no such model" in record["plain_sentences"] and "error" not in record
+
+
+def test_typed_request_reaches_worker_without_language_reinterpretation(tmp_path,monkeypatch):
+    from forge_motion import authored
+    from text2model_forge.asset_language.program import Program, Piece, Phase
+
+    rig=make_rig("humanoid","L1",seed=6)
+    program=Program(version=1,asset="person",brief="A person pauses for two seconds",parts=[Piece(id="body",kind="skin",shape="person",paint="neutral")],
+                    phases=[Phase(id="crossing",action="wait",target="body",seconds=2.,rate=1.25,words="take a pause")])
+    motion=program.performance("0"*64)
+    monkeypatch.setattr(D,"read_request",lambda *args,**kwargs: pytest.fail("typed intent was sent to the text reader"))
+    result=authored.compile_performance(rig,{"equipment":[]},program.model_dump(),motion.model_dump(),rig_sha256="0"*64)
+    assert result["complete"] and result["seconds"]==pytest.approx(1.6)
+    assert result["phases"][0]["phase"]=="crossing" and result["phases"][0]["action"]=="wait"
+    with pytest.raises(ValueError,match="stale"):
+        authored.compile_performance(rig,{"equipment":[]},program.model_dump(),motion.model_dump(),rig_sha256="1"*64)
+    done=S.directed(rig,{"equipment":[]},[{"name":"performance","text":"walk", "program":program.model_dump(),"motion":motion.model_dump()}],
+                    tmp_path,reader="http://invalid",reader_model="fixture",rig_sha256="0"*64)
+    assert done[0]["complete"] and done[0]["seconds"]==pytest.approx(1.6)
+    assert (tmp_path/"performance.npz").exists()

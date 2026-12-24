@@ -1,0 +1,5 @@
+asset 1 bolt "A bolt of lightning in flight"
+kit emblem
+part emblem static - - bolt #A9C7FF
+camera 0 128 1.2 1.2 outline 2
+finish still 96 96

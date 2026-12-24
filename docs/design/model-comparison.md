@@ -4,8 +4,8 @@ The first textured dwarf in `w6pc-dwarf` had visible eyes, and the two images in
 in the generated model. The axe separated from the arm in the shoulder test, even without the swing.
 For this character, I would keep the surface and spend the next experiment on the grip.
 
-The [plan](../plan.md) gives the results on the RTX 5090 and the work orders. This comparison, dated 19 December
-2026, describes how to test a change to one of the models. The proposed tests below have yet to run.
+The [plan](../plan.md) gives the results on the RTX 5090 and the work orders. The 20 December
+2026 [reference character experiment](editable-assets.md#reference-driven-character) adds a CPU reconstruction comparator, projection and delivered skin measurements. The paired GPU tests below remain open.
 
 ## Model size, training data and memory for inference
 
@@ -26,6 +26,7 @@ The authors' memory figures apply to their implementation, and training requires
 | [Hunyuan3D 2.0](https://github.com/Tencent-Hunyuan/Hunyuan3D-2), D2 | 1.1B shape, 1.3B paint. Studio loads the 4.93 GB repackaged shape checkpoint. | 6 shape, 16 with paint | [Distinct asset count unknown](https://arxiv.org/html/2501.12202v1) | Try the finer octree on the same drawing. The Studio route here produces geometry. |
 | [TRELLIS.2](https://github.com/microsoft/TRELLIS.2), D2 and D8 | 4B. [16.2 GB repository](https://huggingface.co/microsoft/TRELLIS.2-4B/tree/main) plus a separate [1.21 GB DINOv3 encoder](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m/tree/main). | At least 24 on Linux | [About 800,000 assets, 16 views each](https://arxiv.org/html/2512.14692v1) for generation | First choice here for textured bodies. Inspect the original surface and its copy after skinning. Time thin props separately. |
 | [TripoSG](https://github.com/VAST-AI-Research/TripoSG), D2 | 1.5B. [7.95 GB repository](https://huggingface.co/VAST-AI/TripoSG/tree/main). | At least 8 | 2 million image and signed distance field pairs | Keep the [earlier topology comparison](../../resources/registry/candidates.json) as a reference. |
+| [TripoSR](https://huggingface.co/stabilityai/TripoSR), experimental D2 | 1.68 GB checkpoint measured locally. Parameter count unverified. | CPU inference verified with 8 threads | – | 128/192/256 grids delivered 21k/51k/90k triangles in the paired mage grid experiment. Fast CPU baseline, with blurred facial material and side/back detail. |
 | [Pixal3D](https://github.com/TencentARC/Pixal3D), research | [46 GB repository](https://huggingface.co/TencentARC/Pixal3D/tree/main). | – | – | Test where a book, hand or face consistently shifts. Fix resolution explicitly. Its low memory option also changes the default resolution. |
 
 ### Separate parts, rigging and motion
@@ -54,6 +55,8 @@ give the wrong result.
 The other two controls are the unchanged D2 surface and [TRELLIS.2 on an existing mesh](https://github.com/microsoft/TRELLIS.2/blob/main/example_texturing.py).
 Save a render of each under the same camera and lighting. Verify UVs and topology before copying a result back.
 The [static tests](static-pipeline.md) include a stool where an extra texture pass added gray rings to the seat.
+
+For the application architecture, keep MediaPipe-style observed landmarks, visibility-aware CPU UV projection, geodesic skinning, Blender evaluation, NumPy geometry, trimesh IO and glTFast engine import as replaceable workers. The fresh reference build demonstrates that a lower-cost D2 model can supply a useful shape while deterministic projection restores visible image detail. The strongest remaining measured defect in that build is delivered body deformation. A paired GPU architecture comparison and a garment/skin repair are higher priority than training another general image-to-3D model. A held-out data split and timed pilot remain necessary for any claim that a new training run outperforms an existing generator.
 
 ## How to reproduce the comparison
 

@@ -53,9 +53,13 @@ workers, and troubleshooting.
 ## Why this stack
 
 The pipeline was originally qualified against an RTX 5090 (32 GB). On an 8 GB
-card the original D2 worker cannot run at all — TRELLIS.2-4B needs 16–24 GB.
-That single mismatch is what made "text to 3D" unreachable, not any bug in the
-orchestration.
+card the original D2 worker was refused: TRELLIS.2-4B is listed with 24 GB for
+the whole model at its finest detail. That single mismatch is what made "text
+to 3D" unreachable, not any bug in the orchestration. Since December 2026 the
+worker is admitted for what a card has free and keeps one part of the model on
+it at a time. On an RTX 3080 Laptop one figure at its coarsest detail took five
+minutes, and the finer ones are not measured yet, see
+[a model larger than the card](design/small-cards.md).
 
 | Stage | Tool | VRAM | License |
 |---|---|---|---|
@@ -132,6 +136,11 @@ python main.py --listen 127.0.0.1 --port 8188 --normalvram `
 keeping workflow nodes on their declared accelerator. `--reserve-vram` leaves
 driver/display headroom, and disabling previews avoids spending memory on UI
 intermediates. The Studio expects `http://127.0.0.1:8188`.
+
+On an 8 GB card ComfyUI 0.33 can still fill the card to the last 200 MB. Windows then moves memory out without an
+error, and a drawing often takes more than twice as long. The sign is full use at low power, 57 W instead of 97 W on
+an RTX 3080 Laptop. You can add `--vram-headroom 0.5` to keep more free. How much it helps has not been measured on
+its own. Do not render sprites or model parts while a drawing runs.
 
 ## 2. Models
 

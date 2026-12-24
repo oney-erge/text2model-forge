@@ -1,0 +1,24 @@
+asset 1 wolf "Grey wolf"
+kit armour
+stands on four legs
+style "Stylized hand-painted fantasy strategy game art. Chunky readable shapes, large simple color areas with painted light and shadow, few small details, limited palette, strong silhouette. Grim, rugged and mature"
+part body skin - - plate #6F6A62
+sculpt body 0.95 "A large grey wolf with thick fur, a pale muzzle and belly, pointed ears and yellow eyes" seed 12
+part head skin body neck visor #6F6A62
+attack snap from high-left to low point planted weight 0.3
+phase idle idle body 2.4 1 "stand and breathe"
+phase move walk body 3 1 "walk"
+phase trot run body 2 1 "trot"
+phase attack swing head 0.8 1 "lunge and bite"
+phase snap swing head 0.7 1 "snap at the legs"
+strike snap snap
+phase hurt hit body 0.5 1 "flinch"
+phase death fall body 1.4 1 "collapse on its side"
+camera 30 128 directions 8 outline 2
+sheet idle idle 8 6 loop
+sheet walk move 8 12 loop
+sheet trot trot 8 12 loop
+sheet attack attack 12 20 contact 4
+sheet snap snap 10 20 contact 4
+sheet hurt hurt 6 12
+sheet death death 10 14

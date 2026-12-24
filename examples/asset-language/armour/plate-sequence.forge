@@ -1,0 +1,9 @@
+asset 1 plate_knight "A knight in plate armour approaches, attacks with a sword, jumps and settles."
+part body skin - - "human knight in plate armour with a closed helmet" reference
+protect body closed_helmet
+protect body closed_torso
+part weapon rigid_held body hand_r sword "steel"
+phase approach walk body 2 1 "Walk forward"
+phase strike swing weapon 1.35 1 "Swing the sword with the right hand"
+phase leap jump body 1.6 1 "Jump and land"
+phase recover wait body 0.65 1 "Hold the landing"

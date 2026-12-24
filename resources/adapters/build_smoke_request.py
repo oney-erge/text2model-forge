@@ -7,6 +7,7 @@ resulting request/response belong to the local smoke-test workspace only.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,7 +33,30 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--artifact-id", default="concept.smoke.v1")
     parser.add_argument("--out", type=Path, required=True, help="where to write request.json")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--parameter", action="append", default=[], metavar="KEY=VALUE",
+        help="one more request parameter; the value is read as JSON, or as text if it is none (repeatable)",
+    )
+    parser.add_argument(
+        "--text", action="append", default=[], metavar="KEY=VALUE",
+        help="one more request parameter whose value stays text, such as pipeline_type=512 (repeatable)",
+    )
     return parser
+
+
+def _parameters(seed: int, more: list[str], text: list[str]) -> dict:
+    parameters = {"seed": seed}
+    for item in (*more, *text):
+        key, found, value = item.partition("=")
+        if not key or not found:
+            raise SystemExit(f"expected KEY=VALUE, got: {item!r}")
+        parameters[key] = value
+        if item in more:
+            try:
+                parameters[key] = json.loads(value)
+            except json.JSONDecodeError:
+                pass
+    return parameters
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -69,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         stage=AssetStage.geometry,
         inputs=[record],
         input_paths={args.artifact_id: str(image_path)},
-        parameters={"seed": args.seed},
+        parameters=_parameters(args.seed, args.parameter, args.text),
         output_directory=str(args.output_directory.resolve()),
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)

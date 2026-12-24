@@ -134,7 +134,6 @@ def test_same_motion_retimed_as_a_whole():
     "phases",
     [
         [],
-        [WALK],
         FLIGHT[::-1],
         FLIGHT[:-1],
         [WALK, WALK, *FLIGHT],
@@ -147,3 +146,9 @@ def test_same_motion_retimed_as_a_whole():
 def test_invalid_performance_rejected(phases):
     with pytest.raises(ValueError):
         validate(phases)
+
+
+def test_walk_without_flight_matches_original_approach():
+    for time in np.linspace(0, 2, 121):
+        for joint, matrix in pose(time, [WALK]).items():
+            np.testing.assert_allclose(matrix, pose(time, DEFAULT)[joint], atol=1e-10)

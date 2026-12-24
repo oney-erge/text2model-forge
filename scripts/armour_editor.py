@@ -21,11 +21,11 @@ def compile_edit(payload, live=False):
         if not live:
             raise ValueError("The local model is disabled")
         from text2model_forge.asset_language.armour_design import ask_kit
-        from text2model_forge.asset_language.biped import _validate
+        from text2model_forge.asset_language.biped import checked
         from text2model_forge.asset_language.cli import _model
         from text2model_forge.asset_language.program import apply
 
-        _validate(program)
+        checked(program)
         program = apply(program, ask_kit(program, request, *_model()))
     data, report = preview(program)
     return {

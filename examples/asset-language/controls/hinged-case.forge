@@ -1,0 +1,14 @@
+asset 1 cedar_case "Lift a cedar case partway, pause, lift it fully and close gently."
+part case static - - "open box" #88452b
+box case 0 0 0  0 0.25 0  1.2 0.5 0.7
+part cover rigid_jointed case hinge lid #a0512d
+box cover 0 0.50 -0.35  0 0.05 0.35  1.2 0.10 0.7
+part latch rigid_mounted cover front "brass latch" #d5a447
+box latch 0 0 0.71  0 -0.025 0  0.12 0.19 0.04
+phase peek open cover 1 1 "Lift just enough to look inside"
+phase hold wait cover 0.5 1 "Hold the opening"
+phase lift open cover 1 1 "Raise the lid past vertical"
+phase shut close cover 1 1 "Slow down just before closing"
+track peek cover hinge.angle deg 0 0 0.5 29 1 38
+track lift cover hinge.angle deg 0 38 0.5 80 1 108
+track shut cover hinge.angle deg 0 108 0.7 12 1 0

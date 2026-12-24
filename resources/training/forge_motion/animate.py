@@ -62,19 +62,45 @@ def library_references(family: str, root: Path | None = None) -> dict:
     return v3.load_family_references(family, folder)
 
 
+def _strike_reference(recipe, references, side):
+    """Choose handed source material before retargeting, planting or evaluating a strike."""
+    from dataclasses import replace
+
+    from text2model_forge.learn.synth.engine import mirror
+
+    (kind, hand, grip), = recipe.props
+    if hand == side:
+        return recipe, references
+    if "clips" in references:
+        references = {references["rig"].split("/")[-1]: references}
+    # Copy only the selected reference clips, including the weapon idle used
+    # on both sides of the strike. Never modify the shared library or a result.
+    selected = {name: dict(ref, clips=ref["clips"].copy()) for name, ref in references.items()}
+    for item in sorted(set((*recipe.sources(), recipe.idle, recipe.hold, recipe.then)) - {""}):
+        folder, name = item.split(":", 1) if ":" in item else (next(iter(references)), item)
+        ref = references[folder]
+        clip, rig = ref["clips"][name], ref["spec"]
+        if (clip.translations is not None or not {"hand_l", "hand_r"} <= set(clip.joint_ids)
+                or any(not np.allclose(j.rotation_xyzw, [0., 0., 0., 1.]) for j in rig.joints)):
+            raise ValueError("handed synthesis needs paired hands and aligned rotation-only reference joints")
+        selected[folder]["clips"][name] = mirror(clip, rig)
+    return replace(recipe, props=((kind, side, grip),)), selected
+
+
 def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sample: Sample | None = None,
             seeds: tuple[int, ...] = (1, 2, 3), references: dict | None = None, seed: int = 0,
             character: str | bool | None = None, character_references: tuple | None = None,
             accept: Callable[[ArticulationSpec, MotionClip], str | None] | None = None,
             finish: Callable[[ArticulationSpec, str, MotionClip], MotionClip] | None = None,
-            use_library: bool = True, ruled: bool = True,
+            use_library: bool = True, ruled: bool = True, strike_hand: str | None = None,
             judge: Callable[[ArticulationSpec, str, str, list[MotionClip]], Sequence[float]] | None = None) -> dict[str, Any]:
     """The first model sample that passes the action's rule, else a library clip that does (see the module).
 
     A humanoid prompt that names a character ("An ogre walks forward.") is looked up first (``characters``): the
     character's own checked clip when it has one for the action. ``character`` names the archetype; None reads it from
     the prompt; False skips the lookup. ``accept(spec, clip)`` is the asset's own check (its weapon in the right hand):
-    a reason string refuses the clip, and the next source is tried. The hand-over never mirrors a clip.
+    a reason string refuses the clip, and the next source is tried. An explicit ``strike_hand`` selects the
+    reference hand before synthesis. The hand-over never mirrors a generated clip.
 
     ``judge(spec, action, prompt, clips)`` scores clips, lower is better (the motion critic). With it every seed is tried,
     and the critic's best is taken among the samples that pass the rule, or among those no rule can read. The rule still
@@ -85,6 +111,8 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
 
     ``ruled`` False: the action's rule cannot read this prompt (it fails the recordings the prompt was taught with), so a clip that
     fails it is handed over like one no rule reads, marked unchecked."""
+    if strike_hand is not None and (strike_hand not in {"l", "r"} or action != "attack_strike" or family != "humanoid"):
+        raise ValueError("strike_hand needs a humanoid attack_strike and l or r")
     tried: list[dict[str, Any]] = []
     if character is None and family == "humanoid":
         from .characters import archetype_of
@@ -168,9 +196,21 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
         rng = np.random.default_rng(seed)
         on_rig: dict = {}
         for recipe in recipes:
+            chosen = references
+            evidence = {}
+            if strike_hand is not None:
+                if len(recipe.props) != 1 or recipe.props[0][1] not in {"l", "r"}:
+                    continue
+                evidence = {"strike_hand": strike_hand, "reference_hand": recipe.props[0][1]}
+                try:
+                    recipe, chosen = _strike_reference(recipe, references, strike_hand)
+                except (ValueError, KeyError) as error:
+                    tried.append({"source": "library", "recipe": recipe.key, **evidence, "error": str(error)})
+                    continue
+                on_rig = {}
             for _ in range(LIBRARY_TRIES):
                 try:
-                    clip, params = v3.make_variant(recipe, references, spec, family, rng, on_rig, allow_mirror=False)
+                    clip, params = v3.make_variant(recipe, chosen, spec, family, rng, on_rig, allow_mirror=False)
                     ok, reasons, _ = v3.accept(recipe, spec, clip, family, params)
                     refused = accept(spec, clip) if accept is not None else None
                     if refused:
@@ -179,10 +219,10 @@ def animate(spec: ArticulationSpec, family: str, action: str, prompt: str, *, sa
                     tried.append({"source": "library", "recipe": recipe.key, "error": f"{type(error).__name__}: {error}"})
                     continue
                 verdict = score(spec, family, action, clip)
-                tried.append({"source": "library", "recipe": recipe.key, "accepted": ok, "reasons": reasons[:2],
+                tried.append({"source": "library", "recipe": recipe.key, **evidence, "accepted": ok, "reasons": reasons[:2],
                               "rule": verdict["rule"], "pass": verdict["pass"]})
                 if ok and verdict["pass"] is not False:
-                    return {"clip": clip, "source": "library", "recipe": recipe.key, "reference": params.get("reference"),
+                    return {"clip": clip, "source": "library", "recipe": recipe.key, **evidence, "reference": params.get("reference"),
                             "checked": verdict["pass"] is True, "rule": verdict["rule"], "tried": tried}
     if unchecked is not None:                      # the library could not make one either
         return {"clip": unchecked[2], "source": "model", "mode": unchecked[1], "seed": unchecked[0], "checked": False, "rule": None,

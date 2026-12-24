@@ -38,7 +38,7 @@ from .asset_judge import (
 )
 from .concept_quality import assess_concept_image
 from .duplicate_detection import patch_already_present_elsewhere
-from .articulation.delivered import RIGID_LIMIT, measure as measure_delivered
+from .articulation.delivered import RIGID_LIMIT, delivery_blockers, measure as measure_delivered
 from .external_worker import SubprocessWorkerAdapter
 from .gpu import (
     GpuLease,
@@ -1134,8 +1134,9 @@ def _sampled(files: list[str], count: int = _BOARD_FRAMES) -> list[str]:
     return [files[round(k * (len(files) - 1) / (count - 1))] for k in range(count)]
 
 
-def action_board(frames: Path, index: dict[str, Any], target: Path, labels: dict[str, dict[str, Any]] | None = None) -> Path:
-    """One picture of a delivered character: a row of frames for each action, and at its left what the action is."""
+def action_board(frames: Path, index: dict[str, Any], target: Path, labels: dict[str, dict[str, Any]] | None = None,
+                 *, views: dict[str, Path] | None = None) -> Path:
+    """Show the verified turnarounds above the motion rows so the final judge sees the back too."""
     import textwrap
 
     from PIL import Image, ImageDraw
@@ -1144,11 +1145,18 @@ def action_board(frames: Path, index: dict[str, Any], target: Path, labels: dict
     actions = {name: _sampled(files) for name, files in index.get("actions", {}).items() if files}
     if not actions:
         raise RuntimeError("the delivered character has no action to show")
-    columns = max(len(files) for files in actions.values())
+    columns = max(len(views or {}), max(len(files) for files in actions.values()))
     label = 300 if labels else 150
-    board = Image.new("RGB", (label + columns * size, len(actions) * size), (23, 26, 31))
+    board = Image.new("RGB", (label + columns * size, (len(actions) + bool(views)) * size), (23, 26, 31))
     draw = ImageDraw.Draw(board)
-    for row, (name, files) in enumerate(sorted(actions.items())):
+    if views:
+        draw.text((12, 14), "Delivered model", fill=(235, 235, 235))
+        for column, (name, path) in enumerate(views.items()):
+            x = label + column * size
+            with Image.open(path) as image:
+                board.paste(image.convert("RGB").resize((size, size)), (x, 0))
+            draw.text((x + 5, 5), name, fill=(235, 235, 235))
+    for row, (name, files) in enumerate(sorted(actions.items()), start=int(bool(views))):
         entry = (labels or {}).get(name)
         lines = [part for text in caption(entry) for part in textwrap.wrap(text, 40)] if entry else [name]
         for number, text in enumerate(lines[: max(1, size // 16 - 1)]):
@@ -2166,12 +2174,22 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                         "source_evidence_id": evidence_id,
                     },
                 )
+            construction_metrics, construction_checks, construction_results = ({}, [], [])
+            if run.source_image and self._equipment_apart(run):
+                construction_metrics, construction_checks, construction_results = self._check_concept_requirements(
+                    run, qwen, [], image, alpha_preview, attempt_root,
+                    evidence_id=evidence_id, iteration=iteration,
+                    usable=equipment.conforms and quality.hard_requirements_satisfied,
+                )
+            construction_ok = self._construction_view_check(run, construction_results)
             metrics = _image_metrics(image)
             metrics.update(
                 {
+                    **construction_metrics,
                     "seed": actual_seed,
                     "iteration": iteration,
-                    "selectable": equipment.conforms and quality.hard_requirements_satisfied,
+                    "selectable": equipment.conforms and quality.hard_requirements_satisfied and construction_ok,
+                    "construction_view_ok": construction_ok,
                     "operation_id": "human_direct_qwen_image_prompt",
                     "workflow_strategy": "qwen_image_2512_manual_prompt_v1",
                     "concept_backend": "qwen_image_2512",
@@ -2233,6 +2251,14 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                     hard_requirements_satisfied=False,
                     request_human_review=True,
                 )
+            if construction_results:
+                self._record_concept_verdicts(run, stage, attempt_root, construction_checks,
+                                              construction_results, artifact=evidence_id)
+                review = self._apply_requirements(run, review, construction_results)
+            if not construction_ok:
+                review = review.model_copy(update={"recommended_evidence_id": None,
+                                                   "hard_requirements_satisfied": False,
+                                                   "request_human_review": True})
             stage.qwen_reviews.append(review)
             review_path = attempt_root / "qwen_review.json"
             _write_json(review_path, review.model_dump(mode="json"))
@@ -2512,6 +2538,16 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if artifact:
             self._selected(run, "D1", artifact)
 
+    def _construction_view_check(self, run: StudioRun, results: list) -> bool:
+        """Image-first separated equipment requires evidence of its absence on the body."""
+        if not run.source_image or not self._equipment_apart(run):
+            return True
+        required = {r.id for r in run.requirements if r.body_only and r.kind == "absent"}
+        if not required:
+            return run.stage("D0").metrics.get("equipment") != "apart"
+        observed = {r.requirement_id: r.result for r in results}
+        return all(observed.get(name) == "pass" for name in required)
+
     def _check_concept_requirements(
         self, run: StudioRun, qwen: Any, checks: list, image: Path, cutout: Path | None, folder: Path,
         *, evidence_id: str, iteration: int, usable: bool = True,
@@ -2642,12 +2678,14 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         requirement_metrics, check_results, requirement_results = self._check_concept_requirements(
             run, qwen, concept_checks, image, alpha_preview, attempt_root, evidence_id=evidence_id, iteration=iteration,
         )
+        construction_ok = self._construction_view_check(run, requirement_results)
         metrics = _image_metrics(image)
         metrics.update(
             {
                 **requirement_metrics,
                 "iteration": iteration,
-                "selectable": equipment.conforms and quality.hard_requirements_satisfied,
+                "selectable": equipment.conforms and quality.hard_requirements_satisfied and construction_ok,
+                "construction_view_ok": construction_ok,
                 "operation_id": labels["operation"],
                 "workflow_strategy": labels["strategy"],
                 "concept_backend": labels["backend"],
@@ -2717,6 +2755,13 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             self._record_concept_verdicts(run, stage, attempt_root, check_results, requirement_results,
                                           artifact=evidence_id)
             review = self._apply_requirements(run, review, requirement_results)
+        if not construction_ok:
+            review = review.model_copy(update={
+                "recommended_evidence_id": None,
+                "hard_requirements_satisfied": False,
+                "request_human_review": True,
+                "issues": [*review.issues, "The construction view has not established absence of the separately generated equipment."],
+            })
         stage.qwen_reviews.append(review)
         review_path = attempt_root / "qwen_review.json"
         _write_json(review_path, review.model_dump(mode="json"))
@@ -2741,7 +2786,10 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         stage.progress = 1
         stage.finished_at = utc_now()
         stage.state = "awaiting_review"
-        stage.message = labels["ready"]
+        stage.message = labels["ready"] if construction_ok else (
+            "The complete reference is preserved. Upload an empty-handed construction view or retry the concept "
+            "with the carried items removed before reconstructing the body."
+        )
         run.state = "awaiting_review"
         self.store.event(
             run,
@@ -3633,6 +3681,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                 usable=equipment_conformance.conforms and quality.hard_requirements_satisfied,
             )
             verdicts[evidence_id] = (check_results, wanted_results)
+            construction_ok = self._construction_view_check(run, wanted_results)
             metrics = _image_metrics(image)
             metrics.update(
                 {
@@ -3649,8 +3698,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                     # remains the only thing standing between a duplicated
                     # candidate and approval.
                     "selectable": (
-                        equipment_conformance.conforms and quality.hard_requirements_satisfied
+                        equipment_conformance.conforms and quality.hard_requirements_satisfied and construction_ok
                     ),
+                    "construction_view_ok": construction_ok,
                     "operation_id": correction.operation_id if correction else "regenerate_complete_asset",
                     "backdrop": backdrop,
                     "base_evidence_id": correction.base_evidence_id if correction else "",
@@ -4094,6 +4144,38 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         18 December) and of no use to someone who asked for a GLB."""
         return str(self._stage_settings(run, "D9").get("sprites", "on")).strip().lower() not in {"off", "false", "no", "0"}
 
+    def _measure_character(self, run, stage, character):
+        """Measure the final GLB against all requested equipment before spending time on renders."""
+        source = self._find_evidence(stage, f"d9-i{stage.iteration:02d}-character-glb")
+        if source is None or sha256_file(character) != source.sha256:
+            raise RuntimeError("Missing or changed D9 character. Re-export the GLB.")
+        separate = run.stage("D0").metrics.get("equipment") == "apart"
+        spec = self._full_assembly_spec(run) if separate else run.spec
+        self._progress(run, "D9", 0.3, "Measuring the delivered character in motion.")
+        with trace.span("measure", "delivered_character"):
+            measured = measure_delivered(character, carried=carries(spec), attachments=self._made_props(run))
+        blockers = delivery_blockers(measured, spec.equipment, separate=separate)
+        measurement = character.with_name("delivery_measurement.json")
+        binding = {"source_glb_sha256": source.sha256, "automatic_gate_passed": not blockers}
+        _write_json(measurement, {"schema_version": 2, "rigid_limit": RIGID_LIMIT, **measured,
+                                  **binding, "blockers": blockers})
+        self.store.evidence(
+            run, "D9", measurement, evidence_id=f"d9-i{stage.iteration:02d}-measurement",
+            label="The delivered character measured in motion", media_type="application/json",
+            metrics={**binding, "iteration": stage.iteration, "selectable": False, "role": "delivery_measurement"})
+        if blockers:
+            stage.metrics = {**binding, "delivery_blockers": len(blockers), "carried_pieces": len(measured["pieces"])}
+            raise RuntimeError("D9 character motion failed. " + " ".join(blockers[:3]))
+        return measured
+
+    def _require_character_measurement(self, run, digest):
+        stage = run.stage("D9")
+        item = self._find_evidence(stage, f"d9-i{stage.iteration:02d}-measurement")
+        if (not item or item.metrics.get("source_glb_sha256") != digest
+                or item.metrics.get("automatic_gate_passed") is not True
+                or sha256_file(self._evidence_path(run, item)) != item.sha256):
+            raise RuntimeError("Missing, failed or changed character motion evidence. Rebuild D9.")
+
     def _deliver_character(self, run: StudioRun, stage: StudioStageState, character: Path | None) -> None:
         """D9 for a character without sprites: the delivered GLB is measured in motion and shown action by action.
 
@@ -4103,12 +4185,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if character is None:
             raise RuntimeError("D9 could not export the painted, rigged and animated character; see character_glb_unavailable")
         attempt_root = self.store.run_root(run.run_id) / "D9_delivery" / f"iteration-{stage.iteration:02d}"
-        self._progress(run, "D9", 0.3, "Measuring the delivered character in motion.")
-        with trace.span("measure", "delivered_character"):
-            measured = measure_delivered(character, carried=carries(run.spec))
+        measured = self._measure_character(run, stage, character)
         bending = [piece for action in measured["actions"].values() for piece in action["pieces"] if piece > RIGID_LIMIT]
-        measurement = attempt_root / "delivery_measurement.json"
-        _write_json(measurement, {"schema_version": 1, "rigid_limit": RIGID_LIMIT, **measured})
         self._progress(run, "D9", 0.5, "Rendering every action of the delivered character.")
         frames = attempt_root / "actions"
         rendered = self._run_script(
@@ -4122,24 +4200,28 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             raise RuntimeError(f"D9 could not render the delivered character's actions: {(rendered.stdout + rendered.stderr)[-800:]}")
         board = attempt_root / "action_board.png"
         drawn = json.loads(index.read_text(encoding="utf-8"))
-        labels = self._action_labels(run, sorted(drawn.get("actions") or {}))
-        action_board(frames, drawn, board, labels)
-        moving = _moving_pictures(frames, drawn, labels, attempt_root / "animations")
+        if {name for name, files in (drawn.get("actions") or {}).items() if files} != set(measured["actions"]):
+            raise RuntimeError("Rendered actions differ from the measured GLB actions. Rebuild D9.")
+        labels = self._action_labels(run, sorted(drawn["actions"]))
         # The final review judges the delivered file, not the paint stage's pictures of the body: those show no prop
         # joined at delivery, and none of the generator's own texture (19 December).
         source = self._find_evidence(stage, f"d9-i{stage.iteration:02d}-character-glb")
         if source is None or source.sha256 != sha256_file(character):
             raise RuntimeError("D9 character changed while rendering. Rebuild D9.")
         binding = {"iteration": stage.iteration, "selectable": False, "source_glb_sha256": source.sha256}
+        views = {}
         for name in ("front", "quarter", "right", "back"):
             path = attempt_root / "views" / f"{name}.png"
             view = (drawn.get("views") or {}).get(name)
             if not view or not path.is_file() or Path(view).resolve() != path.resolve():
                 raise RuntimeError(f"Missing or misplaced D9 character {name} view. Rebuild D9.")
+            views[name] = path
             self.store.evidence(
                 run, "D9", path, evidence_id=f"d9-i{stage.iteration:02d}-view-{name}",
                 label=f"Delivery {name} view", media_type="image/png",
                 metrics={**binding, "role": f"judge_view_{name}"})
+        action_board(frames, drawn, board, labels, views=views)
+        moving = _moving_pictures(frames, drawn, labels, attempt_root / "animations")
         manifest = attempt_root / "delivery_manifest.json"
         _write_json(manifest, {
             "schema_version": 1, "delivery": "character_glb", "sprites": False,
@@ -4155,12 +4237,9 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             label="Every action of the delivered character", media_type="image/png",
             metrics={**binding, "role": "delivery_board", "automatic_gate_passed": True},
         )
-        for evidence_id, path, label, role in (
-            (f"d9-i{stage.iteration:02d}-manifest", manifest, "Hash-bound delivery manifest", "delivery_manifest"),
-            (f"d9-i{stage.iteration:02d}-measurement", measurement, "The delivered character measured in motion", "delivery_measurement"),
-        ):
-            self.store.evidence(run, "D9", path, evidence_id=evidence_id, label=label, media_type="application/json",
-                                metrics={"iteration": stage.iteration, "selectable": False, "role": role})
+        self.store.evidence(run, "D9", manifest, evidence_id=f"d9-i{stage.iteration:02d}-manifest",
+                            label="Hash-bound delivery manifest", media_type="application/json",
+                            metrics={"iteration": stage.iteration, "selectable": False, "role": "delivery_manifest"})
         stage.metrics = {
             "automatic_gate_passed": True, "delivery": "character_glb",
             "worst_stretch": measured["worst_stretch"], "carried_pieces": len(measured["pieces"]),
@@ -4272,6 +4351,12 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                                 label="Requested and joined equipment", media_type="application/json",
                                 metrics={"role": "equipment_inventory", "selectable": False, "iteration": stage.iteration,
                                          "source_glb_sha256": sha256_file(output)})
+            unresolved = [item["id"] for item in rows if item["status"] != "joined_unmeasured"]
+            if unresolved:
+                raise RuntimeError(f"D9 could not verify the requested joins for {', '.join(unresolved)}. "
+                                   "Regenerate the missing props and check their socket assignments.")
+        if len(summary.get("equipment_joined", [])) != len(self._made_props(run)):
+            raise RuntimeError("D9 could not attach every prop. Check props_not_attached and rebuild the joins.")
         budget = budget_report(run.budgets, run.intended_use, triangles=summary["triangles"], glb_bytes=output.stat().st_size)
         self.store.evidence(
             run, "D9", output, evidence_id=f"d9-i{stage.iteration:02d}-character-glb",
@@ -4498,6 +4583,11 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         if run.spec is None:
             raise RuntimeError("D2 requires the compiled specification")
         selected_concept = self._selected_evidence_path(run, "D1")
+        if (run.source_image and self._equipment_apart(run)
+                and run.stage("D0").metrics.get("equipment") == "apart"
+                and self._selected_evidence(run, "D1").metrics.get("construction_view_ok") is not True):
+            raise ValueError("The selected reference has no verified empty-handed construction view. "
+                             "Return to D1 and upload or regenerate the body view before adding separate equipment.")
         attempt_overrides = self._begin(run, "D2", "Turning the approved concept image into 3D geometry.")
         attempt_root = self.store.run_root(run.run_id) / "D2_geometry" / f"iteration-{stage.iteration:02d}"
         settings = self._stage_settings(run, "D2")
@@ -4783,6 +4873,39 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         stage.qwen_reviews.append(review)
         _write_json(attempt_root / "qwen_geometry_review.json", review.model_dump(mode="json"))
         hard_passed = bool(metrics["hard_gate_passed"])
+        # The D2 critic sees clay geometry. When D8 and D9 will keep the
+        # generator's texture, inspect that actual texture before cleanup.
+        appearance_choice = None
+        if (hard_passed and qwen_passed and run.spec.asset_kind == "character"
+                and run.spec.behavior == "deformable_animated" and not self._character_sprites(run)
+                and str(self._stage_settings(run, "D9").get("surface", "auto")).strip().lower() != "painted"
+                and any(item.visual.kind == "texture" for item in meshes) and glb_has_texture(geometry_output)):
+            from .asset_language.reference_review import inspect_reference
+
+            folder = attempt_root / "native_appearance"
+            try:
+                appearance = inspect_reference(geometry_output.read_bytes(), rgba_seed, folder)
+            except (ValueError, KeyError, IndexError, OSError) as exc:
+                metrics["appearance_blockers"] = f"native texture could not be checked ({type(exc).__name__})"
+                appearance_choice = diagnostic_evidence
+            else:
+                metrics["appearance_blockers"] = ", ".join(appearance["blockers"])
+                metrics["appearance_source_sha256"] = appearance["raw"]["sha256"]
+                for key in ("silhouette_iou", "front_rgb_mae", "front_detail_ratio", "back_detail_ratio"):
+                    metrics[f"appearance_{key}"] = appearance["raw"][key]
+                board = self.store.evidence(
+                    run, "D2", folder / "comparison.png", evidence_id=f"d2-i{stage.iteration:02d}-appearance",
+                    label="Approved input and actual texture from the front, side and back", media_type="image/png",
+                    metrics={"role": "native_appearance", "iteration": stage.iteration,
+                             "selectable": False, "blockers": metrics["appearance_blockers"]},
+                )
+                self.store.evidence(
+                    run, "D2", folder / "review.json", evidence_id=f"d2-i{stage.iteration:02d}-appearance-report",
+                    label="Native texture comparison", media_type="application/json",
+                    metrics={"role": "native_appearance_report", "selectable": False},
+                )
+                if appearance["blockers"]:
+                    appearance_choice = board
         stage.metrics = {**metrics, "qwen_goal_satisfied": qwen_passed}
         stage.progress = 1
         stage.finished_at = utc_now()
@@ -4797,7 +4920,13 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             retry_scheduled_message="Geometry did not clear the combined gate; the optimizer will apply {operation}: {diagnosis}",
         )
         if verdict.kind == "pass":
-            if self._gate_wanted(run, "D2"):
+            if appearance_choice is not None:
+                self._open_review_gate(
+                    run, stage, appearance_choice, review,
+                    f"Review the native surface before cleanup ({metrics['appearance_blockers']}). "
+                    "Compare the face, hands and back against the approved drawing.",
+                )
+            elif self._gate_wanted(run, "D2"):
                 self._open_review_gate(
                     run, stage, diagnostic_evidence, review,
                     "Geometry cleared its checks; your autonomy level asks for a look before cleanup.",
@@ -5370,13 +5499,15 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             raise RuntimeError(f"donor motion source is missing: {motion_source}")
         return motion_source
 
-    def _checked_motion_arguments(self, run: StudioRun, config) -> list[str]:
+    def _checked_motion_arguments(self, run: StudioRun, config, target: Path | None = None) -> list[str]:
         """The chain's checked-motion arguments from [stages.D7] (base.toml): none for "donor"; for "checked", the Python
         that runs forge_motion.studio_motion (this one, or [workers.motion] when a trained model is sampled) and the
         model run. A model run without the motion environment fails here with the remedy, not deep in the chain."""
         settings = self._stage_settings(run, "D7")
         source = str(settings.get("motion_source", "checked"))
         if source == "donor":
+            if run.authored_program is not None:
+                raise ValueError("authored phases require the checked motion worker")
             return []
         if source != "checked":
             raise RuntimeError(f'[stages.D7] motion_source must be "checked" or "donor", not {source!r}')
@@ -5393,11 +5524,21 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                      "--checked-motion-device", str(settings.get("motion_device", "cuda"))]
         if model_run:
             arguments += ["--checked-motion-run", model_run]
-        if run.motion_requests:
+        if run.motion_requests or run.authored_program:
             requests = self.store.run_root(run.run_id) / "D7_D10_chain" / "motion_requests.json"
             requests.parent.mkdir(parents=True, exist_ok=True)
-            requests.write_text(json.dumps([{"name": f"request_{n}", "text": text} for n, text in enumerate(run.motion_requests, 1)],
-                                           indent=1), encoding="utf-8")
+            entries = [{"name": f"request_{n}", "text": text} for n, text in enumerate(run.motion_requests, 1)]
+            if run.authored_program:
+                if target is None or not target.is_file():
+                    raise ValueError("authored motion requires the D5 rig artifact")
+                from hashlib import sha256
+
+                program = run.authored_program
+                program.require_unscored("studio")
+                motion = program.performance(sha256(target.read_bytes()).hexdigest())
+                entries.append({"name": "forge_performance", "text": program.brief,
+                                "program": program.model_dump(mode="json"), "motion": motion.model_dump(mode="json")})
+            requests.write_text(json.dumps(entries, indent=1), encoding="utf-8")
             arguments += ["--checked-motion-requests", str(requests),
                           "--checked-motion-reader", str(run.localdeploy_url).removesuffix("/v1"), "--checked-motion-reader-model", run.model]
         return arguments
@@ -5453,7 +5594,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             "--stop-after",
             stop_after,
         ]
-        command += self._checked_motion_arguments(run, config)
+        command += self._checked_motion_arguments(run, config, target)
         completed = self._run_script(command, timeout=timeout_seconds)
         if completed.returncode != 0:
             raise RuntimeError(
@@ -6153,6 +6294,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             # sprite gate that fails must not cost the model (until 17 December the bundle shipped the bare D3 shape).
             character = self._export_character_glb(run, stage)
             if self._character_sprites(run):
+                if character is not None:
+                    self._measure_character(run, stage, character)
                 self._deliver_sprites(run, stage)
             else:
                 self._deliver_character(run, stage, character)
@@ -6484,6 +6627,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                 path = self.store.artifact_path(run.run_id, character.relative_path)
                 if sha256_file(path) != character.sha256:
                     raise RuntimeError("D9 character GLB no longer matches its recorded evidence")
+                self._require_character_measurement(run, character.sha256)
                 self.store.evidence(
                     run, "D10", path, evidence_id=f"d10-i{stage.iteration:02d}-runtime-glb",
                     label="Painted, rigged and animated character", media_type="model/gltf-binary",
@@ -6511,6 +6655,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                     raise RuntimeError("D9 GLB candidate no longer matches the delivery manifest hash")
                 character = run.spec.behavior == "deformable_animated"
                 if character:
+                    self._require_character_measurement(run, candidate_hash)
                     delivery_board, character_views = self._character_review_images(run, candidate_hash)
                 self.store.evidence(
                     run, "D10", candidate, evidence_id=f"d10-i{stage.iteration:02d}-runtime-glb",

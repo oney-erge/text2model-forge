@@ -1,0 +1,22 @@
+asset 1 wing "Paired folding wings with primary feather spread"
+part body skin - - "Wing skeleton" bronze
+skeleton body mm
+point root - 0,-55,0
+point breast root 0,30,0
+chain breast left -40,33,5 -130,18,20 -205,80,25 -305,35,15
+chain breast right 40,33,5 130,18,20 205,80,25 305,35,15
+hinge left.1 beat y -65 65 56
+hinge right.1 beat -y -65 65 56
+hinge left.* fold z -75 75 50 -68 65
+hinge right.* fold -z -75 75 50 -68 65
+point plume_l left.3 -298,93,18
+point plume_r right.3 298,93,18
+hinge plume_l sweep x -40 40 30
+hinge plume_r sweep x -40 40 30
+point quill_l plume_l -355,122,15
+point quill_r plume_r 355,122,15
+pose tuck 0.8 fold 1 beat 0.1
+pose lift 0.75 fold 0.2 beat 0.85 sweep -0.6
+pose press 0.55 fold 0 beat -0.6 sweep 0.8
+pose recover 0.6 fold 0.3 beat 0.7 sweep -0.5
+pose settle 0.9 beat 0 fold 0 sweep 0

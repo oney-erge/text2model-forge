@@ -1,0 +1,13 @@
+# Measured on Windows 10, Python 3.12 and an 8 GB RTX 3080 Laptop GPU on 2026-12-21.
+# See resources/qualifications/triposg-1.5b_windows_rtx3080_laptop_8gb.json and docs/setup.md.
+# Install PyTorch from https://download.pytorch.org/whl/cu128 first.
+torch==2.7.1+cu128
+fast_simplification==0.1.13
+huggingface-hub==0.26.5
+numpy==1.26.4
+pillow==13.0.0
+safetensors==0.8.0
+scikit-image==0.24.0
+scipy==1.17.1
+transformers==4.46.3
+trimesh==4.4.7

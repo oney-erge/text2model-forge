@@ -193,6 +193,24 @@ def test_cloth_solver_holds_rest_without_gravity_and_tethers_limit_sag(warrior):
     assert np.allclose(result[:, body.pinned], body.rest[body.pinned], atol=1e-9)
 
 
+def test_surface_projector_does_not_move_pins(warrior):
+    spec, v, f = warrior["spec"], warrior["vertices"], warrior["faces"]
+    world = rest_world(spec)
+    body = build_soft_body("cape", spec.parts[1].behaviour, v, f, warrior["part_masks"]["cape"],
+                           warrior["pin_masks"]["cape"], spec, world)
+    clip = clip_world(spec, MotionClip.rest(spec, frames=3))
+    bound = float(body.rest[:, 1].min())
+
+    def project(position, free, frame, fraction):
+        position[free, 1] = np.maximum(position[free, 1], bound)
+        return position
+
+    result = simulate_soft_bodies([body], clip, world, 30.0, settle_seconds=0.05,
+                                  surface_projectors={"cape": project})["cape"]
+    assert np.all(result[:, ~body.pinned, 1] >= bound)
+    assert np.allclose(result[:, body.pinned], body.rest[body.pinned], atol=1e-9)
+
+
 def test_greedy_colouring_is_proper():
     pairs = np.array([[0, 1], [1, 2], [2, 0], [2, 3]])
     colours = colour_pairs(pairs, 4)

@@ -54,6 +54,24 @@ def test_scope_and_parent():
     assert sequence.performance("0" * 64).duration_seconds == pytest.approx(2 / 0.75 + 0.6 + 1.2)
 
 
+def test_motion_handoff_keeps_action_and_target_even_with_the_same_words():
+    from text2model_forge.articulation.contracts import MotionProgram
+
+    flight = read(EXAMPLES / "flight" / "dragon.forge")
+    walk = apply(flight, parse_patch((EXAMPLES / "flight" / "walk-only.edit").read_text()))
+    other = walk.model_dump()
+    other["phases"][0]["action"] = "wait"
+    wait = Program.model_validate(other)
+    first, second = (p.performance("a" * 64) for p in (walk, wait))
+    assert first != second
+    assert first.phases[0].name == second.phases[0].name == "crossing"
+    assert first.phases[0].intent.action == "walk"
+    assert second.phases[0].intent.action == "wait"
+    assert first.phases[0].intent.target == "body"
+    assert first.phases[0].intent.checks == ["forward travel", "alternating support", "stance slip"]
+    assert MotionProgram.model_validate_json(first.model_dump_json()) == first
+
+
 @pytest.mark.parametrize(
     "bad",
     [

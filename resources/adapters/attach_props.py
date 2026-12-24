@@ -54,14 +54,12 @@ def main() -> int:
     corners = [body.matrix_world @ Vector(corner) for corner in body.bound_box]
     height = max(point.z for point in corners) - min(point.z for point in corners)
     centre_x = sum(point.x for point in corners) / len(corners)
-    textured_body = any(node.type == "TEX_IMAGE" for material in body.data.materials if material and material.use_nodes
-                        for node in material.node_tree.nodes)
-    if textured_body and not body.data.color_attributes:
+    if not body.data.color_attributes:
         # The joined mesh shares one colour layer: white on the body so nothing that multiplies by it darkens the texture.
         layer = body.data.color_attributes.new(name="Color", type="BYTE_COLOR", domain="CORNER")
         layer.data.foreach_set("color", [1.0] * (len(layer.data) * 4))
     report = []
-    for item in items:
+    for index, item in enumerate(items):
         data = np.load(item["npz"])
         bone = armature.data.bones[item["bone"]]
         head = armature.matrix_world @ bone.head_local
@@ -86,12 +84,11 @@ def main() -> int:
         _paint(mesh, body.data, data["colours"])
         prop = bpy.data.objects.new(f"prop_{item['bone']}", mesh)
         scene.collection.objects.link(prop)
-        if textured_body:
-            # The body keeps its texture; the prop keeps its vertex colour. Its mesh has no UVs of the body's image.
-            prop.data.materials.append(_vertex_colour_material(prop.data.color_attributes[0].name))
-        else:
-            for material in body.data.materials:
-                prop.data.materials.append(material)
+        # One distinct material per prop keeps its exact triangle set identifiable
+        # after Blender joins objects and glTF splits vertices at UV seams.
+        material = _vertex_colour_material(prop.data.color_attributes[0].name)
+        material.name = f"forge_equipment_{index}"
+        prop.data.materials.append(material)
         prop.vertex_groups.new(name=item["bone"]).add(list(range(len(local))), 1.0, "REPLACE")
         bpy.ops.object.select_all(action="DESELECT")
         prop.select_set(True)

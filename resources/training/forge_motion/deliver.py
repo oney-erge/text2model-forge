@@ -89,7 +89,8 @@ def best_loop(spec: ArticulationSpec, clip: MotionClip, *, min_s: float = 0.6, b
     shortest = max(2, round(min_s * fps))
     if frames < blend + shortest + 1:
         raise ValueError(f"clip too short to loop: {frames} frames, need at least {blend + shortest + 1}")
-    costs = seam_costs(spec, clip)
+    # Rounded, because a steady gait has many equal seams, and rounding noise would pick another one on each machine.
+    costs = seam_costs(spec, clip).round(9)
     a_idx, b_idx = np.meshgrid(np.arange(frames), np.arange(frames), indexing="ij")
     allowed = (a_idx >= blend) & (b_idx - a_idx >= shortest)
     # Among near-equal seams, prefer the longer cycle: it repeats less often.

@@ -1,0 +1,15 @@
+asset 1 squire "A squire with a sword"
+kit armour
+include "shared.forge"
+part body skin - - plate #2255AA
+part head skin body neck visor #8899AA
+part weapon rigid_held body hand_right sword #CCDDEE
+phase idle idle body 2 1 "wait"
+phase go march body 3 1 "advance"
+phase cut swing weapon 0.8 1 "one blow"
+phase end fall body 1 1 "collapse"
+mask red weapon
+sheet idle idle 4 6 loop
+sheet walk go 8 12 loop
+sheet attack cut 10 20 contact 4
+sheet death end 5 14

@@ -1,0 +1,32 @@
+diff --git a/tsr/models/isosurface.py b/tsr/models/isosurface.py
+index 076321b..a01143b 100644
+--- a/tsr/models/isosurface.py
++++ b/tsr/models/isosurface.py
+@@ -6 +6 @@ import torch.nn as nn
+-from torchmcubes import marching_cubes
++from skimage.measure import marching_cubes
+@@ -45,6 +45,3 @@ class MarchingCubeHelper(IsosurfaceHelper):
+-        try:
+-            v_pos, t_pos_idx = self.mc_func(level.detach(), 0.0)
+-        except AttributeError:
+-            print("torchmcubes was not compiled with CUDA support, use CPU version instead.")
+-            v_pos, t_pos_idx = self.mc_func(level.detach().cpu(), 0.0)
+-        v_pos = v_pos[..., [2, 1, 0]]
++        vertices, faces, _, _ = marching_cubes(level.detach().cpu().numpy(), level=0.0, allow_degenerate=False)
++        v_pos = torch.from_numpy(vertices.copy())
++        t_pos_idx = torch.from_numpy(faces.astype(np.int64).copy())
+diff --git a/tsr/system.py b/tsr/system.py
+index bcdb69b..90906d0 100644
+--- a/tsr/system.py
++++ b/tsr/system.py
+@@ -69 +69 @@ class TSR(BaseModule):
+-        ckpt = torch.load(weight_path, map_location="cpu")
++        ckpt = torch.load(weight_path, map_location="cpu", weights_only=True)
+diff --git a/tsr/utils.py b/tsr/utils.py
+index 9758f2e..6c93b8b 100644
+--- a/tsr/utils.py
++++ b/tsr/utils.py
+@@ -10 +9,0 @@ import PIL.Image
+-import rembg
+@@ -412,0 +412 @@ def remove_background(
++        import rembg

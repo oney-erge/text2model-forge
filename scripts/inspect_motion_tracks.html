@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>@TITLE@ · Motion inspector</title>
+<style>
+*{box-sizing:border-box}body{background:#10161e;color:#eef2f4;font:16px/1.45 Segoe UI,Arial,sans-serif;max-width:1300px;margin:auto;padding:24px}
+header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{margin:0 0 20px}h1{font-size:29px;line-height:1.1;margin:4px 0}h2{font-size:18px;margin:0}
+small,footer{font-size:13px;color:#b6c4d0}small{letter-spacing:.08em;text-transform:uppercase}
+main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(390px,1fr);gap:24px}
+section{min-width:0}.stage{position:relative}video,canvas{display:block;width:100%}#trail{position:absolute;inset:0;height:100%;pointer-events:none}
+video{background:#243345;border-radius:8px}button,select{color:#f1f5fb;background:#263442;border:1px solid #475563;padding:.48em .78em;border-radius:5px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#f5bd61}[aria-pressed=true],#play{background:#ffca74;color:#171e25;border-color:#ffca74}
+#play{width:84px}#phases{margin-top:14px;gap:6px}#phases button{flex:auto}
+input{accent-color:#ffca74}#scrub{display:block;width:100%;margin:14px 0;cursor:pointer}
+.panel{padding:16px 18px;background:#192430;border-radius:8px;margin-bottom:14px}
+b,#clock{font-variant-numeric:tabular-nums}#clock{color:#ffca74}
+table{width:100%;border-collapse:collapse;font-size:15px;margin:12px 0;font-variant-numeric:tabular-nums}
+td,th{padding:5px 2px;text-align:right}td:first-child,th:first-child{text-align:left}
+th{font-weight:400;color:#bdc7d1}tr{border-bottom:1px solid #354350}
+code{font-size:14px;color:#9de2ee;background:#10161e;border-radius:4px;padding:10px;display:block;overflow-wrap:anywhere}
+#plot{margin:12px 0;height:100px;cursor:crosshair}
+.metrics b{display:block;font-size:22px;font-weight:500}.metrics{margin:12px 0 0}
+footer{margin-top:12px;border-top:1px solid #354350;padding-top:12px}
+@media(max-width:880px){main{display:block}body{padding:15px}section{margin-bottom:16px}.panel{padding:12px}#phases button,select{font-size:14px}}
+</style>
+<header><div><small>Forge / Motion inspector</small><h1 id="name"></h1></div>
+<div><small>Exported motion · review copy</small><div id="clock"></div></div></header>
+<main><section>
+<div class="stage"><video muted playsinline preload="auto" src="data:video/mp4;base64,@VIDEO@"></video><canvas id="trail"></canvas></div>
+<input id="scrub" type="range" min="0" value="0" step="0.001" aria-label="Playback time">
+<nav><button id="play">Play</button><button id="prev" aria-label="Previous frame">−1</button><button id="next" aria-label="Next frame">+1</button>
+<select aria-label="Playback speed" id="rate"><option value="1">1×</option><option value=".5" selected>½×</option><option value=".25">¼×</option></select>
+<label><input type="checkbox" id="trace" checked> Tip trail</label></nav>
+<nav id="phases" aria-label="Jump to an action"></nav>
+</section><section>
+<div class="panel"><div class="row"><h2 id="action"></h2><small id="phase"></small></div>
+<table><thead><tr><th>Vector</th><th>Out</th><th>Forward</th><th>Up</th></tr></thead><tbody id="vectors"></tbody></table>
+<footer>Grip is measured from the chest in arm lengths. Aim is a unit vector from the handle toward the tip. Out points toward the holding side.</footer>
+<div class="row metrics"><div>Grip error<b id="gap"></b></div><div>Aim error<b id="angle"></b></div><div>Tip speed<b id="speed"></b></div></div></div>
+<div class="panel" id="editor"><div class="row"><select id="channel" aria-label="Physical track"></select><b id="value"></b></div>
+<canvas id="plot" aria-label="Target value across this phase"></canvas><code id="source"></code>
+<footer>Authored input across the current phase. Click the curve to seek.</footer></div>
+<footer>Values come from the GLB key nearest the displayed frame. The trail follows the tip in the camera view. Speed is relative to the root. Grip error measures how far the hand missed its requested path.</footer>
+</section></main>
+<script>
+"use strict";
+const data=@DATA@;
+const el=id=>document.getElementById(id), video=document.querySelector("video");
+const ids=data.phases.map(p=>p.name), fps=data.fps;
+let phase, active=-1;
+el("name").textContent=data.asset.replaceAll("_"," ").replace(/\b[a-z]/g,c=>c.toUpperCase());
+el("scrub").max=data.duration;
+function seek(t){
+ video.pause();
+ const index=Math.max(0,Math.min(Math.round(t*fps),Math.round(data.duration*fps)-1));
+ video.currentTime=(index+.001)/fps;
+ draw()
+}
+data.phases.forEach(p=>{
+ const button=document.createElement("button");
+ button.textContent=p.action; button.onclick=()=>seek((p.start+p.end)/2);
+ el("phases").append(button)
+});
+function nearest(t){
+ let lo=0,hi=data.clock.length-1;
+ while(lo+1<hi){let mid=(lo+hi)>>1;if(data.clock[mid]<t)lo=mid;else hi=mid}
+ return Math.abs(t-data.clock[lo])<Math.abs(t-data.clock[hi])?lo:hi
+}
+function graph(t,i){
+ const c=phase.controls[el("channel").selectedIndex];
+ if(!c)return;
+ const plot=el("plot"), w=plot.width=Math.max(1,plot.clientWidth*2), h=plot.height=200;
+ const g=plot.getContext("2d"),first=nearest(phase.start),last=nearest(phase.end);
+ const section=c.values.slice(first,last+1);
+ let min=0,max=0; for(const x of section){min=Math.min(min,x);max=Math.max(max,x)}
+ const x=s=>w*(s-phase.start)/(phase.end-phase.start), y=v=>h-16-(h-32)*(v-min)/(max-min||1);
+ g.strokeStyle="#586773";g.lineWidth=2;g.beginPath();g.moveTo(0,y(0));g.lineTo(w,y(0));g.stroke();
+ g.strokeStyle="#90deeb";g.lineWidth=4;g.beginPath();
+ section.forEach((v,k)=>g.lineTo(x(data.clock[k+first]),y(v)));g.stroke();
+ g.strokeStyle="#ffca74";g.lineWidth=3;g.beginPath();g.moveTo(x(t),0);g.lineTo(x(t),h);g.stroke();
+ g.beginPath();g.arc(x(t),y(c.values[i]),8,0,2*Math.PI);g.fillStyle="#ffca74";g.fill();
+ el("source").textContent=c.line;el("value").textContent=c.values[i].toFixed(3)+" "+c.unit
+}
+function draw(){
+ const shownFrame=Math.min(Math.round(data.duration*fps)-1,Math.floor(video.currentTime*fps+1e-5));
+ const t=shownFrame/fps, i=nearest(t), k=data.phases.findIndex(p=>t<p.end-1e-7);
+ const pos=k<0?ids.length-1:k;
+ if(pos!==active){
+  active=pos; phase=data.phases[pos];
+  [...el("phases").children].forEach((b,n)=>b.setAttribute("aria-pressed",String(n===pos)));
+  el("action").textContent=phase.name;
+  el("channel").replaceChildren(...phase.controls.map(c=>new Option(c.name,c.name)));
+  el("editor").hidden=!phase.controls.length;
+ }
+ el("phase").textContent="Phase "+(100*(t-phase.start)/(phase.end-phase.start)).toFixed(1)+"%";
+ el("clock").textContent=t.toFixed(2)+" / "+data.duration.toFixed(2)+" seconds";
+ el("scrub").value=t;
+ const rows=[];
+ for(const [field,title] of [["grip","Grip"],["aim","Aim"]]){
+  for(const [key,label] of [["wanted","target"],["actual","measured"]]){
+   const row=document.createElement("tr");
+   for(const val of [title+" "+label,...data[key][field][i].map(v=>v.toFixed(3))]){
+    const cell=document.createElement("td");cell.textContent=val;row.append(cell)
+   }
+   rows.push(row)
+  }
+ }
+ el("vectors").replaceChildren(...rows);
+ for(const [id,field,unit] of [["gap","error"," mm"],["angle","angle","°"],["speed","speed"," m/s"]])
+  el(id).textContent=data[field][i].toFixed(1)+unit;
+ const trail=el("trail"),g=trail.getContext("2d");
+ trail.width=video.videoWidth;trail.height=video.videoHeight;
+ if(el("trace").checked && data.tips.length){
+  const end=shownFrame;
+  const points=data.tips.slice(Math.max(0,end-Math.ceil(fps*.32)),end+1);
+  g.lineWidth=3;g.lineCap="round";
+  for(let j=1;j<points.length;j++){
+   g.beginPath();g.strokeStyle="rgba(255,195,91,"+j/points.length+")";
+   g.moveTo(...points[j-1]);g.lineTo(...points[j]);g.stroke()
+  }
+ }
+ graph(t,i)
+}
+function frame(){draw();if(!video.paused)requestAnimationFrame(frame)}
+el("play").onclick=()=>video.paused?video.play():video.pause();
+el("rate").onchange=()=>video.playbackRate=+el("rate").value;
+el("rate").onchange();
+video.onplay=()=>{el("play").textContent="Pause";frame()};
+video.onpause=()=>{el("play").textContent="Play";draw()};
+video.onseeked=draw;video.onloadedmetadata=draw;window.onresize=draw;
+el("trace").onchange=draw;el("channel").onchange=draw;
+el("prev").onclick=()=>seek(video.currentTime-1/fps);el("next").onclick=()=>seek(video.currentTime+1/fps);
+el("scrub").oninput=()=>seek(+el("scrub").value);
+el("plot").onclick=e=>seek(phase.start+e.offsetX/el("plot").clientWidth*(phase.end-phase.start));
+draw();
+</script></html>

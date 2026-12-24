@@ -191,6 +191,23 @@ not README prose, are authoritative. See the [worker guide](worker-guide.md).
 The optional directional-sprite subsystem is exposed as
 `text2model-sprites`; see [Sprite renderer](sprite-renderer.md).
 
+### TripoSG on an 8 GB Windows card
+
+`program sculpt` models its drawings with TripoSG 1.5B. This environment was measured on an 8 GB RTX 3080 Laptop GPU on 21 December 2026 and takes about 13 GB of disk. Pick a folder outside the checkout.
+
+```powershell
+$triposg = "D:/LocalModels/triposg"
+py -3.12 -m venv "$triposg/venv"
+$python = "$triposg/venv/Scripts/python.exe"
+& $python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+& $python -m pip install -r resources/environments/triposg-windows-cu128.requirements.txt
+& $python -c "from huggingface_hub import snapshot_download; snapshot_download('VAST-AI/TripoSG', revision='2c1c516d22d58db486a058d98d31bb6177344e06', local_dir=r'$triposg/weights')"
+```
+
+Then copy the `triposg.1.5b` block from `machine.example.toml` into `config.local.toml` and fill in the paths.
+
+Only TripoSG's weights are used, and they are MIT. TripoSG's own repository is not needed: its network file carries the Tencent Hunyuan Community License, so the networks were written again in `resources/adapters/triposg_network.py`.
+
 ## Repository layout
 
 ```text

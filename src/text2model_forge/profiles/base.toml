@@ -353,6 +353,169 @@ timeout_seconds = 900
 # by the skeleton of the chain's cleaned copy; otherwise the chain's repaint. "painted": always the repaint.
 surface = "auto"
 
+[sculpt]                              # WIRED -- program sculpt, see src/text2model_forge/asset_language/sculpting.py
+geometry = "triposg.1.5b"             # image-to-3D worker for sculpted parts; its licence decides who may ship the result
+sheet_width = 1536                    # front and back of a body share one picture, so both views agree
+sheet_height = 1152
+object_width = 832                    # equipment
+object_height = 1216
+set_piece_side = 1152                 # buildings, trees and rocks
+scene_width = 896                     # a painting for a title or loading page of a phone held upright
+scene_height = 1600
+redraws = 3                           # other seeds tried when a drawing has a fault that makes it useless
+side_keep = 0.4                       # sides of a body, tops of a set piece: how much of the model's own picture stays when they are painted; 0 leaves them out
+back_keep = 0.25                      # the back of something held: less, since that picture is only its shape in one colour; 0 leaves it out
+view_step = 60                        # degrees; copies of a set piece that are turned less than this apart share one view from above
+steps = 50
+guidance = 7.0
+dense_octree_depth = 8                # 256 cells everywhere; the TripoSG worker starts from 128 and gives the same surface
+octree_depth = 9                      # 512 cells along the longest side; 8 loses fingers and helmet slits
+body_faces = 120000
+held_faces = 30000
+set_faces = 60000                     # copies share one mesh
+image_timeout_seconds = 600
+geometry_timeout_seconds = 1800
+
+# What workers are asked for that paint the surface together with the shape: color, gloss and metal, all the way round. Their
+# models keep that surface, so nothing is painted over them. They need a card with 24 GB. Set geometry = "trellis2.4b" on such a machine.
+[sculpt.surface.trellis2_4b]
+detail = "1536_cascade"               # cells along the longest side: 512, 1024, 1024_cascade or 1536_cascade
+texture = 4096                        # pixels along one side
+body_faces = 1000000                  # an engine with virtual geometry draws these as they are; a model line makes lighter ones
+held_faces = 300000
+set_faces = 1000000
+
+[library]                             # WIRED -- the scan line and program find, see src/text2model_forge/asset_language/library.py
+resolution = "2k"                     # of surfaces and things: 1k, 2k, 4k or 8k pixels along a side, or the next smaller one there is
+sky_resolution = "4k"                 # of a sky, which reaches all the way round
+largest_mb = 200                      # one tree of 478 MB is why this is asked before a download starts
+folder = ""                           # where downloads are kept for all programs; runtime/library if empty
+user_agent = "text2model-forge"       # Poly Haven asks every program to say its name. Nothing else about you or your game is sent
+timeout_seconds = 120
+
+[library.land]                        # WIRED -- a scan line with land, see src/text2model_forge/asset_language/land.py
+spacing = 2.0                         # metres between two heights that are loaded: 2 has 1 MB for a square kilometre, 0.5 has 26 MB
+points = [505, 1009, 2017, 4033, 8129]  # along a side of the maps. The one nearest to the survey is taken. These are the landscape sizes Unreal recommends
+rock = [38.0, 50.0]                   # degrees of slope: here the first bare rock shows, there nothing else is left
+loose = [24.0, 33.0]                  # and here stones that fell from it begin to lie, up to where rock begins
+wet = [6.0, 10.5]                     # logarithm of the metres of land above a place over its slope: here damp, there soaked
+stream = 0.4                          # square kilometres of land above it from which water runs all year
+river = 2.0                           # metres of width for the root of each square kilometre above it
+lake = 4000.0                         # square metres of level ground that count as one
+bed = 0.25                            # metres that the ground under water falls for each metre from the shore. No survey from the air sees it
+deepest = 25.0                        # metres, at which it stops falling
+flow_points = 2017                    # along a side for the way of the water, which needs no more. It takes most of the time
+around = 80.0                         # metres that a hollow or a ridge is compared with
+high = 15.0                           # metres above or below them that are a full ridge or hollow
+line = 80.0                           # metres of height in which what is strewn above or below a height gets fewer, until there is none
+apart = 2.0                           # metres that something strewn keeps from the things strewn before it
+
+[models]                              # WIRED -- the model line, see src/text2model_forge/asset_language/models.py
+level_share = 0.35                    # each level has this share of the triangles of the one before, and half its texture
+least_faces = 60                      # of any level
+smallest_texture = 128
+least_outline = 0.95                  # a level whose outline agrees less than this with the full model is refused, seen at the size that level is for
+most_paint = 0.15                     # and so is one with an area whose paint is this far away. 1 is from black to white. Good ones have 0.02 to 0.1, a spoiled arm 0.37
+frames = 60                           # poses a second in a clip
+crumb = 0.0001                        # loose bits with less of the surface than this are left out
+charts_smooth = 12                    # how often the direction of the surface is evened out before it is cut into pieces for the texture
+small_chart = 0.004                   # pieces with less of the surface than this join their neighbour
+unwrap_steps = 20                     # how long a piece is evened out while it is laid flat
+margin_pixels = 6                     # between two pieces, so that they do not bleed into each other far away
+samples = 8                           # rays for each pixel of a baked texture
+at_once = 3                           # meshes worked on side by side. Each takes about a gigabyte
+timeout_seconds = 900
+
+[bodies]                              # WIRED -- sculpted bodies that stand on four legs, see src/text2model_forge/asset_language/bodies.py
+ground = 0.04                         # of the height; a leg stands on the ground when it starts this close to the lowest point of the body
+shortest_leg = 0.5                    # of the longest leg; anything shorter is a toe or a stone, and the body is refused
+root = 0.5                            # where a leg turns inside the trunk: this share of the way from where it leaves the trunk up to the back
+ankle = 0.12                          # of the free leg, up from the ground
+knee = 0.5                            # of the way from the ankle up to the joint in the trunk
+neck_at = 0.25                        # of the way from the shoulders to the nose, through the body
+head_at = 0.6
+tail_thin = 0.3                       # a tail begins where the body behind the hips has thinned for good to this share of its thickest
+flare = 2                             # cells; a leg's cross-section widens by no more than this for each cell it rises, so a tail that touches it stays out
+flex = 0.07                           # of the leg's length; how far its middle joint stands off the straight line, so a standing leg can give
+
+# How a body on four legs covers ground, by the rule in footfall.py. Lengths are in legs, as for the strides of the kit: a leg
+# is half the way from the joint in the trunk to the ankle. Times are in cycles and angles in radians.
+[bodies.gait.walk]                    # every foot lands on its own and three are down at any time
+duty = 0.7                            # share of a cycle each foot is down
+stride = 1.3
+lag = 0.25                            # of a cycle; how long after the hind legs the fore legs step
+lift = 0.3
+bounce = 0.0                          # in legs; how far each end of the trunk falls onto its standing leg. A walk needs none: the trunk already comes down as far as its legs need to reach their feet
+sway = 0.05
+turn = 0.06
+roll = 0.03
+nod = 0.05
+cycles = 0.8                          # per second for legs as long as the plate body's
+
+[bodies.gait.run]                     # a trot: the legs that lie across from each other move together, and all four leave the ground
+duty = 0.42
+stride = 1.9
+lag = 0.5
+lift = 0.5
+bounce = 0.10
+sway = 0.0
+turn = 0.05
+roll = 0.02
+nod = 0.03
+cycles = 1.5
+
+[deliver]                             # WIRED -- program build, see src/text2model_forge/asset_language/packing.py
+picture_quality = 90                  # of a picture that a pack delivers as a JPEG
+
+[effects]                             # WIRED -- the life of an effect, see src/text2model_forge/asset_language/effect_motion.py
+supersample = 2                       # frames are worked out larger and shrunk, for clean edges
+coarse = 4                            # motion is smooth, so where the matter was is worked out at every so many pixels
+edge = 0.04                           # the share of its width over which a drawing ends softly; a picture that moves shows its edge
+eddy = 0.4                            # the largest whirls of a flow, as a share of the width of the effect
+stretch = 2.5                         # a whirl is this many times longer along the flow than across it
+detail = 1                            # 2 adds whirls of half the size, which tear a soft edge into points
+bend = 0.1                            # how far a whirl moves the matter, as a share of its own size
+flicker_rate = 9                      # times a second that a flickering light wavers
+drag = 2.0                            # what grows or drifts starts this many times faster than its even speed, then comes to rest
+
+[sprites]                             # WIRED -- program sprites, see src/text2model_forge/asset_language/spriting.py
+graphics = ["vulkan", "opengl"]       # Blender starts with the first that works; OpenGL can take a minute to start and stop
+supersample = 2                       # frames are rendered larger and shrunk, for clean edges
+samples = 16
+mask_scale = 0.5                      # masks are smaller than their sheet; they only say where a color goes
+shadow_steps = 12                     # along each shadow ray; fewer let light through where a shadow is thin
+largest_render = 8192                 # pixels along one side
+picture_pixels = 8000000              # one picture shows a figure from as many directions as fit
+preferred_sheet = 2048
+largest_sheet = 4096                  # what older phones can still load as one texture
+timeout_seconds = 1800
+
+# The lamps behind the `light` line. `towards` points at the lamp: right, away from the camera, up. The key comes
+# from the upper left, the rim from behind. Dark moods keep a strong rim, so a figure still stands out.
+[sprites.light.day]
+sky = { color = [0.86, 0.91, 1.0], strength = 0.56 }
+key = { towards = [-0.55, -0.62, 0.9], color = [1.0, 0.95, 0.86], strength = 2.75 }
+fill = { towards = [0.9, -0.5, 0.45], color = [0.7, 0.8, 1.0], strength = 1.1 }
+rim = { towards = [0.35, 0.95, 0.75], color = [1.0, 0.86, 0.66], strength = 1.9 }
+
+[sprites.light.overcast]
+sky = { color = [0.80, 0.87, 1.0], strength = 0.85 }
+key = { towards = [-0.45, -0.55, 1.0], color = [0.95, 0.97, 1.0], strength = 2.0 }
+fill = { towards = [0.9, -0.5, 0.45], color = [0.75, 0.82, 1.0], strength = 0.7 }
+rim = { towards = [0.35, 0.95, 0.75], color = [0.86, 0.92, 1.0], strength = 2.0 }
+
+[sprites.light.dusk]
+sky = { color = [0.60, 0.70, 0.95], strength = 0.52 }
+key = { towards = [-0.75, -0.55, 0.75], color = [1.0, 0.84, 0.64], strength = 3.1 }
+fill = { towards = [0.9, -0.5, 0.45], color = [0.52, 0.66, 1.0], strength = 1.0 }
+rim = { towards = [0.40, 0.95, 0.70], color = [0.70, 0.83, 1.0], strength = 2.6 }
+
+[sprites.light.night]
+sky = { color = [0.36, 0.50, 0.90], strength = 0.42 }
+key = { towards = [0.55, -0.45, 1.0], color = [0.62, 0.76, 1.0], strength = 2.0 }
+fill = { towards = [-0.9, -0.5, 0.35], color = [1.0, 0.66, 0.36], strength = 0.9 }
+rim = { towards = [-0.40, 0.95, 0.70], color = [0.66, 0.80, 1.0], strength = 2.6 }
+
 # -- Adapter CLI defaults ----------------------------------------------------
 # These mirror the argparse defaults of standalone scripts under resources/adapters/,
 # invoked by hand (see docs/worker-guide.md). The D0-D10 pipeline
@@ -370,3 +533,78 @@ atlas_size = 2048
 
 [adapter_defaults.unity]              # resources/unity_smoke_template/ProjectSettings
 unity_version = "6000.5.1f1"
+
+# Forge physical motion defaults (bundled profile). A .forge program supplies
+# asset-specific overrides through named beats and unit-checked tracks.
+# Ratios of the torso turn and bend applied to individual local joints.
+[performance.anatomy]
+# Origin on the line from the pelvis to the midpoint of the shoulders.
+sternum_drop_fraction = 0.10
+rest_arm_from_down_deg = 25.0
+rest_elbow_flex_deg = 16.0
+relaxed_finger_flex_deg = 62.0
+thumb_contact_deg = 40.0
+thumb_pad_radius_fraction = 0.32
+finger_wrap_deg = 166.0
+finger_solve_limit = 160
+finger_convergence_radius_fraction = 0.0005
+
+[performance.spine]
+pelvis = 0.30
+spine_01 = 0.25
+spine_02 = 0.20
+chest = 0.25
+neck = -0.35
+head = -0.42
+clavicle_l = 0
+clavicle_r = 0
+
+[performance.guard]
+# Start and end of full guard as fractions of the swing.
+blend = [0.18, 0.79]
+# Intercept (degrees) and change per degree of turn when no guard track is supplied.
+flex = [66, -0.30]
+retract = [-17, -0.40]
+
+[performance.contact]
+# Fit the cutting edge around this beat within half_width of a phase.
+event = "cut"
+half_width = 0.055
+
+# Handle angle across the palm for each grip family in degrees.
+[performance.closure_deg]
+sword = 70
+mace = 78
+staff = 90
+
+
+# Stance and automatic weight shift in leg lengths, followed by maximum
+# smoothing, plant and transfer times in seconds and boot lift in actor heights.
+[performance.stance]
+gap_leg = 0.43
+advance_leg = 0.15
+lateral_leg = 0.105
+smoothing_s = 0.15
+plant_s = 0.26
+transfer_s = 0.16
+step_height = 0.045
+
+# Extra boot lift and flexion reserve in actor heights. Limit time in the
+# air to a fraction of the phase, and compress for at most max_load_s seconds.
+[performance.jump]
+tuck_height = 0.035
+max_air_fraction = 0.56
+max_load_s = 0.08
+flexion_reserve_height = 0.018
+
+# Ground stride, cruise speed, root rise and wing cycles per authored second.
+[performance.flight]
+stride_m = 1.26
+speed_m_s = 5.8
+height_m = 3.5
+wing_hz = 1.12
+
+# Untracked rigid lid endpoints in degrees about the pivot.
+[performance.hinge]
+open = 90
+close = 0

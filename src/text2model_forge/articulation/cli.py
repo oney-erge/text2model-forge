@@ -15,6 +15,7 @@ from .probes import probe_joint
 from .repair import request_repair
 from .search import SearchRequest, _positions, optimize
 from ..localdeploy import LocalDeployStructuredClient
+from ..paths import resource_root
 
 
 def _fixture() -> tuple[ArticulationSpec, SearchRequest]:
@@ -152,7 +153,7 @@ def _any_motion(args) -> int:
         from .typed_run import run
 
         config = json.loads(args.config.read_text(encoding="utf-8"))
-        script = Path(__file__).resolve().parents[3] / "resources" / "adapters" / "articulation_render_frames.py"
+        script = resource_root() / "adapters" / "articulation_render_frames.py"
         result = run(config, args.config.resolve().parent, args.out, blender=[args.blender] if args.blender else None,
                      render_script=script if args.blender else None)
         print(json.dumps(result))

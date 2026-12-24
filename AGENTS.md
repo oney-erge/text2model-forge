@@ -45,6 +45,8 @@ Use these durable sources of truth:
 python -m venv .venv
 .venv\Scripts\pip install -e ".[dev]"
 python -m pytest tests -q
+python scripts/run_tests.py             # the same tests in several processes
+python scripts/run_tests.py --changed   # only those a change can reach, while you work
 python -m text2model_forge demo --workspace C:/Text2ModelForgeRuns/demo
 python -m text2model_forge config show --profile advanced
 python -m text2model_forge studio --workspace C:/Text2ModelForgeRuns --open-browser
@@ -172,9 +174,12 @@ gitignored; copy `machine.example.toml` to get one.
 
 ## Verification
 
-- Any change to `src/text2model_forge/` or `src/text2model_forge/sprites/`: run `pytest tests -q` and
-  `python -m text2model_forge demo --workspace <tmp>`. Both are fast, deterministic,
-  and require no external tools -- there is no excuse to skip them.
+- Any change to `src/text2model_forge/` or `src/text2model_forge/sprites/`: run `pytest tests -q` or
+  `python scripts/run_tests.py`, and `python -m text2model_forge demo --workspace <tmp>`. They are deterministic
+  and require no external tools -- there is no excuse to skip them. `--changed` follows imports and is not
+  enough on its own.
+- A test that waits for a thread or a process takes its time limit from `tests/patience.py`, so a busy machine
+  does not fail it.
 - Test order is randomized (`pytest-randomly`). A failure prints its seed;
   reproduce with `--randomly-seed=N`. Do not "fix" an order-dependent
   failure by pinning the order -- it is a real shared-state bug. The one
@@ -261,8 +266,12 @@ takes a dataset to `ready_for_review`, the reviewer to `ready_for_owner_review`,
 
 - Preserve unrelated changes and keep commits focused.
 - Use the configured repository-owner identity.
-- Do not add assistant names, co-author trailers, session links, or tool
-  attribution to Git artifacts.
+- The repository owner is the only author and contributor. Never add an
+  assistant, AI tool or bot as author, committer or co-author, and never add
+  co-author trailers, session links, "Generated with" lines or other tool
+  attribution to commits, branches, tags, pull requests (titles, descriptions,
+  comments), release notes, code comments or docs. Naming a tool the product
+  integrates with is fine; crediting a tool for the work is not.
 - Never commit `config.local.toml` (real machine paths) -- it is gitignored;
   keep it that way.
 - `resources/qualifications/*.json` records real hardware and licensing findings about

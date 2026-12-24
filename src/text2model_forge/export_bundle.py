@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .action_labels import caption
-from .autonomy import release_status
+from .autonomy import release_status, unverified_equipment_motion
 from .requirements import summarize
 from .run_policy import budget_report
 from .run_report import build_run_report
@@ -70,7 +70,9 @@ def find_deliverable(run: StudioRun) -> tuple[StudioEvidence, str, str]:
                 continue
             if role is not None and item.metrics.get("role") != role:
                 continue
-            if stage_id == "D9" and run.stage("D9").state != "approved":
+            if (stage_id == "D9" and run.stage("D9").state != "approved") or (
+                quality == "delivered" and unverified_equipment_motion(run)
+            ):
                 quality = "candidate"
             return item, stage_id, quality
     raise NothingToExport(f"{run.run_id} has not produced a GLB yet (stage {run.current_stage}, {run.state})")

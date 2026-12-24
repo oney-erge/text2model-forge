@@ -1,0 +1,4 @@
+# What every program of the pack has in common. A program's own line wins over one of these.
+style "Hand-painted fantasy game art, muted earthy colors, clear bold shapes"
+light dusk
+camera 30 96 directions 8 outline 2

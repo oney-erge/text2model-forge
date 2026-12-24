@@ -41,6 +41,7 @@ import numpy as np
 
 from ..articulation.assembly import cloth_panel, merge_parts, place_prop
 from ..articulation.skeletons import mixamo_skeleton, normalize_bone_name
+from ..paths import resource_root
 from .anatomy_data import _parents, joint_vocab_index, joints_inside_fraction, sample_surface, static_behaviour
 from .autolabel import BEHAVIOUR_CLASSES, transfer_labels
 
@@ -52,7 +53,7 @@ HELD = BEHAVIOUR_CLASSES.index("rigid_held")
 CLOTH = BEHAVIOUR_CLASSES.index("cloth")
 REQUIRED_JOINTS = ("head", "neck", "upper_arm_l", "upper_arm_r", "lower_arm_l", "lower_arm_r", "hand_l", "hand_r",
                    "thigh_l", "thigh_r")
-ADAPTER = Path(__file__).resolve().parents[3] / "resources" / "adapters" / "articulation_fuse.py"
+ADAPTER = resource_root() / "adapters" / "articulation_fuse.py"
 
 
 # ---------------------------------------------------------------- props
