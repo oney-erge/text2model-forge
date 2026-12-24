@@ -31,7 +31,7 @@ Nothing here knows a game. A program without these lines keeps its revision, its
 
 ## Decisions
 
-**Only libraries whose whole content is public domain.** Poly Haven and ambientCG publish everything under CC0. A library with a licence for each item would need a decision for each item. Megascans and MetaHuman are free of charge and not open. They belong to one engine, are bound to an account and stay outside.
+**Only libraries with one free licence for all they have.** Poly Haven and ambientCG publish everything under CC0. A mapping office may ask that it is named ([measured land](measured-land.md#decisions)). A library with a licence for each item would need a decision for each item. Megascans and MetaHuman are free of charge and not open. They belong to one engine, are bound to an account and stay outside.
 
 **The program names the scan, and code never chooses one.** `program find surface "mossy rock"` lists what there is. The line that is written into the program names one, so a build next year makes the same thing.
 

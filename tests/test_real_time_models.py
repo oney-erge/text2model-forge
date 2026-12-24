@@ -39,7 +39,7 @@ def test_new_lines_survive_expansion_and_leave_old_revisions_alone():
 
 @pytest.mark.parametrize(("line", "reason"), [
     ('scan stone object "stones"', "source"),
-    ('scan stone thing "polyhaven:stones"', "'surface', 'object' or 'sky'"),
+    ('scan stone thing "polyhaven:stones"', "'surface', 'object', 'sky' or 'land'"),
     ('scan stone surface "polyhaven:mud" piece 2', "piece"),
     ("model", "expected model"),
     ("model 20", "faces"),

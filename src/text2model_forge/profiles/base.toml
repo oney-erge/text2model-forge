@@ -377,6 +377,21 @@ folder = ""                           # where downloads are kept for all program
 user_agent = "text2model-forge"       # Poly Haven asks every program to say its name. Nothing else about you or your game is sent
 timeout_seconds = 120
 
+[library.land]                        # WIRED -- a scan line with land, see src/text2model_forge/asset_language/land.py
+spacing = 2.0                         # metres between two heights that are loaded: 2 has 1 MB for a square kilometre, 0.5 has 26 MB
+points = [505, 1009, 2017, 4033, 8129]  # along a side of the maps. The one nearest to the survey is taken. These are the landscape sizes Unreal recommends
+rock = [38.0, 50.0]                   # degrees of slope: here the first bare rock shows, there nothing else is left
+loose = [24.0, 33.0]                  # and here stones that fell from it begin to lie, up to where rock begins
+wet = [6.0, 10.5]                     # logarithm of the metres of land above a place over its slope: here damp, there soaked
+stream = 0.4                          # square kilometres of land above it from which water runs all year
+river = 2.0                           # metres of width for the root of each square kilometre above it
+lake = 4000.0                         # square metres of level ground that count as one
+bed = 0.25                            # metres that the ground under water falls for each metre from the shore. No survey from the air sees it
+deepest = 25.0                        # metres, at which it stops falling
+flow_points = 2017                    # along a side for the way of the water, which needs no more. It takes most of the time
+around = 80.0                         # metres that a hollow or a ridge is compared with
+high = 15.0                           # metres above or below them that are a full ridge or hollow
+
 [models]                              # WIRED -- the model line, see src/text2model_forge/asset_language/models.py
 level_share = 0.35                    # each level has this share of the triangles of the one before, and half its texture
 least_faces = 60                      # of any level

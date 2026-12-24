@@ -111,12 +111,15 @@ class Picture(StrictModel):
 class Scan(StrictModel):
     """Something real that a library gives away to everybody. It is taken as it is, and no model draws any of it."""
 
-    use: Literal["surface", "object", "sky"] = Field(
-        description="surface: one material that repeats, with its relief and its gloss. object: a thing with its own paint. sky: the light and the sight all around")
-    source: Annotated[str, Field(pattern=r"^[a-z]+:[A-Za-z0-9_.-]{1,100}$")] = Field(description="LIBRARY:NAME, as program find lists it")
-    size: Annotated[StrictFloat, Field(ge=0.05, le=100, allow_inf_nan=False)] | None = Field(
-        None, description="Metres. Width of a surface, height of an object. As it was scanned if omitted")
+    use: Literal["surface", "object", "sky", "land"] = Field(
+        description="surface: one material that repeats, with its relief and its gloss. object: a thing with its own paint. sky: the light and the sight all around. "
+                    "land: a square of measured ground as a height map, with maps of what lies where")
+    source: Annotated[str, Field(pattern=r"^[a-z]+:[A-Za-z0-9_.,-]{1,100}$")] = Field(description="LIBRARY:NAME, as program find lists it")
+    size: Annotated[StrictFloat, Field(ge=0.05, le=20000, allow_inf_nan=False)] | None = Field(
+        None, description="Metres. Width of a surface, height of an object, side of a land. As it was scanned if omitted, but a land needs one")
     piece: Annotated[int, Field(ge=1, le=64, strict=True)] | None = Field(None, description="Which one, where the library keeps several things in one file")
+    squares: Annotated[int, Field(ge=1, le=32, strict=True)] | None = Field(
+        None, description="A land comes as models too, cut into this many squares along a side. An engine loads and hides each on its own")
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -128,6 +131,12 @@ class Scan(StrictModel):
             raise ValueError("only an object comes in pieces")
         if self.use == "sky" and self.size is not None:
             raise ValueError("a sky has no size")
+        if self.use != "land" and self.squares is not None:
+            raise ValueError("only a land is cut into squares")
+        if self.use == "land" and (self.size or 0) < 500:
+            raise ValueError("say how much of the land you want: size and the metres of one side, from 500 to 20000")
+        if self.use != "land" and (self.size or 0) > 100:
+            raise ValueError("only a land is larger than 100 metres")
         return self
 
 

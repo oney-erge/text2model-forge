@@ -1,7 +1,7 @@
-"""Real surfaces, things and skies from libraries that give all of their work to the public domain.
+"""Real surfaces, things, skies and land from libraries that give all of their work away.
 
-A program names what it wants with `scan PART surface|object|sky "LIBRARY:NAME"`, and `find` lists the names. This is
-the only place of the language that talks to somebody outside. It asks two sites, over HTTPS, and takes files only from
+A program names what it wants with `scan PART surface|object|sky|land "LIBRARY:NAME"`, and `find` lists the names. This is
+the only place of the language that talks to somebody outside. It asks a few sites, over HTTPS, and takes files only from
 their own hosts. The size of a download is known before it starts, and its checksum is compared where the library
 publishes one. A download is kept for all programs of this machine, so each is made once.
 
@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import shutil
 import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -33,7 +35,6 @@ from .program import Piece, Scan
 from .texture_regions import _array
 from .timing import _pack_glb, _unpack_glb
 
-LICENCE = "CC0-1.0"
 MAPS = ("color", "normal", "orm", "height")
 FORM = 2  # raise it when the files a scan becomes would come out differently, so kept ones are made again
 
@@ -44,6 +45,7 @@ class File:
     url: str
     size: int
     md5: str | None = None
+    sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class Asset:
     metres: float | None  # width of a surface
     version: str
     files: dict[str, File] = field(default_factory=dict)
+    centre: tuple[float, float] | None = None  # of a land, in the metres of its survey, to the east and to the north
 
 
 def _get(client: httpx.Client, url: str) -> dict:
@@ -76,7 +79,20 @@ def _paint_of(mask: str, among) -> str | None:
     return next((path for path in among if "_alpha_" in stem and PurePosixPath(path).stem == stem.replace("_alpha_", "_diff_")), None)
 
 
-class PolyHaven:
+class Library:
+    """What all of them share. One licence holds for everything a library has, so no build weighs one."""
+
+    licence = "CC0-1.0"
+
+    def page(self, name: str) -> str:
+        return f"{self.home}/a/{name}"
+
+    def shelf(self, scan: Scan, name: str, fineness: str) -> tuple[str, str]:
+        """The folder its downloads are kept in, and the file there that says what they are."""
+        return f"{name}/{scan.use}-{fineness}", "about.json"
+
+
+class PolyHaven(Library):
     """https://polyhaven.com. Its content is CC0, and its API is free for everyone who says which program asks."""
 
     title, home = "Poly Haven", "https://polyhaven.com"
@@ -139,11 +155,11 @@ class PolyHaven:
                 if paint:
                     wanted[f"mask of {paint}"] = File(f"{PurePosixPath(paint).parent}/{PurePosixPath(urlsplit(mask['url']).path).name}", mask["url"], mask["size"], mask.get("md5"))
         metres = self._metres(about)
-        return Asset(f"polyhaven:{name}", about["name"], f"{self.home}/a/{name}", sorted(about.get("authors", {})),
+        return Asset(f"polyhaven:{name}", about["name"], self.page(name), sorted(about.get("authors", {})),
                      metres[0] if metres and scan.use == "surface" else None, about.get("files_hash", ""), wanted)
 
 
-class AmbientCG:
+class AmbientCG(Library):
     """https://ambientcg.com. Its content is CC0. One person runs it, so it is asked as little as possible."""
 
     title, home = "ambientCG", "https://ambientcg.com"
@@ -173,11 +189,83 @@ class AmbientCG:
         if entry is None:
             raise ValueError(f"{name} has no file of {resolution}; it has {', '.join(sorted(packed))}")
         metres = self._metres(about)
-        return Asset(f"ambientcg:{name}", about["displayName"], f"{self.home}/a/{name}", [self.title], metres[0] if metres else None,
+        return Asset(f"ambientcg:{name}", about["displayName"], self.page(name), [self.title], metres[0] if metres else None,
                      str(about.get("releaseDate", "")), {"zip": File(entry["fileName"], entry["downloadLink"], int(entry["size"]))})
 
 
-LIBRARIES = {"polyhaven": PolyHaven(), "ambientcg": AmbientCG()}
+class SwissTopo(Library):
+    """https://www.swisstopo.admin.ch. The mapping office of Switzerland measured the whole country from the air. The bare
+    ground is there in squares of a kilometre with a height every half metre, for every use, as long as the source is named."""
+
+    title, home = "swisstopo", "https://www.swisstopo.admin.ch/en/height-model-swissalti3d"
+    hosts = ("data.geo.admin.ch", "api3.geo.admin.ch")
+    kinds = {"land": "ch.swisstopo.swissalti3d"}
+    licence = "swisstopo open data, name the source: ©swisstopo"
+    PLACE = re.compile(r"(\d{1,2}(?:\.\d{1,6})?),(\d{1,2}(?:\.\d{1,6})?)")
+
+    def page(self, name: str) -> str:
+        return self.home
+
+    def shelf(self, scan: Scan, name: str, fineness: str) -> tuple[str, str]:
+        # Lands that overlap share their squares.
+        return f"land-{fineness}", f"{name}-{scan.size:g}.json"
+
+    def find(self, client, use: str, words: str) -> list[dict]:
+        found = _get(client, f"https://api3.geo.admin.ch/rest/services/api/SearchServer?searchText={quote(words)}&type=locations&limit=20")["results"]
+        # It has already matched the words, also where they are written another way. It says how sure it is.
+        return [{"name": f"{at['lat']:.4f},{at['lon']:.4f}", "title": re.sub("<[^>]*>", "", at["label"]).strip(), "words": words, "liked": row.get("weight", 0), "metres": None}
+                for row in found if (at := row["attrs"]).get("lat")]
+
+    @staticmethod
+    def metres(lat: float, lon: float) -> tuple[float, float]:
+        """East and north in the grid of the country, by the short formulas its mapping office publishes. They are right to a metre."""
+        north, east = (lat * 3600 - 169028.66) / 10000, (lon * 3600 - 26782.5) / 10000
+        return (2600072.37 + 211455.93 * east - 10938.51 * east * north - 0.36 * east * north**2 - 44.54 * east**3,
+                1200147.07 + 308807.95 * north + 3745.25 * east**2 + 76.63 * north**2 - 194.56 * east**2 * north + 119.79 * north**3)
+
+    def asset(self, client, scan: Scan, name: str, resolution: str) -> Asset:
+        at = self.PLACE.fullmatch(name)
+        if not at:
+            raise ValueError(f"{name} is no place. Write its latitude and longitude as in swisstopo:46.4449,7.7264; program find land lists them")
+        lat, lon = float(at[1]), float(at[2])
+        east, north = self.metres(lat, lon)
+        reach = scan.size / 2 + max(8.0, scan.size / 1000)  # a little more, so that the last points lie between two heights as well
+        wanted = {(x, y) for x in range(int((east - reach) // 1000), int((east + reach) // 1000) + 1) for y in range(int((north - reach) // 1000), int((north + reach) // 1000) + 1)}
+        # The catalogue is asked in degrees. A degree of latitude has 111 km everywhere and one of longitude 74 to 78 km here.
+        up, side = (reach + 1000) / 111000, (reach + 1000) / 74000
+        page, newest = f"https://data.geo.admin.ch/api/stac/v1/collections/{self.kinds['land']}/items?limit=100&bbox={lon - side:.4f},{lat - up:.4f},{lon + side:.4f},{lat + up:.4f}", {}
+        while page:
+            answer = _get(client, page)
+            for item in answer["features"]:
+                if (tile := re.fullmatch(r"swissalti3d_(\d{4})_(\d{4})-(\d{4})", item["id"])) and (key := (int(tile[2]), int(tile[3]))) in wanted and tile[1] > newest.get(key, ("",))[0]:
+                    newest[key] = tile[1], item["assets"]
+            page = next((link["href"] for link in answer.get("links", ()) if link["rel"] == "next"), None)
+        if missing := len(wanted) - len(newest):
+            raise ValueError(f"{self.title} has not measured all of this land: {missing} of {len(wanted)} squares of a kilometre are missing. Move the place, or take less")
+        chosen = {}
+        for key, (_, files) in sorted(newest.items()):
+            ending = f"_{resolution[:-1]}_2056_5728.tif"
+            chosen[key] = next((about for file, about in files.items() if file.endswith(ending)), None)
+            if chosen[key] is None:
+                raise ValueError(f"{self.title} has no height every {resolution[:-1]} metres; library.land.spacing can be 0.5 or 2")
+
+        def size(about) -> int:
+            answer = client.head(about["href"])
+            answer.raise_for_status()
+            return int(answer.headers["Content-Length"])
+
+        try:
+            with ThreadPoolExecutor(8) as several:
+                sizes = list(several.map(size, chosen.values()))
+        except (httpx.HTTPError, KeyError) as reason:
+            raise ValueError(f"{self.title} does not say how large its files are: {reason}") from reason
+        years = sorted({year for year, _ in newest.values()})
+        files = {f"{x}-{y}": File(PurePosixPath(urlsplit(about["href"]).path).name, about["href"], length, sha256=(about.get("file:checksum") or "").lower().removeprefix("1220") or None)
+                 for ((x, y), about), length in zip(chosen.items(), sizes)}
+        return Asset(f"swisstopo:{name}", f"swissALTI3D at {name}", self.page(name), ["Federal Office of Topography swisstopo"], scan.size, "-".join(dict.fromkeys((years[0], years[-1]))), files, (east, north))
+
+
+LIBRARIES = {"polyhaven": PolyHaven(), "ambientcg": AmbientCG(), "swisstopo": SwissTopo()}
 
 
 @contextmanager
@@ -210,7 +298,7 @@ def find(use: str, words: str, settings, limit: int = 12) -> list[dict]:
                 if hits := sum(word in text for word in asked):
                     found.append({"scan": f"{name}:{item.pop('name')}", "library": library.title, "fits": round(hits / len(asked), 2), **item})
     found.sort(key=lambda item: (-item["fits"], -item["liked"]))
-    return [{key: value for key, value in item.items() if value is not None} | {"page": f"{_library(item['scan'])[0].home}/a/{item['scan'].partition(':')[2]}"} for item in found[:limit]]
+    return [{key: value for key, value in item.items() if value is not None} | {"page": _library(item["scan"])[0].page(item["scan"].partition(":")[2])} for item in found[:limit]]
 
 
 def _root(settings) -> Path:
@@ -218,17 +306,23 @@ def _root(settings) -> Path:
     return Path(named).expanduser() if named else tools_root().parent / "library"
 
 
+def _fineness(scan: Scan, settings) -> str:
+    """How fine a scan is taken: pixels along a side, or the metres between two heights of a land."""
+    return f"{settings.get('library.land.spacing'):g}m" if scan.use == "land" else settings.get("library.sky_resolution" if scan.use == "sky" else "library.resolution")
+
+
 def _fetch(scan: Scan, settings) -> tuple[Path, dict]:
     """The files of a scan as the library has them, and what is known about them. Taken once, and compared with that ever after."""
     library, name = _library(scan.source)
-    resolution = settings.get("library.sky_resolution" if scan.use == "sky" else "library.resolution")
-    folder = _root(settings) / scan.source.partition(":")[0] / name / f"{scan.use}-{resolution}"
-    receipt = folder / "about.json"
+    resolution = _fineness(scan, settings)
+    place, note = library.shelf(scan, name, resolution)
+    folder = _root(settings) / scan.source.partition(":")[0] / place
+    receipt = folder / note
     if receipt.is_file():
         about = json.loads(receipt.read_text(encoding="utf-8"))
         if all((folder / file["name"]).is_file() and sha256_file(folder / file["name"]) == file["sha256"] for file in about["files"].values()):
             return folder, about
-        shutil.rmtree(folder)
+        receipt.unlink()
     with _client(library, settings) as client:
         asset = library.asset(client, scan, name, resolution)
         size, most = sum(file.size for file in asset.files.values()) / 1e6, settings.get("library.largest_mb")
@@ -240,13 +334,15 @@ def _fetch(scan: Scan, settings) -> tuple[Path, dict]:
             if not target.is_relative_to(folder.resolve()) or urlsplit(file.url).hostname not in library.hosts:
                 raise ValueError(f"{scan.source} names a file that is not its own: {file.name}")
             try:
-                download_verified(file.url, target, size=file.size, md5=file.md5, progress=FileProgress(file.name, file.size), cancel=threading.Event(), client=client)
+                # Another land may have brought this square. Without a checksum nobody can tell, so such a file is taken again.
+                if not (file.sha256 and target.is_file() and sha256_file(target) == file.sha256):
+                    download_verified(file.url, target, size=file.size, sha256=file.sha256, md5=file.md5, progress=FileProgress(file.name, file.size), cancel=threading.Event(), client=client)
             except DownloadError as reason:
                 raise ValueError(f"{scan.source}: {file.name}: {reason}") from reason
-            files[role] = {"name": file.name, "sha256": sha256_file(target), "size": file.size, "checked": "md5 of the library" if file.md5 else "size only, the library publishes no checksum"}
+            files[role] = {"name": file.name, "sha256": sha256_file(target), "size": file.size, "checked": "sha256 of the library" if file.sha256 else "md5 of the library" if file.md5 else "size only, the library publishes no checksum"}
     about = {
-        "source": asset.source, "title": asset.title, "library": library.title, "page": asset.page, "authors": asset.authors, "licence": LICENCE, "metres": asset.metres,
-        "version": asset.version, "resolution": resolution, "taken": datetime.now(timezone.utc).isoformat(timespec="seconds"), "files": files,
+        "source": asset.source, "title": asset.title, "library": library.title, "page": asset.page, "authors": asset.authors, "licence": library.licence, "metres": asset.metres,
+        **({"centre": asset.centre} if asset.centre else {}), "version": asset.version, "resolution": resolution, "taken": datetime.now(timezone.utc).isoformat(timespec="seconds"), "files": files,
     }
     receipt.write_text(json.dumps(about, indent=2) + "\n", encoding="utf-8")
     return folder, about
@@ -348,7 +444,7 @@ def _thing(folder: Path, about: dict, scan: Scan, out: Path) -> dict:
     if (scan.piece or 1) > len(tops):
         raise ValueError(f"{about['source']} holds {len(tops)} things, so there is no piece {scan.piece}")
     chosen = [k for k in below(tops[(scan.piece or 1) - 1]) if "mesh" in nodes[k]]
-    made = {"asset": {"version": "2.0", "extras": {"source": about["source"], "licence": LICENCE}}, "scene": 0, "scenes": [{"nodes": [0]}],
+    made = {"asset": {"version": "2.0", "extras": {"source": about["source"], "licence": about["licence"]}}, "scene": 0, "scenes": [{"nodes": [0]}],
             "nodes": [{"name": "scan", "mesh": 0}], "meshes": [], "materials": [], "accessors": [], "bufferViews": []}
     binary, loose = bytearray(), []
     carrier = Carrier(doc, blob, made, binary)
@@ -379,13 +475,13 @@ def bring(piece: Piece, out: Path, settings, *, dry_run: bool = False) -> dict:
     """Put a scan into the folder of its part, in the form the kits and the pack use. `scan.json` there says what it is."""
     scan, receipt = piece.scan, out / "scan.json"
     library, name = _library(scan.source)
-    asked = {**scan.model_dump(mode="json"), "resolution": settings.get("library.sky_resolution" if scan.use == "sky" else "library.resolution")}
+    asked = {**scan.model_dump(mode="json"), "resolution": _fineness(scan, settings), **({"land": settings.get("library.land")} if scan.use == "land" else {})}
     recipe = sha256_json([FORM, asked])
     before = json.loads(receipt.read_text(encoding="utf-8")) if receipt.is_file() else {}
     if before.get("recipe") == recipe and all((out / file).is_file() and sha256_file(out / file) == before["sha256"][file] for file in before["files"].values()):
         return {**before, "reused": True}
     if dry_run:
-        return {**asked, "page": f"{library.home}/a/{name}", "licence": LICENCE, "status": "dry_run"}
+        return {**asked, "page": library.page(name), "licence": library.licence, "status": "dry_run"}
     if scan.use not in library.kinds:
         raise ValueError(f"{library.title} has no {scan.use} for a program; it has {', '.join(library.kinds)}")
     folder, about = _fetch(scan, settings)
@@ -398,9 +494,13 @@ def bring(piece: Piece, out: Path, settings, *, dry_run: bool = False) -> dict:
     elif scan.use == "sky":
         shutil.copyfile(folder / about["files"]["sky"]["name"], out / "sky.hdr")
         made = {"files": {"sky": "sky.hdr"}}
+    elif scan.use == "land":
+        from .land import lay
+
+        made = lay([folder / file["name"] for file in about["files"].values()], about["centre"], scan.size, out, settings, scan.squares)
     else:
         made = _thing(folder, about, scan, out)
-    keep = {key: about[key] for key in ("source", "title", "library", "page", "authors", "licence", "version", "resolution", "taken") + (("metres",) if scan.use == "surface" else ())}
+    keep = {key: about[key] for key in ("source", "title", "library", "page", "authors", "licence", "version", "resolution", "taken") + (("metres",) if scan.use in ("surface", "land") else ())}
     report = {**keep, "use": scan.use, "recipe": recipe, **made, "sha256": {file: sha256_file(out / file) for file in made["files"].values()}}
     receipt.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report

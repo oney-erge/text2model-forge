@@ -79,7 +79,7 @@ def _options(tokens, allowed):
     values = dict(zip(tokens[::2], tokens[1::2]))
     if extra := set(values) - set(allowed):
         raise ValueError(f"unknown option {', '.join(sorted(extra))}; use {', '.join(allowed)}")
-    return {k: int(v) if k in ("seed", "directions", "outline", "piece", "levels", "texture") else v if k in ("figure", "dress", "view", "back") else float(v) for k, v in values.items()}
+    return {k: int(v) if k in ("seed", "directions", "outline", "piece", "squares", "levels", "texture") else v if k in ("figure", "dress", "view", "back") else float(v) for k, v in values.items()}
 
 
 def _sculpt(tokens) -> tuple[str, Sculpt]:
@@ -105,9 +105,9 @@ def _picture(tokens) -> tuple[str, Picture]:
 
 def _scan(tokens) -> tuple[str, Scan]:
     if len(tokens) < 3:
-        raise ValueError('expected scan PART surface|object|sky "LIBRARY:NAME" [size METRES] [piece N]')
+        raise ValueError('expected scan PART surface|object|sky|land "LIBRARY:NAME" [size METRES] [piece N] [squares N]')
     part, use, source, *options = tokens
-    return part, Scan(use=use, source=source, **_options(options, ("size", "piece")))
+    return part, Scan(use=use, source=source, **_options(options, ("size", "piece", "squares")))
 
 
 def _model(tokens) -> Model:
@@ -689,7 +689,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         if s := part.picture:
             rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed, *(w for name in ("turn", "view") if getattr(s, name) is not None for w in (name, getattr(s, name)))))
         if s := part.scan:
-            rows.append(line("scan", part.id, s.use, s.source, *(w for name in ("size", "piece") if getattr(s, name) is not None for w in (name, getattr(s, name)))))
+            rows.append(line("scan", part.id, s.use, s.source, *(w for name in ("size", "piece", "squares") if getattr(s, name) is not None for w in (name, getattr(s, name)))))
         if b := part.base:
             rows.append(line("base", part.id, b.looks, "seed", b.seed, "keep", b.keep, *(w for name in ("figure", "dress") if getattr(b, name) for w in (name, getattr(b, name)))))
         rows.extend(line("must", part.id, fact) for fact in part.facts)
