@@ -54,6 +54,7 @@ from .program import (
     SetTemper,
     SetTrack,
     Sheet,
+    Strewn,
     Temper,
     Tone,
     Trail,
@@ -79,7 +80,7 @@ def _options(tokens, allowed):
     values = dict(zip(tokens[::2], tokens[1::2]))
     if extra := set(values) - set(allowed):
         raise ValueError(f"unknown option {', '.join(sorted(extra))}; use {', '.join(allowed)}")
-    return {k: int(v) if k in ("seed", "directions", "outline", "piece", "squares", "levels", "texture") else v if k in ("figure", "dress", "view", "back") else float(v) for k, v in values.items()}
+    return {k: int(v) if k in ("seed", "directions", "outline", "piece", "squares", "levels", "texture") else v if k in ("figure", "dress", "view", "back", "on") else float(v) for k, v in values.items()}
 
 
 def _sculpt(tokens) -> tuple[str, Sculpt]:
@@ -108,6 +109,16 @@ def _scan(tokens) -> tuple[str, Scan]:
         raise ValueError('expected scan PART surface|object|sky|land "LIBRARY:NAME" [size METRES] [piece N] [squares N]')
     part, use, source, *options = tokens
     return part, Scan(use=use, source=source, **_options(options, ("size", "piece", "squares")))
+
+
+STREWN = ("on", "each", "smallest", "largest", "sunk", "leans", "groups", "above", "below")
+
+
+def _strew(tokens) -> tuple[str, Strewn]:
+    if len(tokens) < 2 or not {"on", "each"} <= set(tokens[2::2]):
+        raise ValueError("expected strew LAND THING on MAP each SQUARE_METRES [smallest TIMES] [largest TIMES] [sunk SHARE] [leans SHARE] [groups METRES] [above METRES] [below METRES]")
+    part, thing, *options = tokens
+    return part, Strewn(thing=thing, **_options(options, STREWN))
 
 
 def _model(tokens) -> Model:
@@ -427,6 +438,11 @@ def parse(text: str) -> Program:
                 if parts[who].scan:
                     raise ValueError("a part has one scan")
                 parts[who].scan = scan
+            elif op == "strew":
+                who, strewn = _strew(args)
+                if not (scan := parts[who].scan):
+                    raise ValueError("first the scan line of a land, then what is strewn on it")
+                parts[who].scan = Scan.model_validate({**scan.model_dump(), "strewn": [*scan.strewn, strewn]})
             elif op == "place":
                 places.append(_place(args))
             elif op == "scatter":
@@ -563,7 +579,7 @@ def _resolved(line: str, folder: Path) -> str:
 
 
 # What two lines have to share before one of them replaces the other. Of most kinds it is the first name.
-SAME = {"landmark": 2, "beat": 2, "track": 3} | dict.fromkeys((*OWN, "like"), 0) | dict.fromkeys(("must", "mask", "place", "scatter"), 99)
+SAME = {"landmark": 2, "beat": 2, "track": 3, "strew": 2} | dict.fromkeys((*OWN, "like"), 0) | dict.fromkeys(("must", "mask", "place", "scatter"), 99)
 
 
 def _blocks(rows: list[str]) -> dict[tuple[str, ...], list[str]]:
@@ -603,7 +619,7 @@ def _like(rows: list[str], folder: Path) -> list[str]:
         if about[0] == "asset" or (part in drawn and about[0] in ("base", "must", "landmark")):
             continue
         # Something real takes the place of what was drawn, and the other way round.
-        if (part in scanned and about[0] in ("sculpt", "picture", "base", "must", "landmark")) or (part in drawn and about[0] == "scan"):
+        if (part in scanned and about[0] in ("sculpt", "picture", "base", "must", "landmark")) or (part in drawn and about[0] in ("scan", "strew")):
             continue
         if about == drawn.get(part) and ("base", part) not in own:
             block = [_resolved(shlex.join(["base", part, "from", name, *keep]), folder), *own.pop(about)]
@@ -690,6 +706,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
             rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed, *(w for name in ("turn", "view") if getattr(s, name) is not None for w in (name, getattr(s, name)))))
         if s := part.scan:
             rows.append(line("scan", part.id, s.use, s.source, *(w for name in ("size", "piece", "squares") if getattr(s, name) is not None for w in (name, getattr(s, name)))))
+            rows.extend(line("strew", part.id, one.thing, *(w for name in STREWN if getattr(one, name) not in (None, Strewn.model_fields[name].default) for w in (name, getattr(one, name)))) for one in s.strewn)
         if b := part.base:
             rows.append(line("base", part.id, b.looks, "seed", b.seed, "keep", b.keep, *(w for name in ("figure", "dress") if getattr(b, name) for w in (name, getattr(b, name)))))
         rows.extend(line("must", part.id, fact) for fact in part.facts)

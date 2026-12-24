@@ -9,6 +9,7 @@ import httpx
 import numpy as np
 import pytest
 from PIL import Image, TiffImagePlugin
+from scipy import ndimage
 
 from text2model_forge.asset_language import land, library, packing
 from text2model_forge.asset_language.program import Scan
@@ -224,3 +225,64 @@ def test_a_land_is_delivered_with_its_source(survey, tmp_path):
     about = files["scans.json"]["scans"][0]
     assert set(about["files"].values()) == set(files) - {"scans.json"} and about["files"]["height"] == "valley_height.png"
     assert (about["use"], about["points"], about["metres"]) == ("land", 505, 1008.0) and about["highest"] > about["lowest"] and "©swisstopo" in about["licence"]
+
+
+STREWN = '''asset 1 place "A place"
+part valley static - - rock #777777
+scan valley land "swisstopo:46.4449,7.7264" size 1008
+strew valley boulder on rock each 100 smallest 0.5 largest 2.0 sunk 0.2 leans 1.0
+strew valley fir on ground each 50 smallest 0.8 below 1040.0
+strew valley fir on wet each 400
+'''
+
+
+def test_things_stand_where_the_maps_say(survey, tmp_path):
+    asked = parse(STREWN)
+    assert parse(expanded_source(asked)).revision == asked.revision != program().revision
+    made = library.bring(asked.parts[0], tmp_path / "valley", survey.settings)
+    boulders, firs, wet = json.loads((tmp_path / "valley" / made["files"]["strewn"]).read_text(encoding="utf-8"))
+    assert [(kind["thing"], kind["on"], kind["sunk"]) for kind in (boulders, firs, wet)] == [("boulder", "rock", 0.2), ("fir", "ground", 0.0), ("fir", "wet", 0.0)]
+    assert made["strewn"] == [{"thing": kind["thing"], "on": kind["on"], "count": len(kind["at"])} for kind in (boulders, firs, wet)]
+    maps = {name: np.asarray(Image.open(tmp_path / "valley" / made["files"][name])) for name in land.SIGNS}
+    raw = np.asarray(Image.open(tmp_path / "valley/height.png")) / 65535 * (made["highest"] - made["lowest"]) + made["lowest"]
+    stones, trees = np.array(boulders["at"]), np.array(firs["at"])
+
+    def under(picture, spots):
+        return picture[np.rint((504 - spots[:, 1]) / 2).astype(int), np.rint((spots[:, 0] + 504) / 2).astype(int)]
+
+    # The wall is 304 metres wide and has a boulder on every hundred square metres. It leans to the west by 2.5 metres for each metre up.
+    assert len(stones) == pytest.approx(304 * 1008 / 100, rel=0.03) and under(ndimage.maximum_filter(maps["rock"], 3), stones).min() > 0
+    on_the_wall = stones[(stones[:, 0] > 206) & (np.abs(stones[:, 1]) < 498)]
+    assert np.allclose(on_the_wall[:, 5:], (-2.5, -0.05), atol=0.02) and np.abs(on_the_wall[:, 2] - under(raw, on_the_wall)).max() < 2.6
+    # Trees stand on neither rock nor water, all over the rest, and get fewer up to their line.
+    assert trees.shape[1] == 5 and all(under(ndimage.minimum_filter(maps[name], 3), trees).max() < 255 for name in ("rock", "water")) and trees[:, 2].max() < 1040
+    assert len(wet["at"]) > 20 and under(ndimage.minimum_filter(maps["water"], 3), np.array(wet["at"])).max() < 255
+    free = np.prod([1 - maps[name] / 255 for name in ("rock", "loose", "wet")], axis=0)
+    for low, high in ((980, 990), (1000, 1010), (1025, 1035)):
+        # One on fifty square metres at the most, and a height has four of them.
+        assert ((trees[:, 2] > low) & (trees[:, 2] < high)).sum() == pytest.approx(free[(raw > low) & (raw < high)].sum() * 4 / 50 * (1040 - (low + high) / 2) / 80, rel=0.2)
+    assert 0.8 <= trees[:, 4].min() < 0.82 and 0.98 < trees[:, 4].max() <= 1 and 0.5 <= stones[:, 4].min() < 0.52 and 1.9 < stones[:, 4].max() <= 2
+    # Nothing stands in anything, and all of it is inside.
+    everything = np.vstack([np.array(kind["at"])[:, :2] for kind in (boulders, firs, wet)])
+    near = np.sort(np.hypot(*(everything[:, None] - everything[None, ::7]).transpose(2, 0, 1)), axis=0)
+    assert near[0].max() == 0 and near[1].min() > 1.95 and np.abs(everything).max() < 504
+    # Another line does not move what is there, and groups leave open places.
+    more = parse(STREWN + "strew valley bush on ground each 50 groups 200\n")
+    library.bring(more.parts[0], tmp_path / "more", survey.settings)
+    again = json.loads((tmp_path / "more/strewn.json").read_text(encoding="utf-8"))
+    assert again[:3] == [boulders, firs, wet]
+    counts = [np.histogram2d(*np.array(spots)[:, :2].T, bins=12, range=[[-480, 160], [-480, 480]])[0] for spots in (again[3]["at"], firs["at"])]
+    assert (counts[0] == 0).mean() > 0.15 > (counts[1][:, :6] == 0).mean()
+
+
+def test_a_line_that_strews_nonsense_is_refused():
+    for wrong, why in (("fir on ground", "expected strew"), ("fir on moss each 50", "ground"), ("fir on ground each 0.1", "greater than"), ("fir on ground each 50 smallest 2", "larger than the largest"),
+                       ("fir on ground each 50 above 900 below 800", "nothing is above"), ("fir on rock each 100", "once on each map"), ("fir on ground each 50 tall 3", "unknown option")):
+        with pytest.raises(ValueError, match=why):
+            parse(STREWN.replace("strew valley boulder on rock", "strew valley fir on rock") + f"strew valley {wrong}\n")
+    with pytest.raises(ValueError, match="Give at least 13"):
+        parse(STREWN.replace("size 1008", "size 8064").replace("each 50 ", "each 10 "))
+    with pytest.raises(ValueError, match="first the scan line"):
+        parse('asset 1 place "A place"\npart valley static - - rock #777777\nstrew valley fir on ground each 50\n')
+    with pytest.raises(ValueError, match="strewn on a land"):
+        parse('asset 1 place "A place"\npart moss static - - rock #777777\nscan moss surface "polyhaven:moss"\nstrew moss fir on ground each 50\n')

@@ -23,6 +23,8 @@ period, minor versions may change experimental worker and UI contracts.
   of Switzerland, and maps of rock, loose stones, wet ground, water, hollows and ridges beside it, with every river and lake as a line. `squares 8` adds
   the land and its water as GLB models that fit together. `program find land` looks up a
   place. A valley of 8 by 8 km took 98 MB, 12 seconds to load and 40 to work out on a processor.
+- **Woods and boulders on a land.** `strew valley fir on ground each 60 groups 250 below 1950.0` sets many of one thing where a map of
+  the land says that they belong, and writes the place, height, turn and size of each into `strewn.json` for the engine.
 - **Models for real-time engines.** `model TRIANGLES levels N texture PIXELS` with `program model` makes light GLB files with
   their own UV layout, baked paint, a normal map, lighter levels and one clip for each phase. Each level is compared with the
   full model. `program build` delivers models and scans beside sprites and pictures.

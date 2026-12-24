@@ -15,6 +15,7 @@ A `scan` line brings ground, things and skies. It brings no land. Shapes from no
 | `scan PART land "LIBRARY:PLACE" size METRES` | `Scan` in `program.py` and the scan line in `syntax.py` | It is a fourth kind of real thing, taken as it is, like the other three |
 | Search, download, credit and check | `library.py`, one more library | One place talks to the outside |
 | Putting the squares of a survey together, the height map, the maps beside it, the models | `land.py` | Nothing in the forge worked on land before |
+| `strew LAND THING on MAP each SQUARE_METRES` | `Strewn` in `program.py`, a list on the `Scan` of a land, and `strew` in `land.py` | Where a tree stands follows from the maps, and they are here |
 | Delivery | `scans.json`, as for grounds and skies | The game lays its own ground, and this is one |
 
 Replaced: the constant `LICENCE` in `library.py`. Each library now says its own.
@@ -37,6 +38,10 @@ Replaced: the constant `LICENCE` in `library.py`. Each library now says its own.
 
 **The maps say how much, from 0 to 255.** An engine mixes its grounds with them. They are named after what one sees there and not after a material, because the game decides what grows on a wet place.
 
+**Trees and boulders are set here, grass is not.** The survey removed every tree, so a valley arrives bare. What is large is set once for the whole land, from its maps, and every visit finds the same tree at the same place. What is small would be billions, and the engine grows it around the camera from the same maps. A line that asks for more than five million tries is refused and says so. The land needs only the name of a thing. Its model can come from another program.
+
+**Nothing stands even and nothing stands in anything.** The land is cut into cells of the size that `each` says, one thing is tried in each cell somewhere near its middle, and the map says how likely it stays. A thing keeps `library.land.apart` from those of the lines before it. `groups` multiplies that with a slow noise, so there are woods and glades. Heights are soft limits over `library.land.line`. Each line has its own chance from its own name, so a new line does not move the trees of the others.
+
 ## Measured
 
 On a laptop processor, 24 December, with other work running beside it. Each valley is 8,064 m wide with a height every 2 m.
@@ -47,10 +52,13 @@ On a laptop processor, 24 December, with other work running beside it. Each vall
 | 46.5600,7.9050 | 81 files, 96 MB | 11 s | 55 s, three at once | - |
 | 46.3560,8.7750 | 81 files, 98 MB | 9 s | 59 s, three at once | - |
 
-The largest lake of the first valley came out at 1,574.9 m above the sea and 1.02 square kilometres. Its hollow has no way out over ground, so no river leaves it. Six squares with their water were loaded into Blender: no seam shows, and the water meets the shore.
+The largest lake of the first valley came out at 1,574.9 m above the sea and 1.02 square kilometres. Its hollow has no way out over ground, so no river leaves it. On that valley ten `strew` lines set 331,486 things in 4 seconds, 242,000 of them firs up to 2,080 m, in a list of 14 MB. From above the woods lie along the river and at the foot of the walls, with glades between them.
+
+Six squares with their water were loaded into Blender: no seam shows, and the water meets the shore.
 
 ## What it does not do
 
-- Trees and houses are not in it. The survey removed them.
+- The trees of the real place are not in it. The survey removed them. Those of `strew` stand where they could.
+- A thing knows the slope only at its own middle. A wide one on broken ground needs `sunk`.
 - It has no colour. Photographs from the air have the light of their hour in them and are another decision.
 - Overhangs and caves do not fit into a height map. A wall that is nearly upright is ragged at 2 m; scanned rocks have to stand in front of it.

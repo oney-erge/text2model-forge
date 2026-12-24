@@ -391,6 +391,8 @@ deepest = 25.0                        # metres, at which it stops falling
 flow_points = 2017                    # along a side for the way of the water, which needs no more. It takes most of the time
 around = 80.0                         # metres that a hollow or a ridge is compared with
 high = 15.0                           # metres above or below them that are a full ridge or hollow
+line = 80.0                           # metres of height in which what is strewn above or below a height gets fewer, until there is none
+apart = 2.0                           # metres that something strewn keeps from the things strewn before it
 
 [models]                              # WIRED -- the model line, see src/text2model_forge/asset_language/models.py
 level_share = 0.35                    # each level has this share of the triangles of the one before, and half its texture

@@ -497,7 +497,7 @@ def bring(piece: Piece, out: Path, settings, *, dry_run: bool = False) -> dict:
     elif scan.use == "land":
         from .land import lay
 
-        made = lay([folder / file["name"] for file in about["files"].values()], about["centre"], scan.size, out, settings, scan.squares)
+        made = lay([folder / file["name"] for file in about["files"].values()], about["centre"], scan.size, out, settings, scan.squares, scan.strewn)
     else:
         made = _thing(folder, about, scan, out)
     keep = {key: about[key] for key in ("source", "title", "library", "page", "authors", "licence", "version", "resolution", "taken") + (("metres",) if scan.use in ("surface", "land") else ())}

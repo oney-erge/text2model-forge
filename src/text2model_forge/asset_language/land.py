@@ -12,10 +12,13 @@ land, to the east and to the north.
 
 With `squares` the land also comes as models, for an engine that has no other way to take it from a script. All of them have
 one origin: the middle of the land at the height of the sea. Put at one place they fit together, with the water in them.
+
+`strewn.json` says where the trees and the stones are that a program strews on its land, with the ground under each of them.
 """
 
 from __future__ import annotations
 
+import hashlib
 import heapq
 import json
 import math
@@ -24,9 +27,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 from ..settings import ResolvedSettings
 from .gltf_parts import store
+from .program import Strewn
 from .timing import _pack_glb
 
 SIGNS = ("rock", "loose", "wet", "water", "hollow", "ridge")
@@ -241,6 +246,53 @@ def signs(ground: np.ndarray, side: float, at: dict) -> dict[str, np.ndarray]:
     return {"rock": rock, "loose": loose, "hollow": _band(-rise, 0, at["high"]), "ridge": _band(rise, 0, at["high"])}
 
 
+def strew(kinds: list[Strewn], ground: np.ndarray, found: dict[str, np.ndarray], side: float, at: dict) -> list[dict]:
+    """Where each of them is: metres to the east and to the north, height of the ground, degrees around, times its size, and for those that
+    lean how far the top goes to the east and to the north for each metre up.
+
+    The land is cut into as many cells as there could be of a thing. One is tried in each, and the map says how often it stays.
+    So they are nowhere even, never in each other, and as many as the program asks. What comes first in the program has its place first."""
+    step, made, taken = side / (len(ground) - 1), [], np.empty((0, 2))
+    down, right = np.gradient(ground, step) if any(kind.leans for kind in kinds) else (None, None)
+    for kind in kinds:
+        # Its own chance, so that a new line does not move what the others have.
+        chance = np.random.default_rng(int.from_bytes(hashlib.sha256(f"{kind.thing} {kind.on}".encode()).digest()[:8], "big"))
+        cells = max(1, round(side / math.sqrt(kind.each)))
+        row, column = np.divmod(np.arange(cells**2), cells)
+        spots = (np.stack([row, column]) + 0.5 + 0.7 * (chance.random((2, cells**2)) - 0.5)) / cells * (len(ground) - 1)
+
+        def there(picture):
+            return ndimage.map_coordinates(picture, spots, order=1, mode="nearest")
+
+        height, share = there(ground), np.ones(cells**2, np.float32)
+        if kind.on == "ground":
+            for name in ("rock", "loose", "wet"):
+                share *= 1 - there(found[name])
+        else:
+            share *= there(found[kind.on])
+        if kind.on != "water":
+            share *= 1 - there(found["water"])
+        # A line across a mountain is never sharp.
+        if kind.below is not None:
+            share *= _band(kind.below - height, 0, at["line"])
+        if kind.above is not None:
+            share *= _band(height - kind.above, 0, at["line"])
+        if kind.groups:
+            size = max(4, math.ceil(4 * side / kind.groups))
+            woods = ndimage.gaussian_filter(chance.standard_normal((size, size)), 1.0, mode="wrap")
+            share *= _band(ndimage.map_coordinates(woods / woods.std(), spots / (len(ground) - 1) * (size - 1)), -0.2, 0.4)
+        stay = chance.random(cells**2) < share
+        turn, times = 360 * chance.random(cells**2), kind.smallest * (kind.largest / kind.smallest) ** chance.random(cells**2)
+        places = np.column_stack([spots[1] * step - side / 2, side / 2 - spots[0] * step])
+        if len(taken):
+            stay[stay] = cKDTree(taken).query(places[stay])[0] >= at["apart"]
+        about = [*places.T, height, turn, times] + ([-kind.leans * there(right), kind.leans * there(down)] if kind.leans else [])
+        exact = np.array([100, 100, 100, 1, 1000, 1000, 1000][:len(about)])
+        made.append({"thing": kind.thing, "on": kind.on, "sunk": kind.sunk, "at": (np.rint(np.stack(about, 1)[stay].astype(float) * exact) / exact).tolist()})
+        taken = np.vstack([taken, places[stay]])
+    return made
+
+
 def _model(name: str, points: np.ndarray, normals: np.ndarray, spots: np.ndarray, faces: np.ndarray, out: Path) -> list[float]:
     """One mesh as a GLB, in metres with the height upwards and the south towards the eye. Says how large it is."""
     doc, blob = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": name, "mesh": 0}], "accessors": [], "bufferViews": []}, bytearray()
@@ -331,8 +383,8 @@ def surfaces(lines: dict, still: np.ndarray, side: float, out: Path) -> dict[str
     return sizes
 
 
-def _look(ground: np.ndarray, found: dict[str, np.ndarray], side: float) -> Image.Image:
-    """The land from above in the light of an afternoon, with what the maps found in colours. Only for a person to look at."""
+def _look(ground: np.ndarray, found: dict[str, np.ndarray], side: float, strewn: list[dict]) -> Image.Image:
+    """The land from above in the light of an afternoon, with what the maps found in colours and what is strewn as dark dots. Only for a person to look at."""
     every = max(1, len(ground) // 1400)
     ground, found = ground[::every, ::every], {name: picture[::every, ::every] for name, picture in found.items()}
     down, right = np.gradient(ground, side / (len(ground) - 1))
@@ -340,10 +392,14 @@ def _look(ground: np.ndarray, found: dict[str, np.ndarray], side: float) -> Imag
     paint = np.ones((*ground.shape, 3)) * (0.52, 0.60, 0.40)
     for name, colour in {"wet": (0.25, 0.45, 0.25), "loose": (0.72, 0.66, 0.55), "rock": (0.60, 0.59, 0.60), "water": (0.15, 0.40, 0.65)}.items():
         paint += found[name][..., None] * (np.array(colour) - paint)
+    for kind in strewn:
+        if kind["at"]:
+            east, north = np.array([spot[:2] for spot in kind["at"]]).T / side
+            paint[np.rint((0.5 - north) * (len(ground) - 1)).astype(int), np.rint((east + 0.5) * (len(ground) - 1)).astype(int)] *= 0.45
     return Image.fromarray((np.clip(paint * (0.25 + 0.95 * light[..., None]), 0, 1) * 255).astype(np.uint8))
 
 
-def lay(files: list[Path], centre, side: float, out: Path, settings: ResolvedSettings, cut: int | None = None) -> dict:
+def lay(files: list[Path], centre, side: float, out: Path, settings: ResolvedSettings, cut: int | None = None, kinds: list[Strewn] = ()) -> dict:
     """Write the height map of a land and the maps beside it, and say what is needed to put them into an engine."""
     at = settings.get("library.land")
     ground = heights(files, centre, side, at["points"])
@@ -356,6 +412,9 @@ def lay(files: list[Path], centre, side: float, out: Path, settings: ResolvedSet
         Image.fromarray(np.round(found[name] * 255).astype(np.uint8)).save(out / f"{name}.png")
     (out / "waters.json").write_text(json.dumps(lines) + "\n", encoding="utf-8")
     boxes = {**squares(ground, side, cut, out), **surfaces(lines, still, side, out)} if cut else {}
-    _look(ground, found, side).save(out / "look.jpg", quality=92)
-    return {"files": {"height": "height.png", **{name: f"{name}.png" for name in SIGNS}, "waters": "waters.json", **{name: f"{name}.glb" for name in boxes}}, "points": len(ground), "lowest": round(lowest, 2), "highest": round(highest, 2),
-            "share": {name: round(float(found[name].mean()), 3) for name in SIGNS}, "rivers": len(lines["rivers"]), "lakes": len(lines["lakes"]), **({"boxes": {f"{name}.glb": box for name, box in boxes.items()}} if boxes else {})}
+    strewn = strew(kinds, ground, found, side, at)
+    if strewn:
+        (out / "strewn.json").write_text(json.dumps(strewn, separators=(",", ":")) + "\n", encoding="utf-8")
+    _look(ground, found, side, strewn).save(out / "look.jpg", quality=92)
+    return {"files": {"height": "height.png", **{name: f"{name}.png" for name in SIGNS}, "waters": "waters.json", **({"strewn": "strewn.json"} if strewn else {}), **{name: f"{name}.glb" for name in boxes}}, "points": len(ground), "lowest": round(lowest, 2), "highest": round(highest, 2),
+            "share": {name: round(float(found[name].mean()), 3) for name in SIGNS}, "rivers": len(lines["rivers"]), "lakes": len(lines["lakes"]), **({"strewn": [{"thing": kind["thing"], "on": kind["on"], "count": len(kind["at"])} for kind in strewn]} if strewn else {}), **({"boxes": {f"{name}.glb": box for name, box in boxes.items()}} if boxes else {})}
