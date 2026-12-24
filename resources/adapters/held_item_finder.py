@@ -391,8 +391,8 @@ def main(argv: list[str] | None = None) -> int:
     vertices, faces, sample = surface(args.mesh)
     extra = [] if args.only_named else unnamed(args.items, lister(args.ollama, args.model, cpu=args.cpu)(looked_at(sample)))
     names = [*args.items, *extra]
-    labels, report = find(vertices, faces, sample, names, boxer(args.ollama, args.model, cpu=args.cpu),
-                          masker(args.weights, "cpu" if args.cpu else args.device), log=lambda line: print(line, flush=True))
+    cut = masker(args.weights, "cpu" if args.cpu else args.device) if names else None              # empty hands: nothing to load it for
+    labels, report = find(vertices, faces, sample, names, boxer(args.ollama, args.model, cpu=args.cpu), cut, log=lambda line: print(line, flush=True))
     # Nobody asked for the extra ones: one that is not surely found is no reason to let the rig guess, so it is only told.
     unsure = {name: report.pop(name) for name in extra if report[name]["verdict"] != "found"}
     args.output_directory.mkdir(parents=True, exist_ok=True)

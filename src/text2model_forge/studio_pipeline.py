@@ -4000,11 +4000,16 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
     def _held_items(self, run: StudioRun, source: Path, attempt_root: Path, settings: dict[str, Any]) -> tuple[Path | None, bool]:
         """What the character holds, marked on its mesh for the rig (D4 setting ``held_items = "finder"``), and whether the rig should
         still guess at pieces. The guess stays for an item the finder is not sure of, and whenever the finder cannot run; a character
-        found holding nothing has no piece to guess at (a knight whose brief says sword and shield came with empty hands)."""
-        if not carries_drawn(run.spec, self._equipment_apart(run)):
-            return None, False
+        found holding nothing has no piece to guess at (a knight whose brief says sword and shield came with empty hands).
+
+        The finder also looks where the brief names nothing: pictures are drawn with things nobody asked for (a scepter beside a tower
+        shield, 23 December), and those bent. On empty hands that is one question to the vision model. Nothing is guessed there."""
+        apart = self._equipment_apart(run)
+        if apart:
+            return None, False                                               # made on their own: this body holds nothing
+        named = carries_drawn(run.spec, apart)
         if str(settings.get("held_items", "guess")) != "finder":
-            return None, True
+            return None, named
         digest, folder, answer = sha256_file(source), attempt_root / "held_items", None
         for earlier in sorted(attempt_root.parent.glob("iteration-*/held_items/mesh.sha256"), reverse=True):
             if earlier.read_text(encoding="utf-8").strip() == digest:       # a retry of the same mesh does not look again
@@ -4024,8 +4029,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                     output = (getattr(completed, "stderr", "") or "") + (getattr(completed, "stdout", "") or "")
                     reason = output.strip()[-500:] or f"exit {completed.returncode}"
             if reason:
-                self.store.event(run, "held_items_fallback", {"stage_id": "D4", "wanted": "finder", "used": "guess", "reason": reason})
-                return None, True
+                self.store.event(run, "held_items_fallback", {"stage_id": "D4", "wanted": "finder", "used": "guess" if named else "nothing", "reason": reason})
+                return None, named
             (folder / "mesh.sha256").write_text(digest + "\n", encoding="utf-8")
         verdicts = {name: entry["verdict"] for name, entry in json.loads((folder / "held_items.json").read_text(encoding="utf-8"))["items"].items()}
         self.store.evidence(run, "D4", folder / "held_items.json", evidence_id=f"d4-i{run.stage('D4').iteration:02d}-held-items",

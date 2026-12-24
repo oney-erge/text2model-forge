@@ -3925,6 +3925,44 @@ def test_the_rig_takes_what_the_finder_marked_and_guesses_only_where_it_is_unsur
     assert again[1] is guess and sum("held_item_finder.py" in " ".join(map(str, c)) for c in scripts.commands) == (2 if exit_code else 1)      # the same mesh is not looked at twice
 
 
+@pytest.mark.parametrize(("seen", "exit_code", "marked"), [({"staff": "found"}, 0, True), ({}, 0, False), ({}, 1, False)])
+def test_the_finder_also_looks_where_the_brief_names_nothing_and_nothing_is_guessed_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seen: dict, exit_code: int, marked: bool
+) -> None:
+    """A character can be drawn with a thing nobody asked for (a scepter, 23 December): it bent, because only named items were looked for."""
+    monkeypatch.setattr("text2model_forge.studio_pipeline.StudioCoordinator._motion_command_prefix", staticmethod(lambda: ["motion-python"]))
+    (tmp_path / "sam").mkdir()
+    commands: list[list[str]] = []
+
+    def finder(command, **kwargs):
+        commands.append([str(part) for part in command])
+        out = Path(commands[-1][commands[-1].index("--output-directory") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        if exit_code == 0:
+            (out / "held_items.json").write_text(json.dumps({"items": {name: {"verdict": v} for name, v in seen.items()}}), encoding="utf-8")
+            (out / "held_items.npz").write_bytes(b"points")
+        return subprocess.CompletedProcess(command, exit_code, stdout="", stderr="no vision model")
+
+    store = StudioStore(tmp_path)
+    settings = {"held_items": "finder", "held_items_weights": str(tmp_path / "sam")}
+    mesh = tmp_path / "mesh.glb"
+    mesh.write_bytes(b"glb")
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(), script_runner=finder, executor=executor)
+        store.create("farmer-v1", DESCRIPTION)
+        run = store.load("farmer-v1")
+        run.spec = footman_spec().model_copy(update={"equipment": []})
+        held, guess = coordinator._held_items(run, mesh, store.run_root("farmer-v1") / "D4_structure/iteration-01", settings)
+        assert (held is not None) is marked and guess is False
+        assert commands[0][commands[0].index("--items") + 1:] == []
+        assert coordinator._held_items(run, mesh, store.run_root("farmer-v1") / "D4_structure/iteration-02", {"held_items": "guess"}) == (None, False)
+        run.stage_parameters = {"D1": {"equipment": "apart"}}
+        monkeypatch.setattr(coordinator, "_equipment_apart", lambda run: True)
+        assert coordinator._held_items(run, mesh, store.run_root("farmer-v1") / "D4_structure/iteration-03", settings) == (None, False) and len(commands) == 1
+    events = [json.loads(line) for line in (store.run_root("farmer-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["payload"]["used"] for e in events if e["event_type"] == "held_items_fallback"] == (["nothing"] if exit_code else [])
+
+
 def test_the_finder_is_the_default_and_says_why_it_cannot_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     store = StudioStore(tmp_path)

@@ -275,16 +275,17 @@ render_size = 512
 maximum_material_change_fraction = 0.03
 maximum_bone_influences = 4
 timeout_seconds = 1200
-# WIRED. How the rig learns which part of a fused character is the sword, for a character that was drawn holding something:
+# WIRED. How the rig learns which part of a fused character is the sword:
 #   "guess"  -- what lies farther from the bones than the body reaches (articulation/welds.py);
-#   "finder" -- the local vision model boxes each item the brief names, a segmenter (SAM 2.1) cuts it out, and each item found goes
-#               whole to the hand that holds it (resources/adapters/held_item_finder.py). An item it is not sure of is left to the
-#               guess, and nothing is torn from a character it finds holding nothing. Needs held_items_weights, the vision model in
+#   "finder" -- the local vision model boxes each item the brief names and each one it sees that the brief does not name, a segmenter
+#               (SAM 2.1) cuts it out, and each item found goes whole to the hand that holds it (resources/adapters/held_item_finder.py).
+#               A named item it is not sure of is left to the guess, and nothing is torn from a character it finds holding nothing.
+#               It also looks where the brief names nothing (one question). Needs held_items_weights, the vision model in
 #               Ollama and the motion environment ([workers.motion] in config.local.toml: torch and transformers). Where one of them
 #               is missing the guess is used and the run says why (event held_items_fallback).
 # The finder is the default since 23 December: eleven of the twelve characters made fresh to decide it passed (90% of every held item
-# found, at most 3% of the body taken; ten were asked for). The twelfth was drawn with a scepter its brief does not name: only
-# named items are looked for.
+# found, at most 3% of the body taken; ten were asked for). The twelfth was drawn with a scepter its brief does not name; since
+# 24 December the finder looks for those too, and told no names at all it passes all twelve.
 held_items = "finder"
 # WIRED. A local folder with facebook/sam2.1-hiera-large's config and safetensors (Apache-2.0).
 held_items_weights = ""
