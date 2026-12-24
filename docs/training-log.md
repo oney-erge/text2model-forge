@@ -7,6 +7,33 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**23 December, 22:50: the last GPU checks, and a final pass on the processor. The owner's 5 GPU hours are used (4.99).**
+
+- **Confirmation, once, on the 50 reserved sentences** (`t2-core-0`, the bundle's small reader, eight tries, as delivered; `confirm-note.md` was written first).
+  In new wording: people 52 of 72 requests answered (50 within three tries), creatures 24 of 32. In the wording T2 was taught: 36 of 36 and 16 of 16.
+  **Every miss is a misread sentence.** The reader named the asked action in 52 of the 72 and in 24 of the 32, and every one of those 76 requests got a passing
+  clip. Misread: "Crumple to the floor" (as getting up), "The soldier does an about-face" (a thrust), "Rotate your whole body to look back where you came from"
+  (walking backward), two wordings of walking on the spot (walking forward), and eight creature sentences. The plan's line of 90% is not met in new wording, and
+  the reader is what misses it.
+- **The product's reader on the same sentences** (the 9B through Ollama, on the processor, a measurement of what exists): it names the action in 15 of the 18
+  people's sentences (the small reader 13) and in **32 of the 32 creatures'** (24). `forge-motion sample --reader-model qwen3.5:9b` now reads with it.
+- **Open requests through the product** (67 written without the action list, the 9B reading): a taught action in everyday words read right 17 of 23, with a way 12
+  of 15, two things at once 9 of 10. **An action nobody taught: 0 of 19 answered "not known", and 14 came back as a clean clip of another action.** The reader
+  trained on 21 December with a class for untaught actions marks 14 of the 19, 5 of 48 taught requests and none of 75 taught test sentences. It goes into the bundle
+  as a second reader that only tells the person; the action is chosen as before, so the confirmation above still describes what ships (7554d6c). Tried on the
+  rebuilt bundle: "She does a cartwheel." is noted as not taught, and the failure says how it was read.
+- **The leg solver changes only the bend** (7e4eb3e): a knee turned off its hinge keeps that turn through a plant. Creatures' delivered clips without a measured fault
+  231 to 242 of 330 (a limb held dead still 16 to 0), people's 1,130 to 1,132; no pass lost; suite and demo pass.
+- **T1 in the product.** The product's own finder (`held_item_finder.py`) on four of the fresh characters: 4 of 4 pass with the study's key. **One character made live**
+  with the finder on (`live-strike-1`, a knight with longsword and round shield, D0 to D9): both found (6 of 8 views each, agreement 0.93 and 0.91), no fall-back,
+  and in the attack's key poses the sword and the shield stay whole. Seen in the pictures; their rigidity in the strike was not measured.
+- **Found and not solved: the dance source stores its limbs half a turn round.** 336 of 341 sampled dance training windows have a knee or an elbow bent the wrong way
+  about its hinge (every joint is where it should be, so no picture shows it; the skin is wrung). T2 learned it: 36 of 48 dance samples, and those are the clips in
+  which the foot planting throws a knee. Turning such a limb back is exact (no joint moves, `t2mf-p5/rules2/wrong_bends.py`), but where the limb straightens it leaves a
+  jump of the turn (238 of the sampled windows), and delivered clips got worse with it (1,130 to 1,091 without a fault). It is not in the product. What is missing is
+  carrying the turn across the straight stretches; then the data is rebuilt and T2 trained on it.
+- **Power on the last jobs** (18:58 to 19:43): 60 C at most, 33 seconds over 380 W, one of them at 497 W (the mesh extraction). The guard stopped nothing.
+
 **23 December, 18:30: T1's finder passes its deciding test, 11 of 12, and is on by default.**
 
 - **The rule** was written before any of the twelve characters existed: 90% of every held item found, at most 3% of the body taken, ten of twelve must pass. The

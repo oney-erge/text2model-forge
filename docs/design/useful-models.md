@@ -487,7 +487,17 @@ licence is Meta's own (not Apache or MIT; it travels with any redistribution).
 
 ## 8. Order, GPU time and dates
 
-**What is left, 23 December 18:15** (3.9 of the owner's 5 GPU hours were used at 18:00). It replaces the table of 14:35 under it.
+**What is left, 23 December 22:50.** Nothing is queued: the owner's 5 GPU hours are used, T1 passed, and `t2-core-0` is packaged with its reader, a second reader
+for untaught requests, its credits and its card (`t2mf-p5/release-t2/bundle`, `release-t1`). What would make the three better next, with what each needs:
+
+| What | Why | Needs |
+| --- | --- | --- |
+| A better small reader, or the 9B as the reader by default where Ollama is there | On reserved wording every miss was a misread sentence; read right, T2 answered 76 of 76 | The 9B route exists (`--reader-model`). A stronger small reader: processor only, and new reserved sentences, because these 50 are spent |
+| The dance source's limbs turned the right way, then a run on that data | 336 of 341 dance windows store a limb half a turn round; T2's dance clips throw a joint | The turn carried across straight stretches (processor), a cache, one run of 2 GPU hours with a gate |
+| Data for game actions | Hit reaction 16% of tries; block, dodge, cast and shoot from 4 to 10 clips each | The owner's word on BONES-SEED and AnimationGPT, or falls and knock-backs from a rag-doll simulation |
+| T1: things a brief does not name | The one miss of twelve was a scepter the generator added | Either the concept judge refuses a drawing that holds an unnamed thing, or the finder asks once what else is held; tested on the 49 marked characters (about 0.5 GPU hours) |
+
+**What was left at 18:15** (3.9 of the owner's 5 GPU hours were used at 18:00). It replaces the table of 14:35 under it.
 
 | Order | GPU | GPU hours | Without the GPU (same time) | Section |
 | --- | --- | --- | --- | --- |
