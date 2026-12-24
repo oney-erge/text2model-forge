@@ -487,7 +487,17 @@ licence is Meta's own (not Apache or MIT; it travels with any redistribution).
 
 ## 8. Order, GPU time and dates
 
-**What is left, 23 December 14:35** (the owner gave 5 GPU hours at 14:00; this replaces the table of 14:00 under it, which is kept as the record):
+**What is left, 23 December 18:15** (3.9 of the owner's 5 GPU hours were used at 18:00). It replaces the table of 14:35 under it.
+
+| Order | GPU | GPU hours | Without the GPU (same time) | Section |
+| --- | --- | --- | --- | --- |
+| 1 | T1's deciding test on the fresh characters; t1t-48 made with the shield repair | 0.3 | The answer key was made by hand before the test ran. The bundle of `t2-core-0` exported, its credits and its model card written | 6 |
+| 2 | Open requests through the 9B; confirmation once on the 50 reserved sentences, with the bundle's reader and with the 9B, eight tries | 0.5 | | 3A |
+| 3 | One character made live with the finder on, if T1 passes | 0.2 | T1's card | 6 |
+
+`t2-clean-0` did not take the release (four people's requests lost where its bar allowed two). `t2-core-0` is the release.
+
+**What was left at 14:35** (the owner gave 5 GPU hours at 14:00; this replaces the table of 14:00 under it, which is kept as the record):
 
 | Order | GPU | GPU hours | Without the GPU (same time) | Section |
 | --- | --- | --- | --- | --- |

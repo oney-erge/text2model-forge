@@ -7,6 +7,21 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**23 December, 18:10: the run on cleaned data does not take the release; eight tries answer 97% of people's requests.**
+
+- **`t2-clean-0`** (cache-clean, otherwise the recipe of `t2-core-0`, 14:47 to 16:46, 2.0 hours, validation loss 0.109). On the 530 requests that its exam and
+  `t2-core-0`'s share, three tries each, same delivery and checker: people 623 passing tries against 609 of 780, without a fault 571 against 556; **requests
+  answered 234 against 238 of 260**; creatures 195 against 199 of 264. Dance samples with a thrown joint or a leap fell from 43 to 18 of 48; kick 22 to 32 and
+  jog 34 to 40 of 48; a hit reaction fell from 5 to 0 of 36, a thrust from 34 to 27 of 36. The bar written before the run allowed two lost requests; four
+  are lost. **`t2-core-0` stays the release.**
+- **The gate at 10,000 steps was not read.** The session that was to read it was suspended from 14:36 to 17:08, so 1.5 hours ran without the check.
+- **`t2-core-0` on five new seeds** (4 to 8, never used while delivery was repaired): people 1,087 of 1,400 tries pass (78%; 77% on seeds 1 to 3), 1,873 of
+  2,200 clips have no fault (85%; 86%). The repairs of the day hold on clips nobody had looked at.
+- **What more tries are worth**: people's requests answered 254 of 280 in three tries and **272 in eight**; by a try without a fault 234 and 255. Creatures
+  77 and 78 of 88: their misses are actions the model does not do. The product's typed requests took eight tries already; the stand-alone commands do now.
+- **Creatures' own exam of `t2-core-0`** (three bodies a family, twelve tries an action): 147 of 171 requests, 472 of 684 tries (69%).
+- `open-requests-9b` failed at 17:45 because the study's snapshot lacked the library's exports; they were copied and it is queued again.
+
 **23 December, 14:35: the owner gives 5 more GPU hours ("do whatever is needed, get more data if needed"); three more delivery faults repaired; a run on cleaned data is queued.**
 
 - **The guard's stop was lifted by the owner at 13:56** and the new character maker ran: pictures for twelve characters in 9 minutes, then ComfyUI closed, then
