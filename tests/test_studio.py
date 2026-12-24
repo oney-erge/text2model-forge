@@ -3925,7 +3925,7 @@ def test_the_rig_takes_what_the_finder_marked_and_guesses_only_where_it_is_unsur
     assert again[1] is guess and sum("held_item_finder.py" in " ".join(map(str, c)) for c in scripts.commands) == (2 if exit_code else 1)      # the same mesh is not looked at twice
 
 
-def test_the_finder_is_not_run_unless_asked_and_says_why_it_cannot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_finder_is_the_default_and_says_why_it_cannot_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     store = StudioStore(tmp_path)
     scripts, worker = FakeScriptRunner(), FakeWorkerExecutor()
@@ -3939,7 +3939,8 @@ def test_the_finder_is_not_run_unless_asked_and_says_why_it_cannot(tmp_path: Pat
     rig = next(item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig")
     assert rig.parameters["find_carried"] is True and "held_items" not in rig.parameters
     assert not any("held_item_finder.py" in " ".join(map(str, cmd)) for cmd in scripts.commands)
-    assert "held_items_fallback" not in (store.run_root("plain-v1") / "events.jsonl").read_text(encoding="utf-8")
+    events = [json.loads(line) for line in (store.run_root("plain-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["payload"]["reason"] for e in events if e["event_type"] == "held_items_fallback"] == ["held_items_weights names no folder"]
     mesh = tmp_path / "mesh.glb"
     mesh.write_bytes(b"glb")
     assert coordinator._held_items(run, mesh, store.run_root("plain-v1") / "D4_structure/iteration-09", {"held_items": "finder"}) == (None, True)

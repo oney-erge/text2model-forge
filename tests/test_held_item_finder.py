@@ -165,3 +165,26 @@ def test_an_item_that_came_out_as_another_thing_is_asked_for_by_its_kind(figure)
     F.find(vertices, faces, sample, ["spiked mace"], *models(figure, asked=asked), log=lambda _: None)
     assert asked == ["spiked mace"] * 8                                   # seen well enough: nobody asks twice
     assert F.kind_of("round wooden shield") == "shield"
+
+
+@pytest.mark.parametrize(("codes", "answer"), [([], True), ([500], True), ([500, 500], False), ([404], False)])
+def test_one_failed_answer_of_the_model_server_does_not_lose_the_character(monkeypatch, codes, answer) -> None:
+    """23 December: the server answered 500 once in the middle of a character, and the finder gave the whole character up."""
+    import io
+    import urllib.error
+
+    left = list(codes)
+
+    def urlopen(request, timeout):
+        if left:
+            raise urllib.error.HTTPError(request.full_url, left.pop(0), "failed", {}, None)
+        return io.BytesIO(b'{"message": {"content": "[{\\"bbox_2d\\": [10, 20, 300, 400]}]"}}')
+
+    monkeypatch.setattr(F.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(F, "SERVER_REST_S", 0.0)
+    ask = F.boxer("http://127.0.0.1:1", "model")
+    if answer:
+        assert ask(np.zeros((8, 8, 3), np.uint8), "sword") == [10.0, 20.0, 300.0, 400.0]
+    else:
+        with pytest.raises(urllib.error.HTTPError):
+            ask(np.zeros((8, 8, 3), np.uint8), "sword")

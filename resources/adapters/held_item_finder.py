@@ -28,6 +28,7 @@ import math
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -125,6 +126,9 @@ def seen_at(vertices, points, azimuth: float, elevation: float, centre, scale: f
 
 # --------------------------------------------------------------------------- the two models
 
+SERVER_REST_S = 5.0          # before the one second try, when the model server failed
+
+
 def boxer(url: str, model: str, *, cpu: bool = False, timeout: float = 900):
     """``ask(image, item)`` -> [x1, y1, x2, y2] in thousandths of the picture, or None."""
     from io import BytesIO
@@ -140,8 +144,17 @@ def boxer(url: str, model: str, *, cpu: bool = False, timeout: float = 900):
                 "messages": [{"role": "user", "content": text, "images": [base64.b64encode(buffer.getvalue()).decode()]}],
                 "options": {"temperature": 0, "num_ctx": 4096, **({"num_gpu": 0} if cpu else {})}}
         request = urllib.request.Request(f"{url}/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=timeout) as reply:
-            return first_box(json.loads(reply.read())["message"]["content"])
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as reply:
+                return first_box(json.loads(reply.read())["message"]["content"])
+        except urllib.error.HTTPError as error:
+            # The server answers 5xx now and then while it loads the model again (one of eleven test characters, 23 December). One
+            # more try: without it the whole character went back to the guess for a single lost answer.
+            if error.code < 500:
+                raise
+            time.sleep(SERVER_REST_S)
+            with urllib.request.urlopen(request, timeout=timeout) as reply:
+                return first_box(json.loads(reply.read())["message"]["content"])
 
     return ask
 

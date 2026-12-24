@@ -280,8 +280,12 @@ timeout_seconds = 1200
 #   "finder" -- the local vision model boxes each item the brief names, a segmenter (SAM 2.1) cuts it out, and each item found goes
 #               whole to the hand that holds it (resources/adapters/held_item_finder.py). An item it is not sure of is left to the
 #               guess, and nothing is torn from a character it finds holding nothing. Needs held_items_weights, the vision model in
-#               Ollama and the motion environment ([workers.motion] in config.local.toml: torch and transformers).
-held_items = "guess"
+#               Ollama and the motion environment ([workers.motion] in config.local.toml: torch and transformers). Where one of them
+#               is missing the guess is used and the run says why (event held_items_fallback).
+# The finder is the default since 23 December: eleven of the twelve characters made fresh to decide it passed (90% of every held item
+# found, at most 3% of the body taken; ten were asked for). The twelfth was drawn with a scepter its brief does not name: only
+# named items are looked for.
+held_items = "finder"
 # WIRED. A local folder with facebook/sam2.1-hiera-large's config and safetensors (Apache-2.0).
 held_items_weights = ""
 held_items_model = "qwen3-vl:8b-instruct"
