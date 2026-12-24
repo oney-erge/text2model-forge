@@ -137,10 +137,10 @@ def test_and_cuts_a_request_only_where_its_two_sides_name_different_actions(tmp_
     assert [s["action"] for s in two] == ["attack_strike", "walk_forward"]
     one = reader.ask("", "Body: humanoid. Request: swing the sword and slash at the foe", schema)["steps"]
     assert [s["action"] for s in one] == ["attack_strike"]                        # one action said twice is one step
-    sure = R.AND_SURE
-    monkeypatch.setattr(R, "AND_SURE", 1.01)                                        # a side that is not sure never cuts
-    assert reader.split_at_and("humanoid", "swing the sword and walk ahead", offered) == ["swing the sword and walk ahead"]
-    monkeypatch.setattr(R, "AND_SURE", sure)
+    sure = R.PIECE_SURE
+    monkeypatch.setattr(R, "PIECE_SURE", 1.01)                                      # a side that is not sure never cuts
+    assert reader.pieces("humanoid", "swing the sword and walk ahead", offered) == ["swing the sword and walk ahead"]
+    monkeypatch.setattr(R, "PIECE_SURE", sure)
     back = reader.ask("", "Body: humanoid. Request: turn around, then walk back", schema)["steps"]
     assert [s["action"] for s in back] == ["turn", "walk_forward"]
     plain = reader.ask("", "Body: humanoid. Request: walk back", schema)["steps"]
@@ -163,6 +163,29 @@ def test_two_things_at_once_are_one_step_with_a_second_action_where_both_sides_n
     assert [(s["action"], s.get("meanwhile")) for s in both] == [("wave", "walk_forward")]
     one = reader.ask("", "Body: humanoid. Request: walk ahead while it rains", schema)["steps"]
     assert [(s["action"], s.get("meanwhile")) for s in one] == [("walk_forward", None)]               # a side that names no action adds none
+
+
+def test_a_comma_cuts_only_between_two_actions_that_are_surely_named() -> None:
+    """24 December: "With a sudden burst of fury, he drove his dagger ..." came back as a swing and a stab, wings "open and still" as a glide
+    and a stand. Every comma was a cut, so 91 of 642 requests for one action got a second one."""
+    says = {"with a sudden burst of fury": ("attack_strike", 0.6), "he stabs with his dagger": ("attack_thrust", 0.95), "glide through the sky with the wings open": ("glide", 0.9),
+            "still": ("idle", 0.95), "jump up": ("jump", 0.95), "land": ("land", 0.4), "slash with the sword": ("attack_strike", 0.95), "slash again": ("attack_strike", 0.9)}
+
+    class Known(R.SmallReader):
+        def __init__(self) -> None:
+            pass
+
+        def classify(self, family, texts, allowed=None):
+            return [says[text.strip(" ,.").lower()] for text in texts]
+
+    reader = Known()
+    for request, parts in (("With a sudden burst of fury, he stabs with his dagger.", ["With a sudden burst of fury, he stabs with his dagger"]),
+                           ("Glide through the sky with the wings open and still", ["Glide through the sky with the wings open and still"]),
+                           ("Jump up, land, and slash with the sword.", ["Jump up, land", "slash with the sword"]),
+                           ("Jump up. Slash with the sword, slash again", ["Jump up", "Slash with the sword, slash again"]), ("Jump up", ["Jump up"])):
+        assert reader.pieces("humanoid", request) == parts
+    assert R.split_request("This is for the next take") == ["This is for the next take"]            # "next" alone puts nothing after anything
+    assert R.split_request("Jump up. Next, slash") == ["Jump up", "slash"] and R.split_request("jump, land") == ["jump, land"]
 
 
 def test_an_encoder_that_was_trained_along_comes_with_the_reader_and_goes_into_the_bundle(tmp_path, monkeypatch) -> None:

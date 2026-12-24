@@ -11,7 +11,8 @@ It plugs in where the 9B does: ``SmallReader.ask`` has the signature of ``direct
 
     read_request(text, family, ask=reader.ask)
 
-returns the same steps. The request is cut at "then", "after that" and the like, and each part is named; the times
+returns the same steps. The request is cut at "then", "after that" and the like, at a comma or an "and" only where both sides surely name
+another action, and each part is named; the times
 ("twice"), the manner (``direct.style_of``) and the held items are read by rule. Only the actions the caller offers are
 chosen from (the schema's list), and a part that no action fits is dropped.
 
@@ -35,21 +36,24 @@ import numpy as np
 ENCODER = "sentence-transformers/all-MiniLM-L6-v2"
 ITEMS = ("sword", "shield", "axe", "spear", "staff", "bow", "dagger", "pistol", "rifle")
 NUMBERS = {"once": 1, "twice": 2, "thrice": 3, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
-CUT = re.compile(r"\s*(?:,?\s+and\s+then\s+|,?\s+then\s+|,?\s+after\s+that\s+|,?\s+afterwards?\s+|,?\s+next\s+|,?\s+followed\s+by\s+|;|\.\s+|,\s+)\s*",
-                 re.IGNORECASE)
+# Words that put one thing after another always cut a request. A comma, a full stop and an "and" may also stand inside one action ("with a
+# sudden burst of fury, he stabs"), so there each side must name an action surely, and not the same one.
+THEN = re.compile(r"\s*(?:,?\s+and\s+then\s+|,?\s+then\s+|,?\s+after\s+that,?\s+|,?\s+afterwards?,?\s+|[,.]\s+next,?\s+|\s+and\s+next\s+|"
+                  r",?\s+followed\s+by\s+|;)\s*", re.IGNORECASE)
+MAYBE = re.compile(r"\s*,\s*and\s+|\s*,\s+|\s*[.!]\s+|\s+and\s+", re.IGNORECASE)
 TIMES = re.compile(r"\b(?:(once|twice|thrice)|(\d+|one|two|three|four|five)\s*(?:times|x))\b", re.IGNORECASE)
 LEAST_SURE = 0.30           # a part whose best action is less likely than this names no action (a "slowly", a "please")
-AND = re.compile(r"\s+and\s+", re.IGNORECASE)
 OTHER = "other"             # the class of a reader that was also shown what nobody taught (134 actions for people, 34 for animals)
-AND_SURE = 0.50             # "and" cuts a part only where both sides name an action this surely, and not the same one
+PIECE_SURE = 0.80           # so surely a piece after a comma or an "and" must name its action to be a step of its own
+AND_SURE = 0.50             # so surely both sides of a "while" must name theirs
 BACK = re.compile(r"\b(?:walk|walks|go|goes|come|comes|head|heads)\s+back\b", re.IGNORECASE)
 WHILE = re.compile(r"\s+while\s+|\s+as\s+(?:he|she|it|they|you)\s+", re.IGNORECASE)      # two things at once: "wave while walking"
 AWAY = re.compile(r"\b(?:walk|walks|head|heads|stroll|strolls|march|marches)\s+away\b", re.IGNORECASE)   # forward, not backward
 
 
 def split_request(text: str) -> list[str]:
-    """The parts of a request, in order: cut at sequence words and punctuation."""
-    parts = [p.strip(" .!") for p in CUT.split(text.strip())]
+    """The parts of a request, in order: cut at the words that put one thing after another."""
+    parts = [p.strip(" .!,") for p in THEN.split(text.strip())]
     return [p for p in parts if len(p) > 1] or [text.strip()]
 
 
@@ -137,23 +141,24 @@ class SmallReader:
         chosen as before, and the person is told."""
         return OTHER in self.actions and bool(text.strip()) and self.classify(family, [text])[0][0] == OTHER
 
-    def split_at_and(self, family: str, part: str, allowed: list[str] | None = None) -> list[str]:
-        """``part`` cut at "and" where the two sides name different actions: "turn around and wave" is two, "raise the
-        shield and block" is one. A side that names none surely stays with its neighbour."""
-        pieces = [p.strip(" ,") for p in AND.split(part) if p.strip(" ,")]
-        if len(pieces) < 2:
+    def pieces(self, family: str, part: str, allowed: list[str] | None = None) -> list[str]:
+        """``part`` cut at a comma, a full stop or an "and" where the two sides name different actions: "turn around and wave" is two,
+        "raise the shield and block" is one. A piece that names none surely, or only says that something keeps still ("with its wings
+        held open and still"), stays with its neighbour. Every comma cut before 24 December: 91 of 642 requests for one action came
+        back with a second one, now 40; of 143 requests for two, 122 are read as two (127 before)."""
+        ends = [0, *(found.end() for found in MAYBE.finditer(part))]
+        stops = [*(found.start() for found in MAYBE.finditer(part)), len(part)]
+        spans = [(start, stop) for start, stop in zip(ends, stops) if part[start:stop].strip(" ,.!")]
+        if len(spans) < 2:
             return [part]
-        joined, actions = [pieces[0]], [self.classify(family, [pieces[0]], allowed)[0]]
-        for piece in pieces[1:]:
-            action, chance = self.classify(family, [piece], allowed)[0]
-            before, sure = actions[-1]
-            if chance >= AND_SURE and sure >= AND_SURE and action != before:
-                joined.append(piece)
-                actions.append((action, chance))
+        joined: list[tuple[int, int, str | None]] = []
+        for (start, stop), (action, chance) in zip(spans, self.classify(family, [part[start:stop] for start, stop in spans], allowed)):
+            names = action if chance >= PIECE_SURE and action != "idle" else None
+            if joined and (names is None or joined[-1][2] in (None, names)):
+                joined[-1] = (joined[-1][0], stop, joined[-1][2] or names)
             else:
-                joined[-1] = f"{joined[-1]} and {piece}"
-                actions[-1] = self.classify(family, [joined[-1]], allowed)[0]
-        return joined
+                joined.append((start, stop, names))
+        return [part[start:stop].strip(" ,.!") for start, stop, _ in joined]
 
     def ask(self, system: str, user: str, schema: dict) -> dict:
         """What ``direct.ask_ollama`` returns for ``direct.read_request``: the held items and the steps. ``user`` is
@@ -163,7 +168,7 @@ class SmallReader:
         found = re.match(r"Body:\s*(.+?)\.\s*Request:\s*(.*)", user, re.DOTALL)
         family, text = (found.group(1).strip(), found.group(2).strip()) if found else ("", user)
         allowed = schema["properties"]["steps"]["items"]["properties"]["action"].get("enum")
-        parts = [piece for part in split_request(text) for piece in self.split_at_and(family, part, allowed)]
+        parts = [piece for part in split_request(text) for piece in self.pieces(family, part, allowed)]
         steps = []
         for part, (action, chance) in zip(parts, self.classify(family, parts, allowed)):
             sides = [side.strip(" ,") for side in WHILE.split(part, maxsplit=1)]
