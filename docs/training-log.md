@@ -7,6 +7,21 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**24 December, 09:45: T1 told nothing passes 22 of 22 characters and now looks at every character; T2's run goes on after the second look.**
+
+- **T1 without any names** (`teacher/no_brief.py`, the product's own finder at f15113d, 77 seconds at most a character): **22 of 22**, the twelve of the deciding test and every
+  fourth earlier one, chosen by that rule before the run. 95 to 100% of what they hold is marked, at most 2.3% of the body. The empty-handed one stays empty. With the names of
+  their briefs 11 of the twelve had passed. The listing was built after the twelfth (a scepter nobody asked for) had been seen, so the twelve are not a fresh test of it; the names it
+  gives are rough (dagger, sword; mace, axe) and change nothing in the marking.
+- **In Studio** (1a1b4ef) the finder is now also asked where the brief names nothing: on empty hands that is one question to the vision model. Nothing is guessed on such a character,
+  also where the finder cannot run. Tested with a stand-in for the finder, not live. Suite and demo pass.
+- **T2, the second look:** 83 of 192 = **43.2%** (line 36.1%), so `t2-events-0` goes on from step 10,153. Kick 18 of 32 (5 with the old sentence), crouch 26, sit 25, strike 12, lie 2,
+  **hits 0 of 32**.
+- **Why no hits, checked on the processor.** Not the sentence codes (stored and fresh ones match), not the frequency (3.2% of the draws, more than jumps), not the rule (real flinches pass
+  100%, standing, walking and waving 0%, on 220 windows each), not the skeleton (0 of 24 on skeletons it was taught them on). A flinch is a push of a tenth of a second: handed a real one with
+  a fifth of noise the model keeps 73% of the head's jolt, at half noise 42 to 47%. `t2-core-0` learned its hits late (2 of 32 at 10,000 steps, 15 of 96 at the end), so the end of the run decides.
+- Fixed: 15 of the 600 laid-over hits kept a persona's sentence of the standing clip (532b426; the running cache still has them).
+
 **24 December, 01:00: T2's new run misses its gate at 10,000 steps; T1 finds held things without being told, 6 of 6 so far. Stopped for the night.**
 
 - **`t2-events-0` at 10,000 steps** (cache-moves, 00:15 to 00:48, 33 minutes), against `t2-core-0` at the same step, two people, the same sentences, 32 tries an action:
