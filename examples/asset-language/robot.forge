@@ -1,0 +1,5 @@
+asset 1 robot "A blocky humanoid robot"
+part body skin - - "humanoid robot" silver
+phase approach walk body 2 1 "Walk forward"
+phase halt stop body 0.7 1 "stop"
+phase leap jump body 1.9 1 "then jump"

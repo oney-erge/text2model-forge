@@ -4,6 +4,10 @@ Build a local 3D asset from a text brief or a reference image. Studio shows the 
 
 **Developer preview.** The static-prop pipeline can deliver a GLB. Visual quality still needs human inspection. Rigging and donor-clip animation are experimental. [Current capabilities](#what-works-today)
 
+The [Forge language examples](docs/asset-language.md) let you change equipment on a character or adjust a dragon's flight. Open **Editable assets** in Studio to build, save and reopen revisions, preview separate animations and export them for a game. The [project plan](docs/plan.md#work-queue) covers adapting the same instructions to new bodies.
+
+The language can also [make a fighter or a whole set from words](docs/asset-language.md#sculpt-a-fighter-or-a-set-from-words) on an 8 GB card, give it armed attacks, and [render it as sprites](docs/asset-language.md#draw-a-program-as-game-sprites) in eight directions. The [list of gaps](docs/gaps.md) says what is still missing.
+
 ## Try Studio
 
 From a checkout containing this preview, run `./run.sh` on Linux or macOS, or `.\run.bat` on Windows. In Studio, choose **Try sample project** to explore a completed synthetic build and rotate its GLB without downloading any models.
@@ -26,7 +30,7 @@ After [full stack setup](docs/setup.md#first-run-setup-models-and-blender), leav
 
 Open `stool.bundle/report.html` and inspect the result against the brief. For an image, use `make --image reference.png --autonomy 2` to pick the concept and review the final asset. To run the full recorded stool brief with timing and stage evidence, use the [single-repetition campaign](docs/run-data.md#a-campaign).
 
-**Recorded on an RTX 5090 with local Qwen3.5 9B, 27 November.** Five stool runs produced packaged GLBs and passed the campaign’s measured checks. Median pipeline time was **91.5 seconds**. That clock excludes installation and model downloads. Independent visual acceptance is still open. [Campaign results and limitations](docs/plan.md#where-it-stands)
+**Recorded on an RTX 5090 with local Qwen3.5 9B, 27 November.** Five stool runs produced packaged GLBs and passed the campaign’s measured checks. Median pipeline time was **91.5 seconds**. The timing excludes installation and model downloads, and independent visual acceptance is still open. [Campaign results and limitations](docs/design/static-pipeline.md#15-already-fixed-history)
 
 ## How it judges
 
@@ -45,7 +49,7 @@ When a measured mesh check fails, the local reviewer receives the brief, labelle
 - Every proposal, applied value and outcome is logged to `optimizer/episodes.jsonl` in the run.
 - Turn it off with `[optimizer] enabled = false` (or `--no-optimizer`) to get a plain seed re-roll instead.
 
-In a live stool, crate and chair comparison, **8 of 9 assets passed the campaign checks in each arm**. Two of four applied corrections fixed their targeted measurement. On one crate a cleanup remesh cleared five detected sheet-like regions. Human visual preference and a general acceptance gain remain unverified. [Optimizer evidence](docs/plan.md#27-how-we-know-it-works)
+In a live stool, crate and chair comparison, **8 of 9 assets passed the campaign checks in each arm**. Two of four applied corrections fixed their targeted measurement. On one crate a cleanup remesh cleared five detected sheet-like regions. Human visual preference and a general acceptance gain remain unverified. [Optimizer evidence](docs/design/static-pipeline.md#27-how-we-know-it-works)
 
 To compare both settings on your own machine:
 
@@ -176,15 +180,17 @@ waits for you; `make --resume ID --max-minutes N` raises it.
 | Area | State |
 |---|---|
 | Typed pipeline, gates, invalidation, lineage, packaging | covered by deterministic tests |
-| AI judge at the final gate | On 22 labelled stools the 9B checklist approved 0/17 defective examples. Of five clean examples it passed one, rejected one and returned uncertain on three. Independent qualification remains open. [Judge evidence](docs/plan.md#where-it-stands) |
+| AI judge at the final gate | On 22 labelled stools the 9B checklist approved 0/17 defective examples. Of five clean examples it passed one, rejected one and returned uncertain on three. Independent qualification remains open. [Judge evidence](docs/design/static-pipeline.md#51-what-the-labels-must-prove) |
 | Autonomy levels, AI-judge decisions, release confirmation | beta; deterministic tests, live Qwen proposals checked |
 | Optimizer loop at D1, D2, D3, D8 and D10 | beta; typed, bounded corrections and routing. A first on/off comparison (9 pairs) showed no measurable benefit. Part-specific surface repair is not yet implemented. |
 | Image-first projects | beta; cutout and pipeline tested, one live description and cutout checked |
 | Installer, Set up page, pinned Blender | beta; clean-machine core install measured; native Windows full install measured once (43 min, about 40 GB); see [docs/setup.md](docs/setup.md#fresh-machine-checks) |
 | `make`, `export`, `report`, MCP server | beta; `make` delivered GLBs on native Windows and in WSL; MCP driven with fakes |
-| Live text-to-final-asset quality | Static props work on one RTX 5090: five of five stools passed the mechanical checks (median 117 s native), and a barrel, chair, crate and sword came out usable. The AI final judge is often uncertain, and no person has reviewed these assets. [Evidence](docs/plan.md#where-it-stands) |
-| Rigging | heuristic short-biped path only; on the first live characters it did not fit the mesh. Learned rigging is research |
-| Motion | retargeting of a CC0 clip, only for a character with exactly one right-hand weapon; it has not completed on a live character |
+| Live text-to-final-asset quality | Static props work on one RTX 5090. Five of five stools passed the mechanical checks (median 117 s native), and a barrel, chair, crate and sword came out usable. The AI final judge is often uncertain, and no person has reviewed these assets. [Evidence](docs/plan-record-2026-12.md#the-product) |
+| Rigging | The [warrior and mage](docs/design/character-integration.md#warrior-and-mage) illustrate how a fused weapon can bend with the hand. The separate equipment experiment still uses manually identified landmarks. |
+| Motion | Studio can select captured motion and library clips. The [flight example](docs/asset-language.md#dragon-flight) calculates its movement and exports separate clips. The [45-joint transfer experiment](docs/design/editable-assets.md#implementation-results) has remaining contact errors. |
+| Editable previews | Studio stores revisions of supported procedural assets and explicitly bound imports. The textured warrior's prop swap and the dragon's separate clips have independent Unity measurements. [Current results](docs/design/editable-assets.md#implementation-results) |
+| Trained motion model | T2 generates candidate motion from text and a rig. Check [scores and limits](docs/plan.md#training-and-hugging-face) separately from playback of scripted examples. |
 | TRELLIS.2 | works in WSL2 with manual setup; no container worker yet |
 
 ## Experimental articulation research
@@ -208,7 +214,7 @@ To ask a locally configured OpenAI-compatible reviewer for one bounded restart, 
 `--api-key-env NAME` using an environment variable. The output retains both attempts; a review failure is reported
 with exit code 3. The reviewer cannot change contact tolerances, joint limits or targets. The graph extractor
 `resources/adapters/export_articulation_graph.py` records Blender rest bones; axes and limits require explicit
-evidence-backed overrides. See the [implementation status and remaining work](docs/plan.md#adaptive-mechanical-synthesis-implementation-status-and-remaining-work).
+evidence-backed overrides. See the [implementation status and remaining work](docs/design/characters-and-motion.md#adaptive-mechanical-synthesis-implementation-status-and-remaining-work).
 
 ## Documentation
 
@@ -219,7 +225,8 @@ evidence-backed overrides. See the [implementation status and remaining work](do
 - [Experimental 8 GB local stack](docs/8gb-local-stack.md)
 - [Worker guide](docs/worker-guide.md) · [Sprite renderer](docs/sprite-renderer.md) · [Review rubric](docs/review-rubric.md)
 - [Packaging and releases](docs/packaging.md)
-- [Plan, roadmap and release gates](docs/plan.md), [support matrix](SUPPORT.md), and [security policy](SECURITY.md)
+- [Plan, state and release gates](docs/plan.md) · [Training log](docs/training-log.md) · Design notes: [static pipeline](docs/design/static-pipeline.md), [characters and motion](docs/design/characters-and-motion.md)
+- [Support matrix](SUPPORT.md) and [security policy](SECURITY.md)
 
 Studio has no accounts and must not be exposed to a network. It binds to loopback by default.
 

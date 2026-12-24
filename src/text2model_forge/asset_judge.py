@@ -57,11 +57,19 @@ _PARTS = {
 _PLURAL = {"shelf": "shelves"}
 
 
+def number_of_another_word(phrase: str, part_pattern: str) -> bool:
+    """"two-handed blade": the number is joined to "handed" and says nothing of how many blades. ("three-legged" counts legs.)"""
+    joined = re.match(rf"\s*(?:\d+|{'|'.join(_NUMBERS)})-([a-z]+ed)\b", phrase, re.I)
+    return bool(joined) and not re.fullmatch(part_pattern, joined.group(1), re.I)
+
+
 def requested_counts(text: str) -> dict[str, int]:
     """``{"leg": 3}`` for "a three-legged stool"; a part named with two different numbers is left out."""
     found: dict[str, set[int]] = {}
     for part, pattern in _PARTS.items():
         for match in re.finditer(rf"\b(\d+|{'|'.join(_NUMBERS)})[\s-]+(?:\w+[\s-]+)?(?:{pattern})\b", text, re.I):
+            if number_of_another_word(match.group(0), pattern):
+                continue
             word = match.group(1).lower()
             found.setdefault(part, set()).add(int(word) if word.isdigit() else _NUMBERS[word])
     return {part: values.pop() for part, values in found.items() if len(values) == 1}
@@ -356,13 +364,14 @@ def _confidence(value: float) -> float:
     return value / 100 if value > 1 else value
 
 
-def _visual_messages(check: Check, images: list[tuple[str, Path]], image_content: Callable[[Path], dict]) -> list[dict]:
+def _visual_messages(check: Check, images: list[tuple[str, Path]], image_content: Callable[[Path], dict],
+                     subject: str = "renders of a finished 3D model", doubt: str = "the model") -> list[dict]:
     names = ", ".join(name for name, _ in images)
     text = (
-        "You are inspecting renders of a finished 3D model. The pictures, in order, are: " + names + ".\n"
+        f"You are inspecting {subject}. The pictures, in order, are: " + names + ".\n"
         f"Question: {check.question}\n"
         "First write what you see that matters to this question, then answer yes, no, or cant_tell. "
-        "Do not assume the model is correct."
+        f"Do not assume {doubt} is correct."
     )
     return [{"role": "user", "content": [{"type": "text", "text": text}, *[image_content(path) for _, path in images]]}]
 
@@ -371,12 +380,14 @@ class ChecklistJudge:
     def __init__(
         self, *, model: str, base_url: str = "http://127.0.0.1:11434/v1", client: LocalDeployStructuredClient | None = None,
         image_edge: int = 768, ask_twice: bool = True, image_content: Callable[[Path], dict] | None = None,
-        reasoning_effort: str | None = "none", max_tokens: int = 1200,
+        reasoning_effort: str | None = "none", max_tokens: int = 1200, subject: str = "renders of a finished 3D model",
+        doubt: str = "the model",
     ) -> None:
         # Hidden reasoning off by default: a narrow question about what is visible does not need it, and a thinking
         # model otherwise spends the whole token budget before answering.
         self.reasoning_effort = reasoning_effort
         self.max_tokens = max_tokens
+        self.subject, self.doubt = subject, doubt
         self.model = model
         self.client = client or LocalDeployStructuredClient(base_url=base_url, timeout_seconds=600)
         self.ask_twice = ask_twice
@@ -388,7 +399,7 @@ class ChecklistJudge:
 
     def _ask(self, check: Check, images: list[tuple[str, Path]]) -> VisualAnswer:
         return self.client.request(
-            model=self.model, messages=_visual_messages(check, images, self.image_content), response_model=VisualAnswer,
+            model=self.model, messages=_visual_messages(check, images, self.image_content, self.subject, self.doubt), response_model=VisualAnswer,
             max_attempts=2, temperature=0.0, max_tokens=self.max_tokens, reasoning_effort=self.reasoning_effort,
         )
 

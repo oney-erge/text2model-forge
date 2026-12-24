@@ -14,6 +14,7 @@ averaging, which converges far faster than Jacobi on large sheets.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -223,11 +224,16 @@ def simulate_soft_bodies(bodies: list[SoftBody], world: np.ndarray, rest_world: 
                          capsules: Capsules | None = None, substeps: int = 24, iterations: int = 2,
                          settle_seconds: float = 0.3, pin_targets: dict[str, np.ndarray] | None = None,
                          tether_slack: float = 0.02,
-                         excluded_capsule_joints: dict[str, set[int]] | None = None) -> dict[str, np.ndarray]:
+                         excluded_capsule_joints: dict[str, set[int]] | None = None,
+                         external_acceleration: dict[str, np.ndarray] | None = None,
+                         surface_projectors: dict[str, Callable[[np.ndarray, np.ndarray, int, float], np.ndarray]] | None = None) -> dict[str, np.ndarray]:
     """Simulate each soft body through the clip; returns part_id -> (T, n, 3) positions.
 
     ``pin_targets[part_id]`` is (T, pinned, 3), normally the skinned positions of the pinned
     vertices; without it pins follow their nearest pin joint rigidly.
+    Each external acceleration is a world-space vector in m/s² at every substep boundary,
+    shaped ((T - 1) * substeps + 1, 3). During initial settling the first value is held.
+    Optional surface projectors constrain free positions against the moving geometry at each substep.
     """
     frames = world.shape[0]
     skin = world @ np.linalg.inv(rest_world)[None]
@@ -236,6 +242,11 @@ def simulate_soft_bodies(bodies: list[SoftBody], world: np.ndarray, rest_world: 
     for body in bodies:
         pinned = body.pinned
         free = ~pinned
+        acceleration = (external_acceleration or {}).get(body.part_id)
+        if acceleration is not None:
+            acceleration = np.asarray(acceleration, dtype=float)
+            if acceleration.shape != ((frames - 1) * substeps + 1, 3) or not np.isfinite(acceleration).all():
+                raise ValueError(f"invalid external acceleration for {body.part_id}")
         if pin_targets and body.part_id in pin_targets:
             track = np.asarray(pin_targets[body.part_id], dtype=np.float64)
         else:
@@ -275,9 +286,16 @@ def simulate_soft_bodies(bodies: list[SoftBody], world: np.ndarray, rest_world: 
         edge_colours = body.edge_colours if body.edge_colours is not None else colour_pairs(body.edges, len(x))
         bend_colours = body.bend_colours if body.bend_colours is not None else colour_pairs(body.bends, len(x))
 
-        def step(x: np.ndarray, v: np.ndarray, target: np.ndarray, a: np.ndarray | None, b: np.ndarray | None):
+        projector = (surface_projectors or {}).get(body.part_id)
+
+        def step(x: np.ndarray, v: np.ndarray, target: np.ndarray, a: np.ndarray | None, b: np.ndarray | None,
+                 frame: int, fraction: float, projector=projector):
             previous = x.copy()
-            v[free] += GRAVITY * dt
+            force = GRAVITY
+            if acceleration is not None:
+                i = frame * substeps + round(fraction * substeps)
+                force = GRAVITY + .5 * (acceleration[max(i - 1, 0)] + acceleration[i])
+            v[free] += force * dt
             x[free] += v[free] * dt
             x[pinned] = target
             for _ in range(iterations):
@@ -285,6 +303,8 @@ def simulate_soft_bodies(bodies: list[SoftBody], world: np.ndarray, rest_world: 
                                       body.stretch_compliance)
                 x = _project_coloured(x, body.inverse_mass, body.bends, body.bend_length, bend_colours,
                                       body.bend_compliance)
+                if projector:
+                    x = projector(x, free, frame, fraction)
             x[pinned] = target
             if body.tether_anchor is not None:
                 offset = x - x[body.tether_anchor]
@@ -295,17 +315,19 @@ def simulate_soft_bodies(bodies: list[SoftBody], world: np.ndarray, rest_world: 
                     x[over] = x[body.tether_anchor[over]] + offset[over] * (limit[over] / length[over])[:, None]
             if a is not None and body.collide:
                 x = _collide(x, free, a, b, capsules.radius[keep], body.margin, allowance)
+            if projector:
+                x = projector(x, free, frame, fraction)
             return x, (x - previous) / dt * decay
 
         a0, b0 = capsule_ends(0, 0.0) if len(keep) else (None, None)
         for _ in range(int(settle_seconds * fps * substeps)):
-            x, v = step(x, v, track[0], a0, b0)
+            x, v = step(x, v, track[0], a0, b0, 0, 0.0)
         trajectory[0] = x
         for frame in range(frames - 1):
             for s in range(1, substeps + 1):
                 fraction = s / substeps
                 a, b = capsule_ends(frame, fraction) if len(keep) else (None, None)
-                x, v = step(x, v, track[frame] * (1 - fraction) + track[frame + 1] * fraction, a, b)
+                x, v = step(x, v, track[frame] * (1 - fraction) + track[frame + 1] * fraction, a, b, frame, fraction)
             trajectory[frame + 1] = x
         results[body.part_id] = trajectory
     return results

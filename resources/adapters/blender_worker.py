@@ -27,6 +27,20 @@ _strain_module = importlib.util.module_from_spec(_strain_spec)
 _strain_spec.loader.exec_module(_strain_module)
 edge_strain = _strain_module.edge_strain
 
+_welds_path = Path(__file__).resolve().parents[2] / "src" / "text2model_forge" / "articulation" / "welds.py"
+_welds_spec = importlib.util.spec_from_file_location("forge_welds", _welds_path)
+if _welds_spec is None or _welds_spec.loader is None:
+    raise ImportError(f"Cannot load the weld cut from {_welds_path}")
+welds = importlib.util.module_from_spec(_welds_spec)
+_welds_spec.loader.exec_module(welds)
+
+_volume_path = _welds_path.with_name("volume_weights.py")
+_volume_spec = importlib.util.spec_from_file_location("forge_volume_weights", _volume_path)
+if _volume_spec is None or _volume_spec.loader is None:
+    raise ImportError(f"Cannot load the volume weights from {_volume_path}")
+volume_weights = importlib.util.module_from_spec(_volume_spec)
+_volume_spec.loader.exec_module(volume_weights)
+
 
 SUPPORTED_OPERATIONS = {
     "blender.analyze",
@@ -668,7 +682,10 @@ def _nearest_vertex(points: list[Vector], target: Vector) -> tuple[int, Vector, 
 
 def infer_short_biped_landmarks(
     normalized_adjustments: dict[str, list[float]] | None = None,
+    measured: dict[str, list[float]] | None = None,
 ) -> dict[str, object]:
+    """The rig's landmarks: fixed fractions of the bounding box, or ``measured`` world positions (a learned rigger's joints
+    read by ``articulation.biped_landmarks``; the fractions put the joints outside every generated body they met)."""
     objects = _mesh_objects()
     if len(objects) != 1:
         raise ValueError("short-biped landmark inference requires exactly one mesh object")
@@ -743,6 +760,25 @@ def infer_short_biped_landmarks(
         "foot_r": point(0.15, -0.04, 0.055),
         "toe_r": point(0.15, -0.43, 0.035),
     }
+    measured_problems: list[str] = []
+    if measured is not None:
+        if set(measured) != set(landmarks):
+            raise ValueError(f"measured landmarks must be exactly {sorted(landmarks)}")
+        margin = extents.z * 0.05
+        for name, values in measured.items():
+            if not isinstance(values, (list, tuple)) or len(values) != 3 or not all(math.isfinite(float(v)) for v in values):
+                raise ValueError(f"measured landmark {name} must be three finite numbers")
+            place = Vector(tuple(float(v) for v in values))
+            if any(place[axis] < minimum[axis] - margin or place[axis] > maximum[axis] + margin for axis in range(3)):
+                measured_problems.append(f"{name} is outside the body's bounds")
+            landmarks[name] = place
+        for lower, upper in (("ankle_l", "knee_l"), ("knee_l", "hip_l"), ("ankle_r", "knee_r"), ("knee_r", "hip_r"),
+                             ("hips", "chest"), ("chest", "neck"), ("neck", "head")):
+            if landmarks[lower].z >= landmarks[upper].z:
+                measured_problems.append(f"{lower} is not below {upper}")
+        for name in ("shoulder", "wrist", "hip", "ankle"):
+            if landmarks[f"{name}_l"].x >= landmarks[f"{name}_r"].x:
+                measured_problems.append(f"{name}_l is not on the -x side of {name}_r")
     adjustments = normalized_adjustments or {}
     unknown = sorted(set(adjustments) - set(landmarks))
     if unknown:
@@ -790,10 +826,14 @@ def infer_short_biped_landmarks(
         symmetry_errors.append(abs(left.y - right.y))
         symmetry_errors.append(abs(left.z - right.z))
     maximum_symmetry_error = max(symmetry_errors, default=0.0)
-    landmark_gate_passed = upright_gate_passed and maximum_symmetry_error <= max(extents) * 1e-6
+    # Fixed fractions are mirror images by construction; a measured body is not, and is held to order and sides instead.
+    landmark_gate_passed = upright_gate_passed and (
+        not measured_problems if measured is not None else maximum_symmetry_error <= max(extents) * 1e-6
+    )
     return {
         "schema_version": 1,
-        "method": "bounded_short_biped_proportions_v1",
+        "method": "measured_skeleton_v1" if measured is not None else "bounded_short_biped_proportions_v1",
+        "measured_problems": measured_problems,
         "normalized_adjustments": adjustments,
         "coordinate_system": "Blender Z-up; X left/right; -Y semantic front",
         "bounds": {"minimum": list(minimum), "maximum": list(maximum), "extents": list(extents)},
@@ -802,7 +842,7 @@ def infer_short_biped_landmarks(
         "confidence": {
             "anatomy_family": 0.8,
             "bilateral_symmetry": 1.0,
-            "internal_joint_centers": 0.55,
+            "internal_joint_centers": 0.8 if measured is not None else 0.55,
             "functional_contacts": 0.6,
         },
         "upright_gate_passed": upright_gate_passed,
@@ -813,10 +853,22 @@ def infer_short_biped_landmarks(
     }
 
 
-def _mesh_coordinate_digest(obj: bpy.types.Object) -> str:
+def _mesh_coordinate_digest(obj: bpy.types.Object, limit: int | None = None) -> str:
+    """The coordinates of the first ``limit`` vertices (all when None): a weld cut appends its copies after them."""
     digest = hashlib.sha256()
-    for vertex in obj.data.vertices:
+    for vertex in list(obj.data.vertices)[:limit]:
         digest.update(f"{vertex.co.x:.17g},{vertex.co.y:.17g},{vertex.co.z:.17g}\n".encode("ascii"))
+    return digest.hexdigest()
+
+
+def _mesh_surface_digest(obj: bpy.types.Object, limit: int | None = None) -> str:
+    """Where every corner of the first ``limit`` faces is: unchanged by a weld cut, which gives a face's corner a copy of
+    its vertex at the same place, and by the caps it appends."""
+    digest = hashlib.sha256()
+    vertices = obj.data.vertices
+    for polygon in list(obj.data.polygons)[:limit]:
+        digest.update(";".join(f"{vertices[i].co.x:.17g},{vertices[i].co.y:.17g},{vertices[i].co.z:.17g}"
+                               for i in polygon.vertices).encode("ascii") + b"\n")
     return digest.hexdigest()
 
 
@@ -970,15 +1022,21 @@ def _run_short_biped_rig_probe(
     maximum_material_change_fraction: float,
     landmark_adjustments: dict[str, list[float]],
     weight_adjustments: list[dict[str, object]],
+    measured_landmarks: dict[str, list[float]] | None = None,
+    find_carried: bool = True,
 ) -> tuple[list[dict[str, object]], dict[str, object], list[str]]:
     obj = _mesh_objects()[0]
     coordinate_digest_before = _mesh_coordinate_digest(obj)
     topology_digest_before = _mesh_topology_digest(obj)
-    landmark_report = infer_short_biped_landmarks(landmark_adjustments)
+    surface_digest_before = _mesh_surface_digest(obj)
+    vertices_before, faces_before = len(obj.data.vertices), len(obj.data.polygons)
+    landmark_report = infer_short_biped_landmarks(landmark_adjustments, measured_landmarks)
     if not bool(landmark_report["landmark_gate_passed"]):
-        raise RuntimeError("short-biped landmark proposal failed its automatic gate")
+        raise RuntimeError("short-biped landmark proposal failed its automatic gate"
+                           + (": " + "; ".join(landmark_report["measured_problems"]) if landmark_report["measured_problems"] else ""))
     armature = _create_short_biped_armature(landmark_report)
     skinning_report = _bind_short_biped_weights_bone_heat(obj, armature)
+    weld_report = _cut_welds(obj, landmark_report, find_carried=find_carried)
     if weight_adjustments:
         skinning_report = _apply_weight_redistributions(
             obj,
@@ -986,13 +1044,21 @@ def _run_short_biped_rig_probe(
             landmark_report,
             weight_adjustments,
         )
-    coordinate_digest_after = _mesh_coordinate_digest(obj)
+    elif weld_report["cut_edges"] or weld_report["restricted_vertices"] or weld_report["pieces"]:
+        skinning_report = {**{key: skinning_report[key] for key in ("volume",) if key in skinning_report},
+                           **_skinning_report(obj, armature, method=str(skinning_report["method"]))}
+    skinning_report["welds"] = weld_report
+    # A weld cut adds vertices (copies at the same places) and caps; what was there before must not move.
+    coordinate_digest_after = _mesh_coordinate_digest(obj, limit=vertices_before)
     topology_digest_after = _mesh_topology_digest(obj)
     skinning_report["vertex_coordinates_unchanged"] = coordinate_digest_before == coordinate_digest_after
     skinning_report["topology_unchanged"] = topology_digest_before == topology_digest_after
+    skinning_report["surface_unchanged"] = surface_digest_before == _mesh_surface_digest(obj, limit=faces_before)
     if not skinning_report["vertex_coordinates_unchanged"]:
         skinning_report["hard_failures"].append("rest_vertex_coordinates_changed")
-    if not skinning_report["topology_unchanged"]:
+    if not skinning_report["surface_unchanged"]:
+        skinning_report["hard_failures"].append("rest_surface_changed")
+    if not skinning_report["topology_unchanged"] and not weld_report["cut_edges"]:
         skinning_report["hard_failures"].append("rest_topology_changed")
     skinning_report["gate_passed"] = not skinning_report["hard_failures"]
     if not bool(skinning_report["gate_passed"]):
@@ -1094,6 +1160,8 @@ def _run_short_biped_rig_probe(
     _write_json(deformation_path, deformation_report)
     _write_json(comparison_path, neutral_comparison)
 
+    open_edges_allowed = int(weld_report["open_edges"])
+    components_allowed = int(weld_report.get("components", 1))
     rigged_blend = output_root / "rigged_candidate.blend"
     bpy.ops.wm.save_as_mainfile(filepath=str(rigged_blend))
     _triangulate_scene_for_export()
@@ -1122,13 +1190,15 @@ def _run_short_biped_rig_probe(
         export_armatures == 1
         and export_skin_modifiers == 1
         and bool(export_primary_analysis["finite_coordinates"])
-        and int(export_primary_analysis["components"]) == 1
-        and int(export_primary_analysis["boundary_edges"]) == 0
+        and 1 <= int(export_primary_analysis["components"]) <= components_allowed
+        and int(export_primary_analysis["boundary_edges"]) <= open_edges_allowed
         and int(export_primary_analysis["non_manifold_edges"]) == 0
     )
     export_report = {
         "schema_version": 1,
         "analysis": export_primary_analysis,
+        "weld_open_edges_allowed": open_edges_allowed,
+        "weld_components_allowed": components_allowed,
         "scene_mesh_objects": int(export_scene_analysis["mesh_objects"]),
         "auxiliary_mesh_objects": [item.name for item in _mesh_objects() if item != export_primary],
         "armatures": export_armatures,
@@ -1329,6 +1399,18 @@ def _bind_short_biped_weights_bone_heat(
     result = bpy.ops.object.parent_set(type="ARMATURE_AUTO")
     if "FINISHED" not in result:
         raise RuntimeError("Blender bone-heat weighting did not finish")
+    method = "blender_bone_heat_pruned_to_four_v1"
+    if _unweighted_vertex_count(obj) > 0:
+        # Bone heat finds no solution on a dense marching-cubes surface (an InstantMesh knight: 84k vertices, every weight
+        # zero, 16 December). Weight a merged, decimated copy instead and carry its weights to the original by the nearest
+        # surface; the original's vertices and faces stay as they are.
+        _weights_from_proxy(obj, armature)
+        method = "blender_bone_heat_on_decimated_proxy_pruned_to_four_v1"
+        if _unweighted_vertex_count(obj) > 0:
+            # Heat finds no solution on a surface with holes either way (a TRELLIS.2 knight, 18 December). Distances through
+            # the body's volume always give weights.
+            volume_report = _weights_from_volume(obj, armature)
+            method = "geodesic_voxel_binding_pruned_to_four_v1"
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
@@ -1336,7 +1418,179 @@ def _bind_short_biped_weights_bone_heat(
     bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
     bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
     bpy.context.view_layer.update()
-    return _skinning_report(obj, armature, method="blender_bone_heat_pruned_to_four_v1")
+    report = _skinning_report(obj, armature, method=method)
+    if method.startswith("geodesic"):
+        report["volume"] = volume_report
+    return report
+
+
+def _weights_from_volume(obj: bpy.types.Object, armature: bpy.types.Object) -> dict[str, object]:
+    mesh = obj.data
+    mesh.calc_loop_triangles()
+    vertices = np.array([tuple(obj.matrix_world @ vertex.co) for vertex in mesh.vertices])
+    triangles = np.array([tuple(triangle.vertices) for triangle in mesh.loop_triangles], dtype=np.int64)
+    bones = [bone for bone in armature.data.bones if bone.use_deform]
+    segments = np.array([[tuple(armature.matrix_world @ bone.head_local), tuple(armature.matrix_world @ bone.tail_local)]
+                         for bone in bones])
+    weights, report = volume_weights.segment_weights(vertices, triangles, segments, resolution=96)
+    for group in list(obj.vertex_groups):
+        obj.vertex_groups.remove(group)
+    for j, bone in enumerate(bones):
+        group = obj.vertex_groups.new(name=bone.name)
+        column = weights[:, j]
+        for index in np.flatnonzero(column > 1e-6).tolist():
+            group.add([index], float(column[index]), "REPLACE")
+    if not any(modifier.type == "ARMATURE" for modifier in obj.modifiers):
+        modifier = obj.modifiers.new("Armature", "ARMATURE")
+        modifier.object = armature
+        obj.parent = armature
+    return {key: (float(value) if isinstance(value, float) else int(value)) for key, value in report.items()}
+
+
+def _cut_welds(obj: bpy.types.Object, landmark_report: dict[str, object], *, find_carried: bool = True) -> dict[str, object]:
+    """Give what a forearm or hand carries (a sword, an axe, a shield) whole to its bone, and tear the joins image-to-3D
+    made between an arm and the body: a hand on the belt, an axe handle against the hip, a sleeve fused to the robe, an
+    upper arm against the flank. Skin weights blend such a thing between parts that move apart: a shield bends, and a
+    join stretches into a web (articulation/welds.py has the measurements). The torn edges keep their places; a hole cut
+    all the way round is capped on each side, and a slit that runs into a joint stays open."""
+    mesh = obj.data
+    names = [group.name for group in obj.vertex_groups]
+    report: dict[str, object] = {"method": "carried_pieces_and_arm_welds_v1", "cut_edges": 0, "copied_vertices": 0,
+                                 "capped_holes": 0, "open_edges": 0, "restricted_vertices": 0, "pieces": []}
+    landmarks = dict(landmark_report["landmarks"])
+    segments = {name: (list(landmarks[head]), list(landmarks[tail])) for name, _, head, tail in SHORT_BIPED_BONES}
+
+    def read() -> tuple[np.ndarray, list[tuple[int, ...]]]:
+        weights = np.zeros((len(mesh.vertices), len(names)))
+        for vertex in mesh.vertices:
+            for element in vertex.groups:
+                weights[vertex.index, element.group] = element.weight
+        return weights, [tuple(polygon.vertices) for polygon in mesh.polygons]
+
+    def write(rows: list[int], new: np.ndarray, old: np.ndarray) -> None:
+        for index in rows:
+            for j, group in enumerate(obj.vertex_groups):
+                if new[index, j] > 0:
+                    group.add([index], float(new[index, j]), "REPLACE")
+                elif old[index, j] > 0:
+                    group.remove([index])
+
+    weights, faces = read()
+    owners = welds.tidy(faces, welds.face_owners(weights, faces), names)
+    positions = np.array([tuple(obj.matrix_world @ vertex.co) for vertex in mesh.vertices])
+    pieces = welds.carried_pieces(positions, faces, weights, names, segments, owners) if find_carried else []
+    components_before = welds.components(faces, len(mesh.vertices))
+    carried, owners = welds.carry(weights, faces, owners, pieces, names)
+    # Written before the tear, so the copies it makes of a piece's vertices are the piece's too.
+    write(sorted({int(v) for piece in pieces for v in piece["vertices"]}), carried, weights)
+    report["pieces"] = [{"bone": piece["bone"], "kind": piece["kind"], "vertices": int(len(piece["vertices"])),
+                         "reach_h": piece["reach_h"]} for piece in pieces]
+    cuts = welds.cut_edges(faces, owners, names)
+    count = len(mesh.vertices)
+    if len(cuts):
+        cut = {tuple(edge) for edge in cuts.tolist()}
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        edges = [edge for edge in bm.edges if tuple(sorted((edge.verts[0].index, edge.verts[1].index))) in cut]
+        bmesh.ops.split_edges(bm, edges=edges)
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.update()
+        weights, faces = read()
+    else:
+        weights = carried
+    restricted = welds.restrict(weights, faces, owners, names)
+    changed = np.flatnonzero(np.abs(restricted - weights).max(axis=1) > 1e-7)
+    write(changed.tolist(), restricted, weights)
+    touched = set(cuts.ravel().tolist()) | set(range(count, len(mesh.vertices)))
+    loops, open_edges = welds.open_loops(faces, owners, names, touched) if len(cuts) else ([], 0)
+    if loops:
+        # A fan from the ring's centre. Blender's hole filler skipped two of the dwarf's four rings and left edges with
+        # three faces on the other two; a fan gives every open edge exactly one new face.
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        rings = [[bm.verts[index] for index in loop] for loop in loops]   # before any vertex is added: adding one stales the table
+        for ring in rings:
+            centre = bm.verts.new(sum((vertex.co for vertex in ring), Vector()) / len(ring))
+            for a, b in zip(ring, ring[1:] + ring[:1]):
+                edge = bm.edges.get((a, b))
+                start = next(corner.vert for corner in edge.link_faces[0].loops if corner.edge == edge)
+                # Against the open edge's own face, so the cap faces the same way as the surface it closes.
+                bm.faces.new((b, a, centre) if start == a else (a, b, centre))
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.update()
+        first_centre = len(mesh.vertices) - len(loops)
+        for offset, loop in enumerate(loops):
+            mean = restricted[loop].mean(axis=0)
+            keep = np.argsort(mean)[-4:]
+            keep = keep[mean[keep] > 0]
+            for j in keep.tolist():
+                obj.vertex_groups[j].add([first_centre + offset], float(mean[j] / mean[keep].sum()), "REPLACE")
+    obj["text2model_weld_open_edges"] = int(open_edges)
+    # A piece the cut frees entirely (a sword held to the body only by its welds) is its own component, by intent.
+    components_after = welds.components([tuple(polygon.vertices) for polygon in mesh.polygons], len(mesh.vertices)) if len(cuts) else components_before
+    obj["text2model_weld_components"] = int(max(1, components_after))   # the pieces cleanup let through, and any the cut freed
+    report["components"] = int(obj["text2model_weld_components"])
+    report.update({"cut_edges": int(len(cuts)), "copied_vertices": int(len(mesh.vertices) - count),
+                   "capped_holes": len(loops), "open_edges": int(open_edges), "restricted_vertices": int(len(changed))})
+    return report
+
+
+PROXY_FACES = 20000
+
+
+def _unweighted_vertex_count(obj: bpy.types.Object) -> int:
+    return sum(1 for vertex in obj.data.vertices if not any(element.weight > 1e-6 for element in vertex.groups))
+
+
+def _weights_from_proxy(obj: bpy.types.Object, armature: bpy.types.Object) -> None:
+    import bmesh
+
+    proxy = obj.copy()
+    proxy.data = obj.data.copy()
+    proxy.modifiers.clear()
+    proxy.vertex_groups.clear()
+    proxy.parent = None
+    bpy.context.collection.objects.link(proxy)
+    size = max(obj.dimensions) or 1.0
+    mesh = bmesh.new()
+    mesh.from_mesh(proxy.data)
+    bmesh.ops.remove_doubles(mesh, verts=mesh.verts, dist=size * 1e-4)
+    mesh.to_mesh(proxy.data)
+    mesh.free()
+    if len(proxy.data.polygons) > PROXY_FACES:
+        decimate = proxy.modifiers.new("proxy_decimate", "DECIMATE")
+        decimate.ratio = PROXY_FACES / len(proxy.data.polygons)
+        bpy.ops.object.select_all(action="DESELECT")
+        proxy.select_set(True)
+        bpy.context.view_layer.objects.active = proxy
+        bpy.ops.object.modifier_apply(modifier=decimate.name)
+    bpy.ops.object.select_all(action="DESELECT")
+    proxy.select_set(True)
+    armature.select_set(True)
+    bpy.context.view_layer.objects.active = armature
+    if "FINISHED" not in bpy.ops.object.parent_set(type="ARMATURE_AUTO"):
+        raise RuntimeError("Blender bone-heat weighting did not finish on the decimated proxy")
+    for group in list(obj.vertex_groups):
+        obj.vertex_groups.remove(group)
+    for group in proxy.vertex_groups:
+        obj.vertex_groups.new(name=group.name)
+    transfer = obj.modifiers.new("proxy_weights", "DATA_TRANSFER")
+    transfer.object = proxy
+    transfer.use_vert_data = True
+    transfer.data_types_verts = {"VGROUP_WEIGHTS"}
+    transfer.vert_mapping = "POLYINTERP_NEAREST"
+    transfer.layers_vgroup_select_src = "ALL"
+    transfer.layers_vgroup_select_dst = "NAME"
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    while obj.modifiers.find(transfer.name) > 0:          # the armature modifier must come after the weights it reads
+        bpy.ops.object.modifier_move_up(modifier=transfer.name)
+    bpy.ops.object.modifier_apply(modifier=transfer.name)
+    bpy.data.objects.remove(proxy, do_unlink=True)
 
 
 def _vertex_group_weight(group: bpy.types.VertexGroup, vertex_index: int) -> float:
@@ -1553,6 +1807,8 @@ def _run_short_biped_motion(
         raise ValueError("short-biped motion authoring requires exactly one armature and one mesh")
     armature = armatures[0]
     obj = _mesh_objects()[0]
+    open_edges_allowed = int(obj.get("text2model_weld_open_edges", 0))
+    components_allowed = int(obj.get("text2model_weld_components", 1))
     required_bones = {item[0] for item in SHORT_BIPED_BONES}
     available_bones = {bone.name for bone in armature.data.bones}
     missing_bones = sorted(required_bones - available_bones)
@@ -1852,8 +2108,8 @@ def _run_short_biped_motion(
         and export_armatures == 1
         and export_skin_modifiers == 1
         and bool(export_primary_analysis["finite_coordinates"])
-        and int(export_primary_analysis["components"]) == 1
-        and int(export_primary_analysis["boundary_edges"]) == 0
+        and 1 <= int(export_primary_analysis["components"]) <= components_allowed
+        and int(export_primary_analysis["boundary_edges"]) <= open_edges_allowed
         and int(export_primary_analysis["non_manifold_edges"]) == 0
     )
     export_report = {
@@ -2443,22 +2699,39 @@ def _source_renders(
     return outputs
 
 
+SPECKS_AT_MOST = 0.02     # of all faces: small pieces that together are more than this are part of the picture
+
+
 def drop_fragments(*, minimum_fraction: float = 0.01) -> dict[str, object]:
     """Remove floating pieces smaller than a share of all faces, and keep every substantial part.
 
     Isosurface generators leave hundreds of specks around a model. Keeping only the largest component removes them
     but also removes real parts that are not welded to the body; a size threshold removes only the specks.
+
+    Small pieces that together make more than SPECKS_AT_MOST of the faces are not specks: a skeleton warrior's ribs and
+    finger bones were each under the threshold, dropping them failed the visual budget, and he could not be cleaned
+    at all (18 December). They are kept, and the piece count decides.
     """
     before = analyze_scene()
     total = int(before["faces"])
     threshold = max(1, int(total * minimum_fraction))
     removed_components = removed_faces = 0
+    small_faces = 0
     for obj in list(_mesh_objects()):
         bm = bmesh.new()
         try:
             bm.from_mesh(obj.data)
             bm.faces.ensure_lookup_table()
-            small = [component for component in _face_components(bm) if len(component) < threshold]
+            small_faces += sum(len(component) for component in _face_components(bm) if len(component) < threshold)
+        finally:
+            bm.free()
+    kept_small_pieces = small_faces > SPECKS_AT_MOST * total
+    for obj in list(_mesh_objects()):
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(obj.data)
+            bm.faces.ensure_lookup_table()
+            small = [] if kept_small_pieces else [component for component in _face_components(bm) if len(component) < threshold]
             doomed = [face for component in small for face in component]
             if doomed:
                 removed_components += len(small)
@@ -2471,6 +2744,8 @@ def drop_fragments(*, minimum_fraction: float = 0.01) -> dict[str, object]:
     return {
         "operation": "drop_fragments",
         "minimum_fraction": minimum_fraction,
+        "small_piece_faces": small_faces,
+        "kept_small_pieces": kept_small_pieces,
         "removed_components": removed_components,
         "removed_faces": removed_faces,
         "before": before,
@@ -2509,6 +2784,9 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
     judge_views = parameters.get("judge_views", False)
     if not isinstance(judge_views, bool) or (judge_views and operation_id != "blender.render_diagnostics"):
         raise ValueError("judge_views is a boolean for delivery diagnostics only")
+    # The camera the source was seen with. Cleanup views use it too: framed on the cleaned mesh, removing a speck that
+    # sat outside the body moved the whole picture, and a dwarf whose shape had not changed read as 16% changed (19 December).
+    source_bounds = _scene_bounds()
     source_renders = _source_renders(
         source_path, output_root, size=render_size, render_materials=render_materials,
         cache_root=parameters.get("source_render_cache"), judge_views=judge_views,
@@ -2533,6 +2811,9 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
             str(name): list(values) if isinstance(values, list) else values
             for name, values in raw_landmark_adjustments.items()
         }
+        measured_landmarks = parameters.get("landmarks")
+        if measured_landmarks is not None and not isinstance(measured_landmarks, dict):
+            raise ValueError("landmarks must be an object of name to [x, y, z]")
         raw_weight_adjustments = parameters.get("weight_adjustments", [])
         if not isinstance(raw_weight_adjustments, list):
             raise ValueError("weight_adjustments must be an array")
@@ -2544,6 +2825,8 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
             maximum_material_change_fraction=comparison_threshold,
             landmark_adjustments=landmark_adjustments,
             weight_adjustments=weight_adjustments,
+            measured_landmarks=measured_landmarks,
+            find_carried=bool(parameters.get("find_carried", True)),
         )
         outputs.extend(probe_outputs)
         warnings.extend(probe_warnings)
@@ -2675,7 +2958,7 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
                 export_tangents=False,
                 export_shared_accessors=True,
             )
-        candidate_renders = render_diagnostics(output_root, "candidate", size=render_size)
+        candidate_renders = render_diagnostics(output_root, "candidate", size=render_size, bounds_override=source_bounds)
         comparison_threshold = float(parameters.get("maximum_material_change_fraction", 0.02))
         if not 0 <= comparison_threshold <= 1:
             raise ValueError("maximum_material_change_fraction must be between zero and one")

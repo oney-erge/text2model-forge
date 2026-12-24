@@ -1,0 +1,11 @@
+asset 1 ranger "A hooded ranger in a green leather jerkin and a waist-length cloak, with a recurve bow and a quiver of red-fletched arrows."
+part body skin - - leather #3C8B4A
+part head skin body neck hood #2E7D46
+part cape cloth body shoulders half #246B3C
+part bow rigid_held body hand_left recurve #A9642F
+part quiver rigid_mounted body back arrows #D8412F
+phase idle idle body 2.4 1 "breathe on guard"
+phase advance walk body 3 1 "walk forward"
+phase shot shoot bow 0.9 1 "draw, loose and lower the bow"
+phase hurt hit body 0.5 1 "stagger"
+phase death fall body 1.1 1 "collapse backwards"

@@ -1,0 +1,6 @@
+asset 1 reed "A slim adult woman wilderness adventurer"
+part body skin - - "Fair freckled face with short auburn hair. Fitted clothing with blue leather vest over cream sleeves. Brown riding trousers and boots. Slim dark leather gloves, five distinct fingers per hand. Arms angled down and away from hips. Detailed realistic game character" reference
+protect body left_eye
+protect body right_eye
+protect body closed_torso
+part weapon rigid_held body hand_l mace steel

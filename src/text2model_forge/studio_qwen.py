@@ -523,6 +523,19 @@ class StudioQwen:
         )
         return result.requirements
 
+    def describe_character(self, brief: str):
+        """Who the brief describes (``character_card.CharacterCard``): body, size, how it moves, what it holds."""
+        from .character_card import CharacterCard, card_prompt
+        from .learn.curation import archetypes
+
+        card = self.client.request(
+            model=self.model, messages=[{"role": "user", "content": card_prompt(brief)}],
+            response_model=CharacterCard, max_attempts=2, temperature=0.0, max_tokens=700,
+        )
+        if card.archetype and card.archetype not in archetypes.lexicon():
+            card = card.model_copy(update={"archetype": None})     # an invented type is no type
+        return card
+
     def judge_requirements(self, requirements: list, views: dict[str, Path], context) -> list:
         """One narrow question per requirement, with the brief, the measured numbers and chosen pictures."""
         from .requirement_judge import RequirementJudge
@@ -1257,8 +1270,9 @@ DRAFT={draft.model_dump_json()}
                 "text": (
                     f"Review a finished asset before it ships (D10). {concept} is the delivery board rendered from the "
                     "exported asset. Judge identity preservation, required features and handedness, missing or floating "
-                    "parts, surface quality, and readability at runtime scale. Assembly and hard numeric gates already "
-                    "passed and are authoritative; do not restate them. goal_satisfied should be true only if you would "
+                    "parts, surface quality, and readability at runtime scale. Inspect the side and back when shown. "
+                    "For characters check the face, clothing intersections, grip and weapon clearance through motion. "
+                    "A passing rigidity check cannot prove a visible hand contact. goal_satisfied should be true only if you would "
                     "ship it as it looks.\n\n"
                     f"SPEC={spec.model_dump_json()}\nMETRICS={json.dumps(metrics, sort_keys=True)}\n"
                     f"HISTORY={_history(stage)}"

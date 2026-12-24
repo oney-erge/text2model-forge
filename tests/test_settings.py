@@ -9,6 +9,36 @@ from text2model_forge.settings import quality_overrides, resolve_settings, studi
 from text2model_forge.studio_models import new_studio_run
 
 
+def test_geometry_choice_is_specific_to_the_body_and_respects_explicit_overrides(monkeypatch, tmp_path):
+    from text2model_forge.studio_pipeline import StudioCoordinator
+    from types import SimpleNamespace
+
+    machine = tmp_path / "machine.toml"
+    machine.write_text('[stage_defaults.D2]\nbackend="instantmesh.large"\nworker_id="instantmesh.large"\n'
+                       'character_backend="trellis2.4b"\nprop_backend="instantmesh.large"\n')
+    monkeypatch.setattr("text2model_forge.settings._default_machine_path", lambda: machine)
+    settings = resolve_settings(profile="simple")
+    assert settings.get("stages.D2.prop_backend") == "instantmesh.large"
+    assert resolve_settings(profile="base", machine_path=tmp_path / "absent").get("stages.D2.character_backend") == ""
+
+    run = SimpleNamespace(profile="simple", spec=SimpleNamespace(behavior="deformable_animated", asset_kind="character"),
+                          stage_parameters={})
+    def selected():
+        values = StudioCoordinator._stage_settings(None, run, "D2")
+        return values["backend"], values["worker_id"]
+
+    assert selected() == ("trellis2.4b",) * 2
+    run.spec.behavior = "static"
+    run.spec.asset_kind = "prop"
+    assert selected() == ("instantmesh.large",) * 2
+    run.spec.behavior = "deformable_animated"
+    run.spec.asset_kind = "creature"
+    run.stage_parameters["D2"] = {"backend": "hunyuan3d", "worker_id": "hunyuan3d"}
+    assert selected() == ("hunyuan3d",) * 2
+    run.stage_parameters["D2"] = {"seed": 123}
+    assert selected() == ("trellis2.4b",) * 2
+
+
 def test_base_profile_matches_documented_studio_defaults():
     resolved = resolve_settings(profile="base")
     assert resolved.get("studio.checkpoint") == "dreamshaper_xl_v2_turbo.safetensors"
@@ -276,6 +306,14 @@ def test_speed_defaults_resolve_in_every_profile_that_does_not_override_them():
         assert resolved.get("optimizer.stages") == ["D1", "D2", "D3", "D8", "D10"], profile
 
 
+def test_the_motion_of_effects_resolves_in_every_profile():
+    for profile in ("simple", "advanced"):
+        effects = resolve_settings(profile=profile).get("effects")
+        assert set(effects) == {"supersample", "coarse", "edge", "eddy", "stretch", "detail", "bend", "flicker_rate", "drag"}, profile
+        assert effects["supersample"] >= 1 and effects["coarse"] >= 1 and effects["detail"] >= 1 and effects["drag"] >= 1, profile
+        assert 0 < effects["edge"] < 0.5 and 0 < effects["eddy"] <= 1 and 0 < effects["bend"] < 1 and effects["flicker_rate"] > 0, profile
+
+
 def test_the_repair_chooser_is_a_setting():
     for profile in ("simple", "advanced"):
         assert resolve_settings(profile=profile).get("optimizer.chooser") == "model", profile
@@ -286,3 +324,30 @@ def test_the_hands_off_profile_never_asks_and_releases_without_a_person():
     assert resolved.get("autonomy.level") == 3
     assert resolved.get("autonomy.release_requires_human") is False
     assert resolve_settings(profile="simple").get("autonomy.release_requires_human") is True
+
+
+def test_bodies_on_four_legs_are_measured_and_walk_by_named_settings():
+    for profile in ("simple", "advanced"):
+        resolved = resolve_settings(profile=profile)
+        # Where the joints of a body on four legs are taken from its shape.
+        assert resolved.get("bodies.ground") == 0.04 and resolved.get("bodies.root") == 0.5, profile
+        # In a walk every foot lands on its own. In a trot the legs that lie across from each other move together.
+        assert resolved.get("bodies.gait.walk.lag") == 0.25 and resolved.get("bodies.gait.run.lag") == 0.5, profile
+        assert set(resolved.get("bodies.gait.walk")) == set(resolved.get("bodies.gait.run")), profile
+    assert resolve_settings(run_overrides={"bodies": {"gait": {"walk": {"stride": 1.0}}}}).get("bodies.gait.walk.stride") == 1.0
+
+
+def test_a_machine_chooses_how_the_asset_language_works(tmp_path):
+    """A card with 24 GB sculpts with another worker than one with 8 GB, and nobody edits a checked-in file for that."""
+    from text2model_forge.config import load_local_config
+
+    machine = tmp_path / "machine.toml"
+    machine.write_text('schema_version = 1\nworkspace_root = "runs"\n[asset_defaults.sculpt]\ngeometry = "trellis2.4b"\n[asset_defaults.library]\nresolution = "4k"\n', encoding="utf-8")
+    settings, plain = resolve_settings(machine_path=machine), resolve_settings(machine_path=tmp_path / "absent")
+    assert (settings.get("sculpt.geometry"), settings.get("library.resolution"), settings.origin["sculpt.geometry"]) == ("trellis2.4b", "4k", "machine")
+    assert settings.get("sculpt.body_faces") == plain.get("sculpt.body_faces") and plain.get("sculpt.geometry") == "triposg.1.5b"
+    assert load_local_config(machine).asset_defaults["library"] == {"resolution": "4k"}
+    for name in ("sclupt", "studio"):
+        machine.write_text(f"[asset_defaults.{name}]\nx = 1\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=f"no table {name}"):
+            resolve_settings(machine_path=machine)

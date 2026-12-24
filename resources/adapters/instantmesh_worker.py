@@ -33,6 +33,26 @@ from pathlib import Path
 SOURCE_REVISION_ENV = "TEXT2MODEL_FORGE_INSTANTMESH_SOURCE_REVISION"
 CONFIG_NAME = "instant-mesh-large"
 
+# run.py writes InstantMesh's own frame (its save_obj also flips one axis): up is -z, the front faces +x and the
+# character's left is +y. InstantMesh's demo app swaps the axes before it saves; run.py does not, so every body reached
+# Blender lying on its back and D4 refused it (W6 elf and dwarf, 16 December). glTF wants y up, the front facing +z
+# (Blender's -Y) and the left at +x. Measured on both: the elf's pouch stays on its left hip, the dwarf's axe in its
+# right hand. The map is a mirror; trimesh turns the triangle winding with it.
+TO_GLTF_FRAME = (
+    (0.0, 1.0, 0.0, 0.0),
+    (0.0, 0.0, -1.0, 0.0),
+    (1.0, 0.0, 0.0, 0.0),
+    (0.0, 0.0, 0.0, 1.0),
+)
+
+
+def _to_gltf_frame(mesh):
+    """``mesh`` (as run.py wrote it) in the frame every geometry worker hands on: y up, the front facing +z."""
+    import numpy as np
+
+    mesh.apply_transform(np.asarray(TO_GLTF_FRAME))
+    return mesh
+
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
@@ -122,7 +142,7 @@ def _run(request: dict) -> tuple[Path, dict]:
     if not obj_path.is_file():
         raise RuntimeError(f"InstantMesh did not produce the expected mesh at {obj_path}")
 
-    mesh = trimesh.load(obj_path, force="mesh")
+    mesh = _to_gltf_frame(trimesh.load(obj_path, force="mesh"))
     output_path = output_root / "instantmesh_candidate.glb"
     mesh.export(output_path)
 

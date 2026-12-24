@@ -253,5 +253,9 @@ note = "Cleanup cannot add a part. component_policy none keeps pieces that drop_
 stage = "D8"
 check = "requirement:any"
 cause = "the paint did not carry the color or material"
-operations = ["surface.repaint", "surface.reproject", "surface.retexture", "route.concept"]
+# Reviewer, 6 December: cheapest and most targeted first. recolor_part and exclude_region are offered only with a
+# located anchor for the failed requirement, fill_hidden only when some surface went unseen, retexture only on
+# TRELLIS.2, so leading with them never misfires; route.concept (a new concept) stays last.
+operations = ["surface.recolor_part", "surface.reproject", "surface.repaint", "surface.fill_hidden",
+              "surface.exclude_region", "surface.retexture", "route.concept"]
 evidence = "the painted views"

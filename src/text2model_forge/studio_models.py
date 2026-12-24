@@ -9,6 +9,7 @@ from pydantic import Field, model_validator
 from text2model_forge.paths import source_revision
 
 from .autonomy import AutonomyPolicy
+from .asset_language.program import Program
 from .requirements import Requirement, RequirementResult
 from .run_policy import BudgetPolicy, OptimizerPolicy
 from .schemas import StrictModel
@@ -214,6 +215,13 @@ def validate_stage_overrides(overrides: dict[str, Any] | None) -> None:
     facing = overrides.get("reference_facing", 0.35)
     if not isinstance(facing, (int, float)) or isinstance(facing, bool) or not 0.35 <= facing <= 0.85:
         raise ValueError("reference_facing must be between 0.35 and 0.85")
+    if not isinstance(overrides.get("surface_reuse_paint", False), bool):
+        raise ValueError("surface_reuse_paint must be true or false")
+    from .surface_edits import requested as _surface_edits
+    try:
+        _surface_edits(overrides)   # surface_recolor / surface_exclude / surface_fill_hidden (D8 repairs, N.4)
+    except ValueError as error:
+        raise ValueError(f"surface repair overrides are malformed: {error}") from error
     component_policy = overrides.get("component_policy")
     if component_policy is not None and component_policy not in ("auto", "none", "drop_fragments", "keep_largest"):
         raise ValueError("the 'component_policy' override must be auto, none, drop_fragments, or keep_largest")
@@ -374,6 +382,10 @@ class StudioRun(StrictModel):
     delivery_mode: Literal["auto", "static"] = "auto"
     intended_use: str | None = Field(default=None, max_length=120)
     must_have_features: str | None = Field(default=None, max_length=1000)
+    # Animations asked for in everyday words ("swing the sword twice, then raise the shield and block"): each is read into
+    # ordered actions and made by forge_motion.direct, then baked as an extra action beside idle, walk, attack and death.
+    motion_requests: list[str] = Field(default_factory=list, max_length=8)
+    authored_program: Program | None = None
     title: str = "New Text2Model Forge asset"
     state: Literal[
         "created", "running", "awaiting_review", "blocked", "failed", "completed"
@@ -473,6 +485,8 @@ class StudioRun(StrictModel):
             context.append(f"Intended use: {self.intended_use}")
         if self.must_have_features:
             context.append(f"Must-have features: {self.must_have_features}")
+        if self.authored_program:
+            context.append("Authored performance: " + self.authored_program.model_dump_json())
         if not context:
             return self.description
         return self.description + "\n\n" + "\n".join(context)

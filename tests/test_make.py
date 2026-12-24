@@ -267,3 +267,96 @@ def test_an_exported_report_carries_no_local_paths(tmp_path: Path) -> None:
     assert str(store.workspace) not in text and "Ada" not in text and "/home/newus" not in text
     assert "[workspace]/studio/x.log" in text and "http://127.0.0.1:8188/prompt" in text
 
+
+
+def test_make_can_name_this_runs_geometry_backend_without_touching_other_stage_settings() -> None:
+    base = dict(profile="simple", autonomy=3, optimizer=None, animate=None, intended_use=None, must_have=None)
+    assert "D2" not in (build_overrides(**base).get("stage_parameters") or {})
+    chosen = build_overrides(**base, geometry="trellis2.4b", extra={"stage_parameters": {"D2": {"seed": 5}, "D8": {"denoise": 0.5}}})
+    assert chosen["stage_parameters"] == {"D2": {"seed": 5, "backend": "trellis2.4b", "worker_id": "trellis2.4b"}, "D8": {"denoise": 0.5}, "D9": {"sprites": "off"}}
+    from text2model_forge.cli_make import GEOMETRY_BACKENDS
+    from text2model_forge.stage_optimizer import _ALL_BACKENDS
+
+    assert GEOMETRY_BACKENDS == _ALL_BACKENDS
+
+
+def test_make_can_ask_for_a_learned_rigger_for_this_run() -> None:
+    base = dict(profile="simple", autonomy=3, optimizer=None, animate=None, intended_use=None, must_have=None)
+    assert "D4" not in (build_overrides(**base).get("stage_parameters") or {})
+    both = build_overrides(**base, geometry="trellis2.4b", rig="skintokens")
+    assert both["stage_parameters"] == {"D2": {"backend": "trellis2.4b", "worker_id": "trellis2.4b"}, "D4": {"landmarks": "skintokens"}, "D9": {"sprites": "off"}}
+
+
+def test_make_can_name_a_trained_motion_model_for_this_run() -> None:
+    base = dict(profile="simple", autonomy=3, optimizer=None, animate=None, intended_use=None, must_have=None)
+    got = build_overrides(**base, motion_model="C:/runs/t2", rig="skintokens")
+    assert got["stage_parameters"] == {"D4": {"landmarks": "skintokens"}, "D7": {"motion_model_run": "C:/runs/t2"}, "D9": {"sprites": "off"}}
+    assert "D7" not in (build_overrides(**base).get("stage_parameters") or {})
+
+
+def test_props_apart_makes_each_carried_item_on_its_own_and_lists_its_bone(tmp_path) -> None:
+    """``make --props apart``: the footman's sword and shield are each made as a static asset before he is, and his run
+    gets the list with the bone each rides (Forge's hand_l is the character's right hand)."""
+    from types import SimpleNamespace
+
+    from text2model_forge.make import PROP_ALONE, make_props_apart, prop_brief
+
+    equipment = [SimpleNamespace(equipment_id="arming_sword", category="weapon", side="right", description="An arming sword held in the right hand."),
+                 SimpleNamespace(equipment_id="broad_shield", category="shield", side="left", description="A broad shield strapped to the left forearm."),
+                 SimpleNamespace(equipment_id="steel_helm", category="armor", side="center", description="A steel helm.")]
+    asked = []
+
+    def make_prop(prop_id, brief):
+        asked.append((prop_id, brief))
+        path = tmp_path / f"{prop_id}.glb"
+        path.write_bytes(b"glb")
+        return path
+
+    made = make_props_apart(lambda brief: SimpleNamespace(equipment=equipment), make_prop, "A footman ...", "run-7")
+    assert asked == [("run-7-prop-arming-sword", f"An arming sword, {PROP_ALONE}"), ("run-7-prop-broad-shield", f"A broad shield, {PROP_ALONE}")]
+    assert [(item["bone"], item["mode"]) for item in made] == [("hand_l", "hand"), ("elbow_r", "forearm")]
+    assert made[0]["description"] == "An arming sword held in the right hand."
+    assert prop_brief("A longsword gripped in his left hand") == f"A longsword, {PROP_ALONE}"
+    failed = make_props_apart(lambda brief: SimpleNamespace(equipment=equipment), lambda prop_id, brief: None, "A footman ...", "run-8")
+    assert failed == []                                                 # a prop that was not made is left out, not faked
+
+
+def test_a_prop_made_apart_is_bundled_beside_the_characters_bundle_never_inside_it(tmp_path) -> None:
+    """The first knight made with props apart ran to the end and then lost his bundle: his sword and shield had been
+    bundled inside his own bundle folder, and the bundle writer refuses a folder that already holds files (19 December)."""
+    from text2model_forge.make import prop_folder
+
+    out = tmp_path / "bundles" / "knight"
+    folder = prop_folder(out, tmp_path / "workspace", "knight-prop-longsword")
+    folder.mkdir(parents=True)
+    (folder / "asset.glb").write_bytes(b"glb")
+    assert out not in folder.parents and folder.parent == tmp_path / "bundles" / "knight-props"
+    assert not out.exists() or not any(out.iterdir())                  # what export_bundle requires of its folder
+    assert prop_folder(None, tmp_path / "workspace", "p") == tmp_path / "workspace" / "props" / "p"
+    source = (Path(__file__).resolve().parents[1] / "src/text2model_forge/cli_make.py").read_text(encoding="utf-8")
+    assert "target = prop_folder(args.out, store.workspace, prop_id)" in source
+
+
+def test_a_prop_is_asked_for_in_a_hard_material_of_its_owner_and_never_of_cloth() -> None:
+    """"A round shield" alone was drawn green on the green backdrop (19 December)."""
+    from text2model_forge.make import PROP_ALONE, prop_brief
+
+    assert prop_brief("A round shield strapped to the left arm", ["metal", "leather"]) == f"A round shield of metal, {PROP_ALONE}"
+    assert prop_brief("A wooden bow held in the left hand", ["cloth", "metal"]) == f"A wooden bow, {PROP_ALONE}"
+    assert prop_brief("A bow held in the left hand", ["cloth", "leather"]) == f"A bow, {PROP_ALONE}"
+    assert prop_brief("An iron mace", ["steel"]) == f"An iron mace, {PROP_ALONE}"
+
+
+def test_props_use_the_machines_default_generator_whatever_the_character_uses(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from text2model_forge import settings
+    from text2model_forge.cli_make import _prop_backend
+
+    args = SimpleNamespace(profile="advanced", prop_geometry=None, geometry="trellis2.4b")
+    config = {"stages.D2.prop_backend": ""}
+    monkeypatch.setattr(settings, "resolve_settings", lambda profile: config)
+    assert _prop_backend(args) is None
+    config["stages.D2.prop_backend"] = "instantmesh.large"
+    assert _prop_backend(args) == "instantmesh.large"
+    args.prop_geometry = "hunyuan3d"
+    assert _prop_backend(args) == "hunyuan3d"

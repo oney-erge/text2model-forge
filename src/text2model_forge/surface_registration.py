@@ -19,6 +19,10 @@ class ReferenceRegistration:
     agreement: Image.Image
     scale: float
     offset: tuple[int, int]
+    # The reference's subject box (pixels) and size: with scale and offset they carry a concept box into the
+    # registered image (surface edits, N.4 item 5).
+    crop_box: tuple[int, int, int, int] = (0, 0, 0, 0)
+    source_size: tuple[int, int] = (0, 0)
 
 
 def _lab(rgb: np.ndarray) -> np.ndarray:
@@ -132,4 +136,5 @@ def register_reference(reference: Image.Image, views: list[Image.Image], *, flat
     agreement = agreement.filter(ImageFilter.MinFilter(2 * edge_px + 1))
     aligned.putalpha(agreement)
     return ReferenceRegistration(index, float(iou), aligned, agreement, scale * factor,
-                                 (round(x * factor), round(y * factor)))
+                                 (round(x * factor), round(y * factor)), tuple(int(v) for v in bounds),
+                                 tuple(int(v) for v in reference.size))

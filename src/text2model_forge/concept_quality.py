@@ -30,6 +30,10 @@ def _clamp(value: float) -> float:
 # Share of the subject the cut-out may remove. Six green goblins keyed on the green backdrop measured 58-94% (one left
 # only its sword, which was then reconstructed, rigged and approved); 102 sound cut-outs measured at most 20%.
 _MAXIMUM_SUBJECT_KEYED = 0.35
+# Of the subject, at most, coloured like the backdrop. A shield drawn green on a green backdrop kept its whole outline and
+# was made green (59%); every other concept of the exam measures 0.0% (19 December).
+_MAXIMUM_SUBJECT_IN_BACKDROP_COLOUR = 0.30
+_NEAR_BACKDROP = 0.12        # chromaticity distance
 
 
 def crop_to_subject(path: Path, out: Path, *, pad: float = 0.04) -> Path:
@@ -53,6 +57,35 @@ def crop_to_subject(path: Path, out: Path, *, pad: float = 0.04) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     rgba.save(out)
     return out
+
+
+def backdrop_coloured_share(source: Path, cutout: Path, *, key: str | None = None) -> float:
+    """Measure both close chromaticity and strong use of the actual screen key."""
+    with Image.open(source) as picture:
+        small = (max(1, picture.width // 4), max(1, picture.height // 4))
+        rgb = np.asarray(picture.convert("RGB").resize(small, Image.Resampling.BILINEAR), dtype=np.float32)
+    with Image.open(cutout) as cut:
+        alpha = np.asarray(cut.convert("RGBA").getchannel("A").resize(small, Image.Resampling.NEAREST))
+    chroma = rgb / (rgb.sum(axis=-1, keepdims=True) + 1.0)
+    edge = np.concatenate([part.reshape(-1, 3) for part in (chroma[:3], chroma[-3:], chroma[:, :3], chroma[:, -3:])])
+    subject = chroma[alpha > 127]
+    if not len(subject):
+        return 0.0
+    screen = np.median(edge, axis=0)
+    near = np.linalg.norm(subject - screen, axis=1) < _NEAR_BACKDROP
+    # Preserving a sleeve during flood fill does not establish that the
+    # entire subject is safe against that screen. Reject strong key colours
+    # even across differences in saturation, while retaining cream and grey.
+    channels = {"green": ((1,), (0, 2)), "blue": ((2,), (0, 1)), "magenta": ((0, 2), (1,))}
+    if key in channels:
+        high, low = channels[key]
+
+        def dominant(values):
+            return values[..., high].min(axis=-1) - values[..., low].max(axis=-1) > _NEAR_BACKDROP
+
+        if dominant(screen):
+            near |= dominant(subject)
+    return float(near.mean())
 
 
 def keyed_subject_share(source: Path, cutout: Path) -> float:
@@ -105,6 +138,7 @@ def assess_concept_image(
 
     meaningful_alpha = False
     keyed_share = 0.0
+    backdrop_share = 0.0
     span = 0.0
     thin = False
     foreground_fraction = 1.0
@@ -157,6 +191,10 @@ def assess_concept_image(
                 f"the cut-out removed {keyed_share:.0%} of the subject: its colour is too close to the {backdrop} "
                 f"backdrop. Describe it in a colour other than {backdrop}"
             )
+        backdrop_share = backdrop_coloured_share(source, alpha_source, key=backdrop)
+        if backdrop_share > _MAXIMUM_SUBJECT_IN_BACKDROP_COLOUR:
+            reasons.append(
+                f"{backdrop_share:.0%} of the subject is too close to the {backdrop} backdrop. Use another colour.")
         if border_touch_fraction > 0.08:
             reasons.append("foreground touches too much of the image border and may be cropped")
         if center_offset > 0.35:
@@ -178,6 +216,7 @@ def assess_concept_image(
         and border_touch_fraction <= 0.08
         and center_offset <= 0.35
         and keyed_share <= _MAXIMUM_SUBJECT_KEYED
+        and backdrop_share <= _MAXIMUM_SUBJECT_IN_BACKDROP_COLOUR
         and score >= minimum_score
     )
     return ConceptQualityAssessment(
@@ -192,6 +231,7 @@ def assess_concept_image(
             "border_touch_fraction": round(border_touch_fraction, 4),
             "center_offset": round(center_offset, 4),
             "keyed_subject_share": round(keyed_share, 4),
+            "backdrop_coloured_share": round(backdrop_share, 4),
             "contrast_score": round(contrast_score, 4),
             "edge_score": round(edge_score, 4),
             "resolution_score": round(resolution_score, 4),

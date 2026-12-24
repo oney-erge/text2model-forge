@@ -49,6 +49,11 @@ def resource_root() -> Path:
     )
 
 
+def as_written(path: Path) -> bytes:
+    """A file of the forge as it counts for what was made with it. The line endings a checkout gave it are no change."""
+    return path.read_bytes().replace(b"\r\n", b"\n")
+
+
 def source_revision() -> str | None:
     """Return the exact source commit when it can be proved locally.
 

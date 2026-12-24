@@ -48,3 +48,24 @@ def test_instantmesh_composites_owned_rgba_over_white(tmp_path) -> None:
     assert result.size == (10, 10)
     assert result.getpixel((0, 0)) == (255, 255, 255)
     assert result.getpixel((5, 5)) == (10, 20, 30)
+
+
+def test_instantmesh_bodies_leave_upright_facing_front_with_their_sides_kept() -> None:
+    import numpy as np
+    import trimesh
+
+    # A body as run.py writes it: 2 m tall along -z, toes pointing to +x, a pouch on its left at +y.
+    body = trimesh.creation.box(extents=(0.3, 0.6, 2.0))
+    toes = trimesh.creation.box(extents=(0.3, 0.2, 0.1)).apply_translation((0.25, 0.0, 0.95))
+    pouch = trimesh.creation.box(extents=(0.1, 0.1, 0.1)).apply_translation((0.0, 0.35, -0.2))
+    mesh = trimesh.util.concatenate([body, toes, pouch])
+    outward = lambda m: float((m.face_normals * (m.triangles_center - m.centroid)).sum(1).mean())  # noqa: E731
+    assert outward(mesh) > 0
+
+    out = _load_adapter_namespace()["_to_gltf_frame"](mesh)
+    v = np.asarray(out.vertices)
+    assert np.ptp(v, axis=0).argmax() == 1                       # tall along y, glTF's up
+    feet = v[v[:, 1] < v[:, 1].min() + 0.05]
+    assert feet[:, 2].max() > 0.3                                 # the toes point to +z, glTF's front (Blender's -Y)
+    assert v[:, 0].max() > 0.35 and v[:, 0].min() > -0.31          # the pouch is on +x, the left
+    assert outward(out) > 0                                       # the mirror turned the winding with it

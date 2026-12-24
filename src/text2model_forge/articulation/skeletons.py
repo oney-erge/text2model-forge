@@ -20,7 +20,8 @@ import numpy as np
 from .contracts import ArticulationSpec, Joint
 
 LEVELS = ("L1", "L2", "L3")
-FAMILIES = ("humanoid", "quadruped", "dragon", "bird", "serpent", "arthropod", "mechanical")
+FAMILIES = ("humanoid", "quadruped", "dragon", "bird", "serpent", "arthropod", "marine", "kaiju", "floating",
+            "mechanical")
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
 
 
@@ -138,17 +139,21 @@ def _quadruped(level: str, *, tail: int, neck: int, ears: bool = True) -> list[J
         defs += [JointDef("ear_l", "head", "left ear", "head", side="l", level="L2", swing_deg=40),
                  JointDef("ear_r", "head", "right ear", "head", side="r", level="L2", swing_deg=40)]
     defs += _chain("tail", "pelvis", tail, "tail", "tail", swing=30, effector="tail_tip", mass=0.03)
+    # Zigzag leg hinges (reviewer, 5 December, data-curation-plan 11A item 10): a hinge's angle turns the bone below
+    # it backward when positive (about +X for a standing leg). Stifle flexion is positive (the hock moves back and
+    # up), hock and front-elbow flexion negative (the paw folds forward). The ranges were reversed before: 10 degrees
+    # of natural flexion and up to 140 the other way. Values from canine goniometry against the rest pose.
     front = [
         JointDef("front_shoulder", "chest", "{side} front shoulder blade", "front_leg", swing_deg=25, mass=0.02),
         JointDef("front_upper_leg", "front_shoulder_X", "{side} front upper leg", "front_leg", swing_deg=70, mass=0.03),
-        JointDef("front_lower_leg", "front_upper_leg_X", "{side} front elbow and forearm", "front_leg", kind="revolute", hinge="knee", hinge_deg=(-10.0, 140.0), mass=0.015),
+        JointDef("front_lower_leg", "front_upper_leg_X", "{side} front elbow and forearm", "front_leg", kind="revolute", hinge="knee", hinge_deg=(-140.0, 10.0), mass=0.015),
         JointDef("front_foot", "front_lower_leg_X", "{side} front wrist and paw", "front_leg", swing_deg=50, effector="paw", mass=0.005),
         JointDef("front_toe", "front_foot_X", "{side} front toes or claws", "front_leg", level="L2", kind="revolute", hinge="lateral", hinge_deg=(-40.0, 60.0)),
     ]
     back = [
         JointDef("back_thigh", "pelvis", "{side} hind hip and thigh", "back_leg", swing_deg=70, mass=0.04),
-        JointDef("back_calf", "back_thigh_X", "{side} hind knee and shin", "back_leg", kind="revolute", hinge="knee", hinge_deg=(-140.0, 10.0), mass=0.02),
-        JointDef("back_foot", "back_calf_X", "{side} hind hock and foot", "back_leg", kind="revolute", hinge="knee", hinge_deg=(-10.0, 140.0), effector="paw", mass=0.008),
+        JointDef("back_calf", "back_thigh_X", "{side} hind knee and shin", "back_leg", kind="revolute", hinge="knee", hinge_deg=(-20.0, 100.0), mass=0.02),
+        JointDef("back_foot", "back_calf_X", "{side} hind hock and foot", "back_leg", kind="revolute", hinge="knee", hinge_deg=(-95.0, 30.0), effector="paw", mass=0.008),
         JointDef("back_toe", "back_foot_X", "{side} hind toes or claws", "back_leg", level="L2", kind="revolute", hinge="lateral", hinge_deg=(-40.0, 60.0)),
     ]
     for side in ("l", "r"):
@@ -201,8 +206,9 @@ def template(family: str, level: str = "L2", *, tail_segments: int | None = None
         defs += _chain("tail", "pelvis", tail_segments or 2, "tail", "tail feathers", swing=30, effector="tail_tip", mass=0.02)
         leg = [
             JointDef("thigh", "pelvis", "{side} thigh", "leg", swing_deg=60, mass=0.05),
-            JointDef("calf", "thigh_X", "{side} knee and drumstick", "leg", kind="revolute", hinge="knee", hinge_deg=(-140.0, 10.0), mass=0.02),
-            JointDef("foot", "calf_X", "{side} ankle and foot", "leg", kind="revolute", hinge="knee", hinge_deg=(-10.0, 140.0), effector="foot", mass=0.005),
+            # Knee flexion positive, intertarsal flexion negative (a perched bird folds it almost flat); see _quadruped.
+            JointDef("calf", "thigh_X", "{side} knee and drumstick", "leg", kind="revolute", hinge="knee", hinge_deg=(-20.0, 110.0), mass=0.02),
+            JointDef("foot", "calf_X", "{side} ankle and foot", "leg", kind="revolute", hinge="knee", hinge_deg=(-120.0, 30.0), effector="foot", mass=0.005),
             JointDef("toe", "foot_X", "{side} toes", "leg", level="L2", kind="revolute", hinge="lateral", hinge_deg=(-60.0, 60.0)),
         ]
         for side in ("l", "r"):
@@ -233,6 +239,58 @@ def template(family: str, level: str = "L2", *, tail_segments: int | None = None
                                     mass=0.1 / leg_pairs / 4))
             for side in ("l", "r"):
                 defs += _sided(leg, side)
+    elif family == "marine":
+        # A fish or shark: the root sits behind the head, and one body-and-tail chain runs back to the tail fin. It
+        # has the same segments at every level, since the chain is most of the body. Pectoral fins hang from the
+        # first segment; pelvic fins (L2) hang from the middle.
+        count = tail_segments or 8
+        defs = [JointDef("pelvis", None, "body root, behind the head", "spine", mass=0.3),
+                JointDef("head", "pelvis", "head", "head", swing_deg=20, effector="head", mass=0.15),
+                JointDef("jaw", "head", "lower jaw", "head", level="L2", kind="revolute", hinge="lateral", hinge_deg=(0.0, 60.0))]
+        defs += _chain("tail", "pelvis", count, "tail", "body and tail", swing=25, effector="tail_tip", mass=0.55)
+        fins = [JointDef("fin_front", "tail_01", "{side} pectoral fin", "fin", swing_deg=50, mass=0.01),
+                JointDef("fin_front_tip", "fin_front_X", "{side} pectoral fin tip", "fin", level="L2", swing_deg=40),
+                JointDef("fin_back", f"tail_{max(count // 2, 1):02d}", "{side} pelvic fin", "fin", level="L2", swing_deg=40),
+                JointDef("fin_back_tip", "fin_back_X", "{side} pelvic fin tip", "fin", level="L3", swing_deg=30)]
+        for side in ("l", "r"):
+            defs += _sided(fins, side)
+    elif family == "kaiju":
+        # Two legs and a heavy tail (kaiju, lizardfolk, raptor-like monsters; 7 December): the spine leans forward
+        # over the hips and the tail balances it. The legs fold as a bird's do, knee forward and hock back, with a long
+        # foot bone between the hock and the foot that stands on the ground.
+        neck = neck_segments or 2
+        defs = [JointDef("pelvis", None, "hips, root of the body", "spine", mass=0.16),
+                JointDef("spine_01", "pelvis", "lower back", "spine", swing_deg=25, mass=0.1),
+                JointDef("spine_02", "spine_01", "middle back", "spine", swing_deg=25, mass=0.1),
+                JointDef("chest", "spine_02", "upper back and chest", "spine", swing_deg=25, mass=0.12)]
+        defs += _chain("neck", "chest", neck, "neck", "neck", swing=35, mass=0.04)
+        defs += [JointDef("head", f"neck_{neck:02d}", "head", "head", swing_deg=45, effector="head", mass=0.06),
+                 JointDef("jaw", "head", "lower jaw", "head", level="L2", kind="revolute", hinge="lateral",
+                          hinge_deg=(0.0, 50.0))]
+        defs += _chain("tail", "pelvis", tail_segments or (6 if level == "L1" else 8), "tail", "tail", swing=30,
+                       effector="tail_tip", mass=0.2)
+        arm = [JointDef("clavicle", "chest", "{side} shoulder", "arm", swing_deg=20, mass=0.01),
+               JointDef("upper_arm", "clavicle_X", "{side} upper arm", "arm", swing_deg=100, twist_deg=(-70, 70), mass=0.02),
+               JointDef("lower_arm", "upper_arm_X", "{side} elbow and forearm", "arm", kind="revolute", hinge="limb",
+                        hinge_deg=(0.0, 150.0), mass=0.01),
+               JointDef("hand", "lower_arm_X", "{side} wrist and claws", "arm", swing_deg=60, effector="hand", mass=0.004)]
+        # Hinge signs as _quadruped's hind leg: knee flexion positive, hock flexion negative.
+        leg = [JointDef("thigh", "pelvis", "{side} hip and thigh", "leg", swing_deg=80, twist_deg=(-35, 35), mass=0.08),
+               JointDef("calf", "thigh_X", "{side} knee and shin", "leg", kind="revolute", hinge="knee",
+                        hinge_deg=(-30.0, 130.0), mass=0.035),
+               JointDef("ankle", "calf_X", "{side} hock and long foot bone", "leg", kind="revolute", hinge="knee",
+                        hinge_deg=(-130.0, 40.0), mass=0.015),
+               JointDef("foot", "ankle_X", "{side} foot", "leg", swing_deg=45, effector="foot", mass=0.008),
+               JointDef("toe", "foot_X", "{side} toes and claws", "leg", level="L2", kind="revolute", hinge="lateral",
+                        hinge_deg=(-40.0, 60.0))]
+        for side in ("l", "r"):
+            defs += _sided(arm, side) + _sided(leg, side)
+    elif family == "floating":
+        # A floating humanoid (djinn, genie, ghost, wraith; 7 December): a humanoid from the hips up, and below the hips a
+        # tail of smoke or cloth instead of legs.
+        defs = [d for d in _humanoid(level) if d.group not in ("leg_l", "leg_r")]
+        defs += _chain("tail", "pelvis", tail_segments or 6, "tail", "lower body of smoke or cloth", swing=35,
+                       effector="tail_tip", mass=0.1)
     else:  # mechanical: a base only; parts are discovered
         defs = [JointDef("base", None, "fixed base of the object", "base", kind="fixed", mass=1.0)]
     rank = _level_rank(level)
@@ -274,6 +332,38 @@ def required_level(request: str) -> str:
 
 
 _PREFIX = re.compile(r"^(mixamorig\d*|def|org|mch|bip0?1|cc_base|valvebiped\.bip01|valvebiped|bone)[_:.\s-]*", re.I)
+
+# Rule 1.1 (no Mixamo data) read from bone names. A "mixamo" substring is not enough: many rigs keep Mixamo's bone names
+# with the prefix stripped and an export suffix added ("Hips_01", "LeftHandThumb4_017"); 2,452 Articulation-XL items in
+# D4 (10 December) and more without the prefix. A rig is Mixamo-type when, after its namespace and trailing export
+# suffixes are stripped, it has the HumanIK core and a name only Mixamo's skeleton adds to it. CMU-skeleton rigs
+# (LHipJoint, LowerBack, LeftFingerBase) share the core but none of those names. HumanIK rigs made by hand with Mixamo's
+# full naming are refused too: the rule errs towards leaving data out.
+_EXPORT_SUFFIX = re.compile(r"(_\d+)+$|_armature$|_cop_rig$|\.\d+$", re.I)
+_HUMANIK_CORE = frozenset({"hips", "leftupleg", "leftforearm"})
+_MIXAMO_ONLY = frozenset({"headtop_end", "lefttoe_end", "righttoe_end", "lefthandmiddle1", "righthandmiddle1",
+                          "lefthandthumb4", "lefthandindex4", "lefteye", "righteye"})
+
+
+def _bare_bone_name(name: str) -> str:
+    name = str(name).split(":")[-1].split("|")[-1]
+    for _ in range(3):
+        name = _EXPORT_SUFFIX.sub("", name)
+    return name.lower()
+
+
+def mixamo_skeleton(names) -> bool:
+    """Whether bone names show a Mixamo rig: the word itself, or Mixamo's own naming with the prefix stripped."""
+    names = [str(n) for n in names]
+    if any("mixamo" in n.lower() for n in names):
+        return True
+    bare = {_bare_bone_name(n) for n in names}
+    if not _HUMANIK_CORE <= bare:
+        return False
+    if bare & _MIXAMO_ONLY:
+        return True
+    return "spine2" in bare and any(b.startswith(("lefthandthumb", "lefthandindex")) for b in bare)
+
 
 _BONE_RULES: list[tuple[re.Pattern, str, bool]] = [
     (re.compile(r"hips?|pelvis|root_?hip", re.I), "pelvis", False),

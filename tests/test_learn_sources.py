@@ -3,7 +3,7 @@ from text2model_forge.learn.sources import SOURCES
 
 def test_d1_sources_are_registered_with_their_terms():
     objaverse = SOURCES["uniml3d-objaverse"]
-    assert objaverse.location == "C:/Users/oneye/t2mf-native/data/uniml3d/features/objaverse/"
+    assert objaverse.location.endswith("/t2mf-native/data/uniml3d/features/objaverse/")
     assert "Objaverse-XL per object" in objaverse.licence
     assert "ODC-BY 1.0" in objaverse.licence
     assert "category == bipedal" in objaverse.notes
@@ -40,3 +40,22 @@ def test_d1_sources_are_registered_with_their_terms():
     assert quaternius.use == "excluded"
     assert quaternius.evaluation_only
     assert "never enters training" in quaternius.notes
+
+
+def test_excluded_uniml3d_subsets_cannot_be_read(tmp_path):
+    # Rule 1.1: the reader takes the objaverse subset only and refuses the excluded ones outright.
+    import pytest
+
+    from text2model_forge.learn.records import iter_uniml3d
+
+    for subset in ("mixamo", "truebones"):
+        with pytest.raises(ValueError, match="excluded"):
+            list(iter_uniml3d(tmp_path, ("objaverse", subset)))
+    assert list(iter_uniml3d(tmp_path)) == []  # the default reads objaverse only (absent here)
+
+
+def test_mixamo_rigs_are_always_skipped():
+    from text2model_forge.learn.anatomy_data import is_mixamo_rig
+
+    assert is_mixamo_rig({"joint_names": ["mixamorig:Hips"]})
+    assert not is_mixamo_rig({"joint_names": ["Hips", "Bip001_Pelvis001"]})

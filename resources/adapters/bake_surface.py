@@ -49,6 +49,8 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--reference-image", type=Path, help="Approved concept cutout for surface appearance.")
+    parser.add_argument("--source-colors", type=Path,
+                        help="The generated geometry (GLB): its vertex colours become the paint's base coat.")
     parser.add_argument("--reference-flatten", choices=["palette", "none"], default="palette")
     parser.add_argument("--reference-edge-px", type=int, choices=range(3, 13), default=3)
     parser.add_argument("--reference-facing", type=float, default=0.35)
@@ -65,6 +67,8 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--steps", type=int, help="sampler steps (default: what suits the checkpoint)")
     parser.add_argument("--timeout-seconds", type=float, default=1200.0)
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--surface-edits", type=Path,
+                        help="JSON of bounded repairs applied at projection (surface_edit_ops.py); the paint is reused")
     return parser.parse_args(argv)
 
 
@@ -176,8 +180,9 @@ def _config(
             "extra_views": ABOVE_VIEWS if animated else ABOVE_VIEWS + UNDERSIDE_VIEWS,
             "view_size": 512,
             "view_scale": view_scale,
-            # Static assets are framed from their own bounds (the spec's metres are not the mesh's units).
-            "view_fit": None if animated else "bounds",
+            # Every asset is framed from its own bounds (the spec's metres are not the mesh's units): a static one at rest,
+            # an animated one in the pose it is painted in.
+            "view_fit": "posed" if animated else "bounds",
             "view_elevation": 14.0,
             "view_target_height": 0.0,
             "bake_resolution": 1024,
@@ -239,6 +244,15 @@ def _run_blender(command: list[str], *, work: Path) -> None:
 # whole-frame mean (limit 2.0) shrank with the object's share of the frame, so a thin sword that changed the most per
 # pixel (23) read 1.75 and failed.
 MINIMUM_PAINT_DELTA = 8.0
+
+
+def _baseline_has_source_colours(report_path: Path) -> bool:
+    """The baseline step carried the generated mesh's colours onto the body (``prepare_semantic_surface_baseline``)."""
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (report.get("source_colours") or {}).get("status") == "transferred"
 
 
 def _difference(first: Image.Image, second: Image.Image) -> float:
@@ -338,9 +352,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if baseline.is_file() and baseline_report.is_file():
         prior_baseline = json.loads(baseline_report.read_text(encoding="utf-8"))
         expected_spec_hash = _sha256(args.asset_spec.resolve()) if args.asset_spec is not None else None
+        expected_colours = _sha256(args.source_colors.resolve()) if getattr(args, "source_colors", None) is not None else None
         regenerate_baseline = (
             prior_baseline.get("source_sha256") != _sha256(master)
             or prior_baseline.get("asset_spec_sha256") != expected_spec_hash
+            or prior_baseline.get("source_colours_sha256") != expected_colours
         )
     if regenerate_baseline:
         baseline_command = [
@@ -361,6 +377,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         ]
         if args.asset_spec is not None:
             baseline_command.extend(["--asset-spec", str(args.asset_spec.resolve())])
+        if getattr(args, "source_colors", None) is not None:
+            baseline_command.extend(["--source-colors", str(args.source_colors.resolve())])
         with trace.span("surface", "semantic_baseline"):
             _run_blender(baseline_command, work=output)
         for stale_anchor in (output / "anchors").glob("text2model_*_surface.anchor*.png"):
@@ -431,12 +449,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             str(baked),
             "--report",
             str(projection_report_path),
+            *(["--surface-edits", str(args.surface_edits.resolve())] if args.surface_edits else []),
         ],
         work=output,
     )
     trace.record("surface", "vertex_projection", time.perf_counter() - projection_started)
     projection_report = json.loads(projection_report_path.read_text(encoding="utf-8"))
     provenance["final_surface_method"] = projection_report["method"]
+    if args.surface_edits:
+        provenance["surface_edits_sha256"] = _sha256(args.surface_edits)
     provenance["projection_report"] = str(projection_report_path)
     provenance["baked_sha256"] = _sha256(baked)
     _write_json(output / "surface_provenance.json", provenance)
@@ -489,7 +510,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             }
         )
     rejected_atlases = [record["object"] for record in atlas_records if not record["production_eligible"]]
-    if image_metrics["mean_absolute_paint_delta"] < MINIMUM_PAINT_DELTA:
+    # A paint that changes little failed a body whose base coat was a guess. A base coat taken from the generated mesh's own
+    # colours is already the approved concept's: a light paint over it is the intended result, not a paint that did nothing.
+    base_is_source = _baseline_has_source_colours(baseline_report)
+    if image_metrics["mean_absolute_paint_delta"] < MINIMUM_PAINT_DELTA and not base_is_source:
         failures.append("paint_did_not_materially_change_surface")
     if image_metrics["maximum_alpha_mismatch_pixels"] != 0:
         failures.append("paint_changed_geometry_silhouette")
@@ -502,6 +526,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if not provenance.get("controlnet_sha256"):
         failures.append("controlnet_hash_not_registered")
 
+    image_metrics["base_coat_from_generated_mesh"] = base_is_source
     report = {
         "schema_version": 1,
         "stage": "text2model_surface_master",

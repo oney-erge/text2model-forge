@@ -16,11 +16,17 @@ special case.
 
 Use these durable sources of truth:
 
-- `docs/plan.md` for what is being built next, its targets, and the order of
-  work. It is the only plan; update it instead of writing a new one. **Load it by section header (## headings) — never load the entire file at once.** Only read sections relevant to the current task or milestone order when asked what to build next.
+- `docs/plan.md` for what we want, where we are, and what comes next. It is the only plan, and it stays short enough to
+  read whole (under 300 lines): update it instead of writing a new one, and move finished work out of it.
+- `docs/training-log.md` for every training run, its numbers and its decision. Add each new run there, newest first.
+- `docs/design/static-pipeline.md` and `docs/design/characters-and-motion.md` for designs and their evidence. Code
+  comments that cite "plan §…" mean these files. They are long: **load them by section header, never whole.**
 - `docs/data-curation-plan.md`, the companion to `docs/plan.md`, for preparing training data: sources, licences,
   conversion, visual review by the data-preparation AI, owner review boards and the data contracts training reads.
   `docs/plan.md` points to it and covers training.
+- `docs/dataset-survey.md` with `resources/registry/datasets.json` for which training datasets exist and which
+  we may train on (licence verdicts, legal background). Refresh it with
+  `python -m text2model_forge.learn.dataset_survey all`; change verdicts in the registry, never in the tables.
 - `README.md` for the pipeline overview, configuration, and human-control
   actions.
 - `docs/pipeline.md` for Studio stages and their relationship to worker protocol IDs. Preserve serialized `AssetStage` values for existing requests and artifacts.
@@ -39,6 +45,8 @@ Use these durable sources of truth:
 python -m venv .venv
 .venv\Scripts\pip install -e ".[dev]"
 python -m pytest tests -q
+python scripts/run_tests.py             # the same tests in several processes
+python scripts/run_tests.py --changed   # only those a change can reach, while you work
 python -m text2model_forge demo --workspace C:/Text2ModelForgeRuns/demo
 python -m text2model_forge config show --profile advanced
 python -m text2model_forge studio --workspace C:/Text2ModelForgeRuns --open-browser
@@ -166,9 +174,12 @@ gitignored; copy `machine.example.toml` to get one.
 
 ## Verification
 
-- Any change to `src/text2model_forge/` or `src/text2model_forge/sprites/`: run `pytest tests -q` and
-  `python -m text2model_forge demo --workspace <tmp>`. Both are fast, deterministic,
-  and require no external tools -- there is no excuse to skip them.
+- Any change to `src/text2model_forge/` or `src/text2model_forge/sprites/`: run `pytest tests -q` or
+  `python scripts/run_tests.py`, and `python -m text2model_forge demo --workspace <tmp>`. They are deterministic
+  and require no external tools -- there is no excuse to skip them. `--changed` follows imports and is not
+  enough on its own.
+- A test that waits for a thread or a process takes its time limit from `tests/patience.py`, so a busy machine
+  does not fail it.
 - Test order is randomized (`pytest-randomly`). A failure prints its seed;
   reproduce with `--randomly-seed=N`. Do not "fix" an order-dependent
   failure by pinning the order -- it is a real shared-state bug. The one
@@ -206,7 +217,50 @@ gitignored; copy `machine.example.toml` to get one.
 - AI-pipeline structure: one coordinator writes. The local model works in narrow roles (observer, planner,
   supervisor). Each role gets its context from one shared run record, built by code to a token budget. Behaviour
   that must always happen is a hook in code, not an instruction in a prompt. Repairs are typed skills that code
-  validates, applies and re-measures (`docs/plan.md`, "Next").
+  validates, applies and re-measures (`docs/design/static-pipeline.md`, "Next: paint").
+
+## Progress Reports (owner's format)
+
+When the owner asks for progress, and at every milestone of a GPU or data programme, report in this order. Use plain
+words, exact numbers and one table each.
+
+0. **"Where are we?" means the overview, not the runs** (owner, 12 December). Give one row per model or release: *status*,
+   *score against its bar*, *can do*, *cannot do*, *next step*, *what it needs* (GPU hours, agent work, the owner). Run
+   names, phases and timelines come after it, or not at all.
+1. **Verdict first.** One or two sentences: where things stand and whether the current line was met.
+2. **Timeline table.** What happened at what time, then what runs next and when it ends. Columns: *time*, *step*,
+   *result* (numbers), *verdict*.
+3. **Results table.** For model runs, compare every run against the same reference on the same exam. For example,
+   frozen cases out of 52, unseen rigs and performances as pass · fail, and character scores. Mark the best result.
+4. **Next steps table.** Columns: *step*, *GPU time*, *ends at*, *what we gain*, *plan item*. The plan item is the
+   `docs/plan.md` work order it serves (W1–W8). A step outside the plan says so, with its reason.
+5. **GPU budget.** Hours used, hours left in the plan's budget, and the estimated time to complete.
+6. **Corrections and open items.** Name wrong earlier claims plainly ("my diagnosis was wrong"). List what waits on
+   the owner, with a link.
+
+Quote a model's typical score, never the best of several runs: the same recipe moves by 3–4 cases of 52 by chance.
+Say which sentences, rigs and performers were new to the model, because a score on training wording says little.
+
+Keep the GPU busy back to back, or stop at the time the owner names. Never leave it idle without saying why and for
+how long. Compare a pilot only with the same recipe run to the same length. Run one GPU job at a time, and never
+force-stop a running GPU job; stop at a safe point.
+
+## Who Does What (development agents)
+
+Three kinds of agent work on this repository. Work goes to the cheapest one that can do it safely. The test: a step
+that **changes a number other steps depend on** is reviewer work. That covers a definition, threshold, reader,
+label rule, family, split rule or licence call. Code written to a written spec is builder work. Running a written
+runbook many times is volume work. Find which kind you are, and stop at your limit.
+
+| Role | Who | Does | Never |
+| --- | --- | --- | --- |
+| **Reviewer and planner** | a strong model (Claude Opus) | plans and gates in `docs/plan.md` and `docs/data-curation-plan.md`; the reviewer pass (`data-curation-plan.md` 6A) on every dataset; new readers and coordinate maths; measurement definitions; licence calls; label and family design; training design and diagnosis; result reports; final review of shared code before a commit | skip the pictures: every verdict on motion or meshes comes with rendered evidence |
+| **Builder** | a mid model (Claude Sonnet) | features to a written spec, with tests; boards, renderers and results pages; refactors; running training recipes and collecting exams; CI, lint and docs consistency | change a definition, threshold, label rule or reader on its own judgement; it proposes, the reviewer decides |
+| **Data worker** | the local data-preparation model (Qwen with vision, through Kilo) | the runbooks of `data-curation-plan.md`: downloads, provenance, conversion, gates, windows, verify, captions and paraphrases, visual review of every card, boards, reports from files, applying the owner's decisions, tidying; running the D6 generate-and-judge loop (11A), which calls local models as generator and judge by the owner's decision of 5 December | change readers, `src/`, `resources/training/`, thresholds, label tables, families or split rules, or the D6 schema, rubric and budgets; move a dataset past `ready_for_review`; work around a failed or impossible check. It stops and reports (rules 1.9–1.15) |
+
+The product's own local judge (`qwen3.5:9b` in Studio) is not one of these agents. Datasets move: the data worker
+takes a dataset to `ready_for_review`, the reviewer to `ready_for_owner_review`, and the owner's decisions to
+`ready_for_training` (`data-curation-plan.md` section 6).
 
 ## Git and Safety
 

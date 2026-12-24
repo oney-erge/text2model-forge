@@ -193,6 +193,24 @@ def test_cloth_solver_holds_rest_without_gravity_and_tethers_limit_sag(warrior):
     assert np.allclose(result[:, body.pinned], body.rest[body.pinned], atol=1e-9)
 
 
+def test_surface_projector_does_not_move_pins(warrior):
+    spec, v, f = warrior["spec"], warrior["vertices"], warrior["faces"]
+    world = rest_world(spec)
+    body = build_soft_body("cape", spec.parts[1].behaviour, v, f, warrior["part_masks"]["cape"],
+                           warrior["pin_masks"]["cape"], spec, world)
+    clip = clip_world(spec, MotionClip.rest(spec, frames=3))
+    bound = float(body.rest[:, 1].min())
+
+    def project(position, free, frame, fraction):
+        position[free, 1] = np.maximum(position[free, 1], bound)
+        return position
+
+    result = simulate_soft_bodies([body], clip, world, 30.0, settle_seconds=0.05,
+                                  surface_projectors={"cape": project})["cape"]
+    assert np.all(result[:, ~body.pinned, 1] >= bound)
+    assert np.allclose(result[:, body.pinned], body.rest[body.pinned], atol=1e-9)
+
+
 def test_greedy_colouring_is_proper():
     pairs = np.array([[0, 1], [1, 2], [2, 0], [2, 3]])
     colours = colour_pairs(pairs, 4)
@@ -322,3 +340,88 @@ def test_voxel_weights_do_not_leak_between_legs(warrior):
     names = [j.joint_id for j in spec.joints]
     left_shin = (v[:, 0] > 0.08) & (v[:, 2] < 0.45) & (v[:, 2] > 0.15)
     assert weights[left_shin][:, names.index("calf_r")].max() < 0.05
+
+
+def test_import_reads_sides_from_the_body_not_the_names() -> None:
+    # Reviewer, 5 December: Forge's short-biped rig names its -X limbs "_l" while it faces -Y.
+    from text2model_forge.articulation.blend_import import anatomical_sides
+    from text2model_forge.articulation.contracts import Joint
+
+    def joints(names_and_x):
+        return [Joint(joint_id=name, parent_id=None if n == 0 else "hips", translation=(0.0, 0.0, 0.0),
+                      rotation_xyzw=(0.0, 0.0, 0.0, 1.0), semantic=semantic, kind="ball", confidence=0.8,
+                      side=semantic[-1] if semantic[-2:] in ("_l", "_r") else None)
+                for n, (name, semantic, _) in enumerate(names_and_x)]
+
+    rig = [("hips", "pelvis", 0.0), ("hip_l", "thigh_l", -0.1), ("hip_r", "thigh_r", 0.1),
+           ("wrist_l", "hand_l", -0.3), ("wrist_r", "hand_r", 0.3)]
+    heads = np.array([[x, 0.0, 1.0] for _, _, x in rig])
+    fixed, swapped = anatomical_sides(joints(rig), heads, np.array([0.0, -1.0, 0.0]))
+    assert swapped and {j.joint_id: j.semantic for j in fixed}["hip_l"] == "thigh_r"
+    assert {j.joint_id: j.side for j in fixed}["wrist_l"] == "r" and fixed[0].semantic == "pelvis"
+    # The same rig facing +Y is anatomical as named: nothing changes.
+    same, swapped = anatomical_sides(joints(rig), heads, np.array([0.0, 1.0, 0.0]))
+    assert not swapped and [j.semantic for j in same] == [s for _, s, _ in rig]
+
+
+def _helper_root_export(tmp_path):
+    """A 3-bone body plus a 2-bone IK controller chain that is its own root (as in Quaternius's animal rigs)."""
+    import json as _json
+
+    names = ["Body", "Back", "Head", "IKFoot", "FootTip"]
+    parents = [-1, 0, 1, -1, 3]
+    heads = np.array([[0, 0, 1.0], [0, 0, 1.3], [0, 0, 1.6], [0.5, 0, 0.1], [0.5, 0, 0.0]])
+    tails = heads + np.array([0, 0, 0.3])
+    rest = np.tile(np.eye(4), (5, 1, 1))
+    rest[:, :3, 3] = heads
+    weights = np.zeros((4, 5))
+    weights[0, 0], weights[1, 1], weights[2, 2], weights[3, 3] = 1.0, 1.0, 1.0, 1.0      # the last vertex follows the controller
+    poses = np.tile(rest, (6, 1, 1, 1))
+    poses[:, 3, 2, 3] += np.linspace(0, 0.2, 6)                 # the controller lifts; the main chain is baked and still
+    path = tmp_path / "animal.npz"
+    np.savez(path, vertices=np.zeros((4, 3)), faces=np.zeros((0, 3), dtype=int), bone_names=np.array(names),
+             bone_parents=np.array(parents), bone_heads=heads, bone_tails=tails, bone_rest=rest, bone_deform=np.ones(5, bool),
+             weights=weights, fps=np.array(24.0), action_0=poses)
+    path.with_suffix(".json").write_text(_json.dumps({"actions": [{"key": "action_0", "name": "Walk"}]}), encoding="utf-8")
+    return path
+
+
+def test_unweighted_helper_bones_under_the_root_are_dropped(tmp_path):
+    # Quaternius's animals keep IK pole targets under the main root; no vertex follows them and they swing below the
+    # floor (board review, 9 December: they made 115 of 152 animal takes fail "below_ground").
+    import json as _json
+
+    from text2model_forge.articulation.blend_import import load_export
+
+    names = ["Body", "Back", "Head", "PoleTarget"]
+    parents = [-1, 0, 1, 0]
+    heads = np.array([[0, 0, 1.0], [0, 0, 1.3], [0, 0, 1.6], [0.5, 0, -0.2]])
+    rest = np.tile(np.eye(4), (4, 1, 1))
+    rest[:, :3, 3] = heads
+    weights = np.zeros((3, 4))
+    weights[0, 1], weights[1, 2], weights[2, 1] = 1.0, 1.0, 1.0          # Body and PoleTarget carry no skin
+    path = tmp_path / "animal.npz"
+    np.savez(path, vertices=np.zeros((3, 3)), faces=np.zeros((0, 3), dtype=int), bone_names=np.array(names),
+             bone_parents=np.array(parents), bone_heads=heads, bone_tails=heads + [0, 0, 0.3], bone_rest=rest,
+             bone_deform=np.ones(4, bool), weights=weights, fps=np.array(24.0), action_0=np.tile(rest, (4, 1, 1, 1)))
+    path.with_suffix(".json").write_text(_json.dumps({"actions": [{"key": "action_0", "name": "Walk"}]}), encoding="utf-8")
+    assert [j.joint_id for j in load_export(path, family="quadruped")["spec"].joints] == names     # kept by default
+    out = load_export(path, family="quadruped", drop_unweighted_leaves=True)
+    # The pole target goes; then the skinless "Body" root has one child left, which becomes the root.
+    assert [j.joint_id for j in out["spec"].joints] == ["Back", "Head"]
+    assert out["spec"].joints[0].parent_id is None
+    assert out["clips"]["Walk"].rotations.shape[1] == 2 and out["weights"].shape == (3, 2)
+
+
+def test_main_root_only_keeps_the_baked_chain_and_folds_controller_weights(tmp_path):
+    from text2model_forge.articulation.blend_import import load_export
+
+    path = _helper_root_export(tmp_path)
+    with pytest.raises(ValidationError):                         # by default a second root is still refused
+        load_export(path, family="quadruped")
+    out = load_export(path, family="quadruped", main_root_only=True)
+    assert [j.joint_id for j in out["spec"].joints] == ["Body", "Back", "Head"]
+    assert out["clips"]["Walk"].rotations.shape[1] == 3
+    assert out["weights"].shape == (4, 3)
+    assert np.allclose(out["weights"].sum(axis=1), 1.0)           # no vertex is left without a bone
+    assert out["weights"][3, 0] == 1.0                            # the controller's vertex went to the nearest kept bone (Body)

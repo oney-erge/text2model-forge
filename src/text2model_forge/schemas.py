@@ -98,11 +98,16 @@ class GpuMemoryEnvelope(StrictModel):
     qualification_id: str | None = None
     cpu_compute_allowed: bool = False
     notes: str = ""
+    # A worker that keeps only part of its model on the card at a time can run in less than its peak, more slowly.
+    # From this much up it holds itself to whatever bound it is admitted for. None: it needs its peak.
+    least_bound_gb: float | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def measured_has_evidence(self) -> "GpuMemoryEnvelope":
         if self.status == "measured" and not self.qualification_id:
             raise ValueError("a measured GPU memory envelope requires qualification_id")
+        if self.least_bound_gb is not None and self.least_bound_gb > self.peak_vram_gb:
+            raise ValueError("least_bound_gb cannot be more than peak_vram_gb")
         return self
 
 
@@ -138,6 +143,7 @@ class WorkerManifest(StrictModel):
     health_url: str | None = None
     license_gate: ReleaseEligibility
     blockers: list[str] = Field(default_factory=list)
+    sessions: bool = Field(default=False, description="Takes several --request and --response pairs in one process")
 
 
 class WorkerBinding(StrictModel):
@@ -160,6 +166,8 @@ class Text2ModelLocalConfig(StrictModel):
     studio_defaults: dict[str, Any] = Field(default_factory=dict)
     # Per-stage counterpart of studio_defaults; see settings.resolve_settings.
     stage_defaults: dict[str, Any] = Field(default_factory=dict)
+    # The same for the tables of the asset language, such as [asset_defaults.sculpt].
+    asset_defaults: dict[str, Any] = Field(default_factory=dict)
 
 
 class ExternalWorkerRequest(StrictModel):
@@ -404,6 +412,7 @@ class WorkerJob(StrictModel):
     timeout_seconds: float = Field(default=300, gt=0)
     exclusive_gpu: bool = False
     gpu_memory_gb: float | None = Field(default=None, gt=0)
+    gpu_least_bound_gb: float | None = Field(default=None, gt=0)
     gpu_safety_margin_gb: float = Field(default=0.75, ge=0)
     require_gpu_measurement: bool = False
     device_policy: Literal["prefer_gpu", "gpu_compute_only", "strict_device_only"] = "prefer_gpu"
@@ -427,6 +436,7 @@ class WorkerResult(StrictModel):
     gpu_peak_used_gb: float | None = Field(default=None, ge=0)
     gpu_admission_required_gb: float | None = Field(default=None, ge=0)
     gpu_admission_free_gb: float | None = Field(default=None, ge=0)
+    gpu_bound_gb: float | None = Field(default=None, gt=0)
 
 
 class PolicyDecision(StrictModel):

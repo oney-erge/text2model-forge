@@ -472,7 +472,7 @@ def test_color_shares_ignore_the_background(tmp_path: Path) -> None:
 
 def test_requirement_failures_map_to_repairs_by_kind() -> None:
     assert [lever.operations[0] for lever in repair.levers_for("D1", "req_part_shield")] == ["concept.emphasize"]
-    assert repair.levers_for("D8", "req_color_cape_blue")[0].operations[0] == "surface.repaint"
+    assert repair.levers_for("D8", "req_color_cape_blue")[0].operations[0] == "surface.recolor_part"  # reviewer, 6 Dec
     assert repair.levers_for("D1", "count_leg")[0].operations[0] == "concept.reseed"
     assert repair.levers_for("D2", "supports")[0].operations[0] == "route.concept"
 
@@ -609,3 +609,100 @@ def test_surface_wear_never_blocks_a_candidate() -> None:
     assert by_subject["seat"].kind == "style" and by_subject["seat"].severity == "minor"
     assert not by_subject["seat"].applies_to("D2")
     assert by_subject["drawer"].kind == "state" and by_subject["drawer"].severity == "major"
+
+
+def test_a_dwarf_with_a_two_handed_axe_is_not_asked_for_two_axes_a_walk_style_or_an_a_pose():
+    """Live W6b, 16 December: this checklist sent a finished, moving dwarf back to its concept ("only one axe is present",
+    "the asset is static, not an animation") and judged "relaxed A-pose" on a character that walks."""
+    brief = ("A stocky dwarf warrior with a long braided beard, a horned helmet and a two-handed axe, standing upright in a "
+             "relaxed A-pose with arms out from the body, whole body visible.")
+    requirements, dropped = build_requirements(brief, [
+        extracted("long braided beard", "part", "beard", "long braided"),
+        extracted("horned helmet", "part", "helmet", "horned"),
+        ExtractedRequirement(source="two-handed axe", kind="count", subject="axe", value="two-handed", count=2, side="none"),
+        extracted("standing upright", "part", "creature"),
+        extracted("Animation clips required: idle", "style", "creature", "idle animation"),
+        extracted("walk", "style", "creature", "walk animation"),
+        extracted("standing upright", "style", "creature", "upright creature"),
+        extracted("relaxed A-pose", "style", "creature", "relaxed a-pose creature"),
+        extracted("whole body visible", "style", "creature", "whole body visible creature"),
+    ], figure=True, title="Dwarf Warrior", must_have="Animation clips required: idle, walk.")
+    kept = {(item.kind, item.subject) for item in requirements if item.origin != "system"}
+    assert kept == {("part", "beard"), ("part", "helmet"), ("part", "axe")}
+    assert not any(item.kind == "count" for item in requirements)
+    assert sum("motion belongs" in item for item in dropped) == 2 and sum("about the picture" in item for item in dropped) == 4
+    assert any("describes the axe" in item for item in dropped)
+
+
+def test_a_number_joined_to_another_word_counts_nothing_and_a_legged_stool_still_counts_legs():
+    from text2model_forge.asset_judge import requested_counts
+
+    assert requested_counts("a three-legged stool") == {"leg": 3}
+    assert requested_counts("a two-handed blade") == {}
+    assert requested_counts("a knight with two blades and a four-wheeled cart") == {"blade": 2, "wheel": 4}
+    assert requested_counts("a two-bladed axe") == {"blade": 2}
+
+
+def test_a_garment_is_judged_where_its_surface_shows_and_a_quality_is_not_a_part():
+    """Live, 17 December: 'has a red robe' asked on the bare grey shape sent a mage's good mesh back to its concept, and
+    'realistic proportions' became the part 'has a proportion'."""
+    brief = "A woman mage in a long red robe with short dark hair, realistic proportions, holding a wooden staff."
+    requirements, dropped = build_requirements(brief, [
+        extracted("long red robe", "part", "robe", "red"),
+        extracted("short dark hair", "part", "hair", "dark"),
+        extracted("wooden staff", "part", "staff", "wooden"),
+        extracted("realistic proportions", "part", "proportion"),
+        extracted("realistic proportions", "style", "proportion", "realistic"),
+    ], figure=True, title="Mage")
+    by = {item.subject: item for item in requirements if item.kind == "part"}       # the staff also has a material row
+    assert "proportion" not in by
+    assert any("a quality of the whole" in item for item in dropped)
+    for worn in ("robe", "hair"):
+        assert [stage for stage in ("D1", "D2", "D3", "D8", "D10") if by[worn].applies_to(stage)] == ["D1", "D8", "D10"]
+    elf, _ = build_requirements("A slender elf ranger in a green hooded cloak and leather armour, with a horned helmet.", [
+        extracted("leather armour", "part", "leather armour"), extracted("horned helmet", "part", "helmet", "horned")], figure=True, title="Elf")
+    stages = {item.subject: [s for s in ("D2", "D3", "D8") if item.applies_to(s)] for item in elf if item.kind == "part"}
+    assert stages["leather armour"] == ["D8"] and stages["helmet"] == ["D2", "D3"]            # a helmet has a silhouette
+    assert [stage for stage in ("D1", "D2", "D3", "D8", "D10") if by["staff"].applies_to(stage)] == ["D1", "D2", "D3", "D10"]   # a held thing has a shape
+
+
+def test_what_a_character_is_does_not_become_what_it_is_made_of():
+    """Live, 18 December: 'A tall human knight in plate armour' gave 'the character is made of human'; the paint stage
+    failed it twice and shipped the knight with the check unmet. Plate is a material and stays."""
+    brief = "A tall human knight in plate armour holding a longsword."
+    requirements, dropped = build_requirements(brief, [
+        extracted("human knight", "material", "character", "human"),
+        extracted("plate armour", "material", "armour", "steel"),
+        extracted("longsword", "part", "longsword"),
+    ], figure=True, title="Knight")
+    materials = {item.value for item in requirements if item.kind == "material"}
+    assert "human" not in materials and "steel" in materials
+    assert any("a kind of being, not a material" in item for item in dropped)
+
+
+def test_empty_hands_are_the_pose_and_bare_arms_are_uncovered_not_missing():
+    """Live, 19 December: a barbarian 'with bare arms ... empty hands' got 'the barbarian is empty' and 'absent arm'; the
+    final review sent him back to his concept twice because the asset has arms, and he took 20 minutes."""
+    brief = "A muscular barbarian with bare arms, fur boots and a leather belt, empty hands, standing upright."
+    requirements, dropped = build_requirements(brief, [
+        extracted("bare arms", "absent", "arm"),
+        extracted("fur boots", "part", "boot", "fur"),
+    ], figure=True, title="Barbarian")
+    kinds = {(item.kind, item.subject, item.value) for item in requirements}
+    assert not any(item.kind == "absent" and item.subject == "arm" for item in requirements)
+    assert any(kind in {"state", "style"} and subject == "arm" and "bare" in value for kind, subject, value in kinds)
+    assert not any(item.value == "empty" for item in requirements)
+    assert any("uncovered, not missing" in note for note in dropped)
+    empty, _ = build_requirements("An empty wooden crate with a lid.", [], figure=False, title="Crate")
+    assert any(item.value == "empty" for item in empty)                 # an empty crate is still empty
+
+
+def test_every_figure_is_checked_for_a_head_and_an_object_is_not() -> None:
+    """The barbarian of the third exam pass had no head; the judge approved his concept and he was delivered."""
+    from text2model_forge.requirements import build_requirements
+
+    figure, _ = build_requirements("A barbarian with a long beard.", [], figure=True)
+    head = next(item for item in figure if item.subject == "head")
+    assert head.origin == "system" and head.kind == "part" and head.applies_to("D1") and head.applies_to("D10")
+    barrel, _ = build_requirements("A wooden barrel with three iron bands.", [], figure=False)
+    assert not any(item.subject == "head" for item in barrel)

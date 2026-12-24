@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from patience import PATIENCE
 
 from test_stage_optimizer import ScriptedClient, ScriptedReferee, proposal_payload
 from test_studio import (
@@ -54,7 +55,7 @@ def build(tmp_path: Path, executor, *, qwen=None, worker=None, optimizer_factory
     return store, coordinator, worker
 
 
-def wait_for_completion(store: StudioStore, run_id: str, timeout: float = 15):
+def wait_for_completion(store: StudioStore, run_id: str, timeout: float = PATIENCE):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         run = store.load(run_id)
@@ -64,7 +65,7 @@ def wait_for_completion(store: StudioStore, run_id: str, timeout: float = 15):
     raise AssertionError(f"run did not finish: {store.load(run_id).state} at {store.load(run_id).current_stage}")
 
 
-def wait_for_gate(store: StudioStore, run_id: str, stage_id: str, timeout: float = 10):
+def wait_for_gate(store: StudioStore, run_id: str, stage_id: str, timeout: float = PATIENCE):
     """Wait until the run is parked at `stage_id`'s gate. Gates the AI judge owns are also 'awaiting_review' for an
     instant before it decides, so waiting on the run state alone would return too early."""
     deadline = time.monotonic() + timeout
@@ -174,7 +175,7 @@ def test_the_run_budget_stops_before_the_next_stage(tmp_path: Path) -> None:
         store, coordinator, _ = build(tmp_path, executor)
         store.create("budgeted", CHAIR_DESCRIPTION, {"budgets": {"max_run_minutes": 1e-9}})
         coordinator.submit("budgeted")
-        run = wait_for_completion(store, "budgeted", timeout=8)
+        run = wait_for_completion(store, "budgeted")
     assert run.state == "blocked"
     assert "budget" in run.stage(run.current_stage).message
     assert any("run_budget_exhausted" in line for line in (store.run_root("budgeted") / "events.jsonl").read_text(encoding="utf-8").splitlines())
@@ -247,9 +248,9 @@ def test_a_failed_geometry_attempt_is_retried_with_the_judges_typed_correction(t
         store.create("opt-d2", CHAIR_DESCRIPTION)
         coordinator.submit("opt-d2")
         approve(store, coordinator, "opt-d2", "D1")
-        run = _wait_for_stage_settled(store, "opt-d2", "D2", timeout=10)
+        run = _wait_for_stage_settled(store, "opt-d2", "D2")
         while run.stage("D2").state != "approved":
-            run = _wait_for_stage_settled(store, "opt-d2", "D2", timeout=10)
+            run = _wait_for_stage_settled(store, "opt-d2", "D2")
             time.sleep(0.05)
 
     d2 = run.stage("D2")
@@ -281,7 +282,7 @@ def test_without_a_usable_proposal_the_stage_retries_the_old_way(tmp_path: Path)
         store.create("opt-fallback", CHAIR_DESCRIPTION)
         coordinator.submit("opt-fallback")
         approve(store, coordinator, "opt-fallback", "D1")
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and store.load("opt-fallback").stage("D2").state != "approved":
             time.sleep(0.05)
         run = store.load("opt-fallback")
@@ -317,7 +318,7 @@ def test_a_cleanup_that_fails_its_hard_gate_is_retried_with_a_typed_correction(t
         store.create("opt-d3", CHAIR_DESCRIPTION)
         coordinator.submit("opt-d3")
         approve(store, coordinator, "opt-d3", "D1")
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and store.load("opt-d3").stage("D3").state != "approved":
             time.sleep(0.05)
         run = store.load("opt-d3")
@@ -350,7 +351,7 @@ def test_an_out_of_memory_cleanup_failure_is_left_to_the_existing_retry_path(tmp
         store.create("opt-oom", CHAIR_DESCRIPTION)
         coordinator.submit("opt-oom")
         approve(store, coordinator, "opt-oom", "D1")
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and store.load("opt-oom").stage("D3").state not in {"failed", "approved"}:
             time.sleep(0.05)
     assert client.calls == []
@@ -374,7 +375,7 @@ def test_the_best_attempt_is_kept_and_is_what_cleanup_consumes(tmp_path: Path) -
         store.create("opt-best", CHAIR_DESCRIPTION)
         coordinator.submit("opt-best")
         approve(store, coordinator, "opt-best", "D1")
-        gate = wait_for_gate(store, "opt-best", "D2", timeout=12)
+        gate = wait_for_gate(store, "opt-best", "D2")
         d2 = gate.stage("D2")
         assert d2.iteration == 3 and len(referee.seen) == 4
         assert d2.qwen_reviews[-1].recommended_evidence_id == "d2-i01-diagnostic"  # the best, not the newest
@@ -382,7 +383,7 @@ def test_the_best_attempt_is_kept_and_is_what_cleanup_consumes(tmp_path: Path) -
         assert best.metrics["selectable"] is True
         store.decide("opt-best", "D2", "approve", "Attempt one was the best.", best.evidence_id)
         coordinator.submit("opt-best")
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and store.load("opt-best").stage("D3").state != "approved":
             time.sleep(0.05)
         run = store.load("opt-best")
@@ -433,7 +434,7 @@ def test_the_judge_corrects_a_rejected_gate_with_overrides_at_level_three(tmp_pa
         store, coordinator, _ = build(tmp_path, executor, qwen=Qwen(), optimizer_factory=optimizer_for(tmp_path, client))
         store.create("opt-d1", CHAIR_DESCRIPTION, {"autonomy": {"level": 3}})
         coordinator.submit("opt-d1")
-        run = wait_for_completion(store, "opt-d1", timeout=20)
+        run = wait_for_completion(store, "opt-d1")
 
     d1 = run.stage("D1")
     ai = [(item.decision, item.actor) for item in d1.human_decisions]
@@ -468,7 +469,7 @@ def test_a_decision_that_lands_while_the_drive_loop_is_finishing_is_not_lost(tmp
 
         coordinator._drive = drive  # type: ignore[method-assign]
         assert coordinator.submit("race") is True
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and coordinator.busy("race"):
             time.sleep(0.01)
     assert calls == [0, 1]
@@ -489,7 +490,7 @@ def test_a_submit_during_a_failing_stage_does_not_retry_it(tmp_path: Path) -> No
 
         coordinator._drive = drive  # type: ignore[method-assign]
         coordinator.submit("no-retry")
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and coordinator.busy("no-retry"):
             time.sleep(0.01)
     assert calls == [1]
@@ -517,7 +518,7 @@ def test_a_correction_that_crashes_is_rolled_back_not_fatal_and_is_never_propose
         store.create("opt-crash", CHAIR_DESCRIPTION)
         coordinator.submit("opt-crash")
         approve(store, coordinator, "opt-crash", "D1")
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and store.load("opt-crash").stage("D2").state != "approved":
             time.sleep(0.05)
         run = store.load("opt-crash")
@@ -554,7 +555,7 @@ def test_a_failure_the_correction_did_not_cause_still_fails_the_stage(tmp_path: 
         store.create("not-ours", CHAIR_DESCRIPTION)
         coordinator.submit("not-ours")
         approve(store, coordinator, "not-ours", "D1")
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and store.load("not-ours").stage("D3").state != "failed":
             time.sleep(0.05)
     assert store.load("not-ours").stage("D3").state == "failed"
@@ -582,7 +583,7 @@ def test_a_correction_that_crashes_on_the_last_attempt_keeps_the_best_attempt_at
         store.create("opt-last", CHAIR_DESCRIPTION)
         coordinator.submit("opt-last")
         approve(store, coordinator, "opt-last", "D1")
-        gate = wait_for_gate(store, "opt-last", "D2", timeout=15)
+        gate = wait_for_gate(store, "opt-last", "D2")
     d2 = gate.stage("D2")
     assert d2.iteration == 3 and d2.error is None and d2.gate_required
     assert "failed" in d2.message and "best attempt so far" in d2.message
@@ -609,7 +610,7 @@ def test_a_correction_that_is_denied_gpu_memory_is_rolled_back_not_shrunk_into_n
         store.create("opt-denied", CHAIR_DESCRIPTION)
         coordinator.submit("opt-denied")
         approve(store, coordinator, "opt-denied", "D1")
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and store.load("opt-denied").stage("D2").state != "approved":
             time.sleep(0.05)
         run = store.load("opt-denied")
@@ -653,7 +654,7 @@ def test_a_hard_gate_crash_past_the_stage_limit_keeps_the_best_attempt_for_the_g
         )
         store.create("opt-over", CHAIR_DESCRIPTION, {"autonomy": {"level": 3, "max_ai_rejections": 2}})
         coordinator.submit("opt-over")
-        deadline = time.monotonic() + 25
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and store.load("opt-over").stage("D3").state not in {"approved", "failed"}:
             time.sleep(0.05)
         run = store.load("opt-over")
@@ -742,7 +743,7 @@ def test_corrections_accumulate_until_the_mesh_passes(tmp_path: Path) -> None:
         store.create("both", CHAIR_DESCRIPTION)
         coordinator.submit("both")
         approve(store, coordinator, "both", "D1")
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and store.load("both").stage("D3").state not in {"approved", "failed"}:
             time.sleep(0.05)
         run = store.load("both")

@@ -1,0 +1,28 @@
+asset 1 plate_knight "A knight in plate armour approaches, attacks with a sword, jumps and settles."
+part body skin - - "human knight in plate armour with a closed helmet" reference
+protect body closed_helmet
+protect body closed_torso
+part weapon rigid_held body hand_r sword "steel"
+phase approach walk body 2 1 "Walk forward"
+phase strike swing weapon 1.35 1 "Swing the sword with the right hand"
+phase leap jump body 1.6 1 "Jump and land"
+phase recover wait body 0.65 1 "Hold the landing"
+motion weapon auto
+
+# Keep the visor level and carry the point low.
+track approach body head.pitch deg 0 9 0.74 9 1 7
+track approach weapon aim.pitch deg 0 0 0.2 -6 0.8 -6 1 0
+track approach weapon grip.up arm 0 0 0.13 -0.05 0.78 -0.05 1 0
+
+# Transfer weight toward the lead foot and withdraw the free arm.
+track strike body head.pitch deg 0 7 0.23 0 0.58 2 1 0
+track strike body stance.stagger leg 0 0.48 1 0.48
+track strike body drive.forward leg 0 0 0.30 -0.05 0.56 0.09 0.72 0.06 1 0
+track strike body drive.side leg 0 0 0.30 -0.03 0.56 0.05 0.72 0.04 1 0
+track strike body guard.retract deg 0 -15 0.30 -8 0.60 -25 1 -15
+track strike body guard.flex deg 0 52 0.30 76 0.62 55 1 52
+track strike weapon grip.up arm 0 0 0.30 -0.04 0.50 -0.025 0.68 -0.035 0.84 -0.075 1 0
+track strike weapon aim.pitch deg 0 0 0.24 7 0.42 0 0.55 0 0.73 7 0.82 7 1 0
+track strike weapon grip.forward arm 0 0 0.30 0 0.51 0.01 0.65 0.015 0.79 0 1 0
+
+track leap body jump.height height 0 0.14 1 0.14

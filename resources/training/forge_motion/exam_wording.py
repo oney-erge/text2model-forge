@@ -1,0 +1,126 @@
+"""Score a T2 run on sentences it never trained on, beside the frozen exam's own wording.
+
+The frozen D5 prompts are the training captions' wording ("A person jumps."), so D5 measures motion for a known
+sentence. This exam keeps D5's rigs, actions, rules and seeds and changes only the sentence:
+
+    python -m forge_motion.exam_wording --run RUN [--split dev] [--device cpu] [--rigs RIG ...] [--seeds 1 2 3]
+
+``dev`` sentences may choose between models; ``confirm`` is scored once, on the release candidate. All nine rigs with
+three seeds take minutes on a GPU and hours on a CPU: there, name a few rigs and one seed. Results are saved after each
+rig and action, and a rerun with the same settings continues."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from text2model_forge.articulation.contracts import ArticulationSpec
+
+from .baseline import load_exam_set
+from .exam_rules import score
+from .features import features_to_clip
+from .manifest import data_root
+from .release import _name
+
+
+def wording_cases(exam: dict, wording: dict, split: str, seen: set[str]) -> list[dict]:
+    """One case per frozen rig, action and sentence (the frozen prompt first). A sentence training saw is refused."""
+    cases = []
+    for rig in exam["rigs"]:
+        for action, prompt in sorted(exam["prompts"].get(rig["family"], {}).items()):
+            fresh = wording[split].get(rig["family"], {}).get(action)
+            if not fresh:
+                raise ValueError(f"No {split} sentence for {rig['family']} {action}")
+            leaked = [text for text in fresh if _name(text) in seen or _name(text) == _name(prompt)]
+            if leaked:
+                raise ValueError(f"Training captions or the frozen exam already use: {leaked}")
+            base = {"rig": rig["id"], "family": rig["family"], "action": action}
+            cases += [{**base, "kind": "frozen", "prompt": prompt},
+                      *({**base, "kind": "fresh", "prompt": text} for text in fresh)]
+    return cases
+
+
+def summarise(rows: list[dict], seeds: int) -> dict:
+    """Sentences passing on two of three seeds, by kind and family; and the cases each kind passes."""
+    need = math.ceil(2 * seeds / 3)
+    by_kind: dict = defaultdict(Counter)
+    by_family: dict = defaultdict(Counter)
+    by_action: dict = defaultdict(Counter)
+    for row in rows:
+        passed = row["passes"] >= need
+        by_kind[row["kind"]].update(passed=passed, sentences=1)
+        by_family[f"{row['family']} {row['kind']}"].update(passed=passed, sentences=1)
+        by_action[f"{row['family']} {row['action']} {row['kind']}"].update(passed=passed, sentences=1)
+    return {name: {k: dict(v) for k, v in table.items()}
+            for name, table in (("kind", by_kind), ("family", by_family), ("action", by_action))}
+
+
+def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = (1, 2, 3), device: str = "cpu",
+                     wording_file: Path | None = None, checkpoint: str | None = None, only: list[str] | None = None,
+                     log=print) -> dict:
+    from .train import generate_batch, load_generator
+
+    root = data_root() / "train"
+    wording = json.loads((wording_file or root / "exam-wording-v1/wording.json").read_text(encoding="utf-8"))
+    exam, rigs, refused = load_exam_set(root / "exam-set-v1")
+    if refused:
+        raise ValueError(f"Frozen rigs changed: {refused}")
+    model, meta, stats, path = load_generator(run, checkpoint, device)
+    index = json.loads((Path(meta["cache"]) / "index.json").read_text(encoding="utf-8"))
+    seen = {_name(text) for clip in index["clips"] if clip["split"] == "train"
+            for text in (clip["caption"], *clip.get("paraphrases", []), *clip.get("persona_captions", []))}
+    cases = wording_cases(exam, wording, split, seen)
+    specs = {key: ArticulationSpec.model_validate_json(p.read_text(encoding="utf-8")) for key, p in rigs.items()}
+    text_cache: dict = {}
+    started = time.monotonic()
+    partial = "" if not only and len(seeds) == 3 else f"-{'+'.join(only or ['all'])}-seeds{''.join(map(str, seeds))}"
+    out = run / "exam" / f"wording-{split}{partial}.json"
+    settings = {"run": run.name, "checkpoint": path.name, "split": split, "wording_version": wording["version"],
+                "seeds": list(seeds), "rigs": only, "device": device, "distinct_training_sentences": len(seen)}
+    rows = []
+    if out.exists():
+        saved = json.loads(out.read_text(encoding="utf-8"))
+        if {k: saved.get(k) for k in settings} == settings:
+            rows = saved["rows"]
+    done = {(row["rig"], row["action"]) for row in rows}
+    groups: dict[tuple, list[dict]] = {}
+    for case in cases:
+        if (not only or case["rig"] in only) and (case["rig"], case["action"]) not in done:
+            groups.setdefault((case["rig"], case["action"]), []).append(case)
+    for (rig, action), mine in groups.items():
+        spec = specs[rig]
+        requests = [dict(spec=spec, prompt=case["prompt"], seed=seed) for case in mine for seed in seeds]
+        features = generate_batch(model, meta, stats, requests, frames=int(index["window"]), device=device, text_cache=text_cache)
+        for n, case in enumerate(mine):
+            got = [bool(score(spec, case["family"], action, features_to_clip(
+                spec, features[n * len(seeds) + k], name=case["prompt"], source=f"forge-t2:{path.name}",
+                licence=meta["licence"]["use"]))["pass"]) for k in range(len(seeds))]
+            rows.append({**case, "passes": sum(got), "by_seed": got})
+        result = {**settings, "summary": summarise(rows, len(seeds)), "rows": rows, "seconds": round(time.monotonic() - started, 1)}
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result, indent=1), encoding="utf-8")
+        log(f"{rig} {action}: {[row['passes'] for row in rows[-len(mine):]]} of {len(seeds)}, {time.monotonic() - started:.0f} s")
+    result = {**settings, "summary": summarise(rows, len(seeds)), "rows": rows, "seconds": round(time.monotonic() - started, 1)}
+    log(json.dumps(result["summary"]["kind"]))
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", type=Path, required=True)
+    parser.add_argument("--split", choices=("dev", "confirm"), default="dev")
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--checkpoint")
+    parser.add_argument("--rigs", nargs="+")
+    parser.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3])
+    args = parser.parse_args()
+    run_wording_exam(args.run, split=args.split, device=args.device, checkpoint=args.checkpoint, only=args.rigs,
+                     seeds=tuple(args.seeds))
+
+
+if __name__ == "__main__":
+    main()

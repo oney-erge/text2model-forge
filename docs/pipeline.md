@@ -4,6 +4,8 @@ For people and AI agents changing or debugging the pipeline. Stage logic lives i
 `src/text2model_forge/studio_pipeline.py` (`_run_d0` … `_run_d10`); the contracts in `studio_models.py` and
 `schemas.py`; the settings in `profiles/base.toml`. Run files are described in [run-data.md](run-data.md).
 
+The [editable asset design](design/editable-assets.md#one-editable-asset) describes the proposed link between a program revision, its built parts and the observations on the delivered file. The [work queue](plan.md#work-queue) tracks changes to the current Studio stages described here.
+
 ## Stage identifiers
 
 Studio stores short IDs such as `D3` with the labels in [studio_models.py](../src/text2model_forge/studio_models.py). The compiler, worker requests and artifact records use the serialized [AssetStage enum](../src/text2model_forge/schemas.py). The numbers do not provide a one-to-one translation. For example:
@@ -13,7 +15,7 @@ Studio stores short IDs such as `D3` with the labels in [studio_models.py](../sr
 | Clean the mesh | `D3` Cleanup | Studio submits `blender.repair` with `AssetStage.geometry` (`D2_geometry`). Standalone retopology requests can use `D4_topology`. |
 | Propose the skeleton | `D4` Canonical structure / skeleton | The biped rig proposal uses `AssetStage.rig` (`D5_rig`). The enum's `D3_anatomy` belongs to the compiler protocol. |
 
-Use the Studio stage ID when finding a gate or a run folder. Use the operation ID and typed stage expected by the adapter when constructing a worker request. Keep persisted enum values intact when reading old runs, lineage and approvals. [Planned compatibility work](plan.md#6-models-as-settings-first-run-and-gates)
+Use the Studio stage ID when finding a gate or a run folder. Use the operation ID and typed stage expected by the adapter when constructing a worker request. Keep persisted enum values intact when reading old runs, lineage and approvals. [Planned compatibility work](design/static-pipeline.md#6-models-as-settings-first-run-and-gates)
 
 ## Flow
 
@@ -59,7 +61,7 @@ question, "does the mesh have the concept's parts?", on the front and 45-degree 
 input?" review runs only when the mesh cannot be measured or `review = "broad"` is set. On 27 November 2026 the
 broad review vetoed 28 of 54 failed D2 attempts although every measured check passed.
 
-If a selected concept already failed its leg count or seat-shape check, D2/D3 can omit that inherited defect from their reconstruction checks. D10 measures the delivered static asset against the original brief again. Today a defect can travel this far. The [cross-stage recovery plan](plan.md#24-levers-including-upstream) routes it back to its producer.
+If a selected concept already failed its leg count or seat-shape check, D2/D3 can omit that inherited defect from their reconstruction checks. D10 measures the delivered static asset against the original brief again. Today a defect can travel this far. The [cross-stage recovery plan](design/static-pipeline.md#24-levers-including-upstream) routes it back to its producer.
 
 For static delivery with measured gates enabled, `[stages.D10].checklist` controls final review:
 

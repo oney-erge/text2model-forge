@@ -21,6 +21,10 @@ class StudioComfyError(RuntimeError):
     pass
 
 
+class StudioComfySlow(StudioComfyError):
+    """ComfyUI is there but gave no answer in time, as it does while it loads a model."""
+
+
 def _vae_decode_node(samples: list[str | int], vae: list[str | int], *, tiled: bool) -> dict[str, Any]:
     if not tiled:
         return {"class_type": "VAEDecode", "inputs": {"samples": samples, "vae": vae}}
@@ -241,8 +245,12 @@ def z_image_turbo_workflow(
     text_encoder: str = "qwen_3_4b_fp8_mixed.safetensors",
     vae: str = "ae.safetensors",
     tiled_vae: bool = False,
+    start: str | None = None,
+    keep: float = 0.0,
 ) -> dict[str, Any]:
     """Native Z-Image Turbo text-to-image graph for D1 concept creation.
+
+    `start` is an uploaded picture of the same size to begin from, and `keep` the share of it that stays.
 
     Z-Image Turbo is a distilled 6B model: 8 steps and cfg=1 (no real negative
     guidance) is the published turbo setting, not an arbitrary default -- more
@@ -253,7 +261,7 @@ def z_image_turbo_workflow(
     or ComfyUI-GGUF install is required -- confirmed against the installed
     ComfyUI 0.33.0's comfy/sd.py detect_te_model path.
     """
-    return {
+    graph = {
         "1": {
             "class_type": "UNETLoader",
             "inputs": {"unet_name": diffusion_model, "weight_dtype": "default"},
@@ -290,6 +298,11 @@ def z_image_turbo_workflow(
         "8": _vae_decode_node(["7", 0], ["3", 0], tiled=tiled_vae),
         "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": prefix, "images": ["8", 0]}},
     }
+    if start:
+        graph["10"] = {"class_type": "LoadImage", "inputs": {"image": start}}
+        graph["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["10", 0], "vae": ["3", 0]}}
+        graph["7"]["inputs"]["denoise"] = round(1 - keep, 4)
+    return graph
 
 
 def qwen_image_2512_workflow(
@@ -566,9 +579,17 @@ make_footman_equipment_layout_guide = make_humanoid_equipment_layout_guide
 
 
 class StudioComfyClient:
-    def __init__(self, base_url: str, *, timeout: float = 15) -> None:
+    def __init__(
+        self, base_url: str, *, timeout: float = 15, opener: urllib.request.OpenerDirector | None = None
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self._opener = opener
+
+    def _open(self, request):
+        # Keep the same transport policy for job submission, polling and downloads.
+        open_url = self._opener.open if self._opener is not None else urllib.request.urlopen
+        return open_url(request, timeout=self.timeout)
 
     def _failure(self, what: str, exc: Exception) -> StudioComfyError:
         """One message for every way a ComfyUI call can fail.
@@ -587,7 +608,8 @@ class StudioComfyClient:
                 "Start it with: python main.py --listen 127.0.0.1 --port 8188 "
                 "--reserve-vram 0.75 --preview-method none"
             )
-        return StudioComfyError(f"ComfyUI request failed for {what}: {exc}")
+        kind = StudioComfySlow if isinstance(reason, TimeoutError) else StudioComfyError
+        return kind(f"ComfyUI request failed for {what}: {exc}")
 
     def _json(self, path: str, payload: dict[str, Any] | None = None) -> Any:
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -598,7 +620,7 @@ class StudioComfyClient:
             method="POST" if payload is not None else "GET",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._open(request) as response:
                 body = response.read().decode("utf-8")
                 # Control endpoints are allowed to acknowledge with an empty
                 # body.  Treat a successful empty response as success instead
@@ -667,7 +689,7 @@ class StudioComfyClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._open(request) as response:
                 value = json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             raise self._failure(f"uploading {name}", exc) from exc
@@ -685,6 +707,17 @@ class StudioComfyClient:
         with trace.span("comfy", "generate", **trace.comfy_workflow_summary(workflow)) as span:
             return self._generate(workflow, destination, timeout_seconds, span)
 
+    def _abandon(self, prompt_id: str) -> None:
+        """Take back a job nobody waits for. Left alone it holds the card, and every later job times out behind it."""
+        try:
+            queue = self._json("/queue") or {}
+            if any(prompt_id in job for job in queue.get("queue_running", [])):
+                self._json("/interrupt", {"prompt_id": prompt_id})
+            else:
+                self._json("/queue", {"delete": [prompt_id]})
+        except StudioComfyError:
+            pass
+
     def _generate(self, workflow: dict[str, Any], destination: Path, timeout_seconds: float, span: dict[str, Any]) -> list[Path]:
         submitted = self._json("/prompt", {"prompt": workflow})
         if not isinstance(submitted, dict) or submitted.get("node_errors"):
@@ -695,7 +728,11 @@ class StudioComfyClient:
         deadline = time.monotonic() + timeout_seconds
         history = None
         while time.monotonic() < deadline:
-            value = self._json(f"/history/{urllib.parse.quote(str(prompt_id))}")
+            try:
+                value = self._json(f"/history/{urllib.parse.quote(str(prompt_id))}")
+            except StudioComfySlow:
+                # Loading a model, it does not answer. The job has its own deadline.
+                value = None
             if isinstance(value, dict) and prompt_id in value:
                 candidate = value[prompt_id]
                 status = candidate.get("status", {})
@@ -706,6 +743,7 @@ class StudioComfyClient:
                     break
             time.sleep(0.25)
         if history is None:
+            self._abandon(str(prompt_id))
             raise StudioComfyError(f"ComfyUI timed out after {timeout_seconds}s")
         span.update(trace.comfy_history_timing(history))
         destination.mkdir(parents=True, exist_ok=True)
@@ -731,9 +769,7 @@ class StudioComfyClient:
                     )
                     target = destination / Path(record["filename"]).name
                     try:
-                        with urllib.request.urlopen(
-                            self.base_url + "/view?" + query, timeout=self.timeout
-                        ) as response:
+                        with self._open(self.base_url + "/view?" + query) as response:
                             target.write_bytes(response.read())
                     except (urllib.error.URLError, TimeoutError) as exc:
                         raise StudioComfyError(
@@ -929,25 +965,65 @@ BACKDROPS: dict[str, tuple[str, str]] = {
 }
 
 
+def names_backdrop(key: str, words: str) -> bool:
+    """Whether the words ask for an asset in this backdrop's own color."""
+    return bool(re.search(rf"\b(?:{BACKDROPS[key][1]})\w*", words, re.I))
+
+
 def backdrop_for(words: str) -> str:
     """The backdrop color for a brief, from the words it uses for the asset."""
-    for name, (_, clash) in BACKDROPS.items():
-        if not re.search(rf"\b(?:{clash})\w*", words, re.I):
+    for name in BACKDROPS:
+        if not names_backdrop(name, words):
             return name
     return "green"
 
 
-def _keyed_pixels(rgb: np.ndarray, key: str) -> np.ndarray:
+# How far the channels of a backdrop stand above the others, at least, where the backdrop is as strong as it was asked for.
+STRONG = 1.20
+
+
+def _keyed_pixels(rgb: np.ndarray, key: str, lead: float = STRONG) -> np.ndarray:
     red, green, blue = rgb[:, :, 0].astype(np.float64), rgb[:, :, 1].astype(np.float64), rgb[:, :, 2].astype(np.float64)
     if key == "magenta":
-        return (red >= green * 1.20) & (blue >= green * 1.20)
+        return (red >= green * lead) & (blue >= green * lead)
     if key == "blue":
-        return (blue >= red * 1.20) & (blue >= green * 1.20)
+        return (blue >= red * lead) & (blue >= green * lead)
     # Green-over-BLUE is the reliable discriminator, and green-over-red only has to be near-neutral. Measured on
     # a real SDXL knight render: backdrop pixels ran g/b 1.24-2.08 (including vignetted corners as dark as
     # (30,30,16)), while plate armour ran g/b 0.98-1.32 and the red surcoat far below on g/r. Requiring
     # g >= r * 1.18, as this once did, rejected those dark corners -- half the backdrop survived into the mesh.
-    return (green >= blue * 1.20) & (green >= red * 0.95)
+    return (green >= blue * lead) & (green >= red * 0.95)
+
+
+def _lead(rgb: np.ndarray, key: str) -> float:
+    """How far the channels of this backdrop have to stand above the others. A drawing that starts from another one takes over
+    its backdrop and washes it out further: magenta came back as (179, 129, 157), and patches of it stayed around the figure.
+    So a pale backdrop has to show only half the lead that the border of its own picture has."""
+    rim = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]]).astype(np.float64).clip(1)
+    red, green, blue = np.median(rim, axis=0)
+    seen = {"magenta": min(red, blue) / green, "blue": blue / max(red, green)}.get(key, green / blue)
+    return min(STRONG, 1 + (seen - 1) / 2) if seen > 1 else STRONG
+
+
+def _screen_pixels(rgb: np.ndarray, key: str, tolerance: int) -> np.ndarray:
+    """Constrain the broad key by the actual screen hue, independently of exposure.
+
+    Cream fabric can satisfy the green/blue rule, and dark leather can
+    satisfy the magenta rule. A flood entering either can sever the limb.
+    Estimate the observed envelope on the four borders before the fill.
+    """
+    candidate = _keyed_pixels(rgb, key, _lead(rgb, key))
+    peak = rgb.max(axis=2)
+    candidate &= peak > 0
+    chroma = rgb.astype(np.float32) * (255.0 / peak.clip(1).astype(np.float32))[:, :, None]
+    edge = np.zeros_like(candidate)
+    edge[[0, -1], :] = True
+    edge[:, [0, -1]] = True
+    samples = chroma[candidate & edge]
+    if not len(samples):
+        return np.zeros_like(candidate)
+    lo, hi = np.quantile(samples, [.01, .99], axis=0)
+    return candidate & np.all((chroma >= lo - tolerance) & (chroma <= hi + tolerance), axis=2)
 
 
 def make_chroma_alpha(
@@ -981,7 +1057,7 @@ def make_chroma_alpha(
         # Edge connectivity is the safety mechanism, not a detail: a real knight render had strongly green
         # bounce-light on the armour -- (20,79,2) and (50,68,21) -- which a per-pixel test would cut holes through.
         rgb = np.asarray(image)
-        greenish = _keyed_pixels(rgb, key)
+        greenish = _screen_pixels(rgb, key, tolerance)
         labels = _components(greenish)
         border = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
         removed = np.isin(labels, border[border > 0])

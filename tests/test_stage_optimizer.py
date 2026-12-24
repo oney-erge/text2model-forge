@@ -43,7 +43,7 @@ def test_reprojection_is_bounded_and_maps_to_live_surface_settings():
     from text2model_forge.stage_optimizer import SurfaceReproject, _surface_overrides
     action = SurfaceReproject(op="surface.reproject", flatten="none", edge_px=4, facing=0.5)
     assert _surface_overrides(action) == {"reference_flatten": "none", "reference_edge_px": 4,
-                                          "reference_facing": 0.5}
+                                          "reference_facing": 0.5, "surface_reuse_paint": False}
     with pytest.raises(ValidationError):
         SurfaceReproject(op="surface.reproject", flatten="none", edge_px=0, facing=0.1)
 

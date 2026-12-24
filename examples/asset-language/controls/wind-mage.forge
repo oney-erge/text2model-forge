@@ -1,0 +1,12 @@
+asset 1 arcane_mage "A realistic gray-haired mage in slate robes and a red shoulder-pinned cape, holding a staff, walks forward for two seconds and then jumps."
+part body skin - - "slate embroidered mage robes" "reference appearance"
+protect body left_eye
+protect body right_eye
+part cape cloth body chest "long shoulder-pinned pleated cape" #781f37
+part weapon rigid_held body hand_r staff "dark wood brass and turquoise"
+phase crossing walk body 2 1 "walk forward"
+phase leap jump body 1.6 1 "jump"
+track crossing cape cloth.back m/s2 0 0 0.3 2.5 0.7 4 1 2
+track crossing cape cloth.left m/s2 0 0 0.6 2.5 1 1
+track leap cape cloth.back m/s2 0 2 0.35 3 1 0
+track leap cape cloth.left m/s2 0 1 0.55 -1.5 1 0

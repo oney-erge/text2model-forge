@@ -23,10 +23,11 @@ def auc(scores: np.ndarray, labels: np.ndarray) -> float:
     positives, negatives = scores[labels > 0.5], scores[labels <= 0.5]
     if not len(positives) or not len(negatives):
         return float("nan")
-    order = np.argsort(np.concatenate([positives, negatives]))
-    ranks = np.empty(len(order))
-    ranks[order] = np.arange(1, len(order) + 1)
-    return float((ranks[:len(positives)].sum() - len(positives) * (len(positives) + 1) / 2) / (len(positives) * len(negatives)))
+    negatives = np.sort(negatives)
+    # A positive beats every lower negative and shares credit with each tied negative.
+    lower = np.searchsorted(negatives, positives, side="left")
+    lower_or_equal = np.searchsorted(negatives, positives, side="right")
+    return float((lower + lower_or_equal).mean() / (2 * len(negatives)))
 
 
 @torch.no_grad()

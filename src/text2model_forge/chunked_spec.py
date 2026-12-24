@@ -230,6 +230,17 @@ class _YesNo(StrictModel):
     answer: bool
 
 
+_ABSENT_NAMES = {"none", "nothing", "n/a", "na", "no equipment", "no weapon", "no shield"}
+
+
+def _states_absence(item: _EquipmentItem) -> bool:
+    """An entry that says nothing is carried. The list's grammar demands one item, so when the yes/no chunk wrongly said
+    yes the model filled it with "none: No weapon is carried by this asset." (an unarmed mage, 16 December), and D1 then
+    rejected every concept for not showing "none" in her left hand."""
+    name = re.sub(r"[\s_-]+", " ", item.name.strip().lower())
+    return name in _ABSENT_NAMES or bool(re.match(r"(?:no|none|nothing)\b", item.description.strip().lower()))
+
+
 def _explicit_equipment_demanded(description: str) -> bool:
     """Does the brief itself name carried equipment?
 
@@ -408,6 +419,8 @@ class ChunkedSpecCompiler:
                 )
                 seen: set[str] = set()
                 for index, item in enumerate(listed.items, start=1):
+                    if _states_absence(item):
+                        continue
                     category, side, socket, grip = _equipment_placement(item)
                     equipment_id = _slug(item.name, f"equipment_{index}")
                     while equipment_id in seen:

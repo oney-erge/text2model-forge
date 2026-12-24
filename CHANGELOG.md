@@ -17,6 +17,97 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **A body without the weapon that its name mentions.** The name of a program ("Deserter with a longbow") is part of what its body is
+  drawn from. What a held part is called is now left out there, because the figure came back with two bows. Bodies whose name says
+  such a word are drawn anew at their next build.
+- **Real things from open libraries.** `scan PART surface|object|sky "LIBRARY:NAME"` gives a part scanned ground, a scanned
+  thing or a measured sky from Poly Haven or ambientCG, both public domain. `program find` searches them.
+- **Measured land.** `scan PART land "swisstopo:46.4449,7.7264" size 8064` makes a height map with 16 bits from the laser survey
+  of Switzerland, and maps of rock, loose stones, wet ground, water, hollows and ridges beside it, with every river and lake as a line. `squares 8` adds
+  the land and its water as GLB models that fit together. `program find land` looks up a
+  place. A valley of 8 by 8 km took 98 MB, 12 seconds to load and 40 to work out on a processor.
+- **Woods and boulders on a land.** `strew valley fir on ground each 60 groups 250 below 1950.0` sets many of one thing where a map of
+  the land says that they belong, and writes the place, height, turn and size of each into `strewn.json` for the engine.
+- **Models for real-time engines.** `model TRIANGLES levels N texture PIXELS` with `program model` makes light GLB files with
+  their own UV layout, baked paint, a normal map, lighter levels and one clip for each phase. Each level is compared with the
+  full model. `program build` delivers models and scans beside sprites and pictures.
+- **Generators that make their own surface.** With `sculpt.geometry = "trellis2.4b"`, `sculpt` keeps the
+  million triangles, the color, the gloss and the metal of the model, gives it a skeleton and paints nothing over it.
+- **A card smaller than the model.** A worker's manifest can name the least memory it runs in (`least_bound_gb`). The admission
+  then admits a job for what is free and tells the worker that bound. TRELLIS.2 keeps one of its parts on the card at a time,
+  reports the peak of every stage and confirms the bound, so a card with 8 GB is no longer refused. One figure at
+  `pipeline_type` 512 took 320 seconds on an RTX 3080 Laptop. The finer ones are not measured there yet.
+- **A worker in WSL with a user of its own.** `wsl_launch.py --user NAME` runs the worker as that Linux user and not as the
+  distro's default one, which is often root. `build_smoke_request.py --text KEY=VALUE` and `--parameter KEY=VALUE` set what a
+  test request asks for, such as `pipeline_type`. Workers are also told where Windows keeps its programs, without which
+  `nvidia-smi.exe` does not start.
+- **Blows without a weapon.** In the armour kit `swing` may name the body of a figure whose hands are empty. Claws, fists and paws then use
+  the same strikes and described attacks as a weapon does. Clips with a weapon do not change.
+- **Photographs instead of paintings.** `look real` changes what drawings are asked for, and `picture ... scene view wide` fills
+  a screen. Programs without these lines keep their prompts, revisions and files.
+- **Fighters and sets from words.** The asset language has `style`, `sculpt`, `landmark`, `picture`, `place`,
+  `scatter` and `include`. `program sculpt` draws each part with the local image model and models it with TripoSG 1.5B on an 8 GB
+  card. `program preview --armour|--diorama PROGRAM --art FOLDER` measures the body's joints, paints it with its own
+  drawings, binds it and animates it. The GLB uses an ordinary texture.
+- **Armed combat for the armour kit.** Lighter and larger bodies, bows and off-hand weapons, eleven named strikes
+  (`strike PHASE NAME`), `march`, `stagger`, block, hit, shoot and fall, with the contact time of every attack in the
+  report. New `--diorama` and `--emblem` kits build a set or an icon from code.
+- **Game sprites from a program.** `camera` and `sheet` lines with `program sprites` render one, four or eight
+  directions in Blender and pack sheets with pivots, contact frames and launch points.
+  A set's manifest lists where every placed part is in the picture. The paint of a set piece starts from the side its
+  drawing shows, which is found by comparing the model with it. Drawn ground is joined from patches along the least
+  visible seam, without mirrored repeats, and scattered trees keep clear of what was placed. Set pieces are painted from the height of the
+  camera, and `deep` on a `sculpt` line says how far a building goes back.
+- **Sets that belong together.** `setting`, `dress`, `tone`, `light` and `glow` lines shared through `include`, and
+  `program compare` to measure a finished set and name the odd one out. `picture ... scene` paints a full page.
+- **Ranks and variants.** `like "FILE"` fills in everything a program leaves out from another one, and starts new drawings
+  from the ones made there.
+- **Models that match their drawing.** A model is compared with its drawing as soon as it is made. One that shows something else is
+  made again from the next seed, up to `sculpt.redraws` times. A bow or a blade that is right but came back edge on is turned. The cutter takes the
+  strength of the backdrop from the drawing itself, so a backdrop that was washed out by a second drawing leaves no patches.
+- **Things ready to show.** A `picture ... object` loses the shadow and the glow painted on its backdrop, is checked like a
+  held weapon when its part names a shape, and can lean with `turn DEGREES`.
+- **Interface frames.** `frame` lines and `program frames` cut panels, buttons and bars out of drawn materials.
+- **Stances, magic and attacks written in the program.** `stance ready|spear|staff`, six new strikes, and `attack` with
+  `key` lines for motions of your own. `program attack NAME` prints a built-in one to start from.
+- **Attacks and ways of moving in words.** `attack NAME from high-right to low-left lunge weight 0.8` describes an attack
+  by its path and the compiler finds the poses. `temper weight W fury F crouch C` changes how a figure does everything.
+  `program ask` turns a plain sentence into either line with the local model.
+- **Effects.** `picture PART effect METRES "WORDS"` draws fire, lightning or smoke that shows what is behind it.
+- **Effects that move.** `life PART SECONDS FPS [loop]` gives an effect a life out of `flow`, `drift`, `grow`, `spin`, `fade`
+  and `flicker`. The frames are worked out from its one picture on the CPU. `program build` delivers them as a sheet in
+  `sprites.json`, and the Unity reader plays it like an action of a figure.
+- **Blade streaks.** `trail #RRGGBB` lets every swing leave a streak on the sprites, drawn from the weapon's real path.
+- What a program says itself wins over a line it includes, so one figure can move or be lit unlike its group.
+- **Drawings that start from another drawing.** `base` keeps soldiers of one army or the states of one building alike.
+- **Drawings are looked at.** `must PART "FACT"` and `program sculpt --review` ask the local vision model and draw again.
+- **Painted sides.** After a body is modelled, its sides are painted over a picture of the model itself.
+- All parts of a program share one load of the geometry model.
+- **Shoulders are measured at the shoulder.** Armour used to hide the armpit and put the joint at the elbow, which
+  halved the reach of every sculpted fighter.
+- **Unusable drawings are caught.** Upside-down weapons are turned, ground under the feet is cut away and swords with
+  two ends are drawn again from another seed. Light of the backdrop is taken off the subject.
+- **[Gaps](docs/gaps.md)** lists everything one full production run was missing, what was changed and what is open.
+- **Faster models on a small card.** The TripoSG worker keeps one model on the card at a time and follows the surface
+  instead of searching around it. Finding the surface of a body takes 7 to 10 seconds instead of 32 to 266, the worker
+  needs 3.5 GB of free memory instead of 5.4, and the meshes are the same.
+- `deep` on a `sculpt` line cuts off only what the front view does not show. It used to take the wall between two towers
+  with it. `program sculpt --tries N --review` is refused with a reason, because tries are only drawn.
+- **The picture fits the figure.** `camera ELEVATION PIXELS` needs no size any more, and a set can share the line.
+- **Sheets of half the size.** Every frame has a cell and a ground point of its own, so a wide swing costs no memory in the
+  frames beside it. `sprites.json` lists them under `cells` and has `schema_version` 2.
+- **Faster sprites.** One picture now shows a figure from all its directions at once, so a fighter renders in about a
+  third of the time. Sheets are packed in threads and only where a frame shows something. The sheets look the same.
+- **Shorter waits while working.** Sprites are rendered with Vulkan where the card has it (`sprites.graphics`), which
+  saves up to a minute of start time. `program sprites --only SHEET` renders one action and a contact sheet of it. Sets
+  build four times faster. `scripts/run_tests.py` runs the tests in several processes, or with `--changed` only those a
+  change can reach.
+- Binding with volume weights takes seconds instead of minutes on the CPU (Dijkstra on the solid cells, equal results).
+- **No Tencent code in the geometry step.** TripoSG's network source carries the Tencent Hunyuan Community License, so its
+  two networks were written again and give the same meshes. The worker now needs only TripoSG's MIT weights: no checkout
+  of its repository and nine packages fewer. `TEXT2MODEL_FORGE_TRIPOSG_SOURCE` and `_COMPAT` are no longer read, and the
+  candidate and worker are cleared for release.
+
 - **The run checklist now steers the whole run.** Requirements keep positions ("on the front", "around the middle"),
   your words correct the model's list, and two system rows (one object, nothing floating) are added. The judge no longer
   sees the whole brief, counts by locating parts, judges small colors and materials on a crop, and keeps verdicts per
@@ -74,6 +165,16 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Changed
 
+- **Fighters look at their foe.** The head of an upright figure stays on the way ahead while its trunk turns and bends, as far
+  as a neck goes, and only a hit, a stagger and a fall take it along. `nod` and `look` in an attack written in numbers are
+  measured from the foe and no longer from the trunk: leave them out unless the figure is to look somewhere else. A strike
+  bends the back by at most 26 degrees, and the hips and knees take a part of the rest. Every upright figure moves differently, so
+  its sheets are rendered again at the next build. Drawings and models are kept.
+- **A bow that can be seen.** A bow leans over by 25 degrees to the side of the string hand and is no longer a line from the
+  front and from behind. The arrow still points at the target. Between shots an archer holds it low before the body, where it
+  does not go through the legs.
+- **An effect is asked for alone.** `picture PART effect` now says itself that the thing floats in empty darkness, without
+  ground, wall or frame, and `--review` checks it. No program has to say so. The next `program sculpt` draws every effect again.
 - `qwen3.5:9b` is the default reviewer (installer, launchers and profiles, through Ollama). Hidden reasoning is off for
   structured calls unless a caller asks for it.
 

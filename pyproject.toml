@@ -30,16 +30,26 @@ dependencies = [
   "numpy>=1.26,<3",
   "Pillow>=13.0,<14",
   "pydantic>=2.8,<3",
-  "trimesh>=4.4,<6",
+  "trimesh>=5,<6",
 ]
 
 [project.optional-dependencies]
+handling = [
+  "mujoco>=3.4,<4",
+  "scipy>=1.13,<2",
+]
 local-ai = [
   # Required by resources/adapters/install_qwen_image_edit_models.py. Keep heavyweight
   # ComfyUI/PyTorch dependencies in ComfyUI's own isolated environment.
   "huggingface-hub>=0.27,<2",
 ]
+motion = [
+  "safetensors>=0.5,<1",
+  "torch>=2.6,<3",
+  "torchvision>=0.21,<1",
+]
 dev = [
+  "text2model-forge[handling]",
   "build>=1.3,<2",
   "matplotlib>=3.8,<4",
   "pip-audit>=2.10,<3",
@@ -56,6 +66,7 @@ dev = [
 text2model-forge = "text2model_forge.cli:main"
 text2model-sprites = "text2model_forge.sprites.cli:main"
 forge-amms = "text2model_forge.articulation.cli:main"
+forge-motion = "forge_motion.portable:main"
 
 [project.urls]
 Homepage = "https://github.com/oney-erge/text2model-forge"
@@ -64,11 +75,11 @@ Issues = "https://github.com/oney-erge/text2model-forge/issues"
 Source = "https://github.com/oney-erge/text2model-forge"
 
 [tool.setuptools.packages.find]
-where = ["src"]
-include = ["text2model_forge*"]
+where = ["src", "resources/training"]
+include = ["text2model_forge*", "forge_motion*"]
 
 [tool.setuptools.package-data]
-text2model_forge = ["profiles/*.toml", "repair_playbook.toml", "repair_outcomes.json", "skills/*/*.md", "skills/*/*.toml"]
+text2model_forge = ["profiles/*.toml", "asset_language/*.toml", "asset_language/*.forge", "repair_playbook.toml", "repair_outcomes.json", "skills/*/*.md", "skills/*/*.toml"]
 
 # The live compiler invokes these files through typed subprocess contracts.
 # Source checkouts use the repository copies; wheels install the identical
@@ -91,8 +102,7 @@ text2model_forge = ["profiles/*.toml", "repair_playbook.toml", "repair_outcomes.
 "share/text2model-forge/golden" = ["resources/golden/*.json"]
 "share/text2model-forge/qualifications" = ["resources/qualifications/*.json"]
 "share/text2model-forge/environments" = ["resources/environments/*.txt"]
-"share/text2model-forge/compat/diso" = ["resources/compat/diso/README.md"]
-"share/text2model-forge/compat/diso/diso" = ["resources/compat/diso/diso/*.py"]
+"share/text2model-forge/readers/unity" = ["resources/readers/unity/*.cs"]
 "share/text2model-forge/unity_smoke_template/Assets/Editor" = ["resources/unity_smoke_template/Assets/Editor/*.cs", "resources/unity_smoke_template/Assets/Editor/*.meta"]
 "share/text2model-forge/unity_smoke_template/Packages" = ["resources/unity_smoke_template/Packages/*.json"]
 "share/text2model-forge/unity_smoke_template/ProjectSettings" = ["resources/unity_smoke_template/ProjectSettings/*.txt"]

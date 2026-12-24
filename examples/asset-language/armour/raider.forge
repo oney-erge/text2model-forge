@@ -1,0 +1,10 @@
+asset 1 raider "A wiry goblin raider in purple scraps with a violet mohawk and two daggers."
+part body skin - - scrap #6A3FA0
+part head skin body neck goblin #E08A35
+part helmet rigid_mounted head crown mohawk #8E35C9
+part weapon rigid_held body hand_right dagger #DCE4EC
+part offhand rigid_held body hand_left dagger #DCE4EC
+phase rush run body 2 1 "run in"
+phase cuts swing weapon 0.6 1 "two quick cuts"
+phase parry block weapon 0.5 1 "cross the blades"
+phase death fall body 1.1 1 "collapse backwards"

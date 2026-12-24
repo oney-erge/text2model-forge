@@ -268,6 +268,7 @@ def bake_texture_master(
             registration = {"status": "registered" if aligned.iou >= 0.8 else "insufficient_overlap",
                             "version": 1, "view_index": front_index, "iou": aligned.iou,
                             "scale": aligned.scale, "offset": list(aligned.offset),
+                            "crop_box": list(aligned.crop_box), "source_size": list(aligned.source_size),
                             "camera": metadata["views"][front_index],
                             "flatten": str(block.get("reference_flatten", "palette")),
                             "edge_px": edge_px, "facing": facing}

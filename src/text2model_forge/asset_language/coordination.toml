@@ -1,0 +1,36 @@
+# Each row maps shared motion signals to an anatomical angle in degrees.
+# Columns use the actor's measured axes. The free arm's swing and rest
+# splay enter in degrees. Other signals are dimensionless except steering.
+version = 1
+jump_drive = [[0.0, 0.0], [0.22, 1.0], [0.46, -1.0], [0.59, -0.85], [0.79, 0.7], [1.0, 0.0]]
+
+[pelvis]
+pitch = { moving = 2, drive = 4 }
+roll = { sway = -2 }
+yaw = { opposite = -5 }
+
+# Divide the total torso contribution among the measured spine links.
+[spine]
+pitch = { moving = 1.6, drive = 7, bounce = 0.7 }
+roll = { sway = 2.8, steering = 0.32 }
+yaw = { opposite = 11, steering = 0.28 }
+
+[gaze]
+pitch = { moving = -1.4, drive = -3.5, bounce = -0.25 }
+roll = { sway = -0.4 }
+yaw = { opposite = -2.7, steering = 0.22 }
+
+[clavicle]
+roll = { bounce = -1.4, drive = -2 }
+yaw = { opposite = 2.5 }
+
+[free_arm]
+pitch = { bias = 8, swing = 1, drive = 27 }
+roll = { splay = 1, bias = -14 }
+yaw = { bias = -3 }
+
+[elbow]
+flex = { bias = 12, swing = -0.38, drive = -6 }
+
+[wrist]
+pitch = { swing = -0.13 }

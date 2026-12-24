@@ -47,9 +47,7 @@ command_prefix = [
   "C:/path/to/text2model-forge/resources/adapters/triposg_worker.py",
 ]
 [workers."triposg.1.5b".environment]
-TEXT2MODEL_FORGE_TRIPOSG_SOURCE = "C:/path/to/TripoSG"
-TEXT2MODEL_FORGE_TRIPOSG_WEIGHTS = "C:/path/to/TripoSG/pretrained_weights/TripoSG"
-TEXT2MODEL_FORGE_TRIPOSG_COMPAT = "C:/path/to/text2model-forge/resources/compat/diso"
+TEXT2MODEL_FORGE_TRIPOSG_WEIGHTS = "C:/path/to/TripoSG/weights"
 
 [workers."canonical.short_biped"]
 command_prefix = [
@@ -63,6 +61,7 @@ command_prefix = [
   "C:/path/to/python.exe",
   "C:/path/to/text2model-forge/resources/adapters/wsl_launch.py",
   "--distro", "Ubuntu-24.04",
+  "--user", "<user>",                    # leave out to run as the distro's default user, which is often root
   "--wsl-python", "/home/<user>/miniconda3/envs/trellis2/bin/python",
   "--wsl-script", "/mnt/c/path/to/text2model-forge/resources/adapters/trellis2_worker.py",
   "--env", "TEXT2MODEL_FORGE_TRELLIS2_WEIGHTS=microsoft/TRELLIS.2-4B",
@@ -88,3 +87,13 @@ command_prefix = [
   "--env", "LIBRARY_PATH=/usr/lib/wsl/lib",
 ]
 [workers."instantmesh.large".environment]
+
+# What the asset language does on this machine. The tables are those of src/text2model_forge/profiles/base.toml.
+# With a working "trellis2.4b" above, figures and things keep up to a million triangles and their own materials:
+# [asset_defaults.sculpt]
+# geometry = "trellis2.4b"
+# A card with less than 24 GB is admitted for what it has free. The finest detail may not fit there, so start low:
+# [asset_defaults.sculpt.surface.trellis2_4b]
+# detail = "512"
+# [asset_defaults.library]
+# resolution = "4k"

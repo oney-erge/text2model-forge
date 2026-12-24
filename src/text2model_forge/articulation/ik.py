@@ -41,6 +41,44 @@ def _rotation_matrix(axis: np.ndarray, angle: float) -> np.ndarray:
     return np.eye(3) + np.sin(angle) * k + (1 - np.cos(angle)) * k @ k
 
 
+def _hinge_angle(q: np.ndarray, axis: np.ndarray) -> float:
+    """The signed angle of a local rotation (quaternion, xyzw) about a hinge axis."""
+    q = np.asarray(q, dtype=np.float64)
+    q = q * (1.0 if q[3] >= 0 else -1.0)
+    axis = np.asarray(axis, dtype=np.float64) / max(float(np.linalg.norm(axis)), 1e-12)
+    return float(2 * np.arctan2(float(q[:3] @ axis), q[3]))
+
+
+def _hinge_for_reach(frame: np.ndarray, axis: np.ndarray, lower_vector: np.ndarray, offset: np.ndarray,
+                     distance: float, lower: float, upper: float, current: float, reach) -> float:
+    """The hinge angle in [lower, upper] whose reach is ``distance``, nearest ``current``.
+
+    ``frame`` turns the middle joint's local axes into world axes at angle 0; ``offset`` runs from the upper joint to
+    the middle one. With v the effector offset and u = frame^T offset, reach^2 = c0 + A cos(angle) + B sin(angle)."""
+    k = np.asarray(axis, dtype=np.float64) / max(float(np.linalg.norm(axis)), 1e-12)
+    v = np.asarray(lower_vector, dtype=np.float64)
+    u = frame.T @ np.asarray(offset, dtype=np.float64)
+    along = float(u @ k) * float(k @ v)
+    a = 2.0 * (float(u @ v) - along)
+    b = 2.0 * float(u @ np.cross(k, v))
+    c0 = float(u @ u) + float(v @ v) + 2.0 * along
+    size = float(np.hypot(a, b))
+    if size < 1e-12:
+        return float(np.clip(current, lower, upper))
+    phase = float(np.arctan2(b, a))
+    spread = float(np.arccos(np.clip((distance * distance - c0) / size, -1.0, 1.0)))
+    solutions = [(phase + sign * spread + np.pi) % (2 * np.pi) - np.pi for sign in (1.0, -1.0)]
+    inside = [s for s in solutions if lower - 1e-9 <= s <= upper + 1e-9]
+    if inside:
+        # A joint (nearly) straight at rest has a solution on each side. Stay on the side the joint is bent to; near
+        # straight, take its natural side (where most of its range is), so a deepening bend never runs into the
+        # short side's limit and flips.
+        side = np.sign(current) if abs(current) > np.radians(2.0) else np.sign(lower + upper)
+        pool = [s for s in inside if np.sign(s) == side] or inside
+        return float(min(pool, key=lambda s: abs(s - current)))
+    return float(min((lower, upper), key=lambda s: abs(reach(s) - distance)))
+
+
 def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targets: np.ndarray,
                 weights: np.ndarray, *, keep_effector_orientation: bool = True) -> MotionClip:
     """Move a three-joint chain (upper, middle, effector) so the effector reaches targets.
@@ -67,6 +105,7 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
     axis_local = np.asarray(middle.axis if middle.axis is not None else (1.0, 0.0, 0.0))
     lower = middle.lower if hinge else 0.0
     upper_limit = middle.upper if hinge else np.pi * 0.95
+    previous: float | None = None
     for t in range(clip.frames):
         w = float(weights[t])
         if w <= 0:
@@ -88,10 +127,18 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
             rot = parent_rotation @ middle_bind @ _rotation_matrix(axis_local, angle)
             return float(np.linalg.norm(pb + rot @ lower_vector - pa))
 
-        # Try bending both ways within the limits; keep whichever reach is closer to the target's.
-        options = [float(np.clip(sign * needed_bend, lower, upper_limit)) if hinge else sign * needed_bend
-                   for sign in (1.0, -1.0)]
-        angle = min(options, key=lambda value: abs(reach(value) - distance))
+        if hinge:
+            # The hinge angle is measured from the bind pose, which may already be bent (a quadruped's stifle rests
+            # at about 40 degrees). Solve reach(angle) = distance exactly: reach^2 = c0 + A cos + B sin. Of the
+            # solutions inside the limits, keep the one nearest the posed angle; with none inside, the nearer limit.
+            # The previous frame's solution is the reference once there is one (continuity), else the posed angle.
+            reference = previous if previous is not None else _hinge_angle(rotations[t, position[middle.joint_id]], axis_local)
+            angle = _hinge_for_reach(parent_rotation @ middle_bind, axis_local, lower_vector, pb - pa, distance,
+                                     lower, upper_limit, reference, reach)
+            previous = angle
+        else:
+            options = [sign * needed_bend for sign in (1.0, -1.0)]
+            angle = min(options, key=lambda value: abs(reach(value) - distance))
         new_middle_local = middle_bind @ _rotation_matrix(axis_local, angle)
         new_middle_world = parent_rotation @ new_middle_local
         new_c = pb + new_middle_world @ lower_vector
@@ -104,7 +151,14 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
         updated[b, :3, :3] = rot_b
         rotations[t, position[upper.joint_id]] = _local_delta(spec, updated, a, rot_a, index, bind)
         rotations[t, position[middle.joint_id]] = matrix_to_quat(_rotation_matrix(axis_local, angle))
-        if keep_effector_orientation:
+        if keep_effector_orientation and effector.kind == "revolute" and effector.axis is not None:
+            # A hinged effector (a hock) can hold its world angle only about its hinge, blended by the weight, so a
+            # fading plant (a body rolling onto its side) never twists it off its axis.
+            held = _hinge_angle(_local_delta(spec, updated, c, frame[c, :3, :3], index, bind), effector.axis)
+            posed = _hinge_angle(rotations[t, position[effector.joint_id]], effector.axis)
+            rotations[t, position[effector.joint_id]] = matrix_to_quat(
+                _rotation_matrix(np.asarray(effector.axis), posed + w * (held - posed)))
+        elif keep_effector_orientation:
             delta = _local_delta(spec, updated, c, frame[c, :3, :3], index, bind)
             limit = effector.swing_limit if effector.kind == "ball" and effector.swing_limit else np.pi
             angle = float(2 * np.arccos(min(abs(delta[3]), 1.0)))
@@ -144,13 +198,29 @@ def _intervals(flags: np.ndarray, circular: bool) -> list[np.ndarray]:
     return pieces
 
 
+def plant_feet(clip: MotionClip, spec: ArticulationSpec) -> MotionClip:
+    """``plant_contacts`` on every foot and paw the rig has (generated motion slides its feet; M4 results, 10 December).
+
+    Contacts are found from the clip itself, so a clip in the air (flying, swimming) has none and comes back unchanged;
+    a rig without feet or paws comes back unchanged too."""
+    from .skeletons import effectors
+
+    feet = [e for e in effectors(spec, "foot") + effectors(spec, "paw") if e in clip.joint_ids]
+    return plant_contacts(clip, spec, feet) if feet else clip
+
+
 def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[str], contacts: np.ndarray | None = None,
-                   *, blend_frames: int = 3, loop: bool | None = None) -> MotionClip:
+                   *, blend_frames: int = 3, loop: bool | None = None, max_correction_speed: float = 2.0,
+                   max_blend_frames: int = 12) -> MotionClip:
     """Lock each effector's horizontal position during its contact intervals (removes foot skate).
 
     The lock point is the effector's position in the middle of the interval, which halves the
     largest correction. Looping clips join the last and first intervals. Entry and exit ease over
-    ``blend_frames`` with a smoothstep, so planting does not create pops.
+    ``blend_frames`` with a smoothstep, so planting does not create pops; a larger correction eases over more frames,
+    so the foot moves back to its animated place at no more than ``max_correction_speed`` leg lengths a second (at most
+    ``max_blend_frames``, and at most half the swing to the foot's next or previous contact). A slow walk with a long
+    stance ended its plant with the foot 0.2 body heights behind its animated place and snapped it back in 3 frames
+    (board review, 9 December: walk_cautious).
     """
     if contacts is None:
         contacts = detect_contacts(spec, clip, effector_ids)
@@ -160,25 +230,44 @@ def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[
         start, end = clip.rotations[0], clip.rotations[-1]
         loop = bool(np.max(2 * np.arccos(np.abs(np.sum(start * end, axis=1)).clip(0, 1))) < 0.35)
     result = clip
+    rest = clip_world(spec, MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=clip.rotations[:1],
+                                       root_translation=clip.root_translation[:1]))[0, :, :3, 3]
     for e, effector_id in enumerate(effector_ids):
         world = clip_world(spec, result)
         positions = world[:, index[effector_id], :3, 3]
+        chain = [effector_id]
+        while len(chain) < 3 and spec.joint(chain[-1]).parent_id:
+            chain.append(spec.joint(chain[-1]).parent_id)
+        leg = sum(float(np.linalg.norm(rest[index[a]] - rest[index[b]])) for a, b in zip(chain, chain[1:])) or 1.0
+        per_frame = max_correction_speed * leg / clip.fps
         targets = positions.copy()
         weights = np.zeros(result.frames)
-        for interval in _intervals(contacts[:, e], loop):
+        intervals = _intervals(contacts[:, e], loop)
+        starts = sorted(int(i[0]) for i in intervals)
+        ends = sorted(int(i[-1]) for i in intervals)
+        for interval in intervals:
+            # A blend never takes more than half the swing to this foot's next or previous contact (a trot's swing is
+            # short; a 12-frame release let the foot drift along the floor).
+            after = min((s0 - int(interval[-1]) for s0 in starts if s0 > interval[-1]), default=result.frames)
+            before = min((int(interval[0]) - e0 for e0 in ends if e0 < interval[0]), default=result.frames)
+            room = {0: max(blend_frames, before // 2), -1: max(blend_frames, after // 2)}
             middle = interval[len(interval) // 2]
             lock = positions[middle].copy()
             lock_track = np.tile(lock, (len(interval), 1))
             lock_track[:, 2] = positions[interval, 2].min()
             targets[interval] = lock_track
             weights[interval] = 1.0
-            for k in range(1, blend_frames + 1):
-                fade = 1 - k / (blend_frames + 1)
-                fade = fade * fade * (3 - 2 * fade)
-                for frame, edge in ((interval[0] - k, 0), (interval[-1] + k, -1)):
+            for edge, step in ((0, -1), (-1, 1)):
+                offset = lock_track[edge] - positions[interval[edge]]
+                frames = int(np.clip(np.ceil(1.5 * np.linalg.norm(offset) / per_frame), blend_frames,
+                                     min(max_blend_frames, room[edge])))
+                for k in range(1, frames + 1):
+                    fade = 1 - k / (frames + 1)
+                    fade = fade * fade * (3 - 2 * fade)
+                    frame = interval[edge] + step * k
                     if 0 <= frame < result.frames and weights[frame] < fade:
                         weights[frame] = fade
-                        targets[frame] = positions[frame] + (lock_track[edge] - positions[interval[edge]])
+                        targets[frame] = positions[frame] + offset
         result = two_bone_ik(result, spec, effector_id, targets, weights)
     return MotionClip(fps=result.fps, joint_ids=list(result.joint_ids), rotations=result.rotations,
                       root_translation=result.root_translation, translations=result.translations,

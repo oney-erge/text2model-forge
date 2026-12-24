@@ -1,0 +1,89 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#0d1219;--panel:#141c26;--line:#2b3846;--mint:#89ebcf;--dim:#a6bacb;--ink:#f2f6fa;--gold:#ffc17c;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+body,h1,p{margin:0}
+h1{font-size:23px;letter-spacing:-.5px;font-weight:600}
+p{font-size:14px;color:var(--dim)}
+button,input,select,textarea{font:inherit;color:inherit;accent-color:var(--mint);min-width:0}
+button,select{background:#1b2632;font-weight:550;padding:8px 12px;border-radius:8px;border:1px solid var(--line);white-space:nowrap}
+button,summary,select,input,label:has(input){cursor:pointer}
+button:hover,select:hover{background:#2b3d4e}
+button:disabled,input:disabled,select:disabled{cursor:default;opacity:.55}
+:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+header,main,.row,nav,#overlays,label:has(input){display:flex;align-items:center;gap:12px}
+header{height:64px;border-bottom:1px solid var(--line);padding:0 3vw;color:var(--dim);font-size:16px}
+header strong{font-size:21px;letter-spacing:-.5px;color:var(--ink)}
+.slash{color:#547088;padding:0 2px}
+header svg,#status{color:var(--mint)}
+#status{margin-left:auto;font-size:13px}
+#status:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:7px;vertical-align:middle}
+main{max-width:1850px;margin:auto;align-items:flex-start;padding:22px 3vw;gap:22px}
+.screen,aside{min-width:0}
+.screen{flex:1}
+.row{justify-content:space-between;gap:9px}
+.heading{margin-bottom:14px;flex-wrap:wrap}
+nav{background:var(--panel);gap:3px;padding:3px;border-radius:9px}
+nav button,.text{background:transparent;border:1px solid transparent;color:var(--dim);padding:6px 10px;font-size:13px}
+.text{color:var(--mint)}
+.on{background:#22423f;color:var(--mint)}
+#stage{position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 45%,#223548,#15212f);height:clamp(336px,calc(100dvh - 429px),900px);border:1px solid var(--line);border-radius:15px}
+canvas{position:absolute;inset:0;display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+#badge,#overlays,#stats{position:absolute;background:#0c1521ba;border:1px solid #a7dbf415;border-radius:8px;font-size:13px;padding:6px 10px}
+#badge,#stats{left:14px;pointer-events:none}
+#badge{top:14px;color:var(--mint)}
+#stats{bottom:14px;color:#cedeef}
+#overlays{right:14px;top:14px;color:var(--dim)}
+label:has(input){gap:4px}
+input[type=checkbox]{margin:0}
+.transport{margin:14px 0}
+#poses{display:flex;gap:6px;margin:0 0 12px;overflow-x:auto}
+#poses button{font-size:13px;flex:1;padding:6px 12px}
+#poses .on{border-color:#5ba695}
+#target{font-size:13px;color:var(--mint);margin:-3px 0 10px}
+.accent{color:#0a2921;background:var(--mint);border-color:transparent}
+.accent:hover{background:#aafee4}
+#play{min-width:82px}
+#seek,#joint,.controls button{flex:1}
+#time{min-width:108px;font-size:14px;text-align:center}
+output,.numbers,#ranges{font-variant-numeric:tabular-nums}
+#angle{font-weight:650;color:var(--gold);font-size:19px;min-width:85px;text-align:right}
+#joint{max-width:100%;text-overflow:ellipsis}
+#meter{height:6px;position:relative;margin:18px 7px 10px;background:#324252;border-radius:4px}
+#sweep,#cursor{position:absolute;top:0;height:100%;border-radius:4px;background:#49bca1}
+#cursor{background:var(--gold);top:-4px;margin-left:-7px;width:14px;height:14px;border-radius:50%;box-shadow:0 0 0 3px #141e2aa0}
+.numbers,.labels,.tips{color:var(--dim);font-size:13px}
+.labels{margin-top:12px;flex-wrap:wrap}
+#used{color:var(--mint)}
+.tips,#description{margin-top:10px}
+aside{width:clamp(332px,28vw,440px);display:grid;gap:14px}
+article,details{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.section,summary{font-weight:600;font-size:16px}
+#example{display:block;width:100%;margin-top:10px}
+textarea{width:100%;height:clamp(225px,calc(100dvh - 557px),790px);display:block;resize:vertical;padding:12px 10px;background:#0b131d;border:1px solid var(--line);border-radius:9px;color:#cef6ea;font:13px/1.55 Consolas,monospace;tab-size:2;margin:10px 0}
+#feedback{font-size:13px;margin:10px 0;color:var(--dim);overflow-wrap:anywhere}
+.error{color:#ffaaa4!important}
+#ranges{margin-top:10px;display:grid;gap:3px}
+#ranges button{white-space:normal;display:flex;gap:8px;justify-content:space-between;text-align:left;font-size:13px;font-weight:400}
+#ranges button span{overflow-wrap:anywhere}
+#ranges button span:last-child{white-space:nowrap;color:var(--mint)}
+@media(min-width:901px){.screen{position:sticky;top:14px}}
+@media(max-height:860px){aside{gap:10px}article,details{padding:13px}header{height:55px}main{padding-top:14px}}
+@media(max-width:1060px){main{padding:14px;gap:14px}nav button{padding:6px 8px}}
+@media(max-width:900px){main{display:block;max-width:740px}aside{width:100%;margin-top:14px}#stage{height:clamp(340px,50dvh,640px)}textarea{height:285px}}
+@media(max-width:530px){header{gap:7px;font-size:14px;height:51px}header strong{font-size:17px}#status{font-size:12px}.slash{padding:0}
+main{padding:11px}nav{justify-content:space-between;width:100%}nav button{padding:4px 8px}h1{font-size:20px}
+#badge,#overlays,#stats{font-size:11px;padding:5px 7px}#overlays{right:8px;top:8px;gap:9px}#badge{top:8px}#badge,#stats{left:8px}
+.transport{gap:5px;flex-wrap:wrap}.transport button,.transport select{padding:6px 9px;font-size:13px}
+#play{min-width:58px}#time{font-size:12px;min-width:85px}.tips,.labels,.numbers{font-size:12px}#joint{font-size:13px}
+#angle{font-size:16px;min-width:65px}}
+@media(max-width:355px){#badge{display:none}#restart{display:none}#seek{width:35px}}
+#characters{color:var(--mint);font-size:14px}
+#command{flex:1;width:0;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);cursor:text}
+#edit label{display:block;color:var(--dim);font-size:13px;margin:12px 0 6px}
+#observations{max-width:100%;font-size:12px}
+#poseEdit,#controlEdit,#amount{flex:1;width:0}
+#adjust{margin:10px 0}
+#adjust output{min-width:45px;text-align:right}
+#edit{border-top:1px solid var(--line)}
+.section[for=code]{margin-right:auto}
+@media(max-width:500px){header strong,header .slash{display:none}#characters{font-size:12px}}

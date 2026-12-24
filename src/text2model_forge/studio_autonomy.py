@@ -203,6 +203,14 @@ class AutonomyMixin:
         if len(routed) >= (2 if check else 1) or (check and check in routed):
             return False
         target_check = check or str(route.get("target_check", ""))
+        # A weapon or shield made apart is not in the body's stages: redrawing the body cannot fix it, and did draw
+        # the prop into the body (19 December).
+        if any(item.id == target_check and item.made_apart for item in run.requirements):
+            return False
+        # The generator's own surface is what ships: a repaint would not change the delivered file.
+        if target == "D8" and any(item.metrics.get("role") == "candidate_runtime_glb" and item.metrics.get("surface") == "generator"
+                                  for item in run.stage("D9").evidence):
+            return False
         if target_check in exhausted_targets(run):
             return False
         review = stage.qwen_reviews[-1] if stage.qwen_reviews else None
@@ -403,21 +411,63 @@ class AutonomyMixin:
 
     def _surface_allowed_operations(self, run: StudioRun, stage: StudioStageState) -> set[str]:
         """Offer only repairs that can affect this backend and this attempt."""
+        # Going back to the concept is for a concept that shows the wrong colour or material. When the concept passed what
+        # fails here, the paint lost it: an elf's mesh, rig and motion were thrown away because its leather armour came out
+        # "flat, reddish-brown" at D8, a requirement the concept had passed (17 December).
+        route = set() if self._concept_passed_what_fails_here(run, stage) else {"route.concept"}
         if self._stage_settings(run, "D8").get("backend", "views") == "trellis2":
-            return {"surface.retexture", "route.concept"}
-        allowed = {"surface.repaint", "route.concept"}
+            return {"surface.retexture"} | route
+        allowed = {"surface.repaint"} | route
         report = self._find_evidence(stage, f"d8-i{stage.iteration:02d}-validation")
         if report is None or report.metrics.get("role") != "surface_validation":
             return allowed
         try:
             raw = self._evidence_path(run, report).read_bytes()
             if hashlib.sha256(raw).hexdigest() == report.sha256:
-                registration = json.loads(raw).get("reference_registration", {})
+                validation = json.loads(raw)
+                registration = validation.get("reference_registration", {})
                 if registration.get("status") == "registered":
                     allowed.add("surface.reproject")
+                    # The projection-time repairs (plan N.4): they need the registration's crop box to place a
+                    # concept anchor, and a located anchor for a failed requirement to act on.
+                    if "crop_box" in registration:
+                        allowed |= self._anchored_surface_repairs(run, stage)
+                objects = (validation.get("projection_metrics") or {}).values()
+                if any(isinstance(item, dict) and item.get("uncovered_vertices", 0) > 0 for item in objects):
+                    allowed.add("surface.fill_hidden")
         except (OSError, ValueError, AttributeError):
             pass  # Missing, changed or malformed evidence cannot justify a retry.
         return allowed
+
+    @staticmethod
+    def _concept_passed_what_fails_here(run: StudioRun, stage: StudioStageState) -> bool:
+        """Every requirement failing at this stage passed on the approved concept (and at least one fails here)."""
+        from .requirements import current_results
+
+        failed = {item.requirement_id for item in current_results(stage) if item.result == "fail"}
+        if not failed:
+            return False
+        concept = {item.requirement_id: item.result for item in current_results(run.stage("D1"))}
+        return all(concept.get(requirement) == "pass" for requirement in failed)
+
+    def _anchored_surface_repairs(self, run: StudioRun, stage: StudioStageState) -> set[str]:
+        """recolor_part and exclude_region, when a failed colour or material requirement has a located anchor."""
+        from .requirements import current_results
+        from .surface_edits import anchored_requirements
+
+        try:
+            anchors = self._selected_concept_anchors(run)
+        except (ValueError, RuntimeError, OSError):
+            return set()
+        failed = {item.requirement_id for item in current_results(stage) if item.result == "fail"}
+        kinds = {item.id: item.kind for item in run.requirements}
+        surface_failures = {item for item in failed if kinds.get(item) in {"color", "material"}}
+        offered = set()
+        if surface_failures & anchored_requirements(anchors, with_colour=True):
+            offered.add("surface.recolor_part")
+        if surface_failures & anchored_requirements(anchors):
+            offered.add("surface.exclude_region")
+        return offered
 
     def _propose(
         self,

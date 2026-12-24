@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forge · Motion studio</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/studio.css">
+<script defer src="/app.js"></script></head>
+<body>
+<header><span class="logo" aria-hidden="true"><svg viewBox="0 0 30 30"><path fill="currentColor" d="M3 3h25l-4 6H10v5h12l-4 6h-8v7H3z"/></svg></span><strong>Forge</strong><span class="bar">/</span>Motion studio <a href="/routes/" style="color:inherit">Walk &amp; turn</a> <a id="jointInspector" hidden href="/anatomy/" style="color:inherit">Joints</a><span id="status" role="status">Starting Unity</span></header>
+<main>
+<section class="screen">
+  <div class="top"><h1 id="title">Character</h1><nav id="cameras" aria-label="Camera">
+  <button data-view="body" class="on">Body</button><button data-view="hand">Grip</button><button data-view="palm" title="Look across the thumb and palm">Palm</button><button data-view="side">Reverse grip</button><button data-view="face">Face</button><button data-view="rear">Back</button></nav></div>
+  <div class="stage">
+    <iframe title="Unity character playback" id="unity" allow="fullscreen"></iframe>
+    <div class="badge" id="phase"></div>
+    <div id="readout"><span id="aperture">—</span> open <span class="bar">/</span> <span id="gap">—</span> wrist to hilt</div>
+    <button id="full" aria-label="Full screen" title="Full screen">⛶</button>
+  </div>
+  <div class="transport">
+   <button id="play" class="accent" disabled>Play</button><button id="restart" title="Restart" aria-label="Restart">↺</button>
+   <input id="seek" type="range" min="0" max="10" step=".001" value="0" aria-label="Time" disabled>
+   <output id="time">0.00 / 0.00</output>
+   <select id="speed" aria-label="Playback rate"><option value="0.25">¼×</option><option value="0.5">½×</option><option selected value="1">1×</option><option value="1.5">1.5×</option></select>
+  </div>
+  <div id="chapters" aria-label="Jump to movement"></div>
+  <div id="actions" role="group" aria-label="Inspect body motion" hidden></div>
+  <div id="digitSteps" role="group" aria-label="Inspect fingers in palm view" hidden></div>
+  <div class="hint">Drag to orbit · Scroll to zoom · Space to play or pause <span id="engine">Unity WebGL</span></div>
+</section>
+<aside>
+ <section><h2>Character</h2><div id="actors"></div>
+ <div class="ref"><button id="photo" title="Inspect source"><img id="portrait" alt="Local concept"></button>
+ <div><h3 id="role"></h3><p id="description"></p><button id="inspect">View inputs ↗</button></div></div>
+ <details id="rig" hidden>
+   <summary id="rigSummary"></summary>
+   <p id="jointNote">Waiting for joint angles from Unity.</p>
+   <table id="joints" aria-label="Local rotation from the first frame, in degrees" hidden>
+     <thead><tr><th scope="col">Finger</th><th scope="col">Base</th><th scope="col">Middle</th><th scope="col">Tip</th><th scope="col" id="drive" hidden>Open</th></tr></thead>
+     <tbody id="angles"></tbody>
+   </table>
+ </details></section>
+ <section id="editor">
+ <div class="row"><h2>Performance</h2><button class="text" id="reset" title="Restore the selected character’s original performance and grip" disabled>Reset</button></div>
+ <label id="draftLabel" for="motion">Directions or Forge score</label>
+ <textarea id="motion" autocomplete="off" maxlength="4096" spellcheck="false" aria-describedby="draftHelp" placeholder="Walk 6 steps, turn left 90 degrees, strike, jump, then release." rows="5" autocapitalize="off" readonly></textarea>
+ <div class="tools"><button id="check" title="Check syntax and show the planned movement without baking">Check</button><button id="convert">Show Forge</button><button id="example">Example</button></div>
+ <p id="draftHelp" class="small">Edit the sequence above. Check reads the instructions. Build in Unity tests the motion.</p>
+ <div id="plan" hidden><p id="planSummary"></p><ol id="planned"></ol></div>
+ <div id="transfer" class="tools" hidden></div>
+ <details class="inline-help"><summary>How to write a motion</summary>
+ <p>Try “Walk 4 steps, turn right 60 degrees in 6 steps, strike, jump, then release.” You can also use wait, durations in seconds and left turns. Keep the body sequence within 20 seconds.</p>
+ <p>Show Forge expands directions into editable lines. Change one duration, a step count, or a turn angle. Positive angles turn left. A jump height of 0.14 means 14% of the character’s height.</p>
+ <p>Insert <code>track walk1 body head.yaw deg 0 0 0.5 5 1 0</code> after a walk named <code>walk1</code>. Each pair gives the fraction of the movement and the angle. The head turns 5° at the midpoint and returns to center. A <code>beat</code> sets a strike pose with grip and aim vectors.</p>
+ <p>Use <code>prefer</code> to balance recorded and authored movement. A <code>require</code> line sets a hard limit. Check tests the instructions. Verification shows the actual measurements for the loaded clip.</p>
+ <p>Before <code>grip</code>, try <code>require wrist.free 12 deg</code>. For a cutting weapon, use <code>require edge.max 5 deg</code> with a strike. A mace has no cutting edge.</p>
+ <p>For a cape, try <code>require cloth.stretch 18 pct</code> before the grip and <code>track forward cape cloth.back m/s2 0 0 .5 2 1 0</code> after a walk named <code>forward</code>. Timing changes rebuild the cloth.</p>
+ <p>For a jump named <code>jump4</code>, write <code>prefer authored 1 on jump4</code> before <code>grip</code> to keep that jump independent of recorded timing. To edit the body motion itself, add <code>track jump4 body jump.drive ratio 0 0 0.25 0.75 0.5 -0.9 0.8 0.5 1 0</code> after the jump. Positive values load the body. Negative values extend it.</p>
+ <p>Save motion score keeps the sequence for another actor. Open score reads a saved motion or grip. Each actor keeps a separate draft until you reload the page.</p></details>
+ <details id="gripPanel"><summary>Grip and release</summary>
+ <textarea id="code" spellcheck="false" maxlength="4096" aria-label="Forge handling score" aria-describedby="guide" rows="7" autocapitalize="off" readonly></textarea>
+ <p class="small" id="guide">Select a line to see its controls. Timing changes can play immediately.</p>
+ <button class="text" id="saveGrip">Save grip score</button></details>
+ <div class="row"><button class="accent" id="apply" disabled>Apply &amp; play</button><button id="download" disabled>Save GLB</button></div>
+ <p id="feedback" role="status"></p>
+ <div class="tools files"><button class="text" id="openScore">Open score</button><button class="text" id="saveScore">Save motion score</button><input type="file" id="file" accept=".forge,.txt" hidden></div>
+ </section>
+ <details><summary>Verification</summary><p id="evidence"></p><ul id="limits"></ul><a id="report" target="_blank" rel="noopener">Open report ↗</a></details>
+</aside>
+</main>
+<dialog><div class="row"><h1>Local inputs</h1><button id="close">Close</button></div><p id="prompt"></p>
+ <div class="images"><figure><img id="front" alt=""><figcaption>Original · Z-Image</figcaption></figure><figure><img id="profile" alt=""><figcaption>Profile · Qwen</figcaption></figure><figure><img id="back" alt=""><figcaption>Rear · Qwen</figcaption></figure></div>
+ <p>Side and rear views are inferred from the front. The compiler adds equipment, simulated garments and finger motion after reconstruction.</p></dialog>
+</body></html>

@@ -21,6 +21,7 @@ from pathlib import Path
 import time
 
 import pytest
+from patience import PATIENCE
 
 from text2model_forge.studio_pipeline import StudioCoordinator
 from text2model_forge.studio_store import StudioStore
@@ -132,7 +133,7 @@ def _run_one_d1_attempt(store: StudioStore, run_id: str, qwen, executor):
         executor=executor,
     )
     assert coordinator.submit(run_id) is True
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + PATIENCE
     while time.monotonic() < deadline:
         run = store.load(run_id)
         if _candidate_evidence(run):

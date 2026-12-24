@@ -10,7 +10,8 @@ from pathlib import Path
 from .config import load_local_config
 from .export_bundle import NothingToExport, export_bundle, verify_bundle
 from .motion_library import DEFAULT_DONOR_MOTION, donor_install_hint
-from .make import DEFAULT_IMAGE_BRIEF, EXIT_OK, EXIT_SETUP, build_overrides, make_asset
+from .make import (DEFAULT_IMAGE_BRIEF, EXIT_OK, EXIT_SETUP, build_overrides, make_asset, make_props_apart, new_run_id,
+                   prop_folder)
 from .run_report import write_run_report
 from .studio_pipeline import StudioCoordinator
 from .studio_store import StudioStore
@@ -29,6 +30,9 @@ def _warn_if_no_donor_motion() -> None:
               f"{donor_install_hint(Path(config.workspace_root))}.", file=sys.stderr)
 
 
+GEOMETRY_BACKENDS = ("hunyuan3d", "trellis2.4b", "instantmesh.large", "triposg.1.5b")      # stage_optimizer's list
+
+
 def add_commands(subparsers: argparse._SubParsersAction) -> None:
     make = subparsers.add_parser(
         "make",
@@ -41,6 +45,22 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
     make.add_argument("--autonomy", type=int, choices=(1, 2, 3), help="1 guided, 2 checkpoints, 3 autopilot (default from the profile)")
     make.add_argument("--profile", default="simple", help="configuration profile (simple, advanced, 8gb, or your own)")
     make.add_argument("--animate", help="comma-separated clips to produce, e.g. idle,walk")
+    make.add_argument("--motion", action="append", default=[], metavar="REQUEST",
+                      help='an animation in everyday words, e.g. "swing the sword twice, then raise the shield and block" '
+                           "(repeat for more; each becomes its own action in the GLB)")
+    make.add_argument("--motion-program", type=Path, help="a Forge program with typed actions, targets and phase durations")
+    make.add_argument("--geometry", choices=GEOMETRY_BACKENDS, help="image-to-3D backend for this run (default: the machine's)")
+    make.add_argument("--prop-geometry", choices=GEOMETRY_BACKENDS, help="worker for separate equipment only")
+    make.add_argument("--rig", choices=("proportions", "skintokens"), help="where a character's joints are placed: fixed "
+                      "proportions of its bounding box, or measured on the body by SkinTokens (needs it installed in WSL; "
+                      "resources/adapters/skintokens_shim/SETUP.md)")
+    make.add_argument("--props", choices=("auto", "drawn", "apart"), default="auto",
+                      help="apart: each weapon and shield is made on its own and joined to its hand or forearm bone, and the "
+                           "character is drawn empty-handed; drawn: as the concept shows; auto: use the configured text policy")
+    make.add_argument("--sprites", action="store_true", help="also deliver a character as directional sprite sheets "
+                                                             "(slow; without it a character is delivered as its GLB)")
+    make.add_argument("--motion-model", type=Path, metavar="RUN", help="a trained motion model's run folder: its samples are "
+                      "tried beside the library and captured motion (needs [workers.motion] in config.local.toml)")
     make.add_argument("--use", dest="intended_use", help="intended use, e.g. 'Game-ready asset' (sets output budgets)")
     make.add_argument("--must-have", help="features the result must keep")
     make.add_argument("--no-optimizer", action="store_true", help="re-roll the seed on a miss instead of letting the judge correct it")
@@ -264,10 +284,22 @@ def run_command(args: argparse.Namespace) -> int:
 
     # make
     brief = args.brief
+    if args.resume and args.motion_program:
+        raise ValueError("resume uses the original authored motion program")
     if args.image and not brief and not args.resume:
         brief = DEFAULT_IMAGE_BRIEF
     overrides = None
     if not args.resume:
+        authored_program = None
+        if args.motion_program:
+            from .asset_language.syntax import read
+
+            authored_program = read(args.motion_program)
+            authored_program.require_unscored("studio")
+            if not authored_program.phases:
+                raise ValueError("motion program requires at least one phase")
+            if not brief:
+                brief = authored_program.brief
         animate = [item.strip() for item in (args.animate or "").split(",") if item.strip()] or None
         if animate:
             _warn_if_no_donor_motion()
@@ -276,12 +308,26 @@ def run_command(args: argparse.Namespace) -> int:
             autonomy=args.autonomy,
             optimizer=False if args.no_optimizer else None,
             animate=animate,
+            motions=args.motion,
+            geometry=args.geometry,
+            rig=args.rig,
+            motion_model=str(args.motion_model.resolve()) if args.motion_model else None,
+            sprites=bool(args.sprites),
             intended_use=args.intended_use,
             must_have=args.must_have,
             extra={"budgets": {"max_run_minutes": args.max_minutes}} if args.max_minutes else None,
         )
+        if authored_program:
+            overrides["authored_program"] = authored_program.model_dump(mode="json")
     coordinator = StudioCoordinator(store)
     try:
+        from .settings import resolve_settings
+        auto_separate = (args.props == "auto" and not args.image and not args.resume
+                         and resolve_settings(profile=args.profile).get("stages.D1.separate_equipment") is True)
+        if (args.props == "apart" or auto_separate) and not args.resume and brief and len(brief.strip()) >= 20:
+            if missing := coordinator.missing_services(overrides):
+                raise ValueError("Local services unavailable. " + " ".join(item["remedy"] for item in missing))
+            overrides = _with_props_apart(store, coordinator, brief, args, overrides)
         result = make_asset(
             store=store,
             coordinator=coordinator,
@@ -303,3 +349,45 @@ def run_command(args: argparse.Namespace) -> int:
     if result.glb is not None:
         print(result.glb)
     return result.exit_code
+
+
+def _prop_backend(args) -> str | None:
+    """A body-specific override must never select the worker for a thin prop."""
+    from .settings import resolve_settings
+
+    return args.prop_geometry or resolve_settings(profile=args.profile).get("stages.D2.prop_backend") or None
+
+
+def _with_props_apart(store: StudioStore, coordinator: StudioCoordinator, brief: str, args, overrides: dict) -> dict:
+    """``--props apart``: compile the brief, make each weapon and shield on its own (a static make each), and give the
+    character's run the list (D9 ``props``) and an empty-handed concept (D1 ``equipment = apart``)."""
+    from .studio_models import new_studio_run
+
+    args.run_id = args.run_id or new_run_id()
+    probe = new_studio_run(args.run_id, brief, overrides)
+    separate = _prop_backend(args)
+    full_spec = coordinator.prepare_assembly(probe, args.image)
+    if args.props == "auto":
+        from .articulation.sides import PROP_BONES
+        carried = [e for e in full_spec.equipment if e.category in {"weapon", "shield"}]
+        if (full_spec.behavior != "deformable_animated" or full_spec.anatomy_family not in {"humanoid", "short_biped"}
+                or not carried or any(not e.rigid or (e.category, e.side) not in PROP_BONES for e in carried)):
+            return overrides
+
+    def make_prop(prop_id: str, prop_brief: str):
+        # Props use the machine's default generator, whatever the character uses: TRELLIS.2's post-processing of a thin
+        # longsword ran 8 minutes and 24 GB of system memory before it was stopped (19 December).
+        prop_overrides = build_overrides(profile=args.profile, autonomy=args.autonomy, optimizer=None, animate=None,
+                                         intended_use=args.intended_use, must_have=None, geometry=separate,
+                                         extra={"budgets": {"max_run_minutes": 12}, "delivery_mode": "static"})
+        target = prop_folder(args.out, store.workspace, prop_id)
+        made = make_asset(store=store, coordinator=coordinator, description=prop_brief, run_id=prop_id,
+                          overrides=prop_overrides, out=target, interactive=False)
+        return made.glb if made.exit_code == EXIT_OK else None
+
+    props = make_props_apart(lambda _: full_spec, make_prop, brief, args.run_id, tell=lambda text: print(text, file=sys.stderr))
+    parameters = {stage: dict(values) for stage, values in (overrides.get("stage_parameters") or {}).items()}
+    parameters["D1"] = {**parameters.get("D1", {}), "equipment": "apart"}
+    parameters["D9"] = {**parameters.get("D9", {}), "props": json.dumps(props)}
+    return {**overrides, "stage_parameters": parameters}
+

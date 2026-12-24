@@ -7,6 +7,7 @@ the most restrictive use across the sources a model was trained on.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
@@ -33,10 +34,10 @@ class Source(StrictModel):
 
 SOURCES: dict[str, Source] = {source.name: source for source in (
     Source(name="uniml3d", kind="hf_dataset", location="Linzhan/UniML3D",
-           licence="mixed: Objaverse-XL per object, Mixamo terms; annotations ODC-BY 1.0", use="research",
+           licence="mixed: Objaverse-XL per object; annotations ODC-BY 1.0", use="research",
            provides=["motion", "rig", "skin", "captions", "mesh"],
            families=["humanoid", "quadruped", "bird", "dragon", "serpent", "arthropod", "marine", "mechanical"],
-           notes="features/ is training-ready (~2.3 GB); filter Objaverse-XL objects to CC0/CC-BY for commercial weights"),
+           notes="the objaverse subset only (the other subsets are excluded); filter Objaverse-XL objects to CC0/CC-BY for commercial weights"),
     Source(name="articulation-xl2", kind="hf_dataset", location="Seed3D/Articulation-XL2.0",
            licence="CC-BY-4.0 annotations; meshes per Objaverse-XL object", use="research",
            provides=["rig", "skin", "mesh"], families=["humanoid", "quadruped", "bird", "mechanical", "other"],
@@ -48,7 +49,7 @@ SOURCES: dict[str, Source] = {source.name: source for source in (
            licence="unverified", use="research", provides=["rig", "skin", "mesh", "parts"], families=["humanoid"],
            notes="38K humanoids with garment chains; read the terms before use"),
     Source(name="uniml3d-objaverse", kind="manual",
-           location="C:/Users/oneye/t2mf-native/data/uniml3d/features/objaverse/",
+           location=(Path.home() / "t2mf-native/data/uniml3d/features/objaverse").as_posix() + "/",
            licence="mixed: Objaverse-XL per object; captions ODC-BY 1.0", use="research",
            provides=["motion", "rig", "captions"], families=["humanoid"],
            notes="UniML3D clips for rigged Objaverse-XL objects; use category == bipedal only; exclude every Mixamo path or identifier; resolve per-object licences for 32-hex ids",
@@ -65,8 +66,134 @@ SOURCES: dict[str, Source] = {source.name: source for source in (
            notes="D1 uses Female1_bvh.zip, Male1_bvh.zip and Male2_bvh.zip plus description PDFs; attribution required",
            terms_url="https://creativecommons.org/licenses/by/3.0/",
            attribution="Open Motion Project by ACCAD/The Ohio State University is licensed under a Creative Commons Attribution 3.0 Unported License."),
+    # D2.1 sources (docs/data-curation-plan.md 8.0a; docs/dataset-survey.md). Where the survey says "confirm at the
+    # source", the source is `research` until the data worker records the licence it found there (rule 1.2).
+    Source(name="100style", kind="url", location="https://zenodo.org/records/8127870",
+           licence="CC BY 4.0 (Zenodo record 8127870 and the project page agree, checked 5 December 2026)",
+           use="commercial", provides=["motion"], families=["humanoid"],
+           notes="100STYLE.zip (1.47 GB): 810 BVH takes of one performer, 100 styles x 8 movements, 60 fps, cm; "
+                 "Frame_Cuts.csv trims each take, Dataset_List.csv describes each style. Not the 14.8 GB labelled zip",
+           terms_url="https://creativecommons.org/licenses/by/4.0/",
+           attribution="100STYLE dataset by Ian Mason, Sebastian Starke and Taku Komura (\"Real-Time Style Modelling of "
+                       "Human Locomotion via Feature-Wise Transformations and Local Motion Phases\", 2022), CC BY 4.0."),
+    Source(name="hdm05", kind="url", location="https://resources.mpi-inf.mpg.de/HDM05/",
+           licence="CC BY-SA 3.0", use="research", provides=["motion"], families=["humanoid"],
+           notes="ASF/AMC at 120 fps, 5 actors. Share-alike: research until the owner decides whether it reaches weights. "
+                 "Dropped from D2.1 (owner, 6 December 2026): its host refuses all access (HTTP 403, also in a browser), and "
+                 "it adds little over CMU and ACCAD",
+           terms_url="https://creativecommons.org/licenses/by-sa/3.0/",
+           attribution="M. Müller, T. Röder, M. Clausen, B. Eberhardt, B. Krüger, A. Weber: Documentation Mocap Database "
+                       "HDM05. Technical report CG-2007-2, Universität Bonn, 2007. CC BY-SA 3.0."),
+    Source(name="aistpp", kind="url", location="https://google.github.io/aistplusplus_dataset/",
+           licence="annotations CC BY 4.0 (Google); videos and music under the AIST Dance Video Database terms (not used)",
+           use="commercial", provides=["motion"], families=["humanoid"],
+           notes="keypoints3d annotations only, fitted to a Forge rig (learn.keypoint_fit); never the SMPL files, videos or music",
+           terms_url="https://google.github.io/aistplusplus_dataset/factsfigures.html",
+           attribution="AIST++ annotations (Li, Yang, Ross, Kanazawa: \"AI Choreographer\", ICCV 2021), CC BY 4.0, built on "
+                       "the AIST Dance Video Database (Tsuchida et al., ISMIR 2019)."),
+    # Reviewer, 6 December: SAM, Adult2Child and motion matching confirmed CC BY 4.0 at their sources; Edinburgh has
+    # no terms at its source and bundles other labs' mocap, so it stays research and unused.
+    Source(name="sam", kind="hf_dataset", location="JimSYXu/SAM",
+           licence="CC BY 4.0 (Hugging Face dataset card JimSYXu/SAM, licence field cc-by-4.0, checked 6 December 2026)",
+           use="commercial", provides=["motion"], families=["humanoid"],
+           notes="Vicon BVH at 120 fps (bvh/ and retarget/), 25.2 GB with audio, C3D and NPZ: take only the BVH. Motions "
+                 "are reactions to spatial audio, so read the label mapping",
+           terms_url="https://creativecommons.org/licenses/by/4.0/",
+           attribution="SAM spatial-audio-driven motion dataset (Hugging Face JimSYXu/SAM), CC BY 4.0."),
+    Source(name="edinburgh-locomotion", kind="manual",
+           location="https://theorangeduck.com/page/deep-learning-framework-character-motion-synthesis-and-editing",
+           licence="none stated at the source (checked 6 December 2026); bundles other labs' mocap", use="research",
+           provides=["motion"], families=["humanoid"],
+           notes="not used: no terms at the source, and its CMU and HDM05 parts are taken from their own sources"),
+    Source(name="adult2child", kind="url", location="https://zenodo.org/records/4079507",
+           licence="CC BY 4.0 (Zenodo record 4079507, Kinder-Gator 2.0, checked 6 December 2026)", use="commercial",
+           provides=["motion"], families=["humanoid"],
+           notes="Kinder_Gator_MIG2020.zip (2.4 GB): children's and adults' locomotion and exercise motions",
+           terms_url="https://creativecommons.org/licenses/by/4.0/",
+           attribution="Kinder-Gator 2.0 dataset (Dong, Aristidou, Shamir, Mahler, Jain: \"Adult2Child: Motion Style Transfer "
+                       "using CycleGANs\", MIG 2020, doi:10.5281/zenodo.4079507), CC BY 4.0."),
+    Source(name="robomocap", kind="hf_dataset", location="BitRobot/robomocap",
+           licence="CC BY 4.0 (Hugging Face dataset card BitRobot/robomocap: licence field and License section; not gated; "
+                   "checked 7 December 2026)", use="commercial", provides=["motion", "text"], families=["humanoid"],
+           notes="200+ h of 120 fps optical mocap of 14 people doing 291 task protocols, with egocentric video. Take each "
+                 "session's raw/mocap/Body0.bvh, annotations.json and meta.json only (about 50 GB); never the SMPL-X or "
+                 "MANO fits. 286 of 5,896 BVH files reportedly hold an all-zero skeleton: the 4.5 gate drops them",
+           terms_url="https://huggingface.co/datasets/BitRobot/robomocap",
+           attribution="RoboMoCap (BitRobot), CC BY 4.0; cite arXiv:2611.10994"),
+    Source(name="mesh2motion", kind="url", location="https://github.com/Mesh2Motion/mesh2motion-assets",
+           licence="CC0 1.0 (assets repository LICENSE; checked 7 December 2026)", use="commercial",
+           provides=["motion", "rig"], families=["dragon", "bird", "quadruped", "serpent", "arthropod", "marine", "kaiju", "floating", "humanoid"],
+           notes="Hand-keyed animation on one rig per type (rigs/<type>/animation-<type>-<clip>.blend). The animation files "
+                 "link their rig from the author's disk, so the rig file is opened and the clips' actions appended "
+                 "(synth.reference). Some mesh variations are not CC0: use rigs and animations only",
+           terms_url="https://github.com/Mesh2Motion/mesh2motion-assets/blob/main/LICENSE",
+           attribution="Mesh2Motion (Scott Petrovic and contributors), CC0"),
+    Source(name="d6-v3", kind="manual", location="synth.v3 (reference clips moved onto Forge rigs and varied in code)",
+           licence="Derived from CC0 references (Mesh2Motion); Forge code is Apache-2.0", use="commercial",
+           provides=["motion"], families=["dragon", "bird", "quadruped", "serpent", "arthropod", "marine", "kaiju"],
+           notes="D6 v3 (data-curation-plan 11A item 13): each row records its reference clip and licence in lineage",
+           terms_url="https://github.com/Mesh2Motion/mesh2motion-assets/blob/main/LICENSE",
+           attribution="Motion derived from Mesh2Motion (CC0)"),
+    Source(name="motion-matching-env", kind="url", location="https://zenodo.org/records/17220516",
+           licence="CC BY 4.0 (Zenodo record 17220516, data only; checked 6 December 2026)", use="commercial",
+           provides=["motion"], families=["humanoid"],
+           notes="DataEMM.zip (53 MB): over 50 minutes of Xsens Awinda capture. The project website is CC BY-SA; the data "
+                 "is CC BY",
+           terms_url="https://creativecommons.org/licenses/by/4.0/",
+           attribution="Environment-aware Motion Matching data (Ponton, Andrews, Andújar, Pelechano, ACM TOG 2025, "
+                       "doi:10.1145/3763334), CC BY 4.0."),
+    Source(name="quaternius-animated", kind="manual", location="https://quaternius.com/",
+           licence="CC0 1.0 (per pack; each pack folder records it in licence.json)", use="commercial",
+           provides=["motion", "rig"], families=["quadruped", "bird", "humanoid", "other"],
+           notes="animated animal, monster and character packs, including Universal Animation Library 2; volume 1 is benchmark-only",
+           terms_url="https://creativecommons.org/publicdomain/zero/1.0/"),
+    Source(name="quaternius-lowpoly-medieval-weapons", kind="url",
+           location="https://opengameart.org/sites/default/files/MedievalPack.zip",
+           licence="CC0 1.0 (OpenGameArt page 'Low Poly Medieval Weapons', uploader quaternius)", use="commercial",
+           provides=["mesh"], notes="8 weapons; D4 Source B props (data plan 10.2)",
+           terms_url="https://creativecommons.org/publicdomain/zero/1.0/"),
+    Source(name="kaykit-adventurers", kind="url",
+           location="https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+           licence="CC0 1.0 (pack LICENSE.txt, Kay Lousberg)", use="commercial", provides=["mesh"],
+           notes="the pack's 14 weapon and shield models (colour variants dropped); D4 Source B props (data plan 10.2)",
+           terms_url="https://creativecommons.org/publicdomain/zero/1.0/"),
+    Source(name="forge-procedural-props", kind="manual", location="text2model_forge.learn.fused_props.procedural_prop",
+           licence="first-party", use="commercial", provides=["mesh"],
+           notes="blades, hafted weapons and shield discs built from primitives (data plan 10.2)"),
+    Source(name="forge-fused-props", kind="manual", location="text2model_forge.learn.fused_props",
+           licence="first-party construction; each record carries its character's and prop's licences", use="commercial",
+           provides=["rig", "skin", "mesh", "parts"], families=["humanoid"],
+           notes="D4 Source B statues: a character with a weapon and a cape welded on (data plan 10.2)"),
+    Source(name="kaykit-character-animations", kind="manual", location="https://kaylousberg.itch.io/kaykit-character-animations",
+           licence="CC0 1.0 (KayKit Character Animations, Free 1.1 archive License.txt)", use="commercial",
+           provides=["motion", "rig"], families=["humanoid"],
+           notes="Rig_Medium and Rig_Large GLB animation sets by Kay Lousberg",
+           terms_url="https://kaylousberg.itch.io/kaykit-character-animations"),
+    Source(name="poly-pizza", kind="url", location="https://poly.pizza/",
+           licence="per model: CC0 1.0 or CC BY 3.0 (recorded with each file, 15 December 2026)", use="commercial",
+           provides=["motion", "rig"], families=["quadruped", "kaiju", "arthropod", "marine", "bird"],
+           notes="rigged and animated creatures, nearly all by Quaternius (CC0); packs-v1 (data plan 15). Each row names its model "
+                 "and author in its rights",
+           terms_url="https://poly.pizza/", attribution="Per model: title, author and licence are in each row"),
+    Source(name="sketchfab-creatures", kind="hf_dataset", location="Linzhan/UniML3D (Objaverse subset), Sketchfab items",
+           licence="per model: CC BY 4.0 (Objaverse 1.0 annotations)", use="commercial",
+           provides=["motion", "rig"], families=["quadruped", "bird", "arthropod", "marine"],
+           notes="25 animals read and cleared one by one (data plan 15): franchise characters, converted game files and unclear origins "
+                 "refused. Captions are Forge's own, not UniML3D's",
+           terms_url="https://creativecommons.org/licenses/by/4.0/", attribution="Per model: title, author and page are in each row"),
+    Source(name="forge-procedural-motion", kind="manual", location="synth.trails",
+           licence="Apache-2.0 (first-party, procedural)", use="commercial", provides=["motion"], families=["serpent", "marine"],
+           notes="slithers along the snake's own track and swims with a travelling body wave; parameters in each row's lineage",
+           terms_url="https://github.com/oney-erge/text2model-forge/blob/main/LICENSE", attribution="Text2Model Forge"),
+    Source(name="lifelike-dog-bvh", kind="url", location="https://ndownloader.figshare.com/files/43971117",
+           licence="CC BY 4.0 (Figshare record 24968946, raw_bvh_data.zip)", use="commercial",
+           provides=["motion"], families=["quadruped"],
+           notes="Raw Labrador motion only; exclude the retargeted robot trajectories",
+           terms_url="https://creativecommons.org/licenses/by/4.0/",
+           attribution="Lei Han et al., Lifelike agility and play in quadrupedal robots, raw BVH, "
+                       "https://doi.org/10.6084/m9.figshare.24968946, CC BY 4.0."),
     Source(name="quaternius-ual-standard", kind="manual",
-           location="C:/Users/oneye/Text2ModelForgeRuns/sources/quaternius_universal_animation_library_standard/",
+           location=(Path.home() / "Text2ModelForgeRuns/sources/quaternius_universal_animation_library_standard").as_posix() + "/",
            licence="CC0", use="excluded", provides=["motion", "rig"], families=["humanoid"],
            notes="Evaluation-only benchmark asset; never enters training datasets, splits, statistics or fits",
            evaluation_only=True),

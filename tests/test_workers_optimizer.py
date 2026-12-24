@@ -9,6 +9,7 @@ import time
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
+from patience import PATIENCE
 
 from text2model_forge.gpu import (
     GpuLease,
@@ -131,7 +132,7 @@ def test_worker_manager_cancels_active_job(tmp_path) -> None:
     result = []
     thread = threading.Thread(target=lambda: result.append(manager.run(job)))
     thread.start()
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + PATIENCE
     while not manager.cancel(job.job_id):
         if time.monotonic() >= deadline:
             pytest.fail("worker never became active")
@@ -329,3 +330,68 @@ def test_optimizer_repairs_one_semantically_invalid_parameter_response() -> None
     )
     assert calls == 2
     assert decision.proposals[0].parameters["joint_pair"] == "shoulders"
+
+
+def test_a_job_that_can_hold_itself_back_is_admitted_for_what_is_free() -> None:
+    """A card with 8 GB refused a worker that keeps one 2.6 GB part of its model on it at a time."""
+    from text2model_forge.gpu import admit_gpu_job
+
+    small = {"device": {"free_gb": 7.3}}
+    assert admit_gpu_job(24.0, least_bound_gb=6.0, safety_margin_gb=0.75, snapshot=small) == (small, 6.55)
+    large = {"device": {"free_gb": 31.0}}
+    assert admit_gpu_job(24.0, least_bound_gb=6.0, safety_margin_gb=0.75, snapshot=large) == (large, None)
+    with pytest.raises(GpuMemoryAdmissionError, match="or 6.00 GiB if it keeps one part"):
+        admit_gpu_job(24.0, least_bound_gb=6.0, safety_margin_gb=0.75, snapshot={"device": {"free_gb": 6.5}})
+    with pytest.raises(GpuMemoryAdmissionError, match="job needs 24.00 GiB plus"):
+        admit_gpu_job(24.0, safety_margin_gb=0.75, snapshot=small)
+
+
+@pytest.mark.parametrize(("free", "bound"), [(7.3, "6.55"), (31.0, None)])
+def test_only_the_admission_tells_a_worker_its_bound(tmp_path, monkeypatch, free, bound) -> None:
+    import os
+
+    from text2model_forge.gpu import BOUND_ENV
+
+    seen = {}
+
+    class Process:
+        returncode = 0
+
+        def __init__(self, command, env, **kwargs):
+            seen.update(env)
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr("text2model_forge.workers.subprocess.Popen", Process)
+    monkeypatch.setattr("text2model_forge.gpu.gpu_memory_snapshot", lambda: {"device": {"free_gb": free, "used_gb": 0.7}})
+    monkeypatch.setattr("text2model_forge.workers.gpu_memory_snapshot", lambda: None)
+    result = WorkerManager(tmp_path).run(WorkerJob(
+        job_id="bound", run_id="run", worker_id="worker", command=["worker"], cwd=str(tmp_path), exclusive_gpu=True,
+        gpu_memory_gb=24, gpu_least_bound_gb=6, environment={BOUND_ENV: "99"},
+    ))
+    assert seen.get(BOUND_ENV) == bound and BOUND_ENV not in os.environ
+    assert result.gpu_bound_gb == (float(bound) if bound else None)
+    assert result.gpu_admission_required_gb == (float(bound) if bound else 24)
+
+
+def test_a_worker_knows_where_windows_keeps_its_programs(tmp_path, monkeypatch) -> None:
+    """Found on the first run of a worker in WSL that asked Windows for the memory of the card: nvidia-smi.exe
+    could not start its library, because the worker's environment did not say where the programs are."""
+    seen = {}
+
+    class Process:
+        returncode = 0
+
+        def __init__(self, command, env, **kwargs):
+            seen.update(env)
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setenv("ProgramFiles", "C:/Program Files")
+    monkeypatch.setenv("SECRET_OF_THE_OWNER", "x")
+    monkeypatch.setattr("text2model_forge.workers.subprocess.Popen", Process)
+    WorkerManager(tmp_path).run(WorkerJob(job_id="where", run_id="run", worker_id="worker", command=["worker"], cwd=str(tmp_path)))
+    passed = {name.upper(): value for name, value in seen.items()}
+    assert passed["PROGRAMFILES"] == "C:/Program Files" and "SECRET_OF_THE_OWNER" not in passed

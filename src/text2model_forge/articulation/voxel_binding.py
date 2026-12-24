@@ -14,61 +14,7 @@ import numpy as np
 
 from .contracts import ArticulationSpec
 from .motion import rest_world
-
-
-def _sample_surface(vertices: np.ndarray, faces: np.ndarray, spacing: float) -> np.ndarray:
-    a, b, c = vertices[faces[:, 0]], vertices[faces[:, 1]], vertices[faces[:, 2]]
-    longest = np.maximum(np.maximum(np.linalg.norm(b - a, axis=1), np.linalg.norm(c - b, axis=1)), np.linalg.norm(a - c, axis=1))
-    steps = np.clip(np.ceil(longest / spacing).astype(int), 1, 64)
-    points = [vertices]
-    for n in np.unique(steps):
-        chosen = steps == n
-        if n == 1:
-            points.append((a[chosen] + b[chosen] + c[chosen]) / 3)
-            continue
-        i, j = np.meshgrid(np.arange(n + 1), np.arange(n + 1), indexing="ij")
-        keep = i + j <= n
-        u, v = (i[keep] / n)[:, None], (j[keep] / n)[:, None]
-        aa, bb, cc = a[chosen][:, None], b[chosen][:, None], c[chosen][:, None]
-        points.append((aa + u[None] * (bb - aa) + v[None] * (cc - aa)).reshape(-1, 3))
-    return np.concatenate(points)
-
-
-def _dilate(mask: np.ndarray) -> np.ndarray:
-    out = mask.copy()
-    for axis in range(3):
-        out[tuple(slice(1, None) if a == axis else slice(None) for a in range(3))] |= mask[tuple(slice(None, -1) if a == axis else slice(None) for a in range(3))]
-        out[tuple(slice(None, -1) if a == axis else slice(None) for a in range(3))] |= mask[tuple(slice(1, None) if a == axis else slice(None) for a in range(3))]
-    return out
-
-
-def voxelize(vertices: np.ndarray, faces: np.ndarray, resolution: int = 64, *, close: int = 2) -> dict:
-    """Solid voxel grid of a triangle mesh: surface voxels plus everything not reachable from outside."""
-    vertices = np.asarray(vertices, dtype=np.float64)
-    low, high = vertices.min(axis=0), vertices.max(axis=0)
-    size = float((high - low).max()) / resolution
-    origin = low - 2 * size
-    shape = tuple(np.ceil((high - low) / size).astype(int) + 5)
-    surface = np.zeros(shape, dtype=bool)
-    points = _sample_surface(vertices, np.asarray(faces, dtype=np.int64), size * 0.5)
-    cells = np.clip(np.floor((points - origin) / size).astype(int), 0, np.array(shape) - 1)
-    surface[cells[:, 0], cells[:, 1], cells[:, 2]] = True
-    closed = surface
-    for _ in range(close):
-        closed = _dilate(closed)
-    outside = np.zeros(shape, dtype=bool)
-    outside[0, :, :] = outside[-1, :, :] = outside[:, 0, :] = outside[:, -1, :] = outside[:, :, 0] = outside[:, :, -1] = True
-    outside &= ~closed
-    while True:
-        grown = _dilate(outside) & ~closed
-        if grown.sum() == outside.sum():
-            break
-        outside = grown
-    solid = ~outside
-    # Erode the closing layers back off the outside (a morphological closing), keeping the true surface.
-    for _ in range(close):
-        solid = (solid & ~_dilate(~solid)) | surface
-    return {"solid": solid, "origin": origin, "size": size, "shape": shape}
+from .volume_weights import geodesic_field, voxelize  # noqa: F401  (voxelize is imported from here elsewhere)
 
 
 def _bones_inside(spec: ArticulationSpec, grid: dict) -> int:
@@ -84,33 +30,6 @@ def _bones_inside(spec: ArticulationSpec, grid: dict) -> int:
         cells = [np.clip(np.floor((m - origin) / size).astype(int), 0, np.array(solid.shape) - 1) for m in mids]
         count += int(any(solid[tuple(c)] for c in cells))
     return count
-
-
-_OFFSETS = [(dx, dy, dz) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)
-            if (dx, dy, dz) != (0, 0, 0) and abs(dx) + abs(dy) + abs(dz) <= 2]
-
-
-def _shift(array: np.ndarray, offset: tuple[int, int, int], fill: float) -> np.ndarray:
-    result = np.full_like(array, fill)
-    src = tuple(slice(max(-o, 0), array.shape[a] - max(o, 0)) for a, o in enumerate(offset))
-    dst = tuple(slice(max(o, 0), array.shape[a] - max(-o, 0)) for a, o in enumerate(offset))
-    result[dst] = array[src]
-    return result
-
-
-def geodesic_field(solid: np.ndarray, seeds: np.ndarray, *, max_iterations: int = 400) -> np.ndarray:
-    """Chamfer geodesic distance (in voxels) inside ``solid`` from boolean ``seeds``."""
-    distance = np.where(seeds & solid, 0.0, np.inf)
-    weights = [float(np.sqrt(abs(dx) + abs(dy) + abs(dz))) for dx, dy, dz in _OFFSETS]
-    for _ in range(max_iterations):
-        best = distance
-        for offset, weight in zip(_OFFSETS, weights):
-            best = np.minimum(best, _shift(distance, offset, np.inf) + weight)
-        best = np.where(solid, best, np.inf)
-        if np.array_equal(best, distance):
-            break
-        distance = best
-    return distance
 
 
 def voxel_weights(spec: ArticulationSpec, vertices: np.ndarray, faces: np.ndarray, *, resolution: int = 64,

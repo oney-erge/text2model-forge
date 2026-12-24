@@ -153,9 +153,11 @@ class StudioStore:
 
     def load(self, run_id: str) -> StudioRun:
         path = self.run_root(run_id) / "run.json"
-        if not path.is_file():
-            raise FileNotFoundError(f"unknown studio run: {run_id}")
+        # Looked for under the lock: on Windows run.json can be missing for a moment while save() swaps it in, and a
+        # check made outside the lock reported an existing run as unknown (19 December, under a GPU run's load).
         with self._lock:
+            if not path.is_file():
+                raise FileNotFoundError(f"unknown studio run: {run_id}")
             return StudioRun.model_validate_json(path.read_text(encoding="utf-8"))
 
     def save(self, run: StudioRun) -> None:
@@ -347,6 +349,10 @@ class StudioStore:
                 except OSError:
                     pass
                 raise
+        # Hooks run after the event is committed and outside the lock (plan N.4 item 3); they only append events.
+        from .hooks import dispatch
+        dispatch(self, run, event_type, payload)
+
     def read_events(self, run_id: str) -> list[dict[str, Any]]:
         path = self.run_root(run_id) / "events.jsonl"
         if not path.is_file():

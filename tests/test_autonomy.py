@@ -270,3 +270,22 @@ def test_a_gate_opened_by_running_out_of_attempts_gets_no_more_ai_attempts() -> 
     escalated.metrics = {"escalated": True}
     assert evaluate_gate(AutonomyPolicy(level=3), escalated).kind != "reject"
     assert evaluate_gate(AutonomyPolicy(level=3, retry_escalated_gates=True), escalated).kind == "reject"
+
+
+def test_a_judge_that_repeats_its_complaint_word_for_word_is_not_asked_to_try_again() -> None:
+    """In nine makes of 18 and 19 December, 11 of 20 retries got the same complaint again, word for word (every one at
+    D7); each cost a full attempt before the stage was shipped anyway. A changed complaint still earns its retry."""
+    first = review(iteration=1, hard_requirements_satisfied=False, issues=["Finger-level placement is unverified"],
+                   recommended_changes=["verify the fingers"])
+    same = review(iteration=2, hard_requirements_satisfied=False, issues=["Finger-level placement is unverified"],
+                  recommended_changes=["verify the fingers"])
+    changed = review(iteration=2, hard_requirements_satisfied=False, issues=["the left knee bends backwards"],
+                     recommended_changes=["flip the knee"])
+    repeated = stage("D7", reviews=[first, same], decisions=[ai_decision()])
+    repeated.iteration = 2
+    action = evaluate_gate(AutonomyPolicy(level=3), repeated)
+    assert action.kind == "approve" and action.needs_attention is True                  # shipped flagged, not retried
+    moved = stage("D7", reviews=[first, changed], decisions=[ai_decision()])
+    moved.iteration = 2
+    assert evaluate_gate(AutonomyPolicy(level=3), moved).kind == "reject"
+    assert evaluate_gate(AutonomyPolicy(level=3), stage("D7", reviews=[first])).kind == "reject"   # a first complaint is tried

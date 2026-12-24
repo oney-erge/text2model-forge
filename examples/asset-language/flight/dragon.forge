@@ -1,0 +1,8 @@
+asset 1 sea_drake "A mature jade dragon walks, launches, flies with deep wing strokes, lands and walks on."
+part body skin - - drake #356863
+part wings skin body shoulders membrane #AF6442
+phase approach walk body 2 1 "walk forward"
+phase launch takeoff body 1.4 1 "push off"
+phase cruise fly body 3 1 "fly forward"
+phase landing land body 1.6 1 "touch down"
+phase exit walk body 2 1 "walk on"

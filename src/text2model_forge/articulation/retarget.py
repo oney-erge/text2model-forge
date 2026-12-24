@@ -87,11 +87,21 @@ def _bone_direction(spec: ArticulationSpec, world: np.ndarray, joint_id: str, ma
 
 
 def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpec, *,
-             mapping: dict[str, str] | None = None, scale_root: bool = True) -> tuple[MotionClip, dict]:
+             mapping: dict[str, str] | None = None, scale_root: bool = True,
+             reversed_chains: bool = False, relative: bool = False) -> tuple[MotionClip, dict]:
     """Return the clip on ``target`` plus a report of matched and unmatched joints.
 
     Both skeletons must use world-aligned binds (identity bind rotations), as every rig built by
     this package does; deltas are then world rotations since rest.
+
+    ``reversed_chains``: where a target bone and its source bone point opposite ways at rest (a snake rig hung from its
+    head mapped onto one rooted behind the neck), align the target to the reversed source direction. A body segment
+    turns the same whichever end is its parent, so its rotation carries over; aligning to the forward direction would
+    flip the segment end for end.
+
+    ``relative``: each target bone keeps its own rest direction and turns by its source bone's rotation since rest,
+    instead of taking the source bone's direction. For bodies built differently from their source: a kaiju driven by a
+    person (data plan 11D) keeps its forward lean and zigzag legs; aligned, it stood upright with its tail on the floor.
     """
     for spec, label in ((source, "source"), (target, "target")):
         if any(not np.allclose(j.rotation_xyzw, (0.0, 0.0, 0.0, 1.0), atol=1e-6) for j in spec.joints):
@@ -126,6 +136,10 @@ def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpe
         i = s_index[source_id]
         # Source rest rotation is identity in world-aligned binds; the delta is the world rotation.
         delta = s_world[:, i, :3, :3] @ s_rest[i, :3, :3].T
+        if relative:
+            alignments[joint.joint_id] = 0.0
+            world_rotation[:, j] = delta
+            continue
         d_target = _bone_direction(target, t_rest, joint.joint_id, set(mapping))
         d_source = None
         alignment = None
@@ -143,6 +157,9 @@ def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpe
             else:
                 d_source = _bone_direction(source, s_rest, source_id)
         if alignment is None:
+            if (reversed_chains and d_target is not None and d_source is not None
+                    and float(np.dot(d_target, d_source)) < -0.3 * np.linalg.norm(d_target) * np.linalg.norm(d_source)):
+                d_source = -d_source
             alignment = _rotation_between(d_target, d_source) if d_target is not None and d_source is not None else np.eye(3)
         alignments[joint.joint_id] = float(np.degrees(np.arccos(np.clip((np.trace(alignment) - 1) / 2, -1, 1))))
         world_rotation[:, j] = delta @ alignment

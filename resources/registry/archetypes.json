@@ -1,0 +1,522 @@
+{
+ "version": 1,
+ "about": "The archetype lexicon (docs/plan.md 'Characters from words'; data-curation-plan 11B D7.2). Each archetype says which body plan and body-bank bodies it has, the words that name it in persona captions, the words held out of every caption for the archetype exam, verbs that replace an action's verb in its captions, and its seeds: 100STYLE styles and Mesh2Motion clips that show how it moves. The measured signs (how its movement differs from a neutral one) are generated into archetype_signs.json by learn.curation.archetypes; never edit those by hand. words are used for any body; words_female and words_male only where the body (a woman's body-bank body) or the source (a performer recorded as a woman or a man) says so.",
+ "archetypes": [
+  {
+   "name": "ogre",
+   "family": "humanoid",
+   "words": [
+    "ogre",
+    "troll",
+    "giant",
+    "brute"
+   ],
+   "held_out": [
+    "cyclops",
+    "yeti"
+   ],
+   "bodies": [
+    "ogre",
+    "troll"
+   ],
+   "verbs": {
+    "walk_forward": "lumbers",
+    "run": "charges",
+    "jog": "lumbers"
+   },
+   "seeds": {
+    "100style": [
+     "heavyset",
+     "bigsteps",
+     "beatchest"
+    ],
+    "mesh2motion": [
+     "Walk_Large"
+    ]
+   }
+  },
+  {
+   "name": "orc",
+   "family": "humanoid",
+   "words": [
+    "orc",
+    "barbarian",
+    "berserker"
+   ],
+   "held_out": [
+    "minotaur"
+   ],
+   "bodies": [
+    "orc",
+    "warrior",
+    "ogre",
+    "troll"
+   ],
+   "verbs": {},
+   "seeds": {
+    "100style": [
+     "angry"
+    ],
+    "mesh2motion": [
+     "Two_Handed_Horizontal_Swing",
+     "Two_Handed_Overhead_Slam"
+    ]
+   }
+  },
+  {
+   "name": "knight",
+   "family": "humanoid",
+   "words": [
+    "knight",
+    "soldier",
+    "guard"
+   ],
+   "held_out": [
+    "paladin"
+   ],
+   "bodies": [
+    "knight",
+    "soldier",
+    "warrior"
+   ],
+   "verbs": {},
+   "seeds": {
+    "100style": [
+     "march",
+     "proud"
+    ],
+    "mesh2motion": [
+     "Idle_Shield",
+     "Sword_Block",
+     "Shield_OneShot"
+    ]
+   }
+  },
+  {
+   "name": "warrior",
+   "family": "humanoid",
+   "words": [
+    "warrior",
+    "fighter",
+    "swordfighter"
+   ],
+   "held_out": [
+    "gladiator"
+   ],
+   "bodies": [
+    "warrior",
+    "knight",
+    "orc",
+    "base",
+    "woman",
+    "dwarf"
+   ],
+   "verbs": {},
+   "seeds": {
+    "100style": [],
+    "mesh2motion": [
+     "Sword_Attack",
+     "Sword_Regular_Combo",
+     "One_Hand_Slash_Combo",
+     "Idle_Sword"
+    ]
+   },
+   "words_female": [
+    "swordswoman"
+   ],
+   "words_male": [
+    "swordsman"
+   ]
+  },
+  {
+   "name": "elf",
+   "family": "humanoid",
+   "words": [
+    "elf",
+    "fairy",
+    "sprite"
+   ],
+   "held_out": [
+    "nymph"
+   ],
+   "bodies": [
+    "elf"
+   ],
+   "verbs": {
+    "walk_forward": "walks lightly",
+    "run": "runs lightly"
+   },
+   "seeds": {
+    "100style": [
+     "fairysteps",
+     "tiptoe",
+     "gracefularms"
+    ],
+    "mesh2motion": []
+   }
+  },
+  {
+   "name": "archer",
+   "family": "humanoid",
+   "words": [
+    "archer",
+    "ranger",
+    "hunter"
+   ],
+   "held_out": [
+    "huntress"
+   ],
+   "bodies": [
+    "elf",
+    "base",
+    "woman"
+   ],
+   "verbs": {},
+   "seeds": {
+    "100style": [],
+    "mesh2motion": [
+     "Bow",
+     "Bow Pull Back",
+     "Bow Pull Hold",
+     "Bow Release"
+    ]
+   }
+  },
+  {
+   "name": "rogue",
+   "family": "humanoid",
+   "words": [
+    "rogue",
+    "thief",
+    "assassin",
+    "ninja"
+   ],
+   "held_out": [
+    "burglar"
+   ],
+   "bodies": [
+    "base",
+    "woman",
+    "elf",
+    "goblin"
+   ],
+   "verbs": {
+    "walk_forward": "creeps"
+   },
+   "seeds": {
+    "100style": [
+     "crouched",
+     "ontoescrouched"
+    ],
+    "mesh2motion": [
+     "Walk_Stealth",
+     "Run_Stealth",
+     "Crouch_Walk",
+     "Dagger Stab"
+    ]
+   }
+  },
+  {
+   "name": "wizard",
+   "family": "humanoid",
+   "words": [
+    "wizard",
+    "mage",
+    "spellcaster"
+   ],
+   "held_out": [
+    "warlock"
+   ],
+   "bodies": [
+    "base",
+    "old",
+    "woman",
+    "elf"
+   ],
+   "verbs": {},
+   "seeds": {
+    "100style": [],
+    "mesh2motion": [
+     "Spell_Simple_Idle",
+     "Spell_Simple_Shoot",
+     "Two-hand Blast",
+     "Staff_Combo",
+     "Staff_Spin"
+    ]
+   },
+   "words_female": [
+    "sorceress",
+    "witch"
+   ],
+   "words_male": [
+    "sorcerer"
+   ]
+  },
+  {
+   "name": "elder",
+   "family": "humanoid",
+   "words": [
+    "elder",
+    "hermit",
+    "old person"
+   ],
+   "held_out": [
+    "crone"
+   ],
+   "bodies": [
+    "old"
+   ],
+   "verbs": {
+    "walk_forward": "shuffles"
+   },
+   "seeds": {
+    "100style": [
+     "old",
+     "walkingstickleft",
+     "walkingstickright",
+     "bentforward"
+    ],
+    "mesh2motion": []
+   },
+   "words_female": [
+    "old woman"
+   ],
+   "words_male": [
+    "old man"
+   ]
+  },
+  {
+   "name": "noble",
+   "family": "humanoid",
+   "words": [
+    "noble",
+    "ruler",
+    "monarch"
+   ],
+   "held_out": [
+    "emperor"
+   ],
+   "bodies": [
+    "base",
+    "woman",
+    "knight"
+   ],
+   "verbs": {
+    "walk_forward": "strides"
+   },
+   "seeds": {
+    "100style": [
+     "proud",
+     "armsbehindback"
+    ],
+    "mesh2motion": [
+     "Walk_Formal"
+    ]
+   },
+   "words_female": [
+    "queen",
+    "lady"
+   ],
+   "words_male": [
+    "king",
+    "lord"
+   ]
+  },
+  {
+   "name": "zombie",
+   "family": "humanoid",
+   "words": [
+    "zombie"
+   ],
+   "held_out": [
+    "ghoul",
+    "mummy"
+   ],
+   "bodies": [
+    "base",
+    "woman",
+    "warrior",
+    "old",
+    "knight",
+    "soldier"
+   ],
+   "verbs": {
+    "walk_forward": "shambles",
+    "run": "lurches"
+   },
+   "seeds": {
+    "100style": [
+     "zombie",
+     "dragleftleg",
+     "dragrightleg"
+    ],
+    "mesh2motion": [
+     "Zombie_Walk",
+     "Zombie_Walk_2",
+     "Zombie_Walk_3",
+     "Zombie Run",
+     "Zombie_Idle",
+     "Zombie_Scratch",
+     "Zombie Yell",
+     "Zombie_Rise"
+    ]
+   }
+  },
+  {
+   "name": "golem",
+   "family": "humanoid",
+   "words": [
+    "golem",
+    "robot",
+    "construct"
+   ],
+   "held_out": [
+    "automaton"
+   ],
+   "bodies": [
+    "robot"
+   ],
+   "verbs": {
+    "walk_forward": "clanks"
+   },
+   "seeds": {
+    "100style": [
+     "robot",
+     "stiff"
+    ],
+    "mesh2motion": []
+   }
+  },
+  {
+   "name": "goblin",
+   "family": "humanoid",
+   "words": [
+    "goblin",
+    "imp",
+    "gremlin"
+   ],
+   "held_out": [
+    "kobold"
+   ],
+   "bodies": [
+    "goblin"
+   ],
+   "verbs": {
+    "walk_forward": "scurries",
+    "run": "scurries"
+   },
+   "seeds": {
+    "100style": [
+     "crouched",
+     "ontoesbentforward",
+     "chicken"
+    ],
+    "mesh2motion": []
+   }
+  },
+  {
+   "name": "dwarf",
+   "family": "humanoid",
+   "words": [
+    "dwarf"
+   ],
+   "held_out": [
+    "gnome"
+   ],
+   "bodies": [
+    "dwarf"
+   ],
+   "verbs": {
+    "walk_forward": "stomps"
+   },
+   "seeds": {
+    "100style": [],
+    "mesh2motion": [
+     "Two_Handed_Overhead_Slam",
+     "Chop_Wood"
+    ]
+   }
+  },
+  {
+   "name": "brawler",
+   "family": "humanoid",
+   "words": [
+    "brawler",
+    "boxer",
+    "martial artist"
+   ],
+   "held_out": [
+    "pugilist"
+   ],
+   "bodies": [
+    "base",
+    "woman",
+    "warrior",
+    "orc"
+   ],
+   "verbs": {},
+   "seeds": {
+    "100style": [],
+    "mesh2motion": [
+     "Fighting Idle",
+     "Punch_Cross",
+     "Punch_Jab",
+     "Kick Front",
+     "Kick Roundhouse"
+    ]
+   }
+  },
+  {
+   "name": "kaiju",
+   "family": "kaiju",
+   "words": [
+    "kaiju",
+    "dinosaur",
+    "lizardfolk"
+   ],
+   "held_out": [
+    "raptor"
+   ],
+   "bodies": [],
+   "verbs": {
+    "walk_forward": "stomps"
+   },
+   "seeds": {
+    "100style": [
+     "dinosaur"
+    ],
+    "mesh2motion": [
+     "kaiju:Walk",
+     "kaiju:Roar"
+    ]
+   }
+  },
+  {
+   "name": "spirit",
+   "family": "floating",
+   "words": [
+    "djinn",
+    "genie",
+    "ghost",
+    "wraith",
+    "spirit"
+   ],
+   "held_out": [
+    "banshee",
+    "lich"
+   ],
+   "bodies": [],
+   "verbs": {
+    "walk_forward": "drifts",
+    "idle": "hovers in place"
+   },
+   "seeds": {
+    "100style": [],
+    "mesh2motion": [
+     "Levitate Idle",
+     "Levitate Entrance"
+    ]
+   }
+  }
+ ]
+}

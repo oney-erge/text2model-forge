@@ -1,0 +1,14 @@
+performance 1
+prefer measured 0.8
+prefer authored 0.2
+require sole.slip 3 mm
+require mount.drift 1 mm
+require blade.rms 3 deg
+require grip.rms 0.05 arm
+grip
+walk walk1 2.4 steps 6
+turn turn2 3.2 90 steps 8
+strike strike3 1.35
+jump jump4 1.6 height 0.14
+wait wait5 0.65
+release

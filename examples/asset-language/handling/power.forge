@@ -1,0 +1,13 @@
+handling 2
+links 0.45 0.32 0.23
+curl deg 7 12 17 22
+fan deg 4.5 1.5 -1.5 -4.5
+oppose deg 113 76 27
+couple 0.20 0.50
+exit grip 0 2 1
+open weapon 0.45
+grip weapon 0.85
+retract rack 0.45
+perform 1
+release weapon 0.80
+drop weapon 1.8

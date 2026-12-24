@@ -187,3 +187,30 @@ def test_a_failed_topology_gate_says_which_checks_failed() -> None:
         "121 connected components (allowed 1 to 32)", "84 open boundary edges (allowed 0)",
     ]
 
+
+
+def test_the_rig_gate_counts_the_pieces_cleanup_let_through() -> None:
+    """The rig's export gate allowed one piece plus those the weld cut freed, so a character that cleanup passed in three
+    real pieces would have failed it. It allows the pieces there are after the cut, and no fewer than one."""
+    source = (Path(__file__).resolve().parents[1] / "resources/adapters/blender_worker.py").read_text(encoding="utf-8")
+    assert 'obj["text2model_weld_components"] = int(max(1, components_after))' in source
+    assert "1 + components_after - components_before" not in source
+
+
+def test_small_pieces_that_are_part_of_the_picture_are_not_dropped_as_specks() -> None:
+    """A skeleton warrior's small bones were each under the speck size and together a visible share of him. Dropping them
+    failed the visual budget on every try. Small pieces that sum to more than 2% of the faces are kept."""
+    source = (Path(__file__).resolve().parents[1] / "resources/adapters/blender_worker.py").read_text(encoding="utf-8")
+    body = source[source.index("def drop_fragments("):source.index("def ", source.index("def drop_fragments(") + 10)]
+    assert "SPECKS_AT_MOST = 0.02" in source
+    assert "kept_small_pieces = small_faces > SPECKS_AT_MOST * total" in body
+    assert "small = [] if kept_small_pieces else" in body and '"kept_small_pieces": kept_small_pieces' in body
+
+
+def test_cleanup_views_are_taken_with_the_sources_camera() -> None:
+    """A dwarf whose shape cleanup did not change read as 16% changed and failed every try: dropping a speck outside the
+    body shrank the bounds the cleaned views were framed on, and the whole picture moved. Both sides use one camera."""
+    source = (Path(__file__).resolve().parents[1] / "resources/adapters/blender_worker.py").read_text(encoding="utf-8")
+    execute = source[source.index("def execute("):]
+    assert execute.index("source_bounds = _scene_bounds()") < execute.index("source_renders = _source_renders(")
+    assert 'render_diagnostics(output_root, "candidate", size=render_size, bounds_override=source_bounds)' in execute

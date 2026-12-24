@@ -150,6 +150,30 @@ class SurfaceRetexture(StrictModel):
     op: Literal["surface.retexture"]
 
 
+class SurfaceRecolorPart(StrictModel):
+    """Set the failed requirement's anchored region to the concept's own colour for it, blending the edge.
+
+    No repaint: the projection runs again with the same paint. The region and colour come from the hash-checked
+    D1 anchor of the target requirement (``surface_edits``), never from the model."""
+
+    op: Literal["surface.recolor_part"]
+    strength: float = Field(ge=0.3, le=1.0)
+    tolerance: float = Field(ge=5.0, le=40.0)
+
+
+class SurfaceFillHidden(StrictModel):
+    """Colour the vertices no camera saw from their mirror image or from their seen neighbours (not the mean)."""
+
+    op: Literal["surface.fill_hidden"]
+    mode: Literal["symmetry", "growth"]
+
+
+class SurfaceExcludeRegion(StrictModel):
+    """Keep the concept's colour out of the target requirement's anchored region; the painted views colour it."""
+
+    op: Literal["surface.exclude_region"]
+
+
 class RouteSurface(StrictModel):
     """Go back to painting (D8) for a color or surface requirement the final asset misses."""
 
@@ -174,6 +198,8 @@ _PRESETS: dict[str, dict[str, Any]] = {
     "concept.set_canvas": {"concept_width": 768, "concept_height": 1024},
     "surface.repaint": {"denoise": 0.8},
     "surface.reproject": {"flatten": "none", "edge_px": 3, "facing": 0.35},
+    "surface.recolor_part": {"strength": 0.8, "tolerance": 18.0},
+    "surface.fill_hidden": {"mode": "growth"},
 }
 
 
@@ -228,13 +254,24 @@ def _concept_overrides(action: StrictModel) -> dict[str, Any]:
 
 
 def _surface_overrides(action: StrictModel) -> dict[str, Any]:
+    # surface_reuse_paint: the projection-time repairs keep the previous paint; every operation that changes the
+    # paint clears it, so a later repaint never inherits it.
     if isinstance(action, SurfaceRetexture):
-        return {"seed": None}
+        return {"seed": None, "surface_reuse_paint": False}
     if isinstance(action, SurfaceReproject):
         return {"reference_flatten": action.flatten, "reference_edge_px": action.edge_px,
-                "reference_facing": round(action.facing, 2)}
+                "reference_facing": round(action.facing, 2), "surface_reuse_paint": False}
     if isinstance(action, SurfaceRepaint):
-        return {"denoise": round(action.denoise, 2), "seed": None, "surface_show": [], "surface_avoid": []}
+        return {"denoise": round(action.denoise, 2), "seed": None, "surface_show": [], "surface_avoid": [],
+                "surface_reuse_paint": False}
+    # The target requirement is filled in from the proposal's target check (_to_proposal).
+    if isinstance(action, SurfaceRecolorPart):
+        return {"surface_recolor": [{"requirement_id": "", "strength": round(action.strength, 2),
+                                     "tolerance": round(action.tolerance, 1)}], "surface_reuse_paint": True}
+    if isinstance(action, SurfaceFillHidden):
+        return {"surface_fill_hidden": action.mode, "surface_reuse_paint": True}
+    if isinstance(action, SurfaceExcludeRegion):
+        return {"surface_exclude": [{"requirement_id": ""}], "surface_reuse_paint": True}
     if isinstance(action, RouteConcept):
         return _route_overrides(action)
     raise TypeError(type(action).__name__)
@@ -316,14 +353,21 @@ CATALOGS: dict[str, StageCatalog] = {
         stage_id="D8",
         asset_stage=AssetStage.surface,
         goal="a painted surface whose colors and materials match the brief on the approved shape",
-        operations=(SurfaceRepaint, SurfaceReproject, SurfaceRetexture, RouteConcept),
-        root_causes=("wrong_color", "wrong_material", "weak_detail", "hidden_in_concept"),
+        operations=(SurfaceRepaint, SurfaceReproject, SurfaceRetexture, SurfaceRecolorPart, SurfaceFillHidden,
+                    SurfaceExcludeRegion, RouteConcept),
+        root_causes=("wrong_color", "wrong_material", "weak_detail", "hidden_in_concept", "unseen_surface"),
         to_overrides=_surface_overrides,
         operation_help={
             "surface.repaint": "paint again with the failed requirement in the paint prompt; a higher denoise "
             "(0.8-0.95) changes more of the surface, a lower one (0.5-0.7) keeps more of the previous look",
             "surface.reproject": "reproject the approved reference, preserving pixels or using its palette; increase edge or facing thresholds to avoid leakage",
             "surface.retexture": "retry the same mesh and approved reference with a new image-conditioned texture seed",
+            "surface.recolor_part": "set the failed part's region (located on the concept) to the concept's colour for it; "
+            "strength is how far (0.3-1.0), tolerance how close a concept pixel's colour must be to count as the part",
+            "surface.fill_hidden": "colour the surface no camera saw: symmetry copies the mirror side, growth spreads "
+            "the seen neighbours' colours",
+            "surface.exclude_region": "keep the concept's colours out of the failed part's region (the concept drew "
+            "something there the model does not have); the painted views colour it",
             "route.concept": "go back to the concept; use when the concept itself shows the wrong color or material",
         },
     ),
@@ -634,8 +678,10 @@ class StageOptimizer:
             options = [item for item in card.get("options", []) if item["for_check"] in failed]
             if (self.policy.chooser == "model" and card.get("continuity_findings")
                     and card.get("concept_anchors") and options):
+                from .skills_registry import shortlist
                 from .supervisor import choose_repair
                 choice = choose_repair(self.client, self.model, options, {
+                    "skills": shortlist(stage_id, sorted({item["operation"] for item in options})),
                     "findings": card["continuity_findings"],
                     "anchors": card.get("concept_anchors", []),
                     "part_color_observations": card.get("part_color_observations", []),
@@ -657,7 +703,9 @@ class StageOptimizer:
             card = {**card, "options": options}
             targets = tuple(sorted({check for _, check in pairs}))
         if card is None:
-            operations = tuple(op for op in operations if op is not ConceptEmphasize)
+            # Without a card there is no target requirement to emphasise, recolour or exclude.
+            operations = tuple(op for op in operations
+                               if op not in (ConceptEmphasize, SurfaceRecolorPart, SurfaceExcludeRegion))
         schema_model = proposal_model(catalog, operations, targets)
         tried = {row["signature"] for row in history if row.get("signature")}
         if self.policy.chooser == "preset":
@@ -667,10 +715,12 @@ class StageOptimizer:
         allowed_ids = [_op_id(op) for op in operations]
         if card is not None:
             instructions = _card_instructions(stage_id, catalog, allowed_ids, card, effective, spec_summary)
-            if allowed_ids == ["surface.reproject"]:
-                from importlib.resources import files
-                instructions += "\n\nCHOSEN SKILL:\n" + files("text2model_forge").joinpath(
-                    "skills", "surface.reproject", "SKILL.md").read_text(encoding="utf-8")
+            if len(allowed_ids) == 1:
+                # One operation is left (the supervisor chose it): load its skill in full (N.4 item 5).
+                from .skills_registry import body, for_operation
+                chosen = for_operation(stage_id, allowed_ids[0])
+                if chosen is not None:
+                    instructions += f"\n\nCHOSEN SKILL ({chosen.name}):\n" + body(chosen.name)
         else:
             instructions = _free_instructions(stage_id, catalog, allowed_ids, spec_summary, effective, numeric, review, history)
         content: list[dict[str, Any]] = [{"type": "text", "text": instructions}, *image_content]
@@ -759,6 +809,11 @@ class StageOptimizer:
         action: StrictModel = result.action  # type: ignore[attr-defined]
         overrides = catalog.to_overrides(action)
         target = str(result.target_check or "")
+        for key in ("surface_recolor", "surface_exclude"):
+            if key in overrides:
+                if not target.startswith("req_"):
+                    raise ProposalRejected(f"{action.op} needs a failed requirement as its target")
+                overrides[key] = [{**item, "requirement_id": target} for item in overrides[key]]
         words = (wording or {}).get(target)
         if words is not None and not target.startswith(("req_", "count_")) and repair.has_route_wording(stage_id, target):
             words = None  # a measured check keeps its own wording ("every leg stands apart")

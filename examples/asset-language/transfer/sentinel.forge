@@ -1,0 +1,4 @@
+asset 1 sentinel "Hooded ranger in layered leather armor"
+part body skin - - "Hooded ranger in layered leather armor" reference
+part weapon rigid_held body hand_r sword steel
+part cape cloth body chest "Shoulder-pinned red cape" #962036

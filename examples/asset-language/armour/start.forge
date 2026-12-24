@@ -1,0 +1,10 @@
+asset 1 vanguard "A sturdy dwarf knight with midnight teal #195568 plate armour, an open face with bright eyes and a copper #A13B1C beard, horned helmet, blue #244DC2 cape, silver sword in his right hand and round teal #12616A shield on his left arm. Walk forward for two seconds."
+part body skin - - plate #195568
+part head skin body neck beard #A13B1C
+protect head left_eye
+protect head right_eye
+part helmet rigid_mounted head crown horned #195568
+part cape cloth body shoulders pleated #244DC2
+part weapon rigid_held body hand_right sword #C6E4F1
+part shield rigid_mounted body forearm_left round #12616A
+phase walk_1 walk body 2 1 "walk"

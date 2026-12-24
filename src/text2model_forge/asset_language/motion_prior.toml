@@ -1,0 +1,38 @@
+# Refit with python -m scripts.fit_motion_prior ROOT --out FILE
+version = 1
+source = "RoboMoCap (BitRobot), arXiv:2611.10994"
+url = "https://huggingface.co/datasets/BitRobot/robomocap"
+license = "CC BY 4.0"
+license_url = "https://creativecommons.org/licenses/by/4.0/"
+adaptation = "Normalized joint and load curves fitted from original BVH capture"
+dataset = "t2-robomocap-v1"
+split = "train"
+window_count = 93
+window_hashes_sha256 = "3593421bf4cef9464e4b5cff9ea3907f4a17143b4da63c8f834c29ecd95c0116"
+
+[walk]
+samples = 185
+performers = 7
+arm = [0.819266234, 0.107391128, -0.002249245, -0.354234738, 0.155230511, -0.010809199]
+elbow = [-0.690951144, 0.076018871, 0.026917955, 0.158533879, -0.231131605, 0.084012736]
+pelvis_yaw = [-0.98386804, -0.000739808, -0.011650977, -0.024989155, 7.0465e-05, -0.022064032]
+chest_yaw = [0.956104241, 0.000303406, -0.044478762, -0.533150693, -2.1016e-05, 0.123088724]
+hip_roll = [-0.283207176, 0.000588916, 0.090607569, -0.8132737, -7.993e-05, -0.224882053]
+sway = [-0.292666179, -0.000505495, -0.035702791, 1.01759099, 5.7392e-05, 0.051584022]
+height = [-0.000702115, -0.972154926, -0.004994835, 3.3408e-05, -0.210986218, 0.000717165]
+torso = [0.000210186, 0.188458717, 0.001484718, -1.3729e-05, -0.98073607, -0.000294732]
+[walk.leave_one_performer_out]
+channels = ["arm", "elbow", "pelvis_yaw", "chest_yaw", "hip_roll", "sway", "height", "torso"]
+analytic_rmse = [0.409394, 0.546164, 0.542804, 0.566076, 0.450144, 0.254416, 0.345982, 1.316964]
+fit_rmse = [0.290398, 0.440803, 0.591465, 0.537668, 0.34813, 0.157629, 0.331177, 0.341171]
+
+[jump]
+samples = 21
+performers = 6
+arm = [-0.547188608, 0.229669783, 0.378375097, 0.196130556, 0.061189519, -0.076214078, -0.137742886, -0.049930235]
+elbow = [-0.444625965, -0.147269502, -0.009185116, 0.030240053, 0.090684023, -0.027714593, -0.012074077, -0.004571782]
+torso = [0.271197157, -0.06883217, -0.230942352, -0.201775269, -0.163351005, -0.032771127, 0.019519901, 0.012872405]
+[jump.leave_one_performer_out]
+channels = ["arm", "elbow", "torso"]
+analytic_rmse = [0.943532, 0.752708, 0.514199]
+fit_rmse = [0.670154, 0.542444, 0.30916]

@@ -15,16 +15,24 @@ embedded in the request JSON to that form before invoking the Linux script,
 then translates any /mnt/<drive>/... paths found in outputs[].path of the
 resulting response.json back to native Windows form, so the rest of Text2Model
 never has to know a worker ran across the WSL2 boundary.
+
+Supply both --memory-high-gib and --memory-max-gib to run the worker in a
+transient user systemd scope on a WSL2 distro with cgroup memory accounting.
+The scope includes child processes and charged file cache. Limits apply to
+that worker, leaving the distro and other workers unchanged. If systemd
+cannot create the scope, the launcher propagates its failure.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
 
 _WSL_MOUNT_RE = re.compile(r"^/mnt/([a-z])/(.*)$")
+BOUND_ENV = "TEXT2MODEL_FORGE_GPU_BOUND_GB"
 
 
 class WslPathError(ValueError):
@@ -86,8 +94,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--request", type=Path, required=True)
     parser.add_argument("--response", type=Path, required=True)
     parser.add_argument("--distro", required=True, help="WSL distro name, e.g. Ubuntu-24.04")
+    parser.add_argument("--user", help="Linux user the worker runs as. The distro's default user, often root, if left out")
     parser.add_argument("--wsl-python", required=True, help="absolute Linux-side interpreter path")
     parser.add_argument("--wsl-script", required=True, help="absolute Linux-side worker script path")
+    parser.add_argument("--memory-high-gib", type=int, help="worker RAM reclaim threshold in GiB")
+    parser.add_argument("--memory-max-gib", type=int, help="worker RAM hard limit in GiB")
     parser.add_argument(
         "--env",
         action="append",
@@ -99,7 +110,17 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    high, maximum = args.memory_high_gib, args.memory_max_gib
+    scope = []
+    if high is not None or maximum is not None:
+        if high is None or maximum is None or not 0 < high < maximum:
+            parser.error("provide both integer limits with 0 < --memory-high-gib < --memory-max-gib")
+        scope = [
+            "systemd-run", "--user", "--scope",
+            "-p", f"MemoryHigh={high}G", "-p", f"MemoryMax={maximum}G",
+        ]
 
     original_request = json.loads(args.request.read_text(encoding="utf-8-sig"))
     translated_request = _translate_request(original_request)
@@ -114,11 +135,30 @@ def main(argv: list[str] | None = None) -> int:
     for item in args.env:
         if "=" not in item:
             raise SystemExit(f"--env expects KEY=VALUE, got: {item!r}")
+    # The CUDA hook attaches at Python startup. WSL does not inherit Windows
+    # environment variables by default. Keep a marked parent marked even
+    # when an old worker binding supplies stale guard values.
+    guard = Path(os.environ.get("GPU_GUARD_DIR", Path.home() / ".gpu_guard"))
+    has_guard = guard.is_dir() or "GPU_GUARD_DIR" in os.environ
+    marked = os.environ.get("GPU_SAFETY") == "1" or "GPU_SAFETY=1" in args.env
+    marked |= has_guard and os.environ.get("CLAUDECODE") == "1"
+    if marked:
+        args.env = [v for v in args.env if not v.startswith("GPU_SAFETY=")]
+        args.env.append("GPU_SAFETY=1")
+    if has_guard:
+        args.env = [v for v in args.env if not v.startswith("GPU_GUARD_DIR=")]
+        args.env.append(f"GPU_GUARD_DIR={windows_path_to_wsl(str(guard))}")
+    # Only the forge's admission says how much graphics memory this job has. A binding cannot set or widen it.
+    args.env = [v for v in args.env if not v.startswith(f"{BOUND_ENV}=")]
+    if BOUND_ENV in os.environ:
+        args.env.append(f"{BOUND_ENV}={os.environ[BOUND_ENV]}")
     command = [
         "wsl.exe",
         "-d",
         args.distro,
+        *(["-u", args.user] if args.user else []),
         "--exec",
+        *scope,
         "env",
         *args.env,
         args.wsl_python,

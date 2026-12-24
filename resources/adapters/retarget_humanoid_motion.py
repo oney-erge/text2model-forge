@@ -23,6 +23,14 @@ from mathutils import Matrix, Quaternion, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blender_worker as worker
 
+# Which bone holds a weapon on each side: one table for make, delivery and this step (no imports, loaded by path).
+import importlib.util
+
+_sides_path = Path(__file__).resolve().parents[2] / "src" / "text2model_forge" / "articulation" / "sides.py"
+_sides_spec = importlib.util.spec_from_file_location("forge_sides", _sides_path)
+sides = importlib.util.module_from_spec(_sides_spec)
+_sides_spec.loader.exec_module(sides)
+
 
 CLIPS = {
     "idle": {"source": "Idle_Loop", "loop": True},
@@ -60,6 +68,8 @@ BONE_CHAINS = {
     "foot_r": ("ball_l",),
 }
 
+# A request in everyday words (forge_motion.direct) can be any action: only the body's core must move with it.
+REQUEST_BONES = ("hips", "chest")
 CRITICAL_BONES = {
     "idle": ("hips", "chest", "head"),
     "walk": ("hips", "hip_l", "knee_l", "ankle_l", "hip_r", "knee_r", "ankle_r"),
@@ -89,7 +99,13 @@ def _arguments() -> argparse.Namespace:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", type=Path, required=True)
-    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--source", type=Path, help="the donor motion library (GLB); not read with --checked-clips")
+    parser.add_argument(
+        "--checked-clips",
+        type=Path,
+        help="checked clips to bake instead of sampling the donor library (forge_motion.studio_motion: idle, walk, "
+        "attack and death .npz with joint_names, world and fps)",
+    )
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--render-size", type=int, default=448)
     parser.add_argument(
@@ -106,13 +122,15 @@ def _load_equipment_spec(path: Path | None) -> None:
     value = json.loads(path.resolve().read_text(encoding="utf-8"))
     equipment = list(value.get("equipment") or [])
     weapons = [item for item in equipment if item.get("category") == "weapon"]
-    if len(weapons) != 1:
-        raise ValueError("Studio humanoid retarget currently requires exactly one weapon")
-    weapon = weapons[0]
-    if weapon.get("side") != "right" or weapon.get("socket") != "hand_right.grip":
-        raise ValueError("Studio weapon contract requires the anatomical right-hand grip")
-    description = str(weapon.get("description", "")).lower()
-    archetype = "one_handed_sword" if "sword" in description or "sword" in str(weapon.get("equipment_id")) else "one_handed_club"
+    if len(weapons) > 1:
+        raise ValueError("Studio humanoid retarget supports at most one weapon")
+    weapon = weapons[0] if weapons else None
+    # A Studio body holds its weapon in its mesh, or gets it joined at delivery: the hand that strikes is read from the
+    # baked attack, so either hand will do. Only the research fixture's own sword needs the right-hand socket.
+    if weapon is not None and (weapon.get("side"), weapon.get("socket")) not in {("right", "hand_right.grip"), ("left", "hand_left.grip")}:
+        raise ValueError("Studio weapon contract requires an anatomical hand grip (hand_right.grip or hand_left.grip)")
+    description = str((weapon or {}).get("description", "")).lower()
+    archetype = "one_handed_sword" if "sword" in description or "sword" in str((weapon or {}).get("equipment_id")) else "one_handed_club"
     shields = [item for item in equipment if item.get("category") == "shield"]
     if len(shields) > 1:
         raise ValueError("Studio humanoid retarget supports at most one shield")
@@ -125,7 +143,11 @@ def _load_equipment_spec(path: Path | None) -> None:
         raise ValueError("Studio shield contract requires the anatomical left forearm strap")
     EQUIPMENT.update(
         {
-            "component_id": str(weapon["equipment_id"]),
+            # The hand the spec puts the weapon in. It stayed the right hand whatever the spec said, so a left-hand bow
+            # was checked against the wrong hand and stopped the motion step (19 December).
+            **sides.weapon_hand((weapon or {}).get("side")),
+            "unarmed": weapon is None,         # no grip to build, no weapon hand to resolve, no handle to show (16 December)
+            "component_id": str(weapon["equipment_id"]) if weapon is not None else "none",
             "archetype": archetype,
             "object_name": "Text2ModelWeapon",
             "shield": shield,
@@ -286,6 +308,108 @@ def _source_motion_hand_analysis(
     }
 
 
+def _checked_licence(clip: dict) -> str:
+    """A checked clip's licence from its reference: 100STYLE's styles are CC BY 4.0 (attribution), Mesh2Motion's
+    library CC0; a model sample is the Forge model's output."""
+    reference = str(clip.get("reference") or "")
+    if "100style" in reference:
+        return "CC-BY-4.0 (100STYLE, attribution required)"
+    if clip.get("source") == "model":
+        return "Text2Model Forge T2 output"
+    return "CC0-1.0 (Mesh2Motion)"
+
+
+def requested_clips(directory: Path) -> dict[str, dict]:
+    """The requests in everyday words the checked motion made (motion.json "requests"), as extra clips: {name: {"loop", "text"}}."""
+    record = directory / "motion.json"
+    if not record.is_file():
+        return {}
+    entries = json.loads(record.read_text(encoding="utf-8")).get("requests") or []
+    return {e["name"]: {"loop": False, "text": e["text"], "source": "request"} for e in entries
+            if e.get("file") and (directory / e["file"]).is_file()}
+
+
+def _bake_checked_clips(
+    target: bpy.types.Object, directory: Path
+) -> tuple[dict[str, bpy.types.Action], dict[str, tuple[int, int]]]:
+    """Bake checked clips (forge_motion.studio_motion) onto the target armature as its four actions.
+
+    Each clip gives every bone's world transform per frame, the rest's being the translation to the bone's head (the
+    articulation kernel's convention, read from this armature by ``blend_import``). A pose bone is set to that
+    transform carrying the bone's own rest orientation, parents first, as ``articulation_export_glb.py`` does."""
+    import numpy as np
+
+    to_armature = target.matrix_world.inverted()
+    rest_world = {bone.name: target.matrix_world @ bone.matrix_local for bone in target.data.bones}
+    depth = {}
+    for bone in target.data.bones:
+        level, parent = 0, bone.parent
+        while parent is not None:
+            level, parent = level + 1, parent.parent
+        depth[bone.name] = level
+    target.animation_data_create()
+    actions: dict[str, bpy.types.Action] = {}
+    ranges: dict[str, tuple[int, int]] = {}
+    for clip_name, spec in [*CLIPS.items(), *requested_clips(directory).items()]:
+        data = np.load(directory / f"{clip_name}.npz", allow_pickle=False)
+        names = [str(name) for name in data["joint_names"]]
+        world = data["world"]
+        column = {name: index for index, name in enumerate(names)}
+        order = sorted((name for name in column if name in target.pose.bones), key=lambda name: depth[name])
+        missing = sorted(set(CRITICAL_BONES.get(clip_name, REQUEST_BONES)) - set(order))
+        if missing:
+            raise ValueError(f"checked {clip_name} does not move critical bones {missing}")
+        action = bpy.data.actions.new(name=clip_name)
+        action.use_fake_user = True
+        target.animation_data.action = action
+        bpy.context.scene.render.fps = int(round(float(data["fps"])))
+        for frame in range(world.shape[0]):
+            bpy.context.scene.frame_set(frame + 1)
+            for name in order:
+                pose_bone = target.pose.bones[name]
+                rest = rest_world[name]
+                posed = Matrix(world[frame, column[name]].tolist()) @ Matrix.Translation(rest.translation).inverted() @ rest
+                pose_bone.matrix = to_armature @ posed
+                bpy.context.view_layer.update()
+                pose_bone.rotation_mode = "QUATERNION"
+                pose_bone.keyframe_insert("location", frame=frame + 1)
+                pose_bone.keyframe_insert("rotation_quaternion", frame=frame + 1)
+        ranges[clip_name] = (1, int(world.shape[0]))
+        action["text2model_clip"] = clip_name
+        action["text2model_loop"] = bool(spec["loop"])
+        action["text2model_source"] = "Text2Model Forge checked motion"
+        actions[clip_name] = action
+    return actions, ranges
+
+
+def _baked_motion_hand_analysis(target: bpy.types.Object, attack: bpy.types.Action, *, resolve: bool = False) -> dict[str, object]:
+    """The weapon side from the baked attack itself: the target hand that moves most, relative to the chest (the body's
+    own turn carries both hands), must be the weapon bone. With ``resolve`` (a character with no weapon) it is simply the
+    hand that strikes: the close-ups and the travel are measured there."""
+    target.animation_data.action = attack
+    start, end = int(attack.frame_range[0]), int(attack.frame_range[1])
+    scores: dict[str, float] = {}
+    for name in ("hand_l", "hand_r"):
+        points = []
+        for frame in range(start, end + 1):
+            bpy.context.scene.frame_set(frame)
+            bpy.context.view_layer.update()
+            chest = target.pose.bones["chest"].matrix
+            points.append(chest.inverted() @ target.pose.bones[name].head)
+        scores[name] = sum((points[i] - points[i - 1]).length for i in range(1, len(points)))
+    ranked = sorted(scores, key=scores.get, reverse=True)
+    dominance = scores[ranked[0]] / max(scores[ranked[1]], 1e-9)      # reported; the margin is the clip chooser's rule
+    # The clip was chosen for its weapon hand, with its margin, by the step that made it; here only the side is confirmed.
+    passed = resolve or sides.strikes_with(scores, EQUIPMENT["bone"])
+    if not passed:
+        raise RuntimeError(f"weapon-hand resolution failed on the checked attack: {scores}, weapon bone {EQUIPMENT['bone']}")
+    # The attack's source is the clip on this rig, so its weapon hand is the target's (the review prints both).
+    return {"source_action": attack.name, "hand_path_lengths": scores, "selected_source_weapon_bone": ranked[0],
+            "selected_target_weapon_bone": ranked[0],
+            "dominance_ratio": dominance, "method": "unarmed_strike_hand_v1" if resolve else "checked_motion_dominance_v1",
+            "unarmed": resolve, "automatic_gate_passed": passed}
+
+
 def _smoothstep(start: float, end: float, value: float) -> float:
     if end <= start:
         return float(value >= end)
@@ -324,10 +448,12 @@ def _bind_modeled_grip(
     # one per (vertex, group) pair.  Clearing every group first and re-adding a
     # single 1.0 influence keeps the weight sum at exactly 1.0 with one
     # influence, which is what blender_worker._skinning_report gates on.
-    for group in obj.vertex_groups:
-        group.remove(rigid)
-    hand_group.add(rigid, 1.0, "REPLACE")
-    obj.data.update()
+    # No branch past the hand bone: nothing to pin, the body's own weights carry the modeled weapon.
+    if rigid:
+        for group in obj.vertex_groups:
+            group.remove(rigid)
+        hand_group.add(rigid, 1.0, "REPLACE")
+        obj.data.update()
 
     obj["text2model_grip_corrective"] = "modeled_grip_rigid_bind_v1"
     obj["text2model_grip_bone"] = bone_name
@@ -341,6 +467,46 @@ def _bind_modeled_grip(
         "rigidly_bound_vertices": len(rigid),
         "generated_deform_bones": [],
         "branches": [],
+        "automatic_gate_passed": True,
+    }
+
+
+def _bind_socket_grip(
+    armature: bpy.types.Object,
+    bone_name: str,
+    hand_matrix: Matrix,
+    hand_length: float,
+    body_height: float,
+) -> dict[str, object]:
+    """The weapon held at a socket on the hand bone, fingers not curled: the fallback when the hand has no finger
+    branches past its bone to close around the handle (``_build_articulated_grip``)."""
+    grip_center = Vector((0.0, hand_length * 0.5, 0.0))
+    bpy.context.view_layer.objects.active = armature
+    armature.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    socket = armature.data.edit_bones.new(str(EQUIPMENT["grip_socket_bone"]))
+    socket.head = hand_matrix @ grip_center
+    # The weapon grows along the socket: out of the fist, forward and a little up in the rest pose (the rig faces -Y),
+    # as a blade is held at the ready, not along the forearm (live D7, 11 December: a blade continuing the forearm
+    # made the strike unreadable).
+    blade = Vector((0.0, -math.cos(math.radians(20.0)), math.sin(math.radians(20.0))))
+    socket.tail = socket.head + blade * (body_height * 0.05)
+    socket.parent = armature.data.edit_bones[bone_name]
+    socket.use_deform = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+    armature.data.bones[str(EQUIPMENT["grip_socket_bone"])]["text2model_landmark_role"] = "grip_axis"
+    return {
+        "method": "socket_grip_v1",
+        "blade_rest_direction": list(blade),
+        "equipment_already_modeled": False,
+        "bone": bone_name,
+        "grip_socket_bone": EQUIPMENT["grip_socket_bone"],
+        "grip_center_in_hand_space": list(grip_center),
+        "detected_digit_branches": 0,
+        "generated_deform_bones": [],
+        "branches": [],
+        "fingers_curled": False,
+        "note": "no finger branches past the hand bone: the weapon rides the hand's grip socket, fingers are not curled",
         "automatic_gate_passed": True,
     }
 
@@ -408,18 +574,24 @@ def _build_articulated_grip(
             distal_components.append(component)
     distal_components.sort(key=len, reverse=True)
     if not distal_components:
-        # Nothing at all past the hand bone: not a closed grip, a missing hand.
-        # No amount of weighting rescues that, so it stays a hard failure.
-        raise RuntimeError(
-            "grip topology found no geometry past the weapon hand bone; the target mesh "
-            f"has no hand to grip with (bone={bone_name!r})"
-        )
-    if len(distal_components) > 4 or len(distal_components) == 1:
+        if EQUIPMENT.get("studio_character_spec"):
+            # A Studio body already holds its equipment: D1 accepts no concept whose equipment check fails, and D2
+            # meshes that image. A fist welded to its sword shows no finger branches either, and the socket below then
+            # gave the goblin a second sword and a second shield beside the modeled ones (16 December).
+            return _bind_modeled_grip(obj, bone_name, group, distal_components)
+        # Nothing past the hand bone to curl: the rigger ran the hand bone to the fingertips, or the hand is a mitten or
+        # skinned to the forearm. Reviewer, 11 December: this stopped every character tried live in both motion modes.
+        # The weapon rides a grip socket on the hand bone instead; the equipment binding gate still checks it follows
+        # the socket in every action, and the report says the fingers are not curled.
+        return _bind_socket_grip(armature, bone_name, hand_matrix, bone.length, body_height)
+    if len(distal_components) > 4 or len(distal_components) == 1 or EQUIPMENT.get("studio_character_spec"):
         # One branch means the fingers are already closed -- welded to each
         # other and, in the Studio path, to the weapon the concept image
         # showed them holding.  More than four means the detector is looking
         # at something that is not a hand.  Neither can be articulated; bind
         # the grip as modeled instead of failing the whole run.
+        # A Studio body holds its equipment whatever the count: a knight's sword and its cross-guard read as two
+        # branches, were folded as two fingers, and the grip gate failed the run (18 December).
         return _bind_modeled_grip(obj, bone_name, group, distal_components)
 
     region = {
@@ -1210,7 +1382,8 @@ def _validate_and_render(
             finally:
                 evaluated.to_mesh_clear()
         samples = sorted(set(_frame_samples(start, end)) | {int(worst_strain["frame"])})
-        excursion = {name: 0.0 for name in CRITICAL_BONES[clip_name]}
+        critical = CRITICAL_BONES.get(clip_name, REQUEST_BONES)
+        excursion = {name: 0.0 for name in critical}
         pose_reports: list[dict[str, object]] = []
         positions: dict[str, dict[str, list[float]]] = {}
         for frame in samples:
@@ -1218,7 +1391,7 @@ def _validate_and_render(
             bpy.context.scene.frame_set(frame)
             bpy.context.view_layer.update()
             positions[str(frame)] = {}
-            for name in CRITICAL_BONES[clip_name]:
+            for name in critical:
                 head = _bone_point(armature, name)
                 tail = _bone_point(armature, name, tail=True)
                 values = (*head, *tail)
@@ -1246,12 +1419,12 @@ def _validate_and_render(
                 )
             evidence_frames.append((clip_name, action, frame))
         clips[clip_name] = {
-            "source_action": CLIPS[clip_name]["source"],
+            "source_action": CLIPS[clip_name]["source"] if clip_name in CLIPS else "request (forge_motion.direct)",
             "frame_start": start,
             "frame_end": end,
             "sampled_frames": samples,
             "edge_strain_all_frames": worst_strain,
-            "critical_bones": list(CRITICAL_BONES[clip_name]),
+            "critical_bones": list(critical),
             "critical_joint_excursion_degrees": excursion,
             "critical_joint_positions": positions,
             "collapsed_faces": sum(int(item["collapsed_faces"]) for item in pose_reports),
@@ -1343,29 +1516,15 @@ def _validate_and_render(
         "death_hips_descent": death_hips_start.z - death_hips_end.z,
         "death_head_descent": death_head_start.z - death_head_end.z,
         "body_height": height,
-        "retarget_gate_passed": finite and set(actions) == set(CLIPS),
+        # The four standard clips, and whatever the user asked for beyond them (``requests``): extra actions are not a failure.
+        "retarget_gate_passed": finite and set(CLIPS) <= set(actions),
         "human_approval_required": True,
         "human_approved": False,
     }
 
 
-def main() -> int:
-    args = _arguments()
-    _load_equipment_spec(args.character_spec)
-    target_path = args.target.resolve()
-    source_path = args.source.resolve()
-    output_root = args.output_directory.resolve()
-    if output_root.exists() and any(output_root.iterdir()):
-        raise FileExistsError(f"output directory is not empty: {output_root}")
-    output_root.mkdir(parents=True, exist_ok=True)
-    bpy.ops.wm.open_mainfile(filepath=str(target_path), load_ui=False, use_scripts=False)
-    target = _armature("Text2ModelShortBipedRig")
-    target_objects = set(bpy.context.scene.objects)
-    target_meshes = {item for item in target_objects if item.type == "MESH"}
-    target.animation_data_clear()
-    for action in list(bpy.data.actions):
-        bpy.data.actions.remove(action)
-
+def _sample_donor(target: bpy.types.Object, target_objects: set, target_meshes: set, source_path: Path):
+    """The donor library's four actions sampled onto the target (the original retarget)."""
     bpy.ops.import_scene.gltf(filepath=str(source_path))
     imported_objects = set(bpy.context.scene.objects) - target_objects
     source_armatures = sorted(
@@ -1420,19 +1579,56 @@ def main() -> int:
         action["text2model_source"] = "Quaternius Universal Animation Library Standard"
         target_actions[clip_name] = action
 
-    source.animation_data_clear()
+    return target_actions, ranges, source_hand_analysis, location_scale, imported_objects, source
+
+
+def main() -> int:
+    args = _arguments()
+    _load_equipment_spec(args.character_spec)
+    target_path = args.target.resolve()
+    if args.checked_clips is None and args.source is None:
+        raise ValueError("--source (the donor library) is required without --checked-clips")
+    if EQUIPMENT.get("unarmed") and args.checked_clips is None:
+        raise ValueError("a character with no weapon needs --checked-clips: the donor library's attack swings a sword")
+    source_path = args.source.resolve() if args.source is not None else None
+    output_root = args.output_directory.resolve()
+    if output_root.exists() and any(output_root.iterdir()):
+        raise FileExistsError(f"output directory is not empty: {output_root}")
+    output_root.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.open_mainfile(filepath=str(target_path), load_ui=False, use_scripts=False)
+    target = _armature("Text2ModelShortBipedRig")
+    target_objects = set(bpy.context.scene.objects)
+    target_meshes = {item for item in target_objects if item.type == "MESH"}
+    target.animation_data_clear()
+    for action in list(bpy.data.actions):
+        bpy.data.actions.remove(action)
+
+    if args.checked_clips is not None:
+        # The checked hand-over (forge_motion.studio_motion): the clips are already on this rig, so nothing is sampled
+        # from a donor library; everything after the four actions exist is unchanged.
+        target_actions, ranges = _bake_checked_clips(target, args.checked_clips.resolve())
+        source_hand_analysis = _baked_motion_hand_analysis(target, target_actions["attack"], resolve=bool(EQUIPMENT.get("unarmed")))
+        if EQUIPMENT.get("unarmed"):
+            EQUIPMENT["bone"] = str(source_hand_analysis["selected_target_weapon_bone"])      # the hand that strikes
+        location_scale = 1.0
+        imported_objects: set[bpy.types.Object] = set()
+        source = None
+    else:
+        target_actions, ranges, source_hand_analysis, location_scale, imported_objects, source = _sample_donor(
+            target, target_objects, target_meshes, source_path
+        )
+    if source is not None:
+        source.animation_data_clear()
     _remove_objects(imported_objects)
     for action in list(bpy.data.actions):
         if action not in target_actions.values():
             bpy.data.actions.remove(action)
     body_height = _final_vertex_height(target_meshes)
-    grip_corrective = _build_articulated_grip(
-        target,
-        target_meshes,
-        target_actions,
-        ranges,
-        body_height,
-        body_height * HANDLE_RADIUS_FRACTION,
+    grip_corrective = (
+        {"method": "unarmed_no_grip_v1", "equipment_already_modeled": True, "bone": None, "generated_deform_bones": [],
+         "branches": [], "automatic_gate_passed": True}
+        if EQUIPMENT.get("unarmed") else
+        _build_articulated_grip(target, target_meshes, target_actions, ranges, body_height, body_height * HANDLE_RADIUS_FRACTION)
     )
     # Only generate equipment when the body does not already have it.
     #
@@ -1493,13 +1689,27 @@ def main() -> int:
         ranges,
         render_size=args.render_size,
     )
-    report["source"] = {
-        "name": "Quaternius Universal Animation Library Standard",
-        "url": "https://quaternius.com/packs/universalanimationlibrary.html",
-        "license": "CC0-1.0",
-        "path": str(source_path),
-        "sha256": _sha256(source_path),
-    }
+    if args.checked_clips is not None:
+        provenance = args.checked_clips.resolve() / "motion.json"
+        motion = json.loads(provenance.read_text(encoding="utf-8")) if provenance.is_file() else {"clips": {}}
+        report["source"] = {
+            "name": "Text2Model Forge checked motion (forge_motion.studio_motion)",
+            "license": "; ".join(sorted({_checked_licence(clip) for clip in motion["clips"].values()})) or "unknown",
+            "path": str(args.checked_clips.resolve()),
+            "motion": motion,
+        }
+        for name, clip in motion["clips"].items():
+            if name in report["clips"]:
+                # Where the clip came from, not the donor library's action it replaced.
+                report["clips"][name]["source_action"] = f"{clip.get('source')}:{clip.get('recipe') or clip.get('reference') or 'sample'}"
+    else:
+        report["source"] = {
+            "name": "Quaternius Universal Animation Library Standard",
+            "url": "https://quaternius.com/packs/universalanimationlibrary.html",
+            "license": "CC0-1.0",
+            "path": str(source_path),
+            "sha256": _sha256(source_path),
+        }
     report["target"] = {"path": str(target_path), "sha256": _sha256(target_path)}
     report["bone_chains"] = {name: list(chain) for name, chain in BONE_CHAINS.items()}
     report["location_scale"] = location_scale
@@ -1546,6 +1756,11 @@ def main() -> int:
                     "loop": CLIPS[name]["loop"],
                 }
                 for name in CLIPS
+            },
+            "requests": {
+                name: {"text": entry["text"], "frame_start": ranges[name][0], "frame_end": ranges[name][1], "loop": False}
+                for name, entry in (requested_clips(args.checked_clips.resolve()).items() if args.checked_clips is not None else [])
+                if name in ranges
             },
         },
     )

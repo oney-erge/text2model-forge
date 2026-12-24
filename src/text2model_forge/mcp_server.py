@@ -69,6 +69,9 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "must_have_features": {"type": "string", "maxLength": 1000},
                 "animations": {"type": "array", "items": {"type": "string"}, "description": "Clip names, e.g. idle, walk."},
+                "motions": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 3, "maxLength": 300},
+                            "description": "Animations in everyday words, e.g. 'swing the sword twice, then raise the shield and "
+                                           "block'; each becomes its own action in the GLB."},
                 "optimizer": {"type": "boolean", "description": "Let the judge correct failed stages (default on)."},
             },
             [],
@@ -212,6 +215,7 @@ def tool_create_asset(ctx: Context, args: dict[str, Any]) -> list[dict[str, Any]
             autonomy=args.get("autonomy"),
             optimizer=args.get("optimizer"),
             animate=[str(item) for item in args.get("animations", [])] or None,
+            motions=[str(item) for item in args.get("motions", [])] or None,
             intended_use=args.get("intended_use"),
             must_have=args.get("must_have_features"),
         )

@@ -1,0 +1,1 @@
+Grip, walk forward 6 steps in 2.4 seconds, turn left 90 degrees in 8 steps over 3.2 seconds, strike, jump, wait 0.65 seconds, then release.

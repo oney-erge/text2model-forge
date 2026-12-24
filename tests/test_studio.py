@@ -4,11 +4,14 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 
+import numpy as np
 from PIL import Image
 import pytest
+from patience import PATIENCE
 
 from text2model_forge.studio_comfy import (
     concept_workflow,
@@ -414,6 +417,16 @@ class FakeScriptRunner:
     def _argument(command, flag: str) -> str:
         return str(command[command.index(flag) + 1])
 
+    def _character_views(self, command):
+        folder = Path(self._argument(command, "--views-directory"))
+        folder.mkdir(parents=True, exist_ok=True)
+        views = {}
+        for name in ("front", "quarter", "right", "back"):
+            view = folder / f"{name}.png"
+            Image.new("RGB", (32, 32), (90, 90, 120)).save(view)
+            views[name] = str(view)
+        return views
+
     def _script_bake_surface(self, command):
         surface = Path(self._argument(command, "--output-directory"))
         surface.mkdir(parents=True, exist_ok=True)
@@ -457,6 +470,14 @@ class FakeScriptRunner:
             json.dumps({"corrected_overall": "ready_for_human_gate", "reason": "Motion is clean."}),
             encoding="utf-8",
         )
+        if "--checked-motion-python" in command:
+            # forge_motion.studio_motion's record: where each clip came from, every clip checked.
+            checked = root / "checked_motion"
+            sources = {"idle": "library", "walk": "character", "attack": "character", "death": "library"}
+            for name in sources:
+                _synthetic_image(checked / f"{name}.png")
+            (checked / "motion.json").write_text(json.dumps({"passed": True, "clips": {
+                name: {"source": source, "checked": True} for name, source in sources.items()}}), encoding="utf-8")
         if stop_after == "retarget_qwen_review":
             return
         package = root / "sprites" / "package"
@@ -560,7 +581,7 @@ class BlockingControlFakeComfy(ControlFakeComfy):
         self.interrupted.set()
 
 
-def wait_for(store: StudioStore, run_id: str, state: str, timeout: float = 5):
+def wait_for(store: StudioStore, run_id: str, state: str, timeout: float = PATIENCE):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         run = store.load(run_id)
@@ -582,7 +603,7 @@ _SETTLED_STAGE_STATES = {
 }
 
 
-def _wait_for_stage_settled(store: StudioStore, run_id: str, stage_id: str, timeout: float = 5):
+def _wait_for_stage_settled(store: StudioStore, run_id: str, stage_id: str, timeout: float = PATIENCE):
     """Wait for one stage to stop doing work. Unlike wait_for(), which watches
     run.state, this watches a specific stage -- needed for stages like D2 that
     have no human gate and so never park the run in awaiting_review."""
@@ -1081,6 +1102,44 @@ def test_numeric_history_stays_bounded_after_many_iterations() -> None:
     assert len(_history(stage)) < 12_000
 
 
+@pytest.mark.parametrize(
+    "key,screen,cloth",
+    [
+        ("green", (38, 170, 85), (226, 216, 158)),
+        ("magenta", (212, 29, 212), (40, 25, 41)),
+    ],
+)
+def test_chroma_alpha_preserves_fabric_touching_screen(tmp_path, key, screen, cloth):
+    source, output = tmp_path / "input.png", tmp_path / "cutout.png"
+    image = Image.new("RGB", (100, 100), screen)
+    # A dimmer area of the same backdrop and a sleeve both touch the screen.
+    image.paste(tuple(v // 2 for v in screen), (0, 60, 100, 100))
+    image.paste((106, 74, 30), (40, 12, 60, 88))
+    image.paste(cloth, (15, 28, 40, 77))
+    image.save(source)
+    make_chroma_alpha(source, output, key=key)
+    with Image.open(output) as result:
+        for row in (35, 68):
+            assert result.getpixel((5, row))[3] == 0
+            assert result.getpixel((24, row)) == (*cloth, 255)
+
+
+def test_chroma_alpha_removes_a_washed_out_screen(tmp_path):
+    """The second drawing of a set takes over the backdrop of the first and washes it out. Patches of it stayed around the figure."""
+    source, output = tmp_path / "input.png", tmp_path / "cutout.png"
+    pixels = np.random.default_rng(3).normal((179, 129, 157), 1.5, (120, 120, 3))
+    pixels[20:110, 40:80] = (92, 66, 52)  # brown leather
+    pixels[30:60, 50:70] = (70, 74, 88)  # steel
+    Image.fromarray(pixels.clip(0, 255).astype(np.uint8)).save(source)
+    make_chroma_alpha(source, output, key="magenta")
+    with Image.open(output) as result:
+        alpha = np.asarray(result)[:, :, 3]
+    assert (alpha[22:108, 42:78] == 255).all()
+    alpha = alpha.copy()
+    alpha[17:113, 37:83] = 0
+    assert not alpha.any()
+
+
 def test_chroma_alpha_removes_only_edge_connected_green(tmp_path: Path) -> None:
     source = tmp_path / "source.png"
     output = tmp_path / "rgba.png"
@@ -1275,7 +1334,7 @@ def test_manual_qwen_image_prompt_is_preserved_rendered_and_reviewed(tmp_path: P
             "Use natural human proportions, a broad opaque shield, and a straight readable sword.",
             seed=12345,
         ) is True
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             result = store.load("footman-manual-qwen")
             stage = result.stage("D1")
@@ -1341,7 +1400,7 @@ def test_control_stops_active_direct_qwen_render_and_preserves_run(tmp_path: Pat
         accepted, message = coordinator.stop("footman-stop")
         assert accepted is True
         assert "Stop requested" in message
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             stopped = store.load("footman-stop")
             if stopped.state == "blocked":
@@ -2143,9 +2202,13 @@ def test_d3_cleanup_runs_end_to_end_through_the_same_fake_worker(tmp_path: Path)
     assert run.stage("D2").state == "approved"
     repair_requests = [item for item in worker.requests if item.operation_id == "blender.repair"]
     assert len(repair_requests) == 1
-    # A deformable character must ask Blender for a single connected component.
+    # A character first asks for its largest piece alone; when that fails the visual budget, the next try keeps its real
+    # pieces, and the limit must let them through. One piece only stopped a mage (a robe and two shoes), an elf (a body
+    # and a bow) and a skeleton of the baseline: dropping the pieces failed the budget, keeping them failed the count.
+    from text2model_forge.studio_pipeline import CHARACTER_PIECES
+
     assert repair_requests[0].parameters["component_policy"] == "keep_largest"
-    assert repair_requests[0].parameters["maximum_connected_components"] == 1
+    assert repair_requests[0].parameters["maximum_connected_components"] == CHARACTER_PIECES and CHARACTER_PIECES >= 4
     # D3 must carry forward a usable cleaned mesh for D4.
     assert any(
         item.media_type == "model/gltf-binary" and item.metrics.get("role") == "candidate_geometry"
@@ -2288,6 +2351,58 @@ def test_a_deformable_character_runs_the_whole_chain_end_to_end(
         if "--stop-after" in cmd
     ]
     assert stop_points == ["retarget_qwen_review", "sprite_qwen_review", "unity_smoke_bundle"]
+    # Checked motion is the default (base.toml [stages.D7] motion_source): this Python runs it, no model is sampled.
+    chain = [cmd for cmd in scripts.commands if "--stop-after" in cmd]
+    assert all(cmd[cmd.index("--checked-motion-python") + 1] == sys.executable for cmd in chain)
+    assert not any("--checked-motion-run" in cmd for cmd in chain)
+    metrics = run.stage("D7").metrics
+    assert metrics["motion_source"] == "checked" and metrics["clips_checked"] is True
+    assert {name: metrics[f"{name}_source"] for name in ("idle", "walk", "attack", "death")} == {
+        "idle": "library", "walk": "character", "attack": "character", "death": "library"}
+
+
+def test_d7_checked_motion_runs_here_samples_a_model_only_in_the_motion_environment_or_retargets_the_donor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[stages.D7] motion_source (11 December): "checked" hands each clip over through forge_motion.animate; a model run
+    needs the motion environment and says so before the chain starts; "donor" keeps the historical retarget."""
+    store = StudioStore(tmp_path)
+    coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen())
+    run = store.create("checked-motion-v1", DESCRIPTION)
+    settings: dict = {}
+    monkeypatch.setattr(coordinator, "_stage_settings", lambda run, stage_id: settings if stage_id == "D7" else {})
+    bare = _machine_config_with_blender(tmp_path)
+    assert coordinator._checked_motion_arguments(run, bare) == [
+        "--checked-motion-python", sys.executable, "--checked-motion-device", "cuda"]
+    settings.update(motion_model_run="C:/runs/run9")
+    with pytest.raises(RuntimeError, match=r"\[workers.motion\]"):
+        coordinator._checked_motion_arguments(run, bare)
+    motion = bare.model_copy(update={"workers": {**bare.workers, "motion": WorkerBinding(command_prefix=["C:/envs/motion/python.exe"])}})
+    assert coordinator._checked_motion_arguments(run, motion) == [
+        "--checked-motion-python", "C:/envs/motion/python.exe", "--checked-motion-device", "cuda",
+        "--checked-motion-run", "C:/runs/run9"]
+    settings.update(motion_source="donor")
+    assert coordinator._checked_motion_arguments(run, motion) == []
+
+
+def test_d7_hands_animations_in_everyday_words_to_the_checked_motion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """make --motion (16 December): each request goes to forge_motion.studio_motion in a JSON file, with the reader it should use."""
+    from text2model_forge.make import build_overrides
+
+    store = StudioStore(tmp_path)
+    coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen())
+    overrides = build_overrides(profile="simple", autonomy=3, optimizer=None, animate=None, intended_use=None, must_have=None,
+                                motions=["Swing the sword twice, then block.", "  ", "Jump and slash."])
+    run = store.create("motion-requests-v1", DESCRIPTION, overrides)
+    assert run.motion_requests == ["Swing the sword twice, then block.", "Jump and slash."]
+    monkeypatch.setattr(coordinator, "_stage_settings", lambda run, stage_id: {})
+    arguments = coordinator._checked_motion_arguments(run, _machine_config_with_blender(tmp_path))
+    path = Path(arguments[arguments.index("--checked-motion-requests") + 1])
+    assert json.loads(path.read_text(encoding="utf-8")) == [{"name": "request_1", "text": "Swing the sword twice, then block."},
+                                                             {"name": "request_2", "text": "Jump and slash."}]
+    assert arguments[arguments.index("--checked-motion-reader") + 1] == run.localdeploy_url.removesuffix("/v1")
+    plain = store.create("motion-requests-none", DESCRIPTION)
+    assert "--checked-motion-requests" not in coordinator._checked_motion_arguments(plain, _machine_config_with_blender(tmp_path))
 
 
 CHAIR_DESCRIPTION = (
@@ -2939,7 +3054,7 @@ def test_stop_flag_is_retired_once_the_stopped_job_ends(tmp_path: Path) -> None:
         assert comfy.started.wait(timeout=2)
         assert coordinator.stop("stop-clears")[0] is True
         assert coordinator.stopping("stop-clears") is True
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and coordinator.busy("stop-clears"):
             time.sleep(0.02)
         assert coordinator.busy("stop-clears") is False
@@ -3541,32 +3656,714 @@ def test_every_value_the_cleanup_optimizer_can_propose_passes_override_validatio
         validate_stage_overrides({"component_policy": value})
 
 
-def test_an_unarmed_character_stops_at_motion_with_a_plain_reason(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("weapons", [0, 2])
+def test_motion_takes_no_weapon_or_one_and_stops_at_two_with_a_plain_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, weapons: int
 ) -> None:
+    """16 December: an unarmed character (an elf, a mage) was refused at D7; the bake, the review and the standard attack
+    (a punch) now handle it. Two weapons are still refused, with the reason said in words."""
     monkeypatch.setattr(
         "text2model_forge.studio_pipeline.load_local_config",
         lambda *a, **k: _machine_config_with_blender(tmp_path),
     )
 
-    class UnarmedQwen(FakeQwen):
+    class Qwen(FakeQwen):
         def compile_spec(self, description):
-            return footman_spec().model_copy(update={"equipment": [], "locked_features": ["original identity"]})
+            spec = footman_spec()
+            sword = next(item for item in spec.equipment if item.category == "weapon")
+            kept = [item for item in spec.equipment if item.category != "weapon"]
+            made = [sword.model_copy(update={"equipment_id": f"{sword.equipment_id}_{n}"}) for n in range(weapons)]
+            return spec.model_copy(update={"equipment": kept + made, "locked_features": ["original identity"]})
 
     store = StudioStore(tmp_path)
     scripts = FakeScriptRunner()
     with ThreadPoolExecutor(max_workers=1) as executor:
         coordinator = StudioCoordinator(
-            store, qwen_factory=lambda run: UnarmedQwen(), comfy_factory=lambda run: FakeComfy(),
+            store, qwen_factory=lambda run: Qwen(), comfy_factory=lambda run: FakeComfy(),
             worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
         )
-        store.create("unarmed-v1", DESCRIPTION)
-        coordinator.submit("unarmed-v1")
+        store.create("weapons-v1", DESCRIPTION)
+        coordinator.submit("weapons-v1")
         for gate in ("D1", "D4"):
-            _approve_gate(store, coordinator, "unarmed-v1", gate)
-        run = _wait_for_stage_settled(store, "unarmed-v1", "D7")
+            _approve_gate(store, coordinator, "weapons-v1", gate)
+        run = _wait_for_stage_settled(store, "weapons-v1", "D7")
 
     d7 = run.stage("D7")
-    assert d7.state == "failed"
-    assert "exactly one weapon" in (d7.error or "") and "has 0" in d7.error
-    assert not any("run_motion_candidate_pipeline" in " ".join(map(str, cmd)) for cmd in scripts.commands)
+    chain_ran = any("run_motion_candidate_pipeline" in " ".join(map(str, cmd)) for cmd in scripts.commands)
+    if weapons == 0:
+        assert chain_ran and "weapon" not in (d7.error or "")
+    else:
+        assert d7.state == "failed" and "no weapon or one weapon" in (d7.error or "") and "has 2" in d7.error
+        assert not chain_ran
+
+
+# --------------------------------------------------------------------------- the Character Card at D0
+
+
+def _card_of(run: StudioRun, store: StudioStore) -> dict | None:
+    path = store.run_root(run.run_id) / "D0_brief" / "character_card.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def test_a_character_gets_a_card_at_d0_and_a_prop_does_not(tmp_path: Path) -> None:
+    store = StudioStore(tmp_path)
+    run = store.create("card-character", "an ice ogre with a club")
+    StudioCoordinator(store, qwen_factory=lambda run: _SpecQwen(footman_spec()))._run_d0(run)
+    record = _card_of(run, store)
+    assert record["written_by"] == "keywords"                       # the fake has no describe_character
+    assert record["card"]["archetype"] == "ogre" and record["card"]["looks_only"] == ["ice"]
+    assert record["card"]["held_items"][0]["category"] == "club"
+    assert any("club" in m for m in record["mismatches"])            # the footman spec lists no club
+    evidence = [e for e in run.stage("D0").evidence if e.evidence_id == "d0-character-card"]
+    assert len(evidence) == 1 and evidence[0].metrics["selectable"] is False
+    assert run.requirements == []                                    # the card never adds a requirement
+
+    chair = footman_spec().model_copy(update={"asset_kind": "prop", "behavior": "static", "anatomy_family": None,
+                                              "animations": []})
+    other = store.create("card-prop", "a wooden chair")
+    StudioCoordinator(store, qwen_factory=lambda run: _SpecQwen(chair))._run_d0(other)
+    assert _card_of(other, store) is None
+
+
+def test_the_models_card_is_used_when_it_answers_and_the_keywords_when_it_fails(tmp_path: Path) -> None:
+    from text2model_forge.character_card import fallback_card
+    from text2model_forge.studio_character import build_card, spec_mismatches
+
+    class Good:
+        def describe_character(self, brief):
+            return fallback_card("a knight with a sword and shield")
+
+    class Broken:
+        def describe_character(self, brief):
+            raise TimeoutError("model busy")
+
+    card, who, error = build_card(Good(), "a knight")
+    assert (who, error) == ("model", "") and card.archetype == "knight"
+    card, who, error = build_card(Broken(), "a goblin with a dagger")
+    assert who == "keywords" and "TimeoutError" in error and card.archetype == "goblin"
+    assert not spec_mismatches(fallback_card("a knight with a sword and shield"), footman_spec())
+
+
+def test_a_motion_chain_started_for_another_rig_is_set_aside_not_resumed(tmp_path: Path) -> None:
+    """Live W6b: a revision that rebuilt the mesh left D7_D10_chain from the first rig; the chain refused to resume."""
+    from text2model_forge.studio_pipeline import _retire_chain_of_another_rig
+    from text2model_forge.hashing import sha256_file
+
+    rig = tmp_path / "rig.blend"
+    rig.write_bytes(b"first rig")
+    chain = tmp_path / "D7_D10_chain"
+    chain.mkdir()
+    (chain / "retarget.txt").write_text("evidence", encoding="utf-8")
+    assert _retire_chain_of_another_rig(chain, rig) is None                               # nothing to retire yet
+    (chain / "pipeline_status.json").write_text(json.dumps({"target_sha256": sha256_file(rig)}), encoding="utf-8")
+    assert _retire_chain_of_another_rig(chain, rig) is None and chain.is_dir()           # the same rig: resumed as before
+    rig.write_bytes(b"a rebuilt rig")
+    aside = _retire_chain_of_another_rig(chain, rig)
+    assert aside == tmp_path / "D7_D10_chain.superseded-01" and not chain.exists()
+    assert (aside / "retarget.txt").read_text(encoding="utf-8") == "evidence"            # kept
+    chain.mkdir()
+    (chain / "pipeline_status.json").write_text(json.dumps({"target_sha256": "old"}), encoding="utf-8")
+    assert _retire_chain_of_another_rig(chain, rig) == tmp_path / "D7_D10_chain.superseded-02"
+
+
+def test_a_paint_too_weak_for_the_surface_gate_is_retried_once_at_the_repaint_strength(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live W6b: the default paint left a mage's red robe grey, the bake's gate said so, and the run ended there."""
+    from text2model_forge.studio_pipeline import PAINT_TOO_WEAK, REPAINT_DENOISE, _stronger_paint
+
+    assert _stronger_paint(["bake_surface.py", "--denoise", "0.85"]) is None
+    assert _stronger_paint(["bake_surface.py", "--denoise", "0.5", "--force"]) == ["bake_surface.py", "--denoise", str(REPAINT_DENOISE), "--force"]
+    assert _stronger_paint(["bake_surface.py"]) == ["bake_surface.py", "--denoise", str(REPAINT_DENOISE), "--force"]
+
+    monkeypatch.setattr(
+        "text2model_forge.studio_pipeline.load_local_config",
+        lambda *a, **k: _machine_config_with_blender(tmp_path),
+    )
+
+    original_settings = StudioCoordinator._stage_settings
+
+    def character_paint(self, run, stage_id):                  # a character's bake runs at the script's 0.44, a prop's at 0.8
+        settings = dict(original_settings(self, run, stage_id))
+        if stage_id == "D8":
+            settings["denoise"] = 0.44
+        return settings
+
+    monkeypatch.setattr(StudioCoordinator, "_stage_settings", character_paint)
+
+    class WeakFirst(FakeScriptRunner):
+        def __call__(self, command, **kwargs):
+            if any(str(part).endswith("bake_surface.py") for part in command) and not any("bake_surface.py" in " ".join(map(str, c)) for c in self.commands):
+                self.commands.append(list(command))
+                return subprocess.CompletedProcess(command, 1, stdout="", stderr=f"RuntimeError: surface gate failed: {PAINT_TOO_WEAK}\n")
+            return super().__call__(command, **kwargs)
+
+    store = StudioStore(tmp_path)
+    scripts = WeakFirst()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: ChairQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        store.create("weak-paint-v1", CHAIR_DESCRIPTION)
+        coordinator.submit("weak-paint-v1")
+        _approve_gate(store, coordinator, "weak-paint-v1", "D1")
+        _approve_gate(store, coordinator, "weak-paint-v1", "D8")
+        run = _wait_for_stage_settled(store, "weak-paint-v1", "D10")
+
+    bakes = [cmd for cmd in scripts.commands if any(str(part).endswith("bake_surface.py") for part in cmd)]
+    assert len(bakes) == 2 and "--force" not in bakes[0]
+    assert scripts._argument(bakes[1], "--denoise") == str(REPAINT_DENOISE) and "--force" in bakes[1]
+    assert run.stage("D8").state == "approved", run.stage("D8").error
+
+
+def test_a_glb_is_read_for_vertex_colours_without_loading_its_mesh(tmp_path: Path) -> None:
+    import trimesh
+
+    from text2model_forge.studio_pipeline import glb_has_vertex_colours
+
+    plain, coloured = tmp_path / "plain.glb", tmp_path / "coloured.glb"
+    trimesh.creation.icosphere(subdivisions=1).export(plain)
+    sphere = trimesh.creation.icosphere(subdivisions=1)
+    sphere.visual.vertex_colors = [[200, 30, 30, 255]] * len(sphere.vertices)
+    sphere.export(coloured)
+    assert glb_has_vertex_colours(coloured) is True and glb_has_vertex_colours(plain) is False
+    (tmp_path / "broken.glb").write_bytes(b"not a glb")
+    assert glb_has_vertex_colours(tmp_path / "broken.glb") is False and glb_has_vertex_colours(tmp_path / "missing.glb") is False
+
+
+@pytest.mark.parametrize(("description_name", "qwen_name", "gates", "passes_colours"),
+                         [("DESCRIPTION", "FakeQwen", ("D1", "D4", "D7", "D8"), True), ("CHAIR_DESCRIPTION", "ChairQwen", ("D1", "D8"), False)])
+def test_a_characters_paint_starts_from_the_generated_meshs_own_colours_and_a_props_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, description_name: str, qwen_name: str, gates: tuple, passes_colours: bool
+) -> None:
+    """Live W6b: cleanup dropped InstantMesh's concept colours and the paint had words alone; a red robe came out purple."""
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    monkeypatch.setattr("text2model_forge.studio_pipeline.glb_has_vertex_colours", lambda path: True)
+    store = StudioStore(tmp_path)
+    scripts = FakeScriptRunner()
+    qwen = globals()[qwen_name]
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: qwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        store.create("colours-v1", globals()[description_name])
+        coordinator.submit("colours-v1")
+        for gate in gates:
+            _approve_gate(store, coordinator, "colours-v1", gate)
+        run = _wait_for_stage_settled(store, "colours-v1", "D10")
+
+    bake = next(cmd for cmd in scripts.commands if any(str(part).endswith("bake_surface.py") for part in cmd))
+    if passes_colours:
+        geometry = Path(scripts._argument(bake, "--source-colors"))
+        assert geometry.suffix == ".glb" and "D2_geometry" in geometry.parts and geometry.is_file()
+    else:
+        assert "--source-colors" not in bake
+    assert run.stage("D8").state == "approved", run.stage("D8").error
+
+
+@pytest.mark.parametrize("rigger_works", [True, False])
+def test_d4_builds_the_rig_on_measured_landmarks_when_asked_and_falls_back_when_the_rigger_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rigger_works: bool
+) -> None:
+    """17 December: fixed proportions put the joints outside every generated body; a learned rigger's joints are inside."""
+    from text2model_forge.articulation.biped_landmarks import NAMES
+
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    marks = {name: [0.0, 0.0, float(n)] for n, name in enumerate(NAMES)}
+
+    class Rigger(FakeScriptRunner):
+        def __call__(self, command, **kwargs):
+            if any(str(part).endswith("skintokens_landmarks.py") for part in command):
+                self.commands.append(list(command))
+                if not rigger_works:
+                    out = Path(self._argument(command, "--output-directory"))
+                    out.mkdir(parents=True, exist_ok=True)
+                    (out / "skintokens_rig.glb").write_bytes(b"the rigger's skeleton, which the reader refused")
+                    return subprocess.CompletedProcess(command, 1, stdout="", stderr="skintokens landmarks unavailable: NotABiped: the hips have 2 branches")
+                out = Path(self._argument(command, "--output-directory"))
+                out.mkdir(parents=True, exist_ok=True)
+                (out / "landmarks.json").write_text(json.dumps({"method": "measured_skeleton_v1", "landmarks": marks, "joints": 22}), encoding="utf-8")
+                return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+            return super().__call__(command, **kwargs)
+
+    store = StudioStore(tmp_path)
+    scripts, worker = Rigger(), FakeWorkerExecutor()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=worker, script_runner=scripts, executor=executor,
+        )
+        store.create("measured-v1", DESCRIPTION, overrides={"stage_parameters": {"D4": {"landmarks": "skintokens"}}})
+        coordinator.submit("measured-v1")
+        _approve_gate(store, coordinator, "measured-v1", "D1")
+        run = _wait_for_stage_settled(store, "measured-v1", "D4")
+
+    rig = next(item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig")
+    rigger = next(cmd for cmd in scripts.commands if any(str(part).endswith("skintokens_landmarks.py") for part in cmd))
+    assert Path(scripts._argument(rigger, "--mesh")).suffix == ".glb" and "D3_cleanup" in Path(scripts._argument(rigger, "--mesh")).parts
+    events = [json.loads(line) for line in (store.run_root("measured-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    fallback = [event for event in events if event["event_type"] == "rig_landmarks_fallback"]
+    if rigger_works:
+        assert rig.parameters["landmarks"] == marks and not fallback
+        assert any(item.metrics.get("role") == "measured_landmarks" for item in run.stage("D4").evidence)
+    else:
+        assert "landmarks" not in rig.parameters                         # the worker's own proportions
+        assert fallback and "hips have 2 branches" in fallback[0]["payload"]["reason"]
+        kept = store.run_root("measured-v1") / "D4_structure" / "iteration-01" / "skintokens"
+        assert (kept / "mesh.sha256").read_text(encoding="utf-8").strip()      # a retry reads this rig again; the rigger is not rerun
+    assert run.stage("D4").state == "awaiting_review", run.stage("D4").error
+
+
+def test_a_run_that_did_not_ask_for_a_learned_rigger_never_starts_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    store = StudioStore(tmp_path)
+    scripts, worker = FakeScriptRunner(), FakeWorkerExecutor()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=worker, script_runner=scripts, executor=executor,
+        )
+        store.create("proportions-v1", DESCRIPTION)
+        coordinator.submit("proportions-v1")
+        _approve_gate(store, coordinator, "proportions-v1", "D1")
+        _wait_for_stage_settled(store, "proportions-v1", "D4")
+    rig = next(item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig")
+    assert "landmarks" not in rig.parameters
+    assert not any("skintokens_landmarks.py" in " ".join(map(str, cmd)) for cmd in scripts.commands)
+
+
+def test_glb_summary_reads_skins_animations_colours_and_triangles(tmp_path: Path) -> None:
+    import trimesh
+
+    from text2model_forge.studio_pipeline import glb_summary
+
+    sphere = trimesh.creation.icosphere(subdivisions=1)
+    sphere.visual.vertex_colors = [[200, 30, 30, 255]] * len(sphere.vertices)
+    sphere.export(tmp_path / "plain.glb")
+    plain = glb_summary(tmp_path / "plain.glb")
+    assert plain["skins"] == 0 and plain["animations"] == [] and plain["colours"] and plain["triangles"] == len(sphere.faces)
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_biped_landmarks import _skinned_glb
+
+    _skinned_glb(tmp_path / "rig.glb")
+    rigged = glb_summary(tmp_path / "rig.glb")
+    assert rigged["skins"] == 1 and rigged["joints"] == 2 and rigged["triangles"] == 1
+    assert glb_summary(tmp_path / "missing.glb") == {}
+
+
+def measured_footman(*actions):
+    return {
+        "actions": {action: {"stretch": 0.013, "pieces": [0.0, 0.0]} for action in actions},
+        "pieces": [
+            {"bone": "hand_l", "kind": "held", "vertices": 900, "equipment_id": "sword"},
+            {"bone": "elbow_r", "kind": "mounted", "vertices": 1200, "equipment_id": "shield"},
+        ],
+        "worst_stretch": 0.013, "worst_piece": 0.0,
+    }
+
+
+@pytest.mark.parametrize("animated", [True, False])
+def test_an_animated_characters_painted_rigged_glb_is_what_the_bundle_delivers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, animated: bool
+) -> None:
+    """17 December: an elf ran D1 to D10 and its bundle shipped the bare D3 shape; its paint, rig and five actions were in
+    separate files in the run. D9 now exports the painted master with its skin and actions, and D10 delivers it."""
+    from text2model_forge.export_bundle import find_deliverable
+
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    summary = ({"skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death", "request_1"], "colours": True, "triangles": 5120}
+               if animated else {"skins": 0, "joints": 0, "animations": [], "colours": True, "triangles": 5120})
+    monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: summary)
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured_footman("idle"))
+
+    class Painted(FakeScriptRunner):
+        def _script_run_motion_candidate_pipeline(self, command):
+            super()._script_run_motion_candidate_pipeline(command)
+            master = Path(self._argument(command, "--output-root")) / "surface" / "text2model_surface_master.blend"
+            master.parent.mkdir(parents=True, exist_ok=True)
+            master.write_bytes(b"painted, rigged and animated master")
+
+    store = StudioStore(tmp_path)
+    scripts = Painted()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        store.create("character-glb-v1", DESCRIPTION)
+        coordinator.submit("character-glb-v1")
+        for gate in ("D1", "D4", "D7", "D8"):
+            _approve_gate(store, coordinator, "character-glb-v1", gate)
+        run = _wait_for_stage_settled(store, "character-glb-v1", "D10")
+
+    exports = [cmd for cmd in scripts.commands if any(str(part).endswith("export_runtime_glb.py") for part in cmd)]
+    assert exports and "--animated" in exports[0] and str(exports[0][2]).endswith("text2model_surface_master.blend")
+    item, stage_id, quality = find_deliverable(run)
+    if animated:
+        assert (stage_id, quality) == ("D10", "delivered")
+        assert item.metrics["role"] == "final_runtime_glb" and item.metrics["animations"] == "idle,walk,attack,death,request_1"
+    else:                                                  # a file without a skin is not passed off as the character
+        assert stage_id == "D3" and quality == "geometry_only"
+        events = [json.loads(line) for line in (store.run_root("character-glb-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert any(e["event_type"] == "character_glb_unavailable" for e in events)
+
+
+@pytest.mark.parametrize("free_gb, unloads", [(10.09, True), (30.0, False)])
+def test_an_exclusive_gpu_worker_gets_the_card_from_comfyui_and_the_reviewer(tmp_path, monkeypatch, free_gb, unloads) -> None:
+    """18 December: a knight made with TRELLIS.2 (24 GiB) failed three D2 attempts in a second each, refused by its own
+    admission, because ComfyUI and the 9B reviewer still held 21.6 GB from D1. They unload first when the worker would
+    not fit, and stay loaded when it would."""
+    from text2model_forge.manifests import load_manifests
+    from text2model_forge.schemas import ExternalWorkerRequest
+
+    store = StudioStore(tmp_path)
+    store.create("room-v1", DESCRIPTION)
+    calls: list[str] = []
+    state = {"free": free_gb}
+
+    def freed(name):
+        def release(*args):
+            calls.append(name)
+            state["free"] += 11.0
+        return release
+
+    monkeypatch.setattr(_VramHandoff, "_free_comfy", staticmethod(freed("comfyui")))
+    monkeypatch.setattr(_VramHandoff, "_free_llm", staticmethod(freed("reviewer")))
+    monkeypatch.setattr("text2model_forge.studio_pipeline.gpu_memory_snapshot", lambda: {"device": {"free_gb": state["free"]}})
+    monkeypatch.setattr("text2model_forge.studio_pipeline.wait_for_free_vram", lambda *a, **k: {})
+    coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+                                    worker_executor=FakeWorkerExecutor(), script_runner=FakeScriptRunner())
+    request = ExternalWorkerRequest.model_construct(run_id="room-v1", gpu_safety_margin_gb=0.75)
+    revision = store.load("room-v1").revision
+    coordinator._make_room_for_worker(request, load_manifests()["trellis2.4b"])
+    assert calls == (["comfyui", "reviewer"] if unloads else [])
+    # The stage that runs the worker holds the run: making room must not save it (a revision conflict failed the knight's D2).
+    assert store.load("room-v1").revision == revision
+
+
+def test_a_character_in_real_pieces_keeps_them_from_the_first_try() -> None:
+    """Baseline, 18 December: a skeleton warrior came as ten pieces, the largest a third of its faces. Cleanup first asked
+    for the largest alone, which failed the visual budget, and on a resume it never got to its second policy."""
+    from text2model_forge.studio_pipeline import CHARACTER_PIECES, cleanup_component_policy
+
+    assert cleanup_component_policy(True, True, 1.0) == "keep_largest"          # one body and nothing else
+    assert cleanup_component_policy(True, True, 0.9995) == "keep_largest"       # one body and specks
+    assert cleanup_component_policy(True, True, 0.972) == "drop_fragments"      # a robe and two shoes
+    assert cleanup_component_policy(True, True, 0.338) == "drop_fragments"      # a skeleton's own bones
+    assert cleanup_component_policy(False, True, 0.338) == "drop_fragments" and cleanup_component_policy(False, False, 1.0) == "none"
+    assert 24 <= CHARACTER_PIECES < 1000          # a skeleton's 24 bones pass; fragment soup (thousands) does not
+
+
+@pytest.mark.parametrize("bending", [False, True])
+def test_a_character_without_sprites_is_delivered_as_its_measured_glb_and_no_sprite_step_runs(tmp_path, monkeypatch, bending) -> None:
+    """Sprites were required of every character: the slowest step of a make (46 seconds to 6 minutes), and the only
+    pictures delivery showed. With D9 ``sprites`` off the character's own file is measured in motion, shown action by
+    action, and delivered; the sprite and Unity steps do not run."""
+    from text2model_forge.export_bundle import find_deliverable
+
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
+        "skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death", "request_1"], "colours": True, "triangles": 5120})
+    measured = measured_footman("idle", "attack")
+    if bending:
+        measured["actions"]["attack"]["pieces"][0] = measured["worst_piece"] = 0.02
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured)
+
+    class Painted(FakeScriptRunner):
+        def _script_run_motion_candidate_pipeline(self, command):
+            super()._script_run_motion_candidate_pipeline(command)
+            master = Path(self._argument(command, "--output-root")) / "surface" / "text2model_surface_master.blend"
+            master.parent.mkdir(parents=True, exist_ok=True)
+            master.write_bytes(b"painted, rigged and animated master")
+
+        def _script_render_character_actions(self, command):
+            frames = Path(self._argument(command, "--output-directory"))
+            frames.mkdir(parents=True, exist_ok=True)
+            index = {}
+            for action in ("idle", "attack"):
+                index[action] = [f"{action}_{k:02d}.png" for k in range(3)]
+                for name in index[action]:
+                    Image.new("RGB", (64, 64), (90, 120, 90)).save(frames / name)
+            (frames / "index.json").write_text(
+                json.dumps({"actions": index, "size": 64, "views": self._character_views(command)}), encoding="utf-8")
+
+    store = StudioStore(tmp_path)
+    scripts = Painted()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(
+            store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+            worker_executor=FakeWorkerExecutor(), script_runner=scripts, executor=executor,
+        )
+        store.create("glb-only-v1", DESCRIPTION, {"stage_parameters": {"D9": {"sprites": "off"}}})
+        coordinator.submit("glb-only-v1")
+        for gate in ("D1", "D4", "D7", "D8"):
+            _approve_gate(store, coordinator, "glb-only-v1", gate)
+        run = _wait_for_stage_settled(store, "glb-only-v1", "D9" if bending else "D10")
+
+    if bending:
+        assert run.stage("D9").state == "failed" and "bending" in run.stage("D9").error
+        assert any(item.metrics.get("role") == "delivery_measurement" for item in run.stage("D9").evidence)
+        assert not any(str(part).endswith("render_character_actions.py") for cmd in scripts.commands for part in cmd)
+        assert find_deliverable(run)[2] == "candidate"
+        return
+    assert run.stage("D9").state == "approved" and run.stage("D10").error is None
+    stops = [cmd[cmd.index("--stop-after") + 1] for cmd in scripts.commands
+             if any(str(part).endswith("run_motion_candidate_pipeline.py") for part in cmd) and "--stop-after" in cmd]
+    assert not any(stop.startswith(("sprite", "unity")) for stop in stops)                  # no sprite or Unity step ran
+    assert any(str(part).endswith("render_character_actions.py") for cmd in scripts.commands for part in cmd)
+    d9 = run.stage("D9")
+    assert d9.metrics["delivery"] == "character_glb" and d9.metrics["worst_stretch"] == 0.013
+    assert d9.metrics["pieces_past_rigid_limit"] == 0 and d9.metrics["worst_piece_bend"] == 0.0
+    roles = {item.metrics.get("role") for item in d9.evidence}
+    assert {"candidate_runtime_glb", "delivery_board", "delivery_manifest", "delivery_measurement"} <= roles
+    item, stage_id, quality = find_deliverable(run)
+    assert (stage_id, quality) == ("D10", "delivered") and item.metrics["role"] == "final_runtime_glb"
+    assert item.metrics["animations"] == "idle,walk,attack,death,request_1"
+
+
+def test_make_delivers_a_character_as_its_glb_unless_sprites_are_asked_for() -> None:
+    from text2model_forge.make import build_overrides
+
+    plain = build_overrides(profile="simple", autonomy=3, optimizer=None, animate=["idle"], intended_use=None, must_have=None)
+    assert plain["stage_parameters"]["D9"]["sprites"] == "off"
+    asked = build_overrides(profile="simple", autonomy=3, optimizer=None, animate=["idle"], intended_use=None, must_have=None,
+                            sprites=True, rig="skintokens")
+    assert asked["stage_parameters"]["D9"]["sprites"] == "on" and asked["stage_parameters"]["D4"]["landmarks"] == "skintokens"
+
+
+def test_a_character_whose_parts_float_apart_does_not_pass_geometry(tmp_path: Path) -> None:
+    """19 December: a robot came from image-to-3D as floating pieces (head and feet 5 to 12% of its height away) and the
+    geometry stage passed it; the delivered robot stood in parts. A character whose mesh floats apart fails D2's measured
+    checks, so the generator is asked again; it never reaches cleanup as it is."""
+    import trimesh
+
+    def dense_box(centre, size):
+        box = trimesh.creation.box(extents=size, transform=trimesh.transformations.translation_matrix(centre))
+        for _ in range(4):
+            box = box.subdivide()
+        return box
+
+    class Floating(FakeComfy):
+        def generate(self, *, workflow, destination: Path, timeout_seconds=900):
+            if any(node["class_type"] == "SaveGLB" for node in workflow.values()):
+                destination.mkdir(parents=True, exist_ok=True)
+                path = destination / "hunyuan3d_mesh.glb"
+                trimesh.util.concatenate([dense_box((0, 0, 0.9), (0.4, 0.3, 1.0)), dense_box((0, 0, 1.65), (0.3, 0.3, 0.3)),
+                                          dense_box((0, 0, 0.1), (0.3, 0.2, 0.1))]).export(path)
+                return [path]
+            return super().generate(workflow=workflow, destination=destination, timeout_seconds=timeout_seconds)
+
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: Floating(),
+                                        worker_executor=FakeWorkerExecutor(), executor=executor)
+        store.create("floating-v1", DESCRIPTION)
+        coordinator.submit("floating-v1")
+        first = wait_for(store, "floating-v1", "awaiting_review")
+        candidate = next(item for item in first.stage("D1").evidence if item.metrics.get("selectable") is True)
+        store.decide("floating-v1", "D1", "approve", "Looks good.", candidate.evidence_id)
+        coordinator.submit("floating-v1")
+        run = _wait_for_stage_settled(store, "floating-v1", "D2")
+
+    d2 = run.stage("D2")
+    assert d2.metrics["floating_share"] > 0.02 and d2.metrics["piece_gap_h"] > 0.03
+    assert d2.state != "approved" or run.stage("D3").state == "pending"
+    reviews = " ".join(json.dumps(review.model_dump(mode="json")) for review in d2.qwen_reviews)
+    assert "parts float apart" in reviews
+
+
+@pytest.mark.parametrize("attach_works", [True, False])
+def test_props_made_apart_are_joined_to_the_character_at_delivery(tmp_path, monkeypatch, attach_works) -> None:
+    """A weapon drawn into the body comes out fused to it and every later stage guesses it back. With props made on their
+    own (D9 ``props``), delivery joins each to its bone before the character is measured and shown; the empty-handed
+    character is kept beside it. A prop that cannot be attached leaves the character as it was, and says so."""
+    import numpy as np
+
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    monkeypatch.setattr("text2model_forge.studio_pipeline.glb_summary", lambda path: {
+        "skins": 1, "joints": 21, "animations": ["idle", "walk", "attack", "death"], "colours": True, "triangles": 5120})
+    measured = measured_footman("idle")
+    monkeypatch.setattr("text2model_forge.studio_pipeline.measure_delivered", lambda path, **_: measured)
+    monkeypatch.setattr("text2model_forge.articulation.delivered.Delivered",
+                        lambda path: type("Rest", (), {"rest": np.array([[0, 0, 0], [0, 1.8, 0]])})())
+    placed = []
+
+    def fake_placement(glb, description, height, target):
+        placed.append((Path(glb).name, description, round(height, 2)))
+        np.savez(target, vertices=np.zeros((3, 3)), faces=np.array([[0, 1, 2]]), colours=np.ones((3, 3)))
+        return {"path": str(target), "kind": "blade"}
+
+    monkeypatch.setattr("text2model_forge.articulation.props.placement", fake_placement)
+    sword, shield = _synthetic_mesh(tmp_path / "made" / "sword.glb"), _synthetic_mesh(tmp_path / "made" / "shield.glb")
+
+    class Attaching(FakeScriptRunner):
+        attach_commands: list = []
+
+        def _script_run_motion_candidate_pipeline(self, command):
+            super()._script_run_motion_candidate_pipeline(command)
+            master = Path(self._argument(command, "--output-root")) / "surface" / "text2model_surface_master.blend"
+            master.parent.mkdir(parents=True, exist_ok=True)
+            master.write_bytes(b"painted, rigged and animated master")
+
+        def _script_attach_props(self, command):
+            Attaching.attach_commands.append(command)
+            if not attach_works:
+                raise_failure = Path(self._argument(command, "--output"))
+                raise_failure.write_bytes(b"not a glb")
+                return
+            Path(self._argument(command, "--output")).write_bytes(b"armed character")
+
+        def _script_render_character_actions(self, command):
+            frames = Path(self._argument(command, "--output-directory"))
+            frames.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (32, 32), (90, 120, 90)).save(frames / "idle_00.png")
+            (frames / "index.json").write_text(
+                json.dumps({"actions": {"idle": ["idle_00.png"]}, "size": 32, "views": self._character_views(command)}),
+                encoding="utf-8")
+
+    if not attach_works:
+        real = "text2model_forge.studio_pipeline.glb_summary"
+        monkeypatch.setattr(real, lambda path: {} if Path(path).read_bytes() == b"not a glb" else {
+            "skins": 1, "joints": 21, "animations": ["idle"], "colours": True, "triangles": 5120})
+
+    props = [{"glb": str(sword), "description": "A steel longsword", "bone": "hand_l", "mode": "hand"},
+             {"glb": str(shield), "description": "A round shield", "bone": "elbow_r", "mode": "forearm"}]
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+                                        worker_executor=FakeWorkerExecutor(), script_runner=Attaching(), executor=executor)
+        store.create("props-v1", DESCRIPTION, {"stage_parameters": {"D9": {"sprites": "off", "props": json.dumps(props)}}})
+        coordinator.submit("props-v1")
+        for gate in ("D1", "D4", "D7", "D8"):
+            _approve_gate(store, coordinator, "props-v1", gate)
+        run = _wait_for_stage_settled(store, "props-v1", "D10" if attach_works else "D9")
+
+    assert placed == [("sword.glb", "A steel longsword", 1.8), ("shield.glb", "A round shield", 1.8)]
+    command = Attaching.attach_commands[-1]
+    listed = json.loads(Path(command[command.index("--props") + 1]).read_text(encoding="utf-8"))
+    assert [(item["bone"], item["mode"]) for item in listed] == [("hand_l", "hand"), ("elbow_r", "forearm")]
+    folder = Path(command[command.index("--output") + 1]).parent
+    assert (folder / "character_empty_handed.glb").is_file()
+    events = [json.loads(line)["event_type"] for line in (store.run_root("props-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    character = folder / "character.glb"
+    if attach_works:
+        assert "props_attached" in events and character.read_bytes() == b"armed character"
+    else:
+        assert "props_not_attached" in events and character.read_bytes() == (folder / "character_empty_handed.glb").read_bytes()
+    assert run.stage("D9").state == ("approved" if attach_works else "failed")
+
+
+def test_with_props_made_apart_the_concept_is_drawn_empty_handed_and_the_weapon_is_checked_at_the_end(tmp_path) -> None:
+    """``make --props apart``: the footman's sword and shield are made on their own and joined at delivery. D1 draws him
+    without them (a drawn weapon is fused to the hand by image-to-3D), every later stage keeps them in the spec, and the
+    checks on them wait for the final review, which sees the character with its props."""
+    from text2model_forge.requirements import Requirement, is_carried
+    from text2model_forge.studio_pipeline import EMPTY_HANDS, carries, empty_handed
+
+    seen: list = []
+
+    from text2model_forge.requirements import ExtractedRequirement
+
+    class Watching(FakeQwen):
+        def concept_plan(self, spec, stage):
+            seen.append(spec)
+            return super().concept_plan(spec, stage)
+
+        def extract_requirements(self, brief, asset_kind=None):
+            return [ExtractedRequirement(source="one arming sword", kind="part", subject="arming sword", value="", count=0, side="right"),
+                    ExtractedRequirement(source="one broad shield", kind="part", subject="shield", value="", count=0, side="left"),
+                    ExtractedRequirement(source="dark-fantasy footman", kind="part", subject="helmet", value="", count=0, side="none")]
+
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: Watching(), comfy_factory=lambda run: FakeComfy(),
+                                        worker_executor=FakeWorkerExecutor(), executor=executor)
+        store.create("apart-v1", DESCRIPTION, {"stage_parameters": {"D1": {"equipment": "apart"}}})
+        coordinator.submit("apart-v1")
+        run = wait_for(store, "apart-v1", "awaiting_review")
+
+    assert seen and all(not [i for i in spec.equipment if i.category in {"weapon", "shield"}] for spec in seen)
+    assert all(EMPTY_HANDS in spec.description for spec in seen)
+    # The run makes the body from D0 on; the full spec, with the weapon motion swings, stays in D0's own file.
+    assert not carries(run.spec) and EMPTY_HANDS in run.spec.description
+    full = json.loads((store.run_root("apart-v1") / "D0_brief" / "asset_spec.json").read_text(encoding="utf-8"))
+    assert {item["category"] for item in full["equipment"]} >= {"weapon", "shield"}
+    full_spec = footman_spec()
+    carried = [item for item in run.requirements if is_carried(item, full_spec) and not item.body_only]
+    assert carried and len(carried) < len(run.requirements)          # the sword and shield checks, not the rest
+    failed = [item.id for item in carried]
+    assert not coordinator._final_route_options(run, failed, ["route.concept", "route.geometry", "route.surface"])
+    assert not coordinator._requirement_wording(run, failed)
+    body = next(item.id for item in run.requirements if item.body_only)
+    assert coordinator._requirement_wording(run, failed + [body]) == coordinator._requirement_wording(run, [body])
+    assert not any(item.made_apart for item in run.requirements if item not in carried)
+    for item in carried:
+        if True:
+            assert item.made_apart and item.applies_to("D10") and not any(item.applies_to(s) for s in ("D1", "D2", "D3", "D8"))
+    sword = Requirement(id="req_part_sword", kind="part", text="has a sword", subject="arming sword")
+    assert is_carried(sword, full_spec) and not is_carried(Requirement(id="req_part_helm", kind="part", text="has a helmet",
+                                                                      subject="helmet"), full_spec)
+    assert empty_handed(full_spec).title == full_spec.title
+    # The first live knight was still drawn with a sword (19 December): the picture's own prompt, written by code from
+    # the user's sentence, kept "with one arming sword ... and one broad shield". It is now of the body, and the
+    # concept is checked for each carried thing, on the body only.
+    from text2model_forge.requirements import names_carried
+    from text2model_forge.studio_requirements import composed_concept_plan
+
+    assert set(run.stage("D0").metrics["carried"].split(", ")) == {"sword", "shield"}
+    plan = composed_concept_plan(run, run.stage("D1"))
+    assert "footman" in plan.positive_prompt and EMPTY_HANDS in plan.positive_prompt
+    assert not names_carried(plan.positive_prompt, ["sword", "shield", "weapon"])
+    assert "side of the picture" not in plan.positive_prompt       # no "holding the sword on the left side"
+    absent = [item for item in run.requirements if item.kind == "absent" and item.body_only]
+    assert {item.subject for item in absent} == {"sword", "shield"}
+    assert all(item.applies_to("D1") and not item.applies_to("D10") for item in absent)
+    pipeline = (Path(__file__).resolve().parents[1] / "src/text2model_forge/studio_pipeline.py").read_text(encoding="utf-8")
+    assert "spec_value = painted_spec(spec_value, run.spec)" in pipeline       # D8 paints from the body's words
+
+
+def test_without_props_made_apart_the_concept_is_drawn_with_its_weapons_as_before(tmp_path) -> None:
+    seen: list = []
+
+    class Watching(FakeQwen):
+        def concept_plan(self, spec, stage):
+            seen.append(spec)
+            return super().concept_plan(spec, stage)
+
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: Watching(), comfy_factory=lambda run: FakeComfy(),
+                                        worker_executor=FakeWorkerExecutor(), executor=executor)
+        store.create("drawn-v1", DESCRIPTION)
+        coordinator.submit("drawn-v1")
+        run = wait_for(store, "drawn-v1", "awaiting_review")
+    assert seen and all({i.category for i in spec.equipment} >= {"weapon", "shield"} for spec in seen)
+    assert not any(item.made_apart or item.body_only for item in run.requirements)
+    from text2model_forge.studio_requirements import composed_concept_plan
+
+    assert "carried" not in run.stage("D0").metrics
+    assert "arming sword" in composed_concept_plan(run, run.stage("D1")).positive_prompt
+
+
+@pytest.mark.parametrize("stage_parameters, expected", [({}, True), ({"D1": {"equipment": "apart"}}, False)])
+def test_carried_pieces_are_looked_for_only_on_a_body_that_holds_something(tmp_path, stage_parameters, expected) -> None:
+    """On an empty-handed farmer the piece finder took part of her dress, where her hand touches it, as something held;
+    tied to the hand, the dress tore when the arm moved (19 December). D4 looks for carried pieces only when the character
+    carries a weapon or shield that was drawn into its body; props made apart are joined later, on their own."""
+    from text2model_forge.studio_pipeline import carries, carries_drawn
+
+    worker = FakeWorkerExecutor()
+    store = StudioStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(),
+                                        worker_executor=worker, executor=executor)
+        store.create("carried-v1", DESCRIPTION, {"stage_parameters": stage_parameters} if stage_parameters else None)
+        coordinator.submit("carried-v1")
+        _approve_gate(store, coordinator, "carried-v1", "D1")
+        _wait_for_stage_settled(store, "carried-v1", "D4")
+    rig = [item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig"]
+    assert rig and rig[-1].parameters["find_carried"] is expected
+    unarmed = footman_spec().model_copy(update={"equipment": []})
+    assert carries(footman_spec()) and not carries(unarmed) and not carries_drawn(unarmed, False)

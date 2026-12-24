@@ -172,6 +172,23 @@ def test_equipment_chunk_is_grammar_forced_to_be_non_empty():
     assert array["minItems"] >= 1
 
 
+def test_entries_that_say_nothing_is_carried_leave_no_equipment():
+    """The list's grammar demands an item; an unarmed mage got three that said none (live W6, 16 December)."""
+    mage = "A woman mage in a long red robe with short dark hair, standing upright in a relaxed A-pose."
+    sender = ScriptedSender(items={"items": [
+        {"name": "none", "kind": "weapon", "held_in": "left_hand", "description": "No weapon is carried by this asset."},
+        {"name": "none", "kind": "shield", "held_in": "right_hand", "description": "No shield is carried by this asset."},
+        {"name": "robe", "kind": "armor", "held_in": "torso",
+         "description": "No armor pieces are carried as separate equipment; the red robe is clothing."},
+    ]})
+    assert _compiler(sender).compile(mage).equipment == []
+    sender = ScriptedSender(items={"items": [
+        {"name": "none", "kind": "weapon", "held_in": "left_hand", "description": "No weapon."},
+        {"name": "oak staff", "kind": "weapon", "held_in": "right_hand", "description": "A knotted oak staff."},
+    ]})
+    assert [e.equipment_id for e in _compiler(sender).compile(mage).equipment] == ["oak_staff"]
+
+
 def test_a_static_prop_gets_no_animations_and_no_equipment_chunk():
     sender = ScriptedSender(
         classification={"asset_kind": "prop", "behavior": "static"},

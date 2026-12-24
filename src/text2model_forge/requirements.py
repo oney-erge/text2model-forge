@@ -9,6 +9,7 @@ measurement answers it where one can, and a failure names the stage that can cha
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any, Literal
 
 from pydantic import Field
@@ -36,9 +37,23 @@ _FUNCTIONAL_STATES = {"closed", "open", "shut", "sealed", "lit", "unlit", "folde
                       "empty", "full", "sheathed", "drawn", "locked", "unlocked"}
 # Words about how the picture is presented rather than what the asset is.
 _PRESENTATION = re.compile(
-    r"\b(presentation|background|lighting|camera|studio|render(?:ed|ing)?|viewpoint|evenly\s+(?:lit|illuminated))\b",
+    r"\b(presentation|background|lighting|camera|studio|render(?:ed|ing)?|viewpoint|evenly\s+(?:lit|illuminated)"
+    # How the figure is posed for the picture: the delivered character walks and swings, and "relaxed A-pose" judged on
+    # that sent a finished dwarf back to its concept (17 December).
+    r"|[at]-pose|(?:whole|full)[\s-]+body|stand(?:s|ing)?\s+upright|arms\s+(?:out|away)"
+    # Empty hands are how the figure is drawn, not a state of the character: "empty hands" became "the barbarian is
+    # empty", which no picture shows, and the final review sent a delivered barbarian back to his concept (19 December).
+    r"|empty[\s-]+hand(?:s|ed)?"
+    # How a prop made apart is asked for: "the object alone ... whole object visible" reached a prompt as "alone style".
+    r"|(?:object\s+)?alone|whole\s+object|plain\s+background)\b",
     re.I,
 )
+# What a character is, not what it is made of: "a tall human knight" became "the character is made of human", which no
+# stage could show, and a knight's paint was sent back twice for it (18 December).
+_BEINGS = {"human", "humanoid", "man", "woman", "person", "elf", "elven", "dwarf", "dwarven", "orc", "orcish", "goblin", "troll",
+           "halfling", "gnome", "giant", "undead"}
+_QUALITIES = {"proportion", "silhouette", "shape", "size", "scale", "look", "appearance", "style", "build", "posture", "pose"}
+_MOTION = re.compile(r"\banimat(?:ion|ions|ed)\b", re.I)
 
 # Which stages can show a requirement. Geometry stages are untextured, so material and color wait for paint.
 STAGES: dict[str, tuple[str, ...]] = {
@@ -57,6 +72,13 @@ STAGES: dict[str, tuple[str, ...]] = {
 # Features made of paint: a bare shape cannot show a stripe, so judging it there only cost retries (live, 30 November).
 _PAINTED = {"stripe", "pattern", "logo", "emblem", "symbol", "decal", "marking", "lettering", "letter", "text", "number",
             "motif", "spot", "dot"}
+# Clothing on a bare shape: a long robe is a skirt-shaped body, and the judge saw "head, torso, arms, hands, legs" and no robe
+# (a mage, 17 December), which sent a good mesh back to its concept. A garment is judged where its surface shows.
+_WORN = {"robe", "cloak", "cape", "tunic", "dress", "gown", "skirt", "shirt", "trousers", "pants", "coat", "jacket", "vest",
+         "hood", "scarf", "sash", "clothing", "clothes", "outfit", "garment", "uniform", "hair", "beard",
+         # an elf's "leather armour" read as missing on the same bare shape, the same evening; a helmet or a shield has a
+         # silhouette and stays with the shape
+         "armour", "armor", "boot", "glove", "gauntlet", "bracer", "belt", "legging"}
 _SURFACE_STAGES = ("D1", "D8", "D10")
 _SEVERITY: dict[str, Severity] = {
     "part": "critical", "count": "critical", "placement": "critical", "absent": "major", "material": "major",
@@ -81,13 +103,24 @@ class Requirement(StrictModel):
     # How it can be checked. "none": nothing can verify it, so it is reported and never repaired.
     verifier: Literal["judge", "measured", "none"] = "judge"
     unverifiable: str = Field(default="", max_length=160)
+    # A weapon or shield made on its own and joined at delivery (``make --props apart``): the body is drawn without it,
+    # so only the final review, which sees the character with its props, can check it.
+    made_apart: bool = False
+    # The other half of that: the body's own concept must not draw what is made apart, and the delivered character has
+    # it again, so this is checked on the body only (never at D9 or D10).
+    body_only: bool = False
 
     @property
     def painted(self) -> bool:
         words = self.subject.replace("_", " ").split()
-        return self.kind in {"part", "count", "placement"} and bool(words) and words[-1] in _PAINTED
+        return self.kind in {"part", "count", "placement"} and bool(words) and (
+            words[-1] in _PAINTED or (self.kind == "part" and words[-1] in _WORN))
 
     def applies_to(self, stage_id: str) -> bool:
+        if self.made_apart:
+            return stage_id == "D10"
+        if self.body_only and stage_id in {"D9", "D10"}:
+            return False
         return stage_id in (_SURFACE_STAGES if self.painted else STAGES[self.kind])
 
 
@@ -262,13 +295,13 @@ def _requirement(kind: str, subject: str, *, value: str = "", count: int | None 
 
 def _counted_in(source: str, subject: str) -> int | None:
     """3 for ("three iron bands", "band"): a part named with a number above one is a count."""
-    from .asset_judge import _NUMBERS
+    from .asset_judge import _NUMBERS, number_of_another_word
 
     words = _singular(subject).split()
     if not words:
         return None
     match = re.search(rf"\b(\d+|{'|'.join(_NUMBERS)})\b(?:[\s-]+[a-z]+){{0,2}}[\s-]+{re.escape(words[-1])}", source, re.I)
-    if not match:
+    if not match or number_of_another_word(match.group(0), rf"{re.escape(words[-1])}\w*"):
         return None
     word = match.group(1).lower()
     number = int(word) if word.isdigit() else _NUMBERS[word]
@@ -325,6 +358,14 @@ def base_color_for(requirements: list[Requirement], description: str) -> str:
     return ""
 
 
+def _number_describes(source: str, subject: str) -> bool:
+    """The quote's number is joined to another word ("two-handed axe", "double" is not a number here)."""
+    from .asset_judge import _NUMBERS, number_of_another_word
+
+    match = re.search(rf"\b(?:\d+|{'|'.join(_NUMBERS)})-[a-z]+ed\b", source, re.I)
+    return bool(match) and number_of_another_word(match.group(0), rf"{re.escape(subject)}\w*")
+
+
 def _corrected(item: ExtractedRequirement, notes: list[str]) -> ExtractedRequirement:
     """The user's own words outrank the model's structured reading of them: a quote that says "left hand" cannot be
     recorded as right, "no helmet" cannot be a part, and "three" cannot be counted as two."""
@@ -341,7 +382,15 @@ def _corrected(item: ExtractedRequirement, notes: list[str]) -> ExtractedRequire
             rf"\b(?:no|without(?:\s+(?:a|an|any))?)\b(?:\s+\w+){{0,2}}?\s+{re.escape(subject[-1])}", _norm(item.source)):
         update["kind"] = "absent"
         notes.append(f"corrected: \"{item.source}\" asks for no {item.subject}")
-    if item.kind == "count" and subject:
+    if item.kind == "absent" and subject and re.search(rf"\bbare\s+(?:\w+\s+)?{re.escape(subject[-1])}", _norm(item.source)):
+        # "Bare arms" are arms without sleeves, not no arms: read as "absent arm", it sent a barbarian back to his
+        # concept because "the asset has arms" (19 December).
+        update.update(kind="state", value="bare")
+        notes.append(f"corrected: \"{item.source}\" means the {item.subject} is uncovered, not missing")
+    if item.kind == "count" and subject and _number_describes(item.source, subject[-1]):
+        update.update(kind="part", count=0)             # "a two-handed axe" is one axe, held with two hands
+        notes.append(f"corrected: \"{item.source}\" describes the {item.subject}, it does not count it")
+    elif item.kind == "count" and subject:
         number = _counted_in(item.source, item.subject) or (1 if re.search(
             rf"\b(?:one|single|1)\b(?:\s+\w+){{0,2}}?\s+{re.escape(subject[-1])}", _norm(item.source)) else None)
         if number and item.count != number:
@@ -393,6 +442,14 @@ def _merge_shades(requirements: list[Requirement], figure: bool) -> list[Require
                 "verifier": "none", "severity": "minor",
                 "unverifiable": "a shade without a hue cannot be checked against a picture"})
     return out
+
+
+def without_animation_words(text: str) -> str:
+    """``text`` without the list of animations to make, which ``make`` adds to the must-haves. It is an instruction for
+    the motion step; a picture or paint model reads it as something to draw (19 December)."""
+    out = re.sub(r"\bAnimation clips required\s*:[^.;\n]*[.;]?[ \t]*,?[ \t]*", "", text, flags=re.I)
+    out = re.sub(r"\bMust[- ]have(?:\s+features)?\s*:\s*(?=$|\n)", "", out, flags=re.I)
+    return re.sub(r"\n{3,}", "\n\n", out).strip(" \n,")
 
 
 def build_requirements(
@@ -448,7 +505,8 @@ def build_requirements(
         if not _quoted(item.source, text):
             dropped.append(f"{label}: \"{item.source}\" is not in the brief")
             continue
-        if _singular(item.subject or "") in {"animation", "motion", "clip"} and item.kind in {
+        if (_singular(item.subject or "") in {"animation", "motion", "clip"}
+                or _MOTION.search(f"{item.subject} {item.value} {item.source}")) and item.kind in {
             "part", "count", "style", "state"
         }:
             # Clips belong to the D7 motion contract, not the D1 still-image checklist.
@@ -459,6 +517,9 @@ def build_requirements(
             continue
         if item.kind == "style" and set(_norm(item.value or item.subject).split()) <= set(_norm(_opening(brief)).split()):
             dropped.append(f"{label}: names the object, not a style")
+            continue
+        if item.kind == "part" and _singular(item.subject or "") in _QUALITIES:
+            dropped.append(f"{label}: a quality of the whole, not one of its parts")
             continue
         if item.kind == "part":
             subject = _singular(item.subject or "object")
@@ -478,6 +539,9 @@ def build_requirements(
         if item.kind in {"material", "color", "shape", "state"} and not item.value.strip():
             dropped.append(f"{label}: no value")
             continue
+        if item.kind == "material" and _norm(item.value) in _BEINGS:
+            dropped.append(f"{label}: a kind of being, not a material")
+            continue
         if item.kind == "placement" and item.side == "none":
             dropped.append(f"{label}: no position")
             continue
@@ -487,7 +551,7 @@ def build_requirements(
         quality = (item.kind == "state" and not set(_norm(item.value).split()) & _FUNCTIONAL_STATES) or item.kind == "style"
         thing = _singular(item.subject or "")
         # "A simple crossguard" must still require the crossguard: the quality is style, the part is a part.
-        if quality and thing and noun and thing != noun and thing not in _NOT_A_THING and thing not in {
+        if quality and thing and noun and thing != noun and thing not in _NOT_A_THING and thing not in _QUALITIES and thing not in {
                 "style", "design", "object", "asset", "look", "joinery", "presentation", "character", "game"}:
             add(_requirement("part", thing, source=item.source, figure=figure))
         if item.kind == "state" and quality:
@@ -528,11 +592,11 @@ def build_requirements(
         thing = _singular(match.group(1))
         if thing and thing not in _NOT_A_THING and not any(r.kind == "absent" and r.subject == thing for r in out):
             add(_requirement("absent", thing, source=match.group(0), origin="code", figure=figure))
-    if re.search(r"\bempty\b", text, re.I) and not any(r.value == "empty" for r in out):
+    if re.search(r"\bempty\b(?![\s-]+hand)", text, re.I) and not any(r.value == "empty" for r in out):
         add(_requirement("state", noun or "object", value="empty", source="empty", origin="code", figure=figure))
 
     # A must-have the model did not turn into anything still has to be judged.
-    visible_must_have = re.sub(r"\bAnimation clips required\s*:[^.;\n]*\.?", "", must_have or "", flags=re.I)
+    visible_must_have = without_animation_words(must_have or "")
     for phrase in [p.strip(" .") for p in re.split(r"[;\n]", visible_must_have) if p.strip(" .")]:
         if not any(_norm(r.source) and (_norm(r.source) in _norm(phrase) or _norm(phrase) in _norm(r.source))
                    for r in out):
@@ -550,6 +614,10 @@ def build_requirements(
     if not re.search(r"\b(set|pair|collection|group)\s+of\b", text, re.I):
         out.append(_requirement("single", noun or "object", origin="system"))
     out.append(_requirement("attached", noun or "object", origin="system"))
+    # A figure has a head. A barbarian's concept came without one, the judge passed it and he was delivered headless:
+    # nothing had asked (19 December). A creature of another body plan says so itself and gets no such row.
+    if figure and not any(item.subject == "head" for item in out):
+        out.append(_requirement("part", "head", origin="system", severity="major"))
     return out, dropped
 
 
@@ -615,3 +683,120 @@ def summarize(requirements: list[Requirement], stages: list[Any]) -> list[dict[s
             "detail": latest.detail if latest else "",
         })
     return rows
+
+
+def carried_nouns(spec: Any) -> list[str]:
+    """What the character's weapons and shields are called ("sword", "longsword", "shield"), longest first."""
+    return thing_nouns((item.equipment_id, item.description) for item in getattr(spec, "equipment", None) or []
+                       if item.category in {"weapon", "shield"})
+
+
+def thing_nouns(things: Iterable[tuple[str, str]]) -> list[str]:
+    """What things are called that have an id and a description: the prop each one names and the last word of its id."""
+    from .articulation.props import prop_word
+
+    nouns: set[str] = set()
+    for name, description in things:
+        words = re.findall(r"[a-z]+", f"{name.replace('_', ' ')} {description}".lower())
+        nouns.update(prop for prop in map(prop_word, words) if prop)
+        nouns.update(re.findall(r"[a-z]+", name.lower())[-1:])
+    return sorted(nouns, key=lambda noun: (-len(noun), noun))
+
+
+_CARRY_LINKS = ("leaning on", "resting on", "armed with", "equipped with", "holding", "wielding", "carrying", "gripping",
+                "brandishing", "bearing", "clutching", "swinging", "raising", "with", "and", "plus")
+_CARRY_LINK = re.compile(r"(?<![-\w])(?:" + "|".join(item.replace(" ", r"\s+") for item in _CARRY_LINKS) + r")\b", re.I)
+
+
+def names_carried(phrase: str, nouns: list[str]) -> bool:
+    """Whether the words name one of these carried things ("two longswords" names "sword"; "elbow" names no bow)."""
+    from .articulation.props import _NOT_PROPS
+
+    for word in re.findall(r"[a-z]+", phrase.lower()):
+        stems = {word, word.removesuffix("s"), word.removesuffix("es")}
+        if not stems & set(_NOT_PROPS) and any(stem.endswith(noun) for stem in stems for noun in nouns):
+            return True
+    return False
+
+
+def without_carried(text: str, nouns: list[str]) -> str:
+    """A description without the things the character carries, for a body whose weapons and shields are made on their
+    own: "A knight in plate armour holding a longsword in the right hand and a round shield on the left arm, whole body
+    visible." becomes "A knight in plate armour, whole body visible." An image or paint model draws every thing it is
+    told of, so a body described with its sword was drawn with one (19 December). Each clause is cut into phrases at
+    its carry words (holding, with, and ...); a phrase that names a carried thing goes, and so does a "with ..." right
+    after it, which describes that thing. The opening phrase is the character itself and only loses the word, and what led
+    up to it: a "master of the pike" is a master."""
+    if not nouns:
+        return text.strip()
+    sentences: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        clauses: list[str] = []
+        for number, clause in enumerate(sentence.split(",")):
+            starts = [0] + [match.start() for match in _CARRY_LINK.finditer(clause) if clause[:match.start()].strip()]
+            phrases = [clause[a:b] for a, b in zip(starts, starts[1:] + [len(clause)])]
+            kept: list[str] = []
+            dropped: str | None = None                       # the phrase just dropped, if the last one was
+            for index, phrase in enumerate(phrases):
+                opening = not sentences and number == 0 and index == 0
+                describes_dropped = dropped is not None and re.match(r"\s*with\b", phrase, re.I)
+                if opening:
+                    if names_carried(phrase, nouns):
+                        phrase = " ".join(word for word in phrase.split() if not names_carried(word, nouns))
+                        phrase = re.sub(r"(?:\s+(?:of|the|an?|his|her|their|its))+$", "", phrase, flags=re.I) + " "
+                    kept.append(phrase)
+                elif names_carried(phrase, nouns) or describes_dropped:
+                    dropped = phrase
+                    continue
+                elif dropped is not None and not re.match(r"\s*(?:and|plus)\b", dropped, re.I):
+                    kept.append(re.sub(r"^(\s*)(?:and|plus)\s+", r"\1", phrase, flags=re.I))     # the list's head went
+                else:
+                    kept.append(phrase)
+                dropped = None
+            clause = re.sub(r"\s+", " ", "".join(kept)).strip()
+            if clause:
+                clauses.append(clause)
+        if clauses:
+            sentences.append(", ".join(clauses))
+    out = " ".join(sentences).strip()
+    return out if not out or out[-1] in ".!?" else out + "."
+
+
+# How a body is drawn when its weapons and shields are made on their own. It names no weapon: a model draws what it reads.
+EMPTY_HANDS = "with empty open hands held a little away from the body"
+
+
+def body_words(text: str, nouns: list[str]) -> str:
+    """The words for the body alone: ``text`` without what is carried, its first sentence ending with empty hands."""
+    first, *rest = re.split(r"(?<=[.!?])\s+", without_carried(text, nouns), maxsplit=1)
+    return " ".join([first.rstrip(". ") + ", " + EMPTY_HANDS + ".", *rest]).strip()
+
+
+def drawn_without(spec: Any) -> list[Requirement]:
+    """For a body whose weapons and shields are made apart: its concept must not draw them. One check per carried
+    thing, on the body only; a knight asked for with empty hands was drawn holding a sword, and nothing looked."""
+    from .articulation.props import prop_word
+
+    out: list[Requirement] = []
+    for item in getattr(spec, "equipment", None) or []:
+        if item.category not in {"weapon", "shield"}:
+            continue
+        words = re.findall(r"[a-z]+", f"{item.equipment_id.replace('_', ' ')} {item.description}".lower())
+        noun = next((name for name in map(prop_word, words) if name), None) or (words[-1] if words else "weapon")
+        made = _requirement("absent", noun, origin="system").model_copy(update={"body_only": True})
+        if made.id not in {other.id for other in out}:
+            out.append(made)
+    return out
+
+
+def is_carried(requirement: Requirement, spec: Any) -> bool:
+    """Whether a requirement is about a weapon or shield the character carries: its subject names a kind of prop, or one
+    of the spec's weapon and shield items."""
+    from .articulation.props import kind_of
+
+    subject = requirement.subject.replace("_", " ").lower()
+    if kind_of(subject) is not None:
+        return True
+    carried = [item for item in (getattr(spec, "equipment", None) or []) if item.category in {"weapon", "shield"}]
+    return any(subject in f"{item.equipment_id.replace('_', ' ')} {item.description.lower()}" for item in carried)
+

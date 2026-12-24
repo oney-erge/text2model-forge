@@ -189,9 +189,11 @@ def read_bvh(
 
     if sum(node.parent_id is None for node in nodes) != 1:
         raise ValueError("BVH hierarchy must have one root")
-    for node in nodes:
-        if node.parent_id is not None and any(kind == "position" for _, kind in node.channels):
-            raise ValueError("BVH child position channels are not supported")
+    # Child joints may carry position channels (Vicon and Motive exports write the bone offset into every frame).
+    # They are accepted only when they repeat the OFFSET within 1% of the bone's length (reviewer, 6 December:
+    # Adult2Child's stay within 0.00005 cm); a joint that really translates is refused, as before.
+    child_positions = {index for index, node in enumerate(nodes)
+                       if node.parent_id is not None and any(kind == "position" for _, kind in node.channels)}
 
     values = _motion_values(parser.tokens[parser.pos:])
     channel_count = sum(len(node.channels) for node in nodes)
@@ -228,6 +230,7 @@ def read_bvh(
     root_translation = np.zeros((frames, 3), dtype=np.float64)
     value_index = 0
 
+    child_drift = {index: 0.0 for index in child_positions}
     for frame in range(frames):
         root_position = {"x": 0.0, "y": 0.0, "z": 0.0}
         for node_index, node in enumerate(nodes):
@@ -236,7 +239,10 @@ def read_bvh(
             for axis, kind in node.channels:
                 value = values[value_index]
                 value_index += 1
-                if kind == "position":
+                if kind == "position" and node_index in child_positions:
+                    offset = node.offset["xyz".index(axis)]
+                    child_drift[node_index] = max(child_drift[node_index], abs(value - offset))
+                elif kind == "position":
                     root_position[axis] = value * scale
                 else:
                     rotation_axes.append(axis)
@@ -244,6 +250,12 @@ def read_bvh(
             if rotation_axes:
                 rotations[frame, node_index] = _euler_quat(rotation_axes, rotation_values)
         root_translation[frame] = (root_position["x"], root_position["y"], root_position["z"])
+
+    for node_index, drift in child_drift.items():
+        length = float(np.linalg.norm(nodes[node_index].offset))
+        if drift > max(0.01 * length, 1e-6):
+            raise ValueError(f"BVH child position channels move: {nodes[node_index].joint_id} drifts {drift:.4g} from its "
+                             f"offset (bone {length:.4g}); translating joints are not supported")
 
     clip = MotionClip(
         fps=1.0 / frame_time,
@@ -656,9 +668,16 @@ def _asf_local_rotation(
 
 
 def _euler_matrix(axes: list[str] | tuple[str, ...], angles: list[float] | tuple[float, ...]) -> np.ndarray:
+    """Acclaim ASF/AMC Euler angles: the listed axes turn in order about fixed axes.
+
+    "rx ry rz" (or "axis ... XYZ") is Rz @ Ry @ Rx, the convention of the CMU viewer. BVH channels are
+    the opposite (intrinsic, Rx @ Ry @ Rz) and use ``_euler_quat``. The two agree for one axis or small
+    angles and differ badly at large ones: a CMU root turned (-10, 87, -31) degrees tumbles upside down
+    under the BVH order.
+    """
     matrix = np.eye(3, dtype=np.float64)
     for axis, angle in zip(axes, angles):
-        matrix = matrix @ _axis_angle_matrix(axis, float(angle))
+        matrix = _axis_angle_matrix(axis, float(angle)) @ matrix
     return matrix
 
 

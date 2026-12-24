@@ -158,6 +158,19 @@ def _correction_text(review: Any) -> str:
     return text[:900]
 
 
+def _repeats_itself(stage: Any, review: Any) -> bool:
+    """The judge's complaint is word for word the one it made about the attempt before.
+
+    A correction that changed nothing it could see will not change anything on the next try either: in nine makes of
+    18 and 19 December, 11 of 20 retries got the same complaint again (every one at D7, four of six at D4), and each
+    cost a full attempt before the judge shipped the stage anyway."""
+    earlier = [item for item in stage.qwen_reviews if item.iteration < review.iteration]
+    if not earlier:
+        return False
+    previous = max(earlier, key=lambda item: item.iteration)
+    return _correction_text(previous) == _correction_text(review)
+
+
 def evaluate_gate(policy: AutonomyPolicy, stage: Any) -> GateAction:
     """Decide what to do at a stage that is awaiting review.
 
@@ -202,7 +215,7 @@ def evaluate_gate(policy: AutonomyPolicy, stage: Any) -> GateAction:
     unavailable = review_unavailable(review)
     # A stage that escalated already spent its attempts; see retry_escalated_gates.
     spent = bool((getattr(stage, "metrics", None) or {}).get("escalated")) and not policy.retry_escalated_gates
-    can_correct = stage.stage_id != "D10" and not unavailable and not spent
+    can_correct = stage.stage_id != "D10" and not unavailable and not spent and not _repeats_itself(stage, review)
     if can_correct and rejections < policy.max_ai_rejections and (review.issues or review.recommended_changes or review.summary):
         return GateAction(
             kind="reject",
@@ -243,6 +256,28 @@ def evaluate_gate(policy: AutonomyPolicy, stage: Any) -> GateAction:
     )
 
 
+def unverified_equipment_motion(run: Any) -> bool:
+    """Older D9 records could approve bent or entirely unmeasured weapons."""
+    spec = getattr(run, "spec", None)
+    if getattr(spec, "behavior", None) != "deformable_animated":
+        return False
+    d9 = run.stage("D9")
+    armed = any(item.category in {"weapon", "shield"} and item.rigid for item in spec.equipment)
+    inventory = any(e.metrics.get("role") == "equipment_inventory" for e in d9.evidence)
+    if not (armed or inventory):
+        return False
+    candidate = next((e for e in reversed(d9.evidence) if e.metrics.get("role") == "candidate_runtime_glb"), None)
+    if candidate is None:
+        return False
+    return not any(
+        e.metrics.get("role") == "delivery_measurement"
+        and e.metrics.get("iteration") == d9.iteration
+        and e.metrics.get("source_glb_sha256") == candidate.sha256
+        and e.metrics.get("automatic_gate_passed") is True
+        for e in d9.evidence
+    )
+
+
 def release_status(run: Any) -> dict[str, Any]:
     """Whether a finished run may be treated as releasable, and why not.
 
@@ -263,15 +298,18 @@ def release_status(run: Any) -> dict[str, Any]:
     final_by_ai = bool(last_approval and getattr(last_approval, "actor", "human") != "human")
     confirmed = bool(getattr(run, "release_confirmed_by", None))
     eligible = bool(last_approval) and (not final_by_ai or confirmed or not run_policy_requires_human(run))
+    unverified = unverified_equipment_motion(run)
     return {
         "final_approved": bool(last_approval),
         "final_approved_by": getattr(last_approval, "actor", None) if last_approval else None,
         "ai_approved_stages": ai_stages,
         "needs_attention_stages": sorted(set(attention)),
         "release_confirmed_by": getattr(run, "release_confirmed_by", None),
-        "release_eligible": eligible,
+        "release_eligible": eligible and not unverified,
         "reason": (
-            ""
+            "Equipment motion is unverified. Rebuild D9 before releasing this character."
+            if unverified
+            else ""
             if eligible
             else "final approval was made by an AI (the judge or an agent); a person must confirm it before releasing"
             if final_by_ai

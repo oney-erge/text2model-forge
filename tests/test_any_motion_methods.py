@@ -200,3 +200,29 @@ def test_anatomy_records_from_a_rigged_asset():
     assert VOCABULARY[record["joint_vocab"][0]] == "pelvis" and record["joint_vocab"][2] == 0
     assert record["parents"].tolist() == [-1, 0, 1]
     assert np.allclose(record["weight_value"].sum(axis=1), 1.0, atol=1e-5)
+
+
+def test_corruptions_are_visible_and_sized_in_body_heights(warrior):
+    # D3 calibration (10 December): a pop or a twist on a joint that carries no body is invisible, and foot skate drifted
+    # in source units, so a kaiju barely slid and a mouse flew. Pops and twists go on joints that carry body, skate
+    # drift scales with the rig, and every damage is measured in body heights.
+    from text2model_forge.articulation.contracts import ArticulationSpec
+    from text2model_forge.articulation.motion import MotionClip
+    from text2model_forge.learn.corruptions import corrupt, severity_h, visible_joints
+
+    spec, clip = warrior["spec"], warrior["clips"]["walk"]
+    visible = set(visible_joints(clip, spec))
+    leaves = {k for k, j in enumerate(clip.joint_ids) if not any(o.parent_id == j for o in spec.joints)}
+    assert leaves and not (leaves & visible)
+    for seed in range(40):
+        for kind in ("pop", "limit_violation"):
+            damage = corrupt(clip, spec, kind, np.random.default_rng(seed))
+            assert set(np.flatnonzero(damage.bad_joints)) <= visible
+    big = ArticulationSpec.model_validate({**spec.model_dump(), "joints": [
+        {**j.model_dump(), "translation": [10 * v for v in j.translation]} for j in spec.joints]})
+    big_clip = MotionClip(fps=clip.fps, joint_ids=clip.joint_ids, rotations=clip.rotations,
+                          root_translation=clip.root_translation * 10)
+    small = corrupt(clip, spec, "foot_skate", np.random.default_rng(1))
+    large = corrupt(big_clip, big, "foot_skate", np.random.default_rng(1))
+    assert abs(small.severity - large.severity) < 1e-9                      # the same drift in body heights
+    assert 0.0 < severity_h(clip, small.clip, spec, small.bad_joints) < 1.0

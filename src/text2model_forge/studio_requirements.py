@@ -18,11 +18,16 @@ from .requirement_judge import JudgeContext, color_shares, mesh_facts, missing_p
 from .requirements import (
     Requirement,
     RequirementResult,
+    body_words,
     build_requirements,
     current_results,
+    drawn_without,
     emphasis,
     has_hands,
+    is_carried,
     object_noun,
+    without_animation_words,
+    without_carried,
 )
 from .studio_models import RepairRecord, StudioQwenReview, StudioRun, StudioStageState
 from .studio_qwen import ConceptPlan, _is_figure
@@ -50,15 +55,34 @@ def composed_concept_plan(run: StudioRun, stage: StudioStageState) -> ConceptPla
     missed = {item.requirement_id for item in current_results(stage) if item.result == "fail"}
     wanted = [item for item in run.requirements if item.id in missed]
     wanted += [item for item in run.requirements
-               if item not in wanted and item.kind == "placement" and item.side in {"left", "right"}]
+               if item not in wanted and item.kind == "placement" and item.side in {"left", "right"} and not item.made_apart]
     shows = [emphasis(item, figure=figure) for item in wanted]
     style = next((item for item in run.requirements if item.kind == "style"), None)
     parts = [item.rstrip(". ") + "." for item, _ in shows if item][:4]
-    parts.append(run.description.strip().rstrip(".") + ".")
-    if run.must_have_features:
-        parts.append(f"Must have: {run.must_have_features.strip().rstrip('.')}.")
-    parts.append(emphasis(style)[0] if style else "Stylized hand-painted 3D game asset with readable shapes and details.")
-    parts.append("One single object, whole and centred in frame, three-quarter front view, soft even studio light, "
+    # Weapons and shields made on their own (D0 recorded what they are called): the picture is of the body, so the
+    # user's words go in without them. A model draws what it reads, whichever side of "holding" or "no" it is on.
+    carried = [noun.strip() for noun in str(run.stage("D0").metrics.get("carried") or "").split(",") if noun.strip()]
+    must_have = without_animation_words(run.must_have_features or "")
+    if carried and without_carried(must_have, carried) != without_carried(must_have, []):
+        must_have = ""                                              # it is about the prop, which has its own make
+    parts.append((body_words(run.description, carried) if carried else run.description).strip().rstrip(".") + ".")
+    if must_have:
+        parts.append(f"Must have: {must_have.rstrip('.')}.")
+    brief = f"{run.description} {run.must_have_features or ''}"
+    if style:
+        parts.append(emphasis(style)[0])
+    elif not re.search(r"\b(?:photo[- ]?real(?:istic|ism)?|realistic|realism|lifelike|naturalistic)\b", brief, re.I):
+        parts.append("Stylized hand-painted 3D game asset with readable shapes and details.")
+    # Front landmark fitting requires an unforeshortened body. Avoid contradicting
+    # the user's camera direction or asking a quadruped to take an A-pose.
+    construction = (carried and figure) or re.search(r"\b[at][- ]pose\b|\bempty (?:open )?hands\b", brief, re.I)
+    if re.search(r"\b(?:three[- ]quarter|3/4|profile|(?:side|rear|back|top|front) view)\b", brief, re.I):
+        view = ""
+    elif construction:
+        view = "straight front view, level shoulders, both hands and feet visible, "
+    else:
+        view = "three-quarter front view, "
+    parts.append(f"One single object, whole and centred in frame, {view}soft even studio light, "
                  "nothing cropped, no text.")
     negative = ["extra separate objects", "floating parts", "cropped", "blurry", "text", "watermark"]
     negative += [item for index, (_, item) in enumerate(shows) if item and wanted[index].id in missed]
@@ -137,6 +161,12 @@ class RequirementsMixin:
             self.store.event(run, "repair_verified", {  # type: ignore[attr-defined]
                 "stage_id": stage_id, "target": record.target, "operation": record.operation, "outcome": record.outcome})
 
+    def _equipment_apart(self, run: StudioRun) -> bool:
+        """Whether this character's weapons and shields are made on their own and joined at delivery (D1 setting
+        ``equipment = "apart"``; ``make --props apart`` sets it): the concept is drawn empty-handed."""
+        settings = self._stage_settings(run, "D1")  # type: ignore[attr-defined]
+        return str(settings.get("equipment", "drawn")).strip().lower() == "apart"
+
     def _extract_requirements(self, run: StudioRun, qwen: Any) -> None:
         """D0: the run's checklist, kept as evidence with what was dropped or corrected and why."""
         run.requirements = []
@@ -154,6 +184,11 @@ class RequirementsMixin:
             run.description, extracted, must_have=run.must_have_features, equipment=list(run.spec.equipment),
             figure=self._is_posed(run), title=run.spec.title,
         )
+        if self._equipment_apart(run):
+            requirements = [item.model_copy(update={"made_apart": True}) if is_carried(item, run.spec) else item
+                            for item in requirements]
+            known = {item.id for item in requirements}
+            requirements += [item for item in drawn_without(run.spec) if item.id not in known]
         run.requirements = requirements
         corrections = [item for item in dropped if item.startswith("corrected:")]
         unverifiable = [item.text for item in requirements if item.verifier == "none"]
@@ -180,8 +215,8 @@ class RequirementsMixin:
         cutout: Path | None = None, values: Any = None, surface_views: dict[str, Path] | None = None,
     ) -> list[RequirementResult]:
         """This attempt's verdict on every requirement the stage can show. What a measurement or an earlier check
-        already answered is reused; the rest go to the visual judge with the numbers and the pictures. Colors and
-        materials use the painted views (``surface_views``) so D8 and D10 judge them under the same light."""
+        already answered is reused; the rest go to the visual judge with the numbers and the pictures. Use views
+        of the actual delivered surface for colors and materials when D9 changes the character."""
         applicable = [item for item in run.requirements if item.applies_to(stage_id)]
         judge = getattr(qwen, "judge_requirements", None)
         if not applicable or not callable(judge) or run.spec is None:
@@ -477,8 +512,11 @@ class RequirementsMixin:
         by_check = {f"count_{item.subject}": item for item in run.requirements if item.kind == "count"}
         resolved = [by_id.get(check) or by_check.get(check) for check in failed]
         words: dict[str, dict[str, list[str]]] = {}
-        known = [item for item in resolved if item is not None]
+        known = [item for item in resolved if item is not None and not item.made_apart]
         for check, requirement in zip(failed, resolved):
+            # Keep a prop failure out of the repair of a different, body-owned failure too.
+            if requirement is not None and requirement.made_apart:
+                continue
             if requirement is None and not known:
                 continue
             # A check that is not a requirement ("parts match the concept") is repaired with the failed requirements'
@@ -509,10 +547,17 @@ class RequirementsMixin:
         among these; it cannot send a defect somewhere that cannot change it."""
         upstream = self._upstream_requirements(run, "D10", failed)
         by_id = {item.id: item for item in run.requirements}
+        by_id.update({f"count_{item.subject}": item for item in run.requirements if item.kind == "count"})
+        delivered = next((item for item in reversed(run.stage("D9").evidence)
+                          if item.metrics.get("role") == "candidate_runtime_glb"), None)
+        if delivered is not None and delivered.metrics.get("surface") == "generator":
+            available = [op for op in available if op != "route.surface"]
         concept = ("route.concept", "redraw the concept")
         options: list[dict[str, str]] = []
         for check in failed:
             requirement, seen = by_id.get(check), upstream.get(check, {})
+            if requirement is not None and requirement.made_apart:
+                continue
             if requirement is None and check in {"material", "palette", "texture"}:
                 choices = [("route.surface", "the paint did not carry it"), concept]
             elif requirement is None:

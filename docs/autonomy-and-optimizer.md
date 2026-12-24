@@ -102,7 +102,7 @@ Every change that is applied is recorded and checked when the same stage looks a
 a check, none further is tried and a person is asked. The report and Studio list each change and its result.
 An unsure critical one is flagged for a look, and at D10 it is not a pass. Studio, the run report, `make` and campaigns
 show the verdict per requirement and stage. The 9B judge's accuracy on your own labels has not been measured yet
-([plan §8](plan.md#8-order-of-work)).
+([plan §8](design/static-pipeline.md#8-order-of-work)).
 
 ## The optimizer
 
@@ -209,7 +209,7 @@ the best afterwards, the attempt's check results (`checks`), the change that pro
 
 `scripts/repair_bench.py` replays saved failures through the older prompt and the failure card with the live model
 using the reference approved at the time of the attempt and recoverable worker/ComfyUI settings. It counts usable proposals, changes that fit the failed check, diagnoses mentioning raw mesh metrics, and seconds per
-call (test tier T1r in the [plan](plan.md#7-tests-and-the-data-they-leave)). The replay also scores `first_choice`, the first offered operation and target without a model call. That baseline has no numeric parameters or generated asset. The loop changes generation settings during the run. Its episodes can support later evaluation or training. The shipped optimizer does not update the 9B model weights.
+call (test tier T1r in the [plan](design/static-pipeline.md#7-tests-and-the-data-they-leave)). The replay also scores `first_choice`, the first offered operation and target without a model call. That baseline has no numeric parameters or generated asset. The loop changes generation settings during the run. Its episodes can support later evaluation or training. The shipped optimizer does not update the 9B model weights.
 
 ### Measuring it
 

@@ -11,8 +11,8 @@ seeds, measures every clip with the locomotion rules of ``docs/data-curation-pla
   and the milestone gate;
 * ``RUN/exam/index.html``, the progress page: latest checkpoint against the previous one.
 
-The rigs: the warrior (benchmark, from the data root), two Forge humanoid fixtures held out of every
-cache (``manifest.EXAM_FIXTURES``) and the dataset's own test-split skeleton with the most windows.
+The rigs: the warrior and two Forge humanoid fixtures from the frozen D5 exam set, and the dataset's
+own test-split skeleton with the most windows. Earlier runs can still be read without a D5 manifest.
 The numbers are a screen; the owner's look at the GIFs is the verdict.
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from text2model_forge.articulation.contracts import ArticulationSpec
-from text2model_forge.articulation.motion import MotionClip, clip_world, rest_world
+from text2model_forge.articulation.motion import MotionClip, clip_world, standing_height
 
 from .features import features_to_clip
 from .manifest import EXAM_FIXTURES, data_root, fixture_rigs
@@ -52,10 +52,13 @@ def _lift_events(height: np.ndarray, *, rise: float = 0.02, rearm: float = 0.005
     return events
 
 
+FACING_WINDOW_S = 1.0       # about one step cycle
+
+
 def measure(spec: ArticulationSpec, clip: MotionClip) -> dict:
     """Locomotion measurements in body heights (h) and seconds, from the clip alone."""
     world = clip_world(spec, clip)[..., :3, 3]
-    height = float(np.ptp(rest_world(spec)[:, 2, 3])) or 1.0
+    height = standing_height(spec)
     world = world / height
     index = _semantic_index(spec)
     root = world[:, next(i for i, j in enumerate(spec.joints) if j.parent_id is None)]
@@ -65,10 +68,14 @@ def measure(spec: ArticulationSpec, clip: MotionClip) -> dict:
         forward = np.array([0.0, -1.0])
         heading = np.zeros(clip.frames)
     else:
-        forward = np.cross([0.0, 0.0, 1.0], -lateral[0])[:2]
-        forward = forward / max(np.linalg.norm(forward), 1e-9)
+        # The facing over the first FACING_WINDOW_S, and its change smoothed over as long: a walk's hips swing several
+        # degrees each step, and read at frame 0 they turned a straight 2 h walk into 0.2 h of drift (reviewer,
+        # 11 December: 14 of 60 synthetic walks passed, 53 of 60 with the facing averaged).
         angles = np.unwrap(np.arctan2(lateral[:, 1], lateral[:, 0]))
-        heading = angles - angles[0]
+        n = max(1, min(clip.frames, int(round(FACING_WINDOW_S * clip.fps))))
+        start = float(angles[:n].mean())
+        forward = np.array([np.sin(start), -np.cos(start)])
+        heading = np.convolve(angles, np.ones(n) / n, mode="valid") - start
     travel = root[-1, :2] - root[0, :2]
     side = np.array([-forward[1], forward[0]])
     path = np.linalg.norm(np.diff(root[:, :2], axis=0), axis=1).sum()
@@ -113,14 +120,26 @@ def passes(action: str, m: dict) -> bool:
 
 
 def exam_rigs(meta: dict) -> dict[str, ArticulationSpec]:
-    """Fixed rigs. Missing benchmark files are skipped with a note, never replaced."""
+    """Use D5's verified rigs when available and keep the pre-D5 path for older runs."""
     rigs: dict[str, ArticulationSpec] = {}
-    warrior = data_root() / "any-motion-20261202" / "warrior_centred_spec.json"
-    if warrior.exists():
-        rigs["warrior"] = ArticulationSpec.model_validate_json(warrior.read_text(encoding="utf-8"))
-    fixtures = dict(fixture_rigs())
-    for key in EXAM_FIXTURES:
-        rigs[key] = fixtures[key]
+    folder = data_root() / "train" / "exam-set-v1"
+    if (folder / "exam_set.json").is_file():
+        from .baseline import load_exam_set
+
+        _, verified, _ = load_exam_set(folder)
+        required = ("warrior", *EXAM_FIXTURES)
+        missing = [key for key in required if key not in verified]
+        if missing:
+            raise ValueError(f"D5 exam rigs missing or failing their hash check: {', '.join(missing)}")
+        for key in required:
+            rigs[key] = ArticulationSpec.model_validate_json(verified[key].read_text(encoding="utf-8"))
+    else:
+        warrior = data_root() / "any-motion-20261202" / "warrior_centred_spec.json"
+        if warrior.exists():
+            rigs["warrior"] = ArticulationSpec.model_validate_json(warrior.read_text(encoding="utf-8"))
+        fixtures = dict(fixture_rigs())
+        for key in EXAM_FIXTURES:
+            rigs[key] = fixtures[key]
     cache = Path(meta["cache"])
     index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
     test = [c for c in index["clips"] if c.get("split") == "test" and c.get("rig") == "native"]
@@ -144,12 +163,17 @@ def exam_prompts(meta: dict) -> dict[str, str]:
 
 
 def run_exam(run: Path, checkpoint: str | None = None, *, seeds: tuple[int, ...] = (1, 2, 3), gifs: bool = True,
-             device: str = "cuda", cfg: float = 3.0, log=print) -> dict:
+             device: str = "cuda", cfg: float = 3.0, log=print, plant: bool = False) -> dict:
     from .train import generate, load_generator
 
     run = Path(run)
     model, meta, stats, path = load_generator(run, checkpoint, device)
     step = int(__import__("torch").load(path, map_location="cpu", weights_only=True)["step"])
+    if meta.get("release_cache"):
+        from .exam_release import run_release_exam
+
+        return run_release_exam(run, path, step, model, meta, stats, seeds=seeds, gifs=gifs, device=device, cfg=cfg, log=log,
+                                plant=plant)
     rigs, prompts = exam_rigs(meta), exam_prompts(meta)
     label = ("best" if path.name == "best.pt" else f"step_{step:07d}") + ("" if cfg == 3.0 else f"_cfg{cfg:g}")
     out = run / "exam" / label
@@ -174,7 +198,7 @@ def run_exam(run: Path, checkpoint: str | None = None, *, seeds: tuple[int, ...]
         cell[1] += 1
     need = math.ceil(2 * len(seeds) / 3)
     gate_rigs = [r for r in GATE_RIGS if r in counts]
-    gate = {action: all(counts[r][action][0] >= need for r in gate_rigs) for action in actions}
+    gate = {action: all(r in counts and counts[r][action][0] >= need for r in GATE_RIGS) for action in actions}
     images = []
     if gifs:
         from text2model_forge.learn.previews import motion_gif
@@ -185,10 +209,25 @@ def run_exam(run: Path, checkpoint: str | None = None, *, seeds: tuple[int, ...]
                 image = out / f"{rig}_{action}_{seeds[0]}.gif"
                 motion_gif((rigs[rig], clip), image, size_px=280, title=f"{label} · {rig} · {prompts[action]}")
                 images.append(image.relative_to(run / "exam").as_posix())
+    characters = None
+    if getattr(model.net, "v2", False):          # the character exam needs the v2 inputs (plan "Characters from words")
+        from . import exam_archetypes
+
+        def one(spec, prompt, seed, props):
+            feature = generate(model, meta, stats, spec, [prompt], seed=seed, device=device, cfg=cfg, frames=int(meta.get("window", 120)),
+                               text_cache=text_cache, props=props)[0]
+            return features_to_clip(spec, feature, name=f"archetype {seed}", source=f"forge-t2:{path.name}",
+                                    licence=meta["licence"]["use"])
+
+        try:
+            characters = exam_archetypes.run(one, seeds=seeds)
+        except Exception as error:               # never stop a training run; the page says what failed
+            log(f"character exam failed: {type(error).__name__}: {error}")
+            characters = {"error": f"{type(error).__name__}: {str(error)[:200]}"}
     result = {"label": label, "step": step, "checkpoint": path.name, "cfg": cfg, "seeds": list(seeds), "prompts": prompts,
               "rigs": sorted(rigs), "passes": counts, "gate_rigs": gate_rigs, "gate_needs": f"{need}/{len(seeds)}",
               "gate_by_action": gate, "gate_numeric_pass": bool(gate) and all(gate.values()), "gifs": images,
-              "seconds": round(time.monotonic() - started, 1), "samples": rows}
+              "seconds": round(time.monotonic() - started, 1), "samples": rows, "characters": characters}
     (out / "metrics.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     summary_path = run / "exam" / "summary.json"
     summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else []
@@ -223,6 +262,10 @@ def write_page(run: Path, summary: list[dict]) -> Path:
             parts.append(f"<tr><td>{html.escape(rig)}</td>{row}</tr>")
         parts.append("</table><div>" + "".join(f"<img src='{html.escape(g)}' loading='lazy'>" for g in entry["gifs"])
                      + "</div>")
+        if entry.get("characters"):
+            from .exam_archetypes import section_html
+
+            parts.append(section_html(entry["characters"]))
     page = run / "exam" / "index.html"
     page.write_text("\n".join(parts), encoding="utf-8")
     return page
@@ -236,10 +279,11 @@ def main() -> None:
     parser.add_argument("--no-gifs", action="store_true")
     parser.add_argument("--cfg", type=float, default=3.0, help="classifier-free guidance scale for sampling")
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--plant", action="store_true", help="plant feet as delivery does (ik.plant_feet) before scoring")
     args = parser.parse_args()
     result = run_exam(args.run, args.checkpoint, seeds=tuple(int(s) for s in args.seeds.split(",")),
-                      gifs=not args.no_gifs, device=args.device, cfg=args.cfg)
-    print(json.dumps({k: v for k, v in result.items() if k != "samples"}, indent=1))
+                      gifs=not args.no_gifs, device=args.device, cfg=args.cfg, plant=args.plant)
+    print(json.dumps({k: v for k, v in result.items() if k not in ("samples", "cases")}, indent=1))
 
 
 if __name__ == "__main__":

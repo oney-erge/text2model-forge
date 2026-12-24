@@ -1,0 +1,3 @@
+asset 1 wayfarer "Bearded traveler in a linen tunic and work boots"
+part body skin - - "Bearded traveler in a linen tunic and work boots" reference
+part weapon rigid_held body hand_l sword steel
