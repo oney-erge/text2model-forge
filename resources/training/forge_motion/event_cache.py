@@ -176,7 +176,8 @@ def _flinch(job: tuple[str, str, dict, str, int]) -> dict | None:
     np.save(path, clip_features(spec, hit).astype(np.float32))
     return {**base, "row_id": f"{base['row_id']}|flinch{seed}", "clip": f"{base['row_id']}|flinch{seed}", "action": "hit_react", "file": str(path.resolve()),
             "caption": f"A person is hit and flinches {way}.", "plain": "A person is hit and flinches.", "derived": True, "loop": False,
-            "loop_error_h": None, "props": [], "performance_id": f"{base['performance_id']}|flinch", "sampling_weight": 1.0}
+            "loop_error_h": None, "props": [], "persona_captions": [], "style_token": None,       # what was said of the stand is not said of the hit
+            "performance_id": f"{base['performance_id']}|flinch", "sampling_weight": 1.0}
 
 
 def _dancer(job: tuple[str, list[tuple[int, str]], str]) -> list[tuple[int, str, int]]:

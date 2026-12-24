@@ -106,6 +106,20 @@ def test_a_hit_pushes_the_chest_its_way_and_the_feet_stay(way) -> None:
     assert np.linalg.norm((after - before)[:, feet], axis=-1).max() < 0.02 * h
 
 
+def test_a_hit_does_not_keep_what_was_said_of_the_stand_it_is_laid_over(tmp_path) -> None:
+    """24 December: 15 of 600 hits kept a persona's sentence of the standing clip ("An old man stands..."), one draw in several."""
+    spec = make_rig("humanoid", seed=4)
+    clip = MotionClip.rest(spec, 120)
+    clip.fps = FPS
+    np.savez(tmp_path / "skeleton.npz", spec_json=spec.model_dump_json())
+    np.save(tmp_path / "stand.npy", clip_features(spec, clip).astype(np.float32))
+    base = {"row_id": "take-1", "clip": "take-1|native", "action": "idle", "caption": "A person stands.", "paraphrases": ["Someone stands."],
+            "persona_captions": ["An old man stands with bent knees."], "style_token": "100style:old", "props": [], "performance_id": "take-1"}
+    hit = event_cache._flinch((str(tmp_path / "skeleton.npz"), str(tmp_path / "stand.npy"), base, str(tmp_path), 1))
+    assert hit["action"] == "hit_react" and "flinches" in hit["caption"]
+    assert hit["persona_captions"] == [] and hit["style_token"] is None
+
+
 def _bent_leg(spec, frames: int = 60) -> MotionClip:
     clip = MotionClip.rest(spec, frames)
     joint = spec.joints[_joint(spec, "calf_l")]
