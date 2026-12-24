@@ -13,10 +13,15 @@ A picture model knows a sword when it sees one, so this asks one:
 
 An item seen from fewer than three sides is asked for once more by its kind: the drawing may hold an axe where the brief said mace.
 
+The drawing may also hold what nobody named: a king asked for with a shield came with a scepter too, and it bent. So the model is first
+shown the character twice and asked what it holds, and what the brief does not account for is looked for as well (23 December: on 49
+characters it listed all 54 held things, nothing for the four with empty hands, and one thing too many). With no ``--items`` at all, it
+looks for whatever it sees.
+
 Each item comes back ``found``, ``not sure`` or ``nothing held``. Only found items are written for the rig. The rule for that was fixed on 21
 December, before the characters it is tested on were made (docs/design/useful-models.md, section 6).
 
-    python held_item_finder.py --mesh CHARACTER.glb --items longsword "round shield" --weights SAM2_FOLDER --output-directory OUT
+    python held_item_finder.py --mesh CHARACTER.glb [--items longsword "round shield"] --weights SAM2_FOLDER --output-directory OUT
 
 Runs in an environment with torch and transformers (the motion worker's); nothing here imports the pipeline."""
 from __future__ import annotations
@@ -25,6 +30,7 @@ import argparse
 import base64
 import json
 import math
+import os
 import re
 import sys
 import time
@@ -129,24 +135,24 @@ def seen_at(vertices, points, azimuth: float, elevation: float, centre, scale: f
 SERVER_REST_S = 5.0          # before the one second try, when the model server failed
 
 
-def boxer(url: str, model: str, *, cpu: bool = False, timeout: float = 900):
-    """``ask(image, item)`` -> [x1, y1, x2, y2] in thousandths of the picture, or None."""
+def asker(url: str, model: str, *, cpu: bool = False, timeout: float = 900):
+    """``chat(text, images, context, **more)`` -> the model's words."""
     from io import BytesIO
 
     from PIL import Image
 
-    def ask(image: np.ndarray, item: str) -> list[float] | None:
-        buffer = BytesIO()
-        Image.fromarray(image).save(buffer, "PNG")
-        text = (f"Locate the {item} that the character holds in this picture. Report the bounding box of the whole {item} (its tip to its handle) "
-                "in JSON: [{\"bbox_2d\": [x1, y1, x2, y2], \"label\": \"...\"}]. If it is not visible answer [].")
-        body = {"model": model, "stream": False, "keep_alive": "2m",
-                "messages": [{"role": "user", "content": text, "images": [base64.b64encode(buffer.getvalue()).decode()]}],
-                "options": {"temperature": 0, "num_ctx": 4096, **({"num_gpu": 0} if cpu else {})}}
+    def chat(text: str, images: list[np.ndarray], context: int, **more) -> str:
+        pictures = []
+        for image in images:
+            buffer = BytesIO()
+            Image.fromarray(image).save(buffer, "PNG")
+            pictures.append(base64.b64encode(buffer.getvalue()).decode())
+        body = {"model": model, "stream": False, "keep_alive": "2m", "messages": [{"role": "user", "content": text, "images": pictures}],
+                "options": {"temperature": 0, "num_ctx": context, **({"num_gpu": 0} if cpu else {})}, **more}
         request = urllib.request.Request(f"{url}/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(request, timeout=timeout) as reply:
-                return first_box(json.loads(reply.read())["message"]["content"])
+                return json.loads(reply.read())["message"]["content"]
         except urllib.error.HTTPError as error:
             # The server answers 5xx now and then while it loads the model again (one of eleven test characters, 23 December). One
             # more try: without it the whole character went back to the guess for a single lost answer.
@@ -154,9 +160,63 @@ def boxer(url: str, model: str, *, cpu: bool = False, timeout: float = 900):
                 raise
             time.sleep(SERVER_REST_S)
             with urllib.request.urlopen(request, timeout=timeout) as reply:
-                return first_box(json.loads(reply.read())["message"]["content"])
+                return json.loads(reply.read())["message"]["content"]
+
+    return chat
+
+
+def boxer(url: str, model: str, *, cpu: bool = False, timeout: float = 900):
+    """``ask(image, item)`` -> [x1, y1, x2, y2] in thousandths of the picture, or None."""
+    chat = asker(url, model, cpu=cpu, timeout=timeout)
+
+    def ask(image: np.ndarray, item: str) -> list[float] | None:
+        return first_box(chat(f"Locate the {item} that the character holds in this picture. Report the bounding box of the whole {item} (its tip to its "
+                              "handle) in JSON: [{\"bbox_2d\": [x1, y1, x2, y2], \"label\": \"...\"}]. If it is not visible answer [].", [image], 4096))
 
     return ask
+
+
+WHAT_IS_HELD = ("These are two pictures of the same character, from the front and from the side. List every separate object the character holds in a hand "
+                "or carries on an arm: a weapon, a shield, a staff, a tool, a lamp, a book and the like. Leave out clothes, armour, gloves, belts, jewellery, "
+                "hair, horns, wings, and weapons that hang at the belt or on the back. Name each object in one to three plain words. If the hands are empty "
+                "the list is empty.")
+HELD_SCHEMA = {"type": "object", "required": ["held"], "properties": {"held": {"type": "array", "maxItems": 4, "items": {
+    "type": "object", "required": ["object", "where"], "properties": {
+        "object": {"type": "string"}, "where": {"type": "string", "enum": ["left hand", "right hand", "both hands", "on the arm"]}}}}}}
+
+
+def lister(url: str, model: str, *, cpu: bool = False, timeout: float = 900):
+    """``look([front, side])`` -> the names of what the character holds, in the model's own words."""
+    chat = asker(url, model, cpu=cpu, timeout=timeout)
+
+    def look(images: list[np.ndarray]) -> list[str]:
+        try:
+            held = json.loads(chat(WHAT_IS_HELD, images, 8192, format=HELD_SCHEMA))["held"]
+        except (ValueError, KeyError):
+            return []
+        return [name for name in (str(thing["object"]).strip().lower() for thing in held) if name]
+
+    return look
+
+
+def shape_of(name: str) -> str:
+    """What the two lists can be compared by. The model's names are rough (a dagger is a sword to it, a mace an axe, a spear a staff), so
+    everything long is one shape."""
+    name = name.lower()
+    return "shield" if "shield" in name or "buckler" in name else "bow" if re.search(r"bow\b", name) else "long"
+
+
+def unnamed(items: list[str], seen: list[str]) -> list[str]:
+    """What the pictures show beyond the brief's ``items``: of each shape, as many as there are more of it."""
+    left = [shape_of(item) for item in items]
+    more: list[str] = []
+    for name in seen:
+        shape = shape_of(name)
+        if shape in left:
+            left.remove(shape)
+        elif name not in more and name not in (item.lower() for item in items):
+            more.append(name)
+    return more
 
 
 def first_box(answer: str) -> list[float] | None:
@@ -171,6 +231,7 @@ def masker(weights: Path, device: str):
     import torch
     from transformers import Sam2Model, Sam2Processor
 
+    os.environ.setdefault("USE_HUB_KERNELS", "NO")          # transformers 5 would fetch replacement routines from the internet
     processor = Sam2Processor.from_pretrained(weights)
     model = Sam2Model.from_pretrained(weights, use_safetensors=True).eval().to(device)
 
@@ -254,6 +315,13 @@ def kind_of(item: str) -> str:
     return "shield" if "shield" in item.lower() else "weapon"
 
 
+def looked_at(sample) -> list[np.ndarray]:
+    """The two pictures ``lister`` is shown."""
+    few = sample(200_000)
+    centre, scale = frame(few[0])
+    return [draw(*few, azimuth, 0.0, centre, scale, SIZE) for azimuth in (0.0, math.radians(50))]
+
+
 def find(vertices, faces, sample, items: list[str], ask, mask, *, log=print) -> tuple[np.ndarray, dict]:
     """Labels (0 body, k item k; found items only) and what was seen of each item."""
     from scipy import ndimage
@@ -309,7 +377,8 @@ def find(vertices, faces, sample, items: list[str], ask, mask, *, log=print) -> 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--mesh", type=Path, required=True)
-    parser.add_argument("--items", nargs="+", required=True, help="what the brief puts in the character's hands and on its arms")
+    parser.add_argument("--items", nargs="*", default=[], help="what the brief puts in the character's hands and on its arms")
+    parser.add_argument("--only-named", action="store_true", help="look for these items only, not for what else the pictures show")
     parser.add_argument("--weights", type=Path, required=True, help="a local folder with SAM 2.1's safetensors")
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--model", default="qwen3-vl:8b-instruct", help="the vision model that draws the boxes, in Ollama")
@@ -317,12 +386,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", default="cuda", help="for the segmenter")
     parser.add_argument("--cpu", action="store_true", help="run both models on the CPU")
     args = parser.parse_args(argv)
+    if args.only_named and not args.items:
+        parser.error("--only-named needs --items")
     vertices, faces, sample = surface(args.mesh)
-    labels, report = find(vertices, faces, sample, args.items, boxer(args.ollama, args.model, cpu=args.cpu),
+    extra = [] if args.only_named else unnamed(args.items, lister(args.ollama, args.model, cpu=args.cpu)(looked_at(sample)))
+    names = [*args.items, *extra]
+    labels, report = find(vertices, faces, sample, names, boxer(args.ollama, args.model, cpu=args.cpu),
                           masker(args.weights, "cpu" if args.cpu else args.device), log=lambda line: print(line, flush=True))
+    # Nobody asked for the extra ones: one that is not surely found is no reason to let the rig guess, so it is only told.
+    unsure = {name: report.pop(name) for name in extra if report[name]["verdict"] != "found"}
     args.output_directory.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(args.output_directory / "held_items.npz", points=vertices, labels=labels, names=np.array(args.items))
-    (args.output_directory / "held_items.json").write_text(json.dumps({"items": report, "model": args.model}, indent=1) + "\n", encoding="utf-8")
+    np.savez_compressed(args.output_directory / "held_items.npz", points=vertices, labels=labels, names=np.array(names))
+    (args.output_directory / "held_items.json").write_text(json.dumps({"items": report, "not_in_the_brief": extra, "seen_but_not_marked": unsure,
+                                                                       "model": args.model}, indent=1) + "\n", encoding="utf-8")
     return 0
 
 

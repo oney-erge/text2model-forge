@@ -114,10 +114,63 @@ def test_the_files_are_what_the_rig_reads(figure, tmp_path, monkeypatch) -> None
     ask, mask = models(figure)
     monkeypatch.setattr(F, "boxer", lambda *a, **k: ask)
     monkeypatch.setattr(F, "masker", lambda *a, **k: mask)
+    monkeypatch.setattr(F, "lister", lambda *a, **k: lambda pictures: ["sword"])                      # the longsword, in the model's rough words
     assert F.main(["--mesh", str(path), "--items", "longsword", "--weights", str(tmp_path), "--output-directory", str(tmp_path / "out")]) == 0
     found = welds.read_found(tmp_path / "out/held_items.npz")
     assert found["names"] == ["longsword"] and (found["labels"][blade] == 1).mean() > 0.95 and np.ptp(found["points"][:, 2]) == pytest.approx(1.8, abs=0.01)
     assert json.loads((tmp_path / "out/held_items.json").read_text(encoding="utf-8"))["items"]["longsword"]["verdict"] == "found"
+
+
+@pytest.mark.parametrize(("items", "seen", "more"), [
+    (["tall tower shield"], ["staff", "shield"], ["staff"]),                 # the king's scepter, which nobody asked for
+    (["dagger"], ["sword"], []), (["mace", "kite shield"], ["axe", "shield"], []), (["longbow"], ["bow"], []),
+    (["sword"], [], []), ([], ["sword", "shield"], ["sword", "shield"]), (["sword"], ["sword", "sword"], []), (["crossbow"], ["bow"], [])])
+def test_what_the_brief_does_not_account_for_is_looked_for_too(items, seen, more) -> None:
+    assert F.unnamed(items, seen) == more
+
+
+def test_a_thing_nobody_named_is_marked_when_it_is_found_and_only_told_when_it_is_not(figure, tmp_path, monkeypatch) -> None:
+    """23 December: a king asked for with a shield came with a scepter, which stayed part of his arm and bent."""
+    path, _, _, _, blade = figure
+    pictures: list = []
+    monkeypatch.setattr(F, "lister", lambda *a, **k: lambda shown: pictures.append(shown) or ["shield", "staff"])
+
+    def run(name: str, *args: str, knows: str) -> tuple[dict, dict]:
+        ask, mask = models(figure, named=knows)
+        monkeypatch.setattr(F, "boxer", lambda *a, **k: ask)
+        monkeypatch.setattr(F, "masker", lambda *a, **k: mask)
+        assert F.main(["--mesh", str(path), "--weights", str(tmp_path), "--output-directory", str(tmp_path / name), *args]) == 0
+        return json.loads((tmp_path / name / "held_items.json").read_text(encoding="utf-8")), welds.read_found(tmp_path / name / "held_items.npz")
+
+    said, found = run("extra", "--items", "round shield", knows="staff")
+    assert said["not_in_the_brief"] == ["staff"] and said["items"]["staff"]["verdict"] == "found"
+    assert said["items"]["round shield"]["verdict"] == "nothing held" and (found["labels"][blade] == 2).mean() > 0.95
+    assert len(pictures[0]) == 2 and pictures[0][0].shape == (F.SIZE, F.SIZE, 3) and (pictures[0][0] != pictures[0][1]).any()
+    said, found = run("told", "--items", "round shield", knows="shield")
+    assert list(said["items"]) == ["round shield"] and said["seen_but_not_marked"]["staff"]["verdict"] == "nothing held"      # no reason to guess
+    said, _ = run("nobody", knows="staff")                                                             # no brief at all: whatever it sees
+    assert list(said["items"]) == ["staff"] and list(said["seen_but_not_marked"]) == ["shield"]
+    before = len(pictures)
+    said, _ = run("named", "--items", "round shield", "--only-named", knows="staff")
+    assert len(pictures) == before and list(said["items"]) == ["round shield"] and said["not_in_the_brief"] == []
+    with pytest.raises(SystemExit):
+        F.main(["--mesh", str(path), "--weights", str(tmp_path), "--output-directory", str(tmp_path / "none"), "--only-named"])
+
+
+@pytest.mark.parametrize(("answer", "names"), [
+    ('{"held": [{"object": " Sword ", "where": "right hand"}, {"object": "", "where": "left hand"}]}', ["sword"]), ('{"held": []}', []), ("no JSON", [])])
+def test_the_list_is_read_from_the_models_words(monkeypatch, answer, names) -> None:
+    import io
+
+    sent: list = []
+
+    def urlopen(request, timeout):
+        sent.append(json.loads(request.data))
+        return io.BytesIO(json.dumps({"message": {"content": answer}}).encode())
+
+    monkeypatch.setattr(F.urllib.request, "urlopen", urlopen)
+    assert F.lister("http://127.0.0.1:1", "model")([np.zeros((8, 8, 3), np.uint8)] * 2) == names
+    assert len(sent[0]["messages"][0]["images"]) == 2 and sent[0]["format"] == F.HELD_SCHEMA
 
 
 def test_the_other_half_is_found_when_the_segmenter_is_asked_for_the_whole_thing(figure) -> None:
