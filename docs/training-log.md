@@ -7,6 +7,25 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**24 December, 01:00: T2's new run misses its gate at 10,000 steps; T1 finds held things without being told, 6 of 6 so far. Stopped for the night.**
+
+- **`t2-events-0` at 10,000 steps** (cache-moves, 00:15 to 00:48, 33 minutes), against `t2-core-0` at the same step, two people, the same sentences, 32 tries an action:
+
+  | | six weak actions | hit | kick | lie | crouch | strike | sit | five strong actions |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `t2-core-0` | 54 of 192 (28.1%) | 2 | 0 | 6 | 16 | 14 | 16 | 138 of 160 (86.2%) |
+  | `t2-events-0` | 65 of 192 (33.9%) | 0 | 5 | 4 | 24 | 7 | 25 | 135 of 160 (84.4%) |
+
+  The gate asked for 36.1% on the weak ones. **Missed; the run is stopped at its checkpoint.** Crouch, sit and kick rose, the strike halved.
+- **A fault of the gate, found afterwards.** It asked the old captions ("A person is hit and flinches.", "A person kicks."). In the new cache these stand as second wordings over windows
+  of every direction and both feet, so they are as ambiguous as before, and the model answers the first with almost no movement (median jolt 0.05 to 0.14 body heights a
+  second). The sentences that name the side, which the new windows were made for, were not asked.
+- **Next, two minutes of GPU:** the same checkpoint asked with sentences that name the side. The rule was written before sampling (`rules2/events-bar.md`): the same 36.1%, or the run ends here
+  and `t2-core-0` stays. It is a second chance after a failed test, and is reported as one.
+- **T1 without a brief** (`teacher/no_brief.py`): the first six of 22 characters pass, 98 to 100% of what they hold found and 0.1 to 2.3% of the body taken. One of them is t1t-48,
+  the one miss of 23 December: his scepter, which the brief did not name, is found now. The other 16 follow.
+- GPU since 23:00 on 23 December: 2.1 hours. No second over 450 W on average, 67 C at most.
+
 **24 December, 00:35: new training windows for T2, a new reader, and T1 looks for what nobody named. The T2 run is under way.**
 
 - **Why a new run.** T2's weak actions share one cause: a sentence such as "a person kicks" fits movements with either leg, begun at any moment, and the model
