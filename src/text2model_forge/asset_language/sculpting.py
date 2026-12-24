@@ -57,7 +57,7 @@ SHEETS = {
     ("front", "back"): "on the left the straight front view, on the right the straight back view",
     ("left", "right"): "on the left the exact side view facing left, on the right the exact side view facing right",
     ("front",): "seen from its side and a little from the front, so that all four legs show",
-    ("ahead", "behind"): "on the left seen from straight ahead, face on, on the right seen from straight behind, tail on",
+    ("ahead", "behind"): "on the left seen from straight ahead, face on, on the right seen from behind, tail on",
 }
 # How a body is drawn, by the legs it stands on: the views its model is made from, and the pose that lets its joints be measured.
 # The model is made from the first view, so that view shows the most of the body. An upright body is widest from the front and
@@ -821,12 +821,18 @@ def _aim(out: Path, piece: Piece | None = None, stands: int | None = None) -> di
 def views(program: Program, piece: Piece, step: int) -> dict[str, tuple[int, float]]:
     """The views of a part that its drawings do not show and a player sees: how far the camera went around it, and how far it rose.
 
-    A body turns around on the spot. A set piece is seen from the height of the program's camera, once for each way it is turned.
+    An upright body turns around on the spot. The back of one on four legs lies flat, and a drawing from the side does not show
+    it, so it is seen from behind at the height of the program's camera. Not from ahead: with the head and the back in one
+    picture a second face is painted on the forehead. A set piece is seen from the height of the program's camera, once for each
+    way it is turned.
+
     Something held has a back of its own only where the words say so, see `behind`."""
     if behind(piece):
         return {"back": (180, 0.0)}
     if role(piece) == "body":
-        return {"left": (90, 0.0), "right": (-90, 0.0)} if len(drawn(program, piece)) > 1 else {"ahead": (0, 0.0), "behind": (180, 0.0)}
+        if not placed(program, piece):
+            return {"left": (90, 0.0), "right": (-90, 0.0)}
+        return {"ahead": (0, 0.0), "behind": (180, program.camera.elevation if program.camera else 0.0)}
     if role(piece) != "set" or program.camera is None:
         return {}
     turns = [p.turn for p in program.places if p.part == piece.id] or [0.0]

@@ -225,7 +225,10 @@ def test_it_is_drawn_once_from_its_side_and_an_upright_body_as_before():
     words, _ = sculpting.prompt(beast_program, beast_program.parts[0], None, sculpting.drawn(beast_program, beast_program.parts[0]))
     assert sculpting.drawn(beast_program, beast_program.parts[0]) == ("front",) and sculpting.placed(beast_program, beast_program.parts[0])
     assert "One single grey hound alone, seen from its side" in words and "on all four legs" in words and "A-pose" not in words
-    assert set(sculpting.views(beast_program, beast_program.parts[0], 60)) == {"ahead", "behind"}
+    assert sculpting.views(beast_program, beast_program.parts[0], 60) == {"ahead": (0, 0.0), "behind": (180, 0.0)}
+    # Its back is what a camera above it sees, and no drawing from the side shows it.
+    seen = parse(WORDS + "camera 30 96 directions 8 outline 1\n")
+    assert sculpting.views(seen, seen.parts[0], 60) == {"ahead": (0, 0.0), "behind": (180, 30.0)}
     assert sculpting.drawn(upright, upright.parts[0]) == ("front", "back") and not sculpting.placed(upright, upright.parts[0])
     assert sculpting.prompt(upright, upright.parts[0])[0] == (
         "Character turnaround sheet of the same grey hound shown twice at identical scale: on the left the straight front view, on the right the straight back view. "
