@@ -10,8 +10,8 @@ what real clips do:
 * ``through the floor``: a joint well under the ground the feet stand on, for a tenth of a second or longer. Not asked of an
   action in the air or the water when it is named: a flying bird's feet are tucked up, and its wing tips and its beak in a dive
   were read as under their ground in 17 of 18 clips (23 December). Without the action's name a flying body can still be flagged.
-  A person's ground is never lower than the floor of the rest pose: of 109 clips whose body sank 0.15 heights and more, 54 took their
-  feet along and passed (24 December), while none of 900 real clips goes 0.05 under that floor;
+  The ground is never lower than the floor of the rest pose: of 109 people's clips whose body sank 0.15 heights and more, 54 took their
+  feet along and passed (24 December), while no real clip goes 0.05 under that floor (900 of people, 390 of creatures that do not land);
 * ``stops dead``: an arm or a leg that does not move at all while it moved before or after and the rest goes on;
 * ``jumps``: a joint thrown out of its path for a frame or two, or a cut in the motion;
 * ``leaps``: a hand, a foot or a knee that is somewhere else in the next frame and goes on from there. Of real windows 11 in 3,000
@@ -83,8 +83,7 @@ def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -
     feet = [index[leg.effector] for leg in legs(spec)]
     if feet and action not in OFF_THE_GROUND:
         ground = float(np.percentile(places[:, feet, 2].min(axis=1), 5))
-        if spec.family == "humanoid":
-            ground = max(ground, float(rest_world(spec)[:, 2, 3].min()))
+        ground = max(ground, float(rest_world(spec)[:, 2, 3].min()))
         under = (ground - places[..., 2]) / height
         # A parentless bone with no body part only marks where the character stands (as in ``learn.synth.judge``): inside a clip it goes
         # down with the hips, and every crouch on such a skeleton was "through the floor, root" (24 December).

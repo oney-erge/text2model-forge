@@ -7,17 +7,19 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
-**24 December, 11:00: nothing of a person goes through the floor any more (`forge_motion/floor.py`), and one route for every request.**
+**24 December, 11:00: nothing of a body goes through the floor any more (`forge_motion/floor.py`), and one route for every request.**
 
 - **The fault.** Of the release's 1,320 exam clips of people, as delivered, 278 had the toes and 240 the body more than 3% of the height under the floor for longer than a twentieth of the
   clip (crouches, sitters and bodies lying down). The exam never asked for the floor, so its scores did not show it.
 - **The step.** A foot is tilted about its own side-to-side axis until its toes lie on the floor, and a body that sinks together with its feet is lifted; both come and go over a quarter of
   a second. After it: toes 37 clips, body 59, clips with any fault **153 instead of 220**, rule passes 648 instead of 644 of 840. 16 ms a clip. Feet that slide rose from 19 to 28 clips (five of
-  the nine are jogs).
+  the new ones are jogs).
 - **What is not lifted.** Hips or limbs more than 0.15 heights under the floor *and* under their own feet are a broken pose. Ten "falls" of the release had passed their rule that way. A first
   version lifted them too and looked better in the numbers (109 clips with a fault) because it hid them.
 - **The checker had missed half of those.** It measured a person's floor from the feet, which sank along: 54 of 109 clips with the body 0.15 heights and more under the floor were not named. It now
   never puts the ground lower than the floor of the rest pose; none of 900 real clips goes 0.05 under that. The "before" number above counts with the new rule (149 with the old one).
+- **Creatures too.** 441 of their 924 clips went under the floor: every spider stood a little too deep, and snakes and spiders slept a third of their length under it. Lifted as a whole: **38 left**,
+  rule passes 474 instead of 473 of 684. The pictures also show what a lift cannot repair: a dragon that "sits" or "lies" comes down out of the air and stays standing.
 - **One route.** `--action salute` asked the model with a plain sentence and took the first clip that passed; it now goes the way of the plain words (closest taught sentence, checker, recordings).
   `--seed` counts there too. On a processor the tries end at the first clip without a fault: "The soldier salutes, then takes a knee" takes 35 s instead of 146.
 - The bar for the run in training is read with the code before this step (7780f33), so that "as delivered" means the same for both models.

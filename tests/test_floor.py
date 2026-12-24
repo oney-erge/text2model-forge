@@ -1,4 +1,4 @@
-"""Toes and bodies stay out of the floor (24 December: 28% of the release's clips of people had the toes in it)."""
+"""Toes and bodies stay out of the floor (24 December: 21% of the release's clips of people had the toes in it)."""
 import sys
 from pathlib import Path
 
@@ -11,6 +11,7 @@ from forge_motion import deliver, floor  # noqa: E402
 from forge_motion.check import check  # noqa: E402
 from forge_motion.floor import above_the_floor  # noqa: E402
 from text2model_forge.articulation.motion import MotionClip, clip_world, rest_world, standing_height  # noqa: E402
+from text2model_forge.learn.synth.judge import body_scale  # noqa: E402
 from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
 
 MADE_UP = make_rig("humanoid", "L2", seed=0)                                          # its toes are right under the ankles
@@ -95,13 +96,25 @@ def test_a_toe_under_the_ankle_is_no_foot_to_tilt():
     assert np.allclose(lifted.rotations, under.rotations) and (lifted.root_translation[:, 2] > under.root_translation[:, 2] + 0.04).all()
 
 
-def test_a_clip_above_the_floor_and_a_creature_come_back_as_they_are():
+def test_a_clip_above_the_floor_and_a_body_without_a_floor_come_back_as_they_are():
     stands = _clip({})
     assert above_the_floor(SPEC, stands) is stands
-    animal = make_rig("quadruped", seed=2)
-    under = MotionClip.rest(animal, frames=30)
-    under.root_translation[:, 2] -= 0.05
-    assert above_the_floor(animal, under) is under
+    fish = make_rig("marine", seed=2)
+    under = MotionClip.rest(fish, frames=30)
+    under.root_translation[:, 2] -= 0.5
+    assert above_the_floor(fish, under) is under
+
+
+@pytest.mark.parametrize("family", ["quadruped", "arthropod", "serpent"])
+def test_a_creature_is_lifted_as_a_whole_and_no_paw_is_tilted(family):
+    creature = make_rig(family, seed=2)
+    under = MotionClip.rest(creature, frames=60)
+    under.root_translation[:, 2] -= 0.4 * body_scale(creature)
+    lifted = above_the_floor(creature, under)
+    low = clip_world(creature, lifted)[..., 2, 3].min() - rest_world(creature)[:, 2, 3].min()
+    assert low > -0.021 * body_scale(creature) and np.array_equal(lifted.rotations, under.rotations)
+    if family != "serpent":
+        assert "through the floor" in {fault["fault"] for fault in check(creature, under, "idle")["faults"]}
 
 
 @pytest.mark.parametrize("action, kept", [("crouch", True), ("swim", False)])

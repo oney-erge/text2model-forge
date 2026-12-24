@@ -1,9 +1,10 @@
-"""Nothing of a person goes through the floor (24 December).
+"""Nothing of a body goes through the floor (24 December).
 
 The model says how every joint turns and where the hips are; a foot that keeps its angle while the knee bends pushes its toes into the
-ground. Of the release's clips of people as delivered 28% had the toes more than 3% of the height under the floor (crouches 78%), and lying,
-crawling or falling bodies sank whole. Two small corrections, both without a jump in time: the body is lifted by as much as it sinks, and a foot
-is tilted about its own side-to-side axis until its toes lie on the floor. A clip that stays above the floor comes back unchanged.
+ground. Of the release's clips of people as delivered 21% had the toes more than 3% of the height under the floor, and lying,
+crawling or falling bodies sank whole; so did 48% of the creatures' (every spider stood a little too deep, sleeping snakes a third of their length).
+Two small corrections, both without a jump in time: the body is lifted by as much as it sinks, and a person's foot is tilted about its own
+side-to-side axis until its toes lie on the floor. A clip that stays above the floor comes back unchanged.
 """
 
 from __future__ import annotations
@@ -13,8 +14,12 @@ import numpy as np
 from text2model_forge.articulation.contracts import ArticulationSpec
 from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_to_quat, quat_to_matrix, rest_world, standing_height
 
+from text2model_forge.learn.synth.judge import body_scale
+from text2model_forge.learn.synth.rigs import legs
+
 from .check import UNDER_H
 
+ON_THE_GROUND = {"humanoid", "kaiju", "quadruped", "arthropod", "serpent", "dragon", "bird"}      # a fish and a floating thing have no floor
 EASE = 8                            # frames over which a correction comes and goes on either side (a quarter of a second)
 LEFT_H = 0.02                       # so little under the floor (body heights) is left alone; half of it for the toes
 MOST_TILT, LEVEL = np.radians(60.0), 0.5      # a foot is tilted no further, and only while its side-to-side axis lies fairly level
@@ -37,7 +42,8 @@ def _parts(spec: ArticulationSpec) -> tuple[list[int], dict[int, list[int]]]:
     ankle. A made-up skeleton with its toe right under the ankle has no foot to tilt; there the toe is one more joint of the body."""
     rest = rest_world(spec)[:, :3, 3]
     index = {joint.joint_id: n for n, joint in enumerate(spec.joints)}
-    feet: dict[int, list[int]] = {n: [] for n, joint in enumerate(spec.joints) if (joint.semantic or "") in ("foot_l", "foot_r")}
+    feet: dict[int, list[int]] = {n: [] for n, joint in enumerate(spec.joints) if (joint.semantic or "") in ("foot_l", "foot_r")
+                                  and spec.family == "humanoid"}      # a paw, a claw or a talon stands on its toes: only a person's foot is tilted
     body = []
     for n, joint in enumerate(spec.joints):
         if joint.parent_id is None and not joint.semantic:
@@ -80,13 +86,15 @@ def _tilts(low: np.ndarray, room: np.ndarray, aside: np.ndarray) -> tuple[np.nda
 
 def above_the_floor(spec: ArticulationSpec, clip: MotionClip) -> MotionClip:
     """``clip`` with the body lifted where it sinks and the feet tilted where their toes do."""
-    if spec.family != "humanoid" or list(clip.joint_ids) != [joint.joint_id for joint in spec.joints] or clip.translations is not None:
+    if spec.family not in ON_THE_GROUND or list(clip.joint_ids) != [joint.joint_id for joint in spec.joints] or clip.translations is not None:
         return clip
     body, feet = _parts(spec)
     rest = rest_world(spec)
-    floor, left = float(rest[body + [n for toes in feet.values() for n in toes], 2, 3].min()), LEFT_H * float(np.ptp(rest[body, 2, 3]))
+    person = spec.family == "humanoid"
+    floor = float(rest[body + [n for toes in feet.values() for n in toes], 2, 3].min())
+    left = LEFT_H * (float(np.ptp(rest[body, 2, 3])) if person else body_scale(spec))
     index = {joint.joint_id: n for n, joint in enumerate(spec.joints)}
-    ankles, feet = list(feet), {foot: toes for foot, toes in feet.items() if toes}
+    ankles, feet = list(feet) or [index[leg.effector] for leg in legs(spec)], {foot: toes for foot, toes in feet.items() if toes}
 
     def with_body(moved: np.ndarray, turned: np.ndarray) -> MotionClip:
         return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=turned, root_translation=moved, name=clip.name, source=clip.source,
@@ -101,8 +109,8 @@ def above_the_floor(spec: ArticulationSpec, clip: MotionClip) -> MotionClip:
     travel, rotations = clip.root_translation.copy(), clip.rotations.copy()
     world = clip_world(spec, clip)
     sinks = np.maximum(floor - left - world[:, body, 2, 3].min(axis=1), 0.0)
-    most = APART_H * (standing_height(spec) or 1.0)
-    apart = world[:, ankles, 2, 3].min(axis=1) - world[:, body, 2, 3].min(axis=1) if ankles else sinks
+    most = APART_H * ((standing_height(spec) or 1.0) if person else body_scale(spec))
+    apart = world[:, ankles, 2, 3].min(axis=1) - world[:, body, 2, 3].min(axis=1) if ankles else sinks * person      # a snake has no feet to be under
     if np.minimum(sinks, apart).max() > most:
         return clip
     if sinks.max() > 0.0:
