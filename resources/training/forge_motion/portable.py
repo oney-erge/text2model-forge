@@ -145,7 +145,7 @@ class Sampler:
         result = D.direct(spec, steps, sample=sample, references={}, seed=seed, captured=False)
         if getattr(self, "_other", None) is not None and self._other.not_taught(spec.family, prompt):
             nearest = ", ".join(step.action for step in steps) or "none"
-            result["not_taught"] = f'"{prompt}" does not read as an action this model was taught. The nearest one was made: {nearest}.'
+            result["not_taught"] = f'"{prompt}" does not read as an action this model was taught. The nearest taught action is: {nearest}.'
         return result
 
 
