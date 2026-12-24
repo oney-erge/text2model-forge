@@ -42,6 +42,13 @@ def test_the_closest_sentence_keeps_the_side_the_thing_and_the_count_of_the_requ
     ("shoved from the left", "hit_react", "A person is pushed from the right and staggers to the left.", False),
     ("shoved from the left", "hit_react", "A person is pushed from the left and staggers to the right.", True),
     ("flinch", "hit_react", "A person is pushed from the left and staggers to the right.", False),
+    ("is pushed", "hit_react", "A person is pushed from the left and staggers to the right.", False),
+    ("is pushed", "hit_react", "A person is pushed from behind and staggers forward.", True),
+    ("is pushed", "hit_react", "A person is pushed hard from behind and staggers forward.", False),
+    ("is shoved hard", "hit_react", "A person is pushed hard from behind and staggers forward.", True),
+    ("is pushed from behind", "hit_react", "A person is pushed from behind on the left and staggers forward and to the right.", False),
+    ("is shoved to the side", "hit_react", "A person is pushed from the left and staggers to the right.", True),
+    ("falls asleep", "lie", "A person lies down on the back.", True),
     ("The boxer kicks.", "kick", "A person walks slowly forward, carrying a box in both hands.", False),
 ])
 def test_a_sentence_that_says_something_else_is_never_asked(request_, action, sentence, fits):
@@ -66,6 +73,12 @@ def offered(monkeypatch, step, verdict):
     monkeypatch.setattr(A, "score", lambda spec, family, action, clip: verdict(asked[-1]))
     sample = lambda spec, sentence, seed: asked.append(sentence) or MotionClip.rest(spec, frames=60)  # noqa: E731
     return D.candidates(spec, step, references={}, rng=np.random.default_rng(0), on_rig={}, sample=sample, captured=False), asked
+
+
+def test_a_plain_sentence_that_was_taken_off_the_list_gives_way_to_the_closest_one_left():
+    lie = lambda taught: said.phrase(steps := [D.Step("lie", words="he falls asleep")], "humanoid", {"humanoid": {"lie": dict.fromkeys(taught)}}, by_words) or steps[0].sentence      # noqa: E731
+    assert lie(["A person lies down on the back."]) == "A person lies down on the back."
+    assert not lie(["A person lies asleep.", "A person lies down on the back."])      # still offered: it is asked itself
 
 
 def test_a_clip_no_rule_can_read_is_offered_and_marked_unchecked(monkeypatch):

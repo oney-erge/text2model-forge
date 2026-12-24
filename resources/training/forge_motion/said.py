@@ -1,7 +1,7 @@
 """Which of the sentences the motion model was taught says what a request asks for.
 
 The model learned hundreds of sentences about people ("A person nods.", "A person throws a high roundhouse kick with the left foot."), and
-the product asked for every action with one of them: a nod, a clap and a salute were all "A person gestures with a hand." Here the words
+the product asked for every action with one of them: a nod, a clap and a salute were all "A person gestures while talking." Here the words
 that asked for a step pick the closest sentence of its action. A sentence encoder says how close; plain rules say what may not differ: the
 side, the thing in the hand and how often. With nothing clearly closer than the action's plain sentence, the plain sentence stays.
 
@@ -42,11 +42,12 @@ COUNTS = {"two": r"\b(?:two|twice|double|2|a pair of)\b", "three": r"\b(?:three|
 _LIMB = re.compile(r"\b(left|right)(?:[- ](?:hand(?:ed)?|arm|fist|foot|leg|shin|knee))\b", re.I)
 _FROM = re.compile(r"\b(?:from|on) (?:the |his |her |their |your |my )?(left|right|behind|back|front)\b(?! (?:hand|foot|leg|arm|knee))", re.I)
 _SIDE = re.compile(r"\b(left|right)(?:wards?)?\b(?! (?:away|now|side up))", re.I)
+_FORCE = re.compile(r"\b(?:hard|strong|violent|force|fierce|mighty|slam|heav|brutal)", re.I)
 _LIMBED = ("kick", "punch", "throw", "attack_strike", "attack_thrust", "wave")
 # Other words people use for what a taught sentence says; compared like the sentence itself.
 OTHERWISE = {"claps": ("applauds",), "cheers": ("rejoices, hooray",), "nods": ("says yes with the head",), "shakes the head": ("says no with the head", "refuses"),
-             "taunts": ("mocks and provokes the enemy",), "waves for help": ("signals to be rescued",), "lies down on the front": ("lies face down on the stomach", "lies prone on the belly"),
-             "lies down on the back": ("lies face up",), "crouches down on one knee": ("kneels down", "takes a knee"), "rises from the ground like a zombie": ("the undead rises from the grave",),
+             "taunts": ("mocks and provokes the enemy",), "waves for help": ("signals to be rescued",), "gestures with a hand": ("salutes",),
+             "lies down on the back": ("lies face up", "sleeps"), "crouches down on one knee": ("kneels down", "takes a knee"), "rises from the ground like a zombie": ("the undead rises from the grave",),
              "blocks a front kick with the arms": ("covers up against a kick",), "raises a leg to block a low kick": ("checks a low kick with the shin",),
              "jumps up, reaching for something overhead": ("jumps up to grab a ledge",), "jumps, turning in the air": ("does a spin jump",),
              "sits down on the floor": ("sits cross-legged on the grass",), "is hit and flinches backward": ("takes a hit to the face", "is knocked back"),
@@ -63,6 +64,8 @@ def things(text: str) -> set[str]:
 def sides(text: str, action: str) -> dict[str, str]:
     """What a text says about left and right: which limb, where a push or a blow comes from, and which way it goes."""
     out, rest = {}, text
+    if action == "lie":                                          # "on the back" is how, not where from
+        return out
     for slot, pattern in (("limb", _LIMB), ("from", _FROM)):
         found = pattern.search(rest)
         if found:
@@ -87,14 +90,20 @@ def may_say(sentence: str, request: str, action: str, plain: str, holding: tuple
     asked, told = sides(request, action), sides(sentence, action)
     if any(slot in told and told[slot] != value for slot, value in asked.items()):
         return False
-    if "from" in told and told["from"] in ("left", "right", "behind") and "from" not in asked and not re.search(r"\b(?:push|shov|nudg)", request, re.I):
-        return False                                             # nobody said where it came from
+    if told.get("from") in ("left", "right", "behind") and "from" not in asked:      # nobody said where it came from: only a push, from behind
+        aside = "to" in asked or re.search(r"\bside", request, re.I)
+        if not re.search(r"\b(?:push|shov|nudg)", request, re.I) or not (told["from"] == "behind" or aside):
+            return False
+    if action == "hit_react" and ((re.search(r"behind on the (?:left|right)", sentence) and not re.search(r"\b(?:left|right)", request, re.I))
+                                  or (" hard " in sentence and not _FORCE.search(request))):
+        return False
     count = counted(re.sub(r"two[- ]handed|two swords|two hands", " ", sentence))
     return not count or count == counted(re.sub(r"two[- ]handed|two swords|two hands", " ", request)) or (count == "several" and action != "block")
 
 
-def closest(request: str, action: str, plain: str, taught: list[str], embed, holding: tuple[str, ...] = ()) -> str:
-    """The taught sentence of the action that says what the request asks for, or ``plain``."""
+def closest(request: str, action: str, plain: str, taught: list[str], embed, holding: tuple[str, ...] = (), *, instead: bool = False) -> str:
+    """The taught sentence of the action that says what the request asks for, or ``plain``. ``instead``: ``plain`` is no longer offered,
+    so the closest of the others is taken however far it is."""
     request = request.strip()
     options = [plain, *(s for s in taught if s != plain and may_say(s, request, action, plain, holding))]
     if not request or action in ELSEWHERE or len(options) == 1:
@@ -109,6 +118,8 @@ def closest(request: str, action: str, plain: str, taught: list[str], embed, hol
     for k, sentence in enumerate(options):
         told = sides(sentence, action)
         near[k] += NAMED * (len([1 for slot, value in asked.items() if told.get(slot) == value]) + len((things(sentence) - things("" if k == 0 else plain)) & named))
+    if instead:
+        near[0] = float("-inf")
     best = max(range(len(options)), key=lambda k: near[k])
     return options[best] if near[best] >= near[0] + MARGIN else plain
 
@@ -145,8 +156,19 @@ def nearness(texts: list[str], taught: dict, actions: list[str]):
     return out
 
 
-def phrase(steps: list, family: str, taught: dict, embed=None) -> None:
+def offered(taught: dict, recorded: dict | None) -> dict:
+    """What can be asked: the sentences the model was taught and shows (``taught.json``) and those a recording shows for certain."""
+    if not recorded:
+        return taught
+    people = taught.get("humanoid", {})
+    return {**taught, "humanoid": {action: {**recorded.get(action, {}), **people.get(action, {})} for action in (*people, *(a for a in recorded if a not in people))}}
+
+
+def phrase(steps: list, family: str, taught: dict, embed=None, recorded: dict | None = None) -> None:
     """Give each step (``direct.Step``) the taught sentence that says its words, where one says them better than the plain sentence.
+
+    ``recorded``: the sentences a recording shows (``Recordings.sentences``). One the model does not know is marked, so that the model
+    is never asked it.
 
     People only: a creature was taught few sentences an action. A step with a way already has its own sentence, and so has one with a
     style the action was taught in; elsewhere the style is let go ("the old man nods" was "gestures while talking like an old person",
@@ -155,8 +177,9 @@ def phrase(steps: list, family: str, taught: dict, embed=None) -> None:
     from .reader_small import ENCODER
     from .reader_small import embed as encode
 
+    everything = offered(taught, recorded)
     for step in steps:
-        known = taught.get(family, {}).get(step.action, {})
+        known = everything.get(family, {}).get(step.action, {})
         if family != "humanoid" or not known or step.way or not step.words:
             continue
         if step.style != "neutral":
@@ -164,9 +187,11 @@ def phrase(steps: list, family: str, taught: dict, embed=None) -> None:
                 continue
             step.style = "neutral"
         plain = known_sentence(family, step.action, step.style, step.direction, step.holding, step.way)
-        found = closest(step.words, step.action, plain, list(known), embed or (lambda texts: encode(texts, ENCODER)), step.holding)
+        gone = plain not in known and plain == known_sentence(family, step.action)          # "lies asleep": looked at, and left out
+        found = closest(step.words, step.action, plain, list(known), embed or (lambda texts: encode(texts, ENCODER)), step.holding, instead=gone)
         if found != plain:
             step.sentence, step.ruled = found, (known[found] or 0.0) >= RULE_READS
+            step.known = found in taught.get(family, {}).get(step.action, {})
 
 
 def _passes(job: tuple) -> tuple:

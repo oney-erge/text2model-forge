@@ -276,6 +276,10 @@ def retarget_window(spec: ArticulationSpec, clip: MotionClip, target: Articulati
     ankle's lowest point differs from the source's by more than 0.03 h (a floating or sunk foot), an
     ankle lifts more than 0.02 h + 35% above the source's lift, or the near-floor ankle speed grows by more
     than 0.25 h/s. Returns ``(None, report)`` on rejection.
+
+    ``by_leg`` is also the hand-over to a person's own body, whose floor need not be at height 0 and whose ankles have their own
+    height above it: an accepted clip then stands on the target's floor as the source stood on its own. Until 24 December a
+    character centred on its hips played every recording half its height up in the air.
     """
     moved, report = retarget(clip, spec, target)
     height = standing_height(target)
@@ -304,6 +308,10 @@ def retarget_window(spec: ArticulationSpec, clip: MotionClip, target: Articulati
         reasons.append(f"ankle lift grows by {lift_gain:.3f} h beyond the source's")
     quality = {"accepted": not reasons, "reasons": reasons, "source": before, "target": after,
                "matched": report["matched"], "target_joints": report["target_joints"]}
+    if by_leg and not reasons:
+        rests = [float(clip_world(s, MotionClip.rest(s))[0, _ankles(s), 2, 3].min()) for s in (spec, target)]
+        own_floor = np.array([0.0, 0.0, rests[1] - rests[0] / standing_height(spec) * height])
+        moved = dataclasses.replace(moved, root_translation=moved.root_translation + own_floor)
     return (None if reasons else moved), quality
 
 

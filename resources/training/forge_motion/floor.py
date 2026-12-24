@@ -17,7 +17,7 @@ from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_
 from text2model_forge.learn.synth.judge import body_scale
 from text2model_forge.learn.synth.rigs import legs
 
-from .check import UNDER_H
+from .check import AIR_H, AIR_S, UNDER_H, _runs, in_the_air
 
 ON_THE_GROUND = {"humanoid", "kaiju", "quadruped", "arthropod", "serpent", "dragon", "bird"}      # a fish and a floating thing have no floor
 EASE = 8                            # frames over which a correction comes and goes on either side (a quarter of a second)
@@ -35,6 +35,27 @@ def _eased(need: np.ndarray, ease: int = EASE) -> np.ndarray:
     top = np.lib.stride_tricks.sliding_window_view(wide, 2 * ease + 1).max(axis=1)
     weights = np.hanning(2 * ease + 3)[1:-1]
     return np.convolve(top, weights / weights.sum(), mode="valid")
+
+
+def down_to_the_floor(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -> MotionClip:
+    """A body that hangs in the air (``check``: over ``AIR_H`` for longer than any jump lasts) let down until its lowest joint is on the
+    floor. A clip that only hovers a little is left alone: its feet slide once they touch (24 December)."""
+    most = AIR_S.get(action, AIR_S[None])
+    if spec.family not in ON_THE_GROUND or most is None or clip.frames < 2:
+        return clip
+    gap = in_the_air(spec, clip_world(spec, clip)[..., 2, 3]) * (standing_height(spec) or 1.0)
+    hangs = np.zeros(clip.frames)
+    for start, end in _runs(gap > LEFT_H * (standing_height(spec) or 1.0)):
+        if any((stop - at) / clip.fps > most for at, stop in _runs(gap[start:end] > AIR_H * (standing_height(spec) or 1.0))):
+            hangs[start:end] = gap[start:end]
+    if hangs.max() <= 0.0:
+        return clip
+    # The gap closes by itself at both ends, where the body comes down, so it is taken out as it is, only its corners rounded.
+    weights = np.hanning(EASE + 3)[1:-1]
+    travel = clip.root_translation.copy()
+    travel[:, 2] -= np.minimum(np.convolve(np.pad(hangs, len(weights) // 2, mode="edge"), weights / weights.sum(), mode="valid"), gap.clip(0.0))
+    return MotionClip(fps=clip.fps, joint_ids=clip.joint_ids, rotations=clip.rotations, root_translation=travel, translations=clip.translations,
+                      name=clip.name, source=clip.source, licence=clip.licence)
 
 
 def _parts(spec: ArticulationSpec) -> tuple[list[int], dict[int, list[int]]]:

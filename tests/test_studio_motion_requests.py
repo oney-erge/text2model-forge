@@ -96,7 +96,7 @@ def _asked(tmp_path, monkeypatch, phrase):
 
 
 def test_a_request_in_the_app_is_asked_in_the_closest_taught_sentence_and_the_cleanest_try_is_taken(tmp_path, monkeypatch):
-    def phrase(steps, family, taught):
+    def phrase(steps, family, taught, recorded=None):
         steps[0].sentence = next(iter(taught[family][steps[0].action]))
 
     record, steps, judged = _asked(tmp_path, monkeypatch, phrase)
@@ -105,7 +105,7 @@ def test_a_request_in_the_app_is_asked_in_the_closest_taught_sentence_and_the_cl
 
 
 def test_without_the_encoder_the_app_asks_the_plain_sentence_and_says_so(tmp_path, monkeypatch):
-    def phrase(steps, family, taught):
+    def phrase(steps, family, taught, recorded=None):
         raise OSError("no such model on this machine")
 
     record, steps, _ = _asked(tmp_path, monkeypatch, phrase)

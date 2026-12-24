@@ -212,14 +212,46 @@ def detect_contacts(spec: ArticulationSpec, clip: MotionClip, effector_ids: list
     return (height - height.min(axis=0, keepdims=True) < height_fraction * body * 3) & (speed < speed_heights * body)
 
 
-def _intervals(flags: np.ndarray, circular: bool) -> list[np.ndarray]:
+def _intervals(flags: np.ndarray, circular: bool, positions: np.ndarray | None = None, far: float = np.inf) -> list[np.ndarray]:
+    """The runs of contact. A loop's last and first run are one stand, but only where the foot is at the same place in both: a walk that
+    travels ends its cycle a stride further on, and the one lock point stretched both legs of the first and last steps out to it
+    (seen in pictures of walks and of our own training rows, 24 December)."""
     frames = np.flatnonzero(flags)
     if not len(frames):
         return []
     pieces = np.split(frames, np.flatnonzero(np.diff(frames) > 1) + 1)
-    if circular and len(pieces) > 1 and flags[0] and flags[-1]:
+    if circular and len(pieces) > 1 and flags[0] and flags[-1] and (
+            positions is None or np.linalg.norm(positions[-1, :2] - positions[0, :2]) <= far):
         pieces = [np.concatenate([pieces[-1], pieces[0]])] + pieces[1:-1]
     return pieces
+
+
+STAY, SLIDE = 0.15, 1.0                      # in leg lengths: how far a standing foot may be from its place, and its speed over a whole stand
+
+
+def _stands(interval: np.ndarray, positions: np.ndarray, far: float, fastest: float) -> list[np.ndarray]:
+    """The parts of one guessed contact in which the foot stays within ``far`` of a place, the longest found first.
+
+    Slow steps are low and slow all through, so several of them read as one contact, and the foot was held in one place while the
+    body walked on: in 591 of 2,640 of T2's tries of people a foot was pulled more than 0.2 body heights away, and people ended
+    standing with both legs aslant (24 December). A part the foot crosses faster than ``fastest`` a frame is a step, not a stand."""
+    kept, todo = [], [np.asarray(interval)]
+    while todo:
+        part = todo.pop()
+        if len(part) < 2:
+            continue
+        at, best, start = positions[part, :2], (0, 0), 0
+        for end in range(len(part)):
+            while np.linalg.norm(at[start:end + 1] - (at[start:end + 1].min(axis=0) + at[start:end + 1].max(axis=0)) / 2, axis=1).max() > far:
+                start += 1
+            if end + 1 - start > best[1] - best[0]:
+                best = (start, end + 1)
+        a, b = best
+        if np.ptp(at[a:b], axis=0).max() <= fastest * (b - a):
+            kept.append(part[a:b])
+        if (a, b) != (0, len(part)):
+            todo += [part[:a], part[b:]]
+    return sorted(kept, key=lambda part: int(part[0]))
 
 
 def _standing(intervals: list[np.ndarray], positions: np.ndarray, fastest: float, max_blend_frames: int) -> list[np.ndarray]:
@@ -301,10 +333,11 @@ def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[
     ``max_blend_frames``, and at most half the swing to the foot's next or previous contact). A slow walk with a long
     stance ended its plant with the foot 0.2 body heights behind its animated place and snapped it back in 3 frames
     (board review, 9 December: walk_cautious). A plant whose entry or release does not fit into the swing beside it
-    is shortened first (``_standing``), and the clip's ``contacts`` are the frames each foot is held in. A plant does
+    is shortened first (``_standing``), a guessed contact is held only where the foot stays (``_stands``), and the clip's ``contacts`` are the frames each foot is held in. A plant does
     not stretch the leg further than the animation does (``_within_reach``).
     """
-    if contacts is None:
+    guessed = contacts is None
+    if guessed:
         contacts = detect_contacts(spec, clip, effector_ids)
     contacts = np.asarray(contacts, dtype=bool)
     index = {j.joint_id: i for i, j in enumerate(spec.joints)}
@@ -326,7 +359,10 @@ def plant_contacts(clip: MotionClip, spec: ArticulationSpec, effector_ids: list[
         targets = positions.copy()
         weights = np.zeros(result.frames)
         # A release may run at twice the eased speed when the swing is short, never faster: see _standing.
-        intervals = _standing(_intervals(contacts[:, e], loop), positions, 2.0 * per_frame, max_blend_frames)
+        intervals = _intervals(contacts[:, e], loop, positions, STAY * leg)
+        if guessed:                                       # told contacts are held as they are told
+            intervals = [part for interval in intervals for part in _stands(interval, positions, STAY * leg, SLIDE * leg / clip.fps)]
+        intervals = _standing(intervals, positions, 2.0 * per_frame, max_blend_frames)
         held[:, e] = False
         for interval in intervals:
             held[interval, e] = True

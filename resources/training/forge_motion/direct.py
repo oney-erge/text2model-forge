@@ -16,6 +16,8 @@ import re
 import time
 import urllib.request
 from dataclasses import dataclass, field, replace
+from functools import partial
+from itertools import islice
 from pathlib import Path
 from typing import Any, Callable
 
@@ -31,7 +33,7 @@ from text2model_forge.learn.synth.rigs import body_scale
 from .animate import MODEL_TRIES, animate, library_recipes, library_references
 from .splice import LEAD_S, arm_chains, arms_alone, spliced
 from .ways import PHRASES, way_in, way_of_caption
-from .check import soundest
+from .check import check, soundest
 from .deliver import finish_for_delivery, in_place, retime
 from .exam_rules import score
 from .mirror import mirror_clip, partners
@@ -82,6 +84,7 @@ class Step:
     words: str = ""                           # the piece of the request that asked for this step
     sentence: str = ""                        # the taught sentence that says those words, where one is closer than the plain one (said.py)
     ruled: bool = True                        # False where the action's rule fails the sentence's own lessons too (a stagger is no flinch)
+    known: bool = True                        # False where only a recording shows the sentence: the model is not asked it
 
 
 @dataclass
@@ -354,13 +357,13 @@ def captured_rows() -> list[dict]:
 
 
 def arm_part(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.random.Generator, on_rig: dict, sample=None,
-             critic=None, captured: bool = True) -> tuple[MotionClip | None, dict]:
+             critic=None, captured: bool = True, recorded=None) -> tuple[MotionClip | None, dict]:
     """The clip whose arms do ``step.meanwhile``, trimmed to the action, and where it came from; None with the reason where no source's
     arms show the action on a still body (a sword swing lives in the trunk) or the body has no arms."""
     if not arm_chains(spec):
         return None, {"why": "the body has no arms"}
     for option in candidates(spec, Step(step.meanwhile, 1, step.holding, step.style), references=references, rng=rng, on_rig=on_rig,
-                             sample=sample, critic=critic, captured=captured):
+                             sample=sample, critic=critic, captured=captured, recorded=recorded):
         part = active_part(spec, option.clip)
         if score(spec, spec.family, step.meanwhile, arms_alone(spec, part))["pass"] is not False:      # passes, or no rule reads the action
             return part, {"source": option.how.get("source")}
@@ -383,9 +386,20 @@ def end_pose_cost(spec: ArticulationSpec, before: MotionClip | None, part: Motio
 
 
 def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.random.Generator, on_rig: dict, sample=None,
-               per_source: int = 3, critic=None, captured: bool = True) -> list[Candidate]:
-    """Clips that pass the step's rule (or the generator's checks where no rule reads the action), from every source."""
+               per_source: int = 3, critic=None, captured: bool = True, recorded=None) -> list[Candidate]:
+    """Clips that pass the step's rule (or the generator's checks where no rule reads the action), from every source.
+
+    ``recorded(spec, action, sentence)``: a bundle's recordings (``Recordings.on``). A detail that one of them shows is taken from
+    there: the model shows few of them, and nothing here can tell whether it did. A plain action is the model's, unless none of its
+    tries came out without a fault."""
     family, out = spec.family, []
+    plain = known_sentence(family, step.action, step.style, step.direction, step.holding, step.way)
+    from_recordings = lambda: ([] if recorded is None or family != "humanoid" else      # noqa: E731
+                               [Candidate(clip, how) for clip, how in islice(recorded(spec, step.action, step.sentence or plain), per_source)])
+    if (step.sentence or plain) != known_sentence(family, step.action):
+        shown = from_recordings()
+        if shown:
+            return shown
     rule_ok = lambda clip: score(spec, family, step.action, clip)["pass"] is not False      # noqa: E731
     # A rule is written for the plain action (an upright walk); a sneaking or limping one is held to the generator's checks.
     library_ok = rule_ok if step.style == "neutral" else (lambda clip: True)
@@ -438,8 +452,7 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
                     break
     if sample is not None:
         ask, sample = sample, lambda spec, sentence, seed: as_asked(family, step.action, ask(spec, sentence, seed))
-        plain = known_sentence(family, step.action, step.style, step.direction, step.holding, step.way)
-        for sentence, ruled in ([(step.sentence, step.ruled)] if step.sentence else []) + [(plain, True)]:
+        for sentence, ruled in ([(step.sentence, step.ruled)] if step.sentence and step.known else []) + [(plain, True)]:
             got = animate(spec, family, step.action, sentence, sample=sample, ruled=ruled,
                           seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False,
                           judge=critic or soundest)                   # the try with the fewest measured faults, not the first
@@ -447,9 +460,16 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
                 continue                                              # no try of the closer sentence passed: the plain one is asked
             # Until 24 December a clip no rule could read was thrown away here, so a bundle made no nod, throw, dodge or block at all.
             shown = {"way_shown": "asked"} if step.way or sentence == step.sentence else {}      # asked of the model, not checked by a rule
+            if check(spec, got["clip"], step.action)["faults"]:
+                instead = from_recordings()
+                if instead:
+                    out += instead
+                    break
             out.append(Candidate(got["clip"], {"source": "model", "seed": got.get("seed"), "sentence": sentence, "checked": bool(got.get("checked")),
                                                 "credit": "Text2Model Forge T2", **shown}, 0.1 if got.get("checked") else UNCHECKED_PENALTY))
             break
+    if not any(option.how["source"] in ("model", "recording") for option in out):
+        out += from_recordings()
     if step.way or step.sentence:
         for option in out:
             if not option.how.get("way_shown"):
@@ -603,26 +623,30 @@ def roughness(spec: ArticulationSpec, before: MotionClip | None, part: MotionCli
 
 
 def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references: dict | None = None, seed: int = 0,
-           critic=None, captured: bool = True) -> dict[str, Any]:
+           critic=None, captured: bool = True, recordings=None) -> dict[str, Any]:
     """The joined clip and what happened at each step. ``sample(spec, sentence, seed)`` is the trained model. For each step every
     source offers clips that pass the step's rule, and the one that continues best from where the last step ended is taken.
-    ``captured`` False leaves out the stored captures: a person who has only the model's bundle has none of them."""
+    ``captured`` False leaves out the stored captures: a person who has only the model's bundle has none of them. ``recordings``
+    (``recordings.Recordings``) are the few that a bundle brings along."""
     family = spec.family
     references = references if references is not None else library_references(family)
     rng = np.random.default_rng(seed)
+    recorded = partial(recordings.on, seed=max(seed, 1)) if recordings is not None else None
     parts, record, on_rig = [], [], {}
     for step in steps:
         options, arm, arm_how, asked_times = [], None, {}, step.times
         if step.meanwhile:
-            arm, arm_how = arm_part(spec, step, references=references, rng=rng, on_rig=on_rig, sample=sample, critic=critic, captured=captured)
+            arm, arm_how = arm_part(spec, step, references=references, rng=rng, on_rig=on_rig, sample=sample, critic=critic, captured=captured,
+                                    recorded=recorded)
             if arm is not None and step.action in LOOPS:          # the repeating action runs as long as the arm needs
                 need = math.ceil((arm.frames / arm.fps + 2 * LEAD_S) / LOOP_S.get(step.action, 2.0))
                 step = replace(step, times=max(step.times, need))
         for action, extra in ((step.action, 0.0), (STAND_IN.get(step.action), STAND_IN_PENALTY)):
             if action:                       # the stand-in competes: a clean death beats a fall that spins as it drops
-                said = {"sentence": step.sentence, "ruled": step.ruled} if action == step.action else {}
+                said = {"sentence": step.sentence, "ruled": step.ruled, "known": step.known} if action == step.action else {}
                 for option in candidates(spec, Step(action, step.times, step.holding, step.style, step.direction, way=step.way, **said),
-                                         references=references, rng=rng, on_rig=on_rig, sample=sample, critic=critic, captured=captured):
+                                         references=references, rng=rng, on_rig=on_rig, sample=sample, critic=critic, captured=captured,
+                                         recorded=recorded):
                     option.penalty += extra
                     option.how["shows"] = action
                     option = the_way_asked(spec, step, option)

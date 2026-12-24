@@ -8,9 +8,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
 
 from forge_motion import deliver, floor  # noqa: E402
-from forge_motion.check import check  # noqa: E402
-from forge_motion.floor import above_the_floor  # noqa: E402
-from text2model_forge.articulation.motion import MotionClip, clip_world, rest_world, standing_height  # noqa: E402
+from forge_motion.check import check, in_the_air  # noqa: E402
+from forge_motion.floor import above_the_floor, down_to_the_floor  # noqa: E402
+from text2model_forge.articulation.ik import plant_contacts  # noqa: E402
+from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, clip_world, rest_world, standing_height  # noqa: E402
 from text2model_forge.learn.synth.judge import body_scale  # noqa: E402
 from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
 
@@ -123,3 +124,77 @@ def test_delivery_keeps_the_toes_out_of_the_floor(monkeypatch, action, kept):
     monkeypatch.setattr(floor, "above_the_floor", lambda spec, clip: seen.append(1) or clip)
     deliver.finish_for_delivery(SPEC, action, _clip({}))
     assert bool(seen) is kept
+
+
+def _held_up(spec, by: float, start: int, end: int, frames: int = 90) -> MotionClip:
+    """A standing person who is ``by`` body heights up in the air from ``start`` to ``end``, with half a second on either side to get there."""
+    clip = MotionClip.rest(spec, frames)
+    clip.fps = 30.0
+    t = np.arange(frames)
+    clip.root_translation[:, 2] = by * standing_height(spec) * np.clip(np.minimum((t - start) / 6 + 1, (end - t) / 6 + 1), 0, 1)
+    return clip
+
+
+def test_a_body_that_hangs_in_the_air_is_named_and_let_down_and_a_jump_is_left_alone():
+    spec = make_rig("humanoid", seed=4)
+    named = lambda clip, action=None: [f["fault"] for f in check(spec, clip, action)["faults"] if f["fault"] == "hangs in the air"]      # noqa: E731
+    over = lambda clip: in_the_air(spec, clip_world(spec, clip)[..., 2, 3])      # noqa: E731
+    hangs, leap, hovers = _held_up(spec, 0.5, 30, 48), _held_up(spec, 0.5, 42, 45), _held_up(spec, 0.06, 20, 70)
+    assert named(hangs) == ["hangs in the air"] and not named(leap) and not named(hovers)
+    assert not named(hangs, "climb") and not named(hangs, "jump") and named(_held_up(spec, 0.5, 20, 60), "jump")
+    down = down_to_the_floor(spec, hangs)
+    assert not named(down) and -0.005 < over(down).min() and over(down).max() < 0.1
+    assert np.abs(np.diff(down.root_translation[:, 2])).max() < 0.1 * standing_height(spec)
+    for clip, action in ((leap, None), (hovers, None), (hangs, "climb"), (hangs, "jump")):
+        assert down_to_the_floor(spec, clip, action) is clip
+
+
+def test_a_recording_stands_on_the_floor_of_a_body_that_is_centred_on_its_hips():
+    from forge_motion.manifest import retarget_window
+
+    source, target = make_rig("humanoid", seed=3), make_rig("humanoid", seed=8)
+    root = next(joint for joint in target.joints if joint.parent_id is None)
+    sunk = target.model_copy(update={"joints": [j.model_copy(update={"translation": (j.translation[0], j.translation[1], j.translation[2] - 0.7)}) if j is root else j
+                                                for j in target.joints]})
+    clip = MotionClip.rest(source, 60)
+    clip.fps = 30.0
+    for body in (target, sunk):
+        moved, report = retarget_window(source, clip, body, by_leg=True)
+        assert moved is not None, report["reasons"]
+        assert np.abs(in_the_air(body, clip_world(body, moved)[..., 2, 3])).max() < 0.01
+
+
+def _travels(spec, distance: float, frames: int = 90) -> MotionClip:
+    """One pose carried forward: every joint moves with the root."""
+    turns = np.tile([0.0, 0.0, 0.0, 1.0], (frames, len(spec.joints), 1))
+    for part, angle in (("calf_r", 45), ("thigh_r", -25)):                     # slack in the leg, or nothing could be pulled
+        joint = spec.joint(part)
+        turns[:, spec.joints.index(joint)] = axis_angle_to_quat(np.asarray(joint.axis, float)[None], np.radians([float(angle)]))
+    path = np.zeros((frames, 3))
+    path[:, 0] = np.linspace(0.0, distance, frames)
+    return MotionClip(fps=30.0, joint_ids=[j.joint_id for j in spec.joints], rotations=turns, root_translation=path)
+
+
+def _pulled(spec, clip, planted) -> float:
+    foot = [j.joint_id for j in spec.joints].index("foot_r")
+    return float(np.linalg.norm((clip_world(spec, planted) - clip_world(spec, clip))[:, foot, :2, 3], axis=1).max())
+
+
+def test_a_foot_that_goes_along_slowly_is_not_held_in_one_place():
+    """Low and slow all the way reads as one contact. It was held where its middle was, and the body walked away from it."""
+    spec = make_rig("humanoid", seed=4)
+    high = body_scale(spec)
+    clip = _travels(spec, 0.6 * high)
+    assert _pulled(spec, clip, plant_contacts(clip, spec, ["foot_r"], loop=False)) < 0.1 * high
+    told = plant_contacts(clip, spec, ["foot_r"], np.ones((clip.frames, 1), bool), loop=False)
+    assert _pulled(spec, clip, told) > 0.2 * high                      # what is told is held as told
+
+
+def test_the_two_ends_of_a_walk_that_goes_somewhere_are_not_one_stand():
+    """A loop's last and first contact were one, held at one point: a walk stretched both legs out at its ends."""
+    spec = make_rig("humanoid", seed=4)
+    high = body_scale(spec)
+    clip = _travels(spec, 0.3 * high)
+    contacts = np.zeros((clip.frames, 1), bool)
+    contacts[:12] = contacts[-12:] = True
+    assert _pulled(spec, clip, plant_contacts(clip, spec, ["foot_r"], contacts, loop=True)) < 0.05 * high

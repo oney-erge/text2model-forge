@@ -28,7 +28,10 @@ MODEL_FIELDS = ("dim", "depth", "heads", "v2", "paired_props", "styles", "action
                 "parameters", "manifest_sha256", "licence")
 
 
-def export_bundle(run: Path, out: Path, reader: Path | None = None, not_taught: Path | None = None) -> dict:
+def export_bundle(run: Path, out: Path, reader: Path | None = None, not_taught: Path | None = None, taught: Path | None = None,
+                  recordings: Path | None = None) -> dict:
+    """``taught``: the list of sentences the model is asked, where an exam has cut it to the ones the model shows (else every sentence
+    of the cache, ``said.lessons``). ``recordings``: the file of ``recordings_build``."""
     import torch
     from safetensors.torch import save_file
 
@@ -59,9 +62,13 @@ def export_bundle(run: Path, out: Path, reader: Path | None = None, not_taught: 
         if own:
             shutil.copytree(Path(folder) / "encoder", place / "encoder")
         (place / "reader.json").write_text(json.dumps({k: v for k, v in saved.items() if k != "head"} | {"encoder": "encoder" if own else SENTENCES}, indent=1), encoding="utf-8")
+    from .recordings import FILE
     from .said import lessons
 
-    (out / "taught.json").write_text(json.dumps(lessons(Path(meta["cache"])), indent=1) + "\n", encoding="utf-8")
+    known = lessons(Path(meta["cache"])) if taught is None else json.loads(taught.read_text(encoding="utf-8"))
+    (out / "taught.json").write_text(json.dumps(known, indent=1) + "\n", encoding="utf-8")
+    if recordings is not None:
+        shutil.copyfile(recordings, out / FILE)
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     return config
 
@@ -87,12 +94,16 @@ class Sampler:
         self.device = device
         self.text_cache: dict = {}
         self._reader = self._other = None
+        from .recordings import Recordings
+        from .said import offered
+
+        self.recordings = Recordings.beside(bundle)
         self.taught = json.loads((bundle / "taught.json").read_text(encoding="utf-8")) if (bundle / "taught.json").exists() else {}
         if (bundle / "reader/reader.json").exists():
             from .reader_small import SmallReader
 
             self._reader = SmallReader.load(bundle / "reader")
-            self._reader.taught = self.taught
+            self._reader.taught = offered(self.taught, self.recordings.sentences() if self.recordings else None)
             if (bundle / "reader/not-taught/reader.json").exists():
                 self._other = SmallReader.load(bundle / "reader/not-taught")
 
@@ -102,7 +113,8 @@ class Sampler:
         return sample_clips(self.model, self.config, self.stats, requests, source="forge-t2", frames=self.config["window"],
                             cfg=cfg, device=self.device, text_cache=self.text_cache)
 
-    def direct(self, spec: ArticulationSpec, prompt: str, *, seed: int = 1, reader_model: str | None = None, action: str | None = None) -> dict:
+    def direct(self, spec: ArticulationSpec, prompt: str, *, seed: int = 1, reader_model: str | None = None, action: str | None = None,
+               recordings: bool = True) -> dict:
         """A request in everyday words, with several actions if it names them: read, each action sampled and checked, joined.
 
         ``reader_model``: a language model in Ollama reads the request in place of the bundle's small reader. On the 50 reserved
@@ -110,7 +122,9 @@ class Sampler:
         every request whose action was named got a passing clip (23 December).
 
         ``action``: the one action, named by the person; the words still say how (24 December: a named action was asked in the raw
-        words, which the model answers less often than a sentence it was taught). ``seed``: another number, another eight tries."""
+        words, which the model answers less often than a sentence it was taught). ``seed``: another number, another eight tries.
+
+        ``recordings`` False: the model alone, without the bundle's recordings (they need a credit, ``credits`` in the result)."""
         import functools
 
         from . import direct as D
@@ -129,10 +143,11 @@ class Sampler:
         else:
             ask = functools.partial(D.ask_ollama, model=reader_model) if reader_model else self._reader.ask
             steps = D.read_request(prompt, spec.family, ask=ask)
-        if getattr(self, "taught", None):
+        taken = getattr(self, "recordings", None) if recordings else None
+        if getattr(self, "taught", None) or taken is not None:
             from .said import phrase
 
-            phrase(steps, spec.family, self.taught)
+            phrase(steps, spec.family, self.taught, recorded=taken.sentences() if taken is not None else None)
         made: dict = {}
 
         def sample(spec, sentence, number, *_, **__):
@@ -143,7 +158,7 @@ class Sampler:
                 made.update({(sentence, k): clip for k, clip in zip(numbers, clips)})
             return made[key]
 
-        result = D.direct(spec, steps, sample=sample, references={}, seed=seed, captured=False)
+        result = D.direct(spec, steps, sample=sample, references={}, seed=seed, captured=False, recordings=taken)
         if not action and getattr(self, "_other", None) is not None and self._other.not_taught(spec.family, prompt):
             nearest = ", ".join(step.action for step in steps) or "none"
             result["not_taught"] = f'"{prompt}" does not read as an action this model was taught. The nearest taught action is: {nearest}.'
@@ -262,6 +277,8 @@ def main() -> None:
     export.add_argument("--out", type=Path, required=True)
     export.add_argument("--calibration", type=Path, help="for T3: a JSON file with the score above which a clip counts as damaged")
     export.add_argument("--reader", type=Path, help="a trained small reader to put in the bundle")
+    export.add_argument("--taught", type=Path, help="the sentences to ask the model, as taught.json has them (default: every sentence of its cache)")
+    export.add_argument("--recordings", type=Path, help="recordings.npz of forge_motion.recordings_build")
     export.add_argument("--not-taught", type=Path, help="a reader trained with a class for untaught actions: the bundle then says when a request is none it knows")
     sample = sub.add_parser("sample", help="animate a character from a sentence")
     sample.add_argument("--model", type=Path, required=True, help="the bundle")
@@ -274,6 +291,7 @@ def main() -> None:
     sample.add_argument("--seed", type=int, default=1)
     sample.add_argument("--out", type=Path, required=True, help="where to write: .glb, .bvh or .npz")
     sample.add_argument("--device", default="cpu")
+    sample.add_argument("--no-recordings", action="store_true", help="the model alone: do not use the bundle's recordings for what it does not show")
     sample.add_argument("--raw", action="store_true", help="the model's first answer to the sentence as it stands, unread and unchecked")
     checks = sub.add_parser("check", help="measure what is wrong with a motion, where and when; needs no model")
     checks.add_argument("--clip", type=Path, required=True, help="an animated .glb or .bvh")
@@ -314,7 +332,7 @@ def main() -> None:
 
             print(json.dumps(export_critic(args.run, args.out, calibration=json.loads(args.calibration.read_text(encoding="utf-8")) if args.calibration else None), indent=2))
             return
-        print(json.dumps(export_bundle(args.run, args.out, args.reader, args.not_taught), indent=2))
+        print(json.dumps(export_bundle(args.run, args.out, args.reader, args.not_taught, args.taught, args.recordings), indent=2))
         return
     from .own_skeleton import load_skeleton
 
@@ -337,7 +355,7 @@ def main() -> None:
         result = {"source": "model", "mode": "raw", "checked": False, "clip": clip}
     else:
         try:
-            result = sampler.direct(spec, args.prompt, seed=args.seed, reader_model=args.reader_model, action=action)
+            result = sampler.direct(spec, args.prompt, seed=args.seed, reader_model=args.reader_model, action=action, recordings=not args.no_recordings)
         except ValueError as error:
             parser.error(str(error))
     clip = result.pop("clip")

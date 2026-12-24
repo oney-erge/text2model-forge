@@ -93,7 +93,7 @@ def test_a_named_action_is_asked_in_a_taught_sentence_and_the_seed_counts(monkey
     sampler.direct(spec, "boot him in the ribs", action="kick", seed=9)
     assert tried == [(direct.known_sentence("humanoid", "kick"), 1), (direct.known_sentence("humanoid", "kick"), 9)]
     sampler.taught = {"humanoid": {"kick": {"A person kicks as if kicking a ball with the right foot.": 1.0}}}
-    monkeypatch.setattr(said, "closest", lambda words, action, plain, taught, embed, holding: taught[0])
+    monkeypatch.setattr(said, "closest", lambda words, action, plain, taught, *_, **how: taught[0])
     sampler.direct(spec, "score the penalty", action="kick")
     assert tried[-1][0].endswith("kicking a ball with the right foot.")
     with pytest.raises(ValueError, match="no action of this body; it has .*kick"):
@@ -170,7 +170,7 @@ def test_the_command_hands_a_named_action_and_the_seed_to_the_director(monkeypat
     asked = []
 
     class SamplerStub:
-        def direct(self, spec, prompt, *, seed, reader_model, action):
+        def direct(self, spec, prompt, *, seed, reader_model, action, recordings):
             asked.append((prompt, seed, action))
             if action == "moonwalk":
                 raise ValueError("'moonwalk' is no action of this body")
@@ -222,7 +222,7 @@ def test_a_request_that_nobody_taught_is_made_as_the_nearest_action_and_the_pers
     portable.main()
     shown = capsys.readouterr()
     assert "note:" in shown.err and "not_taught" in shown.out and json.loads(shown.out)["faults"] == []
-    bundle.direct = lambda spec, prompt, seed=0, reader_model=None, action=None: {"clip": None, "steps": [{"action": "idle", "made": False}],      # no try passes:
+    bundle.direct = lambda spec, prompt, seed=0, reader_model=None, action=None, recordings=True: {"clip": None, "steps": [{"action": "idle", "made": False}],      # no try passes:
                                                                      "not_taught": "not an action this model was taught"}             # both are still said
     with pytest.raises(SystemExit) as stopped:
         portable.main()
