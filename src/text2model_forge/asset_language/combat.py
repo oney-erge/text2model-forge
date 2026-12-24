@@ -8,7 +8,7 @@ Hand positions are in arm lengths from the middle of the shoulders: +X left, +Y 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from math import acos, atan2, cos, hypot, pi, sin
+from math import acos, asin, atan2, cos, hypot, pi, radians, sin
 
 import numpy as np
 
@@ -43,6 +43,11 @@ ONE_HANDED = {"cast", "invoke", "roar", "hit", "stagger"}
 HELD = {"weapon", "offhand", "bow"}
 # Metres from the right hand to the left along the weapon of a plate body. A sword's second hand sits below the first.
 HAFT, HILT = 0.20, -0.15
+# How far a neck turns the head against the shoulders: to a side, back or forward, and over to a shoulder.
+NECK = radians(80), radians(55), radians(35)
+LEVEL = -0.045  # a head that looks straight ahead is held a little up
+# How far a back bends forward in a blow, and how much of the way that is asked for beyond that the hips and the knees go.
+BACK, GIVE = radians(26), 0.4
 
 
 @dataclass(frozen=True)
@@ -66,203 +71,202 @@ STANCES = {
 
 # u, then only the channels that change. Channels missing from a key pass through it.
 # right/left: hand position. aim: weapon direction. turn/lean/roll: torso, radians.
-# nod/look: head. sink/ahead: hips in leg lengths. rf/lf: foot (out, forward, up) in leg lengths.
+# nod/look: where the eyes go, from the way ahead. eyes: how far the head is held at all. sink/ahead: hips in leg lengths. rf/lf: foot (out, forward, up) in leg lengths.
 SCORES = {
     "slash": [
         (0.24, dict(right=(-0.52, 0.52, -0.34), aim=(-0.45, 0.75, -0.55), left=(0.32, -0.28, 0.62), turn=-0.62, lean=-0.06,
-                    sink=0.10, ahead=-0.10, rf=(0.1, -0.32, 0), lf=(0.1, 0.12, 0.10), look=0.4)),
+                    sink=0.10, ahead=-0.10, rf=(0.1, -0.32, 0), lf=(0.1, 0.12, 0.10))),
         (0.34, dict(right=(-0.42, 0.42, 0.45), aim=(-0.30, 0.80, 0.35), turn=-0.10, lean=0.10, ahead=0.16, lf=(0.1, 0.46, 0.04))),
         (0.40, dict(right=(0.02, 0.0, 0.88), aim=(0.15, 0.05, 1.0), left=(0.45, -0.35, 0.10), turn=0.36, lean=0.22, sink=0.20,
-                    ahead=0.34, rf=(0.1, -0.36, 0.0), lf=(0.1, 0.56, 0), look=-0.1)),
+                    ahead=0.34, rf=(0.1, -0.36, 0.0), lf=(0.1, 0.56, 0))),
         (0.50, dict(right=(0.50, -0.42, 0.52), aim=(0.95, -0.35, 0.25), left=(0.50, -0.42, -0.22), turn=0.74, lean=0.24, sink=0.22, ahead=0.36)),
         (0.66, dict(right=(0.42, -0.45, 0.50), aim=(0.85, -0.40, 0.30), turn=0.62, lean=0.18, sink=0.18, ahead=0.30, lf=(0.1, 0.56, 0), rf=(0.1, -0.34, 0))),
     ],
     "chop": [
         (0.28, dict(right=(-0.42, 0.72, -0.20), aim=(-0.15, 0.45, -0.88), left=(0.35, -0.20, 0.60), turn=-0.42, lean=-0.20,
-                    sink=0.02, ahead=-0.12, rf=(0.1, -0.30, 0), lf=(0.1, 0.10, 0.18), nod=-0.12, look=0.25)),
+                    sink=0.02, ahead=-0.12, rf=(0.1, -0.30, 0), lf=(0.1, 0.10, 0.18))),
         (0.37, dict(right=(-0.30, 0.66, 0.52), aim=(-0.05, 0.86, 0.50), turn=-0.02, lean=0.12, ahead=0.18, lf=(0.1, 0.44, 0.05))),
         (0.44, dict(right=(-0.08, -0.22, 0.86), aim=(0.05, -0.22, 0.97), left=(0.48, -0.35, -0.05), turn=0.30, lean=0.42, sink=0.30,
-                    ahead=0.36, rf=(0.1, -0.34, 0), lf=(0.1, 0.56, 0), nod=-0.18, look=-0.1)),
+                    ahead=0.36, rf=(0.1, -0.34, 0), lf=(0.1, 0.56, 0))),
         (0.54, dict(right=(0.02, -0.40, 0.76), aim=(0.10, -0.42, 0.90), turn=0.36, lean=0.46, sink=0.34, ahead=0.36)),
         (0.68, dict(right=(0.0, -0.36, 0.74), aim=(0.10, -0.30, 0.92), turn=0.30, lean=0.36, sink=0.26, ahead=0.32, lf=(0.1, 0.56, 0), rf=(0.1, -0.32, 0))),
     ],
     "smash": [
         (0.30, dict(right=(-0.30, 0.80, -0.06), aim=(-0.10, 0.30, -0.95), turn=-0.34, lean=-0.26, sink=0.0, ahead=-0.14,
-                    rf=(0.16, -0.30, 0), lf=(0.16, 0.12, 0.22), nod=-0.10, look=0.2)),
+                    rf=(0.16, -0.30, 0), lf=(0.16, 0.12, 0.22))),
         (0.39, dict(right=(-0.16, 0.74, 0.50), aim=(0.0, 0.92, 0.38), turn=-0.05, lean=0.10, ahead=0.16, lf=(0.16, 0.44, 0.06))),
         (0.46, dict(right=(-0.10, -0.26, 0.80), aim=(0.02, -0.18, 0.98), turn=0.10, lean=0.48, sink=0.34, ahead=0.34,
-                    rf=(0.16, -0.36, 0), lf=(0.16, 0.56, 0), nod=-0.25, look=0.0)),
+                    rf=(0.16, -0.36, 0), lf=(0.16, 0.56, 0))),
         (0.55, dict(right=(-0.08, -0.44, 0.70), aim=(0.02, -0.40, 0.92), turn=0.14, lean=0.54, sink=0.40, ahead=0.34)),
         (0.70, dict(right=(-0.08, -0.40, 0.70), aim=(0.02, -0.30, 0.95), turn=0.10, lean=0.42, sink=0.30, ahead=0.30, lf=(0.16, 0.56, 0), rf=(0.16, -0.34, 0))),
     ],
     # A diagonal cut with the whole body behind a heavy blade, from over the right shoulder to the left hip.
     "cleave": [
         (0.26, dict(right=(-0.42, 0.42, -0.10), aim=(-0.42, 0.70, -0.58), turn=-0.62, lean=-0.12, sink=0.08, ahead=-0.14,
-                    rf=(0.14, -0.32, 0), lf=(0.14, 0.12, 0.14), look=0.4)),
+                    rf=(0.14, -0.32, 0), lf=(0.14, 0.12, 0.14))),
         (0.35, dict(right=(-0.34, 0.38, 0.46), aim=(-0.30, 0.90, 0.30), turn=-0.15, lean=0.12, ahead=0.18, lf=(0.14, 0.46, 0.04))),
         (0.43, dict(right=(-0.02, -0.06, 0.78), aim=(0.16, 0.0, 0.98), turn=0.34, lean=0.32, sink=0.26, ahead=0.34,
-                    rf=(0.14, -0.38, 0), lf=(0.14, 0.58, 0), look=-0.1)),
-        (0.54, dict(right=(0.26, -0.46, 0.50), aim=(0.82, -0.46, 0.34), turn=0.74, lean=0.36, sink=0.30, ahead=0.36, look=-0.3)),
+                    rf=(0.14, -0.38, 0), lf=(0.14, 0.58, 0))),
+        (0.54, dict(right=(0.26, -0.46, 0.50), aim=(0.82, -0.46, 0.34), turn=0.74, lean=0.36, sink=0.30, ahead=0.36)),
         (0.72, dict(right=(0.16, -0.52, 0.46), aim=(0.72, -0.18, 0.66), turn=0.52, lean=0.26, sink=0.24, ahead=0.30, lf=(0.14, 0.58, 0), rf=(0.14, -0.36, 0))),
     ],
     # A long shaft: draw it back along its own line, then lunge behind the point.
     "skewer": [
         (0.28, dict(right=(-0.46, -0.40, -0.46), aim=(0.16, 0.12, 1.0), turn=-0.62, lean=-0.02, sink=0.18, ahead=-0.18,
-                    rf=(0.1, -0.36, 0), lf=(0.1, 0.12, 0.06), look=0.45)),
+                    rf=(0.1, -0.36, 0), lf=(0.1, 0.12, 0.06))),
         (0.42, dict(right=(-0.14, -0.24, 0.62), aim=(0.05, 0.02, 1.0), turn=0.14, lean=0.28, sink=0.30, ahead=0.46,
-                    rf=(0.1, -0.48, 0), lf=(0.1, 0.72, 0), look=-0.05)),
+                    rf=(0.1, -0.48, 0), lf=(0.1, 0.72, 0))),
         (0.54, dict(right=(-0.16, -0.26, 0.58), turn=0.12, lean=0.27, sink=0.30, ahead=0.46)),
         (0.76, dict(right=(-0.38, -0.46, 0.10), aim=(0.14, 0.24, 0.95), turn=-0.20, lean=0.10, sink=0.18, ahead=0.20, lf=(0.1, 0.62, 0), rf=(0.1, -0.40, 0))),
     ],
     # The point goes up over the shoulder, waits there, and comes down through the target.
     "impale": [
         (0.22, dict(right=(-0.44, 0.20, -0.38), aim=(0.16, 0.10, 0.98), turn=-0.72, lean=-0.14, sink=0.10, ahead=-0.20,
-                    rf=(0.12, -0.36, 0), lf=(0.12, 0.10, 0.10), look=0.5, nod=0.05)),
+                    rf=(0.12, -0.36, 0), lf=(0.12, 0.10, 0.10))),
         (0.44, dict(right=(-0.42, 0.46, -0.40), aim=(0.14, -0.12, 0.98), turn=-0.78, lean=-0.20, sink=0.06, ahead=-0.24, lf=(0.12, 0.16, 0.20))),
         (0.56, dict(right=(-0.08, -0.06, 0.66), aim=(0.04, -0.44, 0.90), turn=0.24, lean=0.46, sink=0.42, ahead=0.48,
-                    rf=(0.12, -0.52, 0), lf=(0.12, 0.76, 0), look=-0.1, nod=-0.15)),
+                    rf=(0.12, -0.52, 0), lf=(0.12, 0.76, 0))),
         (0.70, dict(right=(-0.10, -0.12, 0.62), turn=0.22, lean=0.48, sink=0.45, ahead=0.48)),
         (0.86, dict(right=(-0.36, -0.44, 0.16), aim=(0.14, 0.20, 0.96), turn=-0.12, lean=0.14, sink=0.20, ahead=0.22, lf=(0.12, 0.64, 0), rf=(0.12, -0.42, 0))),
     ],
     # Gather behind the shoulder, then send it forward along the staff with the open hand beside it.
     "cast": [
         (0.26, dict(right=(-0.54, -0.06, -0.10), aim=(-0.16, 0.96, -0.34), left=(0.22, -0.12, 0.42), left_aim=(0.0, 0.5, 0.86), turn=-0.50, lean=-0.10,
-                    sink=0.14, ahead=-0.12, rf=(0.1, -0.30, 0), lf=(0.1, 0.10, 0.06), look=0.4)),
+                    sink=0.14, ahead=-0.12, rf=(0.1, -0.30, 0), lf=(0.1, 0.10, 0.06))),
         (0.46, dict(right=(-0.20, 0.14, 0.76), aim=(0.02, 0.56, 0.84), left=(0.40, 0.20, 0.78), left_aim=(0.0, 0.9, 0.4), turn=0.22, lean=0.22,
-                    sink=0.18, ahead=0.28, rf=(0.1, -0.36, 0), lf=(0.1, 0.54, 0), look=-0.1)),
+                    sink=0.18, ahead=0.28, rf=(0.1, -0.36, 0), lf=(0.1, 0.54, 0))),
         (0.62, dict(right=(-0.22, 0.16, 0.72), aim=(0.02, 0.62, 0.79), left=(0.44, 0.24, 0.72), turn=0.20, lean=0.18, sink=0.18, ahead=0.27)),
         (0.80, dict(right=(-0.48, -0.20, 0.50), aim=(-0.02, 0.94, 0.30), left=(0.44, -0.34, 0.44), turn=0.04, lean=0.06, sink=0.10, ahead=0.14,
                     lf=(0.1, 0.48, 0), rf=(0.1, -0.32, 0))),
     ],
     # Bow over the hands, then rise with both of them to the sky and hold the light there.
     "invoke": [
-        (0.28, dict(right=(-0.28, -0.44, 0.46), aim=(0.06, 0.98, 0.18), left=(0.26, -0.42, 0.46), left_aim=(0.0, 0.8, 0.6), lean=0.26, sink=0.24, nod=0.30)),
+        (0.28, dict(right=(-0.28, -0.44, 0.46), aim=(0.06, 0.98, 0.18), left=(0.26, -0.42, 0.46), left_aim=(0.0, 0.8, 0.6), lean=0.26, sink=0.24, nod=0.25)),
         (0.52, dict(right=(-0.44, 0.78, 0.26), aim=(-0.10, 1.0, 0.02), left=(0.50, 0.80, 0.26), left_aim=(0.15, 0.95, -0.2), lean=-0.18, sink=-0.05,
-                    ahead=0.06, nod=-0.34, rf=(0.14, -0.16, 0), lf=(0.14, 0.20, 0))),
-        (0.72, dict(right=(-0.46, 0.80, 0.24), left=(0.52, 0.82, 0.24), lean=-0.20, sink=-0.06, nod=-0.36)),
+                    ahead=0.06, nod=-0.50, rf=(0.14, -0.16, 0), lf=(0.14, 0.20, 0))),
+        (0.72, dict(right=(-0.46, 0.80, 0.24), left=(0.52, 0.82, 0.24), lean=-0.20, sink=-0.06, nod=-0.54)),
         (0.88, dict(right=(-0.52, 0.0, 0.42), aim=(-0.04, 1.0, 0.06), left=(0.52, -0.20, 0.36), lean=-0.02, sink=0.04, nod=0.0, rf=(0.14, -0.16, 0), lf=(0.14, 0.18, 0))),
     ],
     # Curl in, then throw chest and arms open. Nothing is hit, so the blow is the moment the arms stop.
     "roar": [
-        (0.28, dict(right=(-0.36, -0.46, 0.44), aim=(-0.20, 0.55, 0.80), left=(0.30, -0.40, 0.48), lean=0.36, sink=0.28, nod=0.34, rf=(0.18, -0.14, 0), lf=(0.18, 0.12, 0))),
+        (0.28, dict(right=(-0.36, -0.46, 0.44), aim=(-0.20, 0.55, 0.80), left=(0.30, -0.40, 0.48), lean=0.36, sink=0.28, nod=0.30, rf=(0.18, -0.14, 0), lf=(0.18, 0.12, 0))),
         (0.46, dict(right=(-0.84, 0.20, 0.20), aim=(-0.62, 0.76, 0.12), left=(0.86, 0.14, 0.22), left_aim=(0.6, 0.6, 0.5), lean=-0.26, sink=0.10, ahead=0.12,
-                    nod=-0.44, rf=(0.26, -0.22, 0), lf=(0.26, 0.32, 0))),
-        (0.60, dict(right=(-0.86, 0.12, 0.20), left=(0.88, 0.06, 0.22), lean=-0.22, sink=0.14, nod=-0.38, look=0.12)),
-        (0.74, dict(right=(-0.84, 0.18, 0.20), left=(0.86, 0.12, 0.22), lean=-0.25, sink=0.12, nod=-0.42, look=-0.12)),
-        (0.90, dict(right=(-0.40, -0.40, 0.36), aim=(0.10, 0.80, 0.55), left=(0.46, -0.40, 0.32), lean=0.02, sink=0.10, ahead=0.05, nod=-0.05, look=0.0,
+                    nod=-0.60, rf=(0.26, -0.22, 0), lf=(0.26, 0.32, 0))),
+        (0.60, dict(right=(-0.86, 0.12, 0.20), left=(0.88, 0.06, 0.22), lean=-0.22, sink=0.14, nod=-0.52, look=0.12)),
+        (0.74, dict(right=(-0.84, 0.18, 0.20), left=(0.86, 0.12, 0.22), lean=-0.25, sink=0.12, nod=-0.57, look=-0.12)),
+        (0.90, dict(right=(-0.40, -0.40, 0.36), aim=(0.10, 0.80, 0.55), left=(0.46, -0.40, 0.32), lean=0.02, sink=0.10, ahead=0.05, nod=0.0, look=0.0,
                     rf=(0.16, -0.14, 0), lf=(0.16, 0.16, 0))),
     ],
     # Coil behind the hip, then drive the point forward in one long lunge.
     "thrust": [
         (0.28, dict(right=(-0.50, -0.12, -0.30), aim=(0.04, 0.10, 1.0), left=(0.30, -0.02, 0.66), turn=-0.78, lean=-0.04, sink=0.16, ahead=-0.16,
-                    rf=(0.1, -0.36, 0), lf=(0.1, 0.10, 0.08), look=0.5)),
+                    rf=(0.1, -0.36, 0), lf=(0.1, 0.10, 0.08))),
         (0.42, dict(right=(0.04, 0.06, 1.02), aim=(0.0, 0.02, 1.0), left=(0.50, -0.30, -0.20), turn=0.46, lean=0.30, sink=0.30, ahead=0.44,
-                    rf=(0.1, -0.46, 0), lf=(0.1, 0.70, 0), look=-0.2)),
+                    rf=(0.1, -0.46, 0), lf=(0.1, 0.70, 0))),
         (0.54, dict(right=(0.02, 0.02, 0.98), turn=0.42, lean=0.28, sink=0.30, ahead=0.44)),
         (0.74, dict(right=(-0.28, -0.20, 0.40), aim=(-0.10, 0.45, 0.88), turn=-0.10, lean=0.10, sink=0.18, ahead=0.20, lf=(0.1, 0.62, 0), rf=(0.1, -0.40, 0))),
     ],
     # Shoulder and shield go through the opponent together. The weapon hand stays back for balance.
     "bash": [
         (0.26, dict(guard=0.85, right=(-0.60, -0.10, -0.05), aim=(-0.50, 0.80, -0.20), turn=0.55, lean=0.10, sink=0.26, ahead=-0.20,
-                    rf=(0.14, -0.20, 0), lf=(0.12, 0.16, 0.10), look=-0.35, nod=0.10)),
+                    rf=(0.14, -0.20, 0), lf=(0.12, 0.16, 0.10))),
         (0.40, dict(guard=1.0, right=(-0.62, -0.02, -0.42), aim=(-0.60, 0.70, -0.40), turn=-0.62, lean=0.36, sink=0.24, ahead=0.52,
-                    rf=(0.14, -0.44, 0), lf=(0.1, 0.74, 0), look=0.45, nod=0.05)),
+                    rf=(0.14, -0.44, 0), lf=(0.1, 0.74, 0))),
         (0.52, dict(guard=1.0, turn=-0.66, lean=0.34, sink=0.26, ahead=0.54)),
         (0.74, dict(guard=0.7, right=(-0.55, -0.12, 0.05), turn=-0.30, lean=0.14, sink=0.16, ahead=0.28, rf=(0.14, -0.34, 0), lf=(0.1, 0.60, 0))),
     ],
     # A wide, low cut from far behind one side to far behind the other. The whole body turns through it.
     "sweep": [
-        (0.22, dict(right=(-0.66, 0.10, -0.10), aim=(-0.90, 0.35, -0.30), turn=-0.70, lean=0.10, sink=0.20, ahead=-0.10, rf=(0.2, -0.24, 0), lf=(0.16, 0.10, 0), look=0.5)),
-        (0.36, dict(right=(-0.70, 0.16, -0.36), aim=(-0.78, 0.20, -0.64), turn=-1.0, lean=0.14, sink=0.30, ahead=-0.14, rf=(0.2, -0.28, 0), lf=(0.16, 0.14, 0.10), look=0.7)),
+        (0.22, dict(right=(-0.66, 0.10, -0.10), aim=(-0.90, 0.35, -0.30), turn=-0.70, lean=0.10, sink=0.20, ahead=-0.10, rf=(0.2, -0.24, 0), lf=(0.16, 0.10, 0))),
+        (0.36, dict(right=(-0.70, 0.16, -0.36), aim=(-0.78, 0.20, -0.64), turn=-1.0, lean=0.14, sink=0.30, ahead=-0.14, rf=(0.2, -0.28, 0), lf=(0.16, 0.14, 0.10))),
         (0.44, dict(right=(-0.52, -0.02, 0.50), aim=(-0.72, 0.02, 0.70), turn=-0.35, lean=0.24, sink=0.32, ahead=0.14, lf=(0.18, 0.46, 0.04))),
-        (0.50, dict(right=(-0.04, -0.10, 0.86), aim=(0.05, -0.04, 1.0), turn=0.22, lean=0.30, sink=0.34, ahead=0.28, rf=(0.2, -0.36, 0), lf=(0.18, 0.58, 0), look=0.0)),
-        (0.58, dict(right=(0.56, -0.10, 0.52), aim=(0.92, 0.05, 0.38), turn=0.82, lean=0.26, sink=0.32, ahead=0.30, look=-0.4)),
-        (0.68, dict(right=(0.62, -0.02, 0.20), aim=(0.86, 0.20, -0.46), turn=1.05, lean=0.20, sink=0.28, ahead=0.28, look=-0.6)),
-        (0.82, dict(right=(0.10, -0.30, 0.56), aim=(0.30, 0.60, 0.74), turn=0.45, lean=0.12, sink=0.16, ahead=0.16, lf=(0.18, 0.54, 0), rf=(0.2, -0.32, 0), look=-0.2)),
+        (0.50, dict(right=(-0.04, -0.10, 0.86), aim=(0.05, -0.04, 1.0), turn=0.22, lean=0.30, sink=0.34, ahead=0.28, rf=(0.2, -0.36, 0), lf=(0.18, 0.58, 0))),
+        (0.58, dict(right=(0.56, -0.10, 0.52), aim=(0.92, 0.05, 0.38), turn=0.82, lean=0.26, sink=0.32, ahead=0.30)),
+        (0.68, dict(right=(0.62, -0.02, 0.20), aim=(0.86, 0.20, -0.46), turn=1.05, lean=0.20, sink=0.28, ahead=0.28)),
+        (0.82, dict(right=(0.10, -0.30, 0.56), aim=(0.30, 0.60, 0.74), turn=0.45, lean=0.12, sink=0.16, ahead=0.16, lf=(0.18, 0.54, 0), rf=(0.2, -0.32, 0))),
     ],
     # Rise onto the toes with the weapon overhead, hang there, then drop everything into the ground.
     "slam": [
-        (0.20, dict(right=(-0.34, -0.36, 0.40), aim=(-0.30, 0.30, 0.90), turn=-0.20, lean=0.30, sink=0.30, ahead=-0.04, rf=(0.18, -0.24, 0), lf=(0.18, 0.12, 0), nod=0.10)),
-        (0.38, dict(right=(-0.16, 0.96, 0.06), aim=(-0.05, 0.62, -0.78), turn=-0.24, lean=-0.30, sink=-0.06, ahead=-0.08, rf=(0.18, -0.26, 0.05), lf=(0.18, 0.14, 0.12), nod=-0.25)),
-        (0.47, dict(right=(-0.14, 0.98, 0.02), aim=(-0.04, 0.50, -0.86), turn=-0.26, lean=-0.34, sink=-0.08, ahead=-0.08, lf=(0.18, 0.20, 0.26), nod=-0.28)),
+        (0.20, dict(right=(-0.34, -0.36, 0.40), aim=(-0.30, 0.30, 0.90), turn=-0.20, lean=0.30, sink=0.30, ahead=-0.04, rf=(0.18, -0.24, 0), lf=(0.18, 0.12, 0))),
+        (0.38, dict(right=(-0.16, 0.96, 0.06), aim=(-0.05, 0.62, -0.78), turn=-0.24, lean=-0.30, sink=-0.06, ahead=-0.08, rf=(0.18, -0.26, 0.05), lf=(0.18, 0.14, 0.12))),
+        (0.47, dict(right=(-0.14, 0.98, 0.02), aim=(-0.04, 0.50, -0.86), turn=-0.26, lean=-0.34, sink=-0.08, ahead=-0.08, lf=(0.18, 0.20, 0.26))),
         (0.515, dict(aim=(0.0, 0.95, 0.30))),
-        (0.56, dict(right=(-0.06, -0.46, 0.72), aim=(0.02, -0.52, 0.85), turn=0.10, lean=0.66, sink=0.50, ahead=0.30, rf=(0.2, -0.38, 0), lf=(0.2, 0.50, 0), nod=-0.30)),
-        (0.68, dict(right=(-0.06, -0.50, 0.70), aim=(0.02, -0.56, 0.82), turn=0.10, lean=0.68, sink=0.52, ahead=0.30, nod=-0.30)),
-        (0.84, dict(right=(-0.14, -0.40, 0.58), aim=(-0.05, 0.20, 0.96), turn=0.04, lean=0.36, sink=0.28, ahead=0.18, lf=(0.18, 0.46, 0), rf=(0.18, -0.34, 0), nod=-0.1)),
+        (0.56, dict(right=(-0.06, -0.46, 0.72), aim=(0.02, -0.52, 0.85), turn=0.10, lean=0.66, sink=0.50, ahead=0.30, rf=(0.2, -0.38, 0), lf=(0.2, 0.50, 0))),
+        (0.68, dict(right=(-0.06, -0.50, 0.70), aim=(0.02, -0.56, 0.82), turn=0.10, lean=0.68, sink=0.52, ahead=0.30)),
+        (0.84, dict(right=(-0.14, -0.40, 0.58), aim=(-0.05, 0.20, 0.96), turn=0.04, lean=0.36, sink=0.28, ahead=0.18, lf=(0.18, 0.46, 0), rf=(0.18, -0.34, 0))),
     ],
     # Crouch, spring, and come down behind the blade.
     "leap": [
         (0.20, dict(right=(-0.56, -0.20, -0.20), aim=(-0.50, 0.60, -0.60), left=(0.52, -0.20, 0.10), turn=-0.30, lean=0.42, sink=0.52, ahead=-0.12,
-                    rf=(0.12, -0.22, 0), lf=(0.12, 0.12, 0), nod=-0.30)),
+                    rf=(0.12, -0.22, 0), lf=(0.12, 0.12, 0))),
         (0.40, dict(right=(-0.40, 0.80, -0.10), aim=(-0.20, 0.62, -0.76), left=(0.40, 0.70, 0.10), left_aim=(0.20, 0.62, -0.76), turn=-0.20, lean=-0.10, sink=-0.72, ahead=0.24,
-                    rf=(0.14, -0.22, 0.66), lf=(0.14, 0.40, 0.86), nod=0.10)),
+                    rf=(0.14, -0.22, 0.66), lf=(0.14, 0.40, 0.86))),
         (0.52, dict(right=(-0.30, 0.84, 0.16), aim=(-0.10, 0.80, -0.50), left=(0.30, 0.76, 0.26), left_aim=(0.10, 0.80, -0.50), turn=-0.05, lean=0.10, sink=-0.58, ahead=0.46,
                     rf=(0.14, 0.04, 0.58), lf=(0.14, 0.66, 0.56))),
         (0.62, dict(right=(-0.06, -0.30, 0.86), aim=(0.05, -0.40, 0.92), left=(0.22, -0.26, 0.80), left_aim=(-0.05, -0.40, 0.92), turn=0.14, lean=0.52, sink=0.46, ahead=0.56,
-                    rf=(0.14, 0.10, 0), lf=(0.14, 0.84, 0), nod=-0.30)),
+                    rf=(0.14, 0.10, 0), lf=(0.14, 0.84, 0))),
         (0.74, dict(right=(-0.10, -0.42, 0.72), left=(0.24, -0.38, 0.66), turn=0.14, lean=0.54, sink=0.50, ahead=0.56)),
         (0.88, dict(right=(-0.36, -0.36, 0.40), aim=(-0.20, 0.50, 0.84), left=(0.40, -0.30, 0.40), left_aim=(0.20, 0.50, 0.84), turn=0.0, lean=0.24, sink=0.22, ahead=0.30,
-                    rf=(0.12, 0.02, 0), lf=(0.12, 0.56, 0), nod=-0.1)),
+                    rf=(0.12, 0.02, 0), lf=(0.12, 0.56, 0))),
     ],
     # Two short weapons: the right leads and the left follows through the same opening.
     "flurry": [
         (0.20, dict(right=(-0.58, 0.34, -0.30), aim=(-0.60, 0.55, -0.55), left=(0.42, -0.05, 0.55), left_aim=(0.40, 0.60, 0.65),
-                    turn=-0.60, lean=0.10, sink=0.20, ahead=-0.06, rf=(0.12, -0.34, 0), lf=(0.12, 0.10, 0.12), look=0.4)),
+                    turn=-0.60, lean=0.10, sink=0.20, ahead=-0.06, rf=(0.12, -0.34, 0), lf=(0.12, 0.10, 0.12))),
         (0.36, dict(right=(0.10, 0.0, 0.92), aim=(0.30, 0.0, 0.95), left=(0.62, 0.30, -0.24), left_aim=(0.60, 0.55, -0.55), turn=0.55,
-                    lean=0.32, sink=0.28, ahead=0.40, rf=(0.12, -0.38, 0), lf=(0.12, 0.62, 0), look=-0.3)),
+                    lean=0.32, sink=0.28, ahead=0.40, rf=(0.12, -0.38, 0), lf=(0.12, 0.62, 0))),
         (0.52, dict(right=(0.10, -0.42, 0.34), aim=(0.70, -0.30, 0.50), left=(-0.12, -0.05, 0.92), left_aim=(-0.35, 0.0, 0.93), turn=-0.50,
-                    lean=0.34, sink=0.30, ahead=0.46, look=0.3)),
+                    lean=0.34, sink=0.30, ahead=0.46)),
         (0.68, dict(right=(-0.40, -0.35, 0.36), aim=(-0.20, 0.60, 0.75), left=(-0.05, -0.38, 0.60), left_aim=(-0.60, -0.15, 0.70), turn=-0.30,
                     lean=0.26, sink=0.24, ahead=0.34, lf=(0.12, 0.62, 0), rf=(0.12, -0.34, 0))),
     ],
     "shoot": [
-        (0.16, dict(left=(0.08, 0.08, 0.84), left_aim=(0.0, 1.0, 0.0), right=(0.04, 0.08, 0.55), turn=-0.85, look=0.85, lean=0.0, sink=0.06,
+        (0.16, dict(left=(0.08, 0.08, 0.84), left_aim=(0.0, 1.0, 0.0), right=(0.04, 0.08, 0.55), turn=-0.85, lean=0.0, sink=0.06,
                     rf=(0.1, -0.30, 0.0), lf=(0.0, 0.28, 0.0))),
-        (0.48, dict(left=(0.0, 0.20, 0.99), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.20, 0.10), turn=-1.10, look=1.0, lean=-0.05, sink=0.10,
-                    ahead=0.02, nod=0.02)),
-        (0.60, dict(left=(0.0, 0.20, 1.0), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.20, 0.07), turn=-1.13, look=1.02, lean=-0.06, sink=0.11)),
-        (0.66, dict(left=(0.02, 0.17, 0.98), left_aim=(-0.05, 0.92, 0.38), right=(-0.30, 0.22, -0.24), turn=-1.20, look=1.06, lean=-0.02, ahead=-0.03)),
-        (0.80, dict(left=(0.06, 0.08, 0.94), left_aim=(-0.02, 0.96, 0.25), right=(-0.40, 0.02, -0.10), turn=-1.0, look=0.92, sink=0.08,
+        (0.48, dict(left=(0.0, 0.20, 0.99), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.20, 0.10), turn=-1.10, lean=-0.05, sink=0.10,
+                    ahead=0.02)),
+        (0.60, dict(left=(0.0, 0.20, 1.0), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.20, 0.07), turn=-1.13, lean=-0.06, sink=0.11)),
+        (0.66, dict(left=(0.02, 0.17, 0.98), left_aim=(-0.05, 0.92, 0.38), right=(-0.30, 0.22, -0.24), turn=-1.20, lean=-0.02, ahead=-0.03)),
+        (0.80, dict(left=(0.06, 0.08, 0.94), left_aim=(-0.02, 0.96, 0.25), right=(-0.40, 0.02, -0.10), turn=-1.0, sink=0.08,
                     rf=(0.1, -0.30, 0), lf=(0.0, 0.28, 0))),
     ],
     # The same shot from a lower stance, drawn past the ear and held before it goes.
     "power": [
-        (0.14, dict(left=(0.10, -0.04, 0.80), left_aim=(0.0, 1.0, 0.0), right=(0.04, -0.04, 0.52), turn=-0.80, look=0.80, lean=0.06, sink=0.16,
+        (0.14, dict(left=(0.10, -0.04, 0.80), left_aim=(0.0, 1.0, 0.0), right=(0.04, -0.04, 0.52), turn=-0.80, lean=0.06, sink=0.16,
                     rf=(0.1, -0.42, 0.0), lf=(0.0, 0.34, 0.0))),
-        (0.42, dict(left=(0.0, 0.24, 0.99), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.22, 0.06), turn=-1.14, look=1.04, lean=-0.12, sink=0.26, ahead=-0.06)),
-        (0.68, dict(left=(0.0, 0.24, 1.0), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.22, 0.02), turn=-1.20, look=1.08, lean=-0.15, sink=0.30, ahead=-0.08)),
-        (0.74, dict(left=(0.04, 0.20, 0.96), left_aim=(-0.05, 0.84, 0.54), right=(-0.48, 0.26, -0.40), turn=-1.34, look=1.16, lean=-0.04, sink=0.22, ahead=-0.16)),
-        (0.88, dict(left=(0.08, 0.04, 0.90), left_aim=(-0.02, 0.94, 0.32), right=(-0.44, -0.02, -0.14), turn=-1.0, look=0.92, sink=0.12, ahead=-0.06,
+        (0.42, dict(left=(0.0, 0.24, 0.99), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.22, 0.06), turn=-1.14, lean=-0.12, sink=0.26, ahead=-0.06)),
+        (0.68, dict(left=(0.0, 0.24, 1.0), left_aim=(-0.06, 1.0, 0.0), right=(-0.02, 0.22, 0.02), turn=-1.20, lean=-0.15, sink=0.30, ahead=-0.08)),
+        (0.74, dict(left=(0.04, 0.20, 0.96), left_aim=(-0.05, 0.84, 0.54), right=(-0.48, 0.26, -0.40), turn=-1.34, lean=-0.04, sink=0.22, ahead=-0.16)),
+        (0.88, dict(left=(0.08, 0.04, 0.90), left_aim=(-0.02, 0.94, 0.32), right=(-0.44, -0.02, -0.14), turn=-1.0, sink=0.12, ahead=-0.06,
                     rf=(0.1, -0.40, 0), lf=(0.0, 0.32, 0))),
     ],
     # guard: how far the shield arm has closed in front of the body.
     "block": [
-        (0.30, dict(guard=1.0, right=(-0.55, -0.05, -0.05), aim=(-0.45, 0.85, 0.15), turn=-0.28, lean=0.16, sink=0.22, ahead=0.06,
-                    nod=0.10, look=0.2, rf=(0.14, -0.36, 0), lf=(0.1, 0.30, 0))),
+        (0.30, dict(guard=1.0, right=(-0.55, -0.05, -0.05), aim=(-0.45, 0.85, 0.15), turn=-0.28, lean=0.16, sink=0.22, ahead=0.06, rf=(0.14, -0.36, 0), lf=(0.1, 0.30, 0))),
         (0.42, dict(guard=0.86, turn=-0.22, lean=0.04, sink=0.26, ahead=-0.10)),
         (0.62, dict(guard=1.0, turn=-0.28, lean=0.15, sink=0.20, ahead=0.04, rf=(0.14, -0.36, 0), lf=(0.1, 0.30, 0))),
     ],
     # Without a shield the weapon is held across the body.
     "parry": [
-        (0.30, dict(right=(-0.22, 0.16, 0.60), aim=(0.88, 0.42, 0.22), turn=0.10, lean=0.10, sink=0.20, nod=0.10, rf=(0.14, -0.36, 0), lf=(0.1, 0.30, 0))),
+        (0.30, dict(right=(-0.22, 0.16, 0.60), aim=(0.88, 0.42, 0.22), turn=0.10, lean=0.10, sink=0.20, rf=(0.14, -0.36, 0), lf=(0.1, 0.30, 0))),
         (0.42, dict(right=(-0.22, 0.14, 0.46), lean=-0.04, sink=0.26, ahead=-0.12)),
         (0.62, dict(right=(-0.22, 0.16, 0.58), turn=0.10, lean=0.08, sink=0.18, ahead=0.0, rf=(0.14, -0.36, 0), lf=(0.1, 0.30, 0))),
     ],
     "hit": [
-        (0.20, dict(turn=0.42, lean=-0.34, roll=0.10, sink=0.14, ahead=-0.26, nod=-0.34, look=-0.2, right=(-0.62, -0.15, 0.34), aim=(-0.70, 0.60, 0.25),
+        (0.20, dict(turn=0.42, lean=-0.34, roll=0.10, sink=0.14, ahead=-0.26, eyes=0.0, nod=-0.34, look=-0.2, right=(-0.62, -0.15, 0.34), aim=(-0.70, 0.60, 0.25),
                     left=(0.66, -0.10, 0.30), rf=(0.1, -0.34, 0), lf=(0.1, 0.04, 0.08))),
-        (0.48, dict(turn=0.20, lean=0.12, roll=0.0, sink=0.16, ahead=-0.20, nod=0.18, rf=(0.1, -0.34, 0), lf=(0.1, 0.06, 0))),
+        (0.48, dict(turn=0.20, lean=0.12, roll=0.0, sink=0.16, ahead=-0.20, eyes=0.3, nod=0.18, rf=(0.1, -0.34, 0), lf=(0.1, 0.06, 0))),
     ],
     # The guard is gone: thrown back, two steps to stay up, then swaying until the head clears.
     "stagger": [
-        (0.08, dict(turn=0.55, lean=-0.44, roll=0.14, sink=0.12, ahead=-0.24, nod=-0.45, look=-0.30, right=(-0.78, 0.05, 0.10), aim=(-0.85, 0.50, 0.10),
+        (0.08, dict(turn=0.55, lean=-0.44, roll=0.14, sink=0.12, ahead=-0.24, eyes=0.0, nod=-0.45, look=-0.30, right=(-0.78, 0.05, 0.10), aim=(-0.85, 0.50, 0.10),
                     left=(0.80, 0.10, 0.10), rf=(0.1, -0.44, 0.10), lf=(0.1, 0.02, 0))),
         (0.20, dict(turn=0.20, lean=-0.10, roll=-0.06, sink=0.26, ahead=-0.42, nod=0.20, rf=(0.12, -0.62, 0), lf=(0.12, -0.10, 0.12), right=(-0.70, -0.40, 0.10), aim=(-0.70, 0.10, 0.60),
                     left=(0.70, -0.40, 0.10))),
         (0.32, dict(turn=-0.22, lean=0.34, roll=-0.14, sink=0.30, ahead=-0.46, nod=0.50, look=0.20, rf=(0.14, -0.62, 0), lf=(0.16, -0.22, 0), right=(-0.46, -0.80, 0.24), aim=(-0.30, -0.45, 0.84),
                     left=(0.46, -0.80, 0.20))),
         (0.50, dict(turn=0.14, lean=0.38, roll=0.12, sink=0.28, ahead=-0.42, nod=0.52, look=-0.22, right=(-0.40, -0.84, 0.28), aim=(-0.20, -0.50, 0.84), left=(0.50, -0.80, 0.24))),
-        (0.68, dict(turn=-0.12, lean=0.34, roll=-0.09, sink=0.26, ahead=-0.40, nod=0.44, look=0.18, right=(-0.48, -0.80, 0.28), aim=(-0.30, -0.40, 0.86), left=(0.44, -0.80, 0.26))),
+        (0.68, dict(turn=-0.12, lean=0.34, roll=-0.09, sink=0.26, ahead=-0.40, eyes=0.0, nod=0.44, look=0.18, right=(-0.48, -0.80, 0.28), aim=(-0.30, -0.40, 0.86), left=(0.44, -0.80, 0.26))),
         (0.86, dict(turn=0.06, lean=0.12, roll=0.0, sink=0.14, ahead=-0.24, nod=0.02, look=0.0, rf=(0.12, -0.44, 0), lf=(0.12, -0.06, 0))),
     ],
 }
@@ -630,7 +634,7 @@ def _channels(actor, keys):
     """Collect the keyed values of each channel. Everything starts and ends in the rest pose."""
     right, left = actor.neutral["right"], actor.neutral["left"]
     zero = {"turn": 0.0, "lean": 0.0, "roll": 0.0, "nod": 0.0, "look": 0.0, "sink": 0.0, "ahead": 0.0,
-            "right": right[0], "aim": right[1], "left": left[0], "left_aim": left[1], "guard": 0.0, "rf": (0, 0, 0), "lf": (0, 0, 0)}
+            "right": right[0], "aim": right[1], "left": left[0], "left_aim": left[1], "guard": 0.0, "eyes": 1.0, "rf": (0, 0, 0), "lf": (0, 0, 0)}
     return {
         name: ([0.0, *(u for u, k in keys if name in k), 1.0], [rest, *(k[name] for _, k in keys if name in k), rest])
         for name, rest in zero.items()
@@ -656,6 +660,15 @@ def _swept(actor, name, u):
         if side in now:
             rest = np.asarray(actor.neutral[side][0], float)
             now[side] = rest + (now[side] - rest) * (1 + 0.18 * fury)
+    if "lean" in now:
+        stands = actor.build.lean
+        asked = stands + np.maximum(now["lean"], 0.0)
+        bends = stands + within(asked, BACK) - within(stands, BACK)
+        now["lean"] = np.minimum(now["lean"], bends - stands)
+        # The hips go down and forward for a part of the way that the shoulders now miss.
+        part = GIVE * actor.chest[1] / actor.build.leg
+        now["sink"] = now.get("sink", 0.0) + part * (np.cos(bends) - np.cos(asked))
+        now["ahead"] = now.get("ahead", 0.0) + part * (np.sin(asked) - np.sin(bends))
     return now
 
 
@@ -684,6 +697,20 @@ def _string(pose, actor, nock, loaded):
 
 def body_frame(turn, lean, roll):
     return _r(turn, 1) @ _r(lean, 0) @ _r(roll, 2)
+
+
+def within(angle, most):
+    """An angle a joint can do. Small ones stay as they are and large ones come close to the most, so nothing stops with a jerk."""
+    return angle / (1 + (angle / most) ** 4) ** 0.25
+
+
+def watching(frame, ahead, eyes=1.0):
+    """The head on shoulders that stand like `frame`. Someone in control of himself keeps his eyes where they are, `ahead`,
+    while the trunk turns and bends under them, as far as a neck goes. Without `eyes` the head goes where the trunk takes it."""
+    way = frame.T @ ahead
+    side, over, tilt = atan2(way[0, 2], way[2, 2]), asin(float(np.clip(-way[1, 2], -1, 1))), atan2(way[1, 0], way[1, 1])
+    held = body_frame(*(within(angle, most) for angle, most in zip((side, over, tilt), NECK)))
+    return slerp(quaternion(ahead), quaternion(held), eyes)
 
 
 def _waist(actor, pose, chest, hips):
@@ -717,7 +744,7 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
         lift = np.array([0, 0.018 * (1 - cos(2 * pi * u)), 0])
         targets = {"right": (right[0] + lift, right[1] + (0, 0, 0.05 * breath)), "left": (left[0] + lift, left[1])}
         feet = {s: (0, 0, 0) for _, s in SIDES}
-        nod, look, blend, lean, flap = -0.02 * breath - 0.7 * b.lean, 0.04 * sway, 0.0, 0.0, 0.05 * (1 + breath)
+        nod, look, eyes, blend, lean, flap = -0.02 * breath, 0.04 * sway, 1.0, 0.0, 0.0, 0.05 * (1 + breath)
         body_space = False
         base = True
     elif name == "fall":
@@ -740,7 +767,8 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
             "right": (right[0] + out_u * (np.array([-1.15, -0.68, -0.08]) - right[0]), right[1] + out_u * (np.array([-0.85, 0.5, 0.04]) - right[1])),
             "left": (left[0] + out_u * (np.array([1.15, -0.62, -0.08]) - left[0]), left[1] + out_u * (np.array([0.75, 0.6, 0.04]) - left[1])),
         }
-        nod, look, blend = float(keys["nod"][0]) - 0.7 * b.lean * upright, 0.0, _smooth(u / 0.15)
+        nod, look, blend = float(keys["nod"][0]), 0.0, _smooth(u / 0.15)
+        eyes = 1 - blend
         flap = 0.8 * sin(pi * min(1, u / 0.7)) ** 2
         body_space, base = True, False
         loaded = u < 0.2
@@ -770,7 +798,7 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
             targets = actor.mirrored(targets["right"])
         elif kept or (name in actor.both and "shield" not in actor.shapes and actor.held["left"] is None):
             targets = actor.both_hands(targets["right"], frame, kept and kept.spread)
-        nod, look = get("nod") - 0.7 * b.lean, get("look")
+        nod, look, eyes = get("nod"), get("look"), get("eyes", 1.0)
         blend = _smooth(u / 0.14) * _smooth((1 - u) / 0.2)
         moved = {k: float(now[k][0] - before[k][0]) for k in ("turn", "ahead", "lean") if k in now}
         flap = min(0.8, 0.7 * abs(moved.get("turn", 0)) + 1.6 * max(0, moved.get("ahead", 0)) + 0.4 * abs(moved.get("lean", 0)))
@@ -799,7 +827,7 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
     guarded = {} if base or name == "fall" else now
     out["body", "translation"] = body
     out["body", "rotation"] = quaternion(hips)
-    out["head", "rotation"] = quaternion(_r(look, 1) @ _r(nod - 0.045, 0))
+    out["head", "rotation"] = watching(frame, _r(look, 1) @ _r(nod + LEVEL, 0), eyes)
     for side, s in SIDES:
         foot = np.asarray(feet[s], float) * leg
         splay = s * min(0.5, 1.1 * abs(foot[0]) / leg)
@@ -912,7 +940,7 @@ def _stride(actor, name, u, start, cycles):
         actor.arm(out, side, s, actor.chest + frame.T @ (hand * actor.reach), frame.T @ upright_to(aim), ramp)
     out["body", "translation"] = body
     out["body", "rotation"] = quaternion(hips)
-    out["head", "rotation"] = quaternion(_r(-turn, 1) @ _r(-0.045 - 0.7 * lean, 0))
+    out["head", "rotation"] = watching(frame, _r(LEVEL, 0))
     _cloth(out, actor, b.lean + 0.35 * (lean - b.lean), ramp * (0.85 + 0.12 * sin(4 * pi * phase)))
     if "bow" in actor.ids:
         _string(out, actor, BOW_TIP[1], True)
@@ -938,11 +966,10 @@ def posture(actor, pose, start, roll=0.0):
         feet[side] = hip + thigh @ (0, -b.leg, 0) + shin @ (0, -b.leg, 0)
     body[0] -= 0.35 * roll * b.leg
     body[1] -= actor.slouch + actor.low
-    frame = body_frame(-0.8 * roll, b.lean, roll)
-    frame = _waist(actor, pose, frame, body_frame(0.6 * roll, 0.45 * b.lean, roll))
+    shoulders = body_frame(-0.8 * roll, b.lean, roll)
+    frame = _waist(actor, pose, shoulders, body_frame(0.6 * roll, 0.45 * b.lean, roll))
     pose["body", "translation"] = body
     pose["body", "rotation"] = quaternion(frame)
-    head = matrix(pose["head", "rotation"])
-    pose["head", "rotation"] = quaternion(_r(0.6 * roll, 1) @ _r(-0.7 * b.lean, 0) @ _r(-0.6 * roll, 2) @ head)
+    pose["head", "rotation"] = watching(shoulders, matrix(pose["head", "rotation"]))
     for side, s in SIDES:
         actor.leg(pose, side, s, body, frame, feet[side])

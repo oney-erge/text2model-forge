@@ -2,8 +2,9 @@
 
 `attack hew from high-right to low-left both lunge weight 0.8` says where the weapon starts, where it ends, what the
 feet do and how much force is behind it. Everything else follows from the path: a weapon that starts high on the right
-turns the trunk to the right and leans it back, one that ends in the ground takes the hips down with it. The result is
-an ordinary list of poses for `combat`, in its units, so one description fits a goblin and an ogre.
+turns the trunk to the right and leans it back, one that ends in the ground takes the hips down with it. The head is not
+part of it: `combat` keeps the eyes on the foe. The result is an ordinary list of poses for `combat`, in its units, so one
+description fits a goblin and an ogre.
 """
 
 from __future__ import annotations
@@ -70,30 +71,30 @@ def poses(blow: Blow, both: bool) -> tuple[float, list[tuple[float, dict]]]:
 
     turn = 0.48 * a - 0.14 - 0.10 * point
     gather = dict(right=cocked, aim=behind, turn=turn * force, lean=(-0.06 - 0.20 * up + 0.14 * down) * force, sink=0.12 - 0.12 * up + 0.22 * down,
-                  ahead=-0.12, rf=(0.12, -0.30, 0), lf=(0.12, 0.12, 0.08 + 0.12 * up), nod=-0.10 * up, look=-0.6 * turn)
+                  ahead=-0.12, rf=(0.12, -0.30, 0), lf=(0.12, 0.12, 0.08 + 0.12 * up))
     swung = 0.12 + 0.22 * b * (not point)
     strike = dict(right=struck, aim=at, turn=swung, lean=(0.18 + 0.16 * drop + 0.16 * ground + 0.08 * point) * force,
                   sink=(0.18 + 0.08 * drop + 0.16 * ground + 0.10 * (blow.feet == "lunge")) * force, ahead=reach,
-                  rf=(0.13, rear, 0), lf=(0.13, step, 0), nod=-0.12 - 0.12 * drop, look=-0.1)
+                  rf=(0.13, rear, 0), lf=(0.13, step, 0))
     rising = low > high
     follow = dict(right=end, aim=ends, turn=swung + 0.40 * b * (not point), lean=strike["lean"] * (0.35 if rising else 1.08), sink=strike["sink"] * (0.6 if rising else 1.06),
-                  ahead=reach + 0.02, look=-0.3 * b * (not point))
+                  ahead=reach + 0.02)
     halfway = dict(right=(*_mix(cocked, struck, 0.45)[:2], 0.48), aim=behind if point else _toward(0.8 * behind[0], max(behind[1], 0) + 0.25 * (high != low), 0.40),
                    turn=turn * 0.25, lean=0.10, ahead=0.5 * reach, lf=(0.13, 0.8 * step, 0.05))
     settle = dict(right=(-0.34, -0.42, 0.44), aim=(0.0, 0.55, 0.80), turn=0.4 * follow["turn"], lean=0.4 * strike["lean"], sink=0.5 * strike["sink"], ahead=0.6 * reach,
-                  lf=(0.12, 0.8 * step, 0), rf=(0.12, 0.9 * rear, 0), nod=0.0, look=0.0)
+                  lf=(0.12, 0.8 * step, 0), rf=(0.12, 0.9 * rear, 0))
     if not both:
         # The free hand balances the one that strikes.
         gather["left"], strike["left"], follow["left"] = (0.34, -0.24, 0.60), (0.47, -0.35, 0.02), (0.50, -0.42, -0.18)
 
     keys = [(gathered, gather)]
     if leap:
-        keys = [(0.5 * gathered, dict(right=_mix(cocked, (-0.5, -0.3, -0.1), 0.6), lean=0.40, sink=0.50, ahead=-0.12, rf=(0.12, -0.22, 0), lf=(0.12, 0.12, 0), nod=-0.3)),
-                (gathered, {**gather, "sink": -0.70, "ahead": 0.24, "rf": (0.14, -0.20, 0.64), "lf": (0.14, 0.40, 0.84), "nod": 0.1})]
+        keys = [(0.5 * gathered, dict(right=_mix(cocked, (-0.5, -0.3, -0.1), 0.6), lean=0.40, sink=0.50, ahead=-0.12, rf=(0.12, -0.22, 0), lf=(0.12, 0.12, 0))),
+                (gathered, {**gather, "sink": -0.70, "ahead": 0.24, "rf": (0.14, -0.20, 0.64), "lf": (0.14, 0.40, 0.84)})]
         halfway.update(sink=-0.50, rf=(0.14, 0.02, 0.50), lf=(0.14, 0.70, 0.46), ahead=0.8 * reach)
     if hung:
         # Still rising a little, so the pause is not a stop.
-        keys.append((gathered + hung, {**{k: v for k, v in keys[-1][1].items() if k in ("aim", "sink", "ahead", "rf", "lf", "nod", "look")},
+        keys.append((gathered + hung, {**{k: v for k, v in keys[-1][1].items() if k in ("aim", "sink", "ahead", "rf", "lf")},
                                        "right": tuple(np.add(cocked, (0, 0.03 * up, -0.03))), "turn": gather["turn"] * 1.08, "lean": gather["lean"] * 1.12}))
     keys += [(contact - 0.07, halfway), (contact, strike), (through, follow), (stay, {**follow, "lean": follow["lean"] * 0.96}), ((1 + stay) / 2, settle)]
     return contact, keys

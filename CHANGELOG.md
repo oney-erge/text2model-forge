@@ -156,6 +156,11 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Changed
 
+- **Fighters look at their foe.** The head of an upright figure stays on the way ahead while its trunk turns and bends, as far
+  as a neck goes, and only a hit, a stagger and a fall take it along. `nod` and `look` in an attack written in numbers are
+  measured from the foe and no longer from the trunk: leave them out unless the figure is to look somewhere else. A strike
+  bends the back by at most 26 degrees, and the hips and knees take a part of the rest. Every upright figure moves differently, so
+  its sheets are rendered again at the next build. Drawings and models are kept.
 - `qwen3.5:9b` is the default reviewer (installer, launchers and profiles, through Ollama). Hidden reasoning is off for
   structured calls unless a caller asks for it.
 

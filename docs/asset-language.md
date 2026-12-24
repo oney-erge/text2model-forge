@@ -151,6 +151,8 @@ The weapon chooses the attack unless the program names one after its phase, as i
 | `cast`, `invoke` | weapon | Sends something forward along a staff, or raises both arms to the sky |
 | `roar` | weapon | Throws chest and arms open. Nothing is hit |
 
+The eyes of an upright figure stay on its foe in everything it does by itself. The head turns back against the trunk, as far as a neck goes: 80 degrees to a side and 55 up or down. Only a hit, a stagger and a fall take the head along with the body. The back bends forward by at most 26 degrees in a strike, whatever its numbers and the `temper` ask for. The hips and the knees go down and forward for a part of the rest, so the force of a blow is seen in the legs and the figure does not fold in half.
+
 A figure without a weapon strikes with its hands: claws, fists or paws. It is written `phase claw swing body 0.9 1 "rakes"`, and `flurry` is what it does by itself. All strikes of the table work, and described attacks too. Where a weapon would be held with both hands, each hand strikes on its own side. The wrist follows the arm, so `aim` has no meaning there. With a `shield` the free hand strikes alone. A figure that holds something strikes with that.
 
 A `stance` line changes how the weapon rests between actions: `ready` holds it across the body with both hands, `spear` levels a long shaft past the hip and `staff` stands it upright beside the body. `ready` and `spear` need both hands free, so they do not go with a shield, a bow or an off-hand weapon.
@@ -206,7 +208,8 @@ strike attack poke
 | --- | --- | --- |
 | `right`, `left` | across, up, forward | Where a hand is, in arm lengths from the middle of the chest. Across is negative on the figure's right. |
 | `aim`, `left_aim` | across, up, forward | Where that hand's weapon points |
-| `turn`, `lean`, `roll`, `nod`, `look` | degrees | Trunk and head |
+| `turn`, `lean`, `roll` | degrees | Trunk |
+| `nod`, `look` | degrees | Where the head looks, measured from the way to the foe and not from the trunk. Left out, the eyes stay on him while the trunk turns and bends. A nod is down. |
 | `sink`, `ahead` | leg lengths | How far the hips drop and move forward |
 | `rf`, `lf` | out, forward, up | Right and left foot, in leg lengths |
 | `guard` | 0 to 1 | How closed the shield arm is |

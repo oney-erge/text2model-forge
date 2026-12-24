@@ -589,6 +589,17 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Checked:** the hand is fastest within a few frames of the contact and ahead of the body, the wrists do not turn, two hands never cross. 75 clips with a weapon, 5 bodies and every example of the kit, are the same to the byte as before. Tests: `test_empty_hands_strike_for_themselves`, `test_two_empty_hands_work_together_and_never_cross`, `test_a_hand_that_holds_something_strikes_with_that`.
 - **Still open:** the hand keeps the pose it was sculpted in. Fingers that spread for a blow need [hands that open](#g9-bodies-have-no-hands-that-open-or-hold). `build-reference` refuses a blow without a weapon and says so.
 
+### G59. A figure looked at the ground when it struck
+
+**Status: Closed for upright bodies. Bodies on four legs keep the motion they had.**
+
+- **Seen:** at the size of a game a heavy fighter showed the top of its helmet and a folded back in the frame of the blow. In the attack of a giant in plate the head went from 30 degrees up to 21 down, in its heavy blow from 42 up to 26 down, and 46 to a side. The back bent 46 degrees while the knees were at 98.
+- **Cause:** the head stood on the trunk, and every pose undid a part of the turn by a number of its own. The numbers fitted the trunk they were written for. A described attack, a `temper` and a heavy body each bent the trunk further, and nothing gave that back. Nothing said either how far a back bends.
+- **Done:** the head is held in one place. `watching` turns it to where the eyes go, from the way ahead, and stops smoothly at what a neck can do. All poses in which the head only undid the trunk have lost their numbers, so `nod` and `look` in a program now mean the foe, too. A hit, a stagger and a fall take the head along. A strike bends the back by at most 26 degrees, and the hips go down and forward for 0.4 of the way the shoulders then miss. Code: `watching`, `within` and the end of `_swept` in `combat.py`.
+- **Checked:** ten sculpted figures from a goblin to a giant and four bodies of the kit. In a blow the head stays within 4 degrees of level and moves by at most 4 degrees in a frame, where it moved by up to 17. It also stays within 5 degrees of the way ahead, except where the trunk turns further than a neck can: 12 degrees remain of 46 in a flurry of two daggers, and 11 in the deepest draw of a bow. The back of the giant bends 25 degrees and its knees 109. The frames were looked at side by side with those of before. Tests: `test_whoever_is_in_control_keeps_his_eyes_on_the_foe`, `test_whoever_is_struck_loses_sight_of_the_foe_and_finds_it_again`, `test_the_head_turns_as_far_as_a_neck_goes_and_no_further`, `test_the_force_of_a_blow_is_in_the_hips_and_knees_and_not_in_a_folded_back`.
+- **Left as it is:** a wolf holds its head level in every frame of its walk, and lowers it into a bite on purpose.
+- **Still open:** a sculpted body has one joint for the whole neck, so a long neck would turn at its foot and not along its length. In a heavy blow the feet of a figure of 2.3 metres are 0.4 metres apart, which is narrow from the side.
+
 ### G23. Two tests only passed on one machine
 
 **Status: Closed.**

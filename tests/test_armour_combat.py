@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from text2model_forge.asset_language.biped import SLOTS, preview
-from text2model_forge.asset_language.combat import AIMS, SCORES, _aimed, matrix
+from text2model_forge.asset_language.combat import AIMS, BACK, NECK, SCORES, STRIKES as NAMES, _aimed, body_frame, matrix, watching, within
 from text2model_forge.asset_language.syntax import parse, read
 from text2model_forge.asset_language.timing import _accessor, _unpack_glb
 
@@ -353,6 +353,82 @@ def test_plain_words_become_a_described_attack():
     assert "two" not in str(local.hands)
     local.op = "temper"
     assert apply(changed, ask(changed, "he should move like a drunk giant", local, "fixture")).temper.weight == 0.8
+
+
+def seen(clip, name="head"):
+    """Which way something faces in every frame: degrees down and aside from the way ahead, and degrees it leans forward."""
+    turned = [clip.world(name, f)[:3, :3] for f in range(len(clip.times))]
+    way, up = (np.array([m[:, i] / np.linalg.norm(m[:, i]) for m in turned]) for i in (2, 1))
+    return np.degrees(np.arcsin(-way[:, 1])), np.degrees(np.arctan2(way[:, 0], way[:, 2])), np.degrees(np.arctan2(up[:, 2], up[:, 1]))
+
+
+WATCHFUL = {
+    "knight": [("walk", "body", 2), ("march", "body", 3), ("block", "shield", 0.6), *(("swing", "weapon", 1.0, s) for s in ("slash", "chop", "smash", "cleave", "slam", "leap", "bash", "sweep", "impale", "cast"))],
+    "raider": [("idle", "body", 2), ("run", "body", 2), ("swing", "weapon", 0.6, "flurry"), ("swing", "weapon", 0.9, "thrust")],
+    "ogre": [("idle", "body", 2), ("walk", "body", 3), ("block", "weapon", 0.7), ("swing", "weapon", 1.0, "smash"), ("swing", "weapon", 1.0, "sweep"), ("swing", "weapon", 1.0, "hew")],
+    "ranger": [("run", "body", 2), ("shoot", "bow", 0.9), ("shoot", "bow", 1.3, "power")],
+}
+
+
+@pytest.mark.parametrize("name", WATCHFUL)
+def test_whoever_is_in_control_keeps_his_eyes_on_the_foe(name):
+    source = parse("\n".join([f'asset 1 {name} "A fighter"', *BODY[name], "temper weight 0.8 fury 0.4 crouch 0.2",
+                              *(["attack hew from high-left to ground both step weight 1"] if name == "ogre" else []),
+                              *(f'phase p{i} {a} {t} {s} 1 "{a}"' + (f"\nstrike p{i} {strike[0]}" if strike else "") for i, (a, t, s, *strike) in enumerate(WATCHFUL[name]))]) + "\n")
+    clip = Clip(source)
+    down, aside, _ = seen(clip)
+    # A head held level looks a little up. Only a trunk that turns further than a neck does takes the eyes along.
+    assert np.abs(down).max() < 8 and np.abs(aside).max() < 15
+    turned = np.array([clip.world("head", f)[:3, 2] / np.linalg.norm(clip.world("head", f)[:3, 2]) for f in range(len(clip.times))])
+    assert np.degrees(np.arccos(np.clip((turned[1:] * turned[:-1]).sum(axis=1), -1, 1))).max() < 4
+
+
+def test_whoever_is_struck_loses_sight_of_the_foe_and_finds_it_again():
+    clip = Clip(program("ogre", ("idle", "body", 1), ("hit", "body", 0.5), ("stagger", "body", 1.2), ("idle", "body", 1), ("fall", "body", 1.2)))
+    down = seen(clip)[0]
+    for phase, least in zip(clip.report["intervals"][1:], (20, 45, None, 60)):
+        first, last = clip.at(phase["start_s"]), clip.at(phase["end_s"])
+        if least:
+            assert np.abs(down[first:last]).max() > least, phase["action"]
+        if phase["action"] != "fall":
+            assert abs(down[last]) < 4, phase["action"]
+
+
+def test_the_head_turns_as_far_as_a_neck_goes_and_no_further():
+    ahead = np.eye(3)
+    for turn, lean, roll in ((0.3, 0.2, 0.1), (-0.9, 0.5, 0.0), (0.0, -0.4, 0.2)):
+        chest = body_frame(turn, lean, roll)
+        np.testing.assert_allclose(chest @ matrix(watching(chest, ahead)), ahead, atol=0.12)
+        np.testing.assert_allclose(matrix(watching(chest, ahead, 0.0)), ahead, atol=1e-9)
+    bent = matrix(watching(body_frame(0, 1.4, 0), ahead))
+    assert 0.9 * NECK[1] < np.arcsin(bent[1, 2]) < NECK[1]
+    angles = np.linspace(0, 3, 200)
+    held = within(angles, 1.0)
+    assert np.all(np.diff(held) > 0) and held.max() < 1 and held[20] == pytest.approx(angles[20], rel=0.01) and within(-0.7, 1.0) == -within(0.7, 1.0)
+
+
+@pytest.mark.parametrize("name", ["knight", "ogre"])
+def test_the_force_of_a_blow_is_in_the_hips_and_knees_and_not_in_a_folded_back(name):
+    strikes = [s for s, (action, needs) in NAMES.items() if action == "swing" and needs is None]
+    lines = [f'asset 1 {name} "A fighter"', *BODY[name], "temper weight 1 fury 1", *(f'phase p{i} swing weapon 1 1 "s"\nstrike p{i} {s}' for i, s in enumerate(strikes))]
+    clip = Clip(parse("\n".join(lines) + "\n"))
+    lean, hips = seen(clip, "body")[2], clip.points("body")[:, 1]
+    stands = lean[0]
+    assert lean.max() < stands + np.degrees(BACK)
+    for strike, phase in zip(strikes, clip.report["intervals"]):
+        first, last = clip.at(phase["start_s"]), clip.at(phase["end_s"])
+        assert lean[last] == pytest.approx(stands, abs=0.1), strike
+    # The deepest blow bends the knees the most.
+    slam = clip.report["intervals"][strikes.index("slam")]
+    assert hips[clip.at(slam["start_s"]) : clip.at(slam["end_s"])].min() < 0.8 * hips[0]
+
+
+def test_a_program_can_look_away_from_the_foe():
+    head = LANCER.format(stance="ready", weapon="axe")
+    attack = "attack poke 0.5\nkey poke 0.3 turn -30 lean 20{0}\nkey poke 0.6 turn 20 lean 25{0}\nphase a swing weapon 1 1 \"s\"\nstrike a poke\n"
+    calm, down = (Clip(parse(head + attack.format(words))) for words in ("", " nod 20"))
+    at = calm.at(0.45)
+    assert abs(seen(calm)[0][at]) < 4 and seen(down)[0][at] - seen(calm)[0][at] == pytest.approx(20, abs=1.5)
 
 
 def test_every_joined_action_starts_where_the_last_one_ended():
