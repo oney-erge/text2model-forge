@@ -7,6 +7,23 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**23 December, 18:30: T1's finder passes its deciding test, 11 of 12, and is on by default.**
+
+- **The rule** was written before any of the twelve characters existed: 90% of every held item found, at most 3% of the body taken, ten of twelve must pass. The
+  method was fixed before they were made. The answer key was marked by hand on the geometry (shaded pictures, thin slices through each shield) and hashed
+  before the finder ran; the key of t1t-48, made last, was drawn before its answer was opened.
+- **The result: 11 of 12.** Five with a weapon and a shield (sword and kite shield, trident and round shield, hammer and square shield, spear and shield, sword and
+  small round shield), a curved dagger, a hunting knife, an axe the brief called a mace, a club, a lance and a stone mace: 97 to 100% of the items found, 0 to 2.2%
+  of the body taken. **The miss, t1t-48**: his brief names a tower shield, and the generator drew a scepter as well. The shield is found; the scepter is
+  not asked for, and the rule counts every held thing (71%). Items a brief does not name are the finder's known gap.
+- Four of the twelve were scored on the mesh as generated, because its cleanup refused it (loose pieces). t1t-54 was run twice: the model server answered 500 in the
+  middle of the first run. The finder now asks once more after a server error.
+- **`held_items = "finder"` is the default** (8cc7ee6). Without the segmenter's weights, the vision model or the motion environment the guess is used and the run says
+  so. `scipy`, which the finder needs, was missing from the `motion` extra and is there now (4b41a79).
+- **The release bundle of T2** was exported from `t2-core-0` with the small reader and used from outside: a free 66-bone character it was not made for kicked, walked
+  slowly, and turned and waved, on the processor, 2.5 to 4 minutes a request on a busy PC. The checker found no fault in the kick and the walk, and the pictures show
+  them. The rights of all 27,185 training clips allow commercial use; 70 credit lines are written from them.
+
 **23 December, 18:10: the run on cleaned data does not take the release; eight tries answer 97% of people's requests.**
 
 - **`t2-clean-0`** (cache-clean, otherwise the recipe of `t2-core-0`, 14:47 to 16:46, 2.0 hours, validation loss 0.109). On the 530 requests that its exam and
