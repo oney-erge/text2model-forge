@@ -104,6 +104,12 @@ def test_the_exam_judges_by_rule_keeps_unruled_tries_and_continues_a_stopped_run
     assert set(steps_asked) == {None}                                        # the model's own sampler
     C.run_coverage_exam(tmp_path / "run", seeds=(1, 2), sentences=2, steps=80, only=["warrior"], log=lambda _: None)
     assert steps_asked[-1] == 80 and (tmp_path / f"run/exam/{C.EXAM}-warrior-seeds12-steps80.json").is_file()
+    # A run with other captions is asked the sentences of the run it is compared with (23 December).
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other/index.json").write_text(json.dumps({"window": 4, "clips": [
+        {**clip, "caption": "A person leaps."} if clip["action"] == "jump" else clip for clip in CLIPS]}), encoding="utf-8")
+    C.run_coverage_exam(tmp_path / "run2", seeds=(1, 2), sentences=2, asked_of=tmp_path / "other", log=lambda _: None)
+    assert {prompt for batch in batches[-3:] for prompt, _ in batch if "leaps" in prompt or "jumps" in prompt} == {"A person leaps."}
 
 
 def test_the_creatures_exam_adds_two_bodies_a_family_and_refuses_one_training_holds(tmp_path, monkeypatch) -> None:

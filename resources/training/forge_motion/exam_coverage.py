@@ -149,7 +149,8 @@ def summarise(rows: list[dict], cells: dict[tuple[str, str], dict]) -> dict:
 
 def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: str = "cpu", checkpoint: str | None = None,
                       sentences: int = 4, only: list[str] | None = None, cfg: float = 3.0, steps: int | None = None, creatures: bool = False,
-                      early_cfg: float | None = None, actions: list[str] | None = None, judge: bool = True, log=print) -> dict:
+                      early_cfg: float | None = None, actions: list[str] | None = None, judge: bool = True, asked_of: Path | None = None,
+                      log=print) -> dict:
     from .core_body import sample_clips
     from .train import load_generator
 
@@ -160,7 +161,8 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
     model, meta, stats, path = load_generator(run, checkpoint, device)
     sampler = {"steps": getattr(model, "STEPS", None), "shift": getattr(model, "SHIFT", None), "guided_until": getattr(model, "GUIDED_UNTIL", None)}
     index = json.loads((Path(meta["cache"]) / "index.json").read_text(encoding="utf-8"))
-    cells = training_cells(index)
+    # Two runs are compared on the same sentences: ``asked_of`` is the cache whose commonest captions are asked, where the run's own differ.
+    cells = training_cells(index if asked_of is None else json.loads((Path(asked_of) / "index.json").read_text(encoding="utf-8")))
     specs = {key: ArticulationSpec.model_validate_json(p.read_text(encoding="utf-8")) for key, p in rigs.items()}
     if creatures:
         exam, specs = creature_set(exam, specs, index)
@@ -171,7 +173,7 @@ def run_coverage_exam(run: Path, *, seeds: tuple[int, ...] = (1, 2, 3), device: 
     name = f"{EXAM}{partial}{guided}"
     out, clips = run / "exam" / f"{name}.json", run / "exam" / name
     settings = {"run": run.name, "checkpoint": path.name, "seeds": list(seeds), "rigs": only, "sentences": sentences,
-                "device": device, **({"cfg": cfg} if cfg != 3.0 else {}), **({"early_cfg": early_cfg} if early_cfg is not None else {}), "sampler": sampler if steps is None else {**sampler, "steps": steps}}
+                "device": device, **({"asked_of": Path(asked_of).name} if asked_of is not None else {}), **({"cfg": cfg} if cfg != 3.0 else {}), **({"early_cfg": early_cfg} if early_cfg is not None else {}), "sampler": sampler if steps is None else {**sampler, "steps": steps}}
     rows = []
     if out.exists():
         saved = json.loads(out.read_text(encoding="utf-8"))
@@ -299,6 +301,7 @@ def main() -> None:
     parser.add_argument("--rigs", nargs="+", help="only these frozen rigs")
     parser.add_argument("--cfg", type=float, default=3.0, help="guidance strength of the sampler (3 is the usual)")
     parser.add_argument("--actions", nargs="+", help="only these actions")
+    parser.add_argument("--asked-of", type=Path, metavar="CACHE", help="ask this cache's commonest captions, to compare with the run trained on it")
     parser.add_argument("--early-cfg", type=float, help="guidance strength while the sentence decides the action (the first fifth)")
     parser.add_argument("--steps", type=int, help="sampler steps (default: the model's own, FlowT2.STEPS)")
     args = parser.parse_args()
@@ -307,7 +310,7 @@ def main() -> None:
         return
     run_coverage_exam(args.run, seeds=tuple(args.seeds), device=args.device, checkpoint=args.checkpoint,
                       sentences=args.sentences, only=args.rigs, cfg=args.cfg, steps=args.steps, creatures=args.creatures,
-                      early_cfg=args.early_cfg, actions=args.actions, judge=not args.sample_only)
+                      early_cfg=args.early_cfg, actions=args.actions, judge=not args.sample_only, asked_of=args.asked_of)
 
 
 if __name__ == "__main__":
