@@ -114,6 +114,19 @@ def mirrored_row(clip: dict, file: str) -> dict:
             "props": [{**p, "hand": hands.get(p.get("hand"), p.get("hand"))} for p in clip.get("props", [])]}
 
 
+def with_rights(index: dict, clips: list[dict]) -> dict:
+    """``index`` with the sources of ``clips`` in its rights record, which goes into every model trained on the cache and its credits."""
+    from text2model_forge.learn.sources import weights_licence
+
+    known = index.get("licence", {}).get("sources", {})
+    added = sorted({clip["source_id"] for clip in clips if clip.get("source_id")} - set(known))
+    if not added or not known:
+        return index
+    every = sorted([*known, *added])
+    merged = weights_licence(every)
+    return {**index, "sources": every, "licence": {"use": merged["use"], "sources": {**merged["sources"], **known}}}
+
+
 def copy_with_sentences(cache: Path, out: Path, index: dict, clips: list[dict], sentences: set[str], census: dict, *,
                         device: str = "cpu") -> int:
     """Write ``out`` as ``cache`` with ``clips`` in its index and embeddings for the ``sentences`` it lacks; how many were new.
@@ -123,6 +136,7 @@ def copy_with_sentences(cache: Path, out: Path, index: dict, clips: list[dict], 
     out.mkdir(parents=True, exist_ok=True)
     if (out / "index.json").exists():
         raise ValueError(f"{out} holds a cache already; name a new folder")
+    index = with_rights(index, clips)
     # The pooled vector and the token states of each new sentence.
     with np.load(cache / "captions.npz", allow_pickle=False) as known:
         texts, vectors = [str(t) for t in known["texts"]], known["embeddings"].astype(np.float32)

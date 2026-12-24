@@ -245,3 +245,17 @@ def test_no_wording_of_a_new_window_is_a_question_of_the_exam(tmp_path) -> None:
     (folder / "confirm.json").write_text(json.dumps({"confirm": {"humanoid": {"kick": [asked.upper()]}}}), encoding="utf-8")
     left = event_cache._wordings("A person kicks with the left foot.", "A person kicks.", "kick", event_cache._exam_wordings(tmp_path))
     assert asked not in left and "A person kicks." in left and len(left) == len(said) - said.count(asked)
+
+
+def test_a_new_source_enters_the_rights_record_that_a_model_is_released_with() -> None:
+    """23 December: the karate windows went into a cache whose record, copied from the old one, did not name them."""
+    from forge_motion.mirror import with_rights
+
+    old = {"sources": ["100style"], "licence": {"use": "commercial", "sources": {"100style": "as it was read then"}}, "window": 120}
+    clips = [{"source_id": "100style"}, {"source_id": "kyokushin-karate"}]
+    new = with_rights(old, clips)
+    assert new["sources"] == ["100style", "kyokushin-karate"] and new["licence"]["use"] == "commercial" and new["window"] == 120
+    assert new["licence"]["sources"]["kyokushin-karate"].startswith("CC0") and new["licence"]["sources"]["100style"] == "as it was read then"
+    assert with_rights(old, clips[:1]) is old
+    with pytest.raises(ValueError, match="unregistered"):                                   # nothing enters without a licence that was read
+        with_rights(old, [{"source_id": "found-somewhere"}])
