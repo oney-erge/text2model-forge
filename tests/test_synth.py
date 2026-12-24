@@ -374,6 +374,27 @@ def test_a_plant_does_not_pull_a_bent_leg_straight() -> None:
     assert np.abs(np.diff(bend)).max() > 0.02                      # and it goes on moving with the body
 
 
+def test_a_plant_changes_the_bend_of_a_knee_and_leaves_the_rest_of_its_turn() -> None:
+    """23 December: a sampled knee can be turned off its hinge a little. The solver wrote every planted knee as a pure hinge, so that turn
+    was dropped in the frame a plant took hold and came back in the frame it let go (16 of T2's 330 creature clips held a limb dead
+    still through it, and people's knees were thrown)."""
+    from text2model_forge.articulation.ik import two_bone_ik
+    from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, quat_multiply
+
+    spec, ids, clip = _gliding_leg(20, 0.0)
+    knee = ids.index("calf_r")
+    foot_offset = np.asarray(next(j for j in spec.joints if j.parent_id == "calf_r").translation, float)
+    off = axis_angle_to_quat(foot_offset, np.asarray(np.radians(35.0)))                    # the shin turned about its own length as well
+    rotations = clip.rotations.copy()
+    rotations[:, knee] = quat_multiply(rotations[:, knee], off)
+    posed = MotionClip(fps=30.0, joint_ids=ids, rotations=rotations, root_translation=clip.root_translation)
+    animated = joint_positions(clip_world(spec, posed))
+    solved = two_bone_ik(posed, spec, "foot_r", animated[:, ids.index("foot_r")], np.concatenate([np.zeros(5), np.ones(10), np.zeros(5)]))
+    turned = np.degrees(2 * np.arccos(np.abs((solved.rotations[:, knee] * posed.rotations[:, knee]).sum(-1)).clip(0, 1)))
+    assert turned.max() < 0.5                                                              # asked to stay where it is, the knee stays as posed (35 before)
+    assert np.abs(joint_positions(clip_world(spec, solved)) - animated).max() / body_scale(spec) < 1e-3
+
+
 def _two_way_knee():
     """The gliding leg on a rig whose knee may fold either way, with the animation folding it the other way from frame 15."""
     from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat

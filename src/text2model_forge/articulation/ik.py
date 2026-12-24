@@ -123,9 +123,15 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
         parent_rotation = frame[a, :3, :3]
         middle_bind = bind[b, :3, :3]
         lower_vector = np.linalg.inv(frame[b])[:3, :3] @ (pc - pb)            # effector offset in middle's frame
+        posed = rotations[t, position[middle.joint_id]]
+        posed_bend = _hinge_angle(posed, axis_local) if hinge else 0.0
+        # The middle joint's frame at bend 0. A posed knee may be turned off its hinge as well (a sampled motion, a carried
+        # capture, a frame in which a turn is eased): that part stays as posed and only the bend is solved. Written as a
+        # pure hinge, such a knee was thrown round in the frame a plant took hold (23 December).
+        hinge_frame = frame[b, :3, :3] @ _rotation_matrix(axis_local, -posed_bend) if hinge else parent_rotation @ middle_bind
 
         def reach(angle: float) -> float:
-            rot = parent_rotation @ middle_bind @ _rotation_matrix(axis_local, angle)
+            rot = hinge_frame @ _rotation_matrix(axis_local, angle)
             return float(np.linalg.norm(pb + rot @ lower_vector - pa))
 
         if hinge:
@@ -133,9 +139,8 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
             # at about 40 degrees). Solve reach(angle) = distance exactly: reach^2 = c0 + A cos + B sin. Of the
             # solutions inside the limits, keep the one nearest the posed angle; with none inside, the nearer limit.
             # The previous frame's solution is the reference once there is one (continuity), else the posed angle.
-            posed_bend = _hinge_angle(rotations[t, position[middle.joint_id]], axis_local)
             reference = previous if previous is not None else posed_bend
-            angle = _hinge_for_reach(parent_rotation @ middle_bind, axis_local, lower_vector, pb - pa, distance,
+            angle = _hinge_for_reach(hinge_frame, axis_local, lower_vector, pb - pa, distance,
                                      lower, upper_limit, reference, reach)
             previous = angle
             if w < 1.0:
@@ -143,14 +148,13 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
                 # its own last answer, which after a long plant can be the other way to fold the leg; at the end of the
                 # ease the knee then jumped back to the animation in one frame (strafe and dance clips of T2,
                 # 23 December). Where both are the same answer nothing changes.
-                home = _hinge_for_reach(parent_rotation @ middle_bind, axis_local, lower_vector, pb - pa, distance,
+                home = _hinge_for_reach(hinge_frame, axis_local, lower_vector, pb - pa, distance,
                                         lower, upper_limit, posed_bend, reach)
                 angle = home + w * (angle - home)
         else:
             options = [sign * needed_bend for sign in (1.0, -1.0)]
             angle = min(options, key=lambda value: abs(reach(value) - distance))
-        new_middle_local = middle_bind @ _rotation_matrix(axis_local, angle)
-        new_middle_world = parent_rotation @ new_middle_local
+        new_middle_world = hinge_frame @ _rotation_matrix(axis_local, angle)
         new_c = pb + new_middle_world @ lower_vector
         # Aim the upper joint so the effector lands as close to the target as the bend allows.
         aim = _rotation_between(new_c - pa, target - pa)
@@ -160,7 +164,8 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
         updated[a, :3, :3] = rot_a
         updated[b, :3, :3] = rot_b
         rotations[t, position[upper.joint_id]] = _local_delta(spec, updated, a, rot_a, index, bind)
-        rotations[t, position[middle.joint_id]] = matrix_to_quat(_rotation_matrix(axis_local, angle))
+        turn = axis_angle_to_quat(axis_local / max(float(np.linalg.norm(axis_local)), 1e-12), np.asarray(angle - posed_bend))
+        rotations[t, position[middle.joint_id]] = quat_multiply(posed, turn) if hinge else matrix_to_quat(_rotation_matrix(axis_local, angle))
         if keep_effector_orientation and effector.kind == "revolute" and effector.axis is not None:
             # A hinged effector (a hock) can hold its world angle only about its hinge, blended by the weight, so a
             # fading plant (a body rolling onto its side) never twists it off its axis.
