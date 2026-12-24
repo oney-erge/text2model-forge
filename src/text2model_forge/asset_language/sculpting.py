@@ -41,7 +41,7 @@ from ..workers import WorkerManager
 from . import reviewing
 from .local_construction import _loopback, _NoRedirect
 from .program import Picture, Piece, Program
-from .projected_paint import FITS, look, outline_fit, plain, viewpoint
+from .projected_paint import FITS, look, outline_fit, plain, turned, viewpoint
 
 SIDES = 1  # raise it when the sides of a body would come out differently
 CUTTING = 10  # raise it when a drawing would be cut out differently, so kept drawings are cut again
@@ -645,8 +645,8 @@ def _review(program: Program, chosen: list[Piece], out: Path, settings, *, comfy
 
 def model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict[str, dict]:
     """A model of every part, from its front drawing. One that shows something else is made again from the next seed, a few times
-    at most, as a drawing is. A thin bow came back edge on: a tenth of its outline agreed with the drawing. A model that was kept
-    is judged as well when nobody has yet."""
+    at most, as a drawing is. One that shows the right thing from its edge is turned, see `_upright`. A model that was kept is
+    judged as well when nobody has yet."""
     reports, waiting = {}, pieces
     while waiting:
         made = _model(program, waiting, out, settings, comfy_url=comfy_url, dry_run=dry_run)
@@ -669,11 +669,35 @@ def _misses(program: Program, piece: Piece, out: Path, most: int) -> bool:
     report = _receipt(receipt)
     with Image.open(out / "front.png") as image:
         report["outline_fit"] = round(outline_fit(*_load(out / "mesh.glb"), image), 4)
+        if report["outline_fit"] < FITS and role(piece) == "held":
+            report.update(_upright(out / "mesh.glb", image))
     again = report["outline_fit"] < FITS and len(report.get("misfits", ())) < most
     if again:
         report["misfits"] = [*report.get("misfits", ()), {key: report[key] for key in ("recipe", "outline_fit")} | {"seed": report["parameters"]["seed"]}]
     receipt.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return again
+
+
+def _upright(path: Path, image: Image.Image) -> dict:
+    """Turn something held so that its broad side is its front, when it is what the drawing shows and only stands another way.
+
+    A bow with a shallow curve reads as a deep one that is seen from beside. So the model is a good bow, but edge on, and every
+    seed makes the same one. The drawing stays where it was made from, see `viewpoint`."""
+    import trimesh
+
+    from .embody import _load
+
+    vertices, faces = _load(path)
+    (turn, tilt), fit = viewpoint(vertices, faces, image, wide=True)
+    if fit < FITS:
+        return {}
+    wide, _, deep = np.ptp(vertices, axis=0)
+    quarter = 0 if wide >= deep else 90 if turn > 0 else -90
+    if quarter:
+        mesh = trimesh.load(path, force="mesh", process=False)
+        mesh.vertices = turned(np.asarray(mesh.vertices, float), quarter)
+        mesh.export(path)
+    return {"outline_fit": fit, "drawn_from": [turn - quarter, tilt], "turned": quarter, "mesh_sha256": sha256_file(path)}
 
 
 def _model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict[str, dict]:

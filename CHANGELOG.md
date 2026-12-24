@@ -53,8 +53,8 @@ period, minor versions may change experimental worker and UI contracts.
   `program compare` to measure a finished set and name the odd one out. `picture ... scene` paints a full page.
 - **Ranks and variants.** `like "FILE"` fills in everything a program leaves out from another one, and starts new drawings
   from the ones made there.
-- **Models that match their drawing.** A model is compared with its drawing as soon as it is made. One that shows something else, like a
-  thin bow that comes back edge on, is made again from the next seed, up to `sculpt.redraws` times. The cutter takes the
+- **Models that match their drawing.** A model is compared with its drawing as soon as it is made. One that shows something else is
+  made again from the next seed, up to `sculpt.redraws` times. A bow or a blade that is right but came back edge on is turned. The cutter takes the
   strength of the backdrop from the drawing itself, so a backdrop that was washed out by a second drawing leaves no patches.
 - **Things ready to show.** A `picture ... object` loses the shadow and the glow painted on its backdrop, is checked like a
   held weapon when its part names a shape, and can lean with `turn DEGREES`.

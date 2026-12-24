@@ -815,8 +815,41 @@ def test_a_ruin_keeps_the_scale_of_its_building(tmp_path):
     assert embody.sized(gate, tmp_path).sculpt.size == pytest.approx(2.5)
 
 
+def _half_moon():
+    """A bow that lies edge on: thin from the front, with its belly towards the camera."""
+    angle, n = np.linspace(-1.2, 1.2, 40), 40
+    square = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * (0.05, 0.03)
+    points = np.concatenate([np.column_stack([np.full(4, 0) + square[:, 1], (1 + square[:, 0]) * np.sin(a), (1 + square[:, 0]) * np.cos(a)]) for a in angle])
+    side = [[4 * i + j, 4 * i + (j + 1) % 4, 4 * i + 4 + j] for i in range(n - 1) for j in range(4)]
+    side += [[4 * i + (j + 1) % 4, 4 * i + 4 + (j + 1) % 4, 4 * i + 4 + j] for i in range(n - 1) for j in range(4)]
+    bow = trimesh.Trimesh(points, [*side, [0, 2, 1], [0, 3, 2], [4 * n - 4, 4 * n - 3, 4 * n - 2], [4 * n - 4, 4 * n - 2, 4 * n - 1]], process=False)
+    bow.fix_normals()
+    return bow
+
+
+def test_a_bow_that_came_back_edge_on_is_turned(tmp_path):
+    """Every seed made the same good bow, seen from its edge, and four of them were thrown away."""
+    bow = _half_moon()
+    v, f = np.asarray(bow.vertices, float), np.asarray(bow.faces)
+    plain = projected_paint.Coat(np.arange(len(v)), f, np.full((len(v), 2), 0.5), Image.new("RGB", (8, 8), (130, 90, 50)), {})
+    drawing = projected_paint.look(v, f, plain, 40, 500)
+    bow.export(tmp_path / "mesh.glb")
+    assert projected_paint.outline_fit(v, f, drawing) < projected_paint.FITS
+
+    report = sculpting._upright(tmp_path / "mesh.glb", drawing)
+
+    assert report["turned"] == 90 and report["outline_fit"] > 0.85
+    assert report["drawn_from"][0] == pytest.approx(40 - 90, abs=8)
+    turned, faces = embody._load(tmp_path / "mesh.glb")
+    wide, _, deep = np.ptp(turned, axis=0)
+    assert wide > 4 * deep
+    # The paint finds the drawing where it was made from.
+    coat = projected_paint.paint(turned, faces, {0: drawing}, front=tuple(report["drawn_from"]))
+    assert coat.report["front_overlap"] > 0.85
+
+
 def test_a_model_that_shows_something_else_is_made_again(tmp_path, monkeypatch):
-    """A thin bow came back edge on. The run stopped much later, while it was painted, and nothing tried another seed."""
+    """A thin stick came back for a broad blade. The run stopped much later, while it was painted, and nothing tried another seed."""
     piece, settings = next(p for p in program().parts if p.id == "weapon"), sculpting.resolve_settings()
     folder, asked = tmp_path / "weapon", []
     folder.mkdir()
@@ -830,7 +863,7 @@ def test_a_model_that_shows_something_else_is_made_again(tmp_path, monkeypatch):
                 return {piece.id: kept}
             seed = kept["job"]["parameters"]["seed"]
             asked.append(seed)
-            trimesh.creation.box((0.03, 1, 0.6) if len(asked) <= turned_until else (0.6, 1, 0.03)).export(folder / "mesh.glb")
+            trimesh.creation.box((0.03, 1, 0.03) if len(asked) <= turned_until else (0.6, 1, 0.03)).export(folder / "mesh.glb")
             report = {k: kept["job"][k] for k in ("worker", "recipe", "parameters", "misfits")} | {"mesh_sha256": sha256_file(folder / "mesh.glb")}
             (folder / "geometry.json").write_text(json.dumps(report), encoding="utf-8")
             return {piece.id: report}
@@ -847,7 +880,7 @@ def test_a_model_that_shows_something_else_is_made_again(tmp_path, monkeypatch):
     assert model()["weapon"]["reused"] and len(asked) == 2
     # A model kept from before anybody judged is judged as well.
     del report["misfits"], report["outline_fit"]
-    trimesh.creation.box((0.03, 1, 0.6)).export(folder / "mesh.glb")
+    trimesh.creation.box((0.03, 1, 0.03)).export(folder / "mesh.glb")
     report |= {"mesh_sha256": sha256_file(folder / "mesh.glb"), "parameters": {**report["parameters"], "seed": first}}
     report["recipe"] = sha256_json([report["worker"], sha256_file(folder / "geometry.png"), report["parameters"]])
     (folder / "geometry.json").write_text(json.dumps(report), encoding="utf-8")
