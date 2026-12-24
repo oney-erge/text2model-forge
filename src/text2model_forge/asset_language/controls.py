@@ -71,6 +71,9 @@ def check_backend(program, name):
     if name == "reference" and any(CHANNELS[t.channel]["solver"] == "ballistic" for t in program.tracks):
         if any(p.action not in {"walk", "swing", "jump", "wait", "stop", "raise"} for p in program.phases):
             raise ValueError("jump support requires a humanoid sequence of walk, swing, jump, wait, stop or raise")
+    bodies = {p.id for p in program.parts if p.kind == "skin"}
+    if name == "reference" and any(p.action == "swing" and p.target in bodies for p in program.phases):
+        raise ValueError("a blow without a weapon needs the armour kit")
     for track in program.tracks:
         if backend(track.channel) != name:
             target = backend(track.channel)

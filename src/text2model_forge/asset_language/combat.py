@@ -8,7 +8,7 @@ Hand positions are in arm lengths from the middle of the shoulders: +X left, +Y 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from math import acos, atan2, cos, pi, sin
+from math import acos, atan2, cos, hypot, pi, sin
 
 import numpy as np
 
@@ -39,6 +39,8 @@ STRIKES = {
 TWO_HANDED = {"smash", "slam", "sweep", "skewer", "impale", "cleave"}
 # Actions that leave the left hand free even for a fighter whose stance holds the weapon with both.
 ONE_HANDED = {"cast", "invoke", "roar", "hit", "stagger"}
+# Parts that fill a hand. Who carries none of them strikes with the hands themselves.
+HELD = {"weapon", "offhand", "bow"}
 # Metres from the right hand to the left along the weapon of a plate body. A sword's second hand sits below the first.
 HAFT, HILT = 0.20, -0.15
 
@@ -543,7 +545,7 @@ class Actor:
         return knee
 
     def arm(self, pose, side, s, hand, held, blend):
-        """Two-bone arm. The hand and the axes of what it holds are in the torso's frame."""
+        """Two-bone arm. The hand and the axes of what it holds are in the torso's frame. Without `held` the wrist follows the arm."""
         offset, turn, upper, fore = self.arms[side]
         v = turn.T @ (hand - offset)
         d = float(np.clip(np.linalg.norm(v), abs(upper - fore) + 0.02, 0.9995 * (upper + fore)))
@@ -560,9 +562,13 @@ class Actor:
         hinge = _unit(hinge) if np.linalg.norm(hinge) > 1e-6 else np.array([1.0, 0, 0])
         upper_frame = np.column_stack([hinge, -a, np.cross(hinge, -a)])
         fore_frame = np.column_stack([hinge, -f, np.cross(hinge, -f)])
-        name = self.held[side]
-        fist = held @ self.fixed[name].T if name else held
-        for joint, m in (("arm_", upper_frame), ("forearm_", upper_frame.T @ fore_frame), ("hand_", (turn @ fore_frame).T @ fist)):
+        turns = {"arm_": upper_frame, "forearm_": upper_frame.T @ fore_frame}
+        if held is None:
+            pose["hand_" + side, "rotation"] = np.array(self.rest["hand_" + side, "rotation"], float)
+        else:
+            name = self.held[side]
+            turns["hand_"] = (turn @ fore_frame).T @ (held @ self.fixed[name].T if name else held)
+        for joint, m in turns.items():
             pose[joint + side, "rotation"] = slerp(np.array(self.rest[joint + side, "rotation"], float), quaternion(m), blend)
 
 
@@ -582,6 +588,12 @@ class Actor:
             hand = hand - _unit(span) * over
         return {"right": (hand / self.reach, aim), "left": ((hand + spacing * aim) / self.reach, aim)}
 
+    def mirrored(self, right):
+        """Both empty hands do what the right one does, each on its own side. They come close and never cross."""
+        hand, aim = np.asarray(right[0], float), np.asarray(right[1], float)
+        out = 0.08 + 0.5 * (hypot(hand[0], 0.2) - hand[0])
+        return {"right": (np.array([-out, *hand[1:]]), aim), "left": (np.array([out, *hand[1:]]), aim * (-1, 1, 1))}
+
     def guard(self, pose, frame, amount):
         """Close the shield arm. The forearm keeps the slope at which a mounted shield faces forward."""
         raised, slope = -1.2, -1.06
@@ -592,17 +604,21 @@ class Actor:
 def score(actor, action, strike=None):
     """The pose list for an action. A named strike replaces the one the weapon would choose."""
     shapes, strikes = actor.shapes, getattr(actor, "strikes", STRIKES)
+    empty = HELD.isdisjoint(shapes)
     if strike:
         if strike not in strikes or strikes[strike][0] != action:
             names = ", ".join(sorted(k for k, v in strikes.items() if v[0] == action))
             raise ValueError(f"{strike} is not a {action} strike; use {names}")
-        if (needs := strikes[strike][1]) and needs not in shapes:
+        # Two cuts in a row need a blade in each hand, or no blade at all.
+        if (needs := strikes[strike][1]) and needs not in shapes and not (needs == "offhand" and empty and "shield" not in shapes):
             raise ValueError(f"{strike} needs a {needs}")
         return strike
     if action == "block" and "shield" not in shapes:
         return "parry"
     if action != "swing":
         return action
+    if empty:
+        return "slash" if "shield" in shapes else "flurry"
     style = STYLE[shapes["weapon"]]
     if "offhand" in shapes:
         return "flurry"
@@ -732,11 +748,16 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
         now = _swept(actor, name, u)
         before = _swept(actor, name, max(0.0, u - 0.07))
         get = lambda k, default=0.0: float(now[k][0]) if k in now else default  # noqa: E731
-        turn, lean, roll = get("turn"), get("lean") + b.lean, get("roll")
+        empty = action == "swing" and HELD.isdisjoint(actor.shapes)
+        pair = empty and name in actor.both and "shield" not in actor.shapes
+        # A trunk that turns takes one shoulder back. With both hands on the way it stays nearly square.
+        twist = 0.4 if pair else 1.0
+        turn, lean, roll = twist * get("turn"), get("lean") + b.lean, get("roll")
         frame = body_frame(turn, lean, roll)
         # Power comes from the ground up: the hips reach each pose a moment before the shoulders.
         lead = _swept(actor, name, min(1.0, u + 0.05))
         angles = tuple(float(lead[k][0]) + base_angle if k in lead else base_angle for k, base_angle in (("turn", 0.0), ("lean", b.lean), ("roll", 0.0)))
+        angles = (twist * angles[0], *angles[1:])
         body = stand + (0, -leg * get("sink"), leg * get("ahead"))
         feet = {-1: now.get("rf", (0, 0, 0)), 1: now.get("lf", (0, 0, 0))}
         targets = {}
@@ -745,7 +766,9 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
             aim = now.get("aim" if side == "right" else "left_aim", rest[1])
             targets[side] = (now.get(side, rest[0]), aim)
         kept = actor.stance if actor.stance and actor.stance.both and name not in actor.free else None
-        if kept or (name in actor.both and "shield" not in actor.shapes and actor.held["left"] is None):
+        if pair:
+            targets = actor.mirrored(targets["right"])
+        elif kept or (name in actor.both and "shield" not in actor.shapes and actor.held["left"] is None):
             targets = actor.both_hands(targets["right"], frame, kept and kept.spread)
         nod, look = get("nod") - 0.7 * b.lean, get("look")
         blend = _smooth(u / 0.14) * _smooth((1 - u) / 0.2)
@@ -771,6 +794,7 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
 
     # Lying down is one straight line. Everything else coils and leans from the waist.
     share = (0.95, 0.95, 0.95) if name == "fall" else (0.42, 0.45, 0.5)
+    bare = not base and name != "fall" and empty
     hips = _waist(actor, out, frame, body_frame(*(k * a for k, a in zip(share, angles))))
     guarded = {} if base or name == "fall" else now
     out["body", "translation"] = body
@@ -793,7 +817,7 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
         if not body_space:
             # Targets keep the actor's heading, so a turning torso does not drag the weapon off its line.
             hand, held = frame.T @ hand, frame.T @ held
-        actor.arm(out, side, s, actor.chest + hand, held, blend)
+        actor.arm(out, side, s, actor.chest + hand, None if bare else held, blend)
         if side == "left" and "guard" in guarded:
             actor.guard(out, frame, float(guarded["guard"][0]))
     _cloth(out, actor, lean, flap)

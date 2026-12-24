@@ -579,6 +579,16 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Found on the way and fixed:** a job with a bound did not watch its stages, it asked for as much memory of the computer as the whole model, and `nvidia-smi.exe` could not start from a worker, because its environment did not say where Windows keeps its programs. Tests: `test_a_bound_alone_makes_the_worker_watch_its_stages`, `test_a_worker_knows_where_windows_keeps_its_programs`.
 - **Still open:** whether `1024` and above fit on 8 GB. If not, they need decoders that work in tiles, which are not built. Under Windows the driver may page into the memory of the computer instead of failing, which shows as a warning and a very long run.
 
+### G58. A creature on two legs could only strike with a weapon
+
+**Status: Closed for the armour kit. No sculpted figure has been rendered with it yet.**
+
+- **Seen:** a beast that stands upright and has claws needed a cleaver in its program, or it had no attack at all. `swing` was refused on a body unless the body stood on four legs.
+- **Cause:** a strike was tied to a held part, although every strike is written as a path for the hands.
+- **Done:** `swing` may name the body when both hands are empty, and not a head or anything else that hangs on it. The same strikes and described attacks are used. The wrist follows the arm, and where a weapon would be held with both hands, each hand stays on its own side and the trunk stays nearly square. Code: `HELD`, `mirrored` and `score` in `combat.py`, the rule in `program.py`.
+- **Checked:** the hand is fastest within a few frames of the contact and ahead of the body, the wrists do not turn, two hands never cross. 75 clips with a weapon, 5 bodies and every example of the kit, are the same to the byte as before. Tests: `test_empty_hands_strike_for_themselves`, `test_two_empty_hands_work_together_and_never_cross`, `test_a_hand_that_holds_something_strikes_with_that`.
+- **Still open:** the hand keeps the pose it was sculpted in. Fingers that spread for a blow need [hands that open](#g9-bodies-have-no-hands-that-open-or-hold). `build-reference` refuses a blow without a weapon and says so.
+
 ### G23. Two tests only passed on one machine
 
 **Status: Closed.**

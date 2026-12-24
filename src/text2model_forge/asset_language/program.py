@@ -833,13 +833,15 @@ class Program(StrictModel):
                 "open": {"rigid_jointed"},
                 "close": {"rigid_jointed"},
                 "raise": {"rigid_held", "rigid_mounted"},
-                # Hands swing what they hold. A body on four legs has none and strikes with its head.
-                "swing": {"skin"} if self.stands else {"rigid_held"},
+                # Hands swing what they hold, and strike themselves when they hold nothing. A body on four legs strikes with its head.
+                "swing": {"rigid_held"} if not self.stands and any(p.kind == "rigid_held" for p in self.parts) else {"skin"},
                 "shoot": {"rigid_held"},
                 "block": {"rigid_held", "rigid_mounted"},
                 "wait": set(BEHAVIOUR_PART_KIND),
             }
-            if parts[s.target].kind not in allowed.get(s.action, {"skin"}):
+            # The hands belong to the body itself, not to a head or a cloak that hangs on it.
+            handless = s.action == "swing" and not self.stands and parts[s.target].kind == "skin" and parts[s.target].parent
+            if parts[s.target].kind not in allowed.get(s.action, {"skin"}) or handless:
                 raise ValueError(f"{s.action} incompatible with {s.target}")
         if self.motion is not None:
             weapon = parts.get(self.motion.part)

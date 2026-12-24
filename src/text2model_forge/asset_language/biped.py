@@ -104,6 +104,8 @@ def checked(program):
             if p.strike and p.strike not in named:
                 raise ValueError(f"unknown strike {p.strike}; use {', '.join(sorted(named))}")
             targets, low, high = COMBAT[p.action]
+            if p.action == "swing" and combat.HELD.isdisjoint(parts):
+                targets = {"body"}
             if p.target not in targets or not low <= duration <= high:
                 raise ValueError(
                     f"{p.action} needs {' or '.join(sorted(targets))} and {low} to {high} s"

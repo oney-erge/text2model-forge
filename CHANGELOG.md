@@ -32,6 +32,8 @@ period, minor versions may change experimental worker and UI contracts.
   distro's default one, which is often root. `build_smoke_request.py --text KEY=VALUE` and `--parameter KEY=VALUE` set what a
   test request asks for, such as `pipeline_type`. Workers are also told where Windows keeps its programs, without which
   `nvidia-smi.exe` does not start.
+- **Blows without a weapon.** In the armour kit `swing` may name the body of a figure whose hands are empty. Claws, fists and paws then use
+  the same strikes and described attacks as a weapon does. Clips with a weapon do not change.
 - **Photographs instead of paintings.** `look real` changes what drawings are asked for, and `picture ... scene view wide` fills
   a screen. Programs without these lines keep their prompts, revisions and files.
 - **Fighters and sets from words.** The asset language has `style`, `sculpt`, `landmark`, `picture`, `place`,

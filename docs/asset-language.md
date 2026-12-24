@@ -128,7 +128,7 @@ python -m pytest tests/test_armour_combat.py -q
 | `idle` | body | 0.8 to 12 | Breathes on guard and loops |
 | `run` | body | 0.8 to 12 | Moves forward in whole cycles. The report gives the number of `cycles`. |
 | `march` | body | 0.8 to 16 | A heavy advance on guard with one foot always down, also in whole `cycles` |
-| `swing` | weapon | 0.35 to 3 | A slash, chop, two-handed smash or pair of cuts, chosen by the weapon |
+| `swing` | weapon, or body with empty hands | 0.35 to 3 | A slash, chop, two-handed smash or pair of cuts, chosen by the weapon. Empty hands strike one after the other |
 | `shoot` | bow | 0.5 to 4 | Draws, looses and lowers the bow |
 | `block` | shield or weapon | 0.35 to 3 | Takes a blow on the guard |
 | `hit` | body | 0.25 to 2 | Flinches and recovers |
@@ -139,7 +139,7 @@ The weapon chooses the attack unless the program names one after its phase, as i
 
 | Strike | Needs | Motion |
 | --- | --- | --- |
-| `slash`, `chop`, `smash`, `flurry` | a weapon, and an `offhand` for `flurry` | The attacks a weapon chooses by itself |
+| `slash`, `chop`, `smash`, `flurry` | a weapon, and an `offhand` for `flurry`. Or empty hands | The attacks a weapon chooses by itself |
 | `thrust` | weapon | Coils behind the hip and lunges with the point |
 | `sweep` | weapon | A wide low cut with the whole body, for hitting several |
 | `slam` | weapon | Rises with the weapon overhead, hangs there and drops it into the ground |
@@ -150,6 +150,8 @@ The weapon chooses the attack unless the program names one after its phase, as i
 | `skewer`, `impale` | weapon | A long lunge behind the point, or a raised point driven down through the target |
 | `cast`, `invoke` | weapon | Sends something forward along a staff, or raises both arms to the sky |
 | `roar` | weapon | Throws chest and arms open. Nothing is hit |
+
+A figure without a weapon strikes with its hands: claws, fists or paws. It is written `phase claw swing body 0.9 1 "rakes"`, and `flurry` is what it does by itself. All strikes of the table work, and described attacks too. Where a weapon would be held with both hands, each hand strikes on its own side. The wrist follows the arm, so `aim` has no meaning there. With a `shield` the free hand strikes alone. A figure that holds something strikes with that.
 
 A `stance` line changes how the weapon rests between actions: `ready` holds it across the body with both hands, `spear` levels a long shaft past the hip and `staff` stands it upright beside the body. `ready` and `spear` need both hands free, so they do not go with a shield, a bow or an off-hand weapon.
 

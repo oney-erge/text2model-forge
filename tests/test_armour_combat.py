@@ -530,3 +530,48 @@ def test_example_fighters_build():
         path = Path(__file__).parents[1] / "examples" / "asset-language" / "armour" / f"{name}.forge"
         clip = Clip(read(path))
         assert [i["phase"] for i in clip.report["intervals"]] == [p.id for p in read(path).phases]
+
+
+BRUTE = """asset 1 brute "A brute"
+part body skin - - hide #7C3B2B
+part head skin body neck ogre #C98B5E
+"""
+
+
+@pytest.mark.parametrize("strike", [None, "slash", "chop", "leap", "smash", "slam", "cleave"])
+def test_empty_hands_strike_for_themselves(strike):
+    clip = Clip(parse(BRUTE + 'phase a swing body 1 1 "s"\n' + (f"strike a {strike}\n" if strike else "")))
+    (phase,) = clip.report["intervals"]
+    assert phase["strike"] == (strike or "flurry")
+    hands = {side: clip.points("hand_" + side) for side in ("left", "right")}
+    contact = clip.at(phase["contact_s"])
+    speed = np.linalg.norm(np.diff(hands["right"], axis=0), axis=1) * 60
+    assert contact - 12 <= np.argmax(speed) <= contact + 6
+    assert hands["right"][contact, 2] > clip.points("body")[0, 2] + 0.45
+    # The wrist goes along with the arm, and does not turn as if it held something.
+    for side in hands:
+        turn = clip.tracks[clip.ids["hand_" + side], "rotation"]
+        np.testing.assert_allclose(turn, np.tile(turn[0], (len(turn), 1)), atol=1e-6)
+    np.testing.assert_allclose(hands["right"][-1], hands["right"][0], atol=0.03)
+
+
+@pytest.mark.parametrize("strike", ["smash", "slam", "sweep", "cleave", "hew"])
+def test_two_empty_hands_work_together_and_never_cross(strike):
+    own = "attack hew from high-right to low-left both step weight 0.6\n"
+    clip = Clip(parse(BRUTE + own + f'phase a swing body 1 1 "s"\nstrike a {strike}\n'))
+    contact = clip.at(clip.report["intervals"][0]["contact_s"])
+    left, right = (clip.points("hand_" + side) for side in ("left", "right"))
+    assert (left[:, 0] - right[:, 0]).min() > 0.02
+    assert np.linalg.norm(left[contact, 1:] - right[contact, 1:]) < 0.08
+    assert min(left[contact, 2], right[contact, 2]) > left[0, 2] + 0.2
+
+
+def test_a_hand_that_holds_something_strikes_with_that():
+    with pytest.raises(ValueError, match="swing incompatible with body"):
+        program("ogre", ("swing", "body", 1))
+    with pytest.raises(ValueError, match="needs a offhand"):
+        source = parse(BRUTE + 'part shield rigid_mounted body forearm_left round #2F62C9\nphase a swing body 1 1 "s"\nstrike a flurry\n')
+        preview(source)
+    # One arm carries the shield, so the other one strikes alone.
+    clip = Clip(parse(BRUTE + 'part shield rigid_mounted body forearm_left round #2F62C9\nphase a swing body 1 1 "s"\n'))
+    assert clip.report["intervals"][0]["strike"] == "slash"
