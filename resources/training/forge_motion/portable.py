@@ -117,9 +117,8 @@ class Sampler:
                recordings: bool = True) -> dict:
         """A request in everyday words, with several actions if it names them: read, each action sampled and checked, joined.
 
-        ``reader_model``: a language model in Ollama reads the request in place of the bundle's small reader. On the 50 reserved
-        sentences qwen3.5:9b named the action in 15 of 18 people's and 32 of 32 creatures' where the small reader named 13 and 24, and
-        every request whose action was named got a passing clip (23 December).
+        ``reader_model``: a language model in Ollama reads the request in place of the bundle's small reader. On the 322 sealed
+        sentences qwen3.5:9b names the action of 292 and the bundle's own reader of 305 (24 December), so nobody needs it.
 
         ``action``: the one action, named by the person; the words still say how (24 December: a named action was asked in the raw
         words, which the model answers less often than a sentence it was taught). ``seed``: another number, another eight tries.
@@ -287,7 +286,7 @@ def main() -> None:
     sample.add_argument("--family", default="humanoid", help="the kind of body: humanoid, quadruped, bird, dragon, serpent, arthropod")
     sample.add_argument("--bones", type=Path, help='a JSON file that names bones the reader does not know: {"MyThighBone.L": "thigh_l"}')
     sample.add_argument("--action", help="one action by name, checked by its rule; without it the bundle's reader reads the sentence")
-    sample.add_argument("--reader-model", help="a language model in Ollama (qwen3.5:9b) reads the request in place of the small reader: better on unusual wording")
+    sample.add_argument("--reader-model", help="a language model in Ollama (qwen3.5:9b) reads the request in place of the small reader")
     sample.add_argument("--seed", type=int, default=1)
     sample.add_argument("--out", type=Path, required=True, help="where to write: .glb, .bvh or .npz")
     sample.add_argument("--device", default="cpu")

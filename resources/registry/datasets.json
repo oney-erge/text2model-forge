@@ -380,7 +380,7 @@
       "licence_url": "https://doi.org/10.15125/BATH-00754",
       "verdict": "yes",
       "why": "Real parries, high, low and to both sides, and the wait on guard: our blocks came from karate and from two hand-made packs. Guards only, no attacks. Read by forge_motion.guards; the skeleton is left-handed and its rest pose is not given.",
-      "status": "candidate",
+      "status": "in use",
       "paper": "Touché: Data-Driven Interactive Sword Fighting in Virtual Reality (CHI 2020)",
       "checked": "2026-12-24 (source)"
     },
@@ -400,7 +400,7 @@
       "licence_url": "https://doi.org/10.5281/zenodo.10512652",
       "verdict": "yes",
       "why": "Real answers to a push, with its moment and direction: our hits were flinches laid over standing people, and staggers of 14 people. Read by forge_motion.pushes.",
-      "status": "candidate",
+      "status": "in use",
       "paper": "Stepping strategies of young adults undergoing sudden external perturbation from different directions (J. Biomechanics 2023, doi:10.1016/j.jbiomech.2023.111703)",
       "checked": "2026-12-24 (source)"
     },

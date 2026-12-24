@@ -7,6 +7,38 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**24 December, 14:00: the new run missed its bar, and T2 now takes real recordings along for what it does not show (`forge_motion/recordings.py`).**
+
+- **The run `t2-events-0` is not released.** 50,000 steps on the windows cut around the movement, as delivered, all 3,628 clips: people 75.6% of single tries (`t2-core-0` 77.3%), creatures 73.8% (71.5%), the
+  weak actions 44.6% (49.4%; the bar asked for 8 points more). Kick -21 points, jog -18, punch -11. The new clips were about 20% of the draws, and the model became calmer everywhere. `t2-core-0` stays the release;
+  the held jobs stay held. Two models together would answer 270 of 280 requests instead of 266, at twice the size: not worth it.
+- **What the model does not show.** Of 294 sentences it was taught about people it shows 85 so that a judge of real clips recognises them: 58% of the plain ones, 17% of those with a detail (which kick, which side, what is
+  carried). An earlier entry says that the picker finds the right sentence for 92 of 96 requests. That is the sentence that is asked, not the motion that comes out.
+- **Stronger guidance is no way out.** Scale 3, 8 and 15: detail shown 17, 26, 28%; action right 86, 75, 72%; tries with a fault 4, 8, 19%.
+- **So a bundle carries recordings.** 601 clips for 202 sentences, 9.7 MB, only from sources that may be handed on as data (CMU is left out), each with its credit. A detail is taken from them, a plain action from the
+  model, and a recording also stands in where no try is clean. `--no-recordings` is the model alone. On six bodies that chose nothing 1,191 of 1,212 come out without a fault, 0.2 s each.
+- **Every recording was looked at, and about one in seven was wrong** although all numbers were in order: a salute that ends with a straight raised arm, "lies down on the front" on the back (8 of 8 in the data), a plain
+  "runs forward" that was a ninja run, an axe held in both hands that never meet. They are named with their reasons in `resources/training/recordings-refused.json`. A nod and a shake of the head do not show in a picture of joints: two sentences were almost
+  thrown out for that.
+- **Foot planting dragged feet** (`articulation/ik.py`, so the model, the recordings and the app). Slow steps are low and slow all through and read as one contact; the foot was held in one place while the body walked on.
+  The farthest a foot was pulled in a try of a person, in body heights: 90% of tries 0.28 before, 0.12 now. A walk that travels had its first and last contact locked together, which stretched both legs at its ends; 47 of
+  13,721 training walks carry this (45 drawn ones, 18 of them the limp) and were **not** rebuilt.
+- **Dancers' feet pointed backwards** (`untwist.limbs_turned_back`). The dance source has no ankles. The leg was turned back this morning and the foot was not, and planting then ran into the ankle's limit: on a new body 0 of 8 dances
+  without a fault, now 7 of 8. No score showed it, because dance has no rule. The dance windows of `cache-told` hold such feet: **rebuild them before any new training.**
+- **A body that hangs in the air** for longer than a jump is a fault now, and is let down.
+- **The picker.** A plain push comes from behind, "hard" only when it is said, and "on the back" is no longer read as a side. The reader names the action of 305 of the 322 sealed sentences (people 103 of 108, creatures 202 of
+  214); the 9B names 292. The set has been read several times by now, and one rule was changed after a look at its misses, so this is no longer an untouched number.
+- **What a user gets** (`t2-core-0` alone, the same 3,628 clips, today's code):
+
+  | | Answered | Answered without a fault | Single tries |
+  |---|---|---|---|
+  | People | 272 of 280 | **266 of 280** | 1,730 of 2,240 |
+  | Creatures | 176 of 202 | **174 of 202** | 1,026 of 1,388 |
+
+  268 requests written by the 9B for details: the action right in 255, exactly the asked detail in 193. A request takes 6 to 32 s on the processor.
+- **Still weak:** birds (37 of 51), turns, falls, long details in unusual words, and an untaught action that comes back as the nearest one ("does a backflip" as a turn, without the note; the note misses 5 of 19).
+- GPU time today: 1.57 h.
+
 **24 December, 11:35: every clip trembled, and that is gone; the foot planting threw knees over (`forge_motion/calm.py`, `articulation/ik.py`).**
 
 - **The fault.** Each sample carries the same small noise at every frame in every joint. In the clips as delivered the hands, the feet and the head of a person of 1.75 m buzzed by 2 to 4 mm

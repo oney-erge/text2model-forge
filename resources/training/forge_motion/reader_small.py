@@ -5,7 +5,8 @@ The product reads a request with the local 9B (``direct.read_request``). A perso
 This reader embeds each part of the request with a small sentence encoder and names its action with a small network on top.
 ``reader_fit`` makes the one a release carries: all-mpnet-base-v2 (Apache-2.0), trained together with its head on the training
 captions and on sentences the 9B wrote and read back the same. Of the 322 sealed sentences of the second wording exam it names
-the asked action in 293 (91%) and only that action in 258; the reader before it, a head on a frozen MiniLM, 238 and 119.
+the asked action in 293 (91%) and only that action in 258; the reader before it, a head on a frozen MiniLM, 238 and 119. With the
+taught sentences as a second opinion (``said.nearness``) the package names 305.
 ``train`` below still makes that simpler kind: a head alone, on vectors of a public encoder.
 
 It plugs in where the 9B does: ``SmallReader.ask`` has the signature of ``direct.ask_ollama``, so
