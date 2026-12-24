@@ -227,10 +227,45 @@ def _wordings(caption: str, plain: str, action: str, held: set[str]) -> list[str
     return [w for w in dict.fromkeys([plain, *said]) if w != caption and _name(w) not in held] + ([plain] if plain != caption else [])
 
 
+def _skeleton(spec_json: str, known: dict, new: dict, motion: Path) -> str:
+    """The key of a skeleton in the cache; one that it lacks is written to ``motion`` and entered in ``new``."""
+    from .features import graph_distances
+    from .manifest import joint_text
+
+    key = "skel_" + hashlib.sha1(spec_json.encode()).hexdigest()[:16]
+    if key not in known and key not in new:
+        spec = ArticulationSpec.model_validate_json(spec_json)
+        path = motion / f"{key}.npz"
+        np.savez_compressed(path, skeleton=skeleton_features(spec), graph=graph_distances(spec).astype(np.int16),
+                            names=np.array([joint_text(joint) for joint in spec.joints]), spec_json=np.array(spec_json))
+        root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+        new[key] = {"file": str(path.resolve()), "joints": len(spec.joints), "root": root}
+    return key
+
+
+def _clip(row: dict, words: list[str], skeleton: str, split: str, group: str, holdout, performance: str, weight: float) -> dict:
+    """A new window as the cache's index has it."""
+    return {"row_id": row["row_id"], "split": split, "group_id": group, "action": row["action"], "caption": row["caption"], "paraphrases": words,
+            "source_id": row["source_id"], "persona_captions": [], "props": [], "source_style": "neutral", "style_token": None, "derived": False,
+            "mirrored": row["mirrored"], "frames": E.WINDOW, "loop": False, "loop_error_h": None, "holdout": holdout,
+            "performance_id": f"{row['source_id']}:{performance}" + ("|mirror" if row["mirrored"] else ""), "sampling_weight": weight,
+            "clip": f"{row['row_id']}|native", "file": row["file"], "rig": "native", "skeleton": skeleton, "family": "humanoid", "retarget": None}
+
+
+def weigh(clips: list[dict], made: list[dict]) -> None:
+    """Inside a cell a new performance weighs what an old one of ``clips`` did, the replaced ones included: a cell can be all new."""
+    weights = defaultdict(lambda: defaultdict(float))
+    for clip in clips:
+        if clip["split"] == "train" and clip["sampling_weight"]:
+            weights[clip["family"], clip["action"]][clip["performance_id"]] += clip["sampling_weight"]
+    for clip in made:
+        old = weights.get((clip["family"], clip["action"]))
+        clip["sampling_weight"] *= float(np.median(list(old.values()))) if old else 1.0
+
+
 def build(cache: Path, out: Path, takes: list[Path], tasks: list[Path], *, workers: int | None = None, flinches: int = FLINCHES, log=print) -> dict:
     from .data import compute_stats
-    from .features import graph_distances
-    from .manifest import data_root, joint_text
+    from .manifest import data_root
     from .release import _name
     from .mirror import copy_with_sentences
 
@@ -297,21 +332,9 @@ def build(cache: Path, out: Path, takes: list[Path], tasks: list[Path], *, worke
             group = f"{row['source_id']}:{row['performer']}"
         if split is None:
             continue
-        key = "skel_" + hashlib.sha1(row["spec"].encode()).hexdigest()[:16]
-        if key not in skeletons and key not in new_skeletons:
-            spec = ArticulationSpec.model_validate_json(row["spec"])
-            path = motion / f"{key}.npz"
-            np.savez_compressed(path, skeleton=skeleton_features(spec), graph=graph_distances(spec).astype(np.int16),
-                                names=np.array([joint_text(joint) for joint in spec.joints]), spec_json=np.array(row["spec"]))
-            root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
-            new_skeletons[key] = {"file": str(path.resolve()), "joints": len(spec.joints), "root": root}
-        made.append({"row_id": row["row_id"], "split": split, "group_id": group, "action": row["action"], "caption": row["caption"],
-                     "paraphrases": [text for text in row["said"] if _name(text) not in held] if "said" in row else
-                     _wordings(row["caption"], row["plain"], row["action"], held), "source_id": row["source_id"], "persona_captions": [],
-                     "props": [], "source_style": "neutral", "style_token": None, "derived": False, "mirrored": row["mirrored"], "frames": E.WINDOW,
-                     "loop": False, "loop_error_h": None, "holdout": holdout, "performance_id": f"{row['source_id']}:{of[id(row)]}" + ("|mirror" if row["mirrored"] else ""),
-                     "sampling_weight": 1.0 / shown[of[id(row)], row["mirrored"], row["action"]], "clip": f"{row['row_id']}|native", "file": row["file"],
-                     "rig": "native", "skeleton": key, "family": "humanoid", "retarget": None})
+        key = _skeleton(row["spec"], skeletons, new_skeletons, motion)
+        words = [text for text in row["said"] if _name(text) not in held] if "said" in row else _wordings(row["caption"], row["plain"], row["action"], held)
+        made.append(_clip(row, words, key, split, group, holdout, of[id(row)], 1.0 / shown[of[id(row)], row["mirrored"], row["action"]]))
     for row in hits:
         plain = row.pop("plain")
         made.append({**row, "paraphrases": _wordings(row["caption"], plain, "hit_react", held)})
@@ -321,14 +344,7 @@ def build(cache: Path, out: Path, takes: list[Path], tasks: list[Path], *, worke
     thrown = {position for position, file, _ in legs if not file}
     gone |= thrown
     kept = [{**clip, "file": fixed.get(n, clip["file"])} for n, clip in enumerate(clips) if n not in gone]
-    # Inside a cell a new performance weighs what an old one did, the replaced ones included: a cell can be all new.
-    weights = defaultdict(lambda: defaultdict(float))
-    for clip in clips:
-        if clip["split"] == "train" and clip["sampling_weight"]:
-            weights[clip["family"], clip["action"]][clip["performance_id"]] += clip["sampling_weight"]
-    for clip in made:
-        old = weights.get((clip["family"], clip["action"]))
-        clip["sampling_weight"] *= float(np.median(list(old.values()))) if old else 1.0
+    weigh(clips, made)
     index["skeletons"] = {**skeletons, **new_skeletons}
     everything = kept + made
     sentences = {text for clip in made for text in (clip["caption"], *clip["paraphrases"])}

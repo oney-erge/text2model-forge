@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-23",
+  "updated": "2026-12-24",
   "about": "Training-data survey for the Forge's learned models (T1 anatomy/rigging, T2 text-to-motion, T3 motion critic). One entry per dataset; `verdict` answers 'may weights trained on it ship in the Apache-2.0 Forge?'. Not legal advice: see docs/dataset-survey.md. Refresh with `python -m text2model_forge.learn.dataset_survey refresh`.",
   "verdicts": {
     "yes": "Permissive licence (CC0, CC BY, MIT/Apache, ODC-BY or explicit commercial permission) and no ML restriction found. Train and ship, with attribution where required.",
@@ -363,6 +363,46 @@
       "status": "in use",
       "paper": "Optical motion capture dataset of selected techniques in beginner and advanced Kyokushin karate athletes (Scientific Data 8:13, 2021)",
       "checked": "2026-12-23 (source)"
+    },
+    {
+      "id": "bath-touche",
+      "name": "Touché: data-driven interactive sword fighting (University of Bath)",
+      "group": "Human motion",
+      "data": "Mocap solved to a game skeleton (CSV, 30 fps): a fighter guards with a two-handed sword",
+      "size": "30 files, 14 minutes, one fighter, 78 MB",
+      "year": 2020,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "CC BY 4.0 (the record's licence field for animation_data.zip)",
+      "licence_url": "https://doi.org/10.15125/BATH-00754",
+      "verdict": "yes",
+      "why": "Real parries, high, low and to both sides, and the wait on guard: our blocks came from karate and from two hand-made packs. Guards only, no attacks. Read by forge_motion.guards; the skeleton is left-handed and its rest pose is not given.",
+      "status": "candidate",
+      "paper": "Touché: Data-Driven Interactive Sword Fighting in Virtual Reality (CHI 2020)",
+      "checked": "2026-12-24 (source)"
+    },
+    {
+      "id": "inria-push-recovery",
+      "name": "Full Body Motion Capture of Single Individuals Following External Perturbations from Different Directions",
+      "group": "Human motion",
+      "data": "Optical marker mocap (C3D, 200 Hz) of people pushed at the shoulder with a pole, with the push force",
+      "size": "21 people, 60 pushes each (5 directions, 3 strengths), 1.2 GB",
+      "year": 2024,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "CC BY 4.0 (Zenodo record 10512652)",
+      "licence_url": "https://doi.org/10.5281/zenodo.10512652",
+      "verdict": "yes",
+      "why": "Real answers to a push, with its moment and direction: our hits were flinches laid over standing people, and staggers of 14 people. Read by forge_motion.pushes.",
+      "status": "candidate",
+      "paper": "Stepping strategies of young adults undergoing sudden external perturbation from different directions (J. Biomechanics 2023, doi:10.1016/j.jbiomech.2023.111703)",
+      "checked": "2026-12-24 (source)"
     },
     {
       "id": "kit-ml",

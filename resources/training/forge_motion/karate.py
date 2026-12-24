@@ -151,24 +151,29 @@ def _local(spec, n: int, parent_world: np.ndarray, target: np.ndarray) -> np.nda
     return matrix_to_quat(np.swapaxes(parent_world @ bind_matrices(spec)[n, :3, :3], -1, -2) @ target)
 
 
-def take_of(points: dict[str, np.ndarray], rate: float, take_id: str, performer: str) -> tuple[dict, int] | None:
-    """The converted take of one body (``convert.canonicalize``'s answer) and the first of its 30-a-second frames that it holds."""
+def fitted(track: np.ndarray, real: np.ndarray, take_id: str, performer: str, source: str = SOURCE) -> tuple[dict, int] | None:
+    """The converted take (``convert.canonicalize``'s answer) of 23 points at 30 frames a second, and the first of the frames that it
+    holds: the longest stretch in which every point is ``real``."""
     from .untwist import limbs_turned_back, without_flips
 
-    track, real = at_30(keypoints(points), rate)
     start, stop = _longest(real)
     if stop - start < 90:
         return None
     kp = keypoint_fit.canonicalize(track[start:stop])
     spec, clip = keypoint_fit.fit(kp, fps=FPS, name=take_id)
     clip = _with_feet_and_hands(spec, clip, kp)
-    done = pc.canonicalize(MocapMotion(spec=spec, clip=clip, coordinate_system="Z up (keypoint fit)", joint_ids_by_source_name={}), source_id=SOURCE,
+    done = pc.canonicalize(MocapMotion(spec=spec, clip=clip, coordinate_system="Z up (keypoint fit)", joint_ids_by_source_name={}), source_id=source,
                            take_id=take_id, performer_id=performer, rig_id=performer, up="z")
     if "spec" not in done:
         return None
     steady, _ = without_flips(done["spec"], done["clip"])
     done["clip"], _ = limbs_turned_back(done["spec"], steady)
     return done, start
+
+
+def take_of(points: dict[str, np.ndarray], rate: float, take_id: str, performer: str) -> tuple[dict, int] | None:
+    """``fitted``, from one body's points as the C3D file has them."""
+    return fitted(*at_30(keypoints(points), rate), take_id, performer)
 
 
 def blows(points: dict[str, np.ndarray], rate: float, technique: str) -> list[int]:
