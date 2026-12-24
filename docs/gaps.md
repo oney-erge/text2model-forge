@@ -176,6 +176,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 **Status: Open.**
 
 - **Seen:** capes are refused. Skirts and tabards are part of the body's surface and bend with the thighs like rubber.
+- **Seen later:** a robe, a coat or hide that touches the arms in the drawing is one surface with them. When a figure raises both arms, it stretches like the skin of a bat between arm and trunk. A priest in a wide robe shows it in `invoke`, and a creature whose arms hang against its back plate shows it in `leap`. The figures in fitted plate and leather that were looked at do not.
 - **Suggested:** generate the cape as its own `cloth` part and hang it on the existing cape joints.
 
 ### G15. Fighters do not react to each other
@@ -598,7 +599,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** the head is held in one place. `watching` turns it to where the eyes go, from the way ahead, and stops smoothly at what a neck can do. All poses in which the head only undid the trunk have lost their numbers, so `nod` and `look` in a program now mean the foe, too. A hit, a stagger and a fall take the head along. A strike bends the back by at most 26 degrees, and the hips go down and forward for 0.4 of the way the shoulders then miss. Code: `watching`, `within` and the end of `_swept` in `combat.py`.
 - **Checked:** ten sculpted figures from a goblin to a giant and four bodies of the kit. In a blow the head stays within 4 degrees of level and moves by at most 4 degrees in a frame, where it moved by up to 17. It also stays within 5 degrees of the way ahead, except where the trunk turns further than a neck can: 12 degrees remain of 46 in a flurry of two daggers, and 11 in the deepest draw of a bow. The back of the giant bends 25 degrees and its knees 109. The frames were looked at side by side with those of before. Tests: `test_whoever_is_in_control_keeps_his_eyes_on_the_foe`, `test_whoever_is_struck_loses_sight_of_the_foe_and_finds_it_again`, `test_the_head_turns_as_far_as_a_neck_goes_and_no_further`, `test_the_force_of_a_blow_is_in_the_hips_and_knees_and_not_in_a_folded_back`.
 - **Left as it is:** a wolf holds its head level in every frame of its walk, and lowers it into a bite on purpose.
-- **Still open:** a sculpted body has one joint for the whole neck, so a long neck would turn at its foot and not along its length. In a heavy blow the feet of a figure of 2.3 metres are 0.4 metres apart, which is narrow from the side.
+- **Still open:** in a two-handed swing from overhead the arms still pass in front of the face, seen from the front, because both hands rise over the middle of the head. A sculpted body has one joint for the whole neck, so a long neck would turn at its foot and not along its length. In a heavy blow the feet of a figure of 2.3 metres are 0.4 metres apart, which is narrow from the side.
 
 ### G60. A bow could not be seen from the front
 
