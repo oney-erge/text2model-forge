@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-08",
+  "updated": "2026-12-23",
   "about": "Training-data survey for the Forge's learned models (T1 anatomy/rigging, T2 text-to-motion, T3 motion critic). One entry per dataset; `verdict` answers 'may weights trained on it ship in the Apache-2.0 Forge?'. Not legal advice: see docs/dataset-survey.md. Refresh with `python -m text2model_forge.learn.dataset_survey refresh`.",
   "verdicts": {
     "yes": "Permissive licence (CC0, CC BY, MIT/Apache, ODC-BY or explicit commercial permission) and no ML restriction found. Train and ship, with attribution where required.",
@@ -329,8 +329,8 @@
       "licence": "CC BY 4.0 (Hugging Face card licence field and License section; not gated)",
       "licence_url": "https://huggingface.co/datasets/BitRobot/robomocap",
       "verdict": "yes",
-      "why": "Confirmed at the source 7 December 2026: the card says CC BY 4.0 and the dataset is not gated. Take each session's raw/mocap/Body0.bvh (and the description text) only; never the SMPL-X or MANO fits, whose body models bar training. 286 of 5,896 BVH files reportedly have an all-zero skeleton: the gate drops them.",
-      "status": "candidate",
+      "why": "Confirmed at the source 7 December 2026: the card says CC BY 4.0 and the dataset is not gated. Take each session's raw/mocap/Body0.bvh (and the description text) only; never the SMPL-X or MANO fits, whose body models bar training. 286 of 5,896 BVH files reportedly have an all-zero skeleton: the gate drops them. In use since December: 10,267 clips, our largest source, and since 23 December also the tasks first set aside (dodge, lie down, get up, stagger, two-handed swings).",
+      "status": "in use",
       "paper": "RoboMoCap: A Large-Scale Whole-Body Motion Capture Dataset with Egocentric Vision for Robot Learning",
       "checked": "2026-12-07 (source)",
       "auto": {
@@ -343,6 +343,26 @@
         "suggested": "ask",
         "needs_review": false
       }
+    },
+    {
+      "id": "kyokushin-karate",
+      "name": "Multimodal dataset of 37 Kyokushin karate athletes",
+      "group": "Human motion",
+      "data": "Optical marker mocap with solved segment origins (C3D), one and two people",
+      "size": "1,411 files, 3,229 kicks and punches, 9.9 GB",
+      "year": 2021,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "CC0 1.0 (figshare licence field; the parent collection is tagged CC BY 4.0, so it is credited)",
+      "licence_url": "https://doi.org/10.6084/m9.figshare.12315629",
+      "verdict": "yes",
+      "why": "Named kicks and punches by children and adults, and in the two-person files how the other one blocks them. Read by forge_motion.karate; the answers to a punch are too small to use.",
+      "status": "in use",
+      "paper": "Optical motion capture dataset of selected techniques in beginner and advanced Kyokushin karate athletes (Scientific Data 8:13, 2021)",
+      "checked": "2026-12-23 (source)"
     },
     {
       "id": "kit-ml",

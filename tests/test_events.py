@@ -212,7 +212,7 @@ def test_new_windows_replace_the_old_ones_keep_the_split_and_can_be_drawn(tmp_pa
         written.update(clips=clips, index=index, note=note)
 
     monkeypatch.setattr(mirror, "copy_with_sentences", keep)
-    census = event_cache.build(old, tmp_path / "new", [takes], tmp_path / "tasks.json", workers=1, log=lambda _: None)
+    census = event_cache.build(old, tmp_path / "new", [takes], [tmp_path / "tasks.json"], workers=1, log=lambda _: None)
     kicks = [clip for clip in written["clips"] if clip["action"] == "kick" and clip["split"] == "train"]
     assert census["replaced"] == 1 and "take-1-s0000" not in {clip["row_id"] for clip in written["clips"]}
     assert {clip["caption"] for clip in kicks} == {"A person kicks with the left foot.", "A person kicks with the right foot."}

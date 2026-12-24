@@ -120,6 +120,14 @@ SOURCES: dict[str, Source] = {source.name: source for source in (
                  "MANO fits. 286 of 5,896 BVH files reportedly hold an all-zero skeleton: the 4.5 gate drops them",
            terms_url="https://huggingface.co/datasets/BitRobot/robomocap",
            attribution="RoboMoCap (BitRobot), CC BY 4.0; cite arXiv:2611.10994"),
+    Source(name="kyokushin-karate", kind="url", location="https://doi.org/10.6084/m9.figshare.12315629",
+           licence="CC0 1.0 (figshare licence field of the dataset; its parent collection is tagged CC BY 4.0; checked 23 December 2026)",
+           use="commercial", provides=["motion"], families=["humanoid"],
+           notes="1,411 C3D files of 37 athletes, children and adults: reverse punch, front kick, low and high roundhouse kick, spinning back "
+                 "kick, in the air, on a shield and between two people. Take the segment origins only (forge_motion.karate)",
+           terms_url="https://doi.org/10.6084/m9.figshare.12315629",
+           attribution="Szczesna, Blaszczyszyn, Pawlyta: Multimodal dataset of 37 Kyokushin karate athletes (figshare 2021, "
+                       "doi:10.6084/m9.figshare.12315629; Scientific Data 8:13, doi:10.1038/s41597-021-00801-5)."),
     Source(name="mesh2motion", kind="url", location="https://github.com/Mesh2Motion/mesh2motion-assets",
            licence="CC0 1.0 (assets repository LICENSE; checked 7 December 2026)", use="commercial",
            provides=["motion", "rig"], families=["dragon", "bird", "quadruped", "serpent", "arthropod", "marine", "kaiju", "floating", "humanoid"],

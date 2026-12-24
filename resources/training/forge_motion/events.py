@@ -29,7 +29,7 @@ WINDOW = 120
 @dataclass(frozen=True)
 class Movement:
     """How the movement of an action shows: ``by`` a fast "foot" or "hand", the hips going "down" or "up", the head's way
-    "aside", or the hands drawn apart ("draw"). ``least``: the smallest that counts (body heights a second; for the others body heights). ``at``: the
+    "aside", or the hands drawn apart ("draw"); "told": the source says when. ``least``: the smallest that counts (body heights a second; for the others body heights). ``at``: the
     frame of the window it is put on. ``apart_s``: two movements nearer than this are one."""
 
     by: str
@@ -39,7 +39,7 @@ class Movement:
 
 
 MOVEMENTS = {
-    "kick": Movement("foot", 1.8, 45), "throw": Movement("hand", 1.8, 50), "attack_strike": Movement("hand", 1.8, 50),
+    "kick": Movement("foot", 1.8, 45), "punch": Movement("hand", 1.8, 50), "block": Movement("told", 0.0, 50), "throw": Movement("hand", 1.8, 50), "attack_strike": Movement("hand", 1.8, 50),
     "shoot_bow": Movement("draw", 0.45, 60, 2.0), "dodge": Movement("aside", 0.16, 45),
     "crouch": Movement("down", 0.12, 40, 1.5), "sit": Movement("down", 0.15, 45, 2.0), "lie": Movement("down", 0.3, 45, 2.0),
     "pick_up": Movement("down", 0.12, 40, 1.5), "get_up": Movement("up", 0.3, 65, 2.0), "stand_up": Movement("up", 0.15, 55, 2.0),
@@ -78,6 +78,8 @@ def events(spec: ArticulationSpec, positions: np.ndarray, h: float, fps: float, 
     """Every time the action's movement happens in a take, in order. ``share``: a movement smaller than this part of the take's
     largest ones is a preparation, not the movement."""
     move = MOVEMENTS[action]
+    if move.by == "told":
+        return []
     p, root, apart = _path(spec, positions, h), R.body_root(spec), int(move.apart_s * fps)
     hips = p[:, root, 2]
     usual = float(np.percentile(hips, 90))

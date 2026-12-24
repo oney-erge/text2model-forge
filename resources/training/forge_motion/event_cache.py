@@ -1,6 +1,6 @@
 """A cache whose one-shot actions are cut around their movement, with more of them, and whose dancers' legs are put right (23 December).
 
-    python -m forge_motion.event_cache --cache CACHE --out NEW_CACHE --takes CONVERTED [CONVERTED ...] --tasks TAKES_BY_TASK.json
+    python -m forge_motion.event_cache --cache CACHE --out NEW_CACHE --takes CONVERTED [CONVERTED ...] --tasks TAKES_BY_TASK.json [...]
 
 What changes against ``CACHE``, and nothing else does:
 
@@ -8,6 +8,7 @@ What changes against ``CACHE``, and nothing else does:
   window for each movement, the movement at the same place, the limb or the side in the sentence;
 * tasks of RoboMoCap that were set aside come in: dodging punches, two-handed swings, lying down, getting up, standing up from a
   chair and from the floor, and losing the balance and catching it. Fourteen people each, or the few who did the task;
+* karate capture comes in (``karate.py``): named kicks and punches, and blocks, cut where the source says a blow lands;
 * hit reactions are laid over standing people (``flinch.py``);
 * a dancer's leg that is stored half a turn round is turned back (``untwist.limbs_turned_back``) after its flips are taken out, and a
   dance window whose joints still jump is left out;
@@ -116,6 +117,46 @@ def _cut_take(job: tuple[str, str, tuple[tuple[str, str], ...], str]) -> list[di
     return out
 
 
+def _cut_blows(job: tuple[str, str, str, str]) -> list[dict]:
+    """The windows of one karate take: (file, take id, task, folder) -> rows without their split. The source says when a blow lands."""
+    from . import karate as K
+    from .check import check
+    from .mirror import mirror_clip, partners
+
+    file, take_id, task, folder = job
+    take = profile_d21.load_take(Path(file))
+    action, technique, role = K.SAID[task][0], *task.split("-")[1:]
+    at, calibration, out = take.provenance["at"], K.arms_out(take.spec, take.positions, take.h), []
+    struck = E.events(take.spec, take.positions, take.h, take.clip.fps, action) if role == "attack" else []
+    for frame in at:
+        if role == "attack":
+            event = min(struck, key=lambda found: abs(found.frame - frame), default=None)
+            if event is None or abs(event.frame - frame) > 8:
+                continue
+        else:
+            event = E.Event(frame + 4, 0.0)                                      # the answer is at its height a moment after the blow is fastest
+        shift = int(hashlib.sha1(f"{take_id}{frame}".encode()).hexdigest(), 16) % 9 - 4
+        start = event.frame - E.MOVEMENTS[action].at + shift
+        window = E.cut(take, event, action, jitter=shift)
+        if window is None or calibration[start:start + E.WINDOW].any() or {f["fault"] for f in check(take.spec, window, action)["faults"]} & {"jumps", "leaps"}:
+            continue
+        shown = sum(start + 8 <= other <= start + E.WINDOW - 6 for other in at)
+        spec, features = _features(take.spec, window)
+        pair = partners(spec)
+        looks = [(f"{take_id}-e{frame:05d}-{action}", features, event.side, False)]
+        if pair is not None:
+            looks.append((f"{looks[0][0]}|mirror", clip_features(spec, mirror_clip(spec, features_to_clip(spec, features.astype(np.float64)), pair)).astype(np.float32),
+                          {"left": "right", "right": "left"}.get(event.side, ""), True))
+        for row_id, data, side, mirrored in looks:
+            caption, others = K.said(task, shown, side)
+            path = Path(folder) / f"event_{hashlib.sha1(row_id.encode()).hexdigest()[:16]}.npy"
+            np.save(path, data)
+            out.append({"row_id": row_id, "action": action, "caption": caption, "said": others, "mirrored": mirrored, "file": str(path.resolve()),
+                        "spec": spec.model_dump_json(), "take_id": take_id, "source_id": take.source_id, "performer": take.performer_id,
+                        "performance": f"{take.performer_id}-{technique}-{role}"})
+    return out
+
+
 def _flinch(job: tuple[str, str, dict, str, int]) -> dict | None:
     """One hit reaction on a standing window: (skeleton file, clip file, its row, folder, seed) -> a row, or None where it fails its rule."""
     from .check import check
@@ -185,10 +226,11 @@ def _wordings(caption: str, plain: str, action: str, held: set[str]) -> list[str
     return [w for w in dict.fromkeys([plain, *said]) if w != caption and _name(w) not in held] + ([plain] if plain != caption else [])
 
 
-def build(cache: Path, out: Path, takes: list[Path], tasks: Path, *, workers: int | None = None, flinches: int = FLINCHES, log=print) -> dict:
+def build(cache: Path, out: Path, takes: list[Path], tasks: list[Path], *, workers: int | None = None, flinches: int = FLINCHES, log=print) -> dict:
     from .data import compute_stats
     from .features import graph_distances
     from .manifest import data_root, joint_text
+    from .release import _name
     from .mirror import copy_with_sentences
 
     cache, out = Path(cache), Path(out)
@@ -200,9 +242,13 @@ def build(cache: Path, out: Path, takes: list[Path], tasks: Path, *, workers: in
     where = {path.stem: path for root in takes for path in Path(root).rglob("*.npz")}
     split_of = {clip["group_id"].split(":", 1)[1]: (clip["split"], clip["group_id"], clip.get("holdout")) for clip in clips if ":" in str(clip["group_id"])}
 
-    jobs, again = [], defaultdict(set)
-    for task, listed in json.loads(Path(tasks).read_text(encoding="utf-8")).items():
-        if task in TASKS:
+    jobs, blows, again = [], [], defaultdict(set)
+    for task, listed in (item for path in tasks for item in json.loads(Path(path).read_text(encoding="utf-8")).items()):
+        if task.startswith("karate-"):
+            from .karate import SAID
+
+            blows += [(str(where[take]), take, task, str(motion)) for take, *_ in listed if take in where and task in SAID]
+        elif task in TASKS:
             jobs += [(str(where[take]), take, TASKS[task], str(motion)) for take, *_ in listed if take in where]
     rows_of = defaultdict(list)
     for position, clip in enumerate(clips):
@@ -217,6 +263,7 @@ def build(cache: Path, out: Path, takes: list[Path], tasks: Path, *, workers: in
     jobs += [(str(where[take]), take, tuple(sorted(readings)), str(motion)) for take, readings in again.items()]
     with ProcessPoolExecutor(workers) as pool:
         cut = [row for rows in pool.map(_cut_take, jobs, chunksize=4) for row in rows]
+        cut += [row for rows in pool.map(_cut_blows, blows, chunksize=4) for row in rows]
         dancers = defaultdict(list)
         for position, clip in enumerate(clips):
             if clip["source_id"] == "aistpp":
@@ -237,12 +284,16 @@ def build(cache: Path, out: Path, takes: list[Path], tasks: Path, *, workers: in
 
     held = _exam_wordings(data_root() / "train")
     made, new_skeletons = [], {}
-    shown = Counter(f"{row['take_id']}|{row['mirrored']}" + row["action"] for row in cut)
+    of = {id(row): row.get("performance", row["take_id"]) for row in cut}
+    shown = Counter((of[id(row)], row["mirrored"], row["action"]) for row in cut)
     for row in cut:
         split, group, holdout = split_of.get(row["performer"], split_of.get(row["take_id"], (None, None, None)))
         old = next((clips[n] for n in rows_of.get((row["take_id"], row["action"]), ())), None)
         if split is None and old is not None:
             split, group, holdout = old["split"], old["group_id"], old.get("holdout")
+        if split is None and row["performer"].startswith("kyokushin-karate"):       # new people: one in twelve is kept for validation
+            split = "val" if int(hashlib.sha1(row["performer"].encode()).hexdigest(), 16) % 12 == 0 else "train"
+            group = f"{row['source_id']}:{row['performer']}"
         if split is None:
             continue
         key = "skel_" + hashlib.sha1(row["spec"].encode()).hexdigest()[:16]
@@ -254,10 +305,11 @@ def build(cache: Path, out: Path, takes: list[Path], tasks: Path, *, workers: in
             root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
             new_skeletons[key] = {"file": str(path.resolve()), "joints": len(spec.joints), "root": root}
         made.append({"row_id": row["row_id"], "split": split, "group_id": group, "action": row["action"], "caption": row["caption"],
-                     "paraphrases": _wordings(row["caption"], row["plain"], row["action"], held), "source_id": row["source_id"], "persona_captions": [],
+                     "paraphrases": [text for text in row["said"] if _name(text) not in held] if "said" in row else
+                     _wordings(row["caption"], row["plain"], row["action"], held), "source_id": row["source_id"], "persona_captions": [],
                      "props": [], "source_style": "neutral", "style_token": None, "derived": False, "mirrored": row["mirrored"], "frames": E.WINDOW,
-                     "loop": False, "loop_error_h": None, "holdout": holdout, "performance_id": f"{row['source_id']}:{row['take_id']}" + ("|mirror" if row["mirrored"] else ""),
-                     "sampling_weight": 1.0 / shown[f"{row['take_id']}|{row['mirrored']}" + row["action"]], "clip": f"{row['row_id']}|native", "file": row["file"],
+                     "loop": False, "loop_error_h": None, "holdout": holdout, "performance_id": f"{row['source_id']}:{of[id(row)]}" + ("|mirror" if row["mirrored"] else ""),
+                     "sampling_weight": 1.0 / shown[of[id(row)], row["mirrored"], row["action"]], "clip": f"{row['row_id']}|native", "file": row["file"],
                      "rig": "native", "skeleton": key, "family": "humanoid", "retarget": None})
     for row in hits:
         plain = row.pop("plain")
@@ -295,7 +347,7 @@ def main() -> None:
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--takes", type=Path, nargs="+", required=True)
-    parser.add_argument("--tasks", type=Path, required=True)
+    parser.add_argument("--tasks", type=Path, nargs="+", required=True, help="takes by task: RoboMoCap's, and what forge_motion.karate wrote")
     args = parser.parse_args()
     build(args.cache, args.out, args.takes, args.tasks)
 
