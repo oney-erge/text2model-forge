@@ -698,7 +698,7 @@ class Program(StrictModel):
     finishes: list[Finish] = Field(default_factory=list, max_length=64)
     lives: list[Life] = Field(default_factory=list, max_length=64, description="The effects that move")
     facts: list[Text] = Field(default_factory=list, max_length=8, description="What every drawing has to show")
-    parts: list[Piece] = Field(min_length=1, max_length=64)
+    parts: list[Piece] = Field(min_length=1, max_length=256, description="A figure needs a few dozen. A catalogue has one for each picture")
     phases: list[Phase] = Field(default_factory=list, max_length=16)
     attacks: list[Attack] = Field(default_factory=list, max_length=32)
     motion: WeaponMotion | None = None
