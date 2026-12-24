@@ -7,6 +7,35 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**24 December, 00:35: new training windows for T2, a new reader, and T1 looks for what nobody named. The T2 run is under way.**
+
+- **Why a new run.** T2's weak actions share one cause: a sentence such as "a person kicks" fits movements with either leg, begun at any moment, and the model
+  answers with their average. The windows of one-shot movements are now cut around the movement itself, and the caption names the limb or the side (4cca430).
+  Dancers' legs that were stored half a turn round are put right, and 600 flinches are laid over standing people.
+- **Karate (CC0, 37 athletes, figshare).** Kicks, reverse punches and blocks from marker trajectories: 4.9% of the draws (bb55063). The calibration pose with both
+  arms out stood at the ends of about one window in ten of the first cut; a wider rule takes it out (0.2% left). In pictures the kicks, blocks and punches read well.
+- **The cache** (`cache-moves`, 33,950 training clips): no bad file. Share that passes the exam's own rule: kick 97 to 100%, crouch and sit 100%, strike 95%, karate punch 88%,
+  lie 77%. The 904 "staggers" windows fail the hit rule, as they are not hits.
+- **The bar and the gate were written before the run** (`rules2/events-bar.md`). At 10,000 steps the six weak actions must stand at least 8 points above `t2-core-0` at the
+  same step (28.1%), and five strong ones may lose at most 5 points (86.2%). Otherwise the run stops there.
+- **The reader is trained end to end** (`reader_fit`, 9754905). The 9B wrote sentences for every action in twelve voices and read each one back without being told what it was
+  written for; the 25,670 it named the same are learned with the captions. Three public encoders, two seeds; all-mpnet-base-v2 was chosen on 164 development sentences.
+  On 322 sentences that an independent writer made and that were sealed on 23 December, before the reader was trained (people 108, creatures 214):
+
+  | Reader | asked action named | only that action | people | creatures |
+  | --- | --- | --- | --- | --- |
+  | in the bundle until now (head on MiniLM) | 238 (74%) | 119 (37%) | 69 | 169 |
+  | new, first reading | 298 (93%) | 199 (62%) | 102 | 196 |
+  | **new, after the change to the comma rule** | **293 (91%)** | **258 (80%)** | 100 | 193 |
+
+  The set was read twice: after the first reading the rule that cuts a request at commas was changed, on other sentences (22ca9ec). A later change keeps a walk on the spot
+  that the reader is sure of (14e6ed7); it was made after seeing that about ten of the 29 misses were of that kind, and the set was not read again. A third set is needed for a
+  number that no choice has touched. The encoder adds 210 MB to the bundle.
+- **T1 lists what a character holds** (af2705b). On 49 characters the vision model listed all 54 held things and one that was not there (a sword beside a longbow); four empty-handed
+  characters stayed empty. The names are rough (a dagger is a sword, a mace an axe). The test without any names, on 22 characters, follows the T2 run.
+- **Failures on the way.** A reader fit stopped because transformers 5 asks its server for replacement routines at every change between training and use; this is off by default now
+  (f15113d). The new cache's rights record did not name the karate source; fixed in the code and in the cache (31cafc4).
+
 **23 December, 22:50: the last GPU checks, and a final pass on the processor. The owner's 5 GPU hours are used (4.99).**
 
 - **Confirmation, once, on the 50 reserved sentences** (`t2-core-0`, the bundle's small reader, eight tries, as delivered; `confirm-note.md` was written first).
