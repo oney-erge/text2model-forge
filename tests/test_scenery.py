@@ -118,7 +118,7 @@ def test_the_ground_has_a_size_and_the_road_a_way_of_its_own(art):
 
 def test_laid_stone_ends_in_a_line(art):
     """The avenue of a palace frayed into its lawn like a track in a wood."""
-    way = "path 4 0 -16 0 16"
+    way = "path 4 0 -19 0 19"
     grown, laid = (parse(f"{WORDS}{way}{edge}\n") for edge in ("", " straight"))
     assert parse(expanded_source(laid)) == laid and "edge" not in grown.model_dump()["path"]
     wander = []
