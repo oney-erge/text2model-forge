@@ -291,6 +291,19 @@ exam showed it. Two guesses of mine were wrong: the plain walks are not polluted
 | **D. Better lessons, then one run** | Every skeleton shown to the model in one common rest pose. Punch, kick and wave split by what the clip shows (186 of 241 punches share one sentence, 190 of 306 kicks, 82 of 87 waves). The 32 drawn walks with still arms left out | Beats A + B on C by five requests or more. Checks at 10 and 30 minutes; stop at the first miss | about 4 GPU hours |
 | **E. A strong teacher** | NVIDIA's Kimodo: first 200 clips beside T2's, judged by eye. Then either an option in the Forge for people, or T2 taught with its clips | Clearly better than A + B on C | about 1 GPU hour for the 200 clips; the rest is estimated from them |
 
+**Changed at 22:45: step D becomes "a new model for people, on one body and with all our data" (D2), and it comes before E.** The owner: "get much more data, a larger scale, so it works this time".
+
+- **The data was on the disk.** RoboMoCap holds 194 hours; 11,341 converted takes, **121.6 hours**, 14 performers, went onto one body in 12 seconds (`t2mf-p5/people/pack.py`). T2 was taught with 8,211 four-second windows of it, 9 hours at most. It
+  holds minutes of each weak action from each performer: punches, front and side kicks, dodges, sitting on a chair and on the floor, turning on call, jogging, sprinting, lunges, swings of a bat, a club and a racket, free dance.
+- **One body.** People's motion is made on one body and moved over (step A), so the model need not know any other. A frame is one token and not one token a joint: 120 for a clip and not 2,640. The same GPU hour shows it many times more clips.
+- **Words.** Each window carries what was asked of the performer and what is measured in it (direction, speed, turn). Other sources go onto the same body: AIST++ dances, sword and weapon clips of Mesh2Motion and KayKit, 100STYLE, CMU.
+- **Gates.** 10 minutes: the loss falls and a plain walk swings its arms by 0.12 or more. 30 to 40 minutes: eight weak and strong requests in rendered clips beside today's T2. Stop at the first miss. Then the whole run, then the exam by eye with
+  one new character. It is kept only if it beats 38 of 60. About 4 GPU hours in all, under the guard, one job at a time.
+- Creatures stay with today's T2.
+
+**E waits for the owner.** Kimodo's text encoder is Meta's Llama 3 8B: gated, so he has to accept Meta's licence with his own account. Its licence also says that an AI model made with "Llama Materials" and then distributed must have a name that begins with
+"Llama 3" (1.b.i). That could reach a T2 taught with Kimodo's clips. Its skeleton (SOMA-X) and code are Apache 2.0.
+
 **Kimodo's licence, read on 24 December** (NVIDIA Open Model License, version of 24 October 2025). Commercial use is allowed. "NVIDIA claims no ownership rights in outputs" (2.4), and "an output is not a Derivative Model" (1.1). No clause
 forbids teaching another model with outputs; the one clause about it is for Cosmos models. Not settled: whether a student counts as "based on the Model"; the licences of its SOMA skeleton and of its text encoder; the
 card of version 1.2. The SMPL-X variant is for research only and is not used. It makes up to 10 s at 30 frames a second for people only.
