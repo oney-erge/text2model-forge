@@ -592,6 +592,8 @@ class Finish(StrictModel):
     round: Annotated[StrictFloat, Field(ge=0, le=0.5, allow_inf_nan=False)] = Field(0.0, description="Radius of round corners, as a share of the width")
     tint: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] | None = Field(
         None, description="Leaves the color to the game. How much of the effect is light: 1 for lightning, 0 for smoke")
+    foot: Annotated[StrictFloat, Field(ge=0, le=0.5, allow_inf_nan=False)] | None = Field(
+        None, description="Stands what is painted this share of the height above the bottom edge, for a thing that a game puts on the ground. Without it the picture keeps its place")
 
     @model_validator(mode="after")
     def whole_size(self) -> Self:

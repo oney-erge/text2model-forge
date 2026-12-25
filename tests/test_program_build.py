@@ -111,6 +111,11 @@ def test_edges_of_a_finished_picture():
     shade = np.asarray(finishing.shadowed(thing, 0.5))
     beside = np.where(np.asarray(thing)[:, :, 3] == 0, shade[:, :, 3], 0)
     assert 60 < beside[44:52].max() <= 128 and beside[:38].max() == 0 and beside[56:].max() == 0 and tuple(shade[32, 30]) == (200, 60, 40, 255)
+    # A thing on the ground is moved down to the bottom edge, or a share above it, and keeps its shape and its place across.
+    stood = finishing.finished(thing, parse(THINGS.replace("finish all 64 64 outline 2", "finish sword foot 0.25")).finish_of("sword"))
+    assert stood.getchannel("A").getbbox() == (24, 16, 40, 48)
+    low = finishing.finished(thing, parse(THINGS.replace("finish all 64 64 outline 2", "finish sword foot 0")).finish_of("sword"))
+    assert low.getchannel("A").getbbox() == (24, 32, 40, 64)
     corners = np.asarray(finishing.rounded(Image.new("RGBA", (64, 64), (9, 9, 9, 255)), 0.25))[:, :, 3]
     assert corners[0, 0] == 0 and corners[0, 32] == corners[32, 0] == corners[32, 32] == 255
     # A picture with nothing see-through in it has no alpha channel to carry around.
