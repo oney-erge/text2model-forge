@@ -17,6 +17,9 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **A thing stands on the bottom of its picture.** `finish ... foot SHARE` moves what is painted down (or up) until its lowest
+  point is that share of the height above the bottom edge. A game puts a picture down by its bottom edge, and a low thing drawn
+  in the middle of a square page hung above the ground.
 - **A work folder moves with its game.** `pack.json` remembers where it delivered as the way from the work folder, not as a
   whole path. A game and its work folder that were made on one computer can be copied to another, under another path, and built
   further there. Before, the second computer was refused with "use another work folder". What an older forge wrote down is still

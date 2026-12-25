@@ -212,7 +212,7 @@ def _mask(tokens, before: Mask | None = None) -> Mask:
 
 
 def _finish(tokens) -> Finish:
-    usage = "expected finish PART|still|all [WIDTH HEIGHT] [outline PIXELS] [shadow DARKNESS] [round FRACTION] [tint LIGHT]"
+    usage = "expected finish PART|still|all [WIDTH HEIGHT] [outline PIXELS] [shadow DARKNESS] [round FRACTION] [tint LIGHT] [foot SHARE]"
     if not tokens:
         raise ValueError(usage)
     target, *options = tokens
@@ -221,7 +221,7 @@ def _finish(tokens) -> Finish:
         if len(options) < 2:
             raise ValueError(usage)
         size = {"width": int(options[0]), "height": int(options[1])}
-    return Finish(target=target, **size, **_options(options[len(size):], ("outline", "shadow", "round", "tint")))
+    return Finish(target=target, **size, **_options(options[len(size):], ("outline", "shadow", "round", "tint", "foot")))
 
 
 def _life(tokens) -> Life:
@@ -722,7 +722,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         rest = [(k, getattr(f, k)) for k in ("paint", "metal", "light", "cut", "round", "rivet", "bulge", "alpha")]
         rows.append(line("frame", f.id, f.width, f.height, f.border, "rim", f.rim, f.edge, "face", f.face, *(v for k, w in rest if w is not None for v in (k, w))))
     for f in program.finishes:
-        rows.append(line("finish", f.target, *((f.width, f.height) if f.width else ()), "outline", f.outline, "shadow", f.shadow, "round", f.round, *(("tint", f.tint) if f.tint is not None else ())))
+        rows.append(line("finish", f.target, *((f.width, f.height) if f.width else ()), "outline", f.outline, "shadow", f.shadow, "round", f.round, *(("tint", f.tint) if f.tint is not None else ()), *(("foot", f.foot) if f.foot is not None else ())))
     for life in program.lives:
         rows.append(line("life", life.part, life.seconds, life.fps, *(["loop"] if life.loop else []), *(v for m in life.motions for v in m.model_dump().values())))
     rows.extend(row for a in program.attacks for row in attack_lines(a))
