@@ -17,6 +17,9 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **No frame of a blow is too short to be seen.** Since the frames stand where the figure moves, the fast ones lasted 14 to 23
+  thousandths of a second, and a phone at 30 pictures a second left them out. `sprites.shortest` (0.034 seconds) is the least now;
+  the held poses give the time, and the blow still lands when it did.
 - **A thing stands on the bottom of its picture.** `finish ... foot SHARE` moves what is painted down (or up) until its lowest
   point is that share of the height above the bottom edge. A game puts a picture down by its bottom edge, and a low thing drawn
   in the middle of a square page hung above the ground.

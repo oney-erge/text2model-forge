@@ -478,6 +478,7 @@ timeout_seconds = 1800
 # frames of an even pace. More finds a faster blow and costs about 25 ms each for a body of 300,000 corners. 0 leaves
 # every sheet at an even pace.
 moments_between = 6
+shortest = 0.034                      # seconds a frame of a sheet is shown at least; a phone at 30 pictures a second leaves out what is shorter. 0 keeps the figure's own times
 # What is measured on every sheet and written into sprites.json, and from when on it is a sentence under `faults`.
 # None of these stops a build.
 seen_points = 48                      # of each thing a figure holds, this many points are asked in every frame and direction whether the rest of the figure covers them; 0 asks nothing
