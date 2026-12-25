@@ -7,6 +7,15 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**25 December, 11:20: hands stood at a right angle to the forearm on every character that does not rest in a T (`articulation/retarget.py`).**
+
+- **Seen** on characters that nothing had been tried on: a free man, a wizard and a woman, rendered with the three-minute model. They walk and wave, with the hands turned in at the wrist.
+- **Why.** The body the motion is made on has no fingers, so its hand has no direction to compare with. The solver then left the hand as it was at rest and turned it with the whole arm: an arm that already hangs was lowered,
+  in the hand, a second time. A character that rests in a T, such as the ranger, shows nothing, and the ranger was the character looked at most.
+- **The step.** Such a hand takes the alignment of its forearm. Feet, toes and heads keep to the world as before. It reaches recordings and every other clip that goes through `retarget`. The test fails without it.
+- **Found on the way, open:** a character that rests with bent elbows goes to the old model on its own skeleton (`holds_its_arms`). The free woman rests so, holding nothing, and "walks forward" moved her by 21 cm in two seconds;
+  the rule passed it. On the known body she walks. To be decided with the knight's exam on the new model.
+
 **25 December, 11:00: the new model for people hears its words now, and the long run has started (`forge_motion/people.py`, plan 2E, step D2).**
 
 - **The proof** (14 actions, four tries each, a small copy of the model, three minutes on the card):

@@ -80,3 +80,41 @@ def test_hinge_forward_kinematics_rotates_child_and_enforces_limits():
     np.testing.assert_allclose(result["tip"][:3, 3], [0, 1, 0], atol=1e-8)
     with pytest.raises(ValueError, match="exceeds joint limits"):
         forward_kinematics(spec, {"hinge": 3})
+
+
+def test_a_hand_follows_its_forearm_from_a_source_without_fingers():
+    """A source that rests with its arms out, onto a character whose arms hang: the hand was lowered twice and pointed at the body."""
+    from text2model_forge.articulation.motion import MotionClip, clip_world
+    from text2model_forge.articulation.retarget import retarget
+
+    def arm(way, *, fingers=False, twist=False):
+        joints = [joint("root", semantic="pelvis"), joint("upper", "root", semantic="upper_arm_l", translation=(0.2, 0, 1.4)),
+                  joint("lower", "upper", semantic="lower_arm_l", translation=tuple(0.3 * w for w in way))]
+        end = tuple(0.25 * w for w in way)
+        if twist:                                                       # a helper bone that nothing drives lies between forearm and hand
+            joints += [joint("helper", "lower", translation=tuple(0.5 * e for e in end)), joint("hand", "helper", semantic="hand_l", translation=tuple(0.5 * e for e in end))]
+        else:
+            joints.append(joint("hand", "lower", semantic="hand_l", translation=end))
+        if fingers:
+            joints.append(joint("finger", "hand", semantic="middle_01_l", translation=tuple(0.1 * w for w in way)))
+        joints += [joint("foot", "root", semantic="foot_l", translation=(0.1, 0, 0.1)), joint("toe", "foot", semantic="toe_l", translation=(0, -0.1, -0.05))]
+        return ArticulationSpec(source_sha256="a" * 64, family="humanoid", coordinate_system="z-up",
+                                joints=[j.model_copy(update={"kind": "ball"}) for j in joints])
+
+    source = arm((1, 0, 0))
+    lowered, bent = np.radians(90), np.radians(30)
+    turns = np.zeros((2, len(source.joints), 4))
+    turns[..., 3] = 1
+    turns[:, 1] = [0, np.sin(lowered / 2), 0, np.cos(lowered / 2)]      # the arm from +x down to -z
+    turns[1, 3] = [0, 0, np.sin(bent / 2), np.cos(bent / 2)]            # and in the second frame the wrist bends to the side
+    clip = MotionClip(fps=30.0, joint_ids=[j.joint_id for j in source.joints], rotations=turns, root_translation=np.zeros((2, 3)), name="arm", source="test")
+    for shape in (dict(fingers=True), dict(fingers=True, twist=True)):
+        target = arm((0, 0, -1), **shape)
+        at = {j.joint_id: n for n, j in enumerate(target.joints)}
+        moved, _ = retarget(clip, source, target)
+        world = clip_world(target, moved)
+        way = lambda a, b, t: (world[t, at[b], :3, 3] - world[t, at[a], :3, 3]) / np.linalg.norm(world[t, at[b], :3, 3] - world[t, at[a], :3, 3])      # noqa: E731, B023
+        assert way("lower", "hand", 0) == pytest.approx([0, 0, -1], abs=1e-6)
+        assert way("hand", "finger", 0) == pytest.approx([0, 0, -1], abs=1e-6)                        # in line with the forearm, as in the source
+        assert float(way("hand", "finger", 1) @ way("lower", "hand", 1)) == pytest.approx(np.cos(bent), abs=1e-6)
+        assert world[0, at["toe"], :3, :3] == pytest.approx(np.eye(3), abs=1e-6)                      # a toe stays flat on the floor

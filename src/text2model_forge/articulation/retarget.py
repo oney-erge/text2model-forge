@@ -3,7 +3,8 @@
 Joints are matched by semantic name (or an explicit map). For a matched target joint j driven by
 source joint i, let A rotate the target's rest bone direction onto the source's. The target's
 world rotation since rest is then ``D_t(t) = D_s(t) A``, so its bone points where the source's
-bone points at every frame (twist is carried over as well as it can be). Unmatched target joints
+bone points at every frame (twist is carried over as well as it can be). A source hand without
+fingers has no direction: the target's hand then takes the A of its forearm. Unmatched target joints
 follow their parent rigidly. The root path is scaled by the ratio of hip heights. Contacts can be
 re-planted afterwards with ``ik.plant_contacts``.
 """
@@ -126,7 +127,8 @@ def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpe
             else:
                 nxt.append(joint)
         pending = nxt
-    alignments = {}
+    alignments, turned = {}, {}
+    parent_of = {joint.joint_id: joint.parent_id for joint in target.joints}
     for joint in order:
         j = t_index[joint.joint_id]
         source_id = mapping.get(joint.joint_id)
@@ -160,7 +162,18 @@ def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpe
             if (reversed_chains and d_target is not None and d_source is not None
                     and float(np.dot(d_target, d_source)) < -0.3 * np.linalg.norm(d_target) * np.linalg.norm(d_source)):
                 d_source = -d_source
-            alignment = _rotation_between(d_target, d_source) if d_target is not None and d_source is not None else np.eye(3)
+            if d_target is not None and d_source is not None:
+                alignment = _rotation_between(d_target, d_source)
+            else:
+                alignment = np.eye(3)
+                if (joint.semantic or "").startswith("hand_"):
+                    # Left as it was, a hand that hangs at rest was lowered once more with the arm of a source that rests in a T,
+                    # and stood at a right angle to its forearm (25 December). A foot, a toe and a head keep to the world.
+                    above = joint.parent_id
+                    while above is not None and above not in turned:
+                        above = parent_of[above]
+                    alignment = turned.get(above, alignment)
+        turned[joint.joint_id] = alignment
         alignments[joint.joint_id] = float(np.degrees(np.arccos(np.clip((np.trace(alignment) - 1) / 2, -1, 1))))
         world_rotation[:, j] = delta @ alignment
     local = np.empty_like(world_rotation)
