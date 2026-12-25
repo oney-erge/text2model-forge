@@ -408,7 +408,7 @@ A direction is `up`, `down`, `left`, `right`, `out` of the middle or `in` to it.
 - The seed of the picture also chooses the whirls. The same program gives the same frames.
 - An effect has one life. The matter of the picture is all there is, so snow that falls or water that runs, where new matter keeps coming, is not possible yet.
 
-`program build` delivers the effects of a program that move as one `sprites.json` with a sheet for each, such as `sheets/flame.png`. It is the file a figure has: `frames`, `fps`, `loop`, `size` and `cells` for every sheet, and `pixels_per_metre` for each effect, since each fills its own picture. The point of a cell, `foot_x` and `foot_y`, is the middle of the effect. An effect faces nowhere, so its sheet has no `direction`. `model_sha256` is the hash of the drawings. The numbers behind the motions, such as the size of a whirl, are in `[effects]` of `profiles/base.toml`.
+`program build` delivers the effects of a program that move as one `sprites.json` with a sheet for each, such as `sheets/flame.png`. It is the file a figure has: `frames`, `fps`, `loop`, `seconds`, `size` and `cells` for every sheet, and `pixels_per_metre` for each effect, since each fills its own picture. The point of a cell, `foot_x` and `foot_y`, is the middle of the effect. An effect faces nowhere, so its sheet has no `direction`. `model_sha256` is the hash of the drawings. The numbers behind the motions, such as the size of a whirl, are in `[effects]` of `profiles/base.toml`.
 
 ### Cut interface frames from drawn materials
 
@@ -455,10 +455,12 @@ A program that says `kit armour`, `kit diorama` or `kit emblem` needs no flag he
 | `directions 1`, `4` or `8` | South faces the camera, north shows the back. The figure turns and the light stays, so every direction is lit alike. |
 | `outline PIXELS` | A dark rim around the silhouette |
 | `mask red PART ...`, `green`, `blue` | Marks these parts in one color of a second sheet. A game can then color the sword, the helmet or the armour of a figure by what it wears. A piece of skin, such as `head`, is a part here too, and what is not named stays black. Lines of one color add up, so a shared file can mark every `body` and a program its own `shield`. |
-| `sheet NAME PHASE FRAMES FPS [loop]` | One action. A walk is drawn as one closed cycle from its middle. |
-| `contact FRAME` | The frame, counted from 0, on which the blow lands or the arrow leaves |
+| `sheet NAME PHASE FRAMES FPS [loop]` | One action. A walk is drawn as one closed cycle from its middle. An action without `loop` plays once and has its frames where the figure moves, as described below the table. |
+| `contact FRAME` | The frame, counted from 0, on which the blow lands or the arrow leaves. It is drawn at exactly that moment. |
 | `view SHEET ELEVATION PIXELS [directions N]` | A camera of its own for one sheet, for example a large breathing figure for the page where a player dresses it |
 | `portrait PIXELS` | A square picture of the head and shoulders for a card or a shop, cut from the drawing that looks the body in the face, down to its measured chest or below its muzzle if that hangs lower. For a body on four legs that is the view from ahead, `ahead.png`. The picture is `portrait.png` beside the sheets. |
+
+An action that plays once, such as a blow, a flinch or a fall, is not drawn at an even pace. A blow is over in a moment and the pose after it is held. At an even pace the blow had one picture and the pose after it five or six that were alike. So the surface of the figure is followed through the action, six times between two frames (`sprites.moments_between`; 0 leaves every sheet at an even pace), and the frames stand where it has moved equally far from each one to the next. The first frame, the last one and the `contact` frame stay where they are, so the wind-up and the recovery are spread each by itself. `seconds` in `sprites.json` says how long every frame is shown: for as long as the figure is nearer to it than to the frames beside it. The frames before the contact still take `contact / fps` seconds together and the whole sheet `frames / fps`. A reader that plays every frame for `1 / fps` therefore still lands the blow at the right moment and ends in time. Only the pace in between is then not the figure's. A `loop` keeps its even pace.
 
 While you work on one motion, add `--only attack` (it can be repeated). Only that action is rendered, and `look.png` shows it with one row for each direction and one column for each frame. `sprites.json` then names the other actions under `missing`, so a half-finished set is not mistaken for a whole one.
 
@@ -473,6 +475,29 @@ python -m text2model_forge program compare "$work/sprites/knight" "$work/sprites
 `compare.png` shows them side by side at their true sizes on the same ground. `compare.json` gives lightness, contrast, colour strength, fine detail and the share of head and shoulders for each, and names those that fall outside the rest.
 
 The folder holds the compiled model, one PNG for each action and direction in `sheets/` and `sprites.json` with rates, contact frames and, for a shot, where the arrow leaves (`launch_m`), or for a blow where the far end of the weapon is as it lands (`tip_m`). `cells` lists every frame of a sheet with its `x`, `y`, `width` and `height` in the sheet and the point on the ground under the figure, `foot_x` and `foot_y`, all in pixels. The first two are from the corner of the sheet, the point is from the corner of the cell. The file holds no list inside a list and no empty value, and a sheet without a blow has no `contact`, so the strict JSON reader of a game engine can load it as it is. Every frame is cut to what it shows, so draw it at its own point. A program without `sheet` lines, such as a set, gives one still picture. For a set, `placed` lists where each `place` and `scatter` copy is in that picture, foot and top in pixels, so a game can light the lamps you drew. A figure that leaves a view of a fixed size stops the command with a message, so nothing is cut off without notice.
+
+From schema 4 on every sheet says what was measured on it, for every figure and without a `mask` line:
+
+| Field | Meaning |
+| --- | --- |
+| `seconds` | How long each frame is shown. Their sum is `frames / fps`. |
+| `steps` | The share of the figure that changes from each frame to the next, and in a loop from the last to the first. A pixel that the figure enters or leaves counts whole, a change of shade by its size. |
+| `largest_step`, `largest_step_at` | The largest step as a multiple of the usual one, and the frame it leads into. The usual step is the middle one of those in which anything moves. |
+| `equal_frames` | How many frames in a row are equal. Two frames are equal when the step between them is at most a quarter of the usual one (`sprites.same`). It is 1 when none repeats. |
+| `seen` | One entry for each part that is held or mounted (`rigid_held`, `rigid_mounted`), with `part`, `share` and `most`. `share` has a number for each frame: how much of the part the rest of the figure leaves uncovered, beside the frame of this sheet and direction that shows most of it. `most` is what that best frame shows, as a share of the points that were asked. |
+
+`faults`, at the top of the file, says in sentences what a person should look at. A sentence names every direction that shows the same fault of a sheet:
+
+```text
+attack, north: the weapon is hidden in frame 7, for 0.17 of 0.70 seconds
+heavy, south and southeast: the figure jumps into frame 8, up to 3.27 times its usual step
+death, all directions: frames 6 to 9 are equal
+idle, north and northeast: the shield is never seen
+```
+
+A part is hidden in a frame that shows less than a tenth of its best frame (`sprites.hidden`), and a step is a jump when it is more than three usual ones (`sprites.jump`). These sentences stop nothing. The status stays `needs_review`, `pack.json` keeps the sentences of every figure and the summary of a build counts them. A weapon that goes down in front of a body seen from behind is hidden by that body. The forge says so, and the cure is the arc of the blow in the program.
+
+How much of a part is seen is asked of 48 points spread evenly over its surface (`sprites.seen_points`; 0 asks nothing). From each one a ray goes to the camera of every direction, and the point is covered when the ray meets another part of the figure. That needs no extra picture. On two sculpted fighters of 220,000 and 310,000 corners, following the motion took 5 and 9 seconds and the rays 2 and 3, of 74 to 96 and 123 to 153 seconds that Blender worked: 7 to 10 in 100. A held part that is not an object of its own in the model is not asked about.
 
 With `mask` lines every sheet has a mask in `masks/`, named under `mask`. It is laid out like its sheet at half the size (`sprites.mask_scale`), so the same texture coordinates find a frame and its mask. Red, green and blue are shares of a pixel from 0 to 1, not colors: read the file as linear data.
 
@@ -540,7 +565,7 @@ python -m text2model_forge program build examples/asset-language/pack/skirmish.p
 
 `--work` keeps the drawings, the models and the sheets. A part whose words, seed and settings are the same is not drawn again. A program whose words, drawings, settings and forge are those of the last build is not modelled again, and sheets are not rendered again while the program, its model and the code that renders and packs them are the same. A finished file that would be the same as the one in the game is not written, so the engine does not import it again. A file that an earlier build delivered and this one does not is taken away, with the files an engine keeps beside it under the same name, such as `sword.png.meta`. Nothing else in the game's folders is touched.
 
-`pack.json` in the work folder lists every program with its revision, what it delivered, the models that drew and shaped it and their licences. Its status is always `needs_review`: a build never clears a licence or approves a picture. With three or more figures in the pack the build also runs `program compare` on them and names the ones that do not belong under `outside`.
+`pack.json` in the work folder lists every program with its revision, what it delivered, the models that drew and shaped it and their licences, and for a figure the `faults` that were measured on its sheets. Its status is always `needs_review`: a build never clears a licence or approves a picture. With three or more figures in the pack the build also runs `program compare` on them and names the ones that do not belong under `outside`.
 
 The manifests carry no names of an engine and no units but pixels and metres. What a unit or a button is in a game stays in the game.
 
@@ -557,6 +582,8 @@ ForgeSprites.Animate(figures, figure => "Assets/Animations/" + figure.asset);
 - A state is named after its sheet and direction, such as `attack_north`. Between reading and `Animate`, a game can take states out of `figure.states`, or add one that plays the sheet of another, and name the state to start in with `figure.first`.
 - `figure.controller` is the controller of a figure. Put the Animator on the object that holds the SpriteRenderer.
 - `figure.BodyHeight`, `sheet.ContactSeconds` and `figure.Launch` give the height of the head, the moment a blow lands and the place an arrow leaves, in seconds and world units.
+- A clip shows every frame for the time that `seconds` gives it, and `sheet.StartOf(frame)` is the moment a frame appears. A file of schema 3 has no `seconds`. It is still read, and every frame plays for `1 / fps` as before. A game that shows frames by a count of its own, without the clip, has to use `seconds` or `StartOf` itself.
+- `figure.faults` holds the sentences of the forge about a figure, for the log of an importer.
 - `Settings` holds the pixels for a world unit, the largest texture, the name a shader finds the mask under and a texture format for each build target.
 - The effects of a program that move are read the same way: `ForgeSprites.Read("Assets/Art/Effects")` gives one sheet and one state for each, named after the effect, such as `burst`. The pivot is the middle of the effect, and `figure.Metre(sheet, settings)` is its size in world units for a metre.
 - `still.json` and `frames.json` are flat. Unity's `JsonUtility` reads each into a class of a few fields.

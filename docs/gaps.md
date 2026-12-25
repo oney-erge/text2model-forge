@@ -521,7 +521,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 **Status: Closed.**
 
 - **Seen:** `cells` was a list of lists, `contact` was `null` on most sheets and `frames.json` was a map with the names of the frames as keys. The JSON reader of the game's engine reads none of the three, so a script rewrote every manifest.
-- **Done:** a cell is an object with `x`, `y`, `width`, `height`, `foot_x` and `foot_y`. A value that does not apply is left out. `frames.json` is a list. `sprites.json` is `schema_version` 3 and `frames.json` 2. Test: `test_a_strict_reader_can_load_every_manifest`, which walks a whole manifest and fails on a list in a list or an empty value.
+- **Done:** a cell is an object with `x`, `y`, `width`, `height`, `foot_x` and `foot_y`. A value that does not apply is left out. `frames.json` is a list. `sprites.json` is `schema_version` 3 (4 since [G62](#g62-a-blow-had-one-picture-and-the-pose-after-it-six)) and `frames.json` 2. Test: `test_a_strict_reader_can_load_every_manifest`, which walks a whole manifest and fails on a list in a list or an empty value.
 
 ### G52. Every game writes its own reader
 
@@ -620,6 +620,28 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Cause:** the words of the kind `effect` asked for a black background and named the ground only in a list at their end. The drawing model takes no negative prompt, and fire comes with a floor ([G27](#g27-things-are-drawn-with-what-usually-comes-with-them)). For `look real` they even asked for a dark room.
 - **Done:** the kind says it itself, in the words that worked and in the first place: one single effect floating alone in empty darkness. The words of the program follow. The darkness goes on past all four edges, which is how full pictures already ask for no frame. `program sculpt --review` asks the reviewer about it, too. Code: `prompt` in `sculpting.py`, `ALWAYS` in `reviewing.py`. Test: `test_an_effect_is_asked_for_alone_whatever_its_words_are`.
 - **Still open:** the evidence is one flame, drawn with these words in its own description. It also got another seed, and lost "standing upright" and "at its foot", which may have asked for a floor as well. The pillar still says "at its foot". How the effects come out has to be looked at when they are drawn again. Every effect counts as out of date now, because its words have changed.
+
+### G62. A blow had one picture and the pose after it six
+
+**Status: Partly closed. The Unity reader was not run in Unity.**
+
+- **Seen:** measured on 60 figures and 3,480 sheets of a game. In an attack the blow itself was often one frame, and the pose after it was held for five or six frames that were alike. A fall stood for four frames, dropped in one and lay for five. Seen from behind, a weapon that goes down in front of the body was fully hidden for two to five frames of a blow, and nothing said so. Only figures with `mask` lines had a map of their parts, so for most of them it could not even be measured from the delivered files.
+- **Cause:** `times` in `spriting.py` spread the frames of a wind-up evenly over the time up to the contact, and the others evenly over the recovery. The fast part of a swing is short, so it got one picture, and a hold is long, so it got many. A reader then played all of them at one `fps`.
+- **Done:** an action that plays once has its frames where the figure moves. In Blender the surface of the figure is followed through the action, each corner counted by the surface around it, and the frames are put where it has moved equally far from each to the next. The contact frame and both ends stay. `seconds` says how long every frame is shown, the sheet keeps its length and the blow its moment, and `sprites.json` is schema 4. The Unity reader plays each frame for its time. Every sheet also says how far its frames are apart and how much of each held part every frame shows, and `faults` puts that into sentences. Code: `spread` and `Watch` in `render_program_sprites.py`, `spans`, `seconds`, `measured`, `shares` and `faults` in `spriting.py`, limits in `[sprites]`. Tests: `test_frames_go_where_the_figure_moves`, `test_every_frame_says_how_long_it_is_shown`, `test_a_sheet_says_how_far_its_frames_are_apart`, `test_what_fails_is_said_in_sentences`, `test_the_manifest_says_what_was_measured`.
+- **Checked:** on two sculpted fighters, a knight with a hammer and an ogre with a maul, rendered from the same drawings and models at the even pace and at the new one, and measured the same way both times. Over the eight directions of each sheet:
+
+  | Figure, sheet | Largest step, in usual steps | Equal frames in a row | Weapon hidden from behind |
+  | --- | --- | --- | --- |
+  | Knight, attack | 2.41 → 2.68 | 4 → 1 | frames 7 to 10 → frame 7 (0.20 → 0.17 of 0.70 s) |
+  | Knight, heavy | 3.27 → 1.53 | 3 → 1 | frames 7 to 10 → 7 and 8 (0.29 → 0.29 of 1.00 s) |
+  | Ogre, attack | 2.90 → 2.37 | 4 → 1 | never |
+  | Ogre, heavy | 3.27 → 2.35 | 3 → 2 | frames 8 to 12 → 8 and 9 (0.38 → 0.35 of 1.23 s) |
+  | Both, death | 2.17 and 2.02 → 1.25 and 1.31 | 2 → 1 | never |
+
+  The sentences under `faults` fell from 8 to 3 for the ogre and from 12 to 5 for the knight. Those that stay are the hidden weapon and shield, and one pair of frames of the ogre that are alike from one direction. Looked at as strips before and after: the ogre's maul went from overhead to the ground between two frames and now has three pictures on the way down, and the six pictures of the pose after the blow are one picture and a recovery that rises from frame to frame. Nothing slides and no frame is out of order. The largest step of an attack stays above two because the wind-up and the recovery are spread each by itself: the knight's wind-up has 5 frames for a wide motion and his recovery 9 for a small one, which the `contact` frame of the program decides. Two runs gave the same moments and the same counts of covered points. Rendered at the even pace, the new code gives the pictures of the old one.
+- **What it costs:** following the motion and asking the points took 7 and 12 seconds of the 74 to 96 and 123 to 153 seconds that Blender worked on the two, 7 to 10 in 100. The fast frames of a blow are short: 12 to 18 milliseconds each for the ogre. A screen at 60 pictures a second shows about one of them at a time, a slower one skips some.
+- **Seen on the way:** two renders of one model are not the same byte for byte, also before this change. Of the 56 sheets of the ogre, 43 differed between two runs of the old code, by at most 2 of 255 in up to 1,100 pixels. A build that renders a figure again therefore writes its sheets again.
+- **Still open:** the weapon is still hidden, since that is the arc of the blow in the program. The forge only says it. Loops keep their even pace and are measured, not changed. A held part that is skinned into the body is not asked about. The measure of a step is taken on the finished pictures, so two directions of one sheet can differ, and a part that moves inside the outline counts only by its change of shade. `ForgeSprites.cs` was changed and not compiled or run in Unity.
 
 ### G23. Two tests only passed on one machine
 
