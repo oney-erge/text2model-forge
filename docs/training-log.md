@@ -7,6 +7,27 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**25 December, 11:00: the new model for people hears its words now, and the long run has started (`forge_motion/people.py`, plan 2E, step D2).**
+
+- **The proof** (14 actions, four tries each, a small copy of the model, three minutes on the card):
+
+  | What changed | As asked, of 56 |
+  |---|---|
+  | The words as CLIP gives them (24 December, on the processor) | 24 |
+  | Each number of CLIP's scaled, and an own table of 362 words | 39 |
+  | A learned place for each frame | 36 |
+  | **More training on the early noise levels, first sampling steps smaller** | **48** |
+  | The same model with the words pulling only after the first fifth | 50 |
+
+- **The fault.** "Sits down" and "stands up" gave the same clip for the same start noise. The 120 frames of a clip repeat one another, so whether a person goes down or up is settled while less than a
+  tenth of the clip shows through the noise. Only 2% of the training samples lay there, with the lowest weight. Now 29% do (`people.levels`). Sit down, stand up and squat went from 0, 0 and 2 of 4 to 4 of 4.
+- **A wrong explanation, named:** that the model did not know where in the clip a frame is. The learned place changed nothing beyond chance; it stays, since it costs nothing.
+- **The words pulled too hard.** With guidance 2.5 from the first step, turns came out at twice the angle of the recordings. Guidance is 2.0 now and starts at 0.2.
+- **A fault in the data.** The takes named "jogs in a circle to the left" and "to the right" go both ways round: 2,400 sentences named the wrong side. The window decides now. A check of every sentence that
+  names a side (124,265) against the measured turn or step finds none left in these recordings.
+- **The run:** 55 M parameters, 477,838 windows of 121.6 hours with one performer held out, 512 clips a step in two halves (the whole step needed more than the 22.3 GiB a run may use).
+  Compiled, it makes 3.1 steps a second in place of 1.8 at the same 370 W. Bars: 80, 125 and 150 of 208 at 20 minutes, one hour and two and a half.
+
 **24 December, 22:15: the first exam by eye, and an action goes to the body that taught it: 38 of 60 right on characters with a person's build (`body-run.json`, `body-dance.json`).**
 
 - **The exam** (plan 2E, step C): six characters of other makers and our own knight, twelve plain requests each, ten-frame boards, marked before the rules are read. Boards and marks: `for fun/Forge-models-launch-kit/exam/`.

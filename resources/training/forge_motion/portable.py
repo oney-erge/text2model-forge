@@ -126,6 +126,11 @@ class Sampler:
         self.taught = json.loads((bundle / "taught.json").read_text(encoding="utf-8")) if (bundle / "taught.json").exists() else {}
         self.bodies = {file.stem[5:]: ArticulationSpec.model_validate_json(file.read_text(encoding="utf-8"))
                        for file in sorted([*bundle.glob("body.json"), *bundle.glob("body-*.json")])}          # "" is the one for every other action
+        self.people = None
+        if (bundle / "people.json").exists():
+            from .people import People
+
+            self.people = People.beside(bundle, self.bodies.get(""), device)
         if (bundle / "reader/reader.json").exists():
             from .reader_small import SmallReader
 
@@ -175,10 +180,15 @@ class Sampler:
             ask = functools.partial(D.ask_ollama, model=reader_model) if reader_model else self._reader.ask
             steps = D.read_request(prompt, spec.family, ask=ask)
         taken = getattr(self, "recordings", None) if recordings else None
-        if getattr(self, "taught", None) or taken is not None:
+        # The people's model knows its own body only: a person's motion that is made there and moved over is asked in its sentences.
+        people = getattr(self, "people", None) if spec.family == "humanoid" and not own_body else None
+        taught = getattr(self, "taught", None) or {}
+        if people is not None:
+            taught = taught | {"humanoid": taught.get("humanoid", {}) | people.taught}
+        if taught or taken is not None:
             from .said import phrase
 
-            phrase(steps, spec.family, self.taught, recorded=taken.sentences() if taken is not None else None)
+            phrase(steps, spec.family, taught, recorded=taken.sentences() if taken is not None else None)
         made: dict = {}
         known = action_of = None
         if spec.family == "humanoid" and not own_body:
@@ -196,8 +206,11 @@ class Sampler:
             key = (sentence, number)
             if key not in made:                             # the director asks for eight tries one at a time: a GPU makes them together
                 numbers = range(number, number + (8 if str(getattr(self, "device", "cuda")).startswith("cuda") else 1))
-                body = spec if known is None else known.get(action_of(sentence, "humanoid"), known[""])
-                clips = self.sample_batch([dict(spec=body, prompt=sentence, seed=k + seed - 1) for k in numbers])
+                if people is not None:
+                    body, clips = people.body.spec, people.clips([sentence] * len(numbers), [k + seed - 1 for k in numbers])
+                else:
+                    body = spec if known is None else known.get(action_of(sentence, "humanoid"), known[""])
+                    clips = self.sample_batch([dict(spec=body, prompt=sentence, seed=k + seed - 1) for k in numbers])
                 if known is not None:                       # onto the person's own body; planted and judged there like any clip
                     clips = [retarget_window(body, clip, spec, by_leg=True, gate=False)[0] for clip in clips]
                 made.update({(sentence, k): clip for k, clip in zip(numbers, clips)})

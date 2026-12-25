@@ -309,13 +309,17 @@ exam showed it. Two guesses of mine were wrong: the plain walks are not polluted
 | 20 min | A checkpoint is asked 26 actions, eight tries each, and measured (`judge.py`, on the processor) | 80 of 208 tries show the action |
 | 1 h | the same, and the sheet is looked at | 125 of 208 |
 | 2.5 h | the same, and the exam's requests rendered on the ranger and the mannequin beside today's T2 | 150 of 208 and better by eye |
-| 6 h | the end: exam by eye, six characters and a seventh that T2 has never seen (`peasant`) | kept if it beats 38 of 60 |
+| 6 h | the end: exam by eye, six characters and two that no choice was made on (a paramedic, a wizard) | kept if it beats 38 of 60 |
 | up to 10 h | four more hours | only if the last two hours still helped |
 
 - **Why 6 hours.** 54 M parameters, 120 frames a clip: 3 to 5 million clips an hour by calculation, not yet measured on the card. 6 hours show it 18 to 30 million clips; MDM's published recipe, 600,000 steps of 64 clips, is 38 million (from memory, not looked up again). T2's whole training was 0.2 million.
 - **First proof, on the processor (a 7 M copy, 30 minutes, 14 kinds of motion):** the motion is natural (a walk's hands swing by 0.18, as in real walks), but the words barely reach it: 24 of 56 tries show what was asked, left and right punches come out
   the same, "stands still" walks. A few huge numbers in CLIP's word vectors drown the rest. Repaired (every number on one scale, and an own table of 362 words); **the proof is repeated before the run, and the run waits for it.**
 - **Looked at before the run:** about 100 labelled windows of 50 tasks. Found and mended: kicks and punches named after the wrong side, broken first frames, standing between two tries sold as running, normal walks called slow. The judge was set on real recordings.
+
+**Started on 25 December at 11:00.** The repeated proof reached 48 of 56 after one more repair, the early noise levels (training log, 25 December, 11:00). The compiled model makes 3.1 steps of 512 clips a second at 370 W, 5.7 million clips an hour.
+The network, its frames, its training draw and its sampler are in the repository (`forge_motion/people.py`); `python -m forge_motion.people` puts a checkpoint into a bundle, and the bundle then asks it for people whose motion is moved over from the known body.
+Still outside the repository, until the model has passed the exam: the preparation of the data and the training loop.
 
 **E, the blend with Kimodo.** The owner has accepted the licences and wants it. Its text encoder is Meta's Llama 3 8B: gated, so the PC needs his Hugging Face login (`hf auth login`). NVIDIA's code, weights and adapters are here and tested; only that download is missing. Its licence also says that an AI model made with "Llama Materials" and then distributed must have a name that begins with
 "Llama 3" (1.b.i). That could reach a T2 taught with Kimodo's clips. Its skeleton (SOMA-X) and code are Apache 2.0.
