@@ -473,6 +473,17 @@ picture_pixels = 8000000              # one picture shows a figure from as many 
 preferred_sheet = 2048
 largest_sheet = 4096                  # what older phones can still load as one texture
 timeout_seconds = 1800
+# An action that plays once has its frames where the figure moves equally far from one to the next (`spread` in
+# resources/blender/render_program_sprites.py). To know where, its motion is measured this many times between two
+# frames of an even pace. More finds a faster blow and costs about 25 ms each for a body of 300,000 corners. 0 leaves
+# every sheet at an even pace.
+moments_between = 6
+# What is measured on every sheet and written into sprites.json, and from when on it is a sentence under `faults`.
+# None of these stops a build.
+seen_points = 48                      # of each thing a figure holds, this many points are asked in every frame and direction whether the rest of the figure covers them; 0 asks nothing
+hidden = 0.1                          # a held thing is hidden in a frame that shows less than this share of what the best frame of its sheet and direction shows
+jump = 3.0                            # the largest step of a sheet is a jump when it is more than this many times the usual (median) step
+same = 0.25                           # two frames are equal when the step between them is at most this share of the usual step; the eye takes them for one picture that is held
 
 # The lamps behind the `light` line. `towards` points at the lamp: right, away from the camera, up. The key comes
 # from the upper left, the rim from behind. Dark moods keep a strong rim, so a figure still stands out.

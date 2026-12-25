@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 from ..paths import as_written, resource_root
 from ..settings import resolve_settings
@@ -37,10 +37,16 @@ VISIBLE = 8
 # What a cell says about a frame: where it is in its sheet, and where the ground under the figure is in it.
 CELL = ("x", "y", "width", "height", "foot_x", "foot_y")
 BACKDROP = (58, 56, 46)  # behind a quick look
+# The manifest says how long each frame lasts and what was measured on its sheets since 4.
+SCHEMA = 4
+HELD = ("rigid_held", "rigid_mounted")
 
 
 def times(phase: dict, sheet: Sheet) -> list[float]:
-    """Clip times of one sheet. A loop leaves out its last frame, which repeats the first."""
+    """Clip times of one sheet at an even pace. A loop leaves out its last frame, which repeats the first.
+
+    For an action that plays once only the ends of its `spans` are final. The frames between them go to where the
+    figure moves, which is known when the model stands in Blender (`spread` in render_program_sprites.py)."""
     start, end, n = phase["start_s"], phase["end_s"], sheet.frames
     length = end - start
     if phase["action"] in TRAVEL:
@@ -63,12 +69,40 @@ def times(phase: dict, sheet: Sheet) -> list[float]:
     return [lead + (blow - lead) * i / k for i in range(k)] + [blow + (tail - blow) * (i / after) ** 1.15 for i in range(n - k)]
 
 
+def spans(phase: dict, sheet: Sheet) -> list[list[int]]:
+    """The stretches of a sheet whose frames go to where the figure moves, each from its first frame to its last.
+
+    A cycle keeps its even pace, since it is played round and round. In a blow the frame on which it lands stays, so
+    the wind-up and the recovery are a stretch each."""
+    if sheet.loop or phase["action"] in TRAVEL:
+        return []
+    ends = [0, *([sheet.contact] if sheet.contact else []), sheet.frames - 1]
+    return [[first, last] for first, last in zip(ends, ends[1:]) if last - first > 1]
+
+
+def seconds(frames: int, fps: float, contact: int | None = None, lasts: Sequence[float] | None = None) -> list[float]:
+    """How long each frame of a sheet is shown, in seconds. Together they take frames / fps, as they did at an even pace.
+
+    `lasts` is how long the figure itself is nearest to each frame. The frames before a blow share the time up to its
+    contact frame in that proportion, and those from the contact on share the rest. So the blow lands when it always
+    did, and a reader that plays every frame for 1 / fps is still right about both. Without `lasts` the pace is even."""
+    ends, edges = [0, *([contact] if contact else []), frames], [0.0]
+    for first, last in zip(ends, ends[1:]):
+        # A millisecond at least, so the times of the frames always rise.
+        real = [max(1e-3, value) for value in lasts[first:last]] if lasts else [1.0] * (last - first)
+        for value in np.cumsum(real) / sum(real):
+            edges.append((first + value * (last - first)) / fps)
+    # The edges are rounded and not the lengths, so the sum is exact.
+    edges = [round(edge, 4) for edge in edges]
+    return [round(b - a, 4) for a, b in zip(edges, edges[1:])]
+
+
 def plan(program: Program, report: dict) -> list[dict]:
     """What Blender has to render, in order."""
     if not program.camera:
         raise ValueError("add a camera line first: camera ELEVATION PIXELS_PER_METRE")
     if not program.sheets:
-        return [{"name": "still", "action": "still", "times": [0.0], "travel": False, "start_z": 0.0, "fps": 1.0, "loop": False, "contact": None}]
+        return [{"name": "still", "action": "still", "times": [0.0], "spans": [], "travel": False, "start_z": 0.0, "fps": 1.0, "loop": False, "contact": None}]
     phases, out = {p["phase"]: p for p in report["intervals"]}, []
     for sheet in program.sheets:
         phase = phases[sheet.phase]
@@ -77,7 +111,7 @@ def plan(program: Program, report: dict) -> list[dict]:
         # Only what cuts leaves a streak, and only while it swings.
         swing = {"swing": [phase["start_s"], phase["end_s"]]} if program.trail and phase["action"] == "swing" else {}
         out.append({
-            **swing, "name": sheet.id, "action": phase["action"], "times": times(phase, sheet), "travel": phase["action"] in TRAVEL,
+            **swing, "name": sheet.id, "action": phase["action"], "times": times(phase, sheet), "spans": spans(phase, sheet), "travel": phase["action"] in TRAVEL,
             "start_z": phase["start_z"], "fps": sheet.fps, "loop": sheet.loop, "contact": sheet.contact,
         })
     return out
@@ -119,6 +153,111 @@ def _masks(program: Program) -> dict:
         return named.get(part.id) or (color(whole) if whole else [0.0, 0.0, 0.0])
 
     return {"masks": {part.id: color(part) for part in program.parts}}
+
+
+def _held(program: Program) -> dict:
+    """What the figure holds or wears on an arm. How much of each is seen is measured in every frame."""
+    parts = [part.id for part in program.parts if part.kind in HELD]
+    return {"held": parts} if parts else {}
+
+
+def steps(frames: Sequence[Image.Image], loop: bool) -> list[float]:
+    """The share of the figure that changes from each frame to the next, and in a loop from the last to the first.
+
+    The frames have one size and the feet at one place. A pixel that the figure enters or leaves counts whole, one
+    that only changes its shade counts by how much."""
+    seen = [frame.convert("RGBa").split() for frame in frames]
+    solid = [ImageStat.Stat(bands[3]).sum[0] for bands in seen]
+    found = []
+    for i in range(len(frames) - (not loop)):
+        j = (i + 1) % len(frames)
+        change = None
+        for a, b in zip(seen[i], seen[j]):
+            band = ImageChops.difference(a, b)
+            change = band if change is None else ImageChops.lighter(change, band)
+        found.append(round(2 * ImageStat.Stat(change).sum[0] / max(1.0, solid[i] + solid[j]), 4))
+    return found
+
+
+def _usual(moved: Sequence[float]) -> float:
+    """The usual step of a sheet: the middle one of those in which anything moves."""
+    real = [step for step in moved if step > 0]
+    return float(np.median(real)) if real else 0.0
+
+
+def _equal(moved: Sequence[float], frames: int, same: float) -> list[int]:
+    """The longest row of frames that hardly differ: each step in it is at most `same` of the usual one. A loop goes
+    on from its last frame to its first."""
+    least, best, row = same * _usual(moved), [], []
+    # Twice round a loop, so a row that runs over its end is found whole.
+    for i in range(len(moved) * (2 if len(moved) == frames else 1)):
+        row = [*(row or [i % frames]), (i + 1) % frames] if moved[i % len(moved)] <= least else []
+        best = row[:frames] if len(row) > len(best) else best
+    return best
+
+
+def measured(frames: Sequence[Image.Image], loop: bool, same: float) -> dict:
+    """What a sheet shows of its motion: every step, the largest one beside the usual one, and how many frames in a
+    row are equal."""
+    moved = steps(frames, loop)
+    usual, most = _usual(moved), int(np.argmax(moved)) if moved else 0
+    return {
+        "steps": moved, "largest_step": round(moved[most] / usual, 2) if usual else 0.0, "largest_step_at": (most + 1) % len(frames),
+        "equal_frames": max(1, len(_equal(moved, len(frames), same))),
+    }
+
+
+def shares(counts: Sequence[int], asked: int) -> dict:
+    """How much of a held part each frame shows, beside the frame of this sheet and direction that shows most of it.
+    `most` is that frame's share of the points that were asked about."""
+    most = max(counts, default=0)
+    return {"most": round(most / max(1, asked), 3), "share": [round(count / most, 3) if most else 0.0 for count in counts]}
+
+
+def _listed(names: Sequence[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _rows(frames: Sequence[int]) -> str:
+    """Frames as a reader says them: frame 4, frames 6 to 10, frames 2 and 3 and 6 to 10."""
+    rows = []
+    for frame in frames:
+        if rows and rows[-1][1] == frame - 1:
+            rows[-1][1] = frame
+        else:
+            rows.append([frame, frame])
+    said = [str(first) if first == last else f"{first} {'and' if last == first + 1 else 'to'} {last}" for first, last in rows]
+    return f"frame{'' if len(frames) == 1 else 's'} {_listed(said)}"
+
+
+def faults(sheets: Sequence[dict], settings) -> list[str]:
+    """What a person should look at before a figure goes into a game, in plain sentences. One sentence names every
+    direction that shows the same fault of a sheet."""
+    hidden, jump, same = (settings.get(f"sprites.{name}") for name in ("hidden", "jump", "same"))
+    found: dict[tuple, list[str]] = {}
+    for sheet in sheets:
+        name, said = sheet["sheet"], []
+        for part in sheet.get("seen", ()):
+            gone = [i for i, share in enumerate(part["share"]) if share < hidden]
+            if len(gone) == len(part["share"]):
+                said.append(f"the {part['part']} is never seen")
+            elif gone:
+                # One frame can be most of an action: the pose after a blow is held, and it is one picture now.
+                held = f", for {sum(sheet['seconds'][i] for i in gone):.2f} of {sum(sheet['seconds']):.2f} seconds" if sheet.get("seconds") else ""
+                said.append(f"the {part['part']} is hidden in {_rows(gone)}{held}")
+        if sheet["largest_step"] > jump:
+            said.append(f"the figure jumps into frame {sheet['largest_step_at']}")
+        if sheet["equal_frames"] > 1:
+            said.append(f"{_rows(sorted(_equal(sheet['steps'], sheet['frames'], same)))} are equal")
+        for sentence in said:
+            found.setdefault((name, sentence), []).append(sheet)
+    out = []
+    for (name, sentence), where in found.items():
+        turns = [sheet["direction"] for sheet in where]
+        everywhere = len(turns) > 1 and len(turns) == sum(sheet["sheet"] == name for sheet in sheets)
+        worst = f", {'up to ' if len(where) > 1 else ''}{max(sheet['largest_step'] for sheet in where):g} times its usual step" if "jumps" in sentence else ""
+        out.append(f"{name}, {'all directions' if everywhere else _listed(turns)}: {sentence}{worst}")
+    return out
 
 
 def _canvas(cells: list[list]) -> tuple[int, int, int, int]:
@@ -273,9 +412,10 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     job = [{**entry, "view": _seen(own[entry["name"]], grow, largest)} if entry["name"] in own else entry for entry in job]
     script = resource_root() / "blender" / "render_program_sprites.py"
     asked = {
-        **seen_by, "grow": grow, "largest": largest, "most": settings.get("sprites.picture_pixels"), "samples": settings.get("sprites.samples"), "shadow_steps": settings.get("sprites.shadow_steps"), "light": _lamps(program, settings), **_trail(program), **_masks(program), "sheets": job,
+        **seen_by, "grow": grow, "largest": largest, "most": settings.get("sprites.picture_pixels"), "samples": settings.get("sprites.samples"), "shadow_steps": settings.get("sprites.shadow_steps"), "light": _lamps(program, settings), **_trail(program), **_masks(program),
+        "moments_between": settings.get("sprites.moments_between"), **({**_held(program), "seen_points": settings.get("sprites.seen_points")} if settings.get("sprites.seen_points") else {}), "sheets": job,
     }
-    made_from = _made_from({**asked, "portrait": program.portrait, "mask_scale": settings.get("sprites.mask_scale"), "limits": [settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet")]}, model, script)
+    made_from = _made_from({**asked, "portrait": program.portrait, "mask_scale": settings.get("sprites.mask_scale"), "limits": [settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet")], "faults": [settings.get(f"sprites.{name}") for name in ("hidden", "jump", "same")]}, model, script)
     if reuse and not only and manifest.is_file():
         before = json.loads(manifest.read_text(encoding="utf-8"))
         files = [before.get("portrait"), *(name for sheet in before["sheets"] for name in (sheet["file"], sheet.get("mask")))]
@@ -344,10 +484,13 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         if program.masks:
             facts["mask"] = f"masks/{entry['name']}_{turn}.png"
             _pack_mask(marks, facts, pivot, settings.get("sprites.mask_scale")).save(out / facts["mask"], optimize=True)
+        covered = [{"part": part, **shares(counts[turn], seen.get("seen_points", 0))} for part, counts in seen.get("seen", {}).get(entry["name"], {}).items()]
         return {
             "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
+            "seconds": seconds(len(frames), entry["fps"], entry["contact"], seen.get("lasts", {}).get(entry["name"])),
             **({"contact": entry["contact"]} if entry["contact"] is not None else {}), **({"pixels_per_metre": camera.pixels, "elevation": camera.elevation} if entry["name"] in own else {}),
             **facts, "cells": [dict(zip(CELL, cell)) for cell in facts["cells"]], **{key: seen[key][entry["name"]][turn] for key in ("launch_m", "tip_m") if entry["name"] in seen.get(key, {})},
+            **measured(frames, entry["loop"], settings.get("sprites.same")), **({"seen": covered} if covered else {}),
         }
 
     # Pillow lets go of the interpreter while it shrinks and compresses, so threads are enough.
@@ -367,10 +510,12 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         portrait(drawing, report["joints"], program.portrait).save(out / "portrait.png", optimize=True)
         face = {"portrait": "portrait.png"}
     result = {
-        "schema_version": 3, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(), **({} if only else {"made_from": made_from}),
+        "schema_version": SCHEMA, "asset": program.asset, "revision": program.revision, "model_sha256": hashlib.sha256(model).hexdigest(), **({} if only else {"made_from": made_from}),
         "status": "needs_review", "blender": seen["blender"], "pixels_per_metre": camera.pixels, "elevation": camera.elevation,
         # Without the weapon, for a name plate or a health bar.
-        **(_body(report["joints"]) if "joints" in report else {}), **({"masks": {m.channel: m.parts for m in program.masks}} if program.masks else {}), **({"missing": missing} if missing else {}), **face, "sheets": sheets,
+        **(_body(report["joints"]) if "joints" in report else {}), **({"masks": {m.channel: m.parts for m in program.masks}} if program.masks else {}), **({"missing": missing} if missing else {}), **face,
+        # What a person should look at. A build goes on whatever stands here.
+        "faults": faults(sheets, settings), "sheets": sheets,
     }
     manifest.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     # The sheets hold every finished frame. The raw ones take hundreds of megabytes for one fighter.

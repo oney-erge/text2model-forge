@@ -183,7 +183,7 @@ def test_a_strict_reader_can_load_every_manifest(tmp_path, blender):
             return all(not isinstance(v, list) and plain(v) for v in value)
         return value is not None
 
-    assert made["schema_version"] == 3 and plain(made)
+    assert made["schema_version"] == 4 and plain(made)
     assert all(set(cell) == set(spriting.CELL) for sheet in made["sheets"] for cell in sheet["cells"])
     assert "contact" not in made["sheets"][0] and {s["contact"] for s in made["sheets"] if s["sheet"] == "attack"} == {4}
 

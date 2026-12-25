@@ -17,6 +17,11 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **Sheets are measured.** Every sheet in `sprites.json` says how far its frames are apart (`steps`, `largest_step`,
+  `equal_frames`) and, for each thing the figure holds or wears on an arm, how much of it every frame shows (`seen`), with or
+  without `mask` lines. `faults` says what a person should look at in sentences, such as "attack, north: the weapon is hidden
+  in frame 7, for 0.17 of 0.70 seconds". A build goes on and counts them, and `pack.json` keeps them. The limits are
+  `hidden`, `jump` and `same` in `[sprites]`. Measuring took about 7 seconds in 100 of the time in Blender on two fighters.
 - **A body without the weapon that its name mentions.** The name of a program ("Deserter with a longbow") is part of what its body is
   drawn from. What a held part is called is now left out there, because the figure came back with two bows. Bodies whose name says
   such a word are drawn anew at their next build.
@@ -165,6 +170,15 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Changed
 
+- **A blow gets its pictures.** An action that plays once (a blow, a flinch, a fall) is no longer drawn at an even pace, where
+  a fast blow had one frame and the pose after it five or six that were alike. Its frames stand where the figure has moved
+  equally far from each to the next, the `contact` frame stays on the moment the blow lands, and the wind-up and the recovery
+  are spread each by itself. `seconds` in `sprites.json` says how long every frame is shown. The sum is `frames / fps` and the
+  contact comes after `contact / fps` as before, so `fps` still holds for a reader that ignores the field. Loops are unchanged.
+  `sprites.json` is schema 4 now. Every figure is rendered again at its next build. Drawings and models are kept.
+  `[sprites].moments_between = 0` brings the even pace back.
+- **The Unity reader plays each frame for its own time.** `ForgeSprites.cs` reads `seconds`, and `ContactSeconds` follows it.
+  A file of schema 3 is still read and plays every frame for `1 / fps`. The reader was not compiled or run in Unity here.
 - **Fighters look at their foe.** The head of an upright figure stays on the way ahead while its trunk turns and bends, as far
   as a neck goes, and only a hit, a stagger and a fall take it along. `nod` and `look` in an attack written in numbers are
   measured from the foe and no longer from the trunk: leave them out unless the figure is to look somewhere else. A strike

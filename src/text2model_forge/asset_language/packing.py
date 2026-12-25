@@ -279,6 +279,8 @@ def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: st
             about["reused"] = True
         manifest = json.loads((folder / "sprites.json").read_text(encoding="utf-8"))
         about["sheets_of"] = manifest.get("made_from")
+        # What was measured on the sheets and a person should look at. It is said and stops nothing.
+        about["faults"] = manifest.get("faults", [])
         if program.sheets:
             files |= {"sprites.json": manifest} | {name: (folder / name).read_bytes() for name in _sheet_files(manifest) if name}
         else:
@@ -418,5 +420,5 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     return {
         "pack": pack, "status": "needs_review", "index": str(index), **odd, "readers": [{key: reader[key] for key in ("engine", "to", "written")} for reader in read_by],
         "files": sum(len(m["files"]) for m in built), "written": sum(m["written"] for m in built),
-        "members": [{key: m[key] for key in ("name", "delivers", "to", "written", "seconds")} | {"files": len(m["files"])} for m in built],
+        "members": [{key: m[key] for key in ("name", "delivers", "to", "written", "seconds")} | {"files": len(m["files"])} | ({"faults": len(m["faults"])} if m.get("faults") else {}) for m in built],
     }
