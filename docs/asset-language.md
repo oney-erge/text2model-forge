@@ -271,7 +271,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `path WIDTH X Z X Z ...` | The road of a drawn set: its width and the points its middle runs through, from the far end to the near one. Straight down the middle if left out. |
 | `place PART X Z [TURN] [SCALE]` | One copy of a set piece at that spot |
 | `scatter PART COUNT NEAR FAR [SCALE]` | Copies along both sides of the road, between two distances from its edge, wherever its `path` goes. They keep clear of everything that was placed and do not hide it from the `camera`. |
-| `lay PART X Z WIDTH LENGTH [TURN] [straight]` | Lays a third surface into the ground of a drawn set, over the road where it lies on it: a frozen pool, ash, a floor of planks. It has a ragged shore; `straight` gives it four corners and a dark joint around them. Later lines lie on earlier ones. |
+| `lay PART X Z WIDTH LENGTH [TURN] [straight]` | Lays a third surface into the ground of a drawn set, over the road where it lies on it: a frozen pool, ash, a floor of planks. It has a ragged shore; `straight` is for built work, such as planks or a carpet: it has four corners and a dark joint around them, and the drawing lies along its sides, whole and turned with it. Later lines lie on earlier ones. |
 
 Look at the drawings before you spend time on models. `--stop-after drawing` stops there, `--part weapon` limits the run and `--tries 4` draws four seeds into `<part>/tries/<seed>` so you can pick one and write its number into the program.
 

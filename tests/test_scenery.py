@@ -13,6 +13,7 @@ from PIL import Image
 
 from text2model_forge.asset_language import embody, projected_paint, scenery, sculpting
 from text2model_forge.asset_language.diorama import HALF_LENGTH, HALF_WIDTH, _road_half, preview
+from text2model_forge.asset_language.program import Layer
 from text2model_forge.asset_language.spriting import _placed
 from text2model_forge.asset_language.syntax import expanded_source, parse
 from text2model_forge.asset_language.timing import _unpack_glb
@@ -145,6 +146,23 @@ lay planks 0 -8 6 2 90 straight
     assert np.abs(picture[far] - plain[far]).max() <= 25
     with pytest.raises(ValueError, match="part with a surface"):
         parse(WORDS + "lay hut 0 0 1 1\n")
+
+
+def test_built_work_is_laid_whole_along_its_own_sides(tmp_path):
+    """Boards drawn from top to bottom stay whole over the length of a floor, and turn with it."""
+    boards = np.zeros((90, 90, 3), np.uint8)
+    boards[:, 20:40], boards[:, 60:75] = 200, 120
+    Image.fromarray(boards).save(tmp_path / "boards.png")
+    drawn, half = (tmp_path / "boards.png", 3.0), (5, 5)
+    floor = lambda turn: Layer(part="planks", x=0, z=0, width=4, length=8, turn=turn, edge="straight")  # noqa: E731
+    laid = []
+    for turn in (0, 90):
+        picture = np.full((300, 300, 3), 60, np.float32)
+        scenery._lay(picture, floor(turn), drawn, 30, half, np.random.default_rng(1))
+        laid.append(picture)
+    middle = laid[0][41:260, 96:205]
+    assert np.ptp(middle, axis=0).max() < 1 and np.ptp(middle, axis=1).max() > 100
+    assert np.abs(laid[1][96:205, 41:260] - np.rot90(middle)).max() < 1
 
 
 def test_a_scene_tells_where_its_pieces_are_in_the_picture(art):

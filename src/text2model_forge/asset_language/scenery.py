@@ -85,8 +85,8 @@ def _quilted(tile, shape, rng):
     return out[:shape[0], :shape[1]]
 
 
-def _spread(path: Path, metres, scale, shape, rng):
-    """One drawn surface over the whole ground."""
+def _tile(path: Path, metres, scale):
+    """A drawn surface in the size it has on the ground, evenly lit."""
     with Image.open(path) as image:
         side = max(8, round(metres * scale))
         tile = np.asarray(image.convert("RGB").resize((side, side), Image.LANCZOS), np.float32)
@@ -96,7 +96,21 @@ def _spread(path: Path, metres, scale, shape, rng):
     small = Image.fromarray(tile.astype(np.uint8)).resize((40, 40), Image.BOX)
     broad = gaussian_filter(np.asarray(small, np.float32), (8, 8, 0), mode="mirror")
     broad = np.stack([np.asarray(Image.fromarray(broad[..., i]).resize((side, side), Image.BICUBIC)) for i in range(3)], axis=-1)
-    return _quilted(np.clip(tile - broad + broad.mean(axis=(0, 1)), 0, 255), shape, rng)
+    return np.clip(tile - broad + broad.mean(axis=(0, 1)), 0, 255)
+
+
+def _spread(path: Path, metres, scale, shape, rng):
+    """One drawn surface over the whole ground."""
+    return _quilted(_tile(path, metres, scale), shape, rng)
+
+
+def _fitted(tile, across, along, scale):
+    """A built surface, such as a floor of planks or a carpet, along its own sides: whole, with its middle in the middle of the
+    piece. Where the piece goes on beyond the drawing, the drawing goes back the way it came, so every joint meets itself."""
+    from scipy.ndimage import map_coordinates
+
+    at = [way * scale + (size - 1) / 2 for way, size in zip((along, across), tile.shape[:2], strict=True)]
+    return np.stack([map_coordinates(tile[..., i], at, order=1, mode="mirror") for i in range(3)], axis=-1)
 
 
 class Road:
@@ -163,19 +177,22 @@ def _lay(picture, layer, drawn, scale, half, rng):
     x = np.arange(left, right, dtype=np.float32)[None] / scale - half[0] - layer.x
     z = np.arange(top, bottom, dtype=np.float32)[:, None] / scale - half[1] - layer.z
     # Metres from its middle along its own sides. A turn goes the same way as that of a set piece.
-    u, v = np.abs(x * c - z * s), np.abs(x * s + z * c)
+    across, along = x * c - z * s, x * s + z * c
+    u, v = np.abs(across), np.abs(along)
     shape = (bottom - top, right - left)
     if layer.edge == "straight":
+        new = _fitted(_tile(*drawn, scale), across, along, scale)
         inside = np.minimum(layer.width / 2 - u, layer.length / 2 - v)
         cover, rim = np.clip(inside * scale + 0.5, 0, 1), 0.45 * np.clip(1 - np.abs(inside) / 0.07, 0, 1)
     else:
+        new = _spread(*drawn, scale, shape, rng)
         least = min(layer.width, layer.length) / 2
         inside = (1 - np.hypot(u / (layer.width / 2), v / (layer.length / 2))) * least
         # A shore has bays and tongues, and the same frayed edge as the road.
         inside = inside + 0.7 * least * (_noise(shape, max(4, round(0.9 * scale)), rng) - 0.5) + 0.2 * (_noise(shape, max(4, round(0.09 * scale)), rng) - 0.5)
         cover, rim = np.clip(inside / 0.12 + 0.5, 0, 1), 0.28 * np.clip(1 - np.abs(inside + 0.05) / 0.3, 0, 1)
     here = picture[top:bottom, left:right]
-    here += (_spread(*drawn, scale, shape, rng) - here) * cover[..., None]
+    here += (new - here) * cover[..., None]
     here *= 1 - rim[..., None]
 
 
