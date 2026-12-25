@@ -266,7 +266,7 @@ def leg_height(spec: ArticulationSpec) -> float:
 
 
 def retarget_window(spec: ArticulationSpec, clip: MotionClip, target: ArticulationSpec, *,
-                    by_leg: bool = False) -> tuple[MotionClip | None, dict]:
+                    by_leg: bool = False, gate: bool = True) -> tuple[MotionClip | None, dict]:
     """Retarget, re-ground and gate the result.
 
     Grounding puts the target's planted ankles at the source's planted-ankle height (in body
@@ -280,6 +280,9 @@ def retarget_window(spec: ArticulationSpec, clip: MotionClip, target: Articulati
     ``by_leg`` is also the hand-over to a person's own body, whose floor need not be at height 0 and whose ankles have their own
     height above it: an accepted clip then stands on the target's floor as the source stood on its own. Until 24 December a
     character centred on its hips played every recording half its height up in the air.
+
+    ``gate`` False: the clip is handed over whatever the reasons, which stay in the report. For a clip that is planted and judged
+    on the target afterwards, as a model's clip is: a walk was refused here for feet that slide before the planting had run.
     """
     moved, report = retarget(clip, spec, target)
     height = standing_height(target)
@@ -308,11 +311,11 @@ def retarget_window(spec: ArticulationSpec, clip: MotionClip, target: Articulati
         reasons.append(f"ankle lift grows by {lift_gain:.3f} h beyond the source's")
     quality = {"accepted": not reasons, "reasons": reasons, "source": before, "target": after,
                "matched": report["matched"], "target_joints": report["target_joints"]}
-    if by_leg and not reasons:
+    if by_leg and not (reasons and gate):
         rests = [float(clip_world(s, MotionClip.rest(s))[0, _ankles(s), 2, 3].min()) for s in (spec, target)]
         own_floor = np.array([0.0, 0.0, rests[1] - rests[0] / standing_height(spec) * height])
         moved = dataclasses.replace(moved, root_translation=moved.root_translation + own_floor)
-    return (None if reasons else moved), quality
+    return (None if reasons and gate else moved), quality
 
 
 # ---------------------------------------------------------------------------------------------

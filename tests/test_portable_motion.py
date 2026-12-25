@@ -160,6 +160,32 @@ def test_a_bundle_animates_from_the_model_alone_whatever_lies_on_this_machine(mo
     assert asked and {step.get("source") for step in made["steps"] if step["made"]} <= {"model"}
 
 
+def test_a_persons_character_is_animated_on_a_body_the_model_learned_and_the_motion_moved_onto_it(monkeypatch) -> None:
+    """24 December: asked for characters it had never seen, the model left the arms of a ranger that rests in a T spread through a walk,
+    and laid an orc down to walk. On a body it learned the same requests looked right, and the solver that moves the recordings
+    moved them over."""
+    from forge_motion import animate as A
+    from forge_motion import direct as D
+    from forge_motion.manifest import fixture_rigs
+    from forge_motion.portable import Sampler, holds_its_arms
+
+    spec, bodies = make_rig("humanoid", seed=4), []
+    bundle = Sampler.__new__(Sampler)
+    bundle._reader = type("Reader", (), {"ask": staticmethod(lambda *a: {})})
+    bundle.sample_batch = lambda requests, cfg=3.0: [bodies.append(r["spec"]) or MotionClip.rest(r["spec"], 120) for r in requests]
+    monkeypatch.setattr(D, "read_request", lambda text, family, ask, holding=(): [D.Step("wave")])
+    for module in (D, A):
+        monkeypatch.setattr(module, "score", lambda spec, family, action, clip: {"pass": True, "rule": "x"})
+    made = bundle.direct(spec, "wave", own_body=False)
+    assert bodies and all(body is fixture_rigs()[1][1] for body in bodies)                       # made on the body it learned
+    assert made["clip"].joint_ids == [joint.joint_id for joint in spec.joints]                    # and handed over on the person's own
+    bodies.clear()
+    bundle.direct(spec, "wave")
+    assert bodies and all(body is spec for body in bodies)                                        # a body of its own, as before
+    bent = spec.model_copy(update={"joints": [j.model_copy(update={"translation": (0.0, -0.25, 0.0)}) if j.semantic == "hand_r" else j for j in spec.joints]})
+    assert not holds_its_arms(spec) and holds_its_arms(bent)                                      # a forearm held forward: it holds something
+
+
 def test_the_command_hands_a_named_action_and_the_seed_to_the_director(monkeypatch, tmp_path, capsys):
     """23 December: the command stopped at three tries where the product's typed requests take eight (254 against 272 of 280 requests)."""
     from forge_motion import animate, direct, portable
@@ -170,7 +196,8 @@ def test_the_command_hands_a_named_action_and_the_seed_to_the_director(monkeypat
     asked = []
 
     class SamplerStub:
-        def direct(self, spec, prompt, *, seed, reader_model, action, recordings):
+        def direct(self, spec, prompt, *, seed, reader_model, action, recordings, own_body):
+            assert own_body                                         # a creature, and a skeleton of the Forge's own: made on itself
             asked.append((prompt, seed, action))
             if action == "moonwalk":
                 raise ValueError("'moonwalk' is no action of this body")
@@ -222,7 +249,7 @@ def test_a_request_that_nobody_taught_is_made_as_the_nearest_action_and_the_pers
     portable.main()
     shown = capsys.readouterr()
     assert "note:" in shown.err and "not_taught" in shown.out and json.loads(shown.out)["faults"] == []
-    bundle.direct = lambda spec, prompt, seed=0, reader_model=None, action=None, recordings=True: {"clip": None, "steps": [{"action": "idle", "made": False}],      # no try passes:
+    bundle.direct = lambda spec, prompt, seed=0, reader_model=None, action=None, recordings=True, own_body=True: {"clip": None, "steps": [{"action": "idle", "made": False}],      # no try passes:
                                                                      "not_taught": "not an action this model was taught"}             # both are still said
     with pytest.raises(SystemExit) as stopped:
         portable.main()

@@ -73,6 +73,24 @@ def export_bundle(run: Path, out: Path, reader: Path | None = None, not_taught: 
     return config
 
 
+def holds_its_arms(spec: ArticulationSpec) -> bool:
+    """Whether a person rests with an elbow bent by more than 40 degrees: a character that already stands as it holds its things (a
+    sword up, a shield before it). Its motion is made on its own skeleton, which keeps that hold; moved over from a body with
+    straight arms, a knight carried its sword across its legs (24 December)."""
+    from text2model_forge.articulation.motion import rest_world
+
+    place, part = rest_world(spec)[:, :3, 3], {joint.semantic: n for n, joint in enumerate(spec.joints) if joint.semantic}
+    for side in "lr":
+        if not all(f"{name}_{side}" in part for name in ("upper_arm", "lower_arm", "hand")):
+            continue
+        upper = place[part[f"lower_arm_{side}"]] - place[part[f"upper_arm_{side}"]]
+        lower = place[part[f"hand_{side}"]] - place[part[f"lower_arm_{side}"]]
+        long = float(np.linalg.norm(upper) * np.linalg.norm(lower))
+        if long > 1e-9 and float(upper @ lower) / long < np.cos(np.radians(40.0)):
+            return True
+    return False
+
+
 class Sampler:
     def __init__(self, bundle: Path, device: str = "cpu"):
         from safetensors.torch import load_file
@@ -114,7 +132,7 @@ class Sampler:
                             cfg=cfg, device=self.device, text_cache=self.text_cache)
 
     def direct(self, spec: ArticulationSpec, prompt: str, *, seed: int = 1, reader_model: str | None = None, action: str | None = None,
-               recordings: bool = True) -> dict:
+               recordings: bool = True, own_body: bool = True) -> dict:
         """A request in everyday words, with several actions if it names them: read, each action sampled and checked, joined.
 
         ``reader_model``: a language model in Ollama reads the request in place of the bundle's small reader. On the 322 sealed
@@ -123,7 +141,12 @@ class Sampler:
         ``action``: the one action, named by the person; the words still say how (24 December: a named action was asked in the raw
         words, which the model answers less often than a sentence it was taught). ``seed``: another number, another eight tries.
 
-        ``recordings`` False: the model alone, without the bundle's recordings (they need a credit, ``credits`` in the result)."""
+        ``recordings`` False: the model alone, without the bundle's recordings (they need a credit, ``credits`` in the result).
+
+        ``own_body`` False, for a person's skeleton that came from a file: the motion is made on a body that the model learned and
+        then moved onto ``spec`` by the solver that moves the recordings. Asked for a character it had not seen, the model left the
+        arms of a body that rests in a T spread through a walk, and laid an orc down to walk; on its own bodies the same requests
+        looked right (24 December)."""
         import functools
 
         from . import direct as D
@@ -148,12 +171,19 @@ class Sampler:
 
             phrase(steps, spec.family, self.taught, recorded=taken.sentences() if taken is not None else None)
         made: dict = {}
+        known = None
+        if spec.family == "humanoid" and not own_body:
+            from .manifest import fixture_rigs, retarget_window
+
+            known = fixture_rigs()[1][1]
 
         def sample(spec, sentence, number, *_, **__):
             key = (sentence, number)
             if key not in made:                             # the director asks for eight tries one at a time: a GPU makes them together
                 numbers = range(number, number + (8 if str(getattr(self, "device", "cuda")).startswith("cuda") else 1))
-                clips = self.sample_batch([dict(spec=spec, prompt=sentence, seed=k + seed - 1) for k in numbers])
+                clips = self.sample_batch([dict(spec=known or spec, prompt=sentence, seed=k + seed - 1) for k in numbers])
+                if known is not None:                       # onto the person's own body; planted and judged there like any clip
+                    clips = [retarget_window(known, clip, spec, by_leg=True, gate=False)[0] for clip in clips]
                 made.update({(sentence, k): clip for k, clip in zip(numbers, clips)})
             return made[key]
 
@@ -292,6 +322,7 @@ def main() -> None:
     sample.add_argument("--device", default="cpu")
     sample.add_argument("--no-recordings", action="store_true", help="the model alone: do not use the bundle's recordings for what it does not show")
     sample.add_argument("--raw", action="store_true", help="the model's first answer to the sentence as it stands, unread and unchecked")
+    sample.add_argument("--own-body", action="store_true", help="make a person's motion on the character's own skeleton; by default it is made on a body the model learned and moved onto the character")
     checks = sub.add_parser("check", help="measure what is wrong with a motion, where and when; needs no model")
     checks.add_argument("--clip", type=Path, required=True, help="an animated .glb or .bvh")
     checks.add_argument("--animation", help="which animation of the GLB (default: every one)")
@@ -354,7 +385,11 @@ def main() -> None:
         result = {"source": "model", "mode": "raw", "checked": False, "clip": clip}
     else:
         try:
-            result = sampler.direct(spec, args.prompt, seed=args.seed, reader_model=args.reader_model, action=action, recordings=not args.no_recordings)
+            # A character from a file is a body the model has not seen: its motion is made on one it learned and moved over. A Forge
+            # skeleton (.json) is one of its own, and a character that rests with bent arms keeps its hold on its own skeleton.
+            own_body = args.own_body or args.rig.suffix.lower() == ".json" or spec.family != "humanoid" or holds_its_arms(spec)
+            result = sampler.direct(spec, args.prompt, seed=args.seed, reader_model=args.reader_model, action=action, recordings=not args.no_recordings,
+                                    own_body=own_body)
         except ValueError as error:
             parser.error(str(error))
     clip = result.pop("clip")

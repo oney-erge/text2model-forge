@@ -325,6 +325,34 @@ def _skin_weights(gltf: dict, binary: bytes, chosen: int) -> dict[int, float]:
     return total
 
 
+def _floor(gltf: dict, binary: bytes, chosen: int, worlds: list[np.ndarray]) -> float | None:
+    """The height (the file's y) of the lowest point of the skinned surface as it stands at rest; None without a skinned mesh.
+
+    Each point is placed by the bone that carries most of it: its place in that bone at bind, where the bone stands now."""
+    skin, lowest = gltf["skins"][chosen], None
+    binds = (_values(gltf, binary, skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1) if "inverseBindMatrices" in skin
+             else np.tile(np.eye(4), (len(skin["joints"]), 1, 1)))
+    for node in gltf["nodes"]:
+        if "mesh" not in node or node.get("skin", chosen) != chosen:
+            continue
+        for part in gltf["meshes"][node["mesh"]].get("primitives", []):
+            held = part.get("attributes", {})
+            if not {"POSITION", "JOINTS_0", "WEIGHTS_0"} <= set(held):
+                continue
+            points = _values(gltf, binary, held["POSITION"])
+            step = max(1, len(points) // 3000)
+            points = points[::step]
+            most = _values(gltf, binary, held["WEIGHTS_0"])[::step].argmax(axis=1)
+            bones = _values(gltf, binary, held["JOINTS_0"])[::step].astype(int)[np.arange(len(points)), most]
+            for bone in np.unique(bones):
+                if bone >= len(skin["joints"]):
+                    continue
+                carry = worlds[skin["joints"][bone]] @ binds[bone]
+                height = float((points[bones == bone] @ carry[1, :3] + carry[1, 3]).min())
+                lowest = height if lowest is None else min(lowest, height)
+    return lowest
+
+
 def _from_gltf(path: Path, family: str, roles: dict[str, str] | None) -> OwnSkeleton:
     """The skeleton as the model is to see it: one tree of the bones that carry the body.
 
@@ -356,6 +384,7 @@ def _from_gltf(path: Path, family: str, roles: dict[str, str] | None) -> OwnSkel
         if above(n) is not None:
             kids[above(n)].append(n)
     weight = _skin_weights(gltf, binary, chosen)
+    floor = _floor(gltf, binary, chosen, worlds) if weight else None
 
     def carried(n: int) -> float:
         return weight.get(n, 0.0) + sum(carried(c) for c in kids[n])
@@ -458,7 +487,10 @@ def _from_gltf(path: Path, family: str, roles: dict[str, str] | None) -> OwnSkel
                 if end == "hand" and far > 0:                        # a bone that reaches to the wrist already gets a short hand, not a second arm
                     tall = 1.1 * float(np.ptp(np.array(places) @ Y_UP.T, axis=0)[2])
                     reach = reach / far * float(np.clip(0.38 * tall - far, 0.1 * far, 0.95 * far)) / 0.95
-                places.append(np.mean([places[n] for n in parts], axis=0) if parts and end == "hand" else places[limb] + 0.95 * reach)
+                spot = np.mean([places[n] for n in parts], axis=0) if parts and end == "hand" else places[limb] + 0.95 * reach
+                if end == "foot" and floor is not None and 0.15 * far < places[limb][1] - floor < 0.95 * far:
+                    spot = np.array([places[limb][0], floor, places[limb][2]])       # a short shin: the sole is where the surface ends
+                places.append(spot)
                 rotations.append(rotations[limb])
                 found.append(name)
     again = _parents_first(hang)

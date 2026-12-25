@@ -7,6 +7,27 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**24 December, 20:50: on a character it has not seen, the model's motion looked wrong; it is now made on a body the model learned and moved over (`portable.Sampler.direct`).**
+
+- **Judged in rendered clips, not by the rules.** With the reader repaired (the entry below), the rules passed almost every request on the free characters. Rendered on the
+  characters themselves, many looked wrong: a ranger that rests in a T kept its arms spread through a walk and a wave, a mannequin "waved" bent over backwards (checked, no fault),
+  an orc walked lying down, and small cartoon figures hunched. My count of the entry below ("seven of eight moved as asked") came from the rules and from joint pictures and
+  **is withdrawn**.
+- **The cause.** The model learned its own skeletons: each went in with its own rest pose and proportions. A body with another rest pose (arms straight out, as most characters
+  have them) or other proportions gets the turns of a body it is not. The rules ask whether a foot reaches out or a hand rises, and cannot see a spread arm or a bent back.
+- **Tried and taken out again:** showing a T-pose body to the model with lowered arms. It mended the ranger's walk and broke the mannequin's wave (a body the model knows in a T)
+  and a recorded gesture.
+- **The route now, without training.** For a person's skeleton from a file the model's tries are made on one of the Forge's own bodies (`fixture_rigs()[1]`) and moved onto the
+  character by the solver that moves the recordings (`retarget_window(..., gate=False)`: its gate refused every walk for feet that slide, before the planting had run). Planting,
+  rules and the checker then judge the clip on the character, as before. A character that rests with an elbow bent by more than 40 degrees (it holds a sword up) is animated on
+  its own skeleton: moved over, a knight carried its sword across its legs. `--own-body` asks for that by hand. A Forge skeleton (.json) and every creature go as before.
+- **What looks right now, in rendered clips** (18 requests, 6 characters): the knight's sword swing, walk and turn with a wave; a ranger's run, wave, walk with a kick of the left
+  leg, jump and kneel; a mannequin's walk and wave; an orc's wave and walk. **Not right:** a plain walk with the hands held in front (the ranger), a soft punch, an awkward sit,
+  and the cartoon figures (a wave that looks seated; the walk got no clip).
+- **A limb of two bones** (the cartoon figures) gets its end at the character's real floor, read from its surface: I had given it a shin twice as long as its own.
+- **Lessons.** (1) A release is judged on other people's characters in rendered clips, by eye, before any number is quoted. (2) The checker passes a body bent over backwards:
+  it needs a rule for posture. (3) Whether the model itself should learn one common rest pose is open; this route makes it unnecessary for people for now.
+
 **24 December, 19:15: characters of other makers were refused; the skeleton reader now takes them (`forge_motion/own_skeleton.py`).**
 
 - **Found while making the first clips for the release.** T2 was tried as a newcomer would, on files it had never seen: four of the first five were refused before any

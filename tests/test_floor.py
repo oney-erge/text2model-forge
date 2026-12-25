@@ -164,6 +164,25 @@ def test_a_recording_stands_on_the_floor_of_a_body_that_is_centred_on_its_hips()
         assert np.abs(in_the_air(body, clip_world(body, moved)[..., 2, 3])).max() < 0.01
 
 
+def test_a_clip_that_is_planted_afterwards_is_handed_over_with_the_reasons_the_gate_would_refuse_it_for():
+    """A walk made on a known body was refused on four characters for feet that slide, before the planting had run (24 December)."""
+    from forge_motion.manifest import retarget_window
+
+    from forge_motion import manifest
+
+    source, target = make_rig("humanoid", seed=3), make_rig("humanoid", seed=8)
+    clip = MotionClip.rest(source, 60)
+    clip.fps = 30.0
+    measured = manifest._motion_summary
+    manifest._motion_summary = lambda spec, moved: {**measured(spec, moved), **({"slide_p95": 2.0} if spec is target else {})}      # its feet slide there
+    try:
+        refused, report = retarget_window(source, clip, target, by_leg=True)
+        kept, same = retarget_window(source, clip, target, by_leg=True, gate=False)
+    finally:
+        manifest._motion_summary = measured
+    assert refused is None and report["reasons"] and kept is not None and same["reasons"] == report["reasons"]
+
+
 def _travels(spec, distance: float, frames: int = 90) -> MotionClip:
     """One pose carried forward: every joint moves with the root."""
     turns = np.tile([0.0, 0.0, 0.0, 1.0], (frames, len(spec.joints), 1))
