@@ -66,6 +66,16 @@ def test_a_scene_is_a_tall_page_that_nothing_is_cut_out_of(tmp_path):
     assert report["drawing"]["status"] == "dry_run" and "geometry" not in report
 
 
+@pytest.mark.parametrize("use", ["scene", "icon", "surface", "effect"])
+def test_a_picture_that_fills_its_frame_can_start_from_another_one(tmp_path, use):
+    """One face at three ages is three pictures with one base. The forge looked up the backdrop of the base, and a full picture has none."""
+    source = parse(f'asset 1 old "The old king"\npart emblem static - - ember #C8793A\npicture emblem {use} 1 "An old king" seed 4\n'
+                   'base emblem "A king of forty" seed 4 keep 0.4\n')
+    assert sculpting.prompt(source, source.parts[0], "none")[1] == "none"
+    report = sculpting.sculpt(source, tmp_path, dry_run=True)["parts"]["emblem"]
+    assert report["drawing"]["status"] == "dry_run" and "An old king" in report["drawing"]["prompt"]
+
+
 def test_an_effect_shows_what_is_behind_it():
     """On a green screen the glow around a flame came out as a green ring."""
     source = parse('asset 1 magic "Spell effects"\nsetting "Muted oil paint"\nstyle "Worn steel"\npart emblem static - - ember #C8793A\npicture emblem effect 1 "A ball of fire" seed 4\n')
