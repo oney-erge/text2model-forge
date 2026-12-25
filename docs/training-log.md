@@ -7,6 +7,22 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**24 December, 19:15: characters of other makers were refused; the skeleton reader now takes them (`forge_motion/own_skeleton.py`).**
+
+- **Found while making the first clips for the release.** T2 was tried as a newcomer would, on files it had never seen: four of the first five were refused before any
+  motion was made, among them the Forge's own knight. Of 232 free human characters of one maker (Gobkit, CC0), none was read.
+- **Three causes.** The reader knew bones by their names only. The Forge's rig names bones after joints, so its upper arm is a "shoulder" and its thigh a "hip". Generated
+  rigs give bones random names ("zv5gzc"). Game rigs keep bones beside the tree: a foot or a paw that the rig places by hand, the target of a leg, the pole of a knee.
+- **The reader now.** A part that the names leave open is read from where the bone hangs (the bone above a forearm is the upper arm). Where the names say too little, a
+  person is read from the shape of the tree: the two lowest ends that mirror each other are the legs, the widest pair above them the arms, and what rises between them the
+  head; left is where a glTF file has it. A foot beside its leg is seen as the leg's last bone and written back where the file has it. A bone that only steers is left alone.
+  A limb of two bones gets an end that only the model sees. Read now: **224 of the 232**, the knight, an orc and twelve animals with paws beside the tree.
+- **What comes out, judged from pictures** (three requests each: walk, punch, wave). People: seven of eight characters of four makers moved as asked. The eighth, an orc whose
+  arms reach the floor, walked lying down, and its check passed. Animals, twelve tries: three looked right (the fox, the horse and the dragon of the Mesh2Motion library,
+  whose kinds the model learned), two birds got no clip, and seven were wrong (animals of Quaternius and Gobkit). **The creature numbers of this log were measured on the
+  project's own skeletons and do not carry over to other makers' animals.**
+- Not solved: animals of other makers, bodies far from a person's proportions, and a check that can tell a walk lying down from a walk.
+
 **24 December, 14:00: the new run missed its bar, and T2 now takes real recordings along for what it does not show (`forge_motion/recordings.py`).**
 
 - **The run `t2-events-0` is not released.** 50,000 steps on the windows cut around the movement, as delivered, all 3,628 clips: people 75.6% of single tries (`t2-core-0` 77.3%), creatures 73.8% (71.5%), the

@@ -41,6 +41,13 @@ class OwnSkeleton:
     binary: bytes = b""
     nodes: dict[str, int] = field(default_factory=dict)        # joint -> node number
     parents: dict[int, int] = field(default_factory=dict)      # node -> its parent node
+    moved: set[str] = field(default_factory=set)               # joints that hang under another bone here than in the file
+
+
+# Bones that only steer others (the target of a leg, the pole of a knee) and the parts no limb is told from by its place.
+_CONTROL = re.compile(r"(?i:pole|target|ctrl|control|(?<![a-z])ik(?![a-z]))|[a-z]IK(?![a-z])")
+_NO_LIMB = re.compile(r"thumb|index|middle|ring|pinky|little|finger|twist|roll", re.I)
+_LIMBS = (("upper_arm", "lower_arm", "hand"), ("thigh", "calf", "foot"))
 
 
 def _roles(names: list[str], given: dict[str, str] | None) -> list[str | None]:
@@ -53,6 +60,141 @@ def _roles(names: list[str], given: dict[str, str] | None) -> list[str | None]:
         out.append(role if role and role not in taken else None)
         taken.add(role)
     return out
+
+
+def _mend(ids: list[str], parents: list[int], roles: list[str | None]) -> list[str | None]:
+    """The roles that the names leave open, read from where the bones hang: the bone above a forearm is the upper arm, the one
+    below it the hand, and the same down a leg.
+
+    A rig that names its bones after its joints (shoulder, elbow, wrist; hip, knee, ankle) calls the upper arm a shoulder and the
+    thigh a hip. The Forge's own characters are named so, and were refused (24 December)."""
+    roles = list(roles)
+    kids: dict[int, list[int]] = {n: [] for n in range(len(ids))}
+    for n, parent in enumerate(parents):
+        if parent >= 0:
+            kids[parent].append(n)
+
+    def size(n: int) -> int:
+        return 1 + sum(size(c) for c in kids[n])
+
+    def below(n: int) -> int | None:
+        open_ = [c for c in kids[n] if roles[c] is None and not _NO_LIMB.search(ids[c])]
+        return max(open_, key=size, default=None)
+
+    for side in "lr":
+        for chain in _LIMBS:
+            top, mid, end = (f"{part}_{side}" for part in chain)
+            if mid not in roles and top in roles and (found := below(roles.index(top))) is not None:
+                roles[found] = mid
+            if top not in roles and mid in roles:
+                above = parents[roles.index(mid)]
+                if above >= 0 and roles[above] in (None, f"clavicle_{side}"):
+                    roles[above] = top
+            if end not in roles and mid in roles and (found := below(roles.index(mid))) is not None:
+                roles[found] = end
+    return roles
+
+
+def _by_shape(ids: list[str], parents: list[int], places: np.ndarray) -> list[str | None] | None:
+    """A person's body parts read from the tree alone, for bones whose names say nothing (a generated rig calls them "zv5gzc").
+
+    The two lowest ends that mirror each other are the legs, and where they meet is the pelvis. The widest mirrored pair above it
+    are the arms, and what rises between them is the neck and the head. ``places`` stand upright (z up) as the file has them. Left
+    is +x: a glTF file faces +z, which is -y here. None where the tree is no person's."""
+    from itertools import combinations
+
+    count = len(ids)
+    kids: dict[int, list[int]] = {n: [] for n in range(count)}
+    for n, parent in enumerate(parents):
+        if parent >= 0:
+            kids[parent].append(n)
+
+    def up(n: int) -> list[int]:
+        out = [n]
+        while parents[out[-1]] >= 0:
+            out.append(parents[out[-1]])
+        return out
+
+    def meet(a: int, b: int) -> int:
+        others = set(up(b))
+        return next(n for n in up(a) if n in others)
+
+    height = float(np.ptp(places[:, 2])) or 1.0
+    middle = float(np.median(places[:, 0]))
+    pairs = [(a, b) for a, b in combinations([n for n in range(count) if not kids[n]], 2)
+             if abs(places[a, 2] - places[b, 2]) < 0.08 * height and abs(places[a, 1] - places[b, 1]) < 0.08 * height
+             and abs(places[a, 0] - places[b, 0]) > 0.05 * height and abs(places[a, 0] + places[b, 0] - 2 * middle) < 0.08 * height]
+    if not pairs:
+        return None
+    feet = min(pairs, key=lambda pair: places[list(pair), 2].mean())
+    if places[list(feet), 2].mean() > places[:, 2].min() + 0.25 * height:
+        return None
+    pelvis = meet(*feet)
+    legs = [up(tip)[:up(tip).index(pelvis)][::-1] for tip in feet]
+    below = {n for leg in legs for n in leg}
+    arms_of = [pair for pair in pairs if not set(pair) & below and pelvis in up(pair[0]) and pelvis in up(pair[1])
+               and places[list(pair), 2].mean() > places[pelvis, 2] - 0.1 * height]
+    if not arms_of or min(map(len, legs)) < 2:
+        return None
+    hands = max(arms_of, key=lambda pair: abs(places[pair[0], 0] - places[pair[1], 0]))
+    chest = meet(*hands)
+    arms = []
+    for tip in hands:
+        arm = up(tip)[:up(tip).index(chest)][::-1]
+        split = next((k for k, n in enumerate(arm) if len(kids[n]) > 1), len(arm) - 1)        # where the fingers part: the hand
+        arms.append((arm[:split + 1], split < len(arm) - 1))
+    roles: list[str | None] = [None] * count
+    roles[pelvis] = "pelvis"
+    for leg in legs:
+        side = "l" if places[leg[0], 0] > middle else "r"
+        for n, part in zip(leg, ("thigh", "calf", "foot", "toe")):
+            roles[n] = f"{part}_{side}"
+    for arm, fingers in arms:
+        if len(arm) < 2:
+            return None
+        side = "l" if places[arm[-1], 0] > middle else "r"
+        reach = [float(np.linalg.norm(places[b] - places[a])) for a, b in zip(arm, arm[1:])]
+        if len(arm) >= 4:
+            parts = {arm[0]: "clavicle", arm[-3]: "upper_arm", arm[-2]: "lower_arm", arm[-1]: "hand"}
+        elif len(arm) == 3 and not fingers and reach[0] < 0.6 * reach[1]:                     # a short first bone: the collar
+            parts = {arm[0]: "clavicle", arm[1]: "upper_arm", arm[2]: "lower_arm"}
+        elif len(arm) == 3:
+            parts = {arm[0]: "upper_arm", arm[1]: "lower_arm", arm[2]: "hand"}
+        else:
+            parts = {arm[0]: "upper_arm", arm[1]: "lower_arm"}
+        for n, part in parts.items():
+            roles[n] = f"{part}_{side}"
+    taken = {arm[0] for arm, _ in arms} | below
+    rise, at = [], chest
+    while True:
+        higher = [n for n in kids[at] if n not in taken and roles[n] is None and places[n, 2] > places[at, 2] - 0.02 * height]
+        if not higher:
+            break
+        at = max(higher, key=lambda n: max(places[m, 2] for m in range(count) if n in up(m)))
+        rise.append(at)
+    if not rise:
+        return None
+    roles[rise[0] if len(rise) == 1 else rise[1]] = "head"
+    if len(rise) > 1:
+        roles[rise[0]] = "neck"
+    back = up(chest)[:up(chest).index(pelvis)][::-1] if chest != pelvis else []
+    for n, part in zip(back[:-1], ("spine_01", "spine_02")):
+        roles[n] = part
+    if back:
+        roles[back[-1]] = "chest"
+    return roles
+
+
+def _parents_first(parents: list[int]) -> list[int]:
+    """The joints in an order in which each comes after its parent, otherwise as they were."""
+    order, placed = [], set()
+    while len(order) < len(parents):
+        ready = [n for n in range(len(parents)) if n not in placed and (parents[n] < 0 or parents[n] in placed)]
+        if not ready:
+            raise ValueError("the bones hang in a ring")
+        order += ready
+        placed.update(ready)
+    return order
 
 
 def _upright(places: np.ndarray, roles: list[str | None], up: np.ndarray, family: str) -> np.ndarray:
@@ -75,6 +217,7 @@ def _build(ids: list[str], parents: list[int], places: np.ndarray, *, digest: st
     """The aligned spec, and the way from the file's world to it."""
     found = _roles(ids, roles)
     if family == "humanoid":
+        found = found if roles and all(role in found for role in NEEDED) else _mend(ids, parents, found)
         missing = [role for role in NEEDED if role not in found]
         if missing:
             raise ValueError(f"these body parts were not recognised among the bones: {', '.join(missing)}. Name them yourself: a JSON file "
@@ -149,13 +292,54 @@ def _node_worlds(gltf: dict, parents: dict[int, int]) -> list[np.ndarray]:
     return [world(n) for n in range(len(gltf["nodes"]))]
 
 
+def _values(gltf: dict, binary: bytes, n: int) -> np.ndarray:
+    """An accessor's rows as floats; whole numbers that stand for a share (a normalised weight) as that share."""
+    accessor = gltf["accessors"][n]
+    view, wide = gltf["bufferViews"][accessor["bufferView"]], _COUNTS[accessor["type"]]
+    kind = {5126: "<f4", 5125: "<u4", 5123: "<u2", 5122: "<i2", 5121: "u1", 5120: "i1"}[accessor["componentType"]]
+    start, size = view.get("byteOffset", 0) + accessor.get("byteOffset", 0), np.dtype(kind).itemsize * wide
+    stride = view.get("byteStride") or size
+    raw = np.frombuffer(binary, np.uint8)[start:start + stride * (accessor["count"] - 1) + size]
+    rows = np.lib.stride_tricks.as_strided(raw, (accessor["count"], size), (stride, 1)).copy()
+    out = rows.view(kind).reshape(accessor["count"], wide).astype(float)
+    if accessor.get("normalized"):
+        out = np.maximum(out / {"<u2": 65535.0, "<i2": 32767.0, "u1": 255.0, "i1": 127.0}[kind], -1.0)
+    return out
+
+
+def _skin_weights(gltf: dict, binary: bytes, chosen: int) -> dict[int, float]:
+    """How much of the surface each bone of a skin carries (node -> summed weight); empty where the file has no skinned mesh."""
+    joints, total = gltf["skins"][chosen]["joints"], {}
+    for node in gltf["nodes"]:
+        if "mesh" not in node or node.get("skin", chosen) != chosen:
+            continue
+        for part in gltf["meshes"][node["mesh"]].get("primitives", []):
+            for k in range(4):
+                held = part.get("attributes", {})
+                if f"JOINTS_{k}" not in held or f"WEIGHTS_{k}" not in held:
+                    break
+                bones, shares = _values(gltf, binary, held[f"JOINTS_{k}"]).astype(int), _values(gltf, binary, held[f"WEIGHTS_{k}"])
+                for bone, share in zip(bones.ravel(), shares.ravel()):
+                    if share > 0 and bone < len(joints):
+                        total[joints[bone]] = total.get(joints[bone], 0.0) + float(share)
+    return total
+
+
 def _from_gltf(path: Path, family: str, roles: dict[str, str] | None) -> OwnSkeleton:
+    """The skeleton as the model is to see it: one tree of the bones that carry the body.
+
+    Characters made for games often keep bones beside that tree, and three kinds were refused (24 December). A bone that only steers
+    (the target of a leg, the pole of a knee) is left as it is in the file. A foot or a paw that hangs beside its leg, as rigs that
+    place it by hand do, is seen as the last bone of that leg, and is written back where the file has it. A person whose fingers
+    hang on the forearm gets a hand that exists only for the model."""
+    from text2model_forge.articulation.skeletons import bone_side
+
     gltf, binary = _read_gltf(path)
     if not gltf.get("skins"):
         raise ValueError(f"{path.name} has no skeleton: a skinned character is needed")
-    skin = max(gltf["skins"], key=lambda s: len(s["joints"]))
+    chosen = max(range(len(gltf["skins"])), key=lambda n: len(gltf["skins"][n]["joints"]))
     parents = {child: n for n, node in enumerate(gltf["nodes"]) for child in node.get("children", [])}
-    worlds, joints = _node_worlds(gltf, parents), set(skin["joints"])
+    worlds, joints = _node_worlds(gltf, parents), set(gltf["skins"][chosen]["joints"])
 
     def above(n: int) -> int | None:
         while n in parents:
@@ -164,29 +348,129 @@ def _from_gltf(path: Path, family: str, roles: dict[str, str] | None) -> OwnSkel
                 return n
         return None
 
+    def called(n: int) -> str:
+        return gltf["nodes"][n].get("name") or f"bone_{n}"
+
+    kids: dict[int, list[int]] = {n: [] for n in joints}
+    for n in sorted(joints):
+        if above(n) is not None:
+            kids[above(n)].append(n)
+    weight = _skin_weights(gltf, binary, chosen)
+
+    def carried(n: int) -> float:
+        return weight.get(n, 0.0) + sum(carried(c) for c in kids[n])
+
+    def count(n: int) -> int:
+        return 1 + sum(count(c) for c in kids[n])
+
+    def idle(n: int) -> bool:                                        # carries no surface; unknown without a mesh: a bone with nothing under it
+        return carried(n) == 0 if weight else not kids[n]
+
+    tops = [n for n in sorted(joints) if above(n) is None]
+    main = max(tops, key=lambda n: (carried(n), count(n)))
+    apart: set[int] = set()
+
+    def leave(n: int) -> None:
+        apart.add(n)
+        for child in kids[n]:
+            leave(child)
+
+    for n in sorted(joints):
+        if n != main and n not in apart and idle(n) and (above(n) is None or _CONTROL.search(called(n))):
+            leave(n)
+    seen = {n: above(n) for n in joints if n not in apart}
+    body: set[int] = set()
+
+    def gather(n: int) -> None:
+        if n not in apart:
+            body.add(n)
+            for child in kids[n]:
+                gather(child)
+
+    gather(main)
+    ends = [n for n in sorted(body) if (weight.get(n, 0.0) > 0 or not weight) and all(idle(c) or c in apart for c in kids[n])]
+    for top in tops:
+        if top == main or top in apart:
+            continue
+        side = bone_side(called(top))
+        near = [n for n in ends if bone_side(called(n)) == side] if side in "lr" else []
+        if not (near or ends):
+            raise ValueError(f"the bone {called(top)} is not joined to the rest of the skeleton; join it under one bone")
+        seen[top] = min(near or ends, key=lambda n: float(np.linalg.norm(worlds[n][:3, 3] - worlds[top][:3, 3])))
+
     order: list[int] = []
-    waiting = sorted(joints)
+    waiting = sorted(seen)
     while waiting:                                                  # parents first
-        ready = [n for n in waiting if above(n) is None or above(n) in order]
+        ready = [n for n in waiting if seen[n] is None or seen[n] in order]
+        if not ready:
+            raise ValueError("the bones hang in a ring")
         order += ready
         waiting = [n for n in waiting if n not in ready]
-    tops = [n for n in order if above(n) is None]
-    if len(tops) != 1:
-        raise ValueError(f"the skeleton has {len(tops)} separate roots; join them under one bone")
     ids, used = [], set()
     for n in order:
-        name = base = gltf["nodes"][n].get("name") or f"bone_{n}"
+        name = base = called(n)
         k = 1
         while name in used:
             k += 1
             name = f"{base}.{k}"
         used.add(name)
         ids.append(name)
-    places = np.array([worlds[n][:3, 3] for n in order])
-    rotations = np.array([_turn_of(worlds[n]) for n in order])
-    spec, turn, scale, shift = _build(ids, [order.index(above(n)) if above(n) is not None else -1 for n in order], places,
-                                      digest=hashlib.sha256(path.read_bytes()).hexdigest(), family=family, up=np.array([0.0, 1.0, 0.0]), roles=roles)
-    return OwnSkeleton(spec, turn, scale, shift, dict(zip(ids, ids)), rotations, gltf, binary, dict(zip(ids, order)), parents)
+    held: list[int | None] = list(order)                             # the node of each joint; None for one that only the model sees
+    hang = [order.index(seen[n]) if seen[n] is not None else -1 for n in order]
+    places = [worlds[n][:3, 3] for n in order]
+    rotations = [_turn_of(worlds[n]) for n in order]
+    found = _roles(ids, roles)
+    if family == "humanoid":
+        found = _mend(ids, hang, found)
+        if any(role not in found for role in NEEDED if role[:4] not in ("hand", "foot")):
+            shaped = _by_shape(ids, hang, np.array(places) @ Y_UP.T)
+            if shaped is not None:                                   # the names say too little: the tree says the rest
+                roles = {**{ids[n]: role for n, role in enumerate(shaped) if role}, **(roles or {})}
+                found = _roles(ids, roles)
+
+    def under(n: int, top: int) -> bool:
+        while n >= 0:
+            if n == top:
+                return True
+            n = hang[n]
+        return False
+
+    for side in "lr":
+        for top, mid, end in _LIMBS:
+            if f"{mid}_{side}" not in found:
+                continue
+            limb = found.index(f"{mid}_{side}")
+            if f"{end}_{side}" in found:                             # a foot that hangs beside its leg is its last bone
+                tip = found.index(f"{end}_{side}")
+                if not under(tip, limb) and not under(limb, tip):
+                    hang[tip] = limb
+            elif family == "humanoid":                               # a limb of two bones, or fingers on the forearm: an end only the model sees
+                name = f"{end}_{side}"
+                while name in used:
+                    name += "_"
+                used.add(name)
+                parts = [n for n, parent in enumerate(hang) if parent == limb]
+                reach = places[limb] - places[hang[limb]] if hang[limb] >= 0 else np.zeros(3)
+                ids.append(name)
+                held.append(None)
+                hang.append(limb)
+                far = float(np.linalg.norm(reach))
+                if end == "hand" and far > 0:                        # a bone that reaches to the wrist already gets a short hand, not a second arm
+                    tall = 1.1 * float(np.ptp(np.array(places) @ Y_UP.T, axis=0)[2])
+                    reach = reach / far * float(np.clip(0.38 * tall - far, 0.1 * far, 0.95 * far)) / 0.95
+                places.append(np.mean([places[n] for n in parts], axis=0) if parts and end == "hand" else places[limb] + 0.95 * reach)
+                rotations.append(rotations[limb])
+                found.append(name)
+    again = _parents_first(hang)
+    back = {old: new for new, old in enumerate(again)}
+    ids, held = [ids[n] for n in again], [held[n] for n in again]
+    places, rotations = [places[n] for n in again], [rotations[n] for n in again]
+    hang = [back[hang[n]] if hang[n] >= 0 else -1 for n in again]
+    spec, turn, scale, shift = _build(ids, hang, np.array(places), digest=hashlib.sha256(path.read_bytes()).hexdigest(), family=family,
+                                      up=np.array([0.0, 1.0, 0.0]), roles=roles)
+    nodes = {name: node for name, node in zip(ids, held) if node is not None}
+    moved = {name for name, node, parent in zip(ids, held, hang) if node is not None and above(node) != (held[parent] if parent >= 0 else None)}
+    return OwnSkeleton(spec, turn, scale, shift, dict(zip(ids, ids)), np.array(rotations), gltf, binary, nodes, parents, moved)
 
 
 def _from_bvh(path: Path, family: str, roles: dict[str, str] | None) -> OwnSkeleton:
@@ -352,7 +636,14 @@ def read_animation(own: OwnSkeleton, name: str | None = None, *, fps: float = 30
             done[n] = world(own.parents[n]) @ local if n in own.parents else local
         return done[n]
 
-    turns = np.stack([np.stack([_turn_of(frame) for frame in world(own.nodes[joint.joint_id])]) for joint in own.spec.joints], axis=1)
+    index = {joint.joint_id: joint for joint in own.spec.joints}
+
+    def node(joint) -> int:                                          # a joint that only the model sees turns with the bone it hangs on
+        while joint.joint_id not in own.nodes:
+            joint = index[joint.parent_id]
+        return own.nodes[joint.joint_id]
+
+    turns = np.stack([np.stack([_turn_of(frame) for frame in world(node(joint))]) for joint in own.spec.joints], axis=1)
     top = next(joint.joint_id for joint in own.spec.joints if joint.parent_id is None)
     body = under_marker(own.spec)
     return _clip_from_world(own, turns, world(own.nodes[top])[:, :3, 3], fps, name or held[0],
@@ -420,7 +711,7 @@ def add_animation(own: OwnSkeleton, clip: MotionClip, path: Path | str, *, name:
         if above is None:
             into = np.linalg.inv(worlds[parent]) if parent is not None else np.eye(4)
             tracks.append(("translation", places[:, index[joint]] @ into[:3, :3].T + into[:3, 3], "VEC3"))
-        elif joint in moves:                                         # its place in its parent, which has moved since rest as ``above`` has
+        elif joint in moves or joint in own.moved:                   # its place in its parent, which has moved since rest as ``above`` has
             carried, first = index[joint_of[above]], worlds[above]
             since = turned[:, carried] @ _turn_of(first).T
             seen = (np.swapaxes(since, -1, -2) @ (places[:, index[joint]] - places[:, carried])[..., None])[..., 0] + first[:3, 3]

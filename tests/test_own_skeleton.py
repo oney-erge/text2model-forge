@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
 
 from forge_motion.check import check  # noqa: E402
-from forge_motion.own_skeleton import _read_gltf, add_animation, animations, load_skeleton, read_animation, read_bvh_motion, root_on_the_floor, under_marker  # noqa: E402
+from forge_motion.own_skeleton import NEEDED, _read_gltf, add_animation, animations, load_skeleton, read_animation, read_bvh_motion, root_on_the_floor, under_marker  # noqa: E402
 from forge_motion.package_dataset import write_bvh  # noqa: E402
 from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_to_quat, quat_to_matrix, rest_world  # noqa: E402
 from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
@@ -38,10 +38,30 @@ def _own_way(n: int) -> np.ndarray:
     return quat_to_matrix(q / np.linalg.norm(q))
 
 
-def _glb(path: Path, *, scale: float = 0.01, turned: bool = True, between: bool = True, matrix: bool = False, own_ways: bool = True, marker: bool = False):
-    """A character as artists export it: centimetres under a scaled and turned armature, a helper node between two bones."""
+def _without(spec, parts):
+    """The same body without some bones: what hung on one hangs on the bone above it."""
+    world, kept = rest_world(spec)[:, :3, 3], {}
+    index = {joint.joint_id: n for n, joint in enumerate(spec.joints)}
+    for joint in spec.joints:
+        above = joint.parent_id
+        while above is not None and spec.joints[index[above]].semantic in parts:
+            above = spec.joints[index[above]].parent_id
+        if joint.semantic not in parts:
+            place = world[index[joint.joint_id]] - (world[index[above]] if above else 0.0)
+            kept[joint.joint_id] = joint.model_copy(update={"parent_id": above, "translation": tuple(map(float, place))})
+    return spec.model_copy(update={"joints": list(kept.values())})
+
+
+def _glb(path: Path, *, scale: float = 0.01, turned: bool = True, between: bool = True, matrix: bool = False, own_ways: bool = True, marker: bool = False,
+         called: dict | None = None, without: tuple = (), beside: bool = False, extra: tuple = ()):
+    """A character as artists export it: centimetres under a scaled and turned armature, a helper node between two bones.
+
+    ``called``: other names for body parts. ``without``: parts the rig does not have. ``beside``: the feet hang on the top bone and
+    not on their legs, as rigs that place a foot by hand have them. ``extra``: bones beside the tree, as (name, the part it lies at,
+    whether it carries surface, the name of a bone under it or None). With ``beside`` or ``extra`` the file has a skinned mesh."""
     spec = _marked(make_rig("humanoid", seed=4)) if marker else make_rig("humanoid", seed=4)
-    world, names = rest_world(spec), [_bone(j.semantic or j.joint_id) for j in spec.joints]
+    spec = _without(spec, without) if without else spec
+    world, names = rest_world(spec), [(called or {}).get(j.semantic) or _bone(j.semantic or j.joint_id) for j in spec.joints]
     half = np.sqrt(0.5)
     armature = {"name": "Armature", "scale": [scale] * 3, "rotation": [half, 0, 0, half] if turned else [0, 0, 0, 1], "translation": [0.3, 0.0, -0.2], "children": []}
     holder = quat_to_matrix(np.array(armature["rotation"]))
@@ -53,6 +73,8 @@ def _glb(path: Path, *, scale: float = 0.01, turned: bool = True, between: bool 
         spots.append(TO_FILE @ world[n, :3, 3])
     for n, joint in enumerate(spec.joints):
         parent = ids.index(joint.parent_id) if joint.parent_id else None
+        if beside and (joint.semantic or "").startswith("foot"):
+            parent = 0
         above = holder if parent is None else turns[parent]
         origin = np.array(armature["translation"]) if parent is None else spots[parent]
         node = {"name": names[n], "translation": (above.T @ (spots[n] - origin) / scale).tolist(), "rotation": matrix_to_quat((above.T @ turns[n])[None])[0].tolist()}
@@ -70,12 +92,40 @@ def _glb(path: Path, *, scale: float = 0.01, turned: bool = True, between: bool 
         nodes.append(node)
         place[n] = len(nodes) - 1
         nodes[under].setdefault("children", []).append(place[n])
-    body = b"\x01\x02\x03\x04"
-    gltf = {"asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": nodes, "skins": [{"joints": list(place.values())}],
+    body, joints, carrying = b"\x01\x02\x03\x04", list(place.values()), list(range(len(place)))
+    for name, at, carries, under in extra:                          # bones beside the tree, under the armature itself
+        spot = spots[next(n for n, joint in enumerate(spec.joints) if joint.semantic == at)] + TO_FILE @ np.array([0.0, 0.0, -0.02])
+        nodes.append({"name": name, "translation": (holder.T @ (spot - np.array(armature["translation"])) / scale).tolist()})
+        nodes[0]["children"].append(len(nodes) - 1)
+        joints.append(len(nodes) - 1)
+        if carries:
+            carrying.append(len(joints) - 1)
+        if under:
+            nodes.append({"name": under, "translation": [0.0, 1.0, 0.0]})
+            nodes[-2]["children"] = [len(nodes) - 1]
+            joints.append(len(nodes) - 1)
+            carrying.append(len(joints) - 1)
+    gltf = {"asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": nodes, "skins": [{"joints": joints}],
             "buffers": [{"byteLength": 4}], "bufferViews": [{"buffer": 0, "byteLength": 4}], "materials": [{"name": "keep me"}]}
+    if beside or extra:                                             # one point of surface on each bone that carries any
+        count = len(carrying)
+        held = np.zeros((count, 4), "<u2")
+        held[:, 0] = carrying
+        share = np.zeros((count, 4), "<f4")
+        share[:, 0] = 1.0
+        gltf["accessors"] = []
+        for rows, kind, number in ((np.zeros((count, 3), "<f4"), "VEC3", 5126), (held, "VEC4", 5123), (share, "VEC4", 5126)):
+            gltf["bufferViews"].append({"buffer": 0, "byteOffset": len(body), "byteLength": rows.nbytes})
+            gltf["accessors"].append({"bufferView": len(gltf["bufferViews"]) - 1, "componentType": number, "count": count, "type": kind})
+            body += rows.tobytes()
+        gltf["meshes"] = [{"primitives": [{"attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2}}]}]
+        nodes.append({"name": "surface", "mesh": 0, "skin": 0})
+        gltf["scenes"][0]["nodes"].append(len(nodes) - 1)
+        gltf["buffers"][0]["byteLength"] = len(body)
     head = json.dumps(gltf).encode()
     head += b" " * (-len(head) % 4)
-    path.write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + 4) + struct.pack("<I4s", len(head), b"JSON") + head + struct.pack("<I4s", 4, b"BIN\0") + body)
+    path.write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + len(body)) + struct.pack("<I4s", len(head), b"JSON") + head
+                     + struct.pack("<I4s", len(body), b"BIN\0") + body)
     return spec, names
 
 
@@ -134,6 +184,74 @@ def test_a_character_file_comes_back_moving_as_the_clip_says(tmp_path, odd) -> N
     assert gltf["materials"] == [{"name": "keep me"}] and data[:4] == b"\x01\x02\x03\x04"             # the rest of the file is as it was
 
 
+JOINT_NAMES = {"pelvis": "hips", "spine_01": "spine", "spine_02": "waist", "upper_arm_l": "shoulder_l", "upper_arm_r": "shoulder_r",
+               "lower_arm_l": "elbow_l", "lower_arm_r": "elbow_r", "hand_l": "wrist_l", "hand_r": "wrist_r", "thigh_l": "hip_l", "thigh_r": "hip_r",
+               "calf_l": "knee_l", "calf_r": "knee_r", "foot_l": "ankle_l", "foot_r": "ankle_r", "clavicle_l": "collar_l", "clavicle_r": "collar_r"}
+NO_NAMES = {part: f"b{n}x{7 * n % 13}" for n, part in enumerate(j.semantic for j in make_rig("humanoid", seed=4).joints)}
+
+
+def _parts(own) -> dict[str, str]:
+    return {joint.semantic: joint.joint_id for joint in own.spec.joints if joint.semantic in NEEDED}
+
+
+@pytest.mark.parametrize("collars", [True, False])
+def test_a_rig_that_names_its_bones_after_its_joints_is_read(tmp_path, collars) -> None:
+    """The Forge's own characters call the upper arm a shoulder and the thigh a hip, and were refused (24 December)."""
+    without = () if collars else ("clavicle_l", "clavicle_r")
+    truth, names = _glb(tmp_path / "me.glb", called=JOINT_NAMES, without=without)
+    own = load_skeleton(tmp_path / "me.glb")
+    assert _parts(own) == {joint.semantic: names[n] for n, joint in enumerate(truth.joints) if joint.semantic in NEEDED}
+
+
+@pytest.mark.parametrize("without", [(), ("clavicle_l", "clavicle_r", "hand_l", "hand_r", "foot_l", "foot_r")])
+def test_bones_whose_names_say_nothing_are_read_from_the_shape_of_the_tree(tmp_path, without) -> None:
+    """A generated rig calls its bones "zv5gzc": 232 free characters of one maker were all refused (24 December). The limbs of two
+    bones that such rigs have get an end that only the model sees, and the file still comes back moving as the clip says."""
+    truth, names = _glb(tmp_path / "me.glb", called=NO_NAMES, without=without)
+    own = load_skeleton(tmp_path / "me.glb")
+    real = {joint.semantic: names[n] for n, joint in enumerate(truth.joints) if joint.semantic in NEEDED}
+    added = {part: part for part in NEEDED if part not in real}
+    assert _parts(own) == {**real, **added} and not set(added) & set(own.nodes)
+    assert next(j for j in own.spec.joints if j.semantic == "thigh_l").translation[0] > 0                # left is where a glTF file has it
+    clip = _moving(own.spec)
+    add_animation(own, clip, tmp_path / "moved.glb", name="dance")
+    played = _played(tmp_path / "moved.glb", "dance")
+    want = ((clip_world(own.spec, clip)[..., :3, 3] - own.shift) / own.scale) @ own.turn
+    for n, joint in enumerate(own.spec.joints):
+        if joint.joint_id in own.nodes:
+            assert np.abs(played[joint.joint_id] - want[:, n]).max() < 1e-4, joint.joint_id
+    back = read_animation(load_skeleton(tmp_path / "moved.glb"), "dance")
+    assert np.abs(clip_world(own.spec, back)[..., :3, 3] - clip_world(own.spec, clip)[..., :3, 3]).max() < 1e-4
+
+
+def test_a_foot_that_hangs_beside_its_leg_stays_at_the_end_of_its_shin(tmp_path) -> None:
+    """Rigs that place a foot by hand hang it on the top bone. The model must see it as the leg's last bone, or the foot stays behind
+    when the leg swings; in the file it stays where the rig has it (a free orc, 24 December)."""
+    _glb(tmp_path / "me.glb", beside=True)
+    own = load_skeleton(tmp_path / "me.glb")
+    assert {j.joint_id: j.parent_id for j in own.spec.joints if j.semantic in ("foot_l", "foot_r")} == {"LeftFoot": "LeftLeg", "RightFoot": "RightLeg"}
+    assert own.moved == {"LeftFoot", "RightFoot"}
+    add_animation(own, _moving(own.spec), tmp_path / "moved.glb", name="dance")
+    gltf, _ = _read_gltf(tmp_path / "moved.glb")
+    foot, top = (next(n for n, node in enumerate(gltf["nodes"]) if node["name"] == name) for name in ("LeftFoot", "Hips"))
+    assert foot in gltf["nodes"][top]["children"]                                                        # the file's own tree is untouched
+    played = _played(tmp_path / "moved.glb", "dance")
+    shin = np.linalg.norm(played["LeftFoot"] - played["LeftLeg"], axis=1)
+    assert np.ptp(shin) < 1e-4 * shin.mean() and np.ptp(np.linalg.norm(played["LeftFoot"] - played["Hips"], axis=1)) > 0.01 * shin.mean()
+
+
+def test_a_bone_that_only_steers_is_left_alone_and_a_paw_beside_the_tree_joins_its_leg(tmp_path) -> None:
+    """A free wolf has five roots: the body, and four paws that its rig places by hand. It was refused (24 December)."""
+    _glb(tmp_path / "me.glb", extra=(("PoleTarget.L", "calf_l", False, None), ("IKPaw.L", "foot_l", True, "Pad.L"), ("IKPaw.R", "foot_r", True, None)))
+    own = load_skeleton(tmp_path / "me.glb", family="quadruped")
+    parents = {joint.joint_id: joint.parent_id for joint in own.spec.joints}
+    assert sum(parent is None for parent in parents.values()) == 1 and "PoleTarget.L" not in parents
+    assert (parents["IKPaw.L"], parents["Pad.L"], parents["IKPaw.R"]) == ("LeftFoot", "IKPaw.L", "RightFoot")
+    add_animation(own, _moving(own.spec), tmp_path / "moved.glb", name="dance")
+    played = _played(tmp_path / "moved.glb", "dance")
+    assert np.ptp(np.linalg.norm(played["IKPaw.L"] - played["LeftFoot"], axis=1)) < 1e-5
+
+
 def test_a_bvh_goes_in_and_out(tmp_path) -> None:
     spec = make_rig("humanoid", seed=4)
     write_bvh(spec, MotionClip.rest(spec, 2), tmp_path / "me.bvh")
@@ -144,17 +262,21 @@ def test_a_bvh_goes_in_and_out(tmp_path) -> None:
     assert a[left, 0] > 0.0
 
 
-def test_unknown_bones_are_named_in_the_error_and_can_be_given(tmp_path) -> None:
+def test_what_the_reader_cannot_tell_is_named_in_the_error_and_can_be_given(tmp_path) -> None:
     _glb(tmp_path / "me.glb")
     gltf, data = _read_gltf(tmp_path / "me.glb")
     next(n for n in gltf["nodes"] if n["name"] == "LeftUpLeg")["name"] = "Quux"
     head = json.dumps(gltf).encode()
     head += b" " * (-len(head) % 4)
     (tmp_path / "odd.glb").write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + 4) + struct.pack("<I4s", len(head), b"JSON") + head + struct.pack("<I4s", 4, b"BIN\0") + data)
-    with pytest.raises(ValueError, match="thigh_l.*Quux"):
-        load_skeleton(tmp_path / "odd.glb")
-    own = load_skeleton(tmp_path / "odd.glb", roles={"Quux": "thigh_l"})
-    assert next(j for j in own.spec.joints if j.joint_id == "Quux").semantic == "thigh_l"
+    assert _parts(load_skeleton(tmp_path / "odd.glb"))["thigh_l"] == "Quux"                              # the bone above a shin is the thigh
+    _glb(tmp_path / "one.glb", called=NO_NAMES, without=("thigh_l", "calf_l", "foot_l"))                  # no names, and no person's tree
+    with pytest.raises(ValueError, match="thigh_l.*The bones are"):
+        load_skeleton(tmp_path / "one.glb")
+    truth, names = _glb(tmp_path / "me.glb", called=NO_NAMES)                                             # a file that faces the other way
+    other = {names[n]: joint.semantic[:-1] + ("r" if joint.semantic.endswith("l") else "l") for n, joint in enumerate(truth.joints)
+             if joint.semantic in NEEDED and joint.semantic[-2:] in ("_l", "_r")}
+    assert {name: part for part, name in _parts(load_skeleton(tmp_path / "me.glb", roles=other)).items() if name in other} == other
 
 
 def test_a_file_that_points_outside_its_folder_is_refused(tmp_path) -> None:
