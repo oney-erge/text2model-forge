@@ -268,6 +268,37 @@ samples, what delivery makes of them, the training data by action and the rules 
 no more fine-tuning. One run from the start on the cleaned data (`t2-clean-0`, 2.2 hours with its gate), T1's twelve fresh characters, and the
 release checks of whichever model wins.
 
+## 2E. Making T2 great: the plan of 24 December, night (read this first)
+
+The owner's words: T2 "feels a little bit miserable". Seen in rendered clips on free characters he is right: a walk with the hands held in front, a soft punch, an awkward sit.
+
+**What was measured tonight.** Hands of a plain walk, in body heights (`t2mf-p5/recordings/plain_arms.py`, `walk_tries.py`):
+
+| | How far each hand swings (median) | How far out from the hips |
+|---|---|---|
+| The 668 plain walks T2 was taught with | 0.18 | 0.18 |
+| T2 on the body its motion is made on now (a Forge body, arms lowered at rest), 12 tries | **0.04** | 0.03 to 0.31 |
+| The same model on three RoboMoCap skeletons (arms straight out at rest), 4 tries each | **0.07, 0.19, 0.16, 0.14** | 0.07 to 0.18 |
+
+So the model did learn the walk, and only on bodies like those of its recordings. 14,292 of the 21,020 clips of people rest with the arms straight out, 4,385 with them lowered by more than half. No rule looks at the arms, so no
+exam showed it. Two guesses of mine were wrong: the plain walks are not polluted by styled ones (91% have arms that hang and swing), and guidance is not the cause (1.5 and 3.0 give the same).
+
+| Step | What | How we know it worked | Cost |
+|---|---|---|---|
+| **A. The right body** | People's motion is made on a RoboMoCap skeleton, kept in the bundle, and moved over as now | A plain walk swings the hands by 0.12 or more in 3 of 4 tries. Then the rendered clips of the same requests side by side | no GPU |
+| **B. A judge of looks** | Arms, trunk and head are compared with what real clips of the action do, and the try nearest to them is taken. Only if that is not enough, the local vision model looks at rendered tries | On the clips marked by eye on 24 December it names the visibly wrong ones and refuses at most one in ten of the right ones | no GPU, or minutes |
+| **C. One exam by eye** | Six characters of other makers, twelve requests, one sheet each, marked right or wrong before any rule is read. This is the number that is quoted | It exists, and A and B are measured on it | no GPU |
+| **D. Better lessons, then one run** | Every skeleton shown to the model in one common rest pose. Punch, kick and wave split by what the clip shows (186 of 241 punches share one sentence, 190 of 306 kicks, 82 of 87 waves). The 32 drawn walks with still arms left out | Beats A + B on C by five requests or more. Checks at 10 and 30 minutes; stop at the first miss | about 4 GPU hours |
+| **E. A strong teacher** | NVIDIA's Kimodo: first 200 clips beside T2's, judged by eye. Then either an option in the Forge for people, or T2 taught with its clips | Clearly better than A + B on C | about 1 GPU hour for the 200 clips; the rest is estimated from them |
+
+**Kimodo's licence, read on 24 December** (NVIDIA Open Model License, version of 24 October 2025). Commercial use is allowed. "NVIDIA claims no ownership rights in outputs" (2.4), and "an output is not a Derivative Model" (1.1). No clause
+forbids teaching another model with outputs; the one clause about it is for Cosmos models. Not settled: whether a student counts as "based on the Model"; the licences of its SOMA skeleton and of its text encoder; the
+card of version 1.2. The SMPL-X variant is for research only and is not used. It makes up to 10 s at 30 frames a second for people only.
+
+**Order.** A, B and C on the processor, in this order. D and E wait for the owner's yes to the GPU and for the card to be free. E's 200 clips come before D's run: if the teacher is far better, D is not worth its hours.
+
+**Not covered:** animals of other makers and cartoon figures. Nothing above helps them, because there is no data for them.
+
 ## 3. How every change is tried: short first
 
 No run over two hours starts unless the change has passed the two shorter steps before it.
