@@ -116,6 +116,19 @@ def test_the_ground_has_a_size_and_the_road_a_way_of_its_own(art):
     assert way.beside(1, 2, 1, 0.5) == pytest.approx((-0.5 + 2 * 8 / np.hypot(9, 8), -2 * 9 / np.hypot(9, 8)), abs=0.02)
 
 
+def test_laid_stone_ends_in_a_line(art):
+    """The avenue of a palace frayed into its lawn like a track in a wood."""
+    way = "path 4 0 -16 0 16"
+    grown, laid = (parse(f"{WORDS}{way}{edge}\n") for edge in ("", " straight"))
+    assert parse(expanded_source(laid)) == laid and "edge" not in grown.model_dump()["path"]
+    wander = []
+    for source in (grown, laid):
+        picture = ground(preview(source, art)[0])[1]
+        brown, x = picture[..., 0] > picture[..., 1], np.linspace(-HALF_WIDTH, HALF_WIDTH, picture.shape[1])
+        wander.append(np.std([x[row].max() for row in brown if row.any()]))
+    assert wander[1] < 0.03 < 0.08 < wander[0]
+
+
 def test_another_surface_is_laid_over_ground_and_road(art, tmp_path):
     """A pool beside the road and a floor across it. Nothing else on the ground moves for them."""
     shutil.copytree(art, tmp_path / "art")

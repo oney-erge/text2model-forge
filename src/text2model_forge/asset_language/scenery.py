@@ -212,10 +212,11 @@ def ground_picture(art: Path, parts, course, rng, layers=(), limit=8192):
     picture = _spread(*ground, scale, shape, rng)
     if road:
         edge = course.inside(shape)
-        # Grass creeps over the edge in clumps, and the ground beside the road is worn and dark.
-        ragged = edge + 0.55 * (_noise(shape, max(4, round(0.45 * scale)), rng) - 0.5) + 0.18 * (_noise(shape, max(4, round(0.09 * scale)), rng) - 0.5)
-        cover = np.clip(ragged / 0.14 + 0.5, 0, 1)[..., None]
-        worn = np.clip(1 - np.abs(ragged + 0.05) / 0.3, 0, 1)[..., None]
+        # Grass creeps over the edge in clumps, and the ground beside the road is worn and dark. Laid stone ends in a line, with a dark joint along it.
+        clumps, soft, dark = (0.05, 0.05, 0.12) if course.path and course.path.edge else (0.55, 0.14, 0.3)
+        ragged = edge + clumps * (_noise(shape, max(4, round(0.45 * scale)), rng) - 0.5) + 0.33 * clumps * (_noise(shape, max(4, round(0.09 * scale)), rng) - 0.5)
+        cover = np.clip(ragged / soft + 0.5, 0, 1)[..., None]
+        worn = np.clip(1 - np.abs(ragged + 0.05) / dark, 0, 1)[..., None]
         picture = picture * (1 - cover) + _spread(*road, scale, shape, rng) * cover
         picture *= 1 - 0.22 * worn
     for layer in layers:

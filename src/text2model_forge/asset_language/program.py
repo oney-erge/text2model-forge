@@ -494,6 +494,11 @@ class Course(StrictModel):
 
     width: Annotated[StrictFloat, Field(ge=0.2, le=100, allow_inf_nan=False)]
     points: list[Spot] = Field(min_length=2, max_length=32)
+    edge: Literal["straight"] | None = Field(None, description="straight: laid stone that ends in a line. Grass creeps over the edge of any other road")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        return {name: value for name, value in handler(self).items() if value is not None}
 
     @model_validator(mode="after")
     def goes_on(self) -> Self:

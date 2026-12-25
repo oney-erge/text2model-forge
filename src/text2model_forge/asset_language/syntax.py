@@ -258,10 +258,12 @@ def _size(tokens) -> Extent:
 
 
 def _path(tokens) -> Course:
+    straight = tokens[-1:] == ["straight"]
+    tokens = tokens[: len(tokens) - straight]
     if len(tokens) < 5 or not len(tokens) % 2:
-        raise ValueError("expected path WIDTH X Z X Z ...")
+        raise ValueError("expected path WIDTH X Z X Z ... [straight]")
     width, *spots = map(float, tokens)
-    return Course(width=width, points=[{"x": x, "z": z} for x, z in zip(spots[::2], spots[1::2])])
+    return Course(width=width, points=[{"x": x, "z": z} for x, z in zip(spots[::2], spots[1::2])], edge="straight" if straight else None)
 
 
 def _portrait(tokens) -> int:
@@ -726,7 +728,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     if program.size:
         rows.append(line("size", program.size.width, program.size.length))
     if program.path:
-        rows.append(line("path", program.path.width, *(v for spot in program.path.points for v in (spot.x, spot.z))))
+        rows.append(line("path", program.path.width, *(v for spot in program.path.points for v in (spot.x, spot.z)), *((program.path.edge,) if program.path.edge else ())))
     rows.extend(line("place", p.part, p.x, p.z, p.turn, p.scale) for p in program.places)
     rows.extend(line("scatter", p.part, p.count, p.near, p.far, p.scale) for p in program.scatters)
     rows.extend(line("lay", p.part, p.x, p.z, p.width, p.length, p.turn, *(("straight",) if p.edge == "straight" else ())) for p in program.layers)

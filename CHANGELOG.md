@@ -19,6 +19,8 @@ period, minor versions may change experimental worker and UI contracts.
 
 - **More than one surface on the ground.** `lay PART X Z WIDTH LENGTH [TURN] [straight]` lays a frozen pool, a field of ash or a
   floor of planks into a drawn set, over the road where it lies on it. Without `straight` its shore is ragged.
+- **A road of laid stone.** `path ... straight` ends the road in a clean line with a dark joint. Before, every road frayed into the
+  grass, also the marble avenue of a palace. A program without the word keeps its bytes and its revision.
 - **A piece is made once for all programs of a pack.** When another program of the same work folder has a piece with the same
   words and seed, its drawing, model and paint are copied. Thirteen sets that share twenty of their pieces need those twenty once.
 - **`placed` says what a thing is.** Every placed copy names the `shape` and the `paint` of its part, so a game knows which one
