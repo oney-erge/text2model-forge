@@ -149,8 +149,38 @@ def surface(piece, art: Path) -> tuple[Path, float]:
     return art / piece.id / "front.png", piece.picture.size
 
 
-def ground_picture(art: Path, parts, course, rng, limit=8192):
-    """Paint the ground from above: grass, the road through it and soft light and dark patches. Rows run from the far end."""
+def _lay(picture, layer, drawn, scale, half, rng):
+    """Paint one more surface into the picture of the ground, where a lay line puts it."""
+    turn = np.radians(layer.turn)
+    c, s = np.cos(turn), np.sin(turn)
+    # The part of the picture that it can reach.
+    across, along = (abs(a) * layer.width / 2 + abs(b) * layer.length / 2 + 0.6 for a, b in ((c, s), (s, c)))
+    (left, right), (top, bottom) = (
+        np.clip([round((at - reach + side) * scale), round((at + reach + side) * scale)], 0, size)
+        for at, reach, side, size in ((layer.x, across, half[0], picture.shape[1]), (layer.z, along, half[1], picture.shape[0])))
+    if left >= right or top >= bottom:
+        return
+    x = np.arange(left, right, dtype=np.float32)[None] / scale - half[0] - layer.x
+    z = np.arange(top, bottom, dtype=np.float32)[:, None] / scale - half[1] - layer.z
+    # Metres from its middle along its own sides. A turn goes the same way as that of a set piece.
+    u, v = np.abs(x * c - z * s), np.abs(x * s + z * c)
+    shape = (bottom - top, right - left)
+    if layer.edge == "straight":
+        inside = np.minimum(layer.width / 2 - u, layer.length / 2 - v)
+        cover, rim = np.clip(inside * scale + 0.5, 0, 1), 0.45 * np.clip(1 - np.abs(inside) / 0.07, 0, 1)
+    else:
+        least = min(layer.width, layer.length) / 2
+        inside = (1 - np.hypot(u / (layer.width / 2), v / (layer.length / 2))) * least
+        # A shore has bays and tongues, and the same frayed edge as the road.
+        inside = inside + 0.7 * least * (_noise(shape, max(4, round(0.9 * scale)), rng) - 0.5) + 0.2 * (_noise(shape, max(4, round(0.09 * scale)), rng) - 0.5)
+        cover, rim = np.clip(inside / 0.12 + 0.5, 0, 1), 0.28 * np.clip(1 - np.abs(inside + 0.05) / 0.3, 0, 1)
+    here = picture[top:bottom, left:right]
+    here += (_spread(*drawn, scale, shape, rng) - here) * cover[..., None]
+    here *= 1 - rim[..., None]
+
+
+def ground_picture(art: Path, parts, course, rng, layers=(), limit=8192):
+    """Paint the ground from above: grass, the road through it, what is laid over both, and soft light and dark. Rows run from the far end."""
     half = course.half
     ground, road = surface(parts["ground"], art), ROAD in parts and surface(parts[ROAD], art)
     with Image.open(ground[0]) as image:
@@ -169,6 +199,8 @@ def ground_picture(art: Path, parts, course, rng, limit=8192):
         worn = np.clip(1 - np.abs(ragged + 0.05) / 0.3, 0, 1)[..., None]
         picture = picture * (1 - cover) + _spread(*road, scale, shape, rng) * cover
         picture *= 1 - 0.22 * worn
+    for layer in layers:
+        _lay(picture, layer, surface(parts[layer.part], art), scale, half, rng)
     broad = _noise(shape, max(4, round(3.0 * scale)), rng)[..., None]
     picture *= 0.88 + 0.24 * broad
     return Image.fromarray(np.clip(picture, 0, 255).astype(np.uint8))
@@ -281,4 +313,4 @@ def set_piece(scene, program, piece, parent, coated, road, rng, sizes, art=None)
     # Where each copy stands and how high it reaches, for a game that lights the lamps or lets somebody climb the wall.
     high = float(np.asarray(vertices)[:, 1].max()) if coated else sizes[piece.id][1]
     stands = [[round(float(x), 3), round(float(z), 3), round(high * float(scale), 3)] for x, z, _, scale in spots]
-    return {"part": piece.id, "copies": len(spots), "stands": stands, **about}
+    return {"part": piece.id, "shape": piece.shape, "paint": piece.paint, "copies": len(spots), "stands": stands, **about}

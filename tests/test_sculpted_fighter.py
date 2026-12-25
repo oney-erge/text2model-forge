@@ -434,6 +434,14 @@ phase aim shoot bow 1 1 "loose an arrow"
 """
 
 
+@pytest.fixture
+def tmp_path(tmp_path):
+    """The folder of one program in a work folder of its own: programs that share one help themselves to each other's pieces."""
+    folder = tmp_path / "art" / "program"
+    folder.mkdir(parents=True)
+    return folder
+
+
 class FakeComfy:
     calls: list = []
 
@@ -480,6 +488,24 @@ def test_drawings_are_reused_until_their_words_change(tmp_path, monkeypatch):
         sculpting.sculpt(other, tmp_path, parts=["body"], tries=2, review=True)
     with pytest.raises(ValueError, match="no sculpt, picture or scan line for head"):
         sculpting.sculpt(squire, tmp_path, parts=["head"])
+
+
+def test_a_piece_another_program_of_the_pack_has_is_not_made_again(tmp_path, monkeypatch):
+    """Two grounds with the same fir drew and shaped it twice."""
+    monkeypatch.setattr(sculpting, "StudioComfyClient", FakeComfy)
+    FakeComfy.calls = []
+    squire = program()
+    make = lambda who, name: sculpting.sculpt(who, tmp_path / name, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]  # noqa: E731
+    make(squire, "first")
+    (tmp_path / "first" / "body" / "mesh.glb").write_bytes(b"its model")
+    assert make(squire, "second")["reused"] and len(FakeComfy.calls) == 1
+    assert (tmp_path / "second" / "body" / "mesh.glb").read_bytes() == b"its model"
+    # Other words are another piece, and a drawing the reviewer refused is not handed on.
+    other = parse(expanded_source(squire).replace("red coat", "brown coat"))
+    assert "reused" not in make(other, "third") and len(FakeComfy.calls) == 2
+    receipt = tmp_path / "third" / "body" / "drawing.json"
+    receipt.write_text(json.dumps({**json.loads(receipt.read_text(encoding="utf-8")), "refuted": "not so"}), encoding="utf-8")
+    assert "reused" not in make(other, "fourth") and len(FakeComfy.calls) == 3
 
 
 def test_a_sword_with_two_ends_is_drawn_again(tmp_path, monkeypatch):

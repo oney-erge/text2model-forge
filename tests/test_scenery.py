@@ -115,12 +115,44 @@ def test_the_ground_has_a_size_and_the_road_a_way_of_its_own(art):
     assert way.beside(1, 2, 1, 0.5) == pytest.approx((-0.5 + 2 * 8 / np.hypot(9, 8), -2 * 9 / np.hypot(9, 8)), abs=0.02)
 
 
+def test_another_surface_is_laid_over_ground_and_road(art, tmp_path):
+    """A pool beside the road and a floor across it. Nothing else on the ground moves for them."""
+    shutil.copytree(art, tmp_path / "art")
+    for name, colour in (("ice", (170, 200, 230)), ("planks", (40, 30, 90))):
+        (tmp_path / "art" / name).mkdir()
+        Image.new("RGB", (240, 240), colour).save(tmp_path / "art" / name / "front.png")
+    laid = """part ice static ground surface ice #AACCEE
+picture ice surface 3 "Ice"
+part planks static ground surface wood #302010
+picture planks surface 2 "Planks"
+lay ice 4.4 6 2.4 5
+lay planks 0 -8 6 2 90 straight
+"""
+    source = parse(WORDS + laid)
+    assert parse(expanded_source(source)) == source and "layers" not in parse(WORDS).model_dump()
+    plain, picture = ground(preview(parse(WORDS), art)[0])[1], ground(preview(source, tmp_path / "art")[0])[1]
+    h, w = picture.shape[:2]
+    x, z = np.linspace(-HALF_WIDTH, HALF_WIDTH, w), np.linspace(-HALF_LENGTH, HALF_LENGTH, h)
+    at = lambda px, pz: picture[np.abs(z - pz).argmin(), np.abs(x - px).argmin()]  # noqa: E731
+    assert np.abs(at(4.4, 6) - (170, 200, 230)).max() < 35 and np.abs(at(4.4, 9.5) - GRASS).max() < 25
+    # Turned by a quarter its six metres run along the road, and it ends where it was told to.
+    blue = picture[..., 2] > picture[..., 0] + 20
+    floor = blue[:, np.abs(x) < 0.4].all(axis=1)
+    assert np.ptp(z[floor]) == pytest.approx(6, abs=0.1) and z[floor].mean() == pytest.approx(-8, abs=0.05)
+    across = x[blue[np.abs(z + 8).argmin()]]
+    assert np.ptp(across) == pytest.approx(2, abs=0.1)
+    far = np.abs(z - 15).argmin()
+    assert np.abs(picture[far] - plain[far]).max() <= 25
+    with pytest.raises(ValueError, match="part with a surface"):
+        parse(WORDS + "lay hut 0 0 1 1\n")
+
+
 def test_a_scene_tells_where_its_pieces_are_in_the_picture(art):
     source = parse(WORDS + "camera 30 100 8 20\n")
     report = preview(source, art)[1]
     hut = lambda yaw: next(s for s in _placed(report, source.camera, (400, 1000), yaw)["placed"] if s["part"] == "hut")  # noqa: E731
     # Four metres left and nine metres away. Seen from 30 degrees, half of the way back remains, and 0.87 of the height.
-    assert hut(0) == {"part": "hut", "foot": [0.0, 550.0], "top": [0.0, pytest.approx(550 - 300 * np.cos(np.radians(30)), abs=0.1)]}
+    assert hut(0) == {"part": "hut", "shape": "building", "paint": "#8E949E", "foot": [0.0, 550.0], "top": [0.0, pytest.approx(550 - 300 * np.cos(np.radians(30)), abs=0.1)]}
     # A scene that turns its left side to the camera brings the hut near.
     assert hut(90)["foot"] == [-500.0, 1200.0]
     assert len(_placed(report, source.camera, (400, 1000), 0)["placed"]) == 10

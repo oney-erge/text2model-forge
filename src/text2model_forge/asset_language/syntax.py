@@ -24,6 +24,7 @@ from .program import (
     Finish,
     Frame,
     Glow,
+    Layer,
     Life,
     Light,
     MOTIONS,
@@ -139,6 +140,14 @@ def _place(tokens) -> Place:
     if not 2 <= len(values) <= 4:
         raise ValueError("expected place PART X Z [TURN] [SCALE]")
     return Place(part=part, **dict(zip(("x", "z", "turn", "scale"), map(float, values))))
+
+
+def _lay(tokens) -> Layer:
+    part, *values = tokens
+    edge = {"edge": values.pop()} if values and values[-1] == "straight" else {}
+    if not 4 <= len(values) <= 5:
+        raise ValueError("expected lay PART X Z WIDTH LENGTH [TURN] [straight]")
+    return Layer(part=part, **dict(zip(("x", "z", "width", "length", "turn"), map(float, values))), **edge)
 
 
 def _camera(tokens) -> Camera:
@@ -381,6 +390,7 @@ def parse(text: str) -> Program:
     tracks = []
     places = []
     scatters = []
+    layers = []
     camera = None
     sheets = []
     masks = {}
@@ -447,6 +457,8 @@ def parse(text: str) -> Program:
                 places.append(_place(args))
             elif op == "scatter":
                 scatters.append(_scatter(args))
+            elif op == "lay":
+                layers.append(_lay(args))
             elif op == "camera" and camera is None:
                 camera = _camera(args)
             elif op == "sheet":
@@ -553,6 +565,7 @@ def parse(text: str) -> Program:
         lives=[life.model_dump() for life in lives],
         places=places,
         scatters=scatters,
+        layers=layers,
         camera=camera,
         sheets=sheets,
         motion=WeaponMotion(part=motion[0], profile=motion[1], beats=beats) if motion else None,
@@ -579,7 +592,7 @@ def _resolved(line: str, folder: Path) -> str:
 
 
 # What two lines have to share before one of them replaces the other. Of most kinds it is the first name.
-SAME = {"landmark": 2, "beat": 2, "track": 3, "strew": 2} | dict.fromkeys((*OWN, "like"), 0) | dict.fromkeys(("must", "mask", "place", "scatter"), 99)
+SAME = {"landmark": 2, "beat": 2, "track": 3, "strew": 2} | dict.fromkeys((*OWN, "like"), 0) | dict.fromkeys(("must", "mask", "place", "scatter", "lay"), 99)
 
 
 def _blocks(rows: list[str]) -> dict[tuple[str, ...], list[str]]:
@@ -716,6 +729,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         rows.append(line("path", program.path.width, *(v for spot in program.path.points for v in (spot.x, spot.z))))
     rows.extend(line("place", p.part, p.x, p.z, p.turn, p.scale) for p in program.places)
     rows.extend(line("scatter", p.part, p.count, p.near, p.far, p.scale) for p in program.scatters)
+    rows.extend(line("lay", p.part, p.x, p.z, p.width, p.length, p.turn, *(("straight",) if p.edge == "straight" else ())) for p in program.layers)
     if program.anatomy:
         rows.extend(program.anatomy.lines())
     for f in program.frames:

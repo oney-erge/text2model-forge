@@ -512,6 +512,15 @@ def _receipt(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def _made(out: Path, name: str, workflow: str) -> Path | None:
+    """Where a program of the same work folder already has this very drawing. `out` is the folder of the part that needs it."""
+    for receipt in sorted(out.parent.parent.glob(f"*/{name}/drawing.json")):
+        before = _receipt(receipt)
+        if before.get("workflow_sha256") == workflow and "refuted" not in before and (receipt.parent / "front.png").is_file():
+            return receipt.parent
+    return None
+
+
 def _from(program: Program, piece: Piece, key: str, out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> Path | None:
     """The drawing this one starts from. Programs of one set share it, so it is only made once."""
     field = "sculpt" if piece.sculpt else "picture"
@@ -523,10 +532,9 @@ def _from(program: Program, piece: Piece, key: str, out: Path, settings, *, comf
     group = program.model_copy(update={"brief": piece.base.figure, "dress": piece.base.dress} if piece.base.figure else {"brief": "figure"})
     wanted = draw(group, plain, folder, settings, comfy_url=comfy_url, dry_run=True, key=key)
     if not wanted.get("reused"):
-        made = [p for name in (piece.id, f"{piece.id}/base") for p in sorted(out.parent.parent.glob(f"*/{name}/drawing.json"))]
-        same = [p for p in made if _receipt(p).get("workflow_sha256") == wanted["workflow_sha256"]]
+        same = next(filter(None, (_made(out, name, wanted["workflow_sha256"]) for name in (piece.id, f"{piece.id}/base"))), None)
         if same and not dry_run:
-            shutil.copytree(same[0].parent, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("base", "tries", "jobs", "worker", "*.glb", "geometry.json"))
+            shutil.copytree(same, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("base", "tries", "jobs", "worker", "*.glb", "geometry.json"))
         wanted = draw(group, plain, folder, settings, comfy_url=comfy_url, dry_run=dry_run, key=key)
     return next((p for p in (folder / "raw").glob("*") if p.is_file() and sha256_file(p) == wanted.get("raw_sha256")), None)
 
@@ -554,6 +562,9 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
     record = {"model": catalog_model("concept-z-image-turbo").model_id, "prompt": words, "seed": seed, "backdrop": key,
               "workflow_sha256": sha256_json({k: v for k, v in graph.items() if v["class_type"] != "SaveImage"})}
     receipt = out / "drawing.json"
+    if not dry_run and _receipt(receipt).get("workflow_sha256") != record["workflow_sha256"] and (same := _made(out, piece.id, record["workflow_sha256"])):
+        # Its model and its paint come along: a fir is drawn and shaped once for all the sets it stands in.
+        shutil.copytree(same, out, dirs_exist_ok=True, ignore=shutil.ignore_patterns("base", "tries", "jobs", "worker"))
     before = _receipt(receipt)
     turn = piece.picture.turn if piece.picture else None
 

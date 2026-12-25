@@ -17,6 +17,12 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **More than one surface on the ground.** `lay PART X Z WIDTH LENGTH [TURN] [straight]` lays a frozen pool, a field of ash or a
+  floor of planks into a drawn set, over the road where it lies on it. Without `straight` its shore is ragged.
+- **A piece is made once for all programs of a pack.** When another program of the same work folder has a piece with the same
+  words and seed, its drawing, model and paint are copied. Thirteen sets that share twenty of their pieces need those twenty once.
+- **`placed` says what a thing is.** Every placed copy names the `shape` and the `paint` of its part, so a game knows which one
+  is a fire and what color it burns without a list of its own.
 - **No frame of a blow is too short to be seen.** Since the frames stand where the figure moves, the fast ones lasted 14 to 23
   thousandths of a second, and a phone at 30 pictures a second left them out. `sprites.shortest` (0.034 seconds) is the least now;
   the held poses give the time, and the blow still lands when it did.
