@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 import struct
@@ -29,10 +30,11 @@ MODEL_FIELDS = ("dim", "depth", "heads", "v2", "paired_props", "styles", "action
 
 
 def export_bundle(run: Path, out: Path, reader: Path | None = None, not_taught: Path | None = None, taught: Path | None = None,
-                  recordings: Path | None = None, body: Path | None = None) -> dict:
+                  recordings: Path | None = None, body: list[Path] | None = None) -> dict:
     """``taught``: the list of sentences the model is asked, where an exam has cut it to the ones the model shows (else every sentence
-    of the cache, ``said.lessons``). ``recordings``: the file of ``recordings_build``. ``body``: the skeleton (a Forge .json) on which people's
-    motion is made before it is moved onto a person's character; one the run was taught much on."""
+    of the cache, ``said.lessons``). ``recordings``: the file of ``recordings_build``. ``body``: the skeletons (Forge .json) on which people's
+    motion is made before it is moved onto a person's character: ``body.json`` for every action, ``body-ACTION.json`` for one that was
+    taught on other skeletons."""
     import torch
     from safetensors.torch import save_file
 
@@ -68,8 +70,10 @@ def export_bundle(run: Path, out: Path, reader: Path | None = None, not_taught: 
 
     known = lessons(Path(meta["cache"])) if taught is None else json.loads(taught.read_text(encoding="utf-8"))
     (out / "taught.json").write_text(json.dumps(known, indent=1) + "\n", encoding="utf-8")
-    if body is not None:
-        (out / "body.json").write_text(ArticulationSpec.model_validate_json(body.read_text(encoding="utf-8")).model_dump_json(), encoding="utf-8")
+    for one in body or ():
+        if not re.fullmatch(r"body(-[a-z_]+)?\.json", one.name):
+            raise ValueError(f"{one.name}: a body is named body.json, or body-ACTION.json for one action")
+        (out / one.name).write_text(ArticulationSpec.model_validate_json(one.read_text(encoding="utf-8")).model_dump_json(), encoding="utf-8")
     if recordings is not None:
         shutil.copyfile(recordings, out / FILE)
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -120,7 +124,8 @@ class Sampler:
 
         self.recordings = Recordings.beside(bundle)
         self.taught = json.loads((bundle / "taught.json").read_text(encoding="utf-8")) if (bundle / "taught.json").exists() else {}
-        self.body = ArticulationSpec.model_validate_json((bundle / "body.json").read_text(encoding="utf-8")) if (bundle / "body.json").exists() else None
+        self.bodies = {file.stem[5:]: ArticulationSpec.model_validate_json(file.read_text(encoding="utf-8"))
+                       for file in sorted([*bundle.glob("body.json"), *bundle.glob("body-*.json")])}          # "" is the one for every other action
         if (bundle / "reader/reader.json").exists():
             from .reader_small import SmallReader
 
@@ -175,21 +180,26 @@ class Sampler:
 
             phrase(steps, spec.family, self.taught, recorded=taken.sentences() if taken is not None else None)
         made: dict = {}
-        known = None
+        known = action_of = None
         if spec.family == "humanoid" and not own_body:
             from .manifest import fixture_rigs, retarget_window
 
             # The bundle's own body, a skeleton of the recordings the model learned most from. On a Forge body, whose arms rest lowered,
             # a plain walk swung its hands by 0.04 body heights; on that one by 0.14 to 0.19, as real walks do (24 December).
-            known = getattr(self, "body", None) or fixture_rigs()[1][1]
+            # An action goes to the body that taught it: on that one a dance was a man who gestures, and a run hunched and jerked.
+            from .make_motion import action_of
+
+            bodies = getattr(self, "bodies", None) or {}
+            known = {"": fixture_rigs()[1][1], **bodies}
 
         def sample(spec, sentence, number, *_, **__):
             key = (sentence, number)
             if key not in made:                             # the director asks for eight tries one at a time: a GPU makes them together
                 numbers = range(number, number + (8 if str(getattr(self, "device", "cuda")).startswith("cuda") else 1))
-                clips = self.sample_batch([dict(spec=known or spec, prompt=sentence, seed=k + seed - 1) for k in numbers])
+                body = spec if known is None else known.get(action_of(sentence, "humanoid"), known[""])
+                clips = self.sample_batch([dict(spec=body, prompt=sentence, seed=k + seed - 1) for k in numbers])
                 if known is not None:                       # onto the person's own body; planted and judged there like any clip
-                    clips = [retarget_window(known, clip, spec, by_leg=True, gate=False)[0] for clip in clips]
+                    clips = [retarget_window(body, clip, spec, by_leg=True, gate=False)[0] for clip in clips]
                 made.update({(sentence, k): clip for k, clip in zip(numbers, clips)})
             return made[key]
 
@@ -314,7 +324,7 @@ def main() -> None:
     export.add_argument("--reader", type=Path, help="a trained small reader to put in the bundle")
     export.add_argument("--taught", type=Path, help="the sentences to ask the model, as taught.json has them (default: every sentence of its cache)")
     export.add_argument("--recordings", type=Path, help="recordings.npz of forge_motion.recordings_build")
-    export.add_argument("--body", type=Path, help="the skeleton (.json) people's motion is made on before it is moved onto a character")
+    export.add_argument("--body", type=Path, nargs="+", help="the skeletons people's motion is made on before it is moved onto a character: body.json, body-ACTION.json")
     export.add_argument("--not-taught", type=Path, help="a reader trained with a class for untaught actions: the bundle then says when a request is none it knows")
     sample = sub.add_parser("sample", help="animate a character from a sentence")
     sample.add_argument("--model", type=Path, required=True, help="the bundle")

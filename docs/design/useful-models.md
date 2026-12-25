@@ -285,9 +285,9 @@ exam showed it. Two guesses of mine were wrong: the plain walks are not polluted
 
 | Step | What | How we know it worked | Cost |
 |---|---|---|---|
-| **A. The right body** | People's motion is made on a RoboMoCap skeleton, kept in the bundle, and moved over as now | A plain walk swings the hands by 0.12 or more in 3 of 4 tries. Then the rendered clips of the same requests side by side | no GPU |
+| **A. The right body: done, 22:15** | People's motion is made on a RoboMoCap skeleton, kept in the bundle, and moved over as now; a run on a Forge body, a dance on an AIST++ one | A plain walk swings the hands by 0.12 or more in 3 of 4 tries. Then the rendered clips of the same requests side by side | no GPU |
 | **B. A judge of looks** | Arms, trunk and head are compared with what real clips of the action do, and the try nearest to them is taken. Only if that is not enough, the local vision model looks at rendered tries | On the clips marked by eye on 24 December it names the visibly wrong ones and refuses at most one in ten of the right ones | no GPU, or minutes |
-| **C. One exam by eye** | Six characters of other makers, twelve requests, one sheet each, marked right or wrong before any rule is read. This is the number that is quoted | It exists, and A and B are measured on it | no GPU |
+| **C. One exam by eye: first pass done, 38 of 72 right** (30 before run and dance had their own bodies; 38 of 60 without the cartoon figure) | Six characters of other makers, twelve requests, one sheet each, marked right or wrong before any rule is read. This is the number that is quoted | It exists, and A and B are measured on it | no GPU |
 | **D. Better lessons, then one run** | Every skeleton shown to the model in one common rest pose. Punch, kick and wave split by what the clip shows (186 of 241 punches share one sentence, 190 of 306 kicks, 82 of 87 waves). The 32 drawn walks with still arms left out | Beats A + B on C by five requests or more. Checks at 10 and 30 minutes; stop at the first miss | about 4 GPU hours |
 | **E. A strong teacher** | NVIDIA's Kimodo: first 200 clips beside T2's, judged by eye. Then either an option in the Forge for people, or T2 taught with its clips | Clearly better than A + B on C | about 1 GPU hour for the 200 clips; the rest is estimated from them |
 

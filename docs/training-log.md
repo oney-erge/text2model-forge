@@ -7,6 +7,21 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**24 December, 22:15: the first exam by eye, and an action goes to the body that taught it: 38 of 60 right on characters with a person's build (`body-run.json`, `body-dance.json`).**
+
+- **The exam** (plan 2E, step C): six characters of other makers and our own knight, twelve plain requests each, ten-frame boards, marked before the rules are read. Boards and marks: `for fun/Forge-models-launch-kit/exam/`.
+
+  | 72 requests | Right | So-so | Wrong | No clip |
+  |---|---|---|---|---|
+  | One RoboMoCap body for everything | 30 | 19 | 15 | 8 |
+  | Run on a Forge body, dance on an AIST++ body | **38** | 19 | 7 | 8 |
+  | The same without the cartoon figure (60) | **38** | 19 | 1 | 2 |
+
+- **Why.** Each action was taught mostly by one source: 108 of 149 runs are drawn clips, 1,247 of 1,769 dances AIST++. On the RoboMoCap body a run hunched and jerked (6 or 7 faults) and a dance was a man who gestures.
+- **No body helps** the punch, the sword strike, the turn (it ends with a raised hand) and the sit (it starts crouched, stands up and sits down): tried on two to three each. They need better lessons or a teacher (steps D and E).
+- **The cartoon figure: 0 of 12.** Its legs are a fifth of a person's.
+- The two bodies were chosen on this exam, so 38 is a development number. A new character and new requests must confirm it.
+
 **24 December, 21:35: the known body was the wrong one; on a RoboMoCap skeleton the same model walks, waves and sits like a person (`body.json` in the bundle).**
 
 - **Measured.** Each hand of a real plain walk swings by 0.18 body heights (median of the 668 it was taught with). On the Forge body chosen in the entry below, whose arms rest lowered, the model's tries swung by 0.04
