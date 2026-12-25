@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shlex
 from functools import cache
 from pathlib import Path
@@ -351,6 +352,20 @@ def _deliver(root: Path, files: dict[str, bytes], before: list[str]) -> int:
     return written
 
 
+def _out_seen_from(work: Path, root: Path) -> str:
+    """The way from the work folder to where its files were delivered. A work folder and its game move to another computer together."""
+    try:
+        return Path(os.path.relpath(root, work.resolve())).as_posix()
+    except ValueError:
+        # Another drive: there is no way from one to the other, and the two cannot move together.
+        return str(root)
+
+
+def _out_from(work: Path, written: str) -> Path:
+    """Where a work folder delivered to, from what it wrote down: a way from itself, or a whole path."""
+    return (work.resolve() / written).resolve()
+
+
 def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None, blender: Path | None = None, comfy_url: str | None = None, dry_run: bool = False) -> dict:
     """Build a program or a pack into `out`. `work` keeps drawings, models and sheets between runs, and what was delivered."""
     pack, found, readers = members(source)
@@ -377,8 +392,8 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
         return {"pack": pack, "status": "dry_run", "readers": readers, "members": [{"name": m["name"], "delivers": wanted[m["name"]], "to": m["to"]} for m in chosen]}
     index = work / "pack.json"
     before = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
-    if before and (before.get("pack"), before.get("out")) != (pack, str(root)):
-        raise ValueError(f"{work} holds the work of the pack {before.get('pack')} for {before.get('out')}; use another work folder")
+    if before and (before.get("pack"), _out_from(work, before.get("out", ""))) != (pack, root):
+        raise ValueError(f"{work} holds the work of the pack {before.get('pack')} for {_out_from(work, before.get('out', ''))}; use another work folder")
     known = {member["name"]: member for member in before.get("members", [])}
     quality = resolve_settings().get("deliver.picture_quality")
     # The reader goes first: it is the one that knows the files this build is about to write.
@@ -393,7 +408,7 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
 
     def record():
         index.parent.mkdir(parents=True, exist_ok=True)
-        index.write_text(json.dumps({"schema_version": 1, "pack": pack, "out": str(root), "status": "needs_review", "readers": read_by, "members": [known[m["name"]] for m in found if m["name"] in known]}, indent=2) + "\n", encoding="utf-8")
+        index.write_text(json.dumps({"schema_version": 1, "pack": pack, "out": _out_seen_from(work, root), "status": "needs_review", "readers": read_by, "members": [known[m["name"]] for m in found if m["name"] in known]}, indent=2) + "\n", encoding="utf-8")
 
     record()
     for member in chosen:
