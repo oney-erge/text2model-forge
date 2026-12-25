@@ -28,7 +28,7 @@ python resources/adapters/held_item_finder.py --mesh character.glb --weights sam
 
 ## Forge Text to Motion
 
-You give it a rigged GLB, glTF or BVH file and a sentence, and it writes the same character back with one more animation. It runs on a CPU in about half a minute.
+It takes a rigged GLB, glTF or BVH file and a sentence, and writes the same character back with one more animation. A request takes about half a minute on a CPU.
 
 ```bash
 pip install "text2model-forge[motion] @ git+https://github.com/oney-erge/text2model-forge.git"
