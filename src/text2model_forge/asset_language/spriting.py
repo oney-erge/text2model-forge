@@ -80,16 +80,35 @@ def spans(phase: dict, sheet: Sheet) -> list[list[int]]:
     return [[first, last] for first, last in zip(ends, ends[1:]) if last - first > 1]
 
 
-def seconds(frames: int, fps: float, contact: int | None = None, lasts: Sequence[float] | None = None) -> list[float]:
+def _at_least(values: Sequence[float], least: float) -> list[float]:
+    """The same sum in shares of at least `least` each: what is too short is raised, and the others give it in proportion.
+    When there is not enough for all, everybody gets the same."""
+    if least * len(values) >= sum(values):
+        return [sum(values) / len(values)] * len(values)
+    raised: set[int] = set()
+    while True:
+        left = sum(values) - least * len(raised)
+        scale = left / sum(value for i, value in enumerate(values) if i not in raised)
+        short = {i for i, value in enumerate(values) if i not in raised and value * scale < least}
+        if not short:
+            return [least if i in raised else value * scale for i, value in enumerate(values)]
+        raised |= short
+
+
+def seconds(frames: int, fps: float, contact: int | None = None, lasts: Sequence[float] | None = None, shortest: float = 0.0) -> list[float]:
     """How long each frame of a sheet is shown, in seconds. Together they take frames / fps, as they did at an even pace.
 
     `lasts` is how long the figure itself is nearest to each frame. The frames before a blow share the time up to its
     contact frame in that proportion, and those from the contact on share the rest. So the blow lands when it always
-    did, and a reader that plays every frame for 1 / fps is still right about both. Without `lasts` the pace is even."""
+    did, and a reader that plays every frame for 1 / fps is still right about both. Without `lasts` the pace is even.
+
+    No frame is shorter than `shortest`, as far as the time of its stretch allows: a screen that shows a new picture
+    more rarely than that would leave out the very frames in which a blade passes."""
     ends, edges = [0, *([contact] if contact else []), frames], [0.0]
     for first, last in zip(ends, ends[1:]):
         # A millisecond at least, so the times of the frames always rise.
         real = [max(1e-3, value) for value in lasts[first:last]] if lasts else [1.0] * (last - first)
+        real = _at_least([value / sum(real) * (last - first) for value in real], shortest * fps)
         for value in np.cumsum(real) / sum(real):
             edges.append((first + value * (last - first)) / fps)
     # The edges are rounded and not the lengths, so the sum is exact.
@@ -415,7 +434,7 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         **seen_by, "grow": grow, "largest": largest, "most": settings.get("sprites.picture_pixels"), "samples": settings.get("sprites.samples"), "shadow_steps": settings.get("sprites.shadow_steps"), "light": _lamps(program, settings), **_trail(program), **_masks(program),
         "moments_between": settings.get("sprites.moments_between"), **({**_held(program), "seen_points": settings.get("sprites.seen_points")} if settings.get("sprites.seen_points") else {}), "sheets": job,
     }
-    made_from = _made_from({**asked, "portrait": program.portrait, "mask_scale": settings.get("sprites.mask_scale"), "limits": [settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet")], "faults": [settings.get(f"sprites.{name}") for name in ("hidden", "jump", "same")]}, model, script)
+    made_from = _made_from({**asked, "portrait": program.portrait, "mask_scale": settings.get("sprites.mask_scale"), "limits": [settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet")], "faults": [settings.get(f"sprites.{name}") for name in ("hidden", "jump", "same", "shortest")]}, model, script)
     if reuse and not only and manifest.is_file():
         before = json.loads(manifest.read_text(encoding="utf-8"))
         files = [before.get("portrait"), *(name for sheet in before["sheets"] for name in (sheet["file"], sheet.get("mask")))]
@@ -487,7 +506,7 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         covered = [{"part": part, **shares(counts[turn], seen.get("seen_points", 0))} for part, counts in seen.get("seen", {}).get(entry["name"], {}).items()]
         return {
             "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
-            "seconds": seconds(len(frames), entry["fps"], entry["contact"], seen.get("lasts", {}).get(entry["name"])),
+            "seconds": seconds(len(frames), entry["fps"], entry["contact"], seen.get("lasts", {}).get(entry["name"]), settings.get("sprites.shortest")),
             **({"contact": entry["contact"]} if entry["contact"] is not None else {}), **({"pixels_per_metre": camera.pixels, "elevation": camera.elevation} if entry["name"] in own else {}),
             **facts, "cells": [dict(zip(CELL, cell)) for cell in facts["cells"]], **{key: seen[key][entry["name"]][turn] for key in ("launch_m", "tip_m") if entry["name"] in seen.get(key, {})},
             **measured(frames, entry["loop"], settings.get("sprites.same")), **({"seen": covered} if covered else {}),

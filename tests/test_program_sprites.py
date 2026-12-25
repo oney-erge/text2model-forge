@@ -126,6 +126,16 @@ def test_every_frame_says_how_long_it_is_shown():
     assert math.isclose(sum(shown), 0.4, abs_tol=1e-9) and min(shown) > 0 and shown[3] == pytest.approx(0.3, abs=1e-3)
 
 
+def test_no_frame_is_shown_too_briefly_to_be_seen():
+    lasts = [0.3, 0.1, 0.05, 0.05, 0.4, 0.01, 0.1, 0.1, 0.1, 0.2]
+    shown = spriting.seconds(10, 20.0, 4, lasts, 0.034)
+    assert min(shown) >= 0.0339 and math.isclose(sum(shown[:4]), 4 / 20, abs_tol=1e-9) and math.isclose(sum(shown), 10 / 20, abs_tol=1e-9)
+    # The long ones give the time, and still last longest.
+    assert shown[0] == max(shown[:4]) == pytest.approx(0.2 - 3 * 0.034, abs=1e-3) and shown[4] == max(shown[4:])
+    # A sheet that is too fast for that gives every frame the same.
+    assert spriting.seconds(4, 40.0, None, [0.1, 0.4, 0.1, 0.4], 0.034) == [0.025] * 4
+
+
 def test_a_sheet_says_how_far_its_frames_are_apart():
     still, near, far = _dot(20, 30), _dot(22, 30), _dot(60, 30)
     # Two of ten columns change places twice. A dot that left its place altogether counts twice, for where it was and where it is.
