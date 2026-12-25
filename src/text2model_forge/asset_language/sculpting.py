@@ -118,8 +118,8 @@ def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[
     if program.dress and piece.kind == "skin":
         # Said about a sword, words for cloth and leather hang rags on the blade.
         looks = f"{looks}. {program.dress.strip().rstrip('.')}"
-    # A drawing and the one it starts from need the same backdrop.
-    key = key or backdrop_for(f"{program.brief} {looks} {piece.base.looks if piece.base else ''}")
+    # A drawing and the one it starts from need the same backdrop. A picture that fills its frame has none, and neither has its base.
+    key = key if key in BACKDROPS else backdrop_for(f"{program.brief} {looks} {piece.base.looks if piece.base else ''}")
     ground = f"flat pure chroma-key {key} ({BACKDROPS[key][0]}) background, no cast shadow, no text."
     kind = role(piece)
     if kind == "body":

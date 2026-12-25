@@ -198,6 +198,9 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Fixed
 
+- **A picture that fills its frame can start from another one.** `base` on a `picture` of the kind scene, icon, surface or
+  effect ended every build with `program: 'none'`: the forge looked up the backdrop of the base drawing, and such a picture has
+  none. One face at three ages, or one town by day and by night, can now be three programs with one base.
 - Paint cameras were framed from the spec's size in metres while the mesh is in the generator's units, so the seat
   and feet were never painted (28% of vertices on a 0.45 m stool, failing D8).
 - Backdrop seen through the subject (between a stool's legs) stayed in the cutout and became solid walls.
