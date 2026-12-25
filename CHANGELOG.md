@@ -21,7 +21,7 @@ period, minor versions may change experimental worker and UI contracts.
   `equal_frames`) and, for each thing the figure holds or wears on an arm, how much of it every frame shows (`seen`), with or
   without `mask` lines. `faults` says what a person should look at in sentences, such as "attack, north: the weapon is hidden
   in frame 7, for 0.17 of 0.70 seconds". A build goes on and counts them, and `pack.json` keeps them. The limits are
-  `hidden`, `jump` and `same` in `[sprites]`. Measuring took about 7 seconds in 100 of the time in Blender on two fighters.
+  `hidden`, `jump` and `same` in `[sprites]`. Measuring took 7 to 10 seconds in 100 of the time in Blender on two fighters.
 - **A body without the weapon that its name mentions.** The name of a program ("Deserter with a longbow") is part of what its body is
   drawn from. What a held part is called is now left out there, because the figure came back with two bows. Bodies whose name says
   such a word are drawn anew at their next build.
