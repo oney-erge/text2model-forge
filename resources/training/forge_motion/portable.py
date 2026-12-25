@@ -98,6 +98,14 @@ def holds_its_arms(spec: ArticulationSpec) -> bool:
     return False
 
 
+def made_on_itself(spec: ArticulationSpec, people) -> bool:
+    """Whether the motion of a character from a file is made on its own skeleton. A person's is made on a body the model learned and
+    moved over: the character is a body it has not seen. With a model of people's motion (``people``) that holds for every person; the
+    older model alone keeps a person that rests with bent arms on its own skeleton (25 December: a free woman who rests so and holds
+    nothing moved 21 cm in two seconds there when she was asked to walk; on the known body she walks, and a knight keeps its sword)."""
+    return spec.family != "humanoid" or people is None and holds_its_arms(spec)
+
+
 class Sampler:
     def __init__(self, bundle: Path, device: str = "cpu"):
         from safetensors.torch import load_file
@@ -415,9 +423,7 @@ def main() -> None:
         result = {"source": "model", "mode": "raw", "checked": False, "clip": clip}
     else:
         try:
-            # A character from a file is a body the model has not seen: its motion is made on one it learned and moved over. A Forge
-            # skeleton (.json) is one of its own, and a character that rests with bent arms keeps its hold on its own skeleton.
-            own_body = args.own_body or args.rig.suffix.lower() == ".json" or spec.family != "humanoid" or holds_its_arms(spec)
+            own_body = args.own_body or args.rig.suffix.lower() == ".json" or made_on_itself(spec, getattr(sampler, "people", None))
             result = sampler.direct(spec, args.prompt, seed=args.seed, reader_model=args.reader_model, action=action, recordings=not args.no_recordings,
                                     own_body=own_body)
         except ValueError as error:

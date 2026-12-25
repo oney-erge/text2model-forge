@@ -178,3 +178,14 @@ def test_the_product_asks_the_peoples_model_for_people_and_for_nobody_else(monke
     bundle.direct(person, "wave")                                                             # a body that keeps its own hold
     bundle.direct(make_rig("quadruped", seed=2), "wave", own_body=False)
     assert elsewhere and not asked
+
+
+def test_a_person_who_rests_with_bent_arms_gets_the_peoples_model_too():
+    """25 December: such a person went to the older model on its own skeleton and all but stood still when asked to walk."""
+    from forge_motion.portable import holds_its_arms, made_on_itself
+
+    person = make_rig("humanoid", seed=4)
+    bent = person.model_copy(update={"joints": [j.model_copy(update={"translation": (0.0, -0.25, 0.0)}) if j.semantic == "hand_r" else j for j in person.joints]})
+    assert holds_its_arms(bent) and not made_on_itself(bent, people=object())
+    assert made_on_itself(bent, people=None) and not made_on_itself(person, people=None)        # the older model alone: as before
+    assert made_on_itself(make_rig("quadruped", seed=2), people=object())

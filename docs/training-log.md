@@ -7,6 +7,18 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**25 December, 11:55: the first bar passed; the run is paused for another job on the card, and goes on with better lessons.**
+
+- **Bar 1** (step 5,000, 27 minutes of training): 151 of 208 tries show what was asked; 80 were needed. Weak: turning right 2 of 8, a punch with the named hand 2 and 3, a wave 3, sitting down 2.
+- **By eye** on three characters (knight, ranger, a free woman) with twelve requests each: walking, turning, waving, punching, sitting and dying are right, and the knight keeps its sword and shield. **A run came out as no clip at all, on all three.**
+- **Why there was no run.** The product calls it a run above 1.6 body heights a second with both feet off the floor. The studio recordings jog in a circle at about 1 m/s, and 1,668 such windows were named "runs". Only 94 windows showed a true run.
+- **The same look found more.** Many plain sentences of the product had almost no lesson ("falls down", "steps sideways to the left", "stands up from the ground"). All 1,119 windows of adult2child hold the arms out at the
+  shoulders, a fault of that source, and many walks and side steps of the open sources were loosely named. Those windows are out.
+- **New lessons**, from takes that were already on disk (CMU, ACCAD, 100STYLE): 1,041 windows of true runs from 126 takes. Most takes last one or two seconds, so a clean stride is repeated. Also starts and stops of a run, crawls, ladders,
+  sneaking, get-ups, blocks, and the hundred styles with their turns measured. Every plain sentence of the product now has between 0.7 and 13 of 1,000 lessons. Sides are checked: 70 of 134,217 windows go against their sentence.
+- **Paused** at step 8,150 (0.73 hours of training). The run resumes from there; the 75 new words start as the "unknown word" the model already knows, so nothing learned moves.
+- **A person who rests with bent arms** now gets the people's model too (`made_on_itself` in `portable.py`). Such characters went to the older model on their own skeleton, where a free woman asked to walk moved 21 cm. The test fails without the change.
+
 **25 December, 11:20: hands stood at a right angle to the forearm on every character that does not rest in a T (`articulation/retarget.py`).**
 
 - **Seen** on characters that nothing had been tried on: a free man, a wizard and a woman, rendered with the three-minute model. They walk and wave, with the hands turned in at the wrist.
