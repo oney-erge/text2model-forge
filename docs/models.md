@@ -39,7 +39,9 @@ forge-motion sample --model forge-motion-model --rig character.glb --prompt "She
 
 The bones are found by their names. If the names say nothing, a person is read from the shape of the skeleton. The motion is first made on a body that the model learned, and then it is moved onto your skeleton.
 
-On the test skeletons, 266 of 280 requests for a person had a clip without a measured fault. On five characters of three makers, judged by eye, the walk, the run, the wave, the jump and the kick look right. Small cartoon figures and animals of other makers do not look right yet (3 of 12 animals did), so I would use it for people for now.
+On the test skeletons, 266 of 280 requests for a person had a clip without a measured fault. On five characters of three makers, judged by eye, the walk, the run, the wave, the jump and the kick look right.
+
+Small cartoon figures and animals of other makers do not look right yet (3 of 12 animals did), so I would use it for people for now.
 
 ## Forge Motion Check
 
