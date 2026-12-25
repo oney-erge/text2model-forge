@@ -312,7 +312,9 @@ exam showed it. Two guesses of mine were wrong: the plain walks are not polluted
 | 6 h | the end: exam by eye, six characters and a seventh that T2 has never seen (`peasant`) | kept if it beats 38 of 60 |
 | up to 10 h | four more hours | only if the last two hours still helped |
 
-- **Why 6 hours.** 54 M parameters, 120 frames a clip: 3 to 5 million clips an hour by calculation, not yet measured on the card. 6 hours show it 18 to 30 million clips; published text to motion models of this kind use 20 to 40 million. T2's whole training was 0.2 million.
+- **Why 6 hours.** 54 M parameters, 120 frames a clip: 3 to 5 million clips an hour by calculation, not yet measured on the card. 6 hours show it 18 to 30 million clips; MDM's published recipe, 600,000 steps of 64 clips, is 38 million (from memory, not looked up again). T2's whole training was 0.2 million.
+- **First proof, on the processor (a 7 M copy, 30 minutes, 14 kinds of motion):** the motion is natural (a walk's hands swing by 0.18, as in real walks), but the words barely reach it: 24 of 56 tries show what was asked, left and right punches come out
+  the same, "stands still" walks. A few huge numbers in CLIP's word vectors drown the rest. Repaired (every number on one scale, and an own table of 362 words); **the proof is repeated before the run, and the run waits for it.**
 - **Looked at before the run:** about 100 labelled windows of 50 tasks. Found and mended: kicks and punches named after the wrong side, broken first frames, standing between two tries sold as running, normal walks called slow. The judge was set on real recordings.
 
 **E, the blend with Kimodo.** The owner has accepted the licences and wants it. Its text encoder is Meta's Llama 3 8B: gated, so the PC needs his Hugging Face login (`hf auth login`). NVIDIA's code, weights and adapters are here and tested; only that download is missing. Its licence also says that an AI model made with "Llama Materials" and then distributed must have a name that begins with
