@@ -301,7 +301,21 @@ exam showed it. Two guesses of mine were wrong: the plain walks are not polluted
   one new character. It is kept only if it beats 38 of 60. About 4 GPU hours in all, under the guard, one job at a time.
 - Creatures stay with today's T2.
 
-**E waits for the owner.** Kimodo's text encoder is Meta's Llama 3 8B: gated, so he has to accept Meta's licence with his own account. Its licence also says that an AI model made with "Llama Materials" and then distributed must have a name that begins with
+**The run of 25 December, prepared on the 24th at 23:20 (no GPU used tonight, by the owner's word).** Everything is in `t2mf-p5/people/`; it starts with `python go.py --hours 6` (add `--kimodo` for the blend) after the owner has lifted the guard's STOP and `PAUSE` is removed.
+
+| When | What | Goes on only if |
+|---|---|---|
+| before | Kimodo makes 5,248 clips of 71 actions that our recordings lack (sword fights, hits, falls, spells), about 1 GPU hour, estimated. Each is moved onto the body and kept only without a measured fault | Llama 3 is on the disk |
+| 20 min | A checkpoint is asked 26 actions, eight tries each, and measured (`judge.py`, on the processor) | 80 of 208 tries show the action |
+| 1 h | the same, and the sheet is looked at | 125 of 208 |
+| 2.5 h | the same, and the exam's requests rendered on the ranger and the mannequin beside today's T2 | 150 of 208 and better by eye |
+| 6 h | the end: exam by eye, six characters and a seventh that T2 has never seen (`peasant`) | kept if it beats 38 of 60 |
+| up to 10 h | four more hours | only if the last two hours still helped |
+
+- **Why 6 hours.** 54 M parameters, 120 frames a clip: 3 to 5 million clips an hour by calculation, not yet measured on the card. 6 hours show it 18 to 30 million clips; published text to motion models of this kind use 20 to 40 million. T2's whole training was 0.2 million.
+- **Looked at before the run:** about 100 labelled windows of 50 tasks. Found and mended: kicks and punches named after the wrong side, broken first frames, standing between two tries sold as running, normal walks called slow. The judge was set on real recordings.
+
+**E, the blend with Kimodo.** The owner has accepted the licences and wants it. Its text encoder is Meta's Llama 3 8B: gated, so the PC needs his Hugging Face login (`hf auth login`). NVIDIA's code, weights and adapters are here and tested; only that download is missing. Its licence also says that an AI model made with "Llama Materials" and then distributed must have a name that begins with
 "Llama 3" (1.b.i). That could reach a T2 taught with Kimodo's clips. Its skeleton (SOMA-X) and code are Apache 2.0.
 
 **Kimodo's licence, read on 24 December** (NVIDIA Open Model License, version of 24 October 2025). Commercial use is allowed. "NVIDIA claims no ownership rights in outputs" (2.4), and "an output is not a Derivative Model" (1.1). No clause
