@@ -7,6 +7,17 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**24 December, 21:35: the known body was the wrong one; on a RoboMoCap skeleton the same model walks, waves and sits like a person (`body.json` in the bundle).**
+
+- **Measured.** Each hand of a real plain walk swings by 0.18 body heights (median of the 668 it was taught with). On the Forge body chosen in the entry below, whose arms rest lowered, the model's tries swung by 0.04
+  and held the hands anywhere from 0.03 to 0.31 out from the hips (real: 0.18). On three RoboMoCap skeletons, arms straight out at rest, the four tries swung by 0.07, 0.19, 0.16 and 0.14.
+- **Why.** 14,292 of the 21,020 clips of people rest with the arms straight out. What the model learned about arms, it learned there. No rule reads the arms, so no exam showed it.
+- **The step.** The bundle holds the body people's motion is made on (`export --body`, `body.json`: a skeleton of RoboMoCap, CC BY 4.0). A bundle without one goes as before.
+- **Seen in rendered clips of a free ranger, the same requests as this evening:** the walk swings its arms, the wave is a wave with the other arm down, the punch reaches out, the sit goes down. Before: hands held
+  in front, both arms up, a soft gesture, a stoop. Six clips on two characters so far; the exam by eye (plan 2E, step C) is next.
+- **Wrong guesses, named:** that styled walks had polluted the plain one (91% of the plain walks have arms that hang and swing), and that stronger or weaker guidance would change it (1.5 and 3.0 are alike).
+- No GPU was used.
+
 **24 December, 20:50: on a character it has not seen, the model's motion looked wrong; it is now made on a body the model learned and moved over (`portable.Sampler.direct`).**
 
 - **Judged in rendered clips, not by the rules.** With the reader repaired (the entry below), the rules passed almost every request on the free characters. Rendered on the

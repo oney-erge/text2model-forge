@@ -180,6 +180,10 @@ def test_a_persons_character_is_animated_on_a_body_the_model_learned_and_the_mot
     assert bodies and all(body is fixture_rigs()[1][1] for body in bodies)                       # made on the body it learned
     assert made["clip"].joint_ids == [joint.joint_id for joint in spec.joints]                    # and handed over on the person's own
     bodies.clear()
+    bundle.body = make_rig("humanoid", seed=9)
+    bundle.direct(spec, "wave", own_body=False)
+    assert bodies and all(body is bundle.body for body in bodies)                                 # the bundle's own body, where it has one
+    bodies.clear()
     bundle.direct(spec, "wave")
     assert bodies and all(body is spec for body in bodies)                                        # a body of its own, as before
     bent = spec.model_copy(update={"joints": [j.model_copy(update={"translation": (0.0, -0.25, 0.0)}) if j.semantic == "hand_r" else j for j in spec.joints]})

@@ -29,9 +29,10 @@ MODEL_FIELDS = ("dim", "depth", "heads", "v2", "paired_props", "styles", "action
 
 
 def export_bundle(run: Path, out: Path, reader: Path | None = None, not_taught: Path | None = None, taught: Path | None = None,
-                  recordings: Path | None = None) -> dict:
+                  recordings: Path | None = None, body: Path | None = None) -> dict:
     """``taught``: the list of sentences the model is asked, where an exam has cut it to the ones the model shows (else every sentence
-    of the cache, ``said.lessons``). ``recordings``: the file of ``recordings_build``."""
+    of the cache, ``said.lessons``). ``recordings``: the file of ``recordings_build``. ``body``: the skeleton (a Forge .json) on which people's
+    motion is made before it is moved onto a person's character; one the run was taught much on."""
     import torch
     from safetensors.torch import save_file
 
@@ -67,6 +68,8 @@ def export_bundle(run: Path, out: Path, reader: Path | None = None, not_taught: 
 
     known = lessons(Path(meta["cache"])) if taught is None else json.loads(taught.read_text(encoding="utf-8"))
     (out / "taught.json").write_text(json.dumps(known, indent=1) + "\n", encoding="utf-8")
+    if body is not None:
+        (out / "body.json").write_text(ArticulationSpec.model_validate_json(body.read_text(encoding="utf-8")).model_dump_json(), encoding="utf-8")
     if recordings is not None:
         shutil.copyfile(recordings, out / FILE)
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -117,6 +120,7 @@ class Sampler:
 
         self.recordings = Recordings.beside(bundle)
         self.taught = json.loads((bundle / "taught.json").read_text(encoding="utf-8")) if (bundle / "taught.json").exists() else {}
+        self.body = ArticulationSpec.model_validate_json((bundle / "body.json").read_text(encoding="utf-8")) if (bundle / "body.json").exists() else None
         if (bundle / "reader/reader.json").exists():
             from .reader_small import SmallReader
 
@@ -175,7 +179,9 @@ class Sampler:
         if spec.family == "humanoid" and not own_body:
             from .manifest import fixture_rigs, retarget_window
 
-            known = fixture_rigs()[1][1]
+            # The bundle's own body, a skeleton of the recordings the model learned most from. On a Forge body, whose arms rest lowered,
+            # a plain walk swung its hands by 0.04 body heights; on that one by 0.14 to 0.19, as real walks do (24 December).
+            known = getattr(self, "body", None) or fixture_rigs()[1][1]
 
         def sample(spec, sentence, number, *_, **__):
             key = (sentence, number)
@@ -308,6 +314,7 @@ def main() -> None:
     export.add_argument("--reader", type=Path, help="a trained small reader to put in the bundle")
     export.add_argument("--taught", type=Path, help="the sentences to ask the model, as taught.json has them (default: every sentence of its cache)")
     export.add_argument("--recordings", type=Path, help="recordings.npz of forge_motion.recordings_build")
+    export.add_argument("--body", type=Path, help="the skeleton (.json) people's motion is made on before it is moved onto a character")
     export.add_argument("--not-taught", type=Path, help="a reader trained with a class for untaught actions: the bundle then says when a request is none it knows")
     sample = sub.add_parser("sample", help="animate a character from a sentence")
     sample.add_argument("--model", type=Path, required=True, help="the bundle")
@@ -362,7 +369,7 @@ def main() -> None:
 
             print(json.dumps(export_critic(args.run, args.out, calibration=json.loads(args.calibration.read_text(encoding="utf-8")) if args.calibration else None), indent=2))
             return
-        print(json.dumps(export_bundle(args.run, args.out, args.reader, args.not_taught, args.taught, args.recordings), indent=2))
+        print(json.dumps(export_bundle(args.run, args.out, args.reader, args.not_taught, args.taught, args.recordings, args.body), indent=2))
         return
     from .own_skeleton import load_skeleton
 
