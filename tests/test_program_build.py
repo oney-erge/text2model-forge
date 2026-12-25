@@ -419,6 +419,25 @@ def test_a_work_folder_belongs_to_one_pack(tmp_path, drawn):
         packing.build(pack, tmp_path / "work", tmp_path / "elsewhere", blender="blender")
 
 
+def test_a_work_folder_moves_with_its_game(tmp_path, drawn):
+    """Made on one computer and carried to another, where the folders lie under another path."""
+    here, there = tmp_path / "laptop", tmp_path / "desktop/for fun"
+    here.mkdir()
+    pack = _pack(here, 'deliver "things.forge" to "Art"\n', things=THINGS)
+    first = packing.build(pack, here / "work", here / "game", blender="blender")
+    assert json.loads((here / "work/pack.json").read_text(encoding="utf-8"))["out"] == "../game"
+    there.parent.mkdir(parents=True)
+    here.rename(there)
+    again = packing.build(there / pack.name, there / "work", there / "game", blender="blender")
+    assert again["files"] == first["files"] and again["written"] == 0
+    # What an older forge wrote down as a whole path is still read.
+    index = there / "work/pack.json"
+    index.write_text(json.dumps(json.loads(index.read_text(encoding="utf-8")) | {"out": str((there / "game").resolve())}), encoding="utf-8")
+    assert packing.build(there / pack.name, there / "work", there / "game", blender="blender")["written"] == 0
+    with pytest.raises(ValueError, match="use another work folder"):
+        packing.build(there / pack.name, there / "work", there / "elsewhere", blender="blender")
+
+
 def test_a_kept_effect_leans_when_its_turn_changes(tmp_path, monkeypatch):
     """An effect has no cut-out, so a new turn was taken for nothing new and the old picture stayed."""
     calls = []

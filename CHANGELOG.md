@@ -17,6 +17,10 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **A work folder moves with its game.** `pack.json` remembers where it delivered as the way from the work folder, not as a
+  whole path. A game and its work folder that were made on one computer can be copied to another, under another path, and built
+  further there. Before, the second computer was refused with "use another work folder". What an older forge wrote down is still
+  read.
 - **Sheets are measured.** Every sheet in `sprites.json` says how far its frames are apart (`steps`, `largest_step`,
   `equal_frames`) and, for each thing the figure holds or wears on an arm, how much of it every frame shows (`seen`), with or
   without `mask` lines. `faults` says what a person should look at in sentences, such as "attack, north: the weapon is hidden
