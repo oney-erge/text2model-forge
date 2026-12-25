@@ -165,6 +165,19 @@ def test_built_work_is_laid_whole_along_its_own_sides(tmp_path):
     assert np.abs(laid[1][96:205, 41:260] - np.rot90(middle)).max() < 1
 
 
+@pytest.mark.parametrize("turn", [0, 35])
+def test_a_shore_ends_softly_on_every_side(tmp_path, turn):
+    Image.new("RGB", (64, 64), (20, 40, 60)).save(tmp_path / "water.png")
+    half = (6.0, 6.0)
+    for seed in range(12):
+        picture = np.full((360, 360, 3), 200, np.float32)
+        scenery._lay(picture, Layer(part="pond", x=0, z=0, width=2.8, length=5, turn=turn), (tmp_path / "water.png", 2), 30, half, np.random.default_rng(seed))
+        change = np.abs(picture - 200).max(axis=2)
+        rows, columns = np.flatnonzero(change.max(axis=1)), np.flatnonzero(change.max(axis=0))
+        # Where it begins and where it ends the ground is hardly darker. A cut would show as a line of water beside untouched ground.
+        assert max(change[rows[0]].max(), change[rows[-1]].max(), change[:, columns[0]].max(), change[:, columns[-1]].max()) < 25
+
+
 def test_a_scene_tells_where_its_pieces_are_in_the_picture(art):
     source = parse(WORDS + "camera 30 100 8 20\n")
     report = preview(source, art)[1]

@@ -167,8 +167,11 @@ def _lay(picture, layer, drawn, scale, half, rng):
     """Paint one more surface into the picture of the ground, where a lay line puts it."""
     turn = np.radians(layer.turn)
     c, s = np.cos(turn), np.sin(turn)
-    # The part of the picture that it can reach.
-    across, along = (abs(a) * layer.width / 2 + abs(b) * layer.length / 2 + 0.6 for a, b in ((c, s), (s, c)))
+    least = min(layer.width, layer.length) / 2
+    # The part of the picture that it can reach. Bays, tongues and the frayed edge of a shore go this many times beyond its
+    # size; a smaller window would cut them off along a straight line.
+    beyond = 1.02 if layer.edge == "straight" else 1.35 + 0.45 / least
+    across, along = (beyond * (abs(a) * layer.width / 2 + abs(b) * layer.length / 2) + 0.1 for a, b in ((c, s), (s, c)))
     (left, right), (top, bottom) = (
         np.clip([round((at - reach + side) * scale), round((at + reach + side) * scale)], 0, size)
         for at, reach, side, size in ((layer.x, across, half[0], picture.shape[1]), (layer.z, along, half[1], picture.shape[0])))
@@ -186,7 +189,6 @@ def _lay(picture, layer, drawn, scale, half, rng):
         cover, rim = np.clip(inside * scale + 0.5, 0, 1), 0.45 * np.clip(1 - np.abs(inside) / 0.07, 0, 1)
     else:
         new = _spread(*drawn, scale, shape, rng)
-        least = min(layer.width, layer.length) / 2
         inside = (1 - np.hypot(u / (layer.width / 2), v / (layer.length / 2))) * least
         # A shore has bays and tongues, and the same frayed edge as the road.
         inside = inside + 0.7 * least * (_noise(shape, max(4, round(0.9 * scale)), rng) - 0.5) + 0.2 * (_noise(shape, max(4, round(0.09 * scale)), rng) - 0.5)
