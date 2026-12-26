@@ -1,6 +1,6 @@
 """A cache with more wordings per clip, and everything else unchanged (plan step A1).
 
-    python -m forge_motion.recaption --cache CACHE --out NEW_CACHE [--device cpu]
+    python -m forge_motion.recaption --cache CACHE --out NEW_CACHE [--device cpu] [--falls-from-deaths RELEASE]
 
 Motion and skeleton files stay where they are (the new index points at them), and the normalisation statistics, splits,
 weights and canonical captions are copied. So a run on the new cache differs from one on the old cache by its sentences
@@ -43,8 +43,27 @@ def exam_sentences(root: Path) -> set[str]:
     return found
 
 
+FALL = "A person falls down."
+
+
+def deaths_that_fall(release: Path, root: Path) -> set[str]:
+    """The release's people "die" rows whose motion passes the exam's fall rule. On 19 December 91 of 103 did, all four
+    true falls did and no standing clip did, while training had 3 windows of "fall" and none of these called one."""
+    from .exam_rules import score
+    from .manifest import _load_window
+
+    found = set()
+    for line in (release / "manifest.jsonl").read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        if row.get("family") == "humanoid" and row.get("action") == "die":
+            spec, clip = _load_window(root / row["file"])
+            if score(spec, "humanoid", "fall", clip).get("pass") is True:
+                found.add(row["row_id"])
+    return found
+
+
 def recaption(index: dict, cache: Path, refused: set[str], *, common: int = 12, creature: int = 40, seed: int = 0,
-              move: bool = True) -> tuple[dict, dict]:
+              move: bool = True, falls: set[str] | None = None) -> tuple[dict, dict]:
     """The index with each training clip's paraphrases replaced by ``wordings`` (its old ones kept first), and a report.
     ``move``: the new index is for another folder, so it names the old one's files by their full paths."""
     at = (lambda name: str((cache / name).resolve())) if move else (lambda name: name)
@@ -60,6 +79,11 @@ def recaption(index: dict, cache: Path, refused: set[str], *, common: int = 12, 
                 texts = [*clip.get("paraphrases", []), *wordings(*key, count, seed=seed)]
                 made[key] = [t for t in dict.fromkeys(texts) if _name(t) not in refused]
             clip["paraphrases"] = made[key]
+            if falls and clip.get("row_id") in falls and clip["family"] == "humanoid" and clip["action"] == "die":
+                # The motion is a fall as well as a death: it keeps its own sentences and is also asked for as a fall.
+                extra = [FALL, *wordings(FALL, "humanoid", "fall", common, seed=seed)]
+                clip["paraphrases"] = list(dict.fromkeys([*made[key], *(t for t in extra if _name(t) not in refused)]))
+                stats["deaths also called falls"] += 1
             stats["train clips"] += 1
             stats["reworded clips"] += len(made[key]) > 3
         clips.append(clip)
@@ -82,6 +106,8 @@ def main() -> None:
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--falls-from-deaths", type=Path, metavar="RELEASE",
+                        help="also teach a fall on the release's deaths that pass the exam's fall rule")
     args = parser.parse_args()
     from .data import embed_cache
 
@@ -89,7 +115,8 @@ def main() -> None:
         raise SystemExit(f"{args.out} exists; name a new folder")
     cache = args.cache.resolve()
     index = json.loads((cache / "index.json").read_text(encoding="utf-8"))
-    new, report = recaption(index, cache, exam_sentences(data_root() / "train"))
+    falls = deaths_that_fall(args.falls_from_deaths, data_root()) if args.falls_from_deaths else None
+    new, report = recaption(index, cache, exam_sentences(data_root() / "train"), falls=falls)
     args.out.mkdir(parents=True)
     for path in cache.iterdir():                                       # statistics and records; never the old sentences
         if path.is_file() and path.name not in (*CAPTION_FILES, "index.json") and not path.name.startswith(("clip_", "skel_")):

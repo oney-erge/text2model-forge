@@ -216,6 +216,14 @@ with exit code 3. The reviewer cannot change contact tolerances, joint limits or
 `resources/adapters/export_articulation_graph.py` records Blender rest bones; axes and limits require explicit
 evidence-backed overrides. See the [implementation status and remaining work](docs/design/characters-and-motion.md#adaptive-mechanical-synthesis-implementation-status-and-remaining-work).
 
+## Models for a character you already have
+
+Three parts work without Studio. [Forge Held Item Finder](docs/models.md#forge-held-item-finder) marks the sword or the shield on a character that came as one mesh, so that a rig can keep it rigid. [Forge Text to Motion](docs/models.md#forge-text-to-motion) animates your own rigged character from a sentence on a CPU. [Forge Motion Check](docs/models.md#forge-motion-check) measures what is wrong in an animation, where and when.
+
+![Eight requests on five characters](docs/assets/models/forge-text-to-motion.webp)
+
+Their commands, tests and limits are in [The Forge models](docs/models.md).
+
 ## Documentation
 
 - [Setup and operation](docs/setup.md)

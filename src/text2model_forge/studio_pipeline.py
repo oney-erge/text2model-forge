@@ -104,7 +104,7 @@ from .studio_character import CharacterCardMixin
 from .studio_requirements import RequirementsMixin, composed_concept_plan, concept_retry_emphasis
 from .requirement_judge import mesh_facts
 from .action_labels import caption, describe
-from .requirements import (EMPTY_HANDS, RequirementResult, base_color_for, body_words, carried_nouns,  # noqa: F401
+from .requirements import (EMPTY_HANDS, RequirementResult, base_color_for, body_words, carried_nouns, worn,  # noqa: F401
                            current_results, names_carried, without_animation_words,
                            without_negations)
 
@@ -459,6 +459,8 @@ _ISOSURFACE_BACKENDS = {"hunyuan3d"}
 # on it unless a retry happened to choose this repair, which passed at these values (19 December). The same gates apply.
 _CARRIER_VOXEL_FRACTION = 0.008
 _CARRIER_VOXEL_FACES = 150_000
+# A carrier never ships, so its specks may be more of the mesh than a delivered one's before they count as real parts.
+_CARRIER_SPECKS_AT_MOST = 0.05
 
 
 def _voxel_fraction_for(target_faces: int) -> float:
@@ -494,7 +496,8 @@ def empty_handed(spec):
     carried = {"weapon", "shield"}
     kept = [item for item in spec.equipment if item.category not in carried]
     nouns = carried_nouns(spec)
-    update: dict[str, Any] = {"equipment": kept, "description": body_words(spec.description, nouns)}
+    wears = worn(spec.description, list(spec.materials)) if spec.anatomy_family in {"humanoid", "short_biped"} else ""
+    update: dict[str, Any] = {"equipment": kept, "description": body_words(spec.description, nouns, wears=wears)}
     # The spec also lists what must be seen ("longsword", "visible weapon"); the painter reads those lists too. A list
     # the contract wants non-empty keeps its entries when every one of them is about a carried thing.
     for field in ("silhouette", "locked_features", "gameplay_readability"):
@@ -535,6 +538,16 @@ def cleanup_component_policy(deformable: bool, isosurface: bool, largest_fractio
     if deformable:
         return "keep_largest" if largest_fraction >= WHOLE_BODY_SHARE else "drop_fragments"
     return "drop_fragments" if isosurface else "none"
+
+
+MOST_OF_BODY_SHARE = 0.5   # keeping only the largest piece must keep at least this share of the faces
+
+
+def allowed_component_policy(policy: str, largest_fraction: float) -> str:
+    """The policy that was asked for, unless it would throw most of the mesh away. The optimizer asked for the largest piece alone
+    of a samurai that came as 1,073 shells; the largest held 1% of the faces, and a scrap of cloth went on as the character
+    (21 December). Specks are dropped instead."""
+    return "drop_fragments" if policy == "keep_largest" and largest_fraction < MOST_OF_BODY_SHARE else policy
 
 
 @dataclass
@@ -4025,6 +4038,57 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                                      "rigger_joints": saved.get("joints")})
         return saved["landmarks"]
 
+    @staticmethod
+    def _motion_command_prefix() -> list[str]:
+        """The Python of the motion environment (torch and transformers), or [] when this machine names none."""
+        try:
+            binding = worker_binding(load_local_config(), "motion")
+        except (OSError, ValueError):
+            return []
+        return [str(part) for part in binding.command_prefix[:1]] if binding is not None else []
+
+    def _held_items(self, run: StudioRun, source: Path, attempt_root: Path, settings: dict[str, Any]) -> tuple[Path | None, bool]:
+        """What the character holds, marked on its mesh for the rig (D4 setting ``held_items = "finder"``), and whether the rig should
+        still guess at pieces. The guess stays for an item the finder is not sure of, and whenever the finder cannot run; a character
+        found holding nothing has no piece to guess at (a knight whose brief says sword and shield came with empty hands).
+
+        The finder also looks where the brief names nothing: pictures are drawn with things nobody asked for (a scepter beside a tower
+        shield, 23 December), and those bent. On empty hands that is one question to the vision model. Nothing is guessed there."""
+        apart = self._equipment_apart(run)
+        if apart:
+            return None, False                                               # made on their own: this body holds nothing
+        named = carries_drawn(run.spec, apart)
+        if str(settings.get("held_items", "guess")) != "finder":
+            return None, named
+        digest, folder, answer = sha256_file(source), attempt_root / "held_items", None
+        for earlier in sorted(attempt_root.parent.glob("iteration-*/held_items/mesh.sha256"), reverse=True):
+            if earlier.read_text(encoding="utf-8").strip() == digest:       # a retry of the same mesh does not look again
+                folder, answer = earlier.parent, "kept"
+                break
+        if answer is None:
+            weights = str(settings.get("held_items_weights") or "")
+            names = [item.equipment_id.replace("_", " ") for item in run.spec.equipment if item.category in {"weapon", "shield"}]
+            python = self._motion_command_prefix()
+            reason = "held_items_weights names no folder" if not weights or not Path(weights).is_dir() else "" if python else "no motion environment"
+            if not reason:
+                self._progress(run, "D4", 0.08, "The vision model is marking what the character holds.")
+                command = [*python, str(resource_root() / "adapters" / "held_item_finder.py"), "--mesh", str(source), "--weights", weights,
+                           "--model", str(settings.get("held_items_model", "qwen3-vl:8b-instruct")), "--output-directory", str(folder), "--items", *names]
+                completed = self._run_script(command, timeout=float(settings.get("held_items_timeout_seconds", 900)))
+                if completed.returncode != 0 or not (folder / "held_items.json").is_file() or not (folder / "held_items.npz").is_file():
+                    output = (getattr(completed, "stderr", "") or "") + (getattr(completed, "stdout", "") or "")
+                    reason = output.strip()[-500:] or f"exit {completed.returncode}"
+            if reason:
+                self.store.event(run, "held_items_fallback", {"stage_id": "D4", "wanted": "finder", "used": "guess" if named else "nothing", "reason": reason})
+                return None, named
+            (folder / "mesh.sha256").write_text(digest + "\n", encoding="utf-8")
+        verdicts = {name: entry["verdict"] for name, entry in json.loads((folder / "held_items.json").read_text(encoding="utf-8"))["items"].items()}
+        self.store.evidence(run, "D4", folder / "held_items.json", evidence_id=f"d4-i{run.stage('D4').iteration:02d}-held-items",
+                            label="What the character holds", media_type="application/json",
+                            metrics={"iteration": run.stage("D4").iteration, "selectable": False, "role": "held_items", **verdicts})
+        found = any(answer == "found" for answer in verdicts.values())
+        return (folder / "held_items.npz") if found else None, any(answer == "not sure" for answer in verdicts.values())
+
     def _deliver_sprites(self, run: StudioRun, stage: StudioStageState) -> None:
         """D9 for a character with sprites: directional sheets rendered and packaged from the surface master, and reviewed."""
         self._progress(run, "D9", 0.08, "Rendering and packaging directional motion sprites from one surface master.")
@@ -4916,9 +4980,10 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
         # saves the failed attempts it otherwise takes to discover that.
         isosurface = str(run.stage("D2").metrics.get("backend") or "") in _ISOSURFACE_BACKENDS
         component_policy = str(settings.get("component_policy", "auto"))
+        largest_fraction = float(run.stage("D2").metrics.get("largest_component_fraction") or 1.0)
         if component_policy == "auto":
-            component_policy = cleanup_component_policy(
-                deformable, isosurface, float(run.stage("D2").metrics.get("largest_component_fraction") or 1.0))
+            component_policy = cleanup_component_policy(deformable, isosurface, largest_fraction)
+        component_policy = allowed_component_policy(component_policy, largest_fraction)
         if component_policy not in {"none", "drop_fragments", "keep_largest"}:
             raise ValueError("D3 component_policy must be auto, none, drop_fragments, or keep_largest")
         manifold_policy = str(settings.get("manifold_policy", "auto"))
@@ -4958,6 +5023,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                 "manifold_policy": manifold_policy,
                 "voxel_fraction": voxel_fraction,
                 "voxel_target_faces": voxel_target_faces,
+                **({"specks_at_most": _CARRIER_SPECKS_AT_MOST} if carrier else {}),
                 # Every attempt cleans the same input mesh: its renders are made once.
                 "source_render_cache": str(self.store.run_root(run.run_id) / "render_cache"),
                 "maximum_material_change_fraction_remeshed": settings.get(
@@ -5169,6 +5235,7 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
             # attempt must still send {}/[] so an unrelated stale correction
             # from a much earlier iteration can never resurface.
             measured = self._measured_landmarks(run, source, attempt_root, d4_settings)
+            held, guess = self._held_items(run, source, attempt_root, d4_settings)
             request = ExternalWorkerRequest(
                 job_id=f"studio.{run.run_id}.d4.i{stage.iteration:02d}",
                 run_id=run.run_id,
@@ -5181,7 +5248,8 @@ class StudioCoordinator(AutonomyMixin, RequirementsMixin, CharacterCardMixin):
                     # Only a character that carries something has a piece to find: on an empty-handed farmer the finder
                     # took part of her dress, where her hand touches it, and the dress tore when the arm moved (19 December).
                     # Props made apart are joined at delivery, so their body carries nothing here either.
-                    "find_carried": carries_drawn(run.spec, self._equipment_apart(run)),
+                    "find_carried": guess,
+                    **({"held_items": str(held)} if held is not None else {}),
                     "render_size": stage_overrides.get("render_size", d4_settings.get("render_size", 512)),
                     "maximum_material_change_fraction": stage_overrides.get(
                         "maximum_material_change_fraction",

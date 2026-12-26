@@ -243,8 +243,12 @@ def question_for(requirement: Requirement, *, figure: bool = False, whole: bool 
     if requirement.kind == "placement":
         return f"Is the {subject} {requirement.side} the object?", PresenceAnswer
     if requirement.kind == "single":
-        return (f"{inventory} Then answer: do the pictures show only one {subject}, with no other separate objects "
-                "beside it? Parts joined to it are not separate objects."), InventoryAnswer
+        # ``value``: what the character carries, when it was made on its own and joined to the finished file. Asked only
+        # about "one object", the judge counted a dwarf's axe as a second one (19 December).
+        held = f" The {value} it holds or carries belongs to it and is not a separate object." if value else ""
+        one = "character" if value else subject
+        return (f"{inventory} Then answer: do the pictures show only one {one}, with no other separate objects "
+                f"beside it?{held} Parts joined to it are not separate objects."), InventoryAnswer
     if requirement.kind == "style":
         return f"Does the overall look match this style: {value or subject}?", PresenceAnswer
     meaning = ""

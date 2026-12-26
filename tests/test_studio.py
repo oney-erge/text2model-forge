@@ -3938,6 +3938,116 @@ def test_d4_builds_the_rig_on_measured_landmarks_when_asked_and_falls_back_when_
     assert run.stage("D4").state == "awaiting_review", run.stage("D4").error
 
 
+@pytest.mark.parametrize(("verdicts", "exit_code", "marked", "guess"), [
+    ({"arming sword": "found", "broad shield": "found"}, 0, True, False),            # both marked: nothing is left to guess at
+    ({"arming sword": "found", "broad shield": "not sure"}, 0, True, True),          # the guess stays for the shield
+    ({"arming sword": "nothing held", "broad shield": "nothing held"}, 0, False, False),      # empty hands: nothing to tear off
+    ({}, 1, False, True),                                                            # the finder failed: as before it existed
+])
+def test_the_rig_takes_what_the_finder_marked_and_guesses_only_where_it_is_unsure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verdicts: dict, exit_code: int, marked: bool, guess: bool
+) -> None:
+    """21 December: the guess took half of a knight's shield, and it bent by a quarter of its length in a strike."""
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    monkeypatch.setattr("text2model_forge.studio_pipeline.StudioCoordinator._motion_command_prefix", staticmethod(lambda: ["motion-python"]))
+    (tmp_path / "sam").mkdir()
+
+    class Finder(FakeScriptRunner):
+        def __call__(self, command, **kwargs):
+            if any(str(part).endswith("held_item_finder.py") for part in command):
+                self.commands.append(list(command))
+                out = Path(self._argument(command, "--output-directory"))
+                out.mkdir(parents=True, exist_ok=True)
+                if exit_code == 0:
+                    (out / "held_items.json").write_text(json.dumps({"items": {name: {"verdict": v} for name, v in verdicts.items()}}), encoding="utf-8")
+                    (out / "held_items.npz").write_bytes(b"points")
+                return subprocess.CompletedProcess(command, exit_code, stdout="", stderr="no vision model")
+            return super().__call__(command, **kwargs)
+
+    store = StudioStore(tmp_path)
+    scripts, worker = Finder(), FakeWorkerExecutor()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(), worker_executor=worker,
+                                        script_runner=scripts, executor=executor)
+        store.create("held-v1", DESCRIPTION, overrides={"stage_parameters": {"D4": {"held_items": "finder", "held_items_weights": str(tmp_path / "sam")}}})
+        coordinator.submit("held-v1")
+        _approve_gate(store, coordinator, "held-v1", "D1")
+        run = _wait_for_stage_settled(store, "held-v1", "D4")
+        coordinator_error = run.stage("D4").error
+    rig = next(item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig")
+    assert rig.parameters["find_carried"] is guess, coordinator_error
+    assert ("held_items" in rig.parameters) is marked and (not marked or rig.parameters["held_items"].endswith("held_items.npz"))
+    asked = next(cmd for cmd in scripts.commands if any(str(part).endswith("held_item_finder.py") for part in cmd))
+    assert asked[0] == "motion-python" and asked[asked.index("--items") + 1:] == [i.equipment_id.replace("_", " ") for i in run.spec.equipment
+                                                                                if i.category in {"weapon", "shield"}]
+    events = [json.loads(line) for line in (store.run_root("held-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["payload"]["reason"] for e in events if e["event_type"] == "held_items_fallback"] == (["no vision model"] if exit_code else [])
+    again = coordinator._held_items(run, Path(scripts._argument(asked, "--mesh")), store.run_root("held-v1") / "D4_structure/iteration-02",
+                                    {"held_items": "finder", "held_items_weights": str(tmp_path / "sam")})
+    assert again[1] is guess and sum("held_item_finder.py" in " ".join(map(str, c)) for c in scripts.commands) == (2 if exit_code else 1)      # the same mesh is not looked at twice
+
+
+@pytest.mark.parametrize(("seen", "exit_code", "marked"), [({"staff": "found"}, 0, True), ({}, 0, False), ({}, 1, False)])
+def test_the_finder_also_looks_where_the_brief_names_nothing_and_nothing_is_guessed_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seen: dict, exit_code: int, marked: bool
+) -> None:
+    """A character can be drawn with a thing nobody asked for (a scepter, 23 December): it bent, because only named items were looked for."""
+    monkeypatch.setattr("text2model_forge.studio_pipeline.StudioCoordinator._motion_command_prefix", staticmethod(lambda: ["motion-python"]))
+    (tmp_path / "sam").mkdir()
+    commands: list[list[str]] = []
+
+    def finder(command, **kwargs):
+        commands.append([str(part) for part in command])
+        out = Path(commands[-1][commands[-1].index("--output-directory") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        if exit_code == 0:
+            (out / "held_items.json").write_text(json.dumps({"items": {name: {"verdict": v} for name, v in seen.items()}}), encoding="utf-8")
+            (out / "held_items.npz").write_bytes(b"points")
+        return subprocess.CompletedProcess(command, exit_code, stdout="", stderr="no vision model")
+
+    store = StudioStore(tmp_path)
+    settings = {"held_items": "finder", "held_items_weights": str(tmp_path / "sam")}
+    mesh = tmp_path / "mesh.glb"
+    mesh.write_bytes(b"glb")
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(), script_runner=finder, executor=executor)
+        store.create("farmer-v1", DESCRIPTION)
+        run = store.load("farmer-v1")
+        run.spec = footman_spec().model_copy(update={"equipment": []})
+        held, guess = coordinator._held_items(run, mesh, store.run_root("farmer-v1") / "D4_structure/iteration-01", settings)
+        assert (held is not None) is marked and guess is False
+        assert commands[0][commands[0].index("--items") + 1:] == []
+        assert coordinator._held_items(run, mesh, store.run_root("farmer-v1") / "D4_structure/iteration-02", {"held_items": "guess"}) == (None, False)
+        run.stage_parameters = {"D1": {"equipment": "apart"}}
+        monkeypatch.setattr(coordinator, "_equipment_apart", lambda run: True)
+        assert coordinator._held_items(run, mesh, store.run_root("farmer-v1") / "D4_structure/iteration-03", settings) == (None, False) and len(commands) == 1
+    events = [json.loads(line) for line in (store.run_root("farmer-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["payload"]["used"] for e in events if e["event_type"] == "held_items_fallback"] == (["nothing"] if exit_code else [])
+
+
+def test_the_finder_is_the_default_and_says_why_it_cannot_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
+    store = StudioStore(tmp_path)
+    scripts, worker = FakeScriptRunner(), FakeWorkerExecutor()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(), worker_executor=worker,
+                                        script_runner=scripts, executor=executor)
+        store.create("plain-v1", DESCRIPTION)
+        coordinator.submit("plain-v1")
+        _approve_gate(store, coordinator, "plain-v1", "D1")
+        run = _wait_for_stage_settled(store, "plain-v1", "D4")
+    rig = next(item for item in worker.requests if item.operation_id == "blender.propose_short_biped_rig")
+    assert rig.parameters["find_carried"] is True and "held_items" not in rig.parameters
+    assert not any("held_item_finder.py" in " ".join(map(str, cmd)) for cmd in scripts.commands)
+    events = [json.loads(line) for line in (store.run_root("plain-v1") / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["payload"]["reason"] for e in events if e["event_type"] == "held_items_fallback"] == ["held_items_weights names no folder"]
+    mesh = tmp_path / "mesh.glb"
+    mesh.write_bytes(b"glb")
+    assert coordinator._held_items(run, mesh, store.run_root("plain-v1") / "D4_structure/iteration-09", {"held_items": "finder"}) == (None, True)
+    events = (store.run_root("plain-v1") / "events.jsonl").read_text(encoding="utf-8")
+    assert "held_items_weights names no folder" in events
+
+
 def test_a_run_that_did_not_ask_for_a_learned_rigger_never_starts_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("text2model_forge.studio_pipeline.load_local_config", lambda *a, **k: _machine_config_with_blender(tmp_path))
     store = StudioStore(tmp_path)
@@ -4076,6 +4186,36 @@ def test_a_character_in_real_pieces_keeps_them_from_the_first_try() -> None:
     assert cleanup_component_policy(True, True, 0.338) == "drop_fragments"      # a skeleton's own bones
     assert cleanup_component_policy(False, True, 0.338) == "drop_fragments" and cleanup_component_policy(False, False, 1.0) == "none"
     assert 24 <= CHARACTER_PIECES < 1000          # a skeleton's 24 bones pass; fragment soup (thousands) does not
+
+
+def test_keeping_the_largest_piece_is_refused_when_it_is_not_most_of_the_body():
+    # A samurai came as 54,997 shells and the optimizer asked for the largest alone: 0.9% of him went on (21 December).
+    from text2model_forge.studio_pipeline import allowed_component_policy
+
+    assert allowed_component_policy("keep_largest", 0.0093) == "drop_fragments"
+    assert allowed_component_policy("keep_largest", 0.338) == "drop_fragments"
+    assert allowed_component_policy("keep_largest", 0.972) == "keep_largest"        # a body and what lies beside it: asked for, done
+    assert allowed_component_policy("none", 0.0093) == "none" and allowed_component_policy("drop_fragments", 0.0093) == "drop_fragments"
+
+
+def test_cleanup_asks_whether_the_policy_is_allowed_whoever_chose_it(tmp_path: Path, monkeypatch):
+    from text2model_forge import studio_pipeline
+
+    asked = []
+    monkeypatch.setattr(studio_pipeline, "allowed_component_policy", lambda policy, share: asked.append((policy, share)) or "none")
+    store, worker = StudioStore(tmp_path), FakeWorkerExecutor()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        coordinator = StudioCoordinator(store, qwen_factory=lambda run: FakeQwen(), comfy_factory=lambda run: FakeComfy(), worker_executor=worker,
+                                        executor=executor)
+        store.create("d3-policy", DESCRIPTION)
+        coordinator.submit("d3-policy")
+        first = wait_for(store, "d3-policy", "awaiting_review")
+        candidate = next(item for item in first.stage("D1").evidence if item.metrics.get("selectable") is True)
+        store.decide("d3-policy", "D1", "approve", "Looks good.", candidate.evidence_id)
+        coordinator.submit("d3-policy")
+        _wait_for_stage_settled(store, "d3-policy", "D3")
+    repair = next(item for item in worker.requests if item.operation_id == "blender.repair")
+    assert asked and asked[0] == ("keep_largest", 1.0) and repair.parameters["component_policy"] == "none"
 
 
 @pytest.mark.parametrize("bending", [False, True])

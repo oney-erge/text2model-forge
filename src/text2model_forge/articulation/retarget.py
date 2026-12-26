@@ -3,9 +3,10 @@
 Joints are matched by semantic name (or an explicit map). For a matched target joint j driven by
 source joint i, let A rotate the target's rest bone direction onto the source's. The target's
 world rotation since rest is then ``D_t(t) = D_s(t) A``, so its bone points where the source's
-bone points at every frame (twist is carried over as well as it can be). Unmatched target joints
-follow their parent rigidly. The root path is scaled by the ratio of hip heights. Contacts can be
-re-planted afterwards with ``ik.plant_contacts``.
+bone points at every frame (twist is carried over as well as it can be). A source hand without
+fingers has no direction: the target's hand then takes the A of its forearm. Unmatched target joints
+follow their parent rigidly. The hips' path is scaled by the ratio of hip heights, also where a skeleton's
+first bone is a marker on the floor. Contacts can be re-planted afterwards with ``ik.plant_contacts``.
 """
 from __future__ import annotations
 
@@ -45,6 +46,28 @@ def _align_children(target_dirs: list[np.ndarray], source_dirs: list[np.ndarray]
     return vt.T @ np.diag([1.0, 1.0, d]) @ u.T
 
 
+def _hips_stand(source: ArticulationSpec, target: ArticulationSpec, mapping: dict[str, str], s_rest: np.ndarray,
+                t_rest: np.ndarray) -> np.ndarray | None:
+    """What the pelvis of one standing person is to that of another: a turn about the vertical, from hip to hip. None for other bodies.
+
+    Both skeletons rest upright, so neither pelvis is tipped there. Where a maker puts its centre says nothing about that: the lower
+    back and the hip joints of the CMU skeleton begin in the centre of the hips, and lined up by the directions to them every CMU
+    recording came onto another body with the hips tipped 65 degrees under an upright chest. An orc whose pelvis lies behind its legs
+    was tipped by 57 in everything it did (26 December)."""
+    if source.family != "humanoid" or target.family != "humanoid":
+        return None
+    s_index, t_index = ({j.joint_id: i for i, j in enumerate(spec.joints)} for spec in (source, target))
+    hips = {j.semantic: j.joint_id for j in target.joints if j.semantic in ("thigh_l", "thigh_r") and j.joint_id in mapping}
+    if len(hips) < 2:
+        return None
+    across = [rest[index[left], :2, 3] - rest[index[right], :2, 3] for rest, index, left, right in (
+        (t_rest, t_index, hips["thigh_l"], hips["thigh_r"]), (s_rest, s_index, mapping[hips["thigh_l"]], mapping[hips["thigh_r"]]))]
+    if min(np.linalg.norm(a) for a in across) < 1e-6:
+        return None
+    turn = np.arctan2(across[1][1], across[1][0]) - np.arctan2(across[0][1], across[0][0])
+    return np.array([[np.cos(turn), -np.sin(turn), 0.0], [np.sin(turn), np.cos(turn), 0.0], [0.0, 0.0, 1.0]])
+
+
 def semantic_map(source: ArticulationSpec, target: ArticulationSpec) -> dict[str, str]:
     """Target joint id -> source joint id for every semantic name both share.
 
@@ -76,6 +99,15 @@ def semantic_map(source: ArticulationSpec, target: ArticulationSpec) -> dict[str
     return mapping
 
 
+def _nearest_mapped(spec: ArticulationSpec, joint_id: str, mapping: dict[str, str]) -> list[str]:
+    """The first mapped joint down each branch below ``joint_id``."""
+    children, found, below = spec.children(), [], [joint_id]
+    while below:
+        for child in children[below.pop(0)]:
+            (found if child in mapping else below).append(child)
+    return found
+
+
 def _bone_direction(spec: ArticulationSpec, world: np.ndarray, joint_id: str, mapped: set[str] | None = None) -> np.ndarray | None:
     index = {j.joint_id: i for i, j in enumerate(spec.joints)}
     children = spec.children()[joint_id]
@@ -84,6 +116,19 @@ def _bone_direction(spec: ArticulationSpec, world: np.ndarray, joint_id: str, ma
         return None
     direction = np.mean([world[index[c], :3, 3] for c in preferred], axis=0) - world[index[joint_id], :3, 3]
     return direction if np.linalg.norm(direction) > 1e-9 else None
+
+
+def _travellers(source: ArticulationSpec, target: ArticulationSpec, mapping: dict[str, str]) -> tuple[int, int]:
+    """The joint of each skeleton whose path is the body's: the target's first bone and what drives it, else the two hips.
+
+    Many characters begin with a bone on the floor that is no part of the body. Its height was taken for the hips': one 1.7 cm up
+    gave a person a fiftieth of its travel, and one at 0 the metres of a body of another size (26 December)."""
+    s_index, t_index = ({j.joint_id: i for i, j in enumerate(spec.joints)} for spec in (source, target))
+    s_root, t_root = (next(i for i, j in enumerate(spec.joints) if j.parent_id is None) for spec in (source, target))
+    for joint in (target.joints[t_root], *(j for j in target.joints if j.semantic == "pelvis")):
+        if joint.joint_id in mapping:
+            return s_index[mapping[joint.joint_id]], t_index[joint.joint_id]
+    return s_root, t_root
 
 
 def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpec, *,
@@ -126,7 +171,8 @@ def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpe
             else:
                 nxt.append(joint)
         pending = nxt
-    alignments = {}
+    alignments, turned = {}, {}
+    parent_of = {joint.joint_id: joint.parent_id for joint in target.joints}
     for joint in order:
         j = t_index[joint.joint_id]
         source_id = mapping.get(joint.joint_id)
@@ -144,7 +190,11 @@ def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpe
         d_source = None
         alignment = None
         child_targets = [c for c in target.children()[joint.joint_id] if c in mapping]
-        if len(child_targets) >= 2:
+        if joint.semantic == "pelvis":
+            # The spine may begin with a bone that nothing drives. The two thighs alone do not say which way is up.
+            child_targets = _nearest_mapped(target, joint.joint_id, mapping)
+            alignment = _hips_stand(source, target, mapping, s_rest, t_rest)
+        if alignment is None and len(child_targets) >= 2:
             # Several mapped children (pelvis: spine and both hips) fix the joint's whole frame; their
             # mean direction alone leaves the roll about it free, which tilts the hips.
             alignment = _align_children(
@@ -160,7 +210,18 @@ def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpe
             if (reversed_chains and d_target is not None and d_source is not None
                     and float(np.dot(d_target, d_source)) < -0.3 * np.linalg.norm(d_target) * np.linalg.norm(d_source)):
                 d_source = -d_source
-            alignment = _rotation_between(d_target, d_source) if d_target is not None and d_source is not None else np.eye(3)
+            if d_target is not None and d_source is not None:
+                alignment = _rotation_between(d_target, d_source)
+            else:
+                alignment = np.eye(3)
+                if (joint.semantic or "").startswith("hand_"):
+                    # Left as it was, a hand that hangs at rest was lowered once more with the arm of a source that rests in a T,
+                    # and stood at a right angle to its forearm (25 December). A foot, a toe and a head keep to the world.
+                    above = joint.parent_id
+                    while above is not None and above not in turned:
+                        above = parent_of[above]
+                    alignment = turned.get(above, alignment)
+        turned[joint.joint_id] = alignment
         alignments[joint.joint_id] = float(np.degrees(np.arccos(np.clip((np.trace(alignment) - 1) / 2, -1, 1))))
         world_rotation[:, j] = delta @ alignment
     local = np.empty_like(world_rotation)
@@ -168,14 +229,19 @@ def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpe
         j = t_index[joint.joint_id]
         local[:, j] = world_rotation[:, j] if joint.parent_id is None else \
             np.swapaxes(world_rotation[:, t_index[joint.parent_id]], -1, -2) @ world_rotation[:, j]
-    s_root = next(i for i, j in enumerate(source.joints) if j.parent_id is None)
-    t_root = next(i for i, j in enumerate(target.joints) if j.parent_id is None)
+    s_hips, t_hips = _travellers(source, target, mapping)
     ratio = 1.0
     if scale_root:
-        s_height = s_rest[s_root, 2, 3] - s_rest[:, 2, 3].min()
-        t_height = t_rest[t_root, 2, 3] - t_rest[:, 2, 3].min()
+        s_height = s_rest[s_hips, 2, 3] - s_rest[:, 2, 3].min()
+        t_height = t_rest[t_hips, 2, 3] - t_rest[:, 2, 3].min()
         ratio = float(t_height / s_height) if s_height > 1e-6 and t_height > 1e-6 else 1.0
-    root_path = (s_world[:, s_root, :3, 3] - s_rest[s_root, :3, 3]) * ratio
+    root_path = (s_world[:, s_hips, :3, 3] - s_rest[s_hips, :3, 3]) * ratio
+    n = t_hips                                                          # the first bone goes where it brings the hips onto their path
+    while target.joints[n].parent_id is not None:
+        above = t_index[target.joints[n].parent_id]
+        bone = t_rest[n, :3, 3] - t_rest[above, :3, 3]
+        root_path = root_path + bone - world_rotation[:, above] @ bone
+        n = above
     result = MotionClip(fps=clip.fps, joint_ids=[j.joint_id for j in target.joints], rotations=matrix_to_quat(local),
                         root_translation=root_path, name=clip.name, source=f"{clip.source}+retarget", licence=clip.licence)
     report = {"matched": len(mapping), "target_joints": len(target.joints),

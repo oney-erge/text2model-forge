@@ -1024,6 +1024,7 @@ def _run_short_biped_rig_probe(
     weight_adjustments: list[dict[str, object]],
     measured_landmarks: dict[str, list[float]] | None = None,
     find_carried: bool = True,
+    found: dict[str, object] | None = None,
 ) -> tuple[list[dict[str, object]], dict[str, object], list[str]]:
     obj = _mesh_objects()[0]
     coordinate_digest_before = _mesh_coordinate_digest(obj)
@@ -1036,7 +1037,7 @@ def _run_short_biped_rig_probe(
                            + (": " + "; ".join(landmark_report["measured_problems"]) if landmark_report["measured_problems"] else ""))
     armature = _create_short_biped_armature(landmark_report)
     skinning_report = _bind_short_biped_weights_bone_heat(obj, armature)
-    weld_report = _cut_welds(obj, landmark_report, find_carried=find_carried)
+    weld_report = _cut_welds(obj, landmark_report, find_carried=find_carried, found=found)
     if weight_adjustments:
         skinning_report = _apply_weight_redistributions(
             obj,
@@ -1447,7 +1448,8 @@ def _weights_from_volume(obj: bpy.types.Object, armature: bpy.types.Object) -> d
     return {key: (float(value) if isinstance(value, float) else int(value)) for key, value in report.items()}
 
 
-def _cut_welds(obj: bpy.types.Object, landmark_report: dict[str, object], *, find_carried: bool = True) -> dict[str, object]:
+def _cut_welds(obj: bpy.types.Object, landmark_report: dict[str, object], *, find_carried: bool = True,
+               found: dict[str, object] | None = None) -> dict[str, object]:
     """Give what a forearm or hand carries (a sword, an axe, a shield) whole to its bone, and tear the joins image-to-3D
     made between an arm and the body: a hand on the belt, an axe handle against the hip, a sleeve fused to the robe, an
     upper arm against the flank. Skin weights blend such a thing between parts that move apart: a shield bends, and a
@@ -1479,12 +1481,14 @@ def _cut_welds(obj: bpy.types.Object, landmark_report: dict[str, object], *, fin
     owners = welds.tidy(faces, welds.face_owners(weights, faces), names)
     positions = np.array([tuple(obj.matrix_world @ vertex.co) for vertex in mesh.vertices])
     pieces = welds.carried_pieces(positions, faces, weights, names, segments, owners) if find_carried else []
+    if found:                                                  # what a held-item finder marked goes before the guess
+        pieces = welds.pieces_with_found(pieces, welds.found_pieces(positions, names, segments, found))
     components_before = welds.components(faces, len(mesh.vertices))
     carried, owners = welds.carry(weights, faces, owners, pieces, names)
     # Written before the tear, so the copies it makes of a piece's vertices are the piece's too.
     write(sorted({int(v) for piece in pieces for v in piece["vertices"]}), carried, weights)
     report["pieces"] = [{"bone": piece["bone"], "kind": piece["kind"], "vertices": int(len(piece["vertices"])),
-                         "reach_h": piece["reach_h"]} for piece in pieces]
+                         "reach_h": piece["reach_h"], **({"item": piece["item"]} if "item" in piece else {})} for piece in pieces]
     cuts = welds.cut_edges(faces, owners, names)
     count = len(mesh.vertices)
     if len(cuts):
@@ -2702,7 +2706,7 @@ def _source_renders(
 SPECKS_AT_MOST = 0.02     # of all faces: small pieces that together are more than this are part of the picture
 
 
-def drop_fragments(*, minimum_fraction: float = 0.01) -> dict[str, object]:
+def drop_fragments(*, minimum_fraction: float = 0.01, specks_at_most: float | None = None) -> dict[str, object]:
     """Remove floating pieces smaller than a share of all faces, and keep every substantial part.
 
     Isosurface generators leave hundreds of specks around a model. Keeping only the largest component removes them
@@ -2711,6 +2715,9 @@ def drop_fragments(*, minimum_fraction: float = 0.01) -> dict[str, object]:
     Small pieces that together make more than SPECKS_AT_MOST of the faces are not specks: a skeleton warrior's ribs and
     finger bones were each under the threshold, dropping them failed the visual budget, and he could not be cleaned
     at all (18 December). They are kept, and the piece count decides.
+
+    ``specks_at_most`` raises that share for a mesh that never ships (a rigging copy of the generator's textured mesh): a
+    dwarf's body held 97% of the faces and 193 specks the other 2.7%, so all were kept and cleanup failed (19 December).
     """
     before = analyze_scene()
     total = int(before["faces"])
@@ -2725,7 +2732,7 @@ def drop_fragments(*, minimum_fraction: float = 0.01) -> dict[str, object]:
             small_faces += sum(len(component) for component in _face_components(bm) if len(component) < threshold)
         finally:
             bm.free()
-    kept_small_pieces = small_faces > SPECKS_AT_MOST * total
+    kept_small_pieces = small_faces > (SPECKS_AT_MOST if specks_at_most is None else specks_at_most) * total
     for obj in list(_mesh_objects()):
         bm = bmesh.new()
         try:
@@ -2827,6 +2834,7 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
             weight_adjustments=weight_adjustments,
             measured_landmarks=measured_landmarks,
             find_carried=bool(parameters.get("find_carried", True)),
+            found=welds.read_found(parameters["held_items"]) if parameters.get("held_items") else None,
         )
         outputs.extend(probe_outputs)
         warnings.extend(probe_warnings)
@@ -2914,7 +2922,10 @@ def execute(request: dict[str, object]) -> tuple[list[dict[str, object]], dict[s
                 repair = keep_largest_component(weld_distance=weld_distance)
         elif component_policy == "drop_fragments":
             with _timed("drop_fragments") as span:
-                repair = drop_fragments()
+                specks = parameters.get("specks_at_most")
+                if specks is not None and not 0 <= float(specks) <= 0.1:
+                    raise ValueError("specks_at_most must be between zero and 0.1")
+                repair = drop_fragments(specks_at_most=None if specks is None else float(specks))
                 span["removed_components"] = repair["removed_components"]
         elif component_policy == "none":
             winding_before = analyze_scene()

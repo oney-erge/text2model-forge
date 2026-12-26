@@ -45,8 +45,12 @@ local-ai = [
 ]
 motion = [
   "safetensors>=0.5,<1",
+  # The held-item finder carries its masks over the mesh with it (resources/adapters/held_item_finder.py).
+  "scipy>=1.13,<2",
   "torch>=2.6,<3",
   "torchvision>=0.21,<1",
+  # The sentence encoders (CLIP's text side and the small reader's MiniLM), fetched from Hugging Face at first use.
+  "transformers>=4.50,<6",
 ]
 dev = [
   "text2model-forge[handling]",
@@ -79,6 +83,7 @@ where = ["src", "resources/training"]
 include = ["text2model_forge*", "forge_motion*"]
 
 [tool.setuptools.package-data]
+forge_motion = ["movement_band.json"]
 text2model_forge = ["profiles/*.toml", "asset_language/*.toml", "asset_language/*.forge", "repair_playbook.toml", "repair_outcomes.json", "skills/*/*.md", "skills/*/*.toml"]
 
 # The live compiler invokes these files through typed subprocess contracts.

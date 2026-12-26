@@ -329,3 +329,8 @@ def test_forearm_gauntlet_is_not_misclassified_as_a_shield():
     assert _equipment_placement(item) == ("armor", "left", "forearm_left.armor", "none")
     shield = item.model_copy(update={"name": "gauntlet shield", "description": "A shield fitted to a gauntlet."})
     assert _equipment_placement(shield) == ("shield", "left", "forearm_left.shield", "forearm_strap")
+    # 23 December: the model reports a strapped shield as held in the hand; a shield goes on the forearm of that side all the same.
+    in_hand = _EquipmentItem(name="Kite Shield", kind="shield", held_in="left_hand", description="A kite shield strapped to the left arm.")
+    assert _equipment_placement(in_hand) == ("shield", "left", "forearm_left.shield", "forearm_strap")
+    sword = _EquipmentItem(name="sword", kind="weapon", held_in="left_hand", description="A short sword.")
+    assert _equipment_placement(sword) == ("weapon", "left", "hand_left.grip", "palm_and_fingers")

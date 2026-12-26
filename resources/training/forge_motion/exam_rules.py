@@ -83,7 +83,7 @@ WAVE_RAISED_S, WAVE_SWINGS_MIN, WAVE_SWING, WAVE_RANGE_MAX = 0.5, 2, 0.04, 0.5
 # against the root that settles back. Lengths in body_scale units.
 TURN_RULE, HIT_RULE = "creature-turn-v1", "hit-v1"
 CREATURE_TURN_MIN_DEG, CREATURE_TURN_RANGE_MAX = 60.0, 2.0
-HIT_JOLT_RATIO_MIN, HIT_JOLT_SPEED_MIN, HIT_SETTLE_MAX = 20.0, 0.25, 0.05
+HIT_JOLT_RATIO_MIN, HIT_JOLT_SPEED_MIN, HIT_SETTLE_MAX, HIT_AWAY_S = 20.0, 0.25, 0.05, 0.12
 TURN_FAMILIES = ("quadruped", "bird", "dragon", "serpent", "arthropod", "marine", "kaiju", "floating")
 
 
@@ -99,7 +99,7 @@ def turn_hit_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]
     k = max(2, int(0.3 * fps))
     out: dict[str, Any] = {"turn_deg": float(abs(math.degrees(np.median(yaw[-k:]) - np.median(yaw[:k])))),
                            "root_range_h": float(np.ptp(p[:, root, :2], axis=0).max()),
-                           "jolt_ratio": None, "jolt_speed_h_s": None, "settle_h": None}
+                           "jolt_ratio": None, "jolt_speed_h_s": None, "settle_h": None, "away_s": None}
     head = _find(spec, "head")
     if head is not None and len(p) > 2:
         rel = p[:, head] - p[:, root]
@@ -107,6 +107,9 @@ def turn_hit_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]
         out["jolt_speed_h_s"] = float(speed.max())
         out["jolt_ratio"] = float(min(speed.max() / max(float(np.median(speed)), 1e-6), 1e6))
         out["settle_h"] = float(np.linalg.norm(rel[-1] - rel[0]))
+        # How long the head stays away: a fault of two frames is no flinch (22 December).
+        away = np.linalg.norm(rel - np.median(rel, axis=0), axis=1)
+        out["away_s"] = float(_longest(away >= 0.4 * max(float(away.max()), 1e-9)) / fps)
     return out
 
 
@@ -115,8 +118,9 @@ def turn_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip
     roars and bites: 0 pass; idles 8 of 324, hits 7 of 203 (they spin a little)."""
     if action != "turn" or family not in TURN_FAMILIES:
         return None
-    n = turn_hit_numbers(spec, clip)
-    ok = n["turn_deg"] >= CREATURE_TURN_MIN_DEG and n["root_range_h"] <= CREATURE_TURN_RANGE_MAX
+    n = {**turn_hit_numbers(spec, clip), **step_numbers(spec, clip)}
+    legs_or_body = n["lifts"] >= TURN_LIFTS_MIN if n["lifts"] is not None else n["bend_h"] >= TURN_BEND_MIN_H
+    ok = n["turn_deg"] >= CREATURE_TURN_MIN_DEG and n["root_range_h"] <= CREATURE_TURN_RANGE_MAX and legs_or_body
     return {"rule": TURN_RULE, "pass": bool(ok), "numbers": _plain(n)}
 
 
@@ -128,7 +132,7 @@ def hit_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip)
         return None
     n = turn_hit_numbers(spec, clip)
     ok = (n["jolt_ratio"] is not None and n["jolt_ratio"] >= HIT_JOLT_RATIO_MIN
-          and n["jolt_speed_h_s"] >= HIT_JOLT_SPEED_MIN and n["settle_h"] <= HIT_SETTLE_MAX)
+          and n["jolt_speed_h_s"] >= HIT_JOLT_SPEED_MIN and n["settle_h"] <= HIT_SETTLE_MAX and n["away_s"] >= HIT_AWAY_S)
     return {"rule": HIT_RULE, "pass": bool(ok), "numbers": _plain(n)}
 
 
@@ -139,6 +143,13 @@ def _find(spec: ArticulationSpec, *names: str) -> int | None:
             if name in (joint.semantic, joint.joint_id):
                 return n
     return None
+
+
+def body_root(spec: ArticulationSpec) -> int:
+    """The pelvis, else the root joint. Many artists' skeletons have a root bone on the floor: read there, a person on the
+    65-joint mannequin sat and crouched without moving (22 December)."""
+    found = _find(spec, "pelvis", "hips")
+    return next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None) if found is None else found
 
 
 def _correlation(a: np.ndarray, b: np.ndarray) -> float:
@@ -310,7 +321,7 @@ def _side_swings(x: np.ndarray, raised: np.ndarray) -> int:
 def humanoid_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]:
     """What the humanoid rules measure on a clip: None where the rig lacks the joints."""
     p = joint_positions(clip_world(spec, clip)) / body_scale(spec)
-    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+    root = body_root(spec)
     fps = clip.fps
     feet = [i for i in (_find(spec, "foot_l"), _find(spec, "foot_r")) if i is not None]
     ground = float(np.percentile(p[:, feet, 2], 5)) if feet else 0.0
@@ -361,7 +372,7 @@ STRIKE_HAND_SPEED_H_S = 1.5
 def strike_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]:
     """The fastest hand's speed against the hips, body heights a second (None without hands)."""
     p = joint_positions(clip_world(spec, clip)) / body_scale(spec)
-    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+    root = body_root(spec)
     box = np.ones(5) / 5
     fastest = None
     for side in ("l", "r"):
@@ -400,7 +411,7 @@ def bite_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip
     if family != "quadruped" or action != "bite":
         return None
     p = joint_positions(clip_world(spec, clip)) / body_scale(spec)
-    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+    root = body_root(spec)
     head = _find(spec, "jaw", "head")
     k = max(1, int(0.5 * clip.fps))
     n: dict[str, Any] = {"head_speed_h_s": None, "travel_h": float(np.ptp(p[:, root, :2], axis=0).max()),
@@ -409,9 +420,105 @@ def bite_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip
         box = np.ones(5) / 5
         rel = np.stack([np.convolve(p[:, head, a] - p[:, root, a], box, mode="valid") for a in range(3)], axis=1)
         n["head_speed_h_s"] = float(np.linalg.norm(np.diff(rel, axis=0), axis=1).max() * clip.fps)
+    n["stands_out"] = reach_numbers(spec, clip, "head")["stands_out"]
     ok = (n["head_speed_h_s"] is not None and n["head_speed_h_s"] >= BITE_HEAD_SPEED_H_S and n["travel_h"] <= BITE_TRAVEL_MAX_H
+          and n["stands_out"] is not None and n["stands_out"] >= STANDS_OUT_MIN
           and n["hip_drop_h"] < BITE_HIP_DROP_MAX_H)
     return {"rule": BITE_RULE, "pass": bool(ok), "numbers": _plain(n)}
+
+
+# --------------------------------------------------------------------------- every other strike (reviewer, 22 December)
+# Thrust, punch, claw, kick, tail swing, a snake's strike and the other bites were still judged by D2.1's rule: any hand, foot,
+# head or tail at 1.5 h/s in the world in one frame. One degree of noise a frame passes that. Now the limb that does it, against
+# the hips, on a mean of 5 frames: its top speed, and how far it gets in 0.4 s, on a body that stays put. The limits lie under the
+# 10th percentile of 40 real windows of the action (the table is in the training log of 22 December). A many-legged body's bite
+# has no rule now: its head hardly moves against its body.
+REACH_RULE = "reach-v1"
+REACH_S, REACH_TRAVEL_MAX_H = 0.4, 0.8
+REACHES: dict[tuple[str, str], tuple[str, float, float]] = {          # (family, action): which ends, h/s, h
+    ("humanoid", "attack_thrust"): ("hand", 1.1, 0.22), ("humanoid", "punch"): ("hand", 1.5, 0.30),
+    ("humanoid", "claw"): ("hand", 1.5, 0.30), ("humanoid", "kick"): ("foot", 1.5, 0.40),
+    ("quadruped", "claw"): ("foot", 1.0, 0.20), ("dragon", "claw"): ("foot", 1.0, 0.20), ("bird", "claw"): ("foot", 1.0, 0.20),
+    ("quadruped", "tail_swing"): ("tail", 1.3, 0.35), ("dragon", "tail_swing"): ("tail", 1.3, 0.35),
+    ("dragon", "bite"): ("head", 1.0, 0.15), ("bird", "bite"): ("head", 0.8, 0.12),
+    ("serpent", "bite"): ("head", 0.7, 0.15), ("serpent", "strike"): ("head", 0.7, 0.15),
+}
+# One strike stands out from the limb's usual speed: 15 times it and more in real clips, 2 to 4 times in a shaking body. Punches and
+# kicks come in a row, and their limits lie above what a shake reaches.
+STANDS_OUT_MIN, BLOWS_IN_A_ROW = 5.0, ("punch", "kick")
+ENDS = {"hand": ("hand_l", "hand_r"), "head": ("head", "jaw")}
+
+
+def _ends(spec: ArticulationSpec, kind: str) -> list[int]:
+    if kind in ENDS:
+        return [n for n in (_find(spec, name) for name in ENDS[kind]) if n is not None]
+    if kind == "foot":
+        index = {joint.joint_id: n for n, joint in enumerate(spec.joints)}
+        named = [n for n, joint in enumerate(spec.joints) if "foot" in (joint.semantic or "")]
+        return named or [index[leg.effector] for leg in legs(spec)]
+    return [n for n, joint in enumerate(spec.joints) if kind in (joint.semantic or joint.joint_id).lower()]
+
+
+def _calm_positions(spec: ArticulationSpec, clip: MotionClip) -> np.ndarray:
+    """Joint positions in body heights, each the mean of 5 frames, so that a shake is no movement."""
+    p = joint_positions(clip_world(spec, clip)) / body_scale(spec)
+    padded = np.pad(p, ((2, 2), (0, 0), (0, 0)), mode="edge")
+    total = np.cumsum(np.concatenate([np.zeros((1, *p.shape[1:])), padded]), axis=0)
+    return (total[5:] - total[:-5]) / 5.0
+
+
+def reach_numbers(spec: ArticulationSpec, clip: MotionClip, kind: str) -> dict[str, Any]:
+    p, root = _calm_positions(spec, clip), body_root(spec)
+    n: dict[str, Any] = {"end_speed_h_s": None, "end_reach_h": None, "stands_out": None, "travel_h": float(np.ptp(p[:, root, :2], axis=0).max())}
+    ends, k = _ends(spec, kind), max(1, int(REACH_S * clip.fps))
+    if ends and len(p) > k:
+        rel = p[:, ends] - p[:, root][:, None]
+        speed = np.linalg.norm(np.diff(rel, axis=0), axis=-1) * clip.fps
+        fastest = speed[:, int(speed.max(axis=0).argmax())]
+        n["end_speed_h_s"] = float(fastest.max())
+        n["stands_out"] = float(min(fastest.max() / max(float(np.median(fastest)), 1e-6), 1e6))
+        n["end_reach_h"] = float(np.linalg.norm(rel[k:] - rel[:-k], axis=-1).max())
+    return n
+
+
+def reach_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any] | None:
+    """The limb of a strike, fast and far enough on a body that stays put. None for other cases."""
+    if (family, action) not in REACHES:
+        return None
+    kind, speed, reach = REACHES[family, action]
+    n = reach_numbers(spec, clip, kind)
+    ok = (n["end_speed_h_s"] is not None and n["end_speed_h_s"] >= speed and n["end_reach_h"] >= reach
+          and n["travel_h"] <= REACH_TRAVEL_MAX_H and (action in BLOWS_IN_A_ROW or n["stands_out"] >= STANDS_OUT_MIN))
+    return {"rule": REACH_RULE, "pass": bool(ok), "numbers": _plain(n)}
+
+
+# A creature that walks or turns uses its legs: a rest pose carried along, or turned on the spot, passed (22 December).
+WALK_LIFTS_MIN, IN_PLACE_LIFTS_MIN, TURN_LIFTS_MIN, TURN_BEND_MIN_H, WINGS_TOGETHER_MIN = 4, 8, 2, 0.05, 0.5
+WALK_STRIDE_MIN_H = {"arthropod": 0.18}          # else 0.08: eight thin legs shake farther
+
+
+def _wings_together(spec: ArticulationSpec, positions: np.ndarray) -> float | None:
+    """How alike the two wing tips' heights move, from -1 to 1 (None without two wings)."""
+    chains = [_wing_chain(spec, side) for side in ("l", "r")]
+    if None in chains:
+        return None
+    root = positions[:, body_root(spec), 2]
+    return _correlation(positions[:, chains[0][-1], 2] - root, positions[:, chains[1][-1], 2] - root)
+
+
+def step_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]:
+    """Foot lifts of all legs and of the laziest, the middle leg's stride against the hips, and how much the body bends."""
+    p, root = _calm_positions(spec, clip), body_root(spec)
+    index = {joint.joint_id: n for n, joint in enumerate(spec.joints)}
+    feet = [index[leg.effector] for leg in legs(spec)]
+    away = np.linalg.norm(p - p[:, root][:, None], axis=-1)
+    n: dict[str, Any] = {"lifts": None, "fewest_lifts": None, "stride_h": None, "bend_h": float(np.ptp(away, axis=0).max())}
+    if feet:
+        up = p[:, feet, 2] - np.percentile(p[:, feet, 2], 5, axis=0)
+        lifts = [profile_d21._lift_events(up[:, k]) for k in range(len(feet))]
+        rel = p[:, feet, :2] - p[:, root, :2][:, None]
+        n.update(lifts=int(sum(lifts)), fewest_lifts=int(min(lifts)), stride_h=float(np.median(np.linalg.norm(np.ptp(rel, axis=0), axis=-1))))
+    return n
 
 
 def humanoid_rule(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any] | None:
@@ -437,26 +544,61 @@ def humanoid_rule(spec: ArticulationSpec, family: str, action: str, clip: Motion
     return {"rule": HUMANOID_RULE, "pass": bool(ok), "numbers": _plain(n)}
 
 
+RULES_VERSION = "2026-12-26"          # saved with every exam: verdicts of two versions are never compared
+# A run is told by its speed in body heights, and a person's hips stand at 0.50 to 0.58 of theirs. An orc with a big head on legs of 0.31 was
+# refused eight runs of eight that passed on the body they were made on (26 December): shorter legs than a person's count as a person's.
+SHORT_LEGS_H = 0.50
+# A rule reads the clip smoothed by this many frames, so that a shake shows no action. The strikes take means of 5 frames themselves, so
+# they need less, and a flinch is over in a few frames, so it is read as it is (its own rule asks how long the head stays away).
+CALM_FRAMES, CALM_STRIKE_FRAMES = 1.5, 1.0
+
+
 def score(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) -> dict[str, Any]:
     """One verdict: ``rule`` names the rule used (``m1``, ``d2.1`` or None), ``pass`` is its result or None."""
+    from .movement import smooth_clip
+
+    hit = hit_rule(spec, family, action, clip)
+    if hit is not None:
+        return hit
+    quick = smooth_clip(clip, CALM_STRIKE_FRAMES)
+    for rule in (humanoid_rule, strike_rule, bite_rule, reach_rule):
+        verdict = rule(spec, family, action, quick)
+        if verdict is not None:
+            return verdict
+    clip = smooth_clip(clip, CALM_FRAMES)
     if family == "humanoid" and action in M1_ACTIONS:
         from .exam import measure, passes
 
         m = measure(spec, clip)
         return {"rule": "m1", "pass": bool(passes(action, m)), "numbers": _plain(m)}
-    creature = creature_rule(spec, family, action, clip)
-    if creature is not None:
-        return creature
-    humanoid = humanoid_rule(spec, family, action, clip)
-    if humanoid is not None:
-        return humanoid
-    for rule in (strike_rule, bite_rule, turn_rule, hit_rule):
+    for rule in (creature_rule, turn_rule):
         verdict = rule(spec, family, action, clip)
         if verdict is not None:
             return verdict
     positions = joint_positions(clip_world(spec, clip))
     m = profile_d21.measure(spec, positions, body_scale(spec), clip.fps)
+    if family == "humanoid" and action == "run":
+        from .manifest import leg_height
+
+        m["speed_h_s"] *= max(1.0, SHORT_LEGS_H / max(leg_height(spec), 0.1))
     ruled = profile_d21.rule_passes(action, m)
+    if ruled is not None and action in ("walk_forward", "run"):       # a rest pose carried along walked (22 December)
+        steps = step_numbers(spec, clip)
+        m.update(steps)
+        if steps["lifts"] is not None:                                # on the spot only the steps tell it from sitting down or a roar
+            least = IN_PLACE_LIFTS_MIN if m["in_place"] and family != "humanoid" else WALK_LIFTS_MIN
+            ruled = bool(ruled and steps["lifts"] >= least and steps["fewest_lifts"] >= 1 and steps["stride_h"] >= WALK_STRIDE_MIN_H.get(family, 0.08))
+    if ruled is not None and action == "fly_flap":                    # both wings beat together
+        m["wings_together"] = _wings_together(spec, positions)
+        ruled = bool(ruled and (m["wings_together"] is None or m["wings_together"] >= WINGS_TOGETHER_MIN))
+    if family == "arthropod" and action in ("bite", "claw"):
+        ruled = None                                                  # no rule tells it from a shake (see reach-v1)
+    if ruled is None:
+        from .exam_posture import posture_rule
+
+        posture = posture_rule(spec, family, action, clip)
+        if posture is not None:
+            return {**posture, "numbers": _plain(posture["numbers"])}
     out: dict[str, Any] = {"rule": "d2.1" if ruled is not None else None, "pass": ruled, "numbers": _plain(m)}
     if ruled is None:
         verdict = judge(spec, clip, action=action, in_place=action in IN_PLACE_ACTIONS)

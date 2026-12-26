@@ -71,6 +71,18 @@ def test_the_next_step_faces_where_the_last_one_ended_and_takes_over_its_speed()
     assert np.abs(np.diff(steps)).max() < 0.4 and slowing >= 8 and steps[-5:].max() < 0.05      # slows over frames, then stands
 
 
+@pytest.mark.parametrize("lean", [0.0, 60.0, 110.0, -100.0])
+def test_a_body_that_leans_far_still_faces_where_it_faces(lean):
+    """26 December: an orc that leaned into a jog was read as facing backward, and stopped with its back to where it had come from."""
+    spec = make_rig("humanoid", "L2", seed=1)
+    clip = _clip(spec, turn_deg=40.0)
+    before, _, at = D.hips_frame(spec, clip)
+    across = np.swapaxes(before, 1, 2) @ np.array([1.0, 0.0, 0.0])                      # it leans before it is turned: about the line across the hips
+    turn = clip.rotations[:, at].copy()
+    clip.rotations[:, at] = quat_multiply(turn, axis_angle_to_quat(across, np.full(clip.frames, np.radians(lean))))
+    assert np.degrees(D.headings(spec, clip))[[0, -1]] == pytest.approx([0.0, 40.0], abs=1.5)
+
+
 def test_the_standing_around_an_action_is_cut_away():
     spec = make_rig("humanoid", "L2", seed=1)
     part = D.active_part(spec, _clip(spec, frames=120, arm=(50, 70)))
@@ -86,7 +98,7 @@ def test_the_clip_that_continues_best_is_taken_and_a_clean_stand_in_beats_a_roug
         return [D.Candidate(rough, {"source": "capture"})] if step.action == "fall" else [D.Candidate(clean, {"source": "library"})]
 
     monkeypatch.setattr(D, "candidates", offered)
-    monkeypatch.setattr(D, "roughness", lambda spec_, before, part, action, own=True: D.ROUGH if own and part.frames < 20 else 0.0)
+    monkeypatch.setattr(D, "roughness", lambda spec_, before, part, action, own=True: D.ROUGH if own else 0.0)
     got = D.direct(spec, [D.Step("fall")], references={})
     assert got["steps"][0]["shows"] == "die" and got["steps"][0]["choices"] == 2
 
@@ -173,3 +185,26 @@ def test_walking_on_the_spot_can_be_asked_for_and_is_made_in_place():
     assert got["complete"] and got["steps"][0]["source"] == "library"
     path = got["clip"].root_translation
     assert np.ptp(path[:, :2], axis=0).max() < 0.15 * 1.8                       # it stays where it is
+
+
+def test_a_walk_on_the_spot_is_also_made_from_the_forward_walk_without_its_travel(monkeypatch):
+    # The dragon's own cycle on the spot never lifted a foot; its forward walk does (21 December).
+    spec = make_rig("humanoid", "L2", seed=1)
+    walk, shuffle = _clip(spec, ahead=1.0), _clip(spec)
+    monkeypatch.setattr(D, "recipes_holding", lambda family, action, holding, style="neutral": [(D.v3.RECIPES["humanoid"]["walk_forward"], 0.0)] if action == "walk_forward"
+                        else [(D.library_recipes("humanoid", "walk_in_place")[0], 0.0)])
+    monkeypatch.setattr(D.v3, "make_variant", lambda recipe, *a, **k: (walk if recipe.walk else shuffle, {}))
+    monkeypatch.setattr(D.v3, "accept", lambda *a, **k: (True, "", {}))
+    monkeypatch.setattr(D, "CAPTURED_ACTIONS", set())
+    monkeypatch.setattr(D, "score", lambda spec, family, action, clip: {"pass": clip is not shuffle})        # the shuffle fails the rule
+    got = D.candidates(spec, D.Step("walk_in_place"), references={}, rng=np.random.default_rng(0), on_rig={})
+    assert [c.how["recipe"] for c in got] == ["walk_forward on the spot"]
+    assert np.ptp(got[0].clip.root_translation[:, :2], axis=0).max() < 0.05 and np.ptp(walk.root_translation[:, 1]) > 0.9
+
+
+def test_a_walk_is_on_the_spot_only_where_the_request_says_so():
+    # 22 December: the small reader read "wave while walking" as walking on the spot, 3 of its 5 misses on two things at once.
+    ask = lambda system, user, schema: {"holding": [], "steps": [{"action": "walk_in_place", "times": 1, "meanwhile": "wave"}]}  # noqa: E731
+    action = lambda text: [(s.action, s.meanwhile) for s in D.read_request(text, "humanoid", ask=ask)]  # noqa: E731
+    assert action("wave while walking") == [("walk_forward", "wave")]
+    assert action("wave while walking in place") == action("walk on the spot and wave") == [("walk_in_place", "wave")]

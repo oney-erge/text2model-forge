@@ -28,7 +28,8 @@ import numpy as np
 from text2model_forge.articulation.contracts import ArticulationSpec
 from text2model_forge.articulation.motion import MotionClip
 
-from .animate import animate
+from .animate import MODEL_TRIES, animate
+from .check import soundest
 from .deliver import finish_for_delivery
 
 
@@ -72,25 +73,33 @@ def load_rig(rig: str) -> ArticulationSpec:
 
 
 def model_sampler(run: Path, device: str = "cuda", cfg: float = 3.0):
-    """Sample an unmodified clip from a trained T2 run."""
-    from .features import features_to_clip
-    from .train import generate_batch, load_generator
+    """Sample an unmodified clip from a trained T2 run, or from the bundle a release holds (22 December: the product took only a
+    training folder with its cache, which nobody but its maker has)."""
+    if (Path(run) / "model.safetensors").exists():
+        from .portable import Sampler
+
+        bundle = Sampler(Path(run), device)
+
+        def from_bundle(spec: ArticulationSpec, prompt: str, seed: int, action: str = "", props: list[dict] | None = None) -> MotionClip:
+            return bundle.sample_batch([dict(spec=spec, prompt=prompt, seed=seed, props=props, loop=False)], cfg)[0]
+
+        return from_bundle
+    from .core_body import sample_clips
+    from .train import load_generator
 
     model, meta, stats, path = load_generator(run, "best", device)
     cache: dict = {}
 
     def sample(spec: ArticulationSpec, prompt: str, seed: int, action: str = "", props: list[dict] | None = None) -> MotionClip:
-        feature, = generate_batch(model, meta, stats, [dict(spec=spec, prompt=prompt, seed=seed, props=props, loop=False)],
-                                  frames=120, cfg=cfg, device=device, text_cache=cache)
-        clip = features_to_clip(spec, feature, name=prompt, source=f"forge-t2:{run.name}/{path.name}",
-                                licence=meta["licence"]["use"])
+        clip, = sample_clips(model, meta, stats, [dict(spec=spec, prompt=prompt, seed=seed, props=props, loop=False)],
+                             source=f"forge-t2:{run.name}/{path.name}", frames=120, cfg=cfg, device=device, text_cache=cache)
         return clip
 
     return sample
 
 
 def make_motion(spec: ArticulationSpec, prompt: str, out: Path, *, action: str | None = None, run: Path | None = None,
-                device: str = "cuda", seeds: tuple[int, ...] = (1, 2, 3), glb: bool = False) -> dict[str, Any]:
+                device: str = "cuda", seeds: tuple[int, ...] = tuple(range(1, MODEL_TRIES + 1)), glb: bool = False) -> dict[str, Any]:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     family = spec.family
@@ -102,7 +111,7 @@ def make_motion(spec: ArticulationSpec, prompt: str, out: Path, *, action: str |
         inner = model_sampler(Path(run), device)
         sample = lambda s, p, seed: inner(s, p, seed, action)          # noqa: E731
     started = time.monotonic()
-    result = animate(spec, family, action, prompt, sample=sample, seeds=seeds, finish=finish_for_delivery)
+    result = animate(spec, family, action, prompt, sample=sample, seeds=seeds, finish=finish_for_delivery, judge=soundest)
     record = {"prompt": prompt, "family": family, "action": action, "source": result["source"],
               "mode": result.get("mode"),
               "character": result.get("character"), "recipe": result.get("recipe"), "reference": result.get("reference"),
@@ -135,7 +144,7 @@ def main() -> None:
     parser.add_argument("--action")
     parser.add_argument("--run", type=Path, help="a trained T2 run folder (its best checkpoint); omit for lookup and library")
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--seeds", default="1,2,3")
+    parser.add_argument("--seeds", default=",".join(str(n) for n in range(1, MODEL_TRIES + 1)))
     parser.add_argument("--glb", action="store_true", help="also write a textured GLB (the warrior only)")
     args = parser.parse_args()
     record = make_motion(load_rig(args.rig), args.prompt, args.out, action=args.action, run=args.run, device=args.device,

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-08",
+  "updated": "2026-12-24",
   "about": "Training-data survey for the Forge's learned models (T1 anatomy/rigging, T2 text-to-motion, T3 motion critic). One entry per dataset; `verdict` answers 'may weights trained on it ship in the Apache-2.0 Forge?'. Not legal advice: see docs/dataset-survey.md. Refresh with `python -m text2model_forge.learn.dataset_survey refresh`.",
   "verdicts": {
     "yes": "Permissive licence (CC0, CC BY, MIT/Apache, ODC-BY or explicit commercial permission) and no ML restriction found. Train and ship, with attribution where required.",
@@ -329,8 +329,8 @@
       "licence": "CC BY 4.0 (Hugging Face card licence field and License section; not gated)",
       "licence_url": "https://huggingface.co/datasets/BitRobot/robomocap",
       "verdict": "yes",
-      "why": "Confirmed at the source 7 December 2026: the card says CC BY 4.0 and the dataset is not gated. Take each session's raw/mocap/Body0.bvh (and the description text) only; never the SMPL-X or MANO fits, whose body models bar training. 286 of 5,896 BVH files reportedly have an all-zero skeleton: the gate drops them.",
-      "status": "candidate",
+      "why": "Confirmed at the source 7 December 2026: the card says CC BY 4.0 and the dataset is not gated. Take each session's raw/mocap/Body0.bvh (and the description text) only; never the SMPL-X or MANO fits, whose body models bar training. 286 of 5,896 BVH files reportedly have an all-zero skeleton: the gate drops them. In use since December: 10,267 clips, our largest source, and since 23 December also the tasks first set aside (dodge, lie down, get up, stagger, two-handed swings).",
+      "status": "in use",
       "paper": "RoboMoCap: A Large-Scale Whole-Body Motion Capture Dataset with Egocentric Vision for Robot Learning",
       "checked": "2026-12-07 (source)",
       "auto": {
@@ -343,6 +343,66 @@
         "suggested": "ask",
         "needs_review": false
       }
+    },
+    {
+      "id": "kyokushin-karate",
+      "name": "Multimodal dataset of 37 Kyokushin karate athletes",
+      "group": "Human motion",
+      "data": "Optical marker mocap with solved segment origins (C3D), one and two people",
+      "size": "1,411 files, 3,229 kicks and punches, 9.9 GB",
+      "year": 2021,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "CC0 1.0 (figshare licence field; the parent collection is tagged CC BY 4.0, so it is credited)",
+      "licence_url": "https://doi.org/10.6084/m9.figshare.12315629",
+      "verdict": "yes",
+      "why": "Named kicks and punches by children and adults, and in the two-person files how the other one blocks them. Read by forge_motion.karate; the answers to a punch are too small to use.",
+      "status": "in use",
+      "paper": "Optical motion capture dataset of selected techniques in beginner and advanced Kyokushin karate athletes (Scientific Data 8:13, 2021)",
+      "checked": "2026-12-23 (source)"
+    },
+    {
+      "id": "bath-touche",
+      "name": "Touché: data-driven interactive sword fighting (University of Bath)",
+      "group": "Human motion",
+      "data": "Mocap solved to a game skeleton (CSV, 30 fps): a fighter guards with a two-handed sword",
+      "size": "30 files, 14 minutes, one fighter, 78 MB",
+      "year": 2020,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "CC BY 4.0 (the record's licence field for animation_data.zip)",
+      "licence_url": "https://doi.org/10.15125/BATH-00754",
+      "verdict": "yes",
+      "why": "Real parries, high, low and to both sides, and the wait on guard: our blocks came from karate and from two hand-made packs. Guards only, no attacks. Read by forge_motion.guards; the skeleton is left-handed and its rest pose is not given.",
+      "status": "in use",
+      "paper": "Touché: Data-Driven Interactive Sword Fighting in Virtual Reality (CHI 2020)",
+      "checked": "2026-12-24 (source)"
+    },
+    {
+      "id": "inria-push-recovery",
+      "name": "Full Body Motion Capture of Single Individuals Following External Perturbations from Different Directions",
+      "group": "Human motion",
+      "data": "Optical marker mocap (C3D, 200 Hz) of people pushed at the shoulder with a pole, with the push force",
+      "size": "21 people, 60 pushes each (5 directions, 3 strengths), 1.2 GB",
+      "year": 2024,
+      "for": [
+        "T2",
+        "T3"
+      ],
+      "fit": "convert",
+      "licence": "CC BY 4.0 (Zenodo record 10512652)",
+      "licence_url": "https://doi.org/10.5281/zenodo.10512652",
+      "verdict": "yes",
+      "why": "Real answers to a push, with its moment and direction: our hits were flinches laid over standing people, and staggers of 14 people. Read by forge_motion.pushes.",
+      "status": "in use",
+      "paper": "Stepping strategies of young adults undergoing sudden external perturbation from different directions (J. Biomechanics 2023, doi:10.1016/j.jbiomech.2023.111703)",
+      "checked": "2026-12-24 (source)"
     },
     {
       "id": "kit-ml",

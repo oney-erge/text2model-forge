@@ -212,15 +212,19 @@ def gpu_power_mean(window_s: float = 20.0) -> float | None:
 class PowerHold:
     """Keeps the run's power near ``target_w`` with a short GPU idle after a step when it runs over: the GPU safety
     guard pauses a run for a minute when its 5-minute mean passes 450 W, and the M4 step drew about 460 W (benchmark,
-    10 December). A few milliseconds a step cost less than a minute in six."""
+    10 December). A few milliseconds a step cost less than a minute in six. The most was 30 ms until 19 December, when a
+    compiled T2 step held 453-468 W at that limit for half an hour."""
 
-    def __init__(self, target_w: float, step_ms: float = 0.5, most_ms: float = 30.0):
+    def __init__(self, target_w: float, step_ms: float = 0.5, most_ms: float = 80.0):
         self.target, self.step, self.most, self.pause_ms = target_w, step_ms, most_ms, 0.0
 
     def update(self, mean_w: float | None) -> float:
         if mean_w is not None:
             if mean_w > self.target:
-                self.pause_ms = min(self.pause_ms + self.step, self.most)
+                # Far over the target it ramps faster: at one step a reading, a run starting 100 W over averaged more
+                # than the guard's limit for its first minutes (19 December).
+                far = max(1.0, (mean_w - self.target - 40.0) / 8.0)
+                self.pause_ms = min(self.pause_ms + self.step * far, self.most)
             elif mean_w < self.target - 10:
                 self.pause_ms = max(self.pause_ms - self.step, 0.0)
         return self.pause_ms
@@ -231,6 +235,29 @@ def power_note(mean_w: float | None, hold_ms: float) -> str:
     36 steps formatted ``None`` and ended the run (17 December)."""
     watts = "no reading yet" if mean_w is None else f"{mean_w:.0f} W"
     return f" power {watts}, hold {hold_ms:.0f} ms"
+
+
+def rest_between_batches(log=print) -> float:
+    """Sampling's safe point, between two batches. It waits while the machine's hold file exists (``FORGE_HOLD_FILE``,
+    the GPU guard's pause) and while the mean power of the last minute is above ``FORGE_POWER_TARGET_W``. Only a
+    training queue sets them, so a user's request never waits here. Returns the seconds waited.
+
+    Until 20 December only the trainers had a hold. The critic's sample maker drew 565 W for 25 minutes against a limit
+    of 450 W and ignored the guard's pause, and every exam sampled the same way."""
+    held = os.environ.get("FORGE_HOLD_FILE")
+    target = float(os.environ.get("FORGE_POWER_TARGET_W") or 0.0)
+    if not held and not target:
+        return 0.0
+    started, announced = time.monotonic(), False
+    while True:
+        if held and Path(held).exists():
+            if not announced:
+                log(f"sampling waits: held by {held}")
+                announced = True
+        elif not target or (gpu_power_mean(60.0) or 0.0) <= target:
+            break
+        time.sleep(1.0)
+    return time.monotonic() - started
 
 
 def keep_awake(enable: bool = True) -> None:
@@ -252,6 +279,10 @@ def cap_memory(cap_gib: float, device: str = "cuda") -> None:
 def _wait_reason(run: Path, *, min_free_gib: float, max_temp: float, min_disk_gib: float, device: str) -> str | None:
     if (run / "PAUSE").exists():
         return "paused: remove PAUSE to continue"
+    # A file of the machine's that asks running jobs to wait (a power or temperature guard's), named by the caller.
+    held = os.environ.get("FORGE_HOLD_FILE")
+    if held and Path(held).exists():
+        return f"waiting: held by {held}"
     if min_free_gib and torch.cuda.is_available() and gpu_free_gib(device) < min_free_gib:
         return f"waiting: under {min_free_gib:.0f} GiB free on the GPU (another process holds it)"
     if max_temp:
@@ -369,10 +400,11 @@ def validation_sample(dataset: WindowDataset, size: int, seed: int = 99) -> np.n
 
 
 def balanced_probabilities(clips: list[dict], in_place_share: float = 0.0, *, cell_power: float = 0.0,
-                           people_share: float = 0.0) -> np.ndarray:
+                           people_share: float = 0.0, show_more: dict[str, float] | None = None) -> np.ndarray:
     """Each clip's chance to be drawn. The release gives every body and action the same share. ``cell_power`` gives a cell
     (its number of performances) ** power instead: equal shares showed 3 falls 730 times each and most of 14,598 people
-    clips not once in a whole run (16 December). ``people_share`` is the share of all draws that show a person."""
+    clips not once in a whole run (16 December). ``people_share`` is the share of all draws that show a person. ``show_more``: people's
+    actions that are drawn this many times as often as the others would leave them (their own share of the people's draws rises)."""
     from .manifest import _action
 
     weights = np.array([c.get("sampling_weight") for c in clips], dtype=np.float64)
@@ -386,7 +418,7 @@ def balanced_probabilities(clips: list[dict], in_place_share: float = 0.0, *, ce
             raise ValueError("An in-place sampling share requires both in-place and other motions")
         weights[in_place] *= in_place_share / weights[in_place].sum()
         weights[~in_place] *= (1 - in_place_share) / weights[~in_place].sum()
-    if cell_power or people_share:
+    if cell_power or people_share or show_more:
         if not 0 <= cell_power <= 1 or not 0 <= people_share < 1:
             raise ValueError("The cell power must be 0 to 1 and the people share 0 to below 1")
         cells = np.array([f"{c.get('family')}/{_action(c)}" for c in clips])
@@ -395,6 +427,11 @@ def balanced_probabilities(clips: list[dict], in_place_share: float = 0.0, *, ce
             for cell in np.unique(cells):
                 mine = cells == cell
                 weights[mine] *= len(np.unique(donors[mine])) ** cell_power / weights[mine].sum()
+        for action, times in (show_more or {}).items():
+            mine = cells == f"humanoid/{action}"
+            if not mine.any() or not times > 0:
+                raise ValueError(f"No people's window shows {action!r}, or its factor is not above 0")
+            weights[mine] *= times
         people = np.array([c.get("family") == "humanoid" for c in clips])
         if people_share and people.any() and not people.all():
             weights[people] *= people_share / weights[people].sum()
@@ -415,7 +452,9 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
           pause_file: Path | None = None, compile_model: bool = False, power_target_w: float | None = None,
           contact_loss_weight: float = 0.0, root_mode: str = "world", style_tokens: bool = False,
           style_dropout: float = 0.3, in_place_share: float = 0.0, validation_windows: int = 0,
-          cell_power: float = 0.0, people_share: float = 0.0) -> dict:
+          cell_power: float = 0.0, people_share: float = 0.0, predicts: str = "velocity", time_mean: float = 0.0,
+          time_sd: float = 1.0, acceleration_loss_weight: float = 0.0, action_tokens: bool = False,
+          show_more: dict[str, float] | None = None) -> dict:
     """Train T2 or T3. Returns a summary (steps, best validation loss and step, last checkpoint).
 
     ``on_checkpoint(step, path)`` runs after each saved checkpoint (the runner hangs the exam there).
@@ -476,6 +515,14 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         # Plan R2 (11 December): heading-frame features have their own statistics, made once per cache; the style
         # input reads a vocabulary of the train rows' styles (``styles.py``).
         ensure_stats(Path(cache), root_mode, index)
+        action_vocab = None
+        if action_tokens:
+            if not v2:
+                raise ValueError("the action input needs T2 v2")
+            from .actions import DROPOUT, vocabulary as action_vocabulary
+
+            action_vocab = action_vocabulary([c for c in index["clips"] if c.get("split", "train") == "train"])
+            v2_options.update(actions=action_vocab, action_dropout=DROPOUT)
         style_vocab = None
         if style_tokens:
             if not v2:
@@ -492,7 +539,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         # so runs with and without it compare on one number.
         dataset = WindowDataset(cache, split="train", contacts=contact_loss_weight > 0, **v2_options)
         model = FlowT2(dim=dim, depth=depth, heads=heads, v2=v2, paired_props=paired_props,
-                       styles=len(style_vocab) if style_vocab else 0).to(device)
+                       styles=len(style_vocab) if style_vocab else 0, predicts=predicts,
+                       actions=len(action_vocab) if action_vocab else 0).to(device)
         validation = WindowDataset(cache, split="val", **v2_options) if manifest_split(index) else None
     else:
         dataset = CorruptionDataset(cache)
@@ -513,7 +561,7 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
     if balanced_sampling:
         if kind != "t2" or not index.get("release_cache"):
             raise ValueError("Balanced sampling requires a T2 release cache")
-        sampling = balanced_probabilities(dataset.clips, in_place_share, cell_power=cell_power, people_share=people_share)
+        sampling = balanced_probabilities(dataset.clips, in_place_share, cell_power=cell_power, people_share=people_share, show_more=show_more)
     rng = np.random.default_rng(seed)
     if resume and latest.exists():
         state = torch.load(latest, map_location=device, weights_only=False)
@@ -522,7 +570,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         if (previous_training.get("balanced_sampling", False) != balanced_sampling
                 or previous_training.get("in_place_share", 0.0) != in_place_share
                 or previous_training.get("cell_power", 0.0) != cell_power
-                or previous_training.get("people_share", 0.0) != people_share):
+                or previous_training.get("people_share", 0.0) != people_share
+                or (previous_training.get("show_more") or {}) != (show_more or {})):
             raise ValueError("Resume must use the checkpoint's sampling policy")
         if previous_meta.get("release_cache") != index.get("release_cache"):
             raise ValueError("Resume must use the checkpoint's release cache")
@@ -533,6 +582,12 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                 previous_training.get("loop_loss_weight", 0.0) != loop_loss_weight or
                 bool(state.get("meta", {}).get("v2", False)) != v2):
             raise ValueError("resume must use the checkpoint's root loss weight, timestep mix, loop loss and v2 setting")
+        if bool(previous_meta.get("action_input")) != action_tokens:
+            raise ValueError("resume must use the checkpoint's action input")
+        if (previous_meta.get("predicts", "velocity") != predicts or previous_training.get("time_mean", 0.0) != time_mean
+                or previous_training.get("time_sd", 1.0) != time_sd
+                or previous_training.get("acceleration_loss_weight", 0.0) != acceleration_loss_weight):
+            raise ValueError("resume must use the checkpoint's prediction target, time draw and acceleration loss")
         model.load_state_dict(state["model"])
         ema.load_state_dict(state["ema"])
         optimizer.load_state_dict(state["optimizer"])
@@ -550,6 +605,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         weights = state["ema"]
         if paired_props and state.get("meta", {}).get("v2") and "net.prop_pair.weight" not in weights:
             weights = {**weights, "net.prop_pair.weight": torch.zeros_like(model.net.prop_pair.weight)}
+        if action_tokens and "net.action.weight" not in weights:        # a new input, starting at zero
+            weights = {**weights, "net.action.weight": torch.zeros_like(model.net.action.weight)}
         model.load_state_dict(weights)
         ema.load_state_dict(weights)
         parent = state.get("meta", {}).get("licence", {"use": "research", "sources": {"unknown": str(init_from)}})
@@ -558,7 +615,8 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
         log(f"initialised from {init_from} (licence now {licence['use']})")
     meta = {"kind": kind, "dim": dim, "depth": depth, "heads": heads, "v2": v2, "parameters": count_parameters(model),
             "paired_props": paired_props, "root_mode": root_mode if kind == "t2" else "world", "fps": 30.0,
-            "styles": style_vocab if kind == "t2" else None,
+            "predicts": predicts if kind == "t2" else None,
+            "styles": style_vocab if kind == "t2" else None, "action_input": action_vocab if kind == "t2" else None,
             "cache": str(Path(cache).resolve()), "licence": licence, "window": getattr(dataset, "window", 60),
             "split_source": index.get("split_source", "random-skeleton"),
             "manifest_sha256": index.get("manifest_sha256"), "splits_sha256": index.get("splits_sha256"),
@@ -567,11 +625,12 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
             "training": {"steps": steps, "batch_size": batch_size, "lr": lr, "warmup_steps": warmup_steps, "seed": seed,
                          "schedule": schedule, "save_every": save_every, "log_every": log_every,
                          "balanced_sampling": balanced_sampling, "in_place_share": in_place_share,
-                         "cell_power": cell_power, "people_share": people_share,
+                         "cell_power": cell_power, "people_share": people_share, "show_more": show_more or {},
                          "prop_dropout": prop_dropout,
                          "root_loss_weight": root_loss_weight, "procedural_pilot": procedural_pilot,
                          "uniform_timestep_fraction": uniform_timestep_fraction, "max_tokens": max_tokens,
                          "loop_loss_weight": loop_loss_weight, "contact_loss_weight": contact_loss_weight,
+                         "time_mean": time_mean, "time_sd": time_sd, "acceleration_loss_weight": acceleration_loss_weight,
                          "joint_budget": joint_budget if v2 else None, "validation_windows": validation_windows,
                          "known_probability": known_probability if v2 else None}}
     (run / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -640,7 +699,9 @@ def train(kind: str, cache: Path, run: Path, *, steps: int, batch_size: int, lr:
                     if kind == "t2":
                         loss = model.loss(batch, root_loss_weight=root_loss_weight,
                                           uniform_timestep_fraction=uniform_timestep_fraction,
-                                          loop_loss_weight=loop_loss_weight, contact_loss_weight=contact_loss_weight)
+                                          loop_loss_weight=loop_loss_weight, contact_loss_weight=contact_loss_weight,
+                                          time_mean=time_mean, time_sd=time_sd,
+                                          acceleration_loss_weight=acceleration_loss_weight)
                     else:
                         logits, pooled = model(batch)
                         weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]
@@ -840,7 +901,8 @@ def load_generator(run: Path, checkpoint: str | None = None, device: str = "cuda
     path = resolve_checkpoint(run, checkpoint)
     state = torch.load(path, map_location="cpu", weights_only=True)
     model = FlowT2(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"], v2=bool(meta.get("v2", False)),
-                   paired_props=bool(meta.get("paired_props", False)), styles=len(meta.get("styles") or [])).to(device)
+                   paired_props=bool(meta.get("paired_props", False)), styles=len(meta.get("styles") or []),
+                   predicts=meta.get("predicts") or "velocity", actions=len(meta.get("action_input") or [])).to(device)
     model.load_state_dict(state["ema"])
     model.eval()
     return model, meta, load_stats(Path(meta["cache"]), meta.get("root_mode", "world")), path
@@ -864,7 +926,7 @@ def _prompt_inputs(model: FlowT2, meta: dict, specs_prompts: list[tuple], device
 
 def _request_batch(model: FlowT2, meta: dict, stats: dict, spec, prompt: str, *, frames: int, text_cache: dict,
                    prop_joints: list[str] | None, loop: bool, prefix: np.ndarray | None, props: list[dict] | None,
-                   style: str | None = None) -> dict:
+                   style: str | None = None, action: str | None = None) -> dict:
     """One request's model inputs, a batch of one (numpy). A rig with a control bone above the pelvis is sampled without it
     (every human training clip has the pelvis on top); ``features_to_clip`` puts the bone back."""
     from text2model_forge.learn.motion_features import without_control_root
@@ -895,6 +957,10 @@ def _request_batch(model: FlowT2, meta: dict, stats: dict, spec, prompt: str, *,
 
             wanted = style if style is not None else prompt_style(prompt, spec.family or "humanoid")
             batch["style"] = np.array([index_of(meta["styles"], wanted)], np.int64)
+        if meta.get("action_input"):
+            from .actions import index_of as action_index
+
+            batch["action"] = np.array([action_index(meta["action_input"], action)], np.int64)
         if prefix is not None:
             known = np.zeros((1, frames), np.float32)
             known[0, :len(prefix)] = 1.0
@@ -907,7 +973,7 @@ def _request_batch(model: FlowT2, meta: dict, stats: dict, spec, prompt: str, *,
 
 
 def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *, frames: int = 60, cfg: float = 3.0,
-             steps: int = 40, seed: int = 0, device: str = "cuda", prop_joints: list[str] | None = None,
+             steps: int | None = None, seed: int = 0, device: str = "cuda", prop_joints: list[str] | None = None,
              text_cache: dict | None = None, loop: bool = False, prefix: np.ndarray | None = None,
              props: list[dict] | None = None) -> list[np.ndarray]:
     """Features (frames, J, 12) for each prompt on ``spec``, one seed.
@@ -921,8 +987,8 @@ def generate(model: FlowT2, meta: dict, stats: dict, spec, prompts: list[str], *
 
 
 def generate_batch(model: FlowT2, meta: dict, stats: dict, requests: list[dict], *, frames: int = 60, cfg: float = 3.0,
-                   steps: int = 40, device: str = "cuda", text_cache: dict | None = None,
-                   max_batch: int = 64) -> list[np.ndarray]:
+                   steps: int | None = None, device: str = "cuda", text_cache: dict | None = None,
+                   max_batch: int = 64, early_cfg: float | None = None) -> list[np.ndarray]:
     """Features (frames, J, 12) for each request (``spec``, ``prompt``, ``seed``, optional ``loop``, ``prefix``,
     ``props``, ``prop_joints``), sampled together: requests on one rig with the same inputs' shape share a batch, and
     each starts from the noise its own seed gives a sample of one. Sampling one prompt at a time ran 80 batch-one forward
@@ -931,7 +997,7 @@ def generate_batch(model: FlowT2, meta: dict, stats: dict, requests: list[dict],
     _prompt_inputs(model, meta, [(r["spec"], r["prompt"]) for r in requests], device, text_cache)
     built = [_request_batch(model, meta, stats, r["spec"], r["prompt"], frames=frames, text_cache=text_cache,
                             prop_joints=r.get("prop_joints"), loop=bool(r.get("loop", False)), prefix=r.get("prefix"),
-                            props=r.get("props"), style=r.get("style")) for r in requests]
+                            props=r.get("props"), style=r.get("style"), action=r.get("action")) for r in requests]
     groups: dict[tuple, list[int]] = {}
     for n, (request, inputs) in enumerate(zip(requests, built)):
         key = tuple(sorted((k, v.shape) for k, v in inputs.items() if k != "_root"))   # items are independent
@@ -945,8 +1011,9 @@ def generate_batch(model: FlowT2, meta: dict, stats: dict, requests: list[dict],
             noise = torch.cat([torch.randn(shape, device=device,
                                            generator=torch.Generator(device=device).manual_seed(requests[n]["seed"]))
                                for n in chunk])
+            rest_between_batches()
             with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
-                x = model.sample(batch, steps=steps, cfg=cfg, noise=noise)
+                x = model.sample(batch, cfg=cfg, noise=noise, early_cfg=early_cfg, **({} if steps is None else {"steps": steps}))
             x = x.float().cpu().numpy()
             for row, n in enumerate(chunk):
                 spec = requests[n]["spec"]
@@ -957,7 +1024,7 @@ def generate_batch(model: FlowT2, meta: dict, stats: dict, requests: list[dict],
     return results
 
 
-def sample(run: Path, spec_json: Path, prompt: str, out: Path, *, frames: int = 60, cfg: float = 3.0, steps: int = 40,
+def sample(run: Path, spec_json: Path, prompt: str, out: Path, *, frames: int = 60, cfg: float = 3.0, steps: int | None = None,
            seed: int = 0, device: str = "cuda", prop_joints: list[str] | None = None, checkpoint: str | None = None,
            loop: bool = False) -> dict:
     from text2model_forge.articulation.contracts import ArticulationSpec
@@ -1004,6 +1071,12 @@ def _training_arguments(command: argparse.ArgumentParser, name: str) -> None:
                              help="weight of the separate root translation loss")
         command.add_argument("--uniform-timestep-fraction", type=float, default=0.0,
                              help="fraction of flow timesteps sampled uniformly instead of logit-normal")
+        command.add_argument("--predict", choices=("velocity", "clean"), default="velocity",
+                             help="what the network outputs: the flow's velocity, or the clean motion")
+        command.add_argument("--time-mean", type=float, default=0.0, help="centre of the bell curve of flow times (logit)")
+        command.add_argument("--time-sd", type=float, default=1.0, help="width of the bell curve of flow times (logit)")
+        command.add_argument("--accel-loss", type=float, default=0.0,
+                             help="weight of the frame-to-frame acceleration term on the clean-sample estimate")
         command.add_argument("--v2", action="store_true",
                              help="T2 v2: prompt tokens, family token, loop flag, known frames, joint dropout "
                                   "(needs `embed-tokens` on the cache)")
@@ -1098,7 +1171,9 @@ def main() -> None:
               v2=getattr(args, "v2", False), loop_loss_weight=getattr(args, "loop_loss_weight", 0.0),
               joint_budget=getattr(args, "joint_budget", 64), known_probability=getattr(args, "known_probability", 0.3),
               persona_probability=getattr(args, "persona_probability", None), prop_dropout=getattr(args, "prop_dropout", None),
-              paired_props=getattr(args, "paired_props", False))
+              paired_props=getattr(args, "paired_props", False), predicts=getattr(args, "predict", "velocity"),
+              time_mean=getattr(args, "time_mean", 0.0), time_sd=getattr(args, "time_sd", 1.0),
+              acceleration_loss_weight=getattr(args, "accel_loss", 0.0))
     elif args.command == "t1-data":
         from text2model_forge.learn.anatomy_data import convert_articulation_xl
 

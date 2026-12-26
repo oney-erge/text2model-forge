@@ -102,7 +102,7 @@ STYLES: dict[str, tuple[str, str]] = {   # style -> (regex, caption adverb)
     "angry": (r"\bang(?:ry|er)\b|\brage\w*|\bfurious\b", "angrily"),
     "sad": (r"\bsad\b|\bdepress\w*|\bsorrow\w*|\bmope\w*", "sadly"),
     "happy": (r"\bhapp\w*|\bjoy\w*|\bcheer\w*", "happily"),
-    "tired": (r"\btired\b|\bexhaust\w*|\bweary\b", "tiredly"),
+    "tired": (r"\btired(?:ly)?\b|\bexhaust\w*|\bwear(?:y|ily)\b", "tiredly"),
     "injured": (r"\binjur\w*|\bwounded\b|\blimp\w*|\bhurt\b", "with a limp"),
     "old": (r"\bold (?:man|woman|person)\b|\belderly\b", "like an old person"),
     "drunk": (r"\bdrunk\w*", "drunkenly"),

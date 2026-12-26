@@ -167,6 +167,10 @@ def in_place(loop: MotionClip) -> MotionClip:
 
 ALIGNED = ("walk_forward", "jog", "run")     # forward locomotion whose path is turned to the body's facing
 ALIGN_MIN_DEG = 2.0
+# A crab walk is a few degrees off (run 9: 4 to 22). A larger turn is no crab walk: the facing is read from the first second, and a
+# body that turns in it sent the whole path up to 180 degrees round, so a jog ran backwards (23 December: 11 of 48 jogs lost their
+# pass this way, and none of the walks, whose turns are all under 25 degrees, needs more).
+ALIGN_MAX_DEG = 25.0
 
 
 def align_travel(spec: ArticulationSpec, clip: MotionClip, *, window_s: float = 1.0) -> tuple[MotionClip, float]:
@@ -188,7 +192,7 @@ def align_travel(spec: ArticulationSpec, clip: MotionClip, *, window_s: float = 
         return clip, 0.0                                          # hardly travels: nothing to align
     turn = float(np.arctan2(np.sin(facing - np.arctan2(root[-1, 1], root[-1, 0])),
                             np.cos(facing - np.arctan2(root[-1, 1], root[-1, 0]))))
-    if abs(np.degrees(turn)) < ALIGN_MIN_DEG:
+    if not ALIGN_MIN_DEG <= abs(np.degrees(turn)) <= ALIGN_MAX_DEG:
         return clip, 0.0
     c, s_ = np.cos(turn), np.sin(turn)
     path = clip.root_translation.copy()
@@ -199,13 +203,30 @@ def align_travel(spec: ArticulationSpec, clip: MotionClip, *, window_s: float = 
 
 
 def finish_for_delivery(spec: ArticulationSpec, action: str, clip: MotionClip) -> MotionClip:
-    """What delivery does to a sampled clip before it is checked and handed over: a forward walk's path turned to its
-    facing, then feet planted (``ik.plant_feet``)."""
+    """What delivery does to a sampled clip before it is checked and handed over: the tremble that every sample carries is taken out
+    (``calm.without_tremble``), a joint thrown round in one frame is carried there over a few (``untwist.without_cuts``), a leg that is
+    stored half a turn round for the whole clip is turned back (``untwist.limbs_turned_back``), a forward walk's path is turned to its
+    facing, a body that hangs in the air is let down (``floor.down_to_the_floor``), the feet are planted (``ik.plant_feet``), what still
+    shakes is smoothed (``movement.settle``, no more than it needs), fingers that nobody animated are bent (``hands.close_hands``), and last the body and a person's toes are kept out of the floor (``floor.above_the_floor``). Smoothing after planting left 93% of T2's tries moving like real clips; before planting, 87% (21 December)."""
     from text2model_forge.articulation.ik import plant_feet
 
+    from .calm import without_tremble
+    from .check import OFF_THE_GROUND
+    from .floor import above_the_floor, down_to_the_floor
+    from .hands import close_hands
+    from .movement import settle
+    from .untwist import STEP_DEG, STEP_TIMES, limbs_turned_back, without_cuts
+
+    clip, _ = without_cuts(without_tremble(clip))
+    clip, _ = without_cuts(clip, STEP_DEG, STEP_TIMES)
+    clip, _ = limbs_turned_back(spec, clip)
     if action in ALIGNED:
         clip, _ = align_travel(spec, clip)
-    return plant_feet(clip, spec)
+    clip, _ = settle(spec, action, plant_feet(down_to_the_floor(spec, clip, action), spec))
+    clip = down_to_the_floor(spec, clip, action)                         # planted feet can hold the body up again
+    clip, _ = without_cuts(clip, STEP_DEG, STEP_TIMES)                   # a plant that lets go in a frame, a leg thrown by it
+    clip = close_hands(spec, action, clip)
+    return clip if action in OFF_THE_GROUND else above_the_floor(spec, clip)
 
 
 def warrior_asset(root: Path | None = None) -> dict:
@@ -292,7 +313,11 @@ def retime_for_size(clip: MotionClip, height_m: float | None, *, reference_heigh
         return clip
     from text2model_forge.learn.motion_qualities import froude_retime
 
-    factor = froude_retime(height_m, reference_height_m)
+    return retime(clip, froude_retime(height_m, reference_height_m))
+
+
+def retime(clip: MotionClip, factor: float) -> MotionClip:
+    """The same movement over the same ground in ``factor`` times the time."""
     frames = max(2, round(clip.frames * factor))
     if frames == clip.frames:
         return clip

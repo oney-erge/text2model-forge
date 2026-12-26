@@ -395,3 +395,5 @@ def test_a_carrier_is_voxel_remeshed_from_the_first_cleanup(tmp_path, monkeypatc
     assert asked and asked[0]["manifold_policy"] == policy
     if has_texture:
         assert asked[0]["voxel_fraction"] == 0.008 and asked[0]["voxel_target_faces"] > 0
+    # A rigging copy may treat more of the mesh as specks (a dwarf's 193 specks made 2.7% of it, 19 December).
+    assert asked[0].get("specks_at_most") == (0.05 if has_texture else None)
