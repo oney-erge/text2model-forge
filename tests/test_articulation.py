@@ -156,6 +156,37 @@ def test_the_hips_carry_the_motion_over_and_not_a_marker_on_the_floor(marker):
     assert world[1, at["thigh_l"], 0, 3] == pytest.approx(-0.2, abs=1e-6)
 
 
+@pytest.mark.parametrize("facing", [0.0, 90.0])
+def test_the_hips_of_two_standing_people_are_level_wherever_their_centre_lies(facing):
+    """26 December: lined up by its bones, a pelvis whose centre lies behind the legs, or under a waist of no length, was tipped by up to
+    65 degrees through every motion, under an upright chest. ``facing``: the second person rests turned about the vertical."""
+    from text2model_forge.articulation.motion import MotionClip, clip_world
+    from text2model_forge.articulation.retarget import retarget
+
+    def person(waist, hip, turned=0.0):
+        c, s = np.cos(np.radians(turned)), np.sin(np.radians(turned))
+        way = lambda x, y, z: (c * x - s * y, s * x + c * y, z)         # noqa: E731
+        joints = [joint("hips", semantic="pelvis", translation=(0, 0, 1)), joint("waist", "hips", semantic="spine_01", translation=way(*waist)),
+                  joint("chest", "waist", semantic="chest", translation=(0, 0, 0.3))]
+        for side, x in (("l", 0.1), ("r", -0.1)):
+            joints += [joint(f"thigh_{side}", "hips", semantic=f"thigh_{side}", translation=way(x, *hip)),
+                       joint(f"foot_{side}", f"thigh_{side}", semantic=f"foot_{side}", translation=(0, 0, -0.9))]
+        return ArticulationSpec(source_sha256="a" * 64, family="humanoid", coordinate_system="z-up",
+                                joints=[j.model_copy(update={"kind": "ball"}) for j in joints])
+
+    lean = np.radians(20)
+    for waist, hip in (((0, 0, 0), (-0.05, -0.08)), ((0, -0.12, 0.07), (-0.08, 0.0))):
+        source, target = person(waist, hip), person((0, 0, 0.1), (0, 0), facing)
+        for a, b in ((source, target), (target, source)):
+            turns = np.zeros((2, len(a.joints), 4))
+            turns[..., 3] = 1
+            across = np.array([1.0, 0, 0]) if a is source else np.array([np.cos(np.radians(facing)), np.sin(np.radians(facing)), 0])
+            turns[1, 0] = [*(np.sin(lean / 2) * across), np.cos(lean / 2)]
+            clip = MotionClip(fps=30.0, joint_ids=[j.joint_id for j in a.joints], rotations=turns, root_translation=np.zeros((2, 3)), name="lean", source="test")
+            up = clip_world(b, retarget(clip, a, b)[0])[:, 0, 2, 2]
+            assert np.degrees(np.arccos(np.clip(up, -1, 1))) == pytest.approx([0.0, 20.0], abs=0.01)
+
+
 @pytest.mark.parametrize("turned", [0.0, 90.0, 180.0])
 def test_a_knee_without_a_hinge_bends_the_way_it_is_posed(turned: float) -> None:
     """26 December: a person's own skeleton names no knee hinge. Bent about the bone's own x, whichever way came first, a sitting person's

@@ -46,6 +46,27 @@ def _align_children(target_dirs: list[np.ndarray], source_dirs: list[np.ndarray]
     return vt.T @ np.diag([1.0, 1.0, d]) @ u.T
 
 
+def _hips_stand(source: ArticulationSpec, target: ArticulationSpec, mapping: dict[str, str], s_rest: np.ndarray,
+                t_rest: np.ndarray) -> np.ndarray | None:
+    """What the pelvis of one standing person is to that of another: a turn about the vertical, from hip to hip. None for other bodies.
+
+    Both skeletons rest upright, so neither pelvis is tipped there. Where a maker puts its centre says nothing about that: the lower
+    back of the CMU skeleton has no length, and lined up by its bones every run came out with the hips tipped 65 degrees forward under
+    an upright chest. An orc whose pelvis lies behind its legs was tipped by 57 in everything it did (26 December)."""
+    if source.family != "humanoid" or target.family != "humanoid":
+        return None
+    s_index, t_index = ({j.joint_id: i for i, j in enumerate(spec.joints)} for spec in (source, target))
+    hips = {j.semantic: j.joint_id for j in target.joints if j.semantic in ("thigh_l", "thigh_r") and j.joint_id in mapping}
+    if len(hips) < 2:
+        return None
+    across = [rest[index[left], :2, 3] - rest[index[right], :2, 3] for rest, index, left, right in (
+        (t_rest, t_index, hips["thigh_l"], hips["thigh_r"]), (s_rest, s_index, mapping[hips["thigh_l"]], mapping[hips["thigh_r"]]))]
+    if min(np.linalg.norm(a) for a in across) < 1e-6:
+        return None
+    turn = np.arctan2(across[1][1], across[1][0]) - np.arctan2(across[0][1], across[0][0])
+    return np.array([[np.cos(turn), -np.sin(turn), 0.0], [np.sin(turn), np.cos(turn), 0.0], [0.0, 0.0, 1.0]])
+
+
 def semantic_map(source: ArticulationSpec, target: ArticulationSpec) -> dict[str, str]:
     """Target joint id -> source joint id for every semantic name both share.
 
@@ -171,7 +192,8 @@ def retarget(clip: MotionClip, source: ArticulationSpec, target: ArticulationSpe
         if joint.semantic == "pelvis":
             # The spine may begin with a bone that nothing drives. The two thighs alone do not say which way is up.
             child_targets = _nearest_mapped(target, joint.joint_id, mapping)
-        if len(child_targets) >= 2:
+            alignment = _hips_stand(source, target, mapping, s_rest, t_rest)
+        if alignment is None and len(child_targets) >= 2:
             # Several mapped children (pelvis: spine and both hips) fix the joint's whole frame; their
             # mean direction alone leaves the roll about it free, which tilts the hips.
             alignment = _align_children(

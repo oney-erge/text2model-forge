@@ -6,16 +6,21 @@ RoboMoCap lessons (26 December; 10% for one performer) the third bone was writte
 character whose skin hangs on that bone, the chest was wrung like a wet cloth.
 
 ``untwisted`` takes the turn out of the first bone and out of the second, which leaves every joint in its place. ``twists`` measures it, for
-the checker."""
+the checker.
+
+The hips have an error of the same kind. The CMU and ACCAD lessons were moved onto the model's body with the pelvis tipped by 65 degrees
+and every other bone right (``retarget._hips_stand``), and the model learned its runs and its sword swings from them. ``hips_level`` tips it
+back."""
 from __future__ import annotations
 
 import numpy as np
 
 from text2model_forge.articulation.contracts import ArticulationSpec
-from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, quat_multiply
+from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, joint_positions, quat_multiply, rest_world
 
 CORE = ("spine", "chest", "neck", "head")
 WRUNG_DEG = 75.0             # a clip in which no bone of the back turns further than this about its own length is left as it is
+TIPPED_DEG = 35.0            # in 997 of 1,000 RoboMoCap recordings the first bone of the back stays within 25 degrees of the pelvis
 TWISTED_DEG = 90.0           # no back or neck turns so far in one joint: in 99 of 100 recordings the neck stays under 62 degrees, the back under 17
 
 
@@ -80,5 +85,43 @@ def untwisted(spec: ArticulationSpec, clip: MotionClip) -> MotionClip:
         rotations[:, column[second]] = quat_multiply(back, quat_multiply(half * np.array([-1.0, -1.0, -1.0, 1.0]), given))
     if rotations is None:
         return clip
+    return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations, root_translation=clip.root_translation,
+                      name=clip.name, source=clip.source, licence=clip.licence)
+
+
+def tipped(spec: ArticulationSpec, clip: MotionClip) -> tuple[int, int, np.ndarray, np.ndarray] | None:
+    """The pelvis, the first bone of the back, the axis from hip to hip and how far the back leans from the pelvis about it (T,), in radians.
+    None for a body that is no standing person."""
+    part = {joint.semantic: n for n, joint in reversed(list(enumerate(spec.joints)))}
+    if spec.family != "humanoid" or not {"pelvis", "thigh_l", "thigh_r"} <= set(part):
+        return None
+    pelvis, rest = part["pelvis"], joint_positions(rest_world(spec))
+    back = [n for n, joint in enumerate(spec.joints) if joint.parent_id == spec.joints[pelvis].joint_id and _core(joint.semantic)]
+    across = rest[part["thigh_l"]] - rest[part["thigh_r"]]
+    if not back or spec.joints[back[0]].joint_id not in clip.joint_ids or np.linalg.norm(across) < 1e-6:
+        return None
+    across = across / np.linalg.norm(across)
+    return pelvis, back[0], across, _angle_about(across, clip.rotations[:, clip.joint_ids.index(spec.joints[back[0]].joint_id)])
+
+
+def hips_level(spec: ArticulationSpec, clip: MotionClip) -> MotionClip:
+    """The same motion with the pelvis under the back, where it is tipped away from it through the whole clip. The back, the legs and all
+    that they carry keep their turns in the world. Needs a skeleton whose bones rest without a turn, as the model's own body is."""
+    found = tipped(spec, clip)
+    if found is None:
+        return clip
+    pelvis, _, across, angle = found
+    lean = float(np.median(angle))
+    if np.degrees(abs(lean)) <= TIPPED_DEG:
+        return clip
+    rotations = np.array(clip.rotations, copy=True)
+    turn = axis_angle_to_quat(np.tile(across, (clip.frames, 1)), np.full(clip.frames, lean))
+    back = turn * np.array([-1.0, -1.0, -1.0, 1.0])
+    at = clip.joint_ids.index(spec.joints[pelvis].joint_id)
+    rotations[:, at] = quat_multiply(rotations[:, at], turn)
+    for joint in spec.joints:
+        if joint.parent_id == spec.joints[pelvis].joint_id and joint.joint_id in clip.joint_ids:
+            n = clip.joint_ids.index(joint.joint_id)
+            rotations[:, n] = quat_multiply(back, rotations[:, n])
     return MotionClip(fps=clip.fps, joint_ids=list(clip.joint_ids), rotations=rotations, root_translation=clip.root_translation,
                       name=clip.name, source=clip.source, licence=clip.licence)

@@ -7,6 +7,32 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**26 December, 15:30: the hips were tipped in every run and every sword swing; the final exam by eye.**
+
+- **What was seen.** On a peasant woman that no repair had been made on, a run and a sword swing pushed the behind out under an upright chest. Measured on the 176 clips of the exam, the pelvis leaned more than 30 degrees
+  away from the chest in 82: in a run by 60 to 85 degrees on every character, on the orc by 57 in a plain walk. I had counted those runs and swings as right (58 of 60): armor, a tunic and a mannequin's hip joint hide it.
+- **Two causes, neither in the training.**
+
+  | Where | Why | The step |
+  |---|---|---|
+  | The lessons of CMU and ACCAD (80% and 100% of them; 0.3% of RoboMoCap's) | The lower back of their skeleton has no length. Lined up by its bones, the pelvis of the model's body was written tipped by 50 to 100 degrees and the first bone of the back tipped back. Every joint is in its place. The model learned its runs and sword swings from them (its own run: pelvis 76 degrees, the next bone 11) | Where the first bone of the back leans more than 35 degrees from the pelvis through a whole clip, the pelvis is put under it; the back, the legs and what they carry keep their turns (`spine.hips_level`, before a clip is moved onto a character) |
+  | Any character whose hip centre lies elsewhere than the model's (the orc: behind its legs) | The pelvis was lined up by the directions to its thighs and its back, like a limb | Two standing people rest upright: between them the pelvis is only turned about the vertical, from hip to hip (`retarget._hips_stand`) |
+
+  After both: 21 of 176 (sits, kneels, falls, crawls and bows, where a body bends); a run 0 degrees on average (before 21), a sword swing 4 (19); on the two characters nothing was repaired on, a run 11 (49).
+  The lessons themselves stay as they are: before a next training they are written again with the new line-up.
+- **The final exam by eye, all 200 clips made and looked at again.** Checkpoint 30,000, the package as it is offered.
+
+  | Set | Looks right | Misses |
+  |---|---|---|
+  | Five characters with the body of a person (a Forge knight, a ranger, two mannequins, an orc), 12 plain requests each | **58 of 60** (the model before: 38 of 60) | The orc squats for "sits" and lifts a knee for "kicks" |
+  | 14 more requests on four characters (knight, mannequin, woman, orc) | 47 of 56 | Jumping jacks with the legs together (all four), side steps with sliding feet (mannequin, woman), a faint block (woman), the orc's kneel and crawl |
+  | A woman and a wizard, 12 plain requests | 23 of 24 | The wizard's large head goes into the floor when it falls |
+  | A peasant woman that no repair was made on, 12 plain requests | 12 of 12 | |
+  | Three small cartoon figures with very short legs (one of them new), 12 plain requests | not counted | The arms, a turn and a fall can be seen; a walk, a run and a jump look alike, and a thing in the hand goes through the floor |
+
+  The clips of one request resemble each other on all characters, so these are far fewer than 200 independent tests. The orc and the wizard have their own animations in the training data, and the woman a sister
+  character with her skeleton; the knight, the ranger, the mannequins and the peasant do not. Every repair of today was found on these same characters, except the hips.
+
 **26 December, 13:00: the people's model is trained (30,000 steps), and the Forge's own characters walked backwards.**
 
 - **The Forge's own characters.** Their bones call "left" what a viewer sees on the left (`wrist_l` holds the sword of a right-handed knight). The readers of the app turn that round (`blend_import.anatomical_sides`); the reader for a GLB file
