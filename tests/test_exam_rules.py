@@ -33,7 +33,9 @@ def _clip(family: str, example: dict, seed: int = 11):
     # where every library bite moves 1.0 h/s or more (bite-v1, 16 December). It passed the old any-end rule by travelling.
     ("quadruped", E["quadruped"][1], "bite", "bite-v1", False),
     ("quadruped", E["quadruped"][2], "bite", "bite-v1", False),  # a dog standing idle is not
-    ("arthropod", E["arthropod"][0], "walk_forward", "d2.1", True),
+    # The engine's spider takes steps of 0.17 body heights, 8 frames each: no wider and no slower than legs that only shake. Real
+    # windows step 0.21 and more (22 December). It passed while a walk needed no step at all.
+    ("arthropod", E["arthropod"][0], "walk_forward", "d2.1", False),
     ("humanoid", E["humanoid"][0], "walk_forward", "m1", True),
     ("humanoid", E["humanoid"][0], "idle", "m1", False),
 ])
@@ -192,7 +194,8 @@ def test_a_dive_is_not_a_landing_and_the_rules_follow_the_families() -> None:
     assert score(spec, "bird", "dive", dive)["pass"] is True and score(spec, "bird", "land", dive)["pass"] is False
     human = make_rig("humanoid", seed=11)
     walk = synthesize(parse(E["humanoid"][0])[0], human)[0]
-    assert score(human, "humanoid", "sit", walk)["rule"] is None             # no creature rule for a human sit
+    sit = score(human, "humanoid", "sit", walk)                              # a person has its own rule, not the creatures'
+    assert sit["rule"] == "posture-v1" and sit["pass"] is False
     assert score(spec, "bird", "trot", dive)["rule"] != "creature-v2"        # trot is for four-legged families
 
 
@@ -414,3 +417,22 @@ def test_a_bite_is_a_fast_head_on_a_body_that_stays_up_and_in_place(changes, pas
     spec = make_rig("quadruped", "L2", seed=1)
     verdict = score(spec, "quadruped", "bite", _animal(spec, **changes))
     assert verdict["rule"] == "bite-v1" and verdict["pass"] is passes, verdict["numbers"]
+
+
+def test_a_short_legged_person_runs_at_the_speed_of_its_legs(monkeypatch):
+    """An orc whose legs are a third of its height was refused every run that passed on the body it was made on."""
+    from forge_motion import exam_rules
+    from forge_motion.manifest import leg_height
+
+    person = make_rig("humanoid", seed=4)
+    small = {"thigh": 1.0, "calf": 0.45, "foot": 0.45}                                     # the bones of the leg, to under half their length
+    joints = [j.model_copy(update={"translation": tuple(small[j.semantic[:-2]] * x for x in j.translation)}) if (j.semantic or "")[:-2] in small else j for j in person.joints]
+    orc = person.model_copy(update={"joints": joints})
+    assert leg_height(person) > 0.5 > 0.45 > leg_height(orc)
+    speed = {"at": 1.45}
+    monkeypatch.setattr(exam_rules.profile_d21, "measure", lambda *_: {"speed_h_s": speed["at"], "flight_phase": True, "in_place": False, "d_f_h": 5.0})
+    monkeypatch.setattr(exam_rules, "step_numbers", lambda *_: {"lifts": 12, "fewest_lifts": 6, "stride_h": 0.3})
+    runs = lambda spec: score(spec, "humanoid", "run", MotionClip.rest(spec, 60))["pass"]      # noqa: E731
+    assert runs(orc) and not runs(person)
+    speed["at"] = 0.7                                                                       # and a walk stays a walk
+    assert not runs(orc)

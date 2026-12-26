@@ -10,7 +10,7 @@ from text2model_forge.learn.curation import taxonomy as T
 from text2model_forge.learn.synth import creature_edits as E
 from text2model_forge.learn.synth import reference as R
 from text2model_forge.learn.synth import v3
-from text2model_forge.learn.synth.rigs import body_scale, make_rig
+from text2model_forge.learn.synth.rigs import body_scale, legs, make_rig
 
 
 def _still(spec, frames: int = 120) -> MotionClip:
@@ -126,6 +126,10 @@ def test_a_fill_variant_on_a_self_reference_is_accepted_and_captioned_with_its_d
     R.ROLE_MAPS["test/fill"] = {j.semantic: j.joint_id for j in spec.joints if j.semantic}
     walk = _still(spec, 30)
     walk.source = "test"
+    names = [j.joint_id for j in spec.joints]
+    for n, leg in enumerate(legs(spec)):                          # legs that step: a body turned without a step is no turn (22 December)
+        half = np.radians(40.0) * np.sin(np.linspace(0, 2 * np.pi, 30) + n * np.pi / 2) / 2
+        walk.rotations[:, names.index(leg.upper), 0], walk.rotations[:, names.index(leg.upper), 3] = np.sin(half), np.cos(half)
     reference = {"spec": spec, "clips": {"Walk": walk}, "rig": "test/fill", "source_sha256": "t", "fps_source": 30.0}
     recipe = v3.FILL_RECIPES["dragon"]["turn"]
     try:

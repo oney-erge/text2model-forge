@@ -110,6 +110,11 @@ def test_cells_are_drawn_by_their_variety_and_people_get_their_share():
     assert share(varied, "eat") / share(varied, "fall") == pytest.approx((1 / 2) ** 0.5)      # fifty clips, one performance
     people = balanced_probabilities(clips, cell_power=0.5, people_share=0.6)
     assert share(people, "eat") == pytest.approx(0.4) and people.sum() == pytest.approx(1.0)
+    more = balanced_probabilities(clips, cell_power=0.5, people_share=0.6, show_more={"fall": 4})
+    assert share(more, "fall") / share(more, "walk_backward") == pytest.approx(4 * share(people, "fall") / share(people, "walk_backward"))
+    assert share(more, "eat") == pytest.approx(0.4) and more.sum() == pytest.approx(1.0)                    # the creatures lose nothing
+    with pytest.raises(ValueError, match="swim"):
+        balanced_probabilities(clips, cell_power=0.5, show_more={"swim": 2})
     with pytest.raises(ValueError):
         balanced_probabilities(clips, cell_power=2.0)
 

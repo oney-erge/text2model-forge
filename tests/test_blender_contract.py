@@ -203,7 +203,7 @@ def test_small_pieces_that_are_part_of_the_picture_are_not_dropped_as_specks() -
     source = (Path(__file__).resolve().parents[1] / "resources/adapters/blender_worker.py").read_text(encoding="utf-8")
     body = source[source.index("def drop_fragments("):source.index("def ", source.index("def drop_fragments(") + 10)]
     assert "SPECKS_AT_MOST = 0.02" in source
-    assert "kept_small_pieces = small_faces > SPECKS_AT_MOST * total" in body
+    assert "kept_small_pieces = small_faces > (SPECKS_AT_MOST if specks_at_most is None else specks_at_most) * total" in body
     assert "small = [] if kept_small_pieces else" in body and '"kept_small_pieces": kept_small_pieces' in body
 
 

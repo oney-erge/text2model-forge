@@ -15,14 +15,14 @@ import argparse
 import json
 import math
 import time
+import urllib.request
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from text2model_forge.articulation.contracts import ArticulationSpec
 
 from .baseline import load_exam_set
-from .exam_rules import score
-from .features import features_to_clip
+from .exam_rules import RULES_VERSION, score
 from .manifest import data_root
 from .release import _name
 
@@ -59,11 +59,56 @@ def summarise(rows: list[dict], seeds: int) -> dict:
             for name, table in (("kind", by_kind), ("family", by_family), ("action", by_action))}
 
 
+def read_sentences(cases: list[dict], ask=None) -> dict[tuple[str, str], dict]:
+    """The product's route for a sentence (``direct``): the local 9B names the actions, and the motion model gets the
+    sentence it learned for each. The reader sees only the sentence and the body's family, never the case's action. An
+    unreadable sentence goes to the model as it is.
+
+    The product animates every step it reads. So when the case's action is one of the steps, that step is the one
+    examined: "crouches a little and then leaps straight up" read as a crouch and a jump is a jump made, where taking
+    the first step alone called it a miss (20 December). Otherwise the first step is examined."""
+    from .direct import ask_ollama, known_sentence, read_request
+
+    ask = ask or ask_ollama
+    out: dict[tuple[str, str], dict] = {}
+    for case in cases:
+        key = (case["family"], case["prompt"])
+        if key in out:
+            continue
+        try:
+            steps = read_request(case["prompt"], case["family"], ask=ask)
+            step = next((s for s in steps if s.action == case["action"]), steps[0])
+            out[key] = {"read_as": step.action, "sentence": known_sentence(case["family"], step.action, step.style, step.direction, step.holding),
+                        "steps": [s.action for s in steps]}
+        except (ValueError, KeyError) as error:
+            out[key] = {"read_as": None, "sentence": case["prompt"], "reader_error": str(error)[:200]}
+    return out
+
+
+def unload_reader(url: str = "http://127.0.0.1:11434") -> None:
+    """Give the reader's GPU memory back before the motion model's batches."""
+    try:
+        with urllib.request.urlopen(f"{url}/api/ps", timeout=10) as reply:
+            loaded = json.loads(reply.read()).get("models", [])
+        for model in loaded:
+            body = json.dumps({"model": model["name"], "keep_alive": 0}).encode()
+            urllib.request.urlopen(urllib.request.Request(f"{url}/api/generate", body, {"Content-Type": "application/json"}),
+                                   timeout=60).read()
+    except OSError as error:
+        print(f"the reader stayed loaded: {error}")
+
+
 def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = (1, 2, 3), device: str = "cpu",
                      wording_file: Path | None = None, checkpoint: str | None = None, only: list[str] | None = None,
-                     log=print) -> dict:
-    from .train import generate_batch, load_generator
+                     reader: bool = False, ask=None, cfg: float = 3.0, reader_model: Path | None = None, log=print) -> dict:
+    from .core_body import sample_clips
+    from .deliver import finish_for_delivery
+    from .train import load_generator
 
+    if reader_model is not None:                  # the stand-alone reader (reader_small) in place of the 9B
+        from .reader_small import SmallReader
+
+        reader, ask = True, SmallReader.load(Path(reader_model)).ask
     root = data_root() / "train"
     wording = json.loads((wording_file or root / "exam-wording-v1/wording.json").read_text(encoding="utf-8"))
     exam, rigs, refused = load_exam_set(root / "exam-set-v1")
@@ -78,9 +123,19 @@ def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = 
     text_cache: dict = {}
     started = time.monotonic()
     partial = "" if not only and len(seeds) == 3 else f"-{'+'.join(only or ['all'])}-seeds{''.join(map(str, seeds))}"
-    out = run / "exam" / f"wording-{split}{partial}.json"
+    guided = "" if cfg == 3.0 else f"-cfg{cfg:g}"                # the usual guidance keeps the usual file name
+    kind = "-small" if reader_model is not None else "-reader2" if reader else ""
+    out = run / "exam" / f"wording-{split}{partial}{kind}{guided}.json"
     settings = {"run": run.name, "checkpoint": path.name, "split": split, "wording_version": wording["version"],
-                "seeds": list(seeds), "rigs": only, "device": device, "distinct_training_sentences": len(seen)}
+                "rules": RULES_VERSION, "judged": "as delivered",
+                "seeds": list(seeds), "rigs": only, "device": device, "distinct_training_sentences": len(seen),
+                **({"reader": "small:" + Path(reader_model).name if reader_model is not None else "any-step-v2"} if reader else {}),
+                **({"cfg": cfg} if cfg != 3.0 else {})}
+    readings: dict = {}
+    if reader:
+        readings = read_sentences(cases, ask)
+        if ask is None:                           # the 9B was the reader: give its memory back to the motion model
+            unload_reader()
     rows = []
     if out.exists():
         saved = json.loads(out.read_text(encoding="utf-8"))
@@ -93,13 +148,16 @@ def run_wording_exam(run: Path, *, split: str = "dev", seeds: tuple[int, ...] = 
             groups.setdefault((case["rig"], case["action"]), []).append(case)
     for (rig, action), mine in groups.items():
         spec = specs[rig]
-        requests = [dict(spec=spec, prompt=case["prompt"], seed=seed) for case in mine for seed in seeds]
-        features = generate_batch(model, meta, stats, requests, frames=int(index["window"]), device=device, text_cache=text_cache)
+        said = [readings.get((case["family"], case["prompt"]), {"sentence": case["prompt"]}) for case in mine]
+        requests = [dict(spec=spec, prompt=read["sentence"], seed=seed) for read in said for seed in seeds]
+        sampled = sample_clips(model, meta, stats, requests, source=f"forge-t2:{path.name}", frames=int(index["window"]), device=device,
+                               text_cache=text_cache, cfg=cfg)
         for n, case in enumerate(mine):
-            got = [bool(score(spec, case["family"], action, features_to_clip(
-                spec, features[n * len(seeds) + k], name=case["prompt"], source=f"forge-t2:{path.name}",
-                licence=meta["licence"]["use"]))["pass"]) for k in range(len(seeds))]
-            rows.append({**case, "passes": sum(got), "by_seed": got})
+            got = [bool(score(spec, case["family"], action, finish_for_delivery(spec, action, sampled[n * len(seeds) + k]))["pass"])
+                   for k in range(len(seeds))]                       # as delivered, by today's rules (22 December)
+            rows.append({**case, "passes": sum(got), "by_seed": got,
+                         **({"read_as": said[n]["read_as"], "sent": said[n]["sentence"],
+                             "steps": said[n].get("steps")} if reader else {})})
         result = {**settings, "summary": summarise(rows, len(seeds)), "rows": rows, "seconds": round(time.monotonic() - started, 1)}
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(result, indent=1), encoding="utf-8")
@@ -117,9 +175,14 @@ def main() -> None:
     parser.add_argument("--checkpoint")
     parser.add_argument("--rigs", nargs="+")
     parser.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3])
+    parser.add_argument("--cfg", type=float, default=3.0, help="guidance strength of the sampler (3 is the usual)")
+    parser.add_argument("--reader-model", type=Path, help="a folder made by reader_fit: read the sentences with it, not the 9B")
+    parser.add_argument("--reader", action="store_true",
+                        help="send each sentence through the local 9B reader first, as the product does")
     args = parser.parse_args()
     run_wording_exam(args.run, split=args.split, device=args.device, checkpoint=args.checkpoint, only=args.rigs,
-                     seeds=tuple(args.seeds))
+                     seeds=tuple(args.seeds), reader=args.reader, cfg=args.cfg,
+                     reader_model=args.reader_model)
 
 
 if __name__ == "__main__":

@@ -63,14 +63,15 @@ def test_a_stage_gives_the_card_back_also_after_an_error(monkeypatch) -> None:
         def buffers(self):
             return iter(self.extra)
 
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(empty_cache=card.clear)))
-    on_card, model = _load_adapter_namespace()["_on_card"], Model("a")
-    with on_card(model):
-        assert card == {"a.weight", "a.buffer"} and all(w.data is not w.kept for w in model.weights + model.extra)
-    assert not card and all(w.data is w.kept for w in model.weights + model.extra)
-    with pytest.raises(RuntimeError, match="out of memory"), on_card(model, Model("b")):
-        raise RuntimeError("out of memory")
-    assert not card and all(w.data is w.kept for w in model.weights + model.extra)
+    with monkeypatch.context() as patch:        # gone again before the test ends: whoever seeds torch between tests needs the real one
+        patch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(empty_cache=card.clear)))
+        on_card, model = _load_adapter_namespace()["_on_card"], Model("a")
+        with on_card(model):
+            assert card == {"a.weight", "a.buffer"} and all(w.data is not w.kept for w in model.weights + model.extra)
+        assert not card and all(w.data is w.kept for w in model.weights + model.extra)
+        with pytest.raises(RuntimeError, match="out of memory"), on_card(model, Model("b")):
+            raise RuntimeError("out of memory")
+        assert not card and all(w.data is w.kept for w in model.weights + model.extra)
 
 
 @pytest.mark.parametrize("steep", [400, 20000])

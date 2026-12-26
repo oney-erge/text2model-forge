@@ -210,21 +210,96 @@ def denormalize(x: np.ndarray, stats: dict, root: int, family: str | None = None
     return features
 
 
-def embed_texts(texts: list[str], device: str = "cuda", batch: int = 256) -> np.ndarray:
-    """Frozen CLIP ViT-B/32 text features (512-D, L2-normalised). MIT licence."""
-    import clip
+CLIP_TRANSFORMERS = "openai/clip-vit-base-patch32"          # the same weights as OpenAI's own package, as Hugging Face holds them
+
+
+_CLIP_LOADED: dict[str, tuple] = {}
+
+
+def _clip_through_transformers(device: str) -> tuple:
+    """CLIP's tokenizer and text model as Hugging Face holds them, loaded once for a process and without the loader's report.
+
+    The file also holds CLIP's picture half, which is not read, and the loader prints thirty lines of "UNEXPECTED" about it. A request of
+    two actions loaded the model twice and showed that table twice to everyone who had installed the release (26 December)."""
+    if device not in _CLIP_LOADED:
+        from transformers import CLIPTextModelWithProjection, CLIPTokenizer
+        from transformers.utils import logging
+
+        level = logging.get_verbosity()
+        logging.set_verbosity_error()
+        try:
+            _CLIP_LOADED[device] = (CLIPTokenizer.from_pretrained(CLIP_TRANSFORMERS),
+                                    CLIPTextModelWithProjection.from_pretrained(CLIP_TRANSFORMERS, use_safetensors=True).eval().to(device))
+        finally:
+            logging.set_verbosity(level)
+    return _CLIP_LOADED[device]
+
+
+def _clip_states(texts: list[str], device: str, batch: int):
+    """For each batch: the text transformer's normed states (N, 77, 512), the end token's place, and the projected sentence vector.
+
+    OpenAI's ``clip`` package is on no index, so a person who installs the release does not have it: then the same weights are read
+    through ``transformers`` (22 December; the two agree to rounding, tests/test_text_encoder.py)."""
     import torch
 
     if device.startswith("cuda") and not torch.cuda.is_available():
         device = "cpu"
-    model, _ = clip.load("ViT-B/32", device=device, jit=False)
-    model.eval()
-    result = []
+    texts = [text[:300] for text in texts]
+    try:
+        import clip
+    except ImportError:
+        clip = None
+    if clip is not None:
+        model, _ = clip.load("ViT-B/32", device=device, jit=False)
+        model.eval()
+        projection = model.text_projection
+        with torch.no_grad():
+            for start in range(0, len(texts), batch):
+                tokens = clip.tokenize(texts[start:start + batch], truncate=True).to(device)
+                x = model.token_embedding(tokens).type(model.dtype) + model.positional_embedding.type(model.dtype)
+                x = model.ln_final(model.transformer(x.permute(1, 0, 2)).permute(1, 0, 2))
+                end = tokens.argmax(dim=-1)                                    # the end token has the largest id
+                yield x.float(), end, (x[torch.arange(len(x)), end] @ projection).float()
+        return
+    tokenizer, model = _clip_through_transformers(device)
     with torch.no_grad():
         for start in range(0, len(texts), batch):
-            tokens = clip.tokenize([t[:300] for t in texts[start:start + batch]], truncate=True).to(device)
-            features = model.encode_text(tokens).float()
-            result.append(torch.nn.functional.normalize(features, dim=-1).cpu().numpy())
+            coded = tokenizer(texts[start:start + batch], padding="max_length", max_length=77, truncation=True, return_tensors="pt")
+            tokens = coded["input_ids"].to(device)
+            end = coded["attention_mask"].sum(-1).to(device) - 1
+            out = model(input_ids=tokens, attention_mask=None)                 # as OpenAI's model reads it: the padding is not hidden
+            x = out.last_hidden_state.float()
+            yield x, end, (x[torch.arange(len(x), device=device), end] @ model.text_projection.weight.T.float())
+
+
+def clip_tokens(texts: list[str]) -> np.ndarray:
+    """CLIP's number for each word piece of each text (N, 77): the start token, the pieces, the end token, then zeros, as OpenAI's
+    ``clip.tokenize`` writes them. Without that package the same tokenizer is read through ``transformers``, as the states are.
+
+    26 December: the people's model asked for the package itself. It is on no index, so the first request of everyone who had
+    installed the release failed, and no test on this machine could see it."""
+    texts = [text[:300] for text in texts]
+    try:
+        import clip
+    except ImportError:
+        clip = None
+    if clip is not None:
+        return clip.tokenize(texts, truncate=True).numpy()
+    import html
+
+    from transformers import CLIPTokenizer
+
+    texts = [html.unescape(html.unescape(text)) for text in texts]                     # as that package cleans a text
+    tokenizer = next(iter(_CLIP_LOADED.values()))[0] if _CLIP_LOADED else CLIPTokenizer.from_pretrained(CLIP_TRANSFORMERS)
+    coded = tokenizer(texts, padding="max_length", max_length=77, truncation=True, return_tensors="np")
+    return (coded["input_ids"] * coded["attention_mask"]).astype(np.int64)
+
+
+def embed_texts(texts: list[str], device: str = "cuda", batch: int = 256) -> np.ndarray:
+    """Frozen CLIP ViT-B/32 text features (512-D, L2-normalised). MIT licence."""
+    import torch
+
+    result = [torch.nn.functional.normalize(vector, dim=-1).cpu().numpy() for _, _, vector in _clip_states(texts, device, batch)]
     return np.concatenate(result) if result else np.zeros((0, 512), dtype=np.float32)
 
 
@@ -232,26 +307,11 @@ def embed_text_tokens(texts: list[str], device: str = "cuda", batch: int = 128) 
     """CLIP ViT-B/32's per-token text states (the transformer's output after its final norm, 512-D), for T2 v2's
     cross-attention. Returns float16 states (N, L, 512) trimmed to the longest prompt, and the token counts (N,),
     which include the start and end tokens. Frozen weights, MIT licence, the same model as ``embed_texts``."""
-    import clip
-    import torch
-
-    if device.startswith("cuda") and not torch.cuda.is_available():
-        device = "cpu"
-    model, _ = clip.load("ViT-B/32", device=device, jit=False)
-    model.eval()
-    states, lengths = [], []
-    with torch.no_grad():
-        for start in range(0, len(texts), batch):
-            tokens = clip.tokenize([t[:300] for t in texts[start:start + batch]], truncate=True).to(device)
-            x = model.token_embedding(tokens).type(model.dtype) + model.positional_embedding.type(model.dtype)
-            x = model.transformer(x.permute(1, 0, 2)).permute(1, 0, 2)
-            states.append(model.ln_final(x).float().cpu().numpy())
-            lengths.append((tokens.argmax(dim=-1) + 1).cpu().numpy())          # the end token has the largest id
     if not texts:
         return np.zeros((0, 1, 512), np.float16), np.zeros(0, np.int64)
-    lengths = np.concatenate(lengths).astype(np.int64)
-    longest = int(lengths.max())
-    return np.concatenate(states)[:, :longest].astype(np.float16), lengths
+    parts = [(states.cpu().numpy(), (end + 1).cpu().numpy()) for states, end, _ in _clip_states(texts, device, batch)]
+    lengths = np.concatenate([count for _, count in parts]).astype(np.int64)
+    return np.concatenate([states for states, _ in parts])[:, :int(lengths.max())].astype(np.float16), lengths
 
 
 def embed_cache(cache: Path, device: str = "cuda", *, tokens: bool = False) -> None:
@@ -359,11 +419,13 @@ class WindowDataset:
                  text_dropout: float = 0.1, v2: bool = False, joint_budget: int = JOINT_BUDGET,
                  known_probability: float = 0.3, persona_probability: float = PERSONA_PROBABILITY,
                  prop_dropout: float = PROP_DROPOUT, contacts: bool = False, root_mode: str = "world",
-                 styles: list[str] | None = None, style_dropout: float = 0.3):
+                 styles: list[str] | None = None, style_dropout: float = 0.3, actions: list[str] | None = None,
+                 action_dropout: float = 0.15):
         self.cache = Path(cache)
         # Plan R2: ``root_mode`` "heading" gives the model heading-frame features (``as_mode``); ``styles`` (a vocabulary
         # from ``styles.vocabulary``) adds each row's style index, dropped to 0 this often in training.
         self.root_mode, self.styles = root_mode, styles
+        self.actions, self.action_dropout = actions, action_dropout if split == "train" else 0.0          # ``actions.py``
         self.style_dropout = style_dropout if split == "train" else 0.0
         # ``contacts``: each item also carries ``contact`` (T, J), the frames a foot or paw is on the ground in the real
         # motion, for the trainer's contact term (generated feet slid; M4 results, 10 December). Off, nothing changes.
@@ -504,7 +566,14 @@ class WindowDataset:
             style = index_of(self.styles, clip_style(clip))
             if self.style_dropout and rng.random() < self.style_dropout:
                 style = 0
-        return {"style": np.int64(style), "text_tokens": states * keep_text,
+        action = 0
+        if self.actions is not None and keep_text:                    # without its sentence a window is unconditional: no action either
+            from .actions import index_of as action_index
+
+            action = action_index(self.actions, clip.get("action"))
+            if self.action_dropout and rng.random() < self.action_dropout:
+                action = 0
+        return {"style": np.int64(style), "action": np.int64(action), "text_tokens": states * keep_text,
                 "text_token_mask": (np.arange(len(states)) < length).astype(np.float32) * keep_text,
                 "family": family_index(clip.get("family")), "loop": float(bool(clip.get("loop"))), "known": known,
                 "prop_category": np.array(categories, np.int64), "prop_hand": np.array(hands, np.int64)}
@@ -583,6 +652,8 @@ def collate(items: list[dict]) -> dict:
                    loop=np.array([i["loop"] for i in items], np.float32), known=np.stack([i["known"] for i in items]))
         if "style" in items[0]:
             out["style"] = np.array([i["style"] for i in items], np.int64)
+        if "action" in items[0]:
+            out["action"] = np.array([i["action"] for i in items], np.int64)
         if "prop_category" in items[0]:
             out.update(prop_category=np.stack([i["prop_category"] for i in items]),
                        prop_hand=np.stack([i["prop_hand"] for i in items]))

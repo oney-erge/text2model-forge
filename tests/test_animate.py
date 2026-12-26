@@ -99,6 +99,8 @@ def test_a_crab_walk_is_turned_to_its_facing_and_a_straight_or_stationary_one_is
     assert abs(turned + 15.0) < 0.5 and measure(spec, fixed)["lateral_h"] < 0.02
     assert align_travel(spec, walk(0.0))[1] == 0.0                   # already straight
     assert align_travel(spec, walk(15.0, length=0.1))[1] == 0.0      # hardly travels
+    # 23 December: a path far off the facing of the first second is no crab walk; turned, T2's jogs ran backwards.
+    assert align_travel(spec, walk(120.0))[1] == 0.0 and align_travel(spec, walk(-170.0))[0].root_translation[-1, 1] > 0
 
 
 def test_the_library_dives_from_the_familys_glide() -> None:
@@ -213,3 +215,78 @@ def test_the_studio_walk_is_handed_over_as_an_in_place_loop_with_its_ground_spee
 
     monkeypatch.setattr(S, "score", lambda spec, family, action, clip: {"rule": "m1", "pass": False})
     assert S.delivered_loop(spec, "walk", "walk_forward", walk)[1]["pass"] is False
+
+
+def test_with_a_critic_every_seed_is_tried_and_its_best_passing_clip_is_taken(monkeypatch) -> None:
+    # 21 December: the critic's pick passed 69% where T2's tries disagree; the director took the first that passed.
+    monkeypatch.setattr(A, "score", _rule({2.0, 3.0}))
+    marked: list = []
+
+    def judge(spec, action, prompt, clips):
+        tags = [float(c.root_translation[0, 0]) for c in clips]
+        marked.append((action, prompt, tags))
+        return [{2.0: 5.0, 3.0: 1.0}.get(tag, 0.0) for tag in tags]          # it likes seed 3 more; it would like seed 1 most
+
+    spec = make_rig("humanoid", seed=1)
+    out = A.animate(spec, "humanoid", "run", "A person runs.", sample=lambda spec, prompt, seed: _clip(float(seed)), references={},
+                    judge=judge)
+    assert (out["seed"], out["checked"], out["picked_by"], out["choices"]) == (3, True, "critic", 2)
+    assert marked == [("run", "A person runs.", [2.0, 3.0])]        # only the clips the rule passed: it never revives a failure
+    plain = A.animate(spec, "humanoid", "run", "A person runs.", sample=lambda spec, prompt, seed: _clip(float(seed)),
+                      references={})
+    assert plain["seed"] == 2 and "picked_by" not in plain
+    unsure = A.animate(spec, "humanoid", "run", "A person runs.", sample=lambda spec, prompt, seed: _clip(float(seed)),
+                       references={}, judge=lambda *a: [float("nan"), float("nan")])
+    assert unsure["seed"] == 2                                       # a mark that is not a number decides nothing
+
+
+def test_where_no_rule_reads_the_action_the_critic_chooses_among_all_tries(monkeypatch) -> None:
+    monkeypatch.setattr(A, "score", _rule(set(), unruled={1.0, 2.0, 3.0}))
+    monkeypatch.setattr(A, "library_recipes", lambda family, action: [])
+    out = A.animate(make_rig("humanoid", seed=1), "humanoid", "dance", "A person dances.",
+                    sample=lambda spec, prompt, seed: _clip(float(seed)), references={},
+                    judge=lambda spec, action, prompt, clips: [abs(float(c.root_translation[0, 0]) - 2.0) for c in clips])
+    assert out["source"] == "model" and out["checked"] is False and out["seed"] == 2
+
+
+def test_the_director_hands_its_critic_to_every_model_try_and_still_checks_the_joined_clip(monkeypatch) -> None:
+    # 21 December: the critic was passed as ``judge``, which hid the function that checks the joined clip; a run with no
+    # clip never reached it.
+    from forge_motion import direct as D
+
+    spec = make_rig("humanoid", seed=2)
+    rest = MotionClip.rest(spec)
+    still = MotionClip(fps=30, joint_ids=list(rest.joint_ids), rotations=np.repeat(rest.rotations[:1], 30, axis=0),
+                       root_translation=np.repeat(rest.root_translation[:1], 30, axis=0), name="still")
+    seen: list = []
+    monkeypatch.setattr(D, "animate", lambda *a, **k: (seen.append(k), {"clip": still, "checked": True, "seed": 1})[1])
+    monkeypatch.setattr(D, "recipes_holding", lambda *a, **k: [])
+    monkeypatch.setattr(D, "captured_rows", lambda: [], raising=False)
+    critic = object()
+    out = D.direct(spec, [D.Step("idle")], sample=lambda *a: None, references={}, critic=critic)
+    assert seen and all(call["judge"] is critic for call in seen)
+    assert out["clip"] is not None and out["complete"] and set(out["checks"]) == {"no_glitch", "smooth", "no_penetration"}
+
+
+def test_the_critic_reads_its_caption_output_unless_told_otherwise(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from forge_motion import t3_d3
+
+    asked: list = []
+
+    class Critic:
+        def __init__(self, run, device):
+            self.model = SimpleNamespace(two_outputs=run == "two")
+
+        def __call__(self, items, which, asked=None):
+            calls.append((which, asked, [i[2] for i in items]))
+            return np.arange(len(items), dtype=np.float32)
+
+    calls = asked
+    monkeypatch.setattr(t3_d3, "Scorer", Critic)
+    assert t3_d3.critic_judge("two")(None, "jump", "A person jumps.", [1, 2]) == [0.0, 1.0]
+    assert t3_d3.critic_judge("one")(None, "jump", "A person jumps.", [1]) == [0.0]
+    t3_d3.critic_judge("two", "action")(None, "jump", "A person jumps.", [1, 2])
+    assert calls == [("caption", None, ["A person jumps."] * 2), ("clip", None, ["A person jumps."]),
+                     ("action", ["jump", "jump"], ["A person jumps."] * 2)]

@@ -1,8 +1,9 @@
 """T3 v2: the motion critic trained on D3 (docs/plan.md, "Next: trained models on Hugging Face", R6; 11 December).
 
     python -m forge_motion.t3_d3 build --d3 train/t3-critic-data-v1 --release train/releases/t2-any-relabel --cache CACHE
-    python -m forge_motion.t3_d3 train --cache CACHE --run RUN [--steps 20000]
+    python -m forge_motion.t3_d3 train --cache CACHE --run RUN [--steps 20000] [--seed 0] [--pause-file F] [--resume]
     python -m forge_motion.t3_d3 eval --cache CACHE --run RUN
+    python -m forge_motion.t3_d3 samples --t2-run RUN --base CACHE --out NEW_CACHE    (T2's own tries, judged by the exam's rules)
 
 D3 (data plan 9.7) holds every window of the M4 selection clean, by reference, and 71,357 damaged copies in eight
 kinds (pop, jitter, frozen limb, limit violation, foot skate, crushed amplitude, time reversal, text mismatch), each
@@ -20,8 +21,11 @@ the validation split sets for 95% specificity; agreement with the exam's rules o
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
+import queue
+import threading
 import time
 from concurrent.futures import ProcessPoolExecutor
 from collections import defaultdict
@@ -234,6 +238,236 @@ def balance_captions(base: Path, out: Path, seed: int = 42) -> dict:
     return counts
 
 
+def _extra_text(folder: Path) -> dict[str, np.ndarray]:
+    """The sentences and joint names a folder's index needs beyond its feature cache (none: empty arrays)."""
+    if (folder / "extra_text.npz").exists():
+        with np.load(folder / "extra_text.npz", allow_pickle=False) as data:
+            return {key: data[key] for key in ("captions", "caption_embeddings", "names", "name_embeddings")}
+    empty = np.zeros((0, 512), np.float32)
+    return {"captions": np.array([], dtype=str), "caption_embeddings": empty, "names": np.array([], dtype=str), "name_embeddings": empty}
+
+
+def _save_extra_text(folder: Path, before: dict[str, np.ndarray], captions: list[str], names: list[str], device: str) -> None:
+    from .data import embed_texts
+
+    out = {}
+    for texts, vectors, new in (("captions", "caption_embeddings", captions), ("names", "name_embeddings", names)):
+        new = sorted(set(new) - {str(t) for t in before[texts]})
+        out[texts] = np.array([*(str(t) for t in before[texts]), *new], dtype=str)
+        out[vectors] = np.concatenate([before[vectors].astype(np.float32), embed_texts(new, device).astype(np.float32)]) if new else before[vectors]
+    np.savez(folder / "extra_text.npz", **out)
+
+
+def corrected_sides(base: Path, captions_from: Path, out: Path, *, device: str = "cpu", log=print) -> dict:
+    """``base``'s index with the turn sides ``forge_motion.turn_sides`` corrected in a T2 cache (21 December: a turn past 180 degrees was
+    captioned with the other side). A swapped caption is another row's, so it is corrected as that row's."""
+    base, out = Path(base).resolve(), Path(out).resolve()
+    if out.exists() and any(out.iterdir()):
+        raise ValueError(f"{out} is not empty; name a new folder")
+    index = json.loads((base / "index.json").read_text(encoding="utf-8"))
+    source = json.loads((Path(captions_from) / "index.json").read_text(encoding="utf-8"))
+    if "turn_sides" not in source:
+        raise ValueError(f"{captions_from} was not made by forge_motion.turn_sides")
+    right = {clip["row_id"]: clip["caption"] for clip in source["clips"] if "turn_side_corrected" in clip}
+    row_of = {item["file"]: item["row_id"] for item in index["items"] if item["kind"] == "clean"}
+    items, changed = [], 0
+    for item in index["items"]:
+        row = row_of.get(item.get("caption_file")) if item["kind"] == "text_mismatch" else item["row_id"].split("__")[0]
+        caption = right.get(row) if item["kind"] not in GENERATED else None
+        changed += caption is not None and caption != item["caption"]
+        items.append({**item, "caption": caption} if caption else item)
+    out.mkdir(parents=True, exist_ok=True)
+    features_at = Path(index.get("feature_cache", base))
+    with np.load(features_at / "captions.npz", allow_pickle=False) as known:
+        have = {str(t) for t in known["texts"]}
+    _save_extra_text(out, _extra_text(base), sorted({i["caption"] for i in items if i["kind"] not in GENERATED} - have), [], device)
+    (out / "index.json").write_text(json.dumps({**index, "feature_cache": str(features_at), "items": items, "turn_sides": changed}), encoding="utf-8")
+    log(f"t3 captions: {changed} items name the side their clip turns to ({out})")
+    return {"items": len(items), "corrected": changed}
+
+
+def generated_samples(t2_run: Path, base: Path, out: Path, *, prompts: int = 4000, tries: int = 3, repeat: int = 3,
+                      hold_out: tuple[str, ...] = (), seed: int = 0, device: str = "cuda", resume: bool = False,
+                      pause_file: Path | None = None, rules: tuple[str, ...] = (), log=print) -> dict:
+    """A training index of ``base`` plus the motion model's own tries, each judged by the exam's rule for the action it
+    was asked for. The critic scored well on damaged real clips and could not tell the generator's passing tries from
+    its failing ones (20 December: its pick passed 53% of the time where chance was 50%).
+
+    Tries are made for training rows only (training rigs and sentences); the exam's rigs and sentences stay unseen.
+    ``hold_out`` actions are left out, to see whether the critic carries over to an action it has no examples of.
+    ``repeat`` lists each try that many times, so they are a fair share of the draws. ``rules`` keeps the cells these exam rules
+    judge ("posture-v1"), to add tries to a ``base`` that has them for the rest.
+
+    Each finished batch of rows is written to ``progress.jsonl``. When ``pause_file`` exists the job exits 75 after the
+    batch in hand, and ``resume`` continues from the next one with the same tries: a batch's seeds come from ``seed``
+    and the batch's place, never from how far an earlier process got."""
+    from text2model_forge.articulation.motion import MotionClip
+    from text2model_forge.learn.motion_features import clip_features
+
+    from .dpo import _prompts, _sample
+    from .exam_rules import score
+    from .features import graph_distances, skeleton_features
+    from .manifest import canonical_root, joint_text
+    from .train import load_generator
+
+    base, out = Path(base).resolve(), Path(out).resolve()
+    progress = out / "progress.jsonl"
+    if resume and not progress.is_file():
+        resume = False                                             # paused before its first batch: start as new
+    elif not resume and out.exists() and any(out.iterdir()):
+        raise ValueError(f"{out} is not empty; name a new folder")
+    out.mkdir(parents=True, exist_ok=True)
+    index = json.loads((base / "index.json").read_text(encoding="utf-8"))
+    features_at = Path(index.get("feature_cache", base))
+    model, meta, stats, checkpoint = load_generator(Path(t2_run), "best", device)
+    rng = np.random.default_rng(seed)
+    ruled: dict[tuple[str, str], str | None] = {}
+
+    def has_rule(row: dict) -> bool:
+        """Whether the exam has a rule for this body and action, asked once with a clip that stands still: a try no
+        rule can judge is not worth making."""
+        key = (row["family"], row["action"])
+        if key not in ruled:
+            rest = MotionClip.rest(row["spec"])
+            still = MotionClip(fps=30, joint_ids=list(rest.joint_ids), rotations=np.repeat(rest.rotations[:1], WINDOW, axis=0),
+                               root_translation=np.repeat(rest.root_translation[:1], WINDOW, axis=0), name="still")
+            try:
+                verdict = score(row["spec"], row["family"], row["action"], still)
+                ruled[key] = None if verdict["pass"] is None else str(verdict.get("rule") or "rule")
+            except Exception:  # noqa: BLE001  (a rule that cannot read a still clip may read a real one)
+                ruled[key] = "unread"
+        return ruled[key] is not None and (not rules or ruled[key] in rules)
+
+    rows = [r for r in _prompts(Path(meta["cache"]), "train", prompts * 3, rng) if r["action"] not in hold_out and has_rule(r)]
+    rows = [rows[int(i)] for i in sorted(rng.permutation(len(rows))[:prompts])]
+    items, skeletons, census, text_cache = [], {}, {}, {}
+    setting = {"t2_run": str(t2_run), "checkpoint": checkpoint.name, "rows": len(rows), "tries": tries,
+               "hold_out": list(hold_out), "seed": seed, **({"rules": list(rules)} if rules else {})}
+    done: set[int] = set()
+    if resume:
+        lines = [json.loads(line) for line in progress.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if not lines or lines[0].get("setting") != setting:
+            raise ValueError(f"{out} was started with other settings; name a new folder")
+        for line in lines[1:]:
+            done.add(int(line["start"]))
+            items.extend(line["items"])
+            skeletons.update(line["skeletons"])
+        for item in items:
+            census.setdefault(item["action"], {"generated_pass": 0, "generated_fail": 0})[item["kind"]] += 1
+        log(f"t3 samples: resumed with {len(done) * 50} rows done, {len(items)} judged tries")
+    else:
+        progress.write_text(json.dumps({"setting": setting}) + "\n", encoding="utf-8")
+    started = time.time()
+    for start in range(0, len(rows), 50):
+        if start in done:
+            continue
+        if pause_file is not None and Path(pause_file).exists():
+            log(f"t3 samples: paused at {start}/{len(rows)} rows; --resume continues")
+            raise SystemExit(75)
+        chunk = rows[start:start + 50]
+        seeds = [int(v) for v in np.random.default_rng([seed, start]).integers(1, 2 ** 30, size=tries)]
+        before, known = len(items), set(skeletons)
+        groups = _sample(model, meta, stats, chunk, seeds, device, text_cache)
+        for row, group in zip(chunk, groups):
+            for _, clip in group:
+                verdict = score(row["spec"], row["family"], row["action"], clip)["pass"]
+                if verdict is None:                                   # no rule reads this action
+                    continue
+                spec, moved = canonical_root(row["spec"], clip)
+                if moved.frames < WINDOW:
+                    continue
+                crop = MotionClip(fps=moved.fps, joint_ids=list(moved.joint_ids), rotations=moved.rotations[:WINDOW],
+                                  root_translation=moved.root_translation[:WINDOW], name=moved.name)
+                spec_json = spec.model_dump_json()
+                key = "gen_skel_" + hashlib.sha1(spec_json.encode()).hexdigest()[:16]
+                if key not in skeletons:
+                    names = [joint_text(j) for j in spec.joints]
+                    np.savez_compressed(out / f"{key}.npz", skeleton=skeleton_features(spec),
+                                        graph=graph_distances(spec).astype(np.int16), names=np.array(names),
+                                        spec_json=np.array(spec_json))
+                    skeletons[key] = {"file": str(out / f"{key}.npz"), "joints": len(names), "names": names}
+                name = f"gen_{start:06d}_{len(items) - before:03d}.npy"
+                np.save(out / name, clip_features(spec, crop).astype(np.float16))
+                kind = "generated_pass" if verdict else "generated_fail"
+                items.append({"row_id": name[:-4], "kind": kind, "split": "train", "caption": row["prompt"],
+                              "file": str(out / name), "skeleton": key, "family": row["family"], "action": row["action"],
+                              "source_id": "t2-sample"})
+                census.setdefault(row["action"], {"generated_pass": 0, "generated_fail": 0})[kind] += 1
+        with progress.open("a", encoding="utf-8") as handle:        # a batch counts once its line is written
+            handle.write(json.dumps({"start": start, "items": items[before:],
+                                     "skeletons": {k: v for k, v in skeletons.items() if k not in known}}) + "\n")
+        log(f"t3 samples: {min(start + 50, len(rows))}/{len(rows)} rows, {len(items)} judged tries ({time.time() - started:.0f} s)")
+    with np.load(features_at / "captions.npz", allow_pickle=False) as known:
+        captions = sorted({i["caption"] for i in items} - {str(t) for t in known["texts"]})
+    with np.load(features_at / "joint_names.npz", allow_pickle=False) as known:
+        names = sorted({n for s in skeletons.values() for n in s["names"]} - {str(t) for t in known["texts"]})
+    _save_extra_text(out, _extra_text(base), captions, names, device)
+    summary = {**setting, "repeat": repeat, "judged": len(items),
+               "failed": sum(i["kind"] == "generated_fail" for i in items), "by_action": census}
+    merged = {**index, "feature_cache": str(features_at), "items": [*index["items"], *(items * repeat)],
+              "skeletons": {**index["skeletons"], **{k: {"file": v["file"], "joints": v["joints"]} for k, v in skeletons.items()}},
+              "generated": {**summary, **({"before": index["generated"]} if index.get("generated") else {})}}
+    (out / "index.json").write_text(json.dumps(merged), encoding="utf-8")
+    log(f"t3 samples: {len(items)} judged tries, {summary['failed']} failed ({out})")
+    return summary
+
+
+def judge_coverage(critic: Path, t2_run: Path, *, exam: str = "coverage", device: str = "cuda", log=print) -> dict:
+    """The critic's action output over a run's coverage exam (``exam_coverage``): for every try, the share it gives the action
+    that was asked and whether that action is the one it names. Where the exam has a rule, the rule's verdict is the
+    reference: the critic's agreement with it (AUROC of the share separating passes from failures, and how often "names
+    the asked action" matches a pass). Where the exam has no rule, the critic's verdict stands for the cell, and the
+    table says so."""
+    from text2model_forge.articulation.contracts import ArticulationSpec
+    from text2model_forge.articulation.motion import MotionClip
+
+    from .baseline import load_exam_set
+    from .eval_t3 import auc
+    from .manifest import data_root
+
+    folder = Path(t2_run) / "exam"
+    saved = json.loads((folder / f"{exam}.json").read_text(encoding="utf-8"))
+    _, rigs, _ = load_exam_set(data_root() / "train" / "exam-set-v1")
+    specs = {key: ArticulationSpec.model_validate_json(p.read_text(encoding="utf-8")) for key, p in rigs.items()}
+    scorer = Scorer(critic, device)
+    items, owner = [], []
+    for row in saved["rows"]:
+        for verdict, name in zip(row["by_seed"], row["files"]):
+            items.append((specs[row["rig"]], MotionClip.load(folder / exam / name), row["prompt"]))
+            owner.append((row, verdict))
+    shares = scorer(items, "probabilities")
+    listed = {action: n for n, action in enumerate(scorer.actions)}
+    cells: dict[str, dict] = {}
+    ruled_share, ruled_pass, ruled_named = [], [], []
+    for (row, verdict), share in zip(owner, shares):
+        place = listed.get(row["action"])
+        if place is None:
+            continue
+        named = int(share.argmax()) == place
+        cell = cells.setdefault(f"{row['family']} {row['action']}", {"tries": 0, "named": 0, "rule_judged": 0, "rule_passed": 0})
+        cell["tries"] += 1
+        cell["named"] += named
+        if verdict is not None:
+            cell["rule_judged"] += 1
+            cell["rule_passed"] += bool(verdict)
+            ruled_share.append(float(share[place]))
+            ruled_pass.append(bool(verdict))
+            ruled_named.append(named)
+    for cell in cells.values():
+        cell["named_rate"] = round(cell["named"] / cell["tries"], 3)
+        cell["rule_rate"] = round(cell["rule_passed"] / cell["rule_judged"], 3) if cell["rule_judged"] else None
+        cell["judged_by"] = "rule and critic" if cell["rule_judged"] else "critic"
+    passed = np.array(ruled_pass)
+    agreement = {"tries": len(passed), "passes": int(passed.sum()),
+                 "auroc_of_share": float(auc(-np.array(ruled_share), (~passed).astype(float))) if passed.any() and (~passed).any() else None,
+                 "named_matches_rule": float((np.array(ruled_named) == passed).mean()) if len(passed) else None}
+    result = {"critic": str(critic), "t2_run": str(t2_run), "exam": exam, "agreement_with_rules": agreement, "cells": dict(sorted(cells.items())),
+              "cells_judged_by_critic_only": sorted(k for k, v in cells.items() if v["judged_by"] == "critic")}
+    (folder / f"{exam}-judged.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    log(json.dumps(agreement))
+    return result
+
+
 def caption_pair_metrics(items: list[dict], logits: np.ndarray) -> dict | None:
     clean = {item["file"]: float(logit) for item, logit in zip(items, logits) if item["kind"] == "clean"}
     gaps = [float(logit) - clean[item["match_file"]] for item, logit in zip(items, logits) if item.get("match_file")]
@@ -249,6 +483,7 @@ def caption_pair_metrics(items: list[dict], logits: np.ndarray) -> dict | None:
 class D3Dataset:
     def __init__(self, cache: Path, split: str):
         self.cache = Path(cache)
+        folder = self.cache
         index = json.loads((self.cache / "index.json").read_text(encoding="utf-8"))
         self.cache = Path(index.get("feature_cache", self.cache))
         self.items = [i for i in index["items"] if i["split"] == split]
@@ -259,10 +494,36 @@ class D3Dataset:
         names = np.load(self.cache / "joint_names.npz", allow_pickle=False)
         self.name_index = {str(t): n for n, t in enumerate(names["texts"])}
         self.name_embeddings = names["embeddings"].astype(np.float32)
+        if (folder / "extra_text.npz").exists():               # sentences and joint names of the generator's tries
+            with np.load(folder / "extra_text.npz", allow_pickle=False) as extra:
+                for texts, vectors, index_of, attribute in (
+                        (extra["captions"], extra["caption_embeddings"], self.caption_index, "caption_embeddings"),
+                        (extra["names"], extra["name_embeddings"], self.name_index, "name_embeddings")):
+                    new = [n for n, t in enumerate(texts) if str(t) not in index_of]
+                    for n in new:
+                        index_of[str(texts[n])] = len(index_of)
+                    if new:
+                        setattr(self, attribute, np.concatenate([getattr(self, attribute), vectors[new].astype(np.float32)]))
         with np.load(self.cache / "stats.npz") as data:
             self.mean, self.std = data["mean"].astype(np.float32), data["std"].astype(np.float32)
         self._skeleton: dict[str, dict] = {}
         self.clips = [{"skeleton": i["skeleton"]} for i in self.items]          # for the trainer's batching
+        self.action_index: dict[str, int] = {}
+
+    def use_actions(self, actions: list[str]) -> None:
+        """Give every item its action's place in ``actions`` (a critic with an action output)."""
+        self.action_index = {action: n for n, action in enumerate(actions)}
+
+    def _action(self, item: dict) -> dict:
+        """What the item says about the action its motion shows. A clean clip, a clip under a swapped caption and a try
+        that passed its rule show their action. A try that failed its rule does not show the action it was asked for,
+        and nothing says which one it shows. A damaged clip is left out: reversed or flattened, it may show another."""
+        if not self.action_index:
+            return {}
+        place = self.action_index.get(item.get("action") or "", -1)
+        shows = place >= 0 and item["kind"] in ("clean", "text_mismatch", "generated_pass")
+        return {"action": max(place, 0), "action_known": float(shows),
+                "action_not": float(place >= 0 and item["kind"] == "generated_fail")}
 
     def __len__(self) -> int:
         return len(self.items)
@@ -286,6 +547,17 @@ class D3Dataset:
         item = self.items[i]
         skeleton = self.skeleton(item["skeleton"])
         features = as_mode(np.load(self.cache / item["file"]).astype(np.float32), skeleton["root"], "heading")
+        generated = item["kind"] in GENERATED
+        if generated:
+            # One of the generator's own tries, judged by the exam's rule for what it was asked: that verdict is about
+            # the sentence. Nothing says whether its physics is sound, so the physical output learns nothing from it.
+            failed = item["kind"] == "generated_fail"
+            blank = np.zeros((WINDOW, features.shape[1]), np.float32)
+            return {"x": (features - self.mean) / self.std, "skeleton": skeleton["skeleton"], "graph": skeleton["graph"],
+                    "names": skeleton["names"], "text": self.caption_embeddings[self.caption_index[item["caption"]]],
+                    "has_text": 1.0, "frame_mask": np.ones(WINDOW, np.float32), "bad": blank, "clip_bad": float(failed),
+                    "dense_supervision": False, "bad_physical": blank, "physical_bad": 0.0, "physical_known": 0.0,
+                    "caption_bad": float(failed), "caption_known": 1.0, **self._action(item)}
         with np.load(self.cache / item["bad"], allow_pickle=False) as data:
             frames, joints = data["frames"].astype(bool), data["joints"].astype(bool)
         if item["kind"] == "clean":
@@ -294,21 +566,45 @@ class D3Dataset:
             bad = np.ones((WINDOW, features.shape[1]), np.float32)
         else:
             bad = (frames[:, None] & joints[None, :]).astype(np.float32)
+        # For a critic with two outputs: a wrong caption leaves the motion itself clean, and a damaged motion says
+        # nothing about its caption.
+        wrong_caption = item["kind"] == "text_mismatch"
+        physical = np.zeros_like(bad) if wrong_caption else bad
         return {"x": (features - self.mean) / self.std, "skeleton": skeleton["skeleton"], "graph": skeleton["graph"],
                 "names": skeleton["names"], "text": self.caption_embeddings[self.caption_index[item["caption"]]],
                 "has_text": 1.0, "frame_mask": np.ones(WINDOW, np.float32), "bad": bad,
-                "clip_bad": float(item["kind"] != "clean"), "dense_supervision": not bool(item.get("match_file"))}
+                "clip_bad": float(item["kind"] != "clean"), "dense_supervision": not bool(item.get("match_file")),
+                "bad_physical": physical, "physical_bad": float(item["kind"] not in ("clean", "text_mismatch")),
+                "physical_known": 1.0,
+                "caption_bad": float(wrong_caption), "caption_known": float(item["kind"] in ("clean", "text_mismatch")),
+                **self._action(item)}
 
 
 def collate(items: list[dict]) -> dict:
     from .train import collate_corruptions
 
-    return {**collate_corruptions(items),
-            "dense_supervision": np.asarray([i.get("dense_supervision", True) for i in items], np.float32)}
+    out = {**collate_corruptions(items),
+           "dense_supervision": np.asarray([i.get("dense_supervision", True) for i in items], np.float32)}
+    if "bad_physical" in items[0]:
+        physical = np.zeros_like(out["bad"])
+        for b, item in enumerate(items):
+            physical[b, :, :item["bad_physical"].shape[1]] = item["bad_physical"]
+        out["bad_physical"] = physical
+        for key in ("physical_bad", "physical_known", "caption_bad", "caption_known"):
+            out[key] = np.asarray([i[key] for i in items], np.float32)
+    if "action" in items[0]:
+        out["action"] = np.asarray([i["action"] for i in items], np.int64)
+        for key in ("action_known", "action_not"):
+            out[key] = np.asarray([i[key] for i in items], np.float32)
+    return out
 
 
 # --------------------------------------------------------------------------- train and evaluate
 
+TEXT_DROPOUT = 0.15         # two outputs: the share of training items read without their caption, so the physical
+#                             output also works for a clip that has none
+ACTION_TEXT_DROPOUT = 0.5   # with an action output: half are read without it, and only those teach the action output
+GENERATED = ("generated_pass", "generated_fail")
 MAX_TOKENS = 60_000         # frames x the batch's largest joint count x items (T2's T3 recipe; a fixed 32 ran out of memory)
 
 
@@ -340,7 +636,58 @@ def _budget_batch(dataset: D3Dataset, rng: np.random.Generator, max_items: int =
     return picks
 
 
-def scores(model, dataset: D3Dataset, device: str) -> np.ndarray:
+def two_output_loss(logits, physical, caption, batch: dict):
+    """The loss of a critic with two outputs: physical damage per frame and joint and per clip, where the item says what
+    its physics is, and the caption output where the item says whether the sentence is shown."""
+    import torch
+
+    bce = torch.nn.functional.binary_cross_entropy_with_logits
+    sure = batch["physical_known"]
+    weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None] * sure[:, None, None]
+    known = batch["caption_known"]
+    return ((bce(logits.float(), batch["bad_physical"], reduction="none") * weight).sum() / weight.sum().clamp(min=1)
+            + (bce(physical.float(), batch["physical_bad"], reduction="none") * sure).sum() / sure.sum().clamp(min=1)
+            + (bce(caption.float(), batch["caption_bad"], reduction="none") * known).sum() / known.sum().clamp(min=1))
+
+
+def action_loss(named, batch: dict):
+    """The action output's loss, over items read without their caption: the action shown where the item says which,
+    and "not the action asked for" for a try that failed its rule."""
+    import torch
+
+    blind = 1.0 - batch["has_text"]
+    log_p = torch.log_softmax(named.float(), dim=-1).gather(1, batch["action"][:, None])[:, 0]
+    shows, lacks = batch["action_known"] * blind, batch["action_not"] * blind
+    not_asked = -torch.log1p(-log_p.exp().clamp(max=1 - 1e-6))
+    return (-(log_p * shows).sum() + (not_asked * lacks).sum()) / (shows.sum() + lacks.sum()).clamp(min=1)
+
+
+def action_accuracy(model, dataset: D3Dataset, device: str) -> dict | None:
+    """How often the action output names the action of a clean clip, read without its caption."""
+    import torch
+
+    from .train import _to_device
+
+    clean = [n for n, item in enumerate(dataset.items)
+             if item["kind"] == "clean" and item.get("action") in dataset.action_index]
+    if not clean or not getattr(model, "actions", 0):
+        return None
+    right = 0
+    model.eval()
+    with torch.no_grad():
+        for chunk in budget_chunks([dataset.joints_used(dataset.clips[n]) for n in clean]):
+            batch = _to_device(collate([dataset[clean[i]] for i in chunk]), device)
+            batch["has_text"] = torch.zeros_like(batch["has_text"])
+            with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
+                named = model.outputs(batch)[3]
+            right += int((named.float().argmax(dim=-1) == batch["action"]).sum())
+    model.train()
+    return {"clips": len(clean), "right": right, "accuracy": right / len(clean)}
+
+
+def scores(model, dataset: D3Dataset, device: str, which: str = "clip", text: bool = True) -> np.ndarray:
+    """Each item's clip logit; ``which``: "clip" (bad for either reason), "physical" or "caption". ``text=False`` reads
+    the motion without its caption."""
     import torch
 
     from .train import _to_device
@@ -350,69 +697,196 @@ def scores(model, dataset: D3Dataset, device: str) -> np.ndarray:
     with torch.no_grad():
         for chunk in budget_chunks([dataset.joints_used(c) for c in dataset.clips]):
             batch = _to_device(collate([dataset[i] for i in chunk]), device)
+            if not text:
+                batch["has_text"] = torch.zeros_like(batch["has_text"])
             with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
-                _, pooled = model(batch)
+                if which == "clip":
+                    _, pooled = model(batch)
+                else:
+                    _, physical, caption = model.parts(batch)
+                    pooled = physical if which == "physical" else caption
             out[chunk] = pooled.float().cpu().numpy()
     model.train()
     return out
 
 
-def train(cache: Path, run: Path, *, steps: int = 20_000, batch_size: int = 32, lr: float = 3e-4, dim: int = 256,
-          depth: int = 4, heads: int = 4, eval_every: int = 2000, device: str = "cuda", seed: int = 0, log=print) -> dict:
-    import copy
+class Batches:
+    """Training batches built on a background thread while the GPU trains, with the draw state after each one, so a
+    paused run draws on from the last batch it trained on."""
 
+    def __init__(self, dataset: D3Dataset, batch_size: int, rng: np.random.Generator, depth: int = 4):
+        self.queue: queue.Queue = queue.Queue(maxsize=depth)
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, args=(dataset, batch_size, rng), name="t3-batches", daemon=True)
+        self.thread.start()
+
+    def _run(self, dataset: D3Dataset, batch_size: int, rng: np.random.Generator) -> None:
+        try:
+            while not self.stop.is_set():
+                picks = _budget_batch(dataset, rng, batch_size)
+                entry = (collate([dataset[int(i)] for i in picks]), copy.deepcopy(rng.bit_generator.state), None)
+                while not self.stop.is_set():
+                    try:
+                        self.queue.put(entry, timeout=0.5)
+                        break
+                    except queue.Full:
+                        continue
+        except BaseException as error:                                     # surfaced in the training loop
+            self.queue.put((None, None, error))
+
+    def next(self):
+        batch, state, error = self.queue.get()
+        if error is not None:
+            raise error
+        return batch, state
+
+    def close(self) -> None:
+        self.stop.set()
+        while self.thread.is_alive():
+            try:
+                self.queue.get(timeout=0.1)
+            except queue.Empty:
+                pass
+
+
+def train(cache: Path, run: Path, *, steps: int = 20_000, batch_size: int = 32, lr: float = 3e-4, dim: int = 256,
+          depth: int = 4, heads: int = 4, eval_every: int = 2000, device: str = "cuda", seed: int = 0,
+          resume: bool = False, pause_file: Path | None = None, power_target_w: float | None = None,
+          two_outputs: bool = False, action_output: bool = False, log=print) -> dict:
+    """Train the critic. ``latest.pt`` and ``best.pt`` hold the moving average (what scoring reads); ``state.pt`` holds
+    everything a resume needs. A pause saves and returns ``{"paused": True}`` (the caller exits 75).
+
+    ``action_output`` adds an output that names the action a motion shows, taught by the items read without their
+    caption (half of them, instead of 15%)."""
     import torch
 
     from .eval_t3 import auc
     from .model import Critic
-    from .train import _to_device
+    from .train import PowerHold, _to_device, _wait_if_paused, cap_memory, gpu_power_mean, keep_awake
 
     torch.manual_seed(seed)
     run.mkdir(parents=True, exist_ok=True)
+    fused = device.startswith("cuda") and torch.cuda.is_available()
+    cap_memory(20.0, device)
+    keep_awake(True)
     train_set, val_set = D3Dataset(cache, "train"), D3Dataset(cache, "val")
+    if not two_outputs and any(item["kind"] in GENERATED for item in train_set.items):
+        raise ValueError("the generator's tries are only for a critic with two outputs")
     val_labels = np.array([i["kind"] != "clean" for i in val_set.items], float)
-    model = Critic(dim=dim, depth=depth, heads=heads, use_text=True).to(device)
+    actions: list[str] = []
+    if action_output:
+        if not two_outputs:
+            raise ValueError("the action output is for a critic with two outputs")
+        actions = sorted({i["action"] for i in train_set.items if i.get("action")})
+        train_set.use_actions(actions)
+        val_set.use_actions(actions)
+    model = Critic(dim=dim, depth=depth, heads=heads, use_text=True, two_outputs=two_outputs, actions=len(actions)).to(device)
     ema = copy.deepcopy(model).eval()
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     rng = np.random.default_rng(seed)
     meta = {"kind": "t3-d3", "dim": dim, "depth": depth, "heads": heads, "use_text": True, "cache": str(Path(cache).resolve()),
             "root_mode": "heading", "steps": steps, "batch_size": batch_size, "lr": lr, "seed": seed}
+    if two_outputs:
+        meta["two_outputs"] = True
+    if actions:
+        meta["actions"] = actions
     (run / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     best = {"auc": -1.0, "step": 0}
-    started = time.time()
-    for step in range(1, steps + 1):
-        warm = min(1.0, step / 500)
-        for group in optimizer.param_groups:
-            group["lr"] = lr * warm * 0.5 * (1 + np.cos(np.pi * step / steps))
-        picks = _budget_batch(train_set, rng, batch_size)
-        batch = _to_device(collate([train_set.__getitem__(int(i), rng) for i in picks]), device)
-        with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
-            logits, pooled = model(batch)
-        weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]
-        weight = weight * batch["dense_supervision"][:, None, None]
-        dense = torch.nn.functional.binary_cross_entropy_with_logits(logits.float(), batch["bad"], reduction="none")
-        loss = (dense * weight).sum() / weight.sum().clamp(min=1) + \
-            torch.nn.functional.binary_cross_entropy_with_logits(pooled.float(), batch["clip_bad"])
-        optimizer.zero_grad(set_to_none=True)
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        optimizer.step()
-        with torch.no_grad():
-            for e, p in zip(ema.parameters(), model.parameters()):
-                e.mul_(0.999).add_(p.detach(), alpha=0.001)
-        if step % 200 == 0:
-            log(f"step {step} loss {loss.item():.4f} {(time.time() - started) / step * 1000:.0f} ms/step")
-        if step % eval_every == 0 or step == steps:
-            val_scores = scores(ema, val_set, device)
-            paired = caption_pair_metrics(val_set.items, val_scores)
-            physical = np.array([i["kind"] != "text_mismatch" for i in val_set.items])
-            value = auc(val_scores[physical], val_labels[physical]) if paired else auc(val_scores, val_labels)
-            combined = (value + paired["accuracy"]) / 2 if paired else value
-            log(f"step {step} validation AUROC {value:.4f}, caption pairs {paired}")
-            torch.save({"ema": ema.state_dict(), "meta": meta, "step": step}, run / "latest.pt")
-            if combined > best.get("selection_score", -1.0):
-                best = {"auc": value, "selection_score": combined, "caption_pairs": paired, "step": step}
-                torch.save({"ema": ema.state_dict(), "meta": meta, "step": step}, run / "best.pt")
+    done = 0
+    state_path = run / "state.pt"
+    if resume and state_path.exists():
+        state = torch.load(state_path, map_location=device, weights_only=False)
+        if state["meta"] != meta:
+            raise ValueError(f"{state_path} was trained with other settings")
+        model.load_state_dict(state["model"])
+        ema.load_state_dict(state["ema"])
+        optimizer.load_state_dict(state["optimizer"])
+        rng.bit_generator.state = state["numpy_rng"]
+        torch.set_rng_state(state["torch_rng"].cpu())
+        if "cuda_rng" in state and fused:
+            torch.cuda.set_rng_state(state["cuda_rng"].cpu(), device=device)
+        done, best = state["step"], state["best"]
+        log(f"resumed at step {done}")
+    rng_state = copy.deepcopy(rng.bit_generator.state)
+
+    def save() -> None:
+        state = {"model": model.state_dict(), "ema": ema.state_dict(), "optimizer": optimizer.state_dict(), "step": done,
+                 "best": best, "numpy_rng": rng_state, "torch_rng": torch.get_rng_state(), "meta": meta}
+        if fused:
+            state["cuda_rng"] = torch.cuda.get_rng_state(device=device)
+        torch.save(state, run / "state.tmp")
+        (run / "state.tmp").replace(state_path)
+
+    batches = Batches(train_set, batch_size, rng)
+    hold = PowerHold(power_target_w) if power_target_w and fused else None
+    pause_ms = 0.0
+    started, first = time.time(), done
+    try:
+        while done < steps:
+            if pause_file is not None and Path(pause_file).exists():
+                save()
+                log(f"paused at step {done} ({pause_file}); resume continues from here")
+                return {"paused": True, "step": done}
+            if done % 50 == 0:
+                _wait_if_paused(run, log, min_free_gib=8.0 if fused else 0.0, device=device)
+            host, rng_state = batches.next()
+            if two_outputs:                                    # some items are read without their caption
+                dropout = ACTION_TEXT_DROPOUT if actions else TEXT_DROPOUT
+                read = (torch.rand(len(host["has_text"])) >= dropout).numpy().astype(np.float32)
+                host = {**host, "has_text": host["has_text"] * read, "caption_known": host["caption_known"] * read}
+            batch = _to_device(host, device)
+            step = done + 1
+            warm = min(1.0, step / 500)
+            for group in optimizer.param_groups:
+                group["lr"] = lr * warm * 0.5 * (1 + np.cos(np.pi * step / steps))
+            bce = torch.nn.functional.binary_cross_entropy_with_logits
+            weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]
+            if two_outputs:
+                with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
+                    logits, physical, caption, named = model.outputs(batch)
+                loss = two_output_loss(logits, physical, caption, batch)
+                if actions:
+                    loss = loss + action_loss(named, batch)
+            else:
+                with torch.autocast(device.split(":")[0], dtype=torch.bfloat16, enabled=device.startswith("cuda")):
+                    logits, pooled = model(batch)
+                weight = weight * batch["dense_supervision"][:, None, None]
+                dense = bce(logits.float(), batch["bad"], reduction="none")
+                loss = (dense * weight).sum() / weight.sum().clamp(min=1) + bce(pooled.float(), batch["clip_bad"])
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            with torch.no_grad():
+                for e, p in zip(ema.parameters(), model.parameters()):
+                    e.mul_(0.999).add_(p.detach(), alpha=0.001)
+            done = step
+            if hold is not None and step % 10 == 0:
+                pause_ms = hold.update(gpu_power_mean(60.0)) if step % 50 == 0 else hold.pause_ms
+                if pause_ms:
+                    torch.cuda.synchronize()
+                    time.sleep(10 * pause_ms / 1000)
+            if step % 200 == 0:
+                log(f"step {step} loss {loss.item():.4f} {(time.time() - started) / (step - first) * 1000:.0f} ms/step")
+            if step % eval_every == 0 or step == steps:
+                val_scores = scores(ema, val_set, device, "physical" if two_outputs else "clip")
+                paired = caption_pair_metrics(val_set.items, scores(ema, val_set, device, "caption") if two_outputs
+                                              else val_scores)
+                physical = np.array([i["kind"] != "text_mismatch" for i in val_set.items])
+                value = auc(val_scores[physical], val_labels[physical]) if paired else auc(val_scores, val_labels)
+                combined = (value + paired["accuracy"]) / 2 if paired else value
+                named_right = action_accuracy(ema, val_set, device)
+                log(f"step {step} validation AUROC {value:.4f}, caption pairs {paired}"
+                    + (f", action named {named_right}" if named_right else ""))
+                torch.save({"ema": ema.state_dict(), "meta": meta, "step": step}, run / "latest.pt")
+                if combined > best.get("selection_score", -1.0):
+                    best = {"auc": value, "selection_score": combined, "caption_pairs": paired, "step": step,
+                            **({"action_named": named_right} if named_right else {})}
+                    torch.save({"ema": ema.state_dict(), "meta": meta, "step": step}, run / "best.pt")
+                save()
+    finally:
+        batches.close()
+        keep_awake(False)
     (run / "train_summary.json").write_text(json.dumps(best, indent=1), encoding="utf-8")
     return best
 
@@ -422,10 +896,49 @@ def load(run: Path, device: str = "cuda"):
 
     from .model import Critic
 
-    meta = json.loads((run / "meta.json").read_text(encoding="utf-8"))
-    model = Critic(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"], use_text=True).to(device)
-    model.load_state_dict(torch.load(run / "best.pt", map_location="cpu", weights_only=True)["ema"])
+    bundle = (run / "model.safetensors").exists()                         # a release, or a training run
+    meta = json.loads((run / ("config.json" if bundle else "meta.json")).read_text(encoding="utf-8"))
+    model = Critic(dim=meta["dim"], depth=meta["depth"], heads=meta["heads"], use_text=True,
+                   two_outputs=meta.get("two_outputs", False), actions=len(meta.get("actions", []))).to(device)
+    if bundle:
+        from safetensors.torch import load_file
+
+        model.load_state_dict(load_file(run / "model.safetensors"))
+    else:
+        model.load_state_dict(torch.load(run / "best.pt", map_location="cpu", weights_only=True)["ema"])
     return model.eval(), meta
+
+
+def feature_folder(run: Path, meta: dict) -> Path:
+    """Where a critic's feature statistics lie: beside a release, else in the cache it was trained on."""
+    if (Path(run) / "stats.npz").exists():
+        return Path(run)
+    cache = Path(meta["cache"])
+    index_file = cache / "index.json"
+    if index_file.exists():
+        cache = Path(json.loads(index_file.read_text(encoding="utf-8")).get("feature_cache", cache))
+    return cache
+
+
+def export_critic(run: Path, out: Path, *, calibration: dict | None = None) -> dict:
+    """A trained critic as a bundle that needs nothing else: weights, feature statistics, and the scores that mean "damaged"."""
+    import shutil
+
+    import torch
+    from safetensors.torch import save_file
+
+    run, out = Path(run), Path(out)
+    meta = json.loads((run / "meta.json").read_text(encoding="utf-8"))
+    if out.exists() and any(out.iterdir()):
+        raise ValueError("Export to an empty bundle directory")
+    out.mkdir(parents=True, exist_ok=True)
+    state = torch.load(run / "best.pt", map_location="cpu", weights_only=True)
+    save_file({name: tensor.contiguous() for name, tensor in state["ema"].items()}, out / "model.safetensors")
+    shutil.copyfile(feature_folder(run, meta) / "stats.npz", out / "stats.npz")
+    config = {key: meta[key] for key in ("kind", "dim", "depth", "heads", "two_outputs", "actions") if key in meta}
+    config.update(format=1, window=WINDOW, fps=30, calibration=calibration or {})
+    (out / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
+    return config
 
 
 class Scorer:
@@ -434,14 +947,10 @@ class Scorer:
 
     def __init__(self, run: Path, device: str = "cuda"):
         self.model, self.meta = load(Path(run), device)
-        cache = Path(self.meta["cache"])
-        index_file = cache / "index.json"
-        if index_file.exists():
-            index = json.loads(index_file.read_text(encoding="utf-8"))
-            cache = Path(index.get("feature_cache", cache))
-        with np.load(cache / "stats.npz") as data:
+        with np.load(feature_folder(run, self.meta) / "stats.npz") as data:
             self.mean, self.std = data["mean"].astype(np.float32), data["std"].astype(np.float32)
         self.device, self.embedded = device, {}
+        self.actions: list[str] = list(self.meta.get("actions", []))
 
     def _embed(self, texts: list[str]) -> None:
         from .data import embed_texts
@@ -450,17 +959,13 @@ class Scorer:
         if missing:
             self.embedded.update(zip(missing, embed_texts(missing, self.device)))
 
-    def __call__(self, items: list[tuple]) -> np.ndarray:
-        """``items``: (spec, clip, caption) each. Returns one clip logit per item."""
-        import torch
-
+    def _prepare(self, items: list[tuple]) -> list[dict]:
         from text2model_forge.articulation.motion import MotionClip
         from text2model_forge.learn.motion_features import clip_features
 
         from .data import as_mode, skeleton_root
         from .features import graph_distances, skeleton_features
         from .manifest import canonical_root, joint_text
-        from .train import _to_device
 
         prepared = []
         # One CLIP load for every name and caption of the batch: ``embed_texts`` loads the model on each call, and a
@@ -483,14 +988,75 @@ class Scorer:
                              "names": np.stack([self.embedded[n] for n in names]), "text": self.embedded[caption],
                              "has_text": 1.0, "frame_mask": (np.arange(WINDOW) < frames).astype(np.float32),
                              "bad": np.zeros((WINDOW, len(names)), np.float32), "clip_bad": 0.0})
-        out = np.zeros(len(prepared), np.float32)
+        return prepared
+
+    def look(self, spec, clip) -> dict:
+        """One clip read without a caption: ``damage`` (the physical score), ``where`` (T, J) and the share of each listed action."""
+        import torch
+
+        from .manifest import canonical_root
+        from .train import _to_device
+
+        item, = self._prepare([(spec, clip, "")])
+        batch = _to_device(collate([item]), self.device)
+        batch["has_text"] = torch.zeros_like(batch["has_text"])
+        with torch.no_grad(), torch.autocast(self.device.split(":")[0], dtype=torch.bfloat16, enabled=self.device.startswith("cuda")):
+            where, damage, _, named = self.model.outputs(batch)
+        frames = min(clip.frames, WINDOW)
+        return {"damage": float(damage[0]), "where": where[0, :frames].float().cpu().numpy(),
+                "joints": [joint.joint_id for joint in canonical_root(spec, clip)[0].joints],
+                "actions": dict(zip(self.actions, named[0].float().softmax(-1).cpu().tolist())) if named is not None else {}}
+
+    def __call__(self, items: list[tuple], which: str = "clip", asked: list[str] | None = None) -> np.ndarray:
+        """``items``: (spec, clip, caption) each. Returns one clip logit per item; ``which``: "clip" (bad for either
+        reason), "physical" or "caption". ``which="action"`` reads each motion without its caption and returns how
+        unlikely it is to show the action in ``asked`` (minus the log of its share; NaN for an action not listed).
+        ``which="probabilities"`` returns each motion's share of every listed action (rows in ``self.actions`` order)."""
+        if which == "action" and (not self.actions or asked is None or len(asked) != len(items)):
+            raise ValueError("the action score needs a critic with an action output and one asked action per item")
+        if which == "probabilities" and not self.actions:
+            raise ValueError("the critic has no action output")
+        import torch
+
+        from .train import _to_device
+
+        prepared = self._prepare(items)
+        out = np.zeros((len(prepared), len(self.actions)) if which == "probabilities" else len(prepared), np.float32)
         with torch.no_grad():
             for chunk in budget_chunks([item["skeleton"].shape[0] for item in prepared]):
                 batch = _to_device(collate([prepared[i] for i in chunk]), self.device)
+                if which in ("action", "probabilities"):
+                    batch["has_text"] = torch.zeros_like(batch["has_text"])
                 with torch.autocast(self.device.split(":")[0], dtype=torch.bfloat16, enabled=self.device.startswith("cuda")):
-                    _, pooled = self.model(batch)
+                    if which == "probabilities":
+                        pooled = self.model.outputs(batch)[3].float().softmax(dim=-1)
+                    elif which == "action":
+                        places = [self.actions.index(asked[i]) if asked[i] in self.actions else -1 for i in chunk]
+                        shares = torch.log_softmax(self.model.outputs(batch)[3].float(), dim=-1)
+                        pooled = -shares.gather(1, torch.tensor(places, device=shares.device).clamp(min=0)[:, None])[:, 0]
+                        pooled[torch.tensor(places, device=shares.device) < 0] = float("nan")
+                    elif which == "clip":
+                        _, pooled = self.model(batch)
+                    else:
+                        _, physical, caption = self.model.parts(batch)
+                        pooled = physical if which == "physical" else caption
                 out[chunk] = pooled.float().cpu().numpy()
         return out
+
+
+def critic_judge(run: Path, which: str | None = None, device: str = "cuda"):
+    """The critic as ``animate``'s judge: ``judge(spec, action, prompt, clips)`` gives each clip a score, lower is better.
+    ``which``: the output to read; by default the caption output of a two-output critic (its pick passed 69% where T2's
+    tries disagreed, the whole clip score 52%, 20 December), else the clip score."""
+    scorer = Scorer(run, device)
+    which = which or ("caption" if getattr(scorer.model, "two_outputs", False) else "clip")
+
+    def judge(spec, action: str, prompt: str, clips: list) -> list[float]:
+        items = [(spec, clip, prompt) for clip in clips]
+        scores = scorer(items, "action", asked=[action] * len(clips)) if which == "action" else scorer(items, which)
+        return [float(v) for v in scores]
+
+    return judge
 
 
 def agree(run: Path, t2_run: Path, label: str = "best", device: str = "cuda") -> dict:
@@ -529,7 +1095,8 @@ def evaluate(cache: Path, run: Path, device: str = "cuda") -> dict:
     recall at the validation threshold for 95% specificity."""
     from .eval_t3 import auc
 
-    model, _ = load(run, device)
+    model, meta = load(run, device)
+    two = bool(meta.get("two_outputs"))
     val_set, test_set = D3Dataset(cache, "val"), D3Dataset(cache, "test")
     val_scores = scores(model, val_set, device)
     # The threshold is set where 95% of clean real mocap in the validation split passes: the false-alarm line is about
@@ -542,10 +1109,14 @@ def evaluate(cache: Path, run: Path, device: str = "cuda") -> dict:
     kinds = [i["kind"] for i in test_set.items]
     labels = np.array([k != "clean" for k in kinds], float)
     out = {"test_auroc": auc(test_scores, labels), "threshold": threshold, "by_kind": {}}
-    paired = caption_pair_metrics(test_set.items, test_scores)
+    paired = caption_pair_metrics(test_set.items, scores(model, test_set, device, "caption") if two else test_scores)
     if paired:
         physical = np.array([i["kind"] != "text_mismatch" for i in test_set.items])
-        out.update(caption_pairs=paired, physical_auroc=auc(test_scores[physical], labels[physical]))
+        of_motion = scores(model, test_set, device, "physical") if two else test_scores
+        out.update(caption_pairs=paired, physical_auroc=auc(of_motion[physical], labels[physical]))
+        if two:                                               # the leakage control: the same motions with no caption at all
+            blind = scores(model, test_set, device, "physical", text=False)
+            out.update(outputs=2, physical_auroc_without_caption=auc(blind[physical], labels[physical]))
     clean = np.array([k == "clean" for k in kinds])
     for kind in sorted(set(kinds) - {"clean"}):
         mask = np.array([k == kind for k in kinds])
@@ -582,6 +1153,37 @@ def main() -> None:
     t.add_argument("--depth", type=int, default=4)
     t.add_argument("--heads", type=int, default=4)
     t.add_argument("--device", default="cuda")
+    t.add_argument("--seed", type=int, default=0)
+    t.add_argument("--resume", action="store_true")
+    t.add_argument("--pause-file", type=Path, help="save and exit 75 when this file exists")
+    t.add_argument("--power-target", type=float, help="hold the mean power draw near this many watts")
+    t.add_argument("--eval-every", type=int, default=2000)
+    t.add_argument("--two-outputs", action="store_true",
+                   help="one output for physical damage and one for a caption the motion does not show")
+    t.add_argument("--action-output", action="store_true",
+                   help="also name the action the motion shows, read without its caption")
+    made = sub.add_parser("samples")
+    made.add_argument("--t2-run", type=Path, required=True)
+    made.add_argument("--base", type=Path, required=True)
+    made.add_argument("--out", type=Path, required=True)
+    made.add_argument("--prompts", type=int, default=4000)
+    made.add_argument("--tries", type=int, default=3)
+    made.add_argument("--repeat", type=int, default=3)
+    made.add_argument("--hold-out", default="", help="actions left out, comma separated")
+    made.add_argument("--rules", default="", help="only cells judged by these exam rules, comma separated (posture-v1)")
+    made.add_argument("--device", default="cuda")
+    made.add_argument("--seed", type=int, default=0)
+    made.add_argument("--resume", action="store_true", help="continue a paused build of the same settings")
+    made.add_argument("--pause-file", type=Path, help="exit 75 after the batch in hand when this file exists")
+    side = sub.add_parser("turn-sides", help="correct the turn sides in an index's captions from a cache turn_sides made")
+    for name in ("--base", "--captions-from", "--out"):
+        side.add_argument(name, type=Path, required=True)
+    side.add_argument("--device", default="cpu")
+    j = sub.add_parser("judge-coverage")
+    j.add_argument("--run", type=Path, required=True, help="the critic's run")
+    j.add_argument("--t2-run", type=Path, required=True)
+    j.add_argument("--exam", default="coverage")
+    j.add_argument("--device", default="cuda")
     g = sub.add_parser("agree")
     g.add_argument("--run", type=Path, required=True)
     g.add_argument("--t2-run", type=Path, required=True)
@@ -594,6 +1196,15 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "build":
         build(args.d3, args.release, args.cache, workers=args.workers, device=args.device)
+    elif args.command == "samples":
+        print(json.dumps(generated_samples(args.t2_run, args.base, args.out, prompts=args.prompts, tries=args.tries,
+                                           repeat=args.repeat, device=args.device, seed=args.seed, resume=args.resume,
+                                           pause_file=args.pause_file, rules=tuple(r for r in args.rules.split(",") if r),
+                                           hold_out=tuple(a for a in args.hold_out.split(",") if a)), indent=1))
+    elif args.command == "turn-sides":
+        corrected_sides(args.base, args.captions_from, args.out, device=args.device)
+    elif args.command == "judge-coverage":
+        judge_coverage(args.run, args.t2_run, exam=args.exam, device=args.device)
     elif args.command == "balance-captions":
         print(json.dumps(balance_captions(args.base, args.out), indent=1))
     elif args.command == "train":
@@ -606,8 +1217,14 @@ def main() -> None:
             log_file.write(stamped + "\n")
             log_file.flush()
 
-        print(json.dumps(train(args.cache, args.run, steps=args.steps, dim=args.dim, depth=args.depth, heads=args.heads,
-                               device=args.device, log=log)))
+        result = train(args.cache, args.run, steps=args.steps, dim=args.dim, depth=args.depth, heads=args.heads,
+                       eval_every=args.eval_every, device=args.device, seed=args.seed, resume=args.resume,
+                       pause_file=args.pause_file, power_target_w=args.power_target, two_outputs=args.two_outputs,
+                       action_output=args.action_output,
+                       log=log)
+        print(json.dumps(result))
+        if result.get("paused"):
+            raise SystemExit(75)
     elif args.command == "agree":
         print(json.dumps(agree(args.run, args.t2_run, args.label, device=args.device), indent=1))
     else:

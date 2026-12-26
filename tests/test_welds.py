@@ -222,3 +222,71 @@ def test_pieces_that_touch_pass_and_parts_that_float_apart_fail_geometry() -> No
     assert floating_parts_failure({"floating_share": touching["far_share"], "piece_gap_h": touching["worst_gap"]}) is None
     reason = floating_parts_failure({"floating_share": apart["far_share"], "piece_gap_h": apart["worst_gap"]})
     assert reason and reason.startswith("parts float apart")
+
+
+def _marked(vertices, members, name="round shield") -> dict:
+    labels = np.zeros(len(vertices), dtype=np.int64)
+    labels[members] = 1
+    return {"points": vertices + 0.001, "labels": labels, "names": [name]}        # another mesh of the same surface: near, not equal
+
+
+def test_an_item_a_finder_marked_goes_whole_to_its_bone_in_place_of_the_guess() -> None:
+    vertices, triangles, weights, bones, segments, slab = _carrying("hip_l")
+    item = slab[9:]                                                          # its first row lies on the arm's own points: nobody's
+    found = welds.found_pieces(vertices, bones, segments, _marked(vertices, item))
+    assert [(p["bone"], p["kind"], p["item"]) for p in found] == [("elbow_l", "mounted", "round shield")] and set(found[0]["vertices"].tolist()) == set(item.tolist())
+    _, _, torn_weights, report = welds.separate(vertices, triangles, weights, bones, segments, _marked(vertices, item))
+    assert [(p["item"], p["vertices"]) for p in report["pieces"]] == [("round shield", len(item))]
+    assert (torn_weights[item][:, bones.index("elbow_l")] == 1.0).all()
+    plain, same = welds.separate(vertices, triangles, weights, bones, segments)[3], welds.separate(vertices, triangles, weights, bones, segments, None)[3]
+    assert plain == same and "item" not in plain["pieces"][0]
+
+
+def test_an_item_held_close_to_the_arm_is_carried_though_the_guess_cannot_see_it() -> None:
+    """The guess needs a piece farther out than the body reaches there, 1.6 times the arm's own thickness. A blade along the arm never is."""
+    vertices, triangles, weights, bones, segments, slab = _carrying("hip_l")
+    vertices = vertices.copy()
+    vertices[slab, 2] = -0.04 + 0.05 * (vertices[slab, 2] + 0.04)            # the same slab pressed against the arm: 0.06 at most from its bone
+    item = slab[9:]
+    assert welds.carried_pieces(vertices, triangles, weights, bones, segments) == []
+    found = {**_marked(vertices, item, "dagger"), "points": vertices}
+    report = welds.separate(vertices, triangles, weights, bones, segments, found)
+    assert [(p["item"], p["bone"], p["vertices"]) for p in report[3]["pieces"]] == [("dagger", "hand_l", len(item))]      # it lies along the forearm, and is the hand's
+    assert (report[2][item][:, bones.index("hand_l")] == 1.0).all() and (weights[item][:, bones.index("hand_l")] < 1.0).all()
+
+
+def test_a_guess_that_is_something_else_stays_beside_the_found_item() -> None:
+    vertices, triangles, weights, bones, segments, slab = _carrying("hip_l")
+    guess, elsewhere = {"bone": "elbow_l", "kind": "mounted", "vertices": slab, "reach_h": 0.1}, {"bone": "elbow_r", "kind": "mounted", "vertices": np.arange(20), "reach_h": 0.1}
+    found = welds.found_pieces(vertices, bones, segments, _marked(vertices, slab))
+    assert [p["bone"] for p in welds.pieces_with_found([guess, elsewhere], found)] == ["elbow_l", "elbow_r"]
+    assert len(welds.pieces_with_found([guess, elsewhere], [])) == 2
+
+
+def test_an_item_near_a_hand_is_held_and_one_near_no_arm_is_left_to_the_body() -> None:
+    bones, segments = ["elbow_r", "wrist_r", "hand_r", "chest"], {"elbow_r": ([0, 0, 1.0], [0.3, 0, 1.0]), "wrist_r": ([0.3, 0, 1.0], [0.36, 0, 1.0]),
+                                                                  "hand_r": ([0.36, 0, 1.0], [0.44, 0, 1.0]), "chest": ([0, 0, 1.0], [0, 0, 1.4])}
+    sword = np.array([[0.4, 0.0, 1.0 + 0.02 * k] for k in range(40)])
+    pack = np.array([[-0.5, 0.3, 0.5 + 0.02 * k] for k in range(40)])
+    body = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 1.8]])
+    vertices = np.concatenate([sword, pack, body])
+    labels = np.array([1] * 40 + [2] * 40 + [0, 0])
+    found = welds.found_pieces(vertices, bones, segments, {"points": vertices, "labels": labels, "names": ["longsword", "sword on the back"]})
+    assert [(p["bone"], p["kind"], p["item"], len(p["vertices"])) for p in found] == [("hand_r", "held", "longsword", 40)]
+
+
+def test_a_vertex_far_from_every_labelled_point_has_no_label_and_a_bad_file_is_refused(tmp_path) -> None:
+    cloud, labels = np.random.default_rng(0).random((500, 3)), np.arange(500)
+    points = np.concatenate([cloud[::7] + 0.0005, [[5.0, 5.0, 5.0]]])
+    got = welds.nearest_label(points, cloud, labels, 0.05)
+    want = np.linalg.norm(points[:, None] - cloud[None], axis=2)
+    assert got[:-1].tolist() == want.argmin(axis=1)[:-1].tolist() and got[-1] == -1
+    assert welds.nearest_label(np.array([[0.06, 0.0, 0.0], [0.04, 0.0, 0.0]]), np.zeros((1, 3)), np.array([3]), 0.05).tolist() == [-1, 3]      # the next cell, too far
+    np.savez(tmp_path / "a.npz", points=cloud, labels=np.ones(500, int), names=np.array(["sword"]))
+    assert welds.read_found(tmp_path / "a.npz")["names"] == ["sword"]
+    np.savez(tmp_path / "b.npz", points=cloud, labels=np.full(500, 2), names=np.array(["sword"]))
+    with pytest.raises(ValueError, match="names no item"):
+        welds.read_found(tmp_path / "b.npz")
+    np.savez(tmp_path / "c.npz", points=cloud, labels=np.ones(3, int), names=np.array(["sword"]))
+    with pytest.raises(ValueError, match="one label"):
+        welds.read_found(tmp_path / "c.npz")

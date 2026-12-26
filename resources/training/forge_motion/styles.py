@@ -52,11 +52,15 @@ def prompt_style(prompt: str, family: str = "humanoid") -> str | None:
     from text2model_forge.learn.curation.taxonomy import detect_style
 
     from .characters import archetype_of
+    from .ways import way_of_caption
 
     found = archetype_of(prompt)
     if found:
         main = A.main_style(found[0])
         if main:
             return f"100style:{main.lower()}"
+    way = way_of_caption(prompt) if family == "humanoid" else ""       # a taught phrase in the sentence carries its own token
+    if way:
+        return f"100style:{way}"
     style = detect_style(prompt, family)
     return style if style and style != "neutral" else None

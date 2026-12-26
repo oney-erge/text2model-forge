@@ -126,6 +126,85 @@ def carried_pieces(vertices: np.ndarray, faces, weights: np.ndarray, bone_names:
     return pieces
 
 
+HOLDING_REACH = 0.08    # of the height: an item no nearer to a forearm or hand than this is not held (a sword on the back)
+STRAPPED = ("shield", "buckler")      # what may sit on a forearm; anything else an arm carries is in its hand
+SAME_POINT = 0.01       # of the height: how far a mesh vertex may lie from the labelled point it is read from
+SAME_THING = 0.2        # of a guessed piece's vertices inside a found item, for the two to be one thing
+
+
+def read_found(path) -> dict:
+    """A held-item finder's file (npz): ``points`` on the character's surface (z up, facing -y, as Blender holds it), ``labels`` with 0
+    for the body, ``names`` of the items 1, 2, ..."""
+    with np.load(path, allow_pickle=False) as data:
+        found = {"points": data["points"].astype(np.float64), "labels": data["labels"].astype(np.int64), "names": [str(n) for n in data["names"]]}
+    if found["points"].ndim != 2 or found["points"].shape[1] != 3 or len(found["labels"]) != len(found["points"]):
+        raise ValueError(f"{path}: held items need one label for each point")
+    if len(found["labels"]) and not 0 <= found["labels"].min() <= found["labels"].max() <= len(found["names"]):
+        raise ValueError(f"{path}: a label names no item")
+    return found
+
+
+def nearest_label(points: np.ndarray, cloud: np.ndarray, labels: np.ndarray, radius: float) -> np.ndarray:
+    """The label of the nearest cloud point within ``radius`` of each point, else -1 (numpy only: Blender has no scipy)."""
+    out = np.full(len(points), -1, dtype=np.int64)
+    if not len(cloud) or not len(points):
+        return out
+    cells: dict[tuple, list[int]] = {}
+    for index, cell in enumerate(map(tuple, np.floor(cloud / radius).astype(np.int64).tolist())):
+        cells.setdefault(cell, []).append(index)
+    groups: dict[tuple, list[int]] = {}
+    for index, cell in enumerate(map(tuple, np.floor(points / radius).astype(np.int64).tolist())):
+        groups.setdefault(cell, []).append(index)
+    around = [(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)]
+    for (x, y, z), members in groups.items():
+        near = [i for dx, dy, dz in around for i in cells.get((x + dx, y + dy, z + dz), ())]
+        if not near:
+            continue
+        distance = np.linalg.norm(points[members][:, None] - cloud[near][None], axis=2)
+        best = distance.argmin(axis=1)
+        close = distance[np.arange(len(members)), best] <= radius
+        out[np.asarray(members)[close]] = labels[np.asarray(near)[best[close]]]
+    return out
+
+
+def found_pieces(vertices: np.ndarray, bone_names: list[str], segments: dict[str, tuple[list[float], list[float]]],
+                 found: dict) -> list[dict]:
+    """The items a held-item finder marked, as ``carried_pieces`` gives them. ``found``: ``points`` (N, 3) on the character's surface in
+    the same axes, ``labels`` (N) with 0 for the body and k for item k, ``names`` of the items. Each item goes whole to the hand of the
+    arm it comes nearest to, a shield to that arm's forearm when it lies nearer to it (a staff runs along the forearm too, and
+    stayed behind when the wrist turned). An item near no arm is worn, not held, and is left out."""
+    vertices = np.asarray(vertices, dtype=np.float64)
+    height = float(np.ptp(vertices[:, 2])) or 1.0
+    label = nearest_label(vertices, np.asarray(found["points"], dtype=np.float64), np.asarray(found["labels"], dtype=np.int64), SAME_POINT * height)
+    pieces = []
+    for item, name in enumerate(found["names"], 1):
+        members = np.flatnonzero(label == item)
+        if len(members) < 12:
+            continue
+        reach = {}
+        for bone in (f"{part}_{side}" for side in "lr" for part in ("elbow", "wrist", "hand")):
+            if bone in segments and bone in bone_names:
+                start, end = (np.array([point], dtype=np.float64) for point in segments[bone])
+                reach[bone] = float(np.percentile(segment_distances(vertices[members], start, end), 5)) / height
+        if not reach or min(reach.values()) > HOLDING_REACH:
+            continue
+        nearest = min(reach, key=reach.get)
+        strapped = any(word in str(name).lower() for word in STRAPPED)
+        side, held = nearest[-1], not (strapped and nearest.startswith("elbow"))
+        if held and f"hand_{side}" not in bone_names:
+            continue
+        pieces.append({"bone": f"hand_{side}" if held else f"elbow_{side}", "kind": "held" if held else "mounted", "vertices": members,
+                       "reach_h": round(reach[nearest], 3), "item": str(name)})
+    return pieces
+
+
+def pieces_with_found(guessed: list[dict], found: list[dict]) -> list[dict]:
+    """The found items, and the guessed pieces that are something else (a wide sleeve). A guess that shares a found item's vertices is
+    the same thing less well cut."""
+    marked = {int(v) for piece in found for v in piece["vertices"]}
+    return found + [piece for piece in guessed if sum(int(v) in marked for v in piece["vertices"]) <= SAME_THING * len(piece["vertices"])]
+
+
 def _allowed(bone_names: list[str]) -> np.ndarray:
     """allowed[i, j]: a face owned by bone i lets its vertices keep weight on bone j (its part, and across its joint)."""
     n = len(bone_names)
@@ -365,11 +444,14 @@ def components(faces, vertex_count: int) -> int:
 
 
 def separate(vertices: np.ndarray, triangles: np.ndarray, weights: np.ndarray, bone_names: list[str],
-             segments: dict[str, tuple[list[float], list[float]]] | None = None):
+             segments: dict[str, tuple[list[float], list[float]]] | None = None, found: dict | None = None):
     """Give every carried piece to its bone and cut every weld of a triangle mesh: (vertices, triangles, weights, report).
-    Capping is left to the caller. Without ``segments`` (the bones' heads and tails) only the welds are cut."""
+    Capping is left to the caller. Without ``segments`` (the bones' heads and tails) only the welds are cut. ``found``: what a
+    held-item finder marked (``found_pieces``), which goes before the guess."""
     owners = tidy(triangles, face_owners(weights, triangles), bone_names)
     pieces = carried_pieces(vertices, triangles, weights, bone_names, segments, owners) if segments else []
+    if segments and found:
+        pieces = pieces_with_found(pieces, found_pieces(vertices, bone_names, segments, found))
     weights, owners = carry(weights, triangles, owners, pieces, bone_names)
     cuts = cut_edges(triangles, owners, bone_names)
     torn, source = split(triangles, cuts, len(vertices))
@@ -379,5 +461,5 @@ def separate(vertices: np.ndarray, triangles: np.ndarray, weights: np.ndarray, b
     return np.asarray(vertices)[source], torn, restricted, {
         "cut_edges": int(len(cuts)), "copied_vertices": int(len(source) - len(vertices)),
         "holes_to_cap": len(loops), "slit_edges": int(slit_edges), "components": components(torn, len(source)),
-        "pieces": [{"bone": piece["bone"], "kind": piece["kind"], "vertices": int(len(piece["vertices"])), "reach_h": piece["reach_h"]}
-                   for piece in pieces]}
+        "pieces": [{"bone": piece["bone"], "kind": piece["kind"], "vertices": int(len(piece["vertices"])), "reach_h": piece["reach_h"],
+                    **({"item": piece["item"]} if "item" in piece else {})} for piece in pieces]}

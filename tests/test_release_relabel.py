@@ -4,11 +4,16 @@ M4's first runs learnt the data's words: most "walk forward" windows curve, half
 waves never raise a hand. The release can relabel them by the exam's own measurements."""
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import numpy as np
 
-from forge_motion.release import measured_relabel
-from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, quat_multiply
-from text2model_forge.learn.synth.rigs import make_rig
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
+
+from forge_motion.release import measured_relabel  # noqa: E402
+from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, quat_multiply  # noqa: E402
+from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
 
 FRAMES = 120
 

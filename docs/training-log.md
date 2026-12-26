@@ -7,6 +7,1182 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**26 December, 15:30: the hips were tipped in every run and every sword swing; the final exam by eye.**
+
+- **What was seen.** On a peasant woman that no repair had been made on, a run and a sword swing pushed the behind out under an upright chest. Measured on the 176 clips of the exam, the pelvis leaned more than 30 degrees
+  away from the chest in 82: in a run by 60 to 85 degrees on every character, on the orc by 57 in a plain walk. I had counted those runs and swings as right (58 of 60): armor, a tunic and a mannequin's hip joint hide it.
+- **Two causes, neither in the training.**
+
+  | Where | Why | The step |
+  |---|---|---|
+  | The lessons of CMU and ACCAD (80% and 100% of a sample; 0.1% of RoboMoCap's) | CMU's lower back and hip joints begin in the centre of the hips. Lined up by the directions to them, the pelvis of the model's body was turned by 65 degrees at rest, and each lesson has the back 52 to 60 degrees off the pelvis where its own skeleton has 6 to 16. In 7 of 10 converted ACCAD files the pelvis is about 100 degrees off the back before any move: that is their reader's, and not looked into. Every joint is in its place in both. The model learned its runs and sword swings from them (its own run: pelvis 76 degrees, the next bone 11) | Where the first bone of the back leans more than 35 degrees from the pelvis through a whole clip, the pelvis is put under it; the back, the legs and what they carry keep their turns (`spine.hips_level`, before a clip is moved onto a character) |
+  | Any character whose hip centre lies elsewhere than the model's (the orc: behind its legs) | The pelvis was lined up by the directions to its thighs and its back, like a limb | Two standing people rest upright: between them the pelvis is only turned about the vertical, from hip to hip (`retarget._hips_stand`) |
+
+  After both: 21 of 176 (sits, kneels, falls, crawls and bows, where a body bends); a run 0 degrees on average (before 21), a sword swing 4 (19); on the two characters nothing was repaired on, a run 11 (49).
+  The lessons themselves stay as they are. Before a next training CMU's are written again with the new line-up (it gives back what the own skeleton has, on 10 of 10 files), and ACCAD's reader is looked at.
+  Between the RoboMoCap skeletons and the model's body the old line-up turned the pelvis by 3 to 29 degrees, the same in every lesson of a performer.
+- **The final exam by eye, all 200 clips made and looked at again.** Checkpoint 30,000, the package as it is offered.
+
+  | Set | Looks right | Misses |
+  |---|---|---|
+  | Five characters with the body of a person (a Forge knight, a ranger, two mannequins, an orc), 12 plain requests each | **58 of 60** (the model before: 38 of 60) | The orc squats for "sits" and lifts a knee for "kicks" |
+  | 14 more requests on four characters (knight, mannequin, woman, orc) | 47 of 56 | Jumping jacks with the legs together (all four), side steps with sliding feet (mannequin, woman), a faint block (woman), the orc's kneel and crawl |
+  | A woman and a wizard, 12 plain requests | 23 of 24 | The wizard's large head goes into the floor when it falls |
+  | A peasant woman (Quaternius) who was new to the repairs, 12 plain requests | 10 of 12 at first look, 12 of 12 after the hips | At first look the run and the sword swing, with the tipped hips |
+  | Three small cartoon figures with very short legs (one of them new), 12 plain requests | not counted | The arms, a turn and a fall can be seen; a walk, a run and a jump look alike, and a thing in the hand goes through the floor |
+
+  By number, after the repair: 440 of 440 requests read as asked, each of the 280 with a rule handed over with its action and without a fault, 160 of 160 without a rule clean (as before it). One clip alone shows its action in 84% of 352 clips, 82% without a fault (as before it).
+  The clips of one request resemble each other on all characters, so these are far fewer than 200 independent tests. The orc and the wizard have their own animations in the training data, and the woman a sister
+  character with her skeleton; the knight, the ranger, the mannequins and the peasant do not. Every repair of today was found on these same characters, and the hips on the peasant. So 10 of 12 is the only number from a character that nothing had been repaired on.
+
+**26 December, 13:00: the people's model is trained (30,000 steps), and the Forge's own characters walked backwards.**
+
+- **The Forge's own characters.** Their bones call "left" what a viewer sees on the left (`wrist_l` holds the sword of a right-handed knight). The readers of the app turn that round (`blend_import.anatomical_sides`); the reader for a GLB file
+  (`own_skeleton`) took the names for the body's own sides and turned the body to face backwards. The knight's walk went 0.83 m with its back ahead, its "right" kick was the left leg behind it, and every clip of it shown until today was so. I had
+  called these clips right by eye: the camera follows the character, and armor hides the knees. A wave with the wrong hand gave it away. Now the toes say which way a person faces, and names that contradict them are read from the front. Of 15 free
+  characters none is read differently.
+- **A climb went down.** Half of the recorded climbs go down, no rule reads a climb, so the first try was handed over. The pick takes the way that was asked now (`check.unclear`).
+- **Half of every walk was thrown away.** A repeating action was cut to two seconds also when it was the whole request. It keeps its four seconds now; inside a sequence it stays short.
+- **The last phase**, step 22,050 to 30,000 with the rate going down, 52 minutes, 2.5 steps a second. The error on the performer it never saw:
+
+  | Step | New performer, early | New performer, late | Taught performers, early |
+  |---|---|---|---|
+  | 12,500 | **0.315** | 0.0084 | 0.248 |
+  | 25,000 | 0.343 | 0.0074 | 0.217 |
+  | 30,000 | 0.349 | **0.0072** | 0.218 |
+
+  Fine detail got better, the course of a motion follows the taught recordings more closely. Averages of the weights of steps 12,500 and 25,000 are worse than both (0.358 to 0.377 early).
+- **The training loop is in the repository** (`forge_motion/people_train.py`).
+- **Which checkpoint.** The last one. By eye the plain requests look alike at 12,500 and 30,000, and what a user gets is the same by number (440 of 440 requests read as asked; of 280 with a rule all handed-over tries pass it without a fault; 160 of
+  160 without a rule are clean). Its kick seemed worse at first: from the front a bent leg, from the side a turning kick at the height of the hips. Look at a kick from two sides.
+- **Ten more faults that no number had shown, found by eye in the final exam.** All are in the product, none needed the card:
+
+  | What was seen | Why | The step |
+  |---|---|---|
+  | **A chest wrung like a cloth**, in the wave of all ten characters among others. On the first small boards I had passed those clips | In 4% of the RoboMoCap lessons (one performer 10%) the third bone of the back is written 180 degrees about its own length and the next one back. Every joint is in its place, so no check saw it, and the model learned it | `spine.untwisted` takes both turns out before a motion changes bodies; nothing moves by it. The checker names a wrung back ("twisted"). **Before the next training the lessons need the same step** |
+  | A dance that stands still | No rule reads a dance: the first of eight tries was taken, the stillest | The pick wants the feet to go as far as in three quarters of 400 recorded dances (`check.unclear`) |
+  | "Dies" was over in a second, and began crouching | Cut like a blow; the first try | It keeps its standing start and 0.8 s of lying; the pick wants a body that stands first |
+  | An orc jogs, stops and shows its back | What is ahead of its hips tips over when it leans | The way a body faces is read from the line across its hips (`direct.headings`) |
+  | "Kneels" was a squat on two of four bodies | Only a recording knew the sentence. Where it did not fit, the plain "crouches" was asked | The model is asked the closest sentence it knows (`Step.nearest`) |
+  | "Walks tiredly", sadly, angrily or in lunges was the plain walk, on every character. On the first small boards I had passed the tired one | 100STYLE's walks were recorded in a round, so the model knows "walks forward, sadly, turning left". The rule of a walk wants a straight one, refused all eight tries, and the plain walk was handed over. "Tiredly" was read as no style at all | The curve is taken out of such a clip before it is judged (`said.in_a_curve`, `style_library.straighten`); a walk that is asked to go round has no straight rule. Tired, sad and lunging show now; "angrily" is asked as "stiffly" (9 lessons said angrily) and stays weak |
+  | A wave that folds both hands at the chest | The first try that passed the rule | The pick wants one hand up and away from the other for as long as half of 998 recorded waves (`check.unclear`) |
+  | An orc walks 5% of its height above the ground | Its fingers reach the ground and dipped under it, so the floor step lifted the whole body | A hand is raised by its own arm, the body only by the rest of it (`floor.above_the_floor`). Bent down, the orc's hand was 0.42 of its height under the floor; that is mended too. Its crawl is not: the elbows sink as well |
+  | A kneeling woman hovers | The point that her rig aims a knee at touched the floor and lifted her | What hangs on the root mark and leads to no body part is no body part (`check.no_body_part`) |
+  | It could push a cart and wipe a table, and nobody could ask for it | 68,145 of 479,861 lessons have only sentences that no action's own words name | 33 sentences are offered now, each looked at on a mannequin; 16 that did not show were left out (a burpee sat down) |
+
+  With those sentences the reader finds the right action for 19 of 37 new requests in other words, without them for 8. The older sets are read as before (103 of 108, 255 of 268, 110 of 110).
+
+  Left as they are: a held thing can go through the floor on a short body with long arms, and so can a very large head in a fall (only joints are measured, not the surface); jumping jacks keep the legs together.
+- **One clip alone, with the model of people**: 344 clips of the 43 sentences that the release exam asks (eight each), moved onto one Forge body: 84% show their action, 82% without a fault. Weakest: a reaction to a hit 25%, a turn and a wave 38%. What
+  is handed over is the first of eight that passes: again all 280 requests with a rule, without a fault, and 160 of 160 without one are clean.
+
+**26 December, 12:00: six faults of the product found by looking at the new model's clips, all older than the model; and the long run is cut short, because it had begun to memorise.**
+
+- **How they were found.** Checkpoint 12,500 was tried on eight characters of other makers, twelve plain requests each, and every clip looked at. Where a clip was wrong, the same motion was mostly right on the body it is made on. So the faults lay
+  between the model and the character. The first one touched every clip T2 has delivered on a person's own skeleton, the 38 of 60 of 24 December included.
+
+  | What was seen | Why | The step |
+  |---|---|---|
+  | A person who sits down ends with the thighs straight down and the shins along the floor; runs are stiff | A person's own skeleton names no knee hinge. Planting a foot bent the knee about the bone's own x, to whichever side came first | The knee bends in the plane it is posed in (`ik._fold_axes`) |
+  | Five characters walk on the spot | The height of the first bone was taken for the hips', and that bone is often a mark on the floor: travel shrank to 2 to 27% | The hips' path carries over (`retarget._travellers`) |
+  | Four characters turn round and leave their legs behind | Their bone "Hips" lies beside the legs, under a bone "Body" | The pelvis is the bone both legs hang from (`own_skeleton._hips_carry_the_legs`) |
+  | None of eight sits passes on three characters | The mark on the floor sinks with the hips and was read as the ground | It is no part of the body (`exam_posture`) |
+  | A person who dies ends tilted in the air | The clip was cut while the body still fell | A fault of its own: "ends in the middle" (`check`) |
+  | The orc never runs | A run is told by its speed in body heights, and the orc's legs are 0.31 of its height | Legs shorter than a person's count as a person's (rules of 2026-12-26) |
+
+- **Kicks hardly lifted the foot.** The first of eight tries was handed over, with the foot 0.4 to 0.7 of a leg up; others of the eight reached 1.0 to 1.4. Half of 665 recorded kicks reach 0.8. Of tries with as many faults, the clearer kick goes first now (`check.unclear`).
+- **Hands were boards.** T2 says nothing about fingers, so a character with finger bones kept them stretched out flat and punched with an open palm. They are bent loosely now, and to a fist for a blow (`hands.close_hands`); fingers that are animated, or bent around a handle at rest, stay.
+- Each step has a test that fails without it. The full suite passes but for the two tests of `test_reference_playback.py` that also fail on main. On eight characters every run and every turn is right now.
+- **The marks of the training are used up.** Checkpoints 12,500, 17,500 and 20,000 show what is asked in 291, 288 and 286 of 320 tries (90%). Of the recordings themselves 89% pass the same marks, so they can tell nothing more.
+- **The run had begun to memorise.** The same 160 windows, words and noise for every checkpoint; "early" is where it is settled what the body does, "late" is fine detail:
+
+  | Step | New performer, early | New performer, late | Taught performers, early |
+  |---|---|---|---|
+  | 5,000 | 0.343 | 0.0097 | 0.250 |
+  | 8,150 | 0.319 | 0.0085 | 0.245 |
+  | **12,500** | **0.315** | 0.0084 | 0.248 |
+  | 17,500 | 0.328 | 0.0079 | 0.228 |
+  | 20,000 | 0.324 | **0.0078** | 0.222 |
+
+- **Decision:** no further hours at the full learning rate. The run was paused at step 22,050 and goes to 30,000 with the rate going down (45 minutes in place of 3.5 hours). The lesson for dying is better: 130 windows of falls that begin early and lie still.
+  The checkpoint that is kept is chosen by the new performer's error and by eye.
+- **Still weak:** "waves with the right hand" comes with the left in half of the tries (the product's own check of the side catches it).
+- **A mistake of mine:** the PC slept from 10:24 to 11:55, because the program that holds it awake ended with the paused training.
+
+**25 December, 11:55: the first bar passed; the run is paused for another job on the card, and goes on with better lessons.**
+
+- **Bar 1** (step 5,000, 27 minutes of training): 151 of 208 tries show what was asked; 80 were needed. Weak: turning right 2 of 8, a punch with the named hand 2 and 3, a wave 3, sitting down 2.
+- **By eye** on three characters (knight, ranger, a free woman) with twelve requests each: walking, turning, waving, punching, sitting and dying are right, and the knight keeps its sword and shield. **A run came out as no clip at all, on all three.**
+- **Why there was no run.** The product calls it a run above 1.6 body heights a second with both feet off the floor. The studio recordings jog in a circle at about 1 m/s, and 1,668 such windows were named "runs". Only 94 windows showed a true run.
+- **The same look found more.** Many plain sentences of the product had almost no lesson ("falls down", "steps sideways to the left", "stands up from the ground"). All 1,119 windows of adult2child hold the arms out at the
+  shoulders, a fault of that source, and many walks and side steps of the open sources were loosely named. Those windows are out.
+- **New lessons**, from takes that were already on disk (CMU, ACCAD, 100STYLE): 1,041 windows of true runs from 126 takes. Most takes last one or two seconds, so a clean stride is repeated. Also starts and stops of a run, crawls, ladders,
+  sneaking, get-ups, blocks, and the hundred styles with their turns measured. Every plain sentence of the product now has between 0.7 and 13 of 1,000 lessons. Sides are checked: 70 of 134,217 windows go against their sentence.
+- **Paused** at step 8,150 (0.73 hours of training). The run resumes from there; the 75 new words start as the "unknown word" the model already knows, so nothing learned moves.
+- **A person who rests with bent arms** now gets the people's model too (`made_on_itself` in `portable.py`). Such characters went to the older model on their own skeleton, where a free woman asked to walk moved 21 cm. The test fails without the change.
+
+**25 December, 11:20: hands stood at a right angle to the forearm on every character that does not rest in a T (`articulation/retarget.py`).**
+
+- **Seen** on characters that nothing had been tried on: a free man, a wizard and a woman, rendered with the three-minute model. They walk and wave, with the hands turned in at the wrist.
+- **Why.** The body the motion is made on has no fingers, so its hand has no direction to compare with. The solver then left the hand as it was at rest and turned it with the whole arm: an arm that already hangs was lowered,
+  in the hand, a second time. A character that rests in a T, such as the ranger, shows nothing, and the ranger was the character looked at most.
+- **The step.** Such a hand takes the alignment of its forearm. Feet, toes and heads keep to the world as before. It reaches recordings and every other clip that goes through `retarget`. The test fails without it.
+- **Found on the way, open:** a character that rests with bent elbows goes to the old model on its own skeleton (`holds_its_arms`). The free woman rests so, holding nothing, and "walks forward" moved her by 21 cm in two seconds;
+  the rule passed it. On the known body she walks. To be decided with the knight's exam on the new model.
+
+**25 December, 11:00: the new model for people hears its words now, and the long run has started (`forge_motion/people.py`, plan 2E, step D2).**
+
+- **The proof** (14 actions, four tries each, a small copy of the model, three minutes on the card):
+
+  | What changed | As asked, of 56 |
+  |---|---|
+  | The words as CLIP gives them (24 December, on the processor) | 24 |
+  | Each number of CLIP's scaled, and an own table of 362 words | 39 |
+  | A learned place for each frame | 36 |
+  | **More training on the early noise levels, first sampling steps smaller** | **48** |
+  | The same model with the words pulling only after the first fifth | 50 |
+
+- **The fault.** "Sits down" and "stands up" gave the same clip for the same start noise. The 120 frames of a clip repeat one another, so whether a person goes down or up is settled while less than a
+  tenth of the clip shows through the noise. Only 2% of the training samples lay there, with the lowest weight. Now 29% do (`people.levels`). Sit down, stand up and squat went from 0, 0 and 2 of 4 to 4 of 4.
+- **A wrong explanation, named:** that the model did not know where in the clip a frame is. The learned place changed nothing beyond chance; it stays, since it costs nothing.
+- **The words pulled too hard.** With guidance 2.5 from the first step, turns came out at twice the angle of the recordings. Guidance is 2.0 now and starts at 0.2.
+- **A fault in the data.** The takes named "jogs in a circle to the left" and "to the right" go both ways round: 2,400 sentences named the wrong side. The window decides now. A check of every sentence that
+  names a side (124,265) against the measured turn or step finds none left in these recordings.
+- **The run:** 55 M parameters, 477,838 windows of 121.6 hours with one performer held out, 512 clips a step in two halves (the whole step needed more than the 22.3 GiB a run may use).
+  Compiled, it makes 3.1 steps a second in place of 1.8 at the same 370 W. Bars: 80, 125 and 150 of 208 at 20 minutes, one hour and two and a half.
+
+**24 December, 22:15: the first exam by eye, and an action goes to the body that taught it: 38 of 60 right on characters with a person's build (`body-run.json`, `body-dance.json`).**
+
+- **The exam** (plan 2E, step C): six characters of other makers and our own knight, twelve plain requests each, ten-frame boards, marked before the rules are read. Boards and marks: `for fun/Forge-models-launch-kit/exam/`.
+
+  | 72 requests | Right | So-so | Wrong | No clip |
+  |---|---|---|---|---|
+  | One RoboMoCap body for everything | 30 | 19 | 15 | 8 |
+  | Run on a Forge body, dance on an AIST++ body | **38** | 19 | 7 | 8 |
+  | The same without the cartoon figure (60) | **38** | 19 | 1 | 2 |
+
+- **Why.** Each action was taught mostly by one source: 108 of 149 runs are drawn clips, 1,247 of 1,769 dances AIST++. On the RoboMoCap body a run hunched and jerked (6 or 7 faults) and a dance was a man who gestures.
+- **No body helps** the punch, the sword strike, the turn (it ends with a raised hand) and the sit (it starts crouched, stands up and sits down): tried on two to three each. They need better lessons or a teacher (steps D and E).
+- **The cartoon figure: 0 of 12.** Its legs are a fifth of a person's.
+- The two bodies were chosen on this exam, so 38 is a development number. A new character and new requests must confirm it.
+
+**24 December, 21:35: the known body was the wrong one; on a RoboMoCap skeleton the same model walks, waves and sits like a person (`body.json` in the bundle).**
+
+- **Measured.** Each hand of a real plain walk swings by 0.18 body heights (median of the 668 it was taught with). On the Forge body chosen in the entry below, whose arms rest lowered, the model's tries swung by 0.04
+  and held the hands anywhere from 0.03 to 0.31 out from the hips (real: 0.18). On three RoboMoCap skeletons, arms straight out at rest, the four tries swung by 0.07, 0.19, 0.16 and 0.14.
+- **Why.** 14,292 of the 21,020 clips of people rest with the arms straight out. What the model learned about arms, it learned there. No rule reads the arms, so no exam showed it.
+- **The step.** The bundle holds the body people's motion is made on (`export --body`, `body.json`: a skeleton of RoboMoCap, CC BY 4.0). A bundle without one goes as before.
+- **Seen in rendered clips of a free ranger, the same requests as this evening:** the walk swings its arms, the wave is a wave with the other arm down, the punch reaches out, the sit goes down. Before: hands held
+  in front, both arms up, a soft gesture, a stoop. Six clips on two characters so far; the exam by eye (plan 2E, step C) is next.
+- **Wrong guesses, named:** that styled walks had polluted the plain one (91% of the plain walks have arms that hang and swing), and that stronger or weaker guidance would change it (1.5 and 3.0 are alike).
+- No GPU was used.
+
+**24 December, 20:50: on a character it has not seen, the model's motion looked wrong; it is now made on a body the model learned and moved over (`portable.Sampler.direct`).**
+
+- **Judged in rendered clips, not by the rules.** With the reader repaired (the entry below), the rules passed almost every request on the free characters. Rendered on the
+  characters themselves, many looked wrong: a ranger that rests in a T kept its arms spread through a walk and a wave, a mannequin "waved" bent over backwards (checked, no fault),
+  an orc walked lying down, and small cartoon figures hunched. My count of the entry below ("seven of eight moved as asked") came from the rules and from joint pictures and
+  **is withdrawn**.
+- **The cause.** The model learned its own skeletons: each went in with its own rest pose and proportions. A body with another rest pose (arms straight out, as most characters
+  have them) or other proportions gets the turns of a body it is not. The rules ask whether a foot reaches out or a hand rises, and cannot see a spread arm or a bent back.
+- **Tried and taken out again:** showing a T-pose body to the model with lowered arms. It mended the ranger's walk and broke the mannequin's wave (a body the model knows in a T)
+  and a recorded gesture.
+- **The route now, without training.** For a person's skeleton from a file the model's tries are made on one of the Forge's own bodies (`fixture_rigs()[1]`) and moved onto the
+  character by the solver that moves the recordings (`retarget_window(..., gate=False)`: its gate refused every walk for feet that slide, before the planting had run). Planting,
+  rules and the checker then judge the clip on the character, as before. A character that rests with an elbow bent by more than 40 degrees (it holds a sword up) is animated on
+  its own skeleton: moved over, a knight carried its sword across its legs. `--own-body` asks for that by hand. A Forge skeleton (.json) and every creature go as before.
+- **What looks right now, in rendered clips** (18 requests, 6 characters): the knight's sword swing, walk and turn with a wave; a ranger's run, wave, walk with a kick of the left
+  leg, jump and kneel; a mannequin's walk and wave; an orc's wave and walk. **Not right:** a plain walk with the hands held in front (the ranger), a soft punch, an awkward sit,
+  and the cartoon figures (a wave that looks seated; the walk got no clip).
+- **A limb of two bones** (the cartoon figures) gets its end at the character's real floor, read from its surface: I had given it a shin twice as long as its own.
+- **Lessons.** (1) A release is judged on other people's characters in rendered clips, by eye, before any number is quoted. (2) The checker passes a body bent over backwards:
+  it needs a rule for posture. (3) Whether the model itself should learn one common rest pose is open; this route makes it unnecessary for people for now.
+
+**24 December, 19:15: characters of other makers were refused; the skeleton reader now takes them (`forge_motion/own_skeleton.py`).**
+
+- **Found while making the first clips for the release.** T2 was tried as a newcomer would, on files it had never seen: four of the first five were refused before any
+  motion was made, among them the Forge's own knight. Of 232 free human characters of one maker (Gobkit, CC0), none was read.
+- **Three causes.** The reader knew bones by their names only. The Forge's rig names bones after joints, so its upper arm is a "shoulder" and its thigh a "hip". Generated
+  rigs give bones random names ("zv5gzc"). Game rigs keep bones beside the tree: a foot or a paw that the rig places by hand, the target of a leg, the pole of a knee.
+- **The reader now.** A part that the names leave open is read from where the bone hangs (the bone above a forearm is the upper arm). Where the names say too little, a
+  person is read from the shape of the tree: the two lowest ends that mirror each other are the legs, the widest pair above them the arms, and what rises between them the
+  head; left is where a glTF file has it. A foot beside its leg is seen as the leg's last bone and written back where the file has it. A bone that only steers is left alone.
+  A limb of two bones gets an end that only the model sees. Read now: **224 of the 232**, the knight, an orc and twelve animals with paws beside the tree.
+- **What comes out, judged from pictures** (three requests each: walk, punch, wave). People: seven of eight characters of four makers moved as asked. The eighth, an orc whose
+  arms reach the floor, walked lying down, and its check passed. Animals, twelve tries: three looked right (the fox, the horse and the dragon of the Mesh2Motion library,
+  whose kinds the model learned), two birds got no clip, and seven were wrong (animals of Quaternius and Gobkit). **The creature numbers of this log were measured on the
+  project's own skeletons and do not carry over to other makers' animals.**
+- Not solved: animals of other makers, bodies far from a person's proportions, and a check that can tell a walk lying down from a walk.
+
+**24 December, 14:00: the new run missed its bar, and T2 now takes real recordings along for what it does not show (`forge_motion/recordings.py`).**
+
+- **The run `t2-events-0` is not released.** 50,000 steps on the windows cut around the movement, as delivered, all 3,628 clips: people 75.6% of single tries (`t2-core-0` 77.3%), creatures 73.8% (71.5%), the
+  weak actions 44.6% (49.4%; the bar asked for 8 points more). Kick -21 points, jog -18, punch -11. The new clips were about 20% of the draws, and the model became calmer everywhere. `t2-core-0` stays the release;
+  the held jobs stay held. Two models together would answer 270 of 280 requests instead of 266, at twice the size: not worth it.
+- **What the model does not show.** Of 294 sentences it was taught about people it shows 85 so that a judge of real clips recognises them: 58% of the plain ones, 17% of those with a detail (which kick, which side, what is
+  carried). An earlier entry says that the picker finds the right sentence for 92 of 96 requests. That is the sentence that is asked, not the motion that comes out.
+- **Stronger guidance is no way out.** Scale 3, 8 and 15: detail shown 17, 26, 28%; action right 86, 75, 72%; tries with a fault 4, 8, 19%.
+- **So a bundle carries recordings.** 601 clips for 202 sentences, 9.7 MB, only from sources that may be handed on as data (CMU is left out), each with its credit. A detail is taken from them, a plain action from the
+  model, and a recording also stands in where no try is clean. `--no-recordings` is the model alone. On six bodies that chose nothing 1,191 of 1,212 come out without a fault, 0.2 s each.
+- **Every recording was looked at, and about one in seven was wrong** although all numbers were in order: a salute that ends with a straight raised arm, "lies down on the front" on the back (8 of 8 in the data), a plain
+  "runs forward" that was a ninja run, an axe held in both hands that never meet. They are named with their reasons in `resources/training/recordings-refused.json`. A nod and a shake of the head do not show in a picture of joints: two sentences were almost
+  thrown out for that.
+- **Foot planting dragged feet** (`articulation/ik.py`, so the model, the recordings and the app). Slow steps are low and slow all through and read as one contact; the foot was held in one place while the body walked on.
+  The farthest a foot was pulled in a try of a person, in body heights: 90% of tries 0.28 before, 0.12 now. A walk that travels had its first and last contact locked together, which stretched both legs at its ends; 47 of
+  13,721 training walks carry this (45 drawn ones, 18 of them the limp) and were **not** rebuilt.
+- **Dancers' feet pointed backwards** (`untwist.limbs_turned_back`). The dance source has no ankles. The leg was turned back this morning and the foot was not, and planting then ran into the ankle's limit: on a new body 0 of 8 dances
+  without a fault, now 7 of 8. No score showed it, because dance has no rule. The dance windows of `cache-told` hold such feet: **rebuild them before any new training.**
+- **A body that hangs in the air** for longer than a jump is a fault now, and is let down.
+- **The picker.** A plain push comes from behind, "hard" only when it is said, and "on the back" is no longer read as a side. The reader names the action of 305 of the 322 sealed sentences (people 103 of 108, creatures 202 of
+  214); the 9B names 292. The set has been read several times by now, and one rule was changed after a look at its misses, so this is no longer an untouched number.
+- **What a user gets** (`t2-core-0` alone, the same 3,628 clips, today's code):
+
+  | | Answered | Answered without a fault | Single tries |
+  |---|---|---|---|
+  | People | 272 of 280 | **266 of 280** | 1,730 of 2,240 |
+  | Creatures | 176 of 202 | **174 of 202** | 1,026 of 1,388 |
+
+  268 requests written by the 9B for details: the action right in 255, exactly the asked detail in 193. A request takes 6 to 32 s on the processor.
+- **Still weak:** birds (37 of 51), turns, falls, long details in unusual words, and an untaught action that comes back as the nearest one ("does a backflip" as a turn, without the note; the note misses 5 of 19).
+- GPU time today: 1.57 h.
+
+**24 December, 11:35: every clip trembled, and that is gone; the foot planting threw knees over (`forge_motion/calm.py`, `articulation/ik.py`).**
+
+- **The fault.** Each sample carries the same small noise at every frame in every joint. In the clips as delivered the hands, the feet and the head of a person of 1.75 m buzzed by 2 to 4 mm
+  a frame; in recordings by 0.2 to 0.3. The smoothing (`movement.settle`) has one strength for a whole clip and stops at the limits of real clips, which the wildest recordings set (381 for
+  any action without a limit of its own; a person lying asleep measured 212, a recording of it 0). So it left most clips as they were.
+- **The step.** Each joint is averaged over the widest window that still agrees with every narrower one within the clip's own noise: half a second at rest, nothing in a strike. The noise is
+  read from the fourth difference, which no body movement reaches. Typical buzz: lying 3.7 to 0.9 mm, sitting 3.4 to 1.0, hit reactions 2.1 to 0.5, gestures 1.7 to 0.45, standing 0.84 to 0.30. The fastest
+  joint keeps its speed (3.75 and 3.80 m/s), no passing clip of 280 lost its rule and three hits won theirs.
+- **Thrown knees.** With the buzz gone, one-frame jumps stood out that it had hidden, and they came from our own foot planting: where the model bends a knee past the short side of its limits (-36
+  degrees where 0 to 150 are allowed) the solver insisted on the limits and threw it over, 60 to 165 degrees in the frame the plant took hold. It now solves such a frame on the side it is posed on: jumps
+  made by planting 7 to 2 of 440 clips. A leg that is stored half a turn round for the whole clip is turned back before (`limbs_turned_back`, until now used on training data only): 11 to 3 of 440.
+- **Creatures were called shaking when they were not.** Their limits for calm actions came from drawn curves (a standing bird 0.2; a real person standing 71). They are never below the latter now.
+- **What a user gets, the same model and the same 3,628 clips:**
+
+  | | Before today | With the floor step | With this |
+  |---|---|---|---|
+  | People: requests with a clip that shows the action and has no fault | 255 of 280 | 266 | **266** |
+  | People: single tries that show the action | 1,731 of 2,240 | 1,736 | **1,752** |
+  | Creatures: requests with such a clip | not measured | 132 of 202 | **175** |
+  | Creatures: single tries that show the action | 992 of 1,388 | 993 | **1,014** |
+
+  Most of the creatures' step from 132 to 175 is the corrected limit, not the motion.
+
+**24 December, 11:00: nothing of a body goes through the floor any more (`forge_motion/floor.py`), and one route for every request.**
+
+- **The fault.** Of the release's 1,320 exam clips of people, as delivered, 278 had the toes and 240 the body more than 3% of the height under the floor for longer than a twentieth of the
+  clip (crouches, sitters and bodies lying down). The exam never asked for the floor, so its scores did not show it.
+- **The step.** A foot is tilted about its own side-to-side axis until its toes lie on the floor, and a body that sinks together with its feet is lifted; both come and go over a quarter of
+  a second. After it: toes 37 clips, body 59, clips with any fault **153 instead of 220**, rule passes 648 instead of 644 of 840. 16 ms a clip. Feet that slide rose from 19 to 28 clips (five of
+  the new ones are jogs).
+- **What is not lifted.** Hips or limbs more than 0.15 heights under the floor *and* under their own feet are a broken pose. Ten "falls" of the release had passed their rule that way. A first
+  version lifted them too and looked better in the numbers (109 clips with a fault) because it hid them.
+- **The checker had missed half of those.** It measured a person's floor from the feet, which sank along: 54 of 109 clips with the body 0.15 heights and more under the floor were not named. It now
+  never puts the ground lower than the floor of the rest pose; none of 900 real clips goes 0.05 under that. The "before" number above counts with the new rule (149 with the old one).
+- **Creatures too.** 441 of their 924 clips went under the floor: every spider stood a little too deep, and snakes and spiders slept a third of their length under it. Lifted as a whole: **38 left**,
+  rule passes 474 instead of 473 of 684. The pictures also show what a lift cannot repair: a dragon that "sits" or "lies" comes down out of the air and stays standing.
+- **One route.** `--action salute` asked the model with a plain sentence and took the first clip that passed; it now goes the way of the plain words (closest taught sentence, checker, recordings).
+  `--seed` counts there too. On a processor the tries end at the first clip without a fault: "The soldier salutes, then takes a knee" takes 35 s instead of 146.
+- **The app had stayed behind.** Its motion stage asked requests in the plain sentence only, and its four standard clips (idle, walk, attack, death) took the first try that passed. Both now go the
+  way of the bundle's own command (`studio_motion`): the closest taught sentence, and the cleanest of up to eight tries.
+- The bar for the run in training is read with the code before this step (7780f33), so that "as delivered" means the same for both models.
+
+**24 December, 10:45: the product threw away what it was asked for. Fixed in code, without training (`forge_motion/said.py`).**
+
+- **Lost clips.** Asked in everyday words, a bundle made nothing for a nod, a throw, a dodge or a block: `direct.candidates` kept a clip of the model only when a rule had passed it, and
+  eleven actions have no rule (gesture, throw, dodge, block, cast, pick up, stand up, bow, dance, climb, roar). Named with `--action` the same clips were handed over. They are now
+  offered as "not checked", behind any source that is known to show the action.
+- **Lost words.** The model is taught 227 sentences about people (14 windows or more each), and the product asked for every action with one of them. The words of a step now pick the closest
+  sentence of its action (public MiniLM encoder; the side, the thing in the hand and the count may not differ). Right sentence, the action given: **92 of 96** requests written before the
+  rules existed, the plain sentence 18 of 96; 84 of 87 on the set they were built on.
+- **A second opinion for the reader.** How close a request comes to each action's taught sentences now counts beside the small reader's score: 86 of 96 actions instead of 77, 101 of the 108
+  sealed sentences about people instead of 100, joined requests for two actions read exactly 228 instead of 220 of 293. The weight (10) was set where the development sentences are flat, 8 to 20.
+  **From the plain request to the sentence asked: 162 of 183** (81 of 87 and 81 of 96; both sets were seen by the end of this step, so a fresh one is owed).
+- **A rule that cannot read a sentence no longer judges it.** A bundle's `taught.json` holds the share of each sentence's own recordings that pass the action's rule: 0 to 17% for the pushes and
+  staggers, 42% for a jump with a running start. Under half, the clip is handed over unchecked.
+- **A game character's root bone stays on the floor.** Most game skeletons hang the hips under a bone on the floor that marks where the character stands. A clip has no place of its own for
+  the hips, so that bone went down with them: in the first file made after the fixes above (a salute, then a knee) it sank 0.67 m into the ground, and the checker called it a fault. In a GLB it now
+  only travels and turns, and the hips carry the height and the tilt (`own_skeleton.root_on_the_floor`); every body joint is where it was. Files made that way are also read whole now: a still root
+  with moving hips lost its height. A BVH still moves the root bone, because programs disagree on what a joint's own position means there.
+- Not shown yet: that the model does what the sentence says. `t2mf-p5/said/detail_judge.py` learns from real windows which sentence of its action a clip shows (87% right on 1,230 unseen
+  windows, up to 25 sentences an action); both models are asked for all of them after the run.
+
+**24 December, 09:45: T1 told nothing passes 22 of 22 characters and now looks at every character; T2's run goes on after the second look.**
+
+- **T1 without any names** (`teacher/no_brief.py`, the product's own finder at f15113d, 77 seconds at most a character): **22 of 22**, the twelve of the deciding test and every
+  fourth earlier one, chosen by that rule before the run. 95 to 100% of what they hold is marked, at most 2.3% of the body. The empty-handed one stays empty. With the names of
+  their briefs 11 of the twelve had passed. The listing was built after the twelfth (a scepter nobody asked for) had been seen, so the twelve are not a fresh test of it; the names it
+  gives are rough (dagger, sword; mace, axe) and change nothing in the marking.
+- **In Studio** (1a1b4ef) the finder is now also asked where the brief names nothing: on empty hands that is one question to the vision model. Nothing is guessed on such a character,
+  also where the finder cannot run. Tested with a stand-in for the finder, not live. Suite and demo pass.
+- **T2, the second look:** 83 of 192 = **43.2%** (line 36.1%), so `t2-events-0` goes on from step 10,153. Kick 18 of 32 (5 with the old sentence), crouch 26, sit 25, strike 12, lie 2,
+  **hits 0 of 32**.
+- **Why no hits, checked on the processor.** Not the sentence codes (stored and fresh ones match), not the frequency (3.2% of the draws, more than jumps), not the rule (real flinches pass
+  100%, standing, walking and waving 0%, on 220 windows each), not the skeleton (0 of 24 on skeletons it was taught them on). A flinch is a push of a tenth of a second: handed a real one with
+  a fifth of noise the model keeps 73% of the head's jolt, at half noise 42 to 47%. `t2-core-0` learned its hits late (2 of 32 at 10,000 steps, 15 of 96 at the end), so the end of the run decides.
+- Fixed: 15 of the 600 laid-over hits kept a persona's sentence of the standing clip (532b426; the running cache still has them).
+
+**24 December, 01:00: T2's new run misses its gate at 10,000 steps; T1 finds held things without being told, 6 of 6 so far. Stopped for the night.**
+
+- **`t2-events-0` at 10,000 steps** (cache-moves, 00:15 to 00:48, 33 minutes), against `t2-core-0` at the same step, two people, the same sentences, 32 tries an action:
+
+  | | six weak actions | hit | kick | lie | crouch | strike | sit | five strong actions |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `t2-core-0` | 54 of 192 (28.1%) | 2 | 0 | 6 | 16 | 14 | 16 | 138 of 160 (86.2%) |
+  | `t2-events-0` | 65 of 192 (33.9%) | 0 | 5 | 4 | 24 | 7 | 25 | 135 of 160 (84.4%) |
+
+  The gate asked for 36.1% on the weak ones. **Missed; the run is stopped at its checkpoint.** Crouch, sit and kick rose, the strike halved.
+- **A fault of the gate, found afterwards.** It asked the old captions ("A person is hit and flinches.", "A person kicks."). In the new cache these stand as second wordings over windows
+  of every direction and both feet, so they are as ambiguous as before, and the model answers the first with almost no movement (median jolt 0.05 to 0.14 body heights a
+  second). The sentences that name the side, which the new windows were made for, were not asked.
+- **Next, two minutes of GPU:** the same checkpoint asked with sentences that name the side. The rule was written before sampling (`rules2/events-bar.md`): the same 36.1%, or the run ends here
+  and `t2-core-0` stays. It is a second chance after a failed test, and is reported as one.
+- **T1 without a brief** (`teacher/no_brief.py`): the first six of 22 characters pass, 98 to 100% of what they hold found and 0.1 to 2.3% of the body taken. One of them is t1t-48,
+  the one miss of 23 December: his scepter, which the brief did not name, is found now. The other 16 follow.
+- GPU since 23:00 on 23 December: 2.1 hours. No second over 450 W on average, 67 C at most.
+
+**24 December, 00:35: new training windows for T2, a new reader, and T1 looks for what nobody named. The T2 run is under way.**
+
+- **Why a new run.** T2's weak actions share one cause: a sentence such as "a person kicks" fits movements with either leg, begun at any moment, and the model
+  answers with their average. The windows of one-shot movements are now cut around the movement itself, and the caption names the limb or the side (4cca430).
+  Dancers' legs that were stored half a turn round are put right, and 600 flinches are laid over standing people.
+- **Karate (CC0, 37 athletes, figshare).** Kicks, reverse punches and blocks from marker trajectories: 4.9% of the draws (bb55063). The calibration pose with both
+  arms out stood at the ends of about one window in ten of the first cut; a wider rule takes it out (0.2% left). In pictures the kicks, blocks and punches read well.
+- **The cache** (`cache-moves`, 33,950 training clips): no bad file. Share that passes the exam's own rule: kick 97 to 100%, crouch and sit 100%, strike 95%, karate punch 88%,
+  lie 77%. The 904 "staggers" windows fail the hit rule, as they are not hits.
+- **The bar and the gate were written before the run** (`rules2/events-bar.md`). At 10,000 steps the six weak actions must stand at least 8 points above `t2-core-0` at the
+  same step (28.1%), and five strong ones may lose at most 5 points (86.2%). Otherwise the run stops there.
+- **The reader is trained end to end** (`reader_fit`, 9754905). The 9B wrote sentences for every action in twelve voices and read each one back without being told what it was
+  written for; the 25,670 it named the same are learned with the captions. Three public encoders, two seeds; all-mpnet-base-v2 was chosen on 164 development sentences.
+  On 322 sentences that an independent writer made and that were sealed on 23 December, before the reader was trained (people 108, creatures 214):
+
+  | Reader | asked action named | only that action | people | creatures |
+  | --- | --- | --- | --- | --- |
+  | in the bundle until now (head on MiniLM) | 238 (74%) | 119 (37%) | 69 | 169 |
+  | new, first reading | 298 (93%) | 199 (62%) | 102 | 196 |
+  | **new, after the change to the comma rule** | **293 (91%)** | **258 (80%)** | 100 | 193 |
+
+  The set was read twice: after the first reading the rule that cuts a request at commas was changed, on other sentences (22ca9ec). A later change keeps a walk on the spot
+  that the reader is sure of (14e6ed7); it was made after seeing that about ten of the 29 misses were of that kind, and the set was not read again. A third set is needed for a
+  number that no choice has touched. The encoder adds 210 MB to the bundle.
+- **T1 lists what a character holds** (af2705b). On 49 characters the vision model listed all 54 held things and one that was not there (a sword beside a longbow); four empty-handed
+  characters stayed empty. The names are rough (a dagger is a sword, a mace an axe). The test without any names, on 22 characters, follows the T2 run.
+- **Failures on the way.** A reader fit stopped because transformers 5 asks its server for replacement routines at every change between training and use; this is off by default now
+  (f15113d). The new cache's rights record did not name the karate source; fixed in the code and in the cache (31cafc4).
+
+**23 December, 22:50: the last GPU checks, and a final pass on the processor. The owner's 5 GPU hours are used (4.99).**
+
+- **Confirmation, once, on the 50 reserved sentences** (`t2-core-0`, the bundle's small reader, eight tries, as delivered; `confirm-note.md` was written first).
+  In new wording: people 52 of 72 requests answered (50 within three tries), creatures 24 of 32. In the wording T2 was taught: 36 of 36 and 16 of 16.
+  **Every miss is a misread sentence.** The reader named the asked action in 52 of the 72 and in 24 of the 32, and every one of those 76 requests got a passing
+  clip. Misread: "Crumple to the floor" (as getting up), "The soldier does an about-face" (a thrust), "Rotate your whole body to look back where you came from"
+  (walking backward), two wordings of walking on the spot (walking forward), and eight creature sentences. The plan's line of 90% is not met in new wording, and
+  the reader is what misses it.
+- **The product's reader on the same sentences** (the 9B through Ollama, on the processor, a measurement of what exists): it names the action in 15 of the 18
+  people's sentences (the small reader 13) and in **32 of the 32 creatures'** (24). `forge-motion sample --reader-model qwen3.5:9b` now reads with it.
+- **Open requests through the product** (67 written without the action list, the 9B reading): a taught action in everyday words read right 17 of 23, with a way 12
+  of 15, two things at once 9 of 10. **An action nobody taught: 0 of 19 answered "not known", and 14 came back as a clean clip of another action.** The reader
+  trained on 21 December with a class for untaught actions marks 14 of the 19, 5 of 48 taught requests and none of 75 taught test sentences. It goes into the bundle
+  as a second reader that only tells the person; the action is chosen as before, so the confirmation above still describes what ships (7554d6c). Tried on the
+  rebuilt bundle: "She does a cartwheel." is noted as not taught, and the failure says how it was read.
+- **The leg solver changes only the bend** (7e4eb3e): a knee turned off its hinge keeps that turn through a plant. Creatures' delivered clips without a measured fault
+  231 to 242 of 330 (a limb held dead still 16 to 0), people's 1,130 to 1,132; no pass lost; suite and demo pass.
+- **T1 in the product.** The product's own finder (`held_item_finder.py`) on four of the fresh characters: 4 of 4 pass with the study's key. **One character made live**
+  with the finder on (`live-strike-1`, a knight with longsword and round shield, D0 to D9): both found (6 of 8 views each, agreement 0.93 and 0.91), no fall-back,
+  and in the attack's key poses the sword and the shield stay whole. Seen in the pictures; their rigidity in the strike was not measured.
+- **Found and not solved: the dance source stores its limbs half a turn round.** 336 of 341 sampled dance training windows have a knee or an elbow bent the wrong way
+  about its hinge (every joint is where it should be, so no picture shows it; the skin is wrung). T2 learned it: 36 of 48 dance samples, and those are the clips in
+  which the foot planting throws a knee. Turning such a limb back is exact (no joint moves, `t2mf-p5/rules2/wrong_bends.py`), but where the limb straightens it leaves a
+  jump of the turn (238 of the sampled windows), and delivered clips got worse with it (1,130 to 1,091 without a fault). It is not in the product. What is missing is
+  carrying the turn across the straight stretches; then the data is rebuilt and T2 trained on it.
+- **Power on the last jobs** (18:58 to 19:43): 60 C at most, 33 seconds over 380 W, one of them at 497 W (the mesh extraction). The guard stopped nothing.
+
+**23 December, 18:30: T1's finder passes its deciding test, 11 of 12, and is on by default.**
+
+- **The rule** was written before any of the twelve characters existed: 90% of every held item found, at most 3% of the body taken, ten of twelve must pass. The
+  method was fixed before they were made. The answer key was marked by hand on the geometry (shaded pictures, thin slices through each shield) and hashed
+  before the finder ran; the key of t1t-48, made last, was drawn before its answer was opened.
+- **The result: 11 of 12.** Five with a weapon and a shield (sword and kite shield, trident and round shield, hammer and square shield, spear and shield, sword and
+  small round shield), a curved dagger, a hunting knife, an axe the brief called a mace, a club, a lance and a stone mace: 97 to 100% of the items found, 0 to 2.2%
+  of the body taken. **The miss, t1t-48**: his brief names a tower shield, and the generator drew a scepter as well. The shield is found; the scepter is
+  not asked for, and the rule counts every held thing (71%). Items a brief does not name are the finder's known gap.
+- Four of the twelve were scored on the mesh as generated, because its cleanup refused it (loose pieces). t1t-54 was run twice: the model server answered 500 in the
+  middle of the first run. The finder now asks once more after a server error.
+- **`held_items = "finder"` is the default** (8cc7ee6). Without the segmenter's weights, the vision model or the motion environment the guess is used and the run says
+  so. `scipy`, which the finder needs, was missing from the `motion` extra and is there now (4b41a79).
+- **The release bundle of T2** was exported from `t2-core-0` with the small reader and used from outside: a free 66-bone character it was not made for kicked, walked
+  slowly, and turned and waved, on the processor, 2.5 to 4 minutes a request on a busy PC. The checker found no fault in the kick and the walk, and the pictures show
+  them. The rights of all 27,185 training clips allow commercial use; 70 credit lines are written from them.
+
+**23 December, 18:10: the run on cleaned data does not take the release; eight tries answer 97% of people's requests.**
+
+- **`t2-clean-0`** (cache-clean, otherwise the recipe of `t2-core-0`, 14:47 to 16:46, 2.0 hours, validation loss 0.109). On the 530 requests that its exam and
+  `t2-core-0`'s share, three tries each, same delivery and checker: people 623 passing tries against 609 of 780, without a fault 571 against 556; **requests
+  answered 234 against 238 of 260**; creatures 195 against 199 of 264. Dance samples with a thrown joint or a leap fell from 43 to 18 of 48; kick 22 to 32 and
+  jog 34 to 40 of 48; a hit reaction fell from 5 to 0 of 36, a thrust from 34 to 27 of 36. The bar written before the run allowed two lost requests; four
+  are lost. **`t2-core-0` stays the release.**
+- **The gate at 10,000 steps was not read.** The session that was to read it was suspended from 14:36 to 17:08, so 1.5 hours ran without the check.
+- **`t2-core-0` on five new seeds** (4 to 8, never used while delivery was repaired): people 1,087 of 1,400 tries pass (78%; 77% on seeds 1 to 3), 1,873 of
+  2,200 clips have no fault (85%; 86%). The repairs of the day hold on clips nobody had looked at.
+- **What more tries are worth**: people's requests answered 254 of 280 in three tries and **272 in eight**; by a try without a fault 234 and 255. Creatures
+  77 and 78 of 88: their misses are actions the model does not do. The product's typed requests took eight tries already; the stand-alone commands do now.
+- **Creatures' own exam of `t2-core-0`** (three bodies a family, twelve tries an action): 147 of 171 requests, 472 of 684 tries (69%).
+- `open-requests-9b` failed at 17:45 because the study's snapshot lacked the library's exports; they were copied and it is queued again.
+
+**23 December, 14:35: the owner gives 5 more GPU hours ("do whatever is needed, get more data if needed"); three more delivery faults repaired; a run on cleaned data is queued.**
+
+- **The guard's stop was lifted by the owner at 13:56** and the new character maker ran: pictures for twelve characters in 9 minutes, then ComfyUI closed, then
+  the meshes at 3 to 4 minutes each. Windows never had under 12.2 GiB free (0.9 before). The 3D generator's sampling held 338 to 378 W. **Not held**: the local
+  9B judge (Ollama, not under the hook) reaches about 445 W for a second or two at each call, and the mesh extraction after the sampling, which runs outside
+  PyTorch, one to two seconds at up to 530 W for each character.
+- **Delivery, three more repairs, all found by reading the saved clips again** (`t2-core-0`, 1,320 people's clips; pictures in `t2mf-p5/rules2/look23`):
+  - **A jog was turned round.** `align_travel` reads the facing from the first second; a body that turns in it had its whole path turned by up to 180 degrees.
+    The jog passed 34 of 48 tries as sampled and 23 as delivered (another model: 29 and 20). Every walk that gains from the turn asks for under 25 degrees, so
+    that is now the most a path is turned (35697ec). Jog 34, walk 48 of 48.
+  - **A joint thrown in one frame** is carried to its new pose over six frames before the feet are planted (`untwist.without_cuts`, fc42b1f): clips with one
+    99 to 47, with a leap 36 to 26, no pass lost. The 47 left are made by the foot planting on a knee the sample has twisted (dance); a solver change that
+    keeps the knee's twist was tried, changed nothing and was taken out again.
+  - **The checker asked a flying bird for the floor** (17 of 18 dive and flap clips flagged): not asked of an action in the air or the water when it is named,
+    and the pick among tries names the action (7699b6c). Named, the checker also holds a clip to its own action's band for shake and slide.
+  - `t2-core-0` under the final delivery: **people 644 of 840 tries pass, 577 without a fault, 254 of 280 requests have a passing try and 234 one without a
+    fault; 1,130 of the 1,320 people's clips have no fault (964 this morning). Creatures 199 of 264, 134 without a fault, 77 and 60 of 88 requests.**
+- **The training data carries the same faults** (`rules2/datacheck.py`, the checker over all 34,727 windows of `cache-steady`): a joint thrown in one frame in
+  756 people's windows (two mocap sources 623 of them), a leap in 104, and a leap in 309 creature windows, 192 of them from our own generator, which plants
+  feet with the function repaired today. **`cache-clean`** (`clean_cache.py`, 0d4d6e0) leaves 784 of 27,044 training windows out and changes nothing else.
+- **`t2-clean-0` is queued**: the release recipe and code of `t2-core-0`, seed 0, 40,000 steps, on `cache-clean`. Bar written first (`t2mf-p5/clean-bar.md`):
+  a gate at 10,000 steps beside `t2-core-0`'s own 10,000-step checkpoint on 84 requests, then at the end more passing tries without a fault than 577 + 134 = 711
+  (a tie within 8), with at least 252 people's requests and 191 creature tries. Its exam runs with eight seeds, so the same clips also say what eight tries a
+  request are worth.
+- **No game-action data was added.** The hand-made clips T2 trains on are the free library that exists on disk; the surveyed sets with fights and reactions
+  need an answer on their terms first (BONES-SEED, AnimationGPT) or a reader that is not written. A new reader is not rushed into a two-hour run.
+- **Product fix**: a brief with only a shield failed at D0 every time; the local model says "left hand" for a strapped shield and the code refused its own
+  contract. A shield goes on the forearm in code now (034754c).
+- **T1's maker, two faults of the new script**: one call makes one attempt, so pictures the judge sent back were not tried again (t1t-51, t1t-53), and a call
+  that follows a 3D stage spends about 10 s before the next stage, more than the second it was given, so every cleanup stopped. Both repaired; a second pass
+  (`t1-make-fresh-d3`) finishes the meshes.
+
+**23 December, 14:00: the release run is done; an end-to-end pass finds two defects in the foot planting that every delivered clip went through, and the second fine-tune is dropped.**
+
+- **`t2-core-0` finished** at 11:02 (40,000 steps, validation loss 0.108). Coverage exam `coverage-v2`, rules 2026-12-22, as delivered: people 253 of 280
+  requests and 630 of 840 single tries, creatures 197 of 264 tries (the reference `t2-falls-0`: 248 of 276, 588 of 828, 188). On the 792 tries both were asked:
+  604 against 572 (66 better, 40 worse, p = 0.015). By skeleton: the product's 164 of 210 tries, the 65-bone mannequin 148 (it was 54% of tries before the core
+  body). The product's own four clips: idle, walk and attack answered 72 of 72 each, **death 20 of 72** (the reference 33): the library's death clip serves it.
+- **Limb flips** (`untwist.py`, `cache-steady`): 1,771 of 27,185 training windows had a limb that flips about its own length, 1,032 of AIST++'s 1,247; repaired
+  to 458 of 27,044. `t2-steady-ft` (8,000 steps from `t2-core-0` on the repaired data): people 248 of 280 and 637 of 840, creatures 203; raw clips with a flip,
+  dance 41 to 26 of 48 and all others 77 to 53. Its written bar (10 and 40) was not met.
+- **End-to-end pass, asked by the owner** (results, model, inputs, data, tests; section 2D of the plan). What it found:
+  - **No test saw a limb that is somewhere else in the next frame.** A joint that moves a tenth of the body's height against the hips in one frame, four times
+    more than in the frames beside it: 10 of 3,000 real windows, 77 of `t2-core-0`'s 1,320 people's samples, **302 after the foot planting** and 105 as delivered.
+  - **The foot planting made them** (`ik.plant_contacts`, product code). A low, slow swing reads as contact, so a walk came out as two plants one frame apart
+    with a stride between their lock points, and the foot crossed it in that frame. The solver also kept the bend of its last plant, which can be the other way to
+    fold the leg. Fixed (6e2b93d): a plant gives up the frames whose release does not fit into the swing beside it, a new plant starts from the posed leg, and
+    while a plant eases the bend goes over to the animation's.
+  - **The planting pulled bent legs dead straight**: in 175 of the 1,320 delivered clips a knee the model had bent 10 to 40 degrees sat at its limit for half a
+    second to two (the checker's "stops dead"; none in the samples). A lock point is as low as the foot ever is and the body moves on above it. Fixed: a plant may
+    stretch the leg as far as the animation does, beyond that softly, never to the last hundredth.
+  - After both: delivered people's clips **without any measured fault 964 to 1,109 of 1,320** (creatures 244 to 258 of 330), leaps 105 to 36, straight held legs
+    175 to 2. The exam's verdicts did not move (people 632 of 840 and 253 of 280, creatures 199) and the feet still do not slide (median 0.32 as sampled, 0.03
+    as delivered). Four regression tests, each shown to fail without its part.
+  - **What is left in delivered people's clips**: a body part under the floor in 106 (crawl 27, fall 22, sit 12, get up 11: the model's own), a joint thrown in
+    one frame in 99 (dance 42 of 48: learned from the flips in the dance data), a leap in 36.
+  - **The pick among tries reads the checker now** (`check.soundest` as `animate`'s judge on the GPU; a processor keeps the first passing try). A request has a
+    passing try in 253 of 280 cases and a passing try without a fault in 232; the first passing try had a fault in about one request in eight. This is the job
+    T3 was trained for and did not do.
+  - **The fine-tune does not change what is delivered**: passing tries without a fault 560 of 840 for `t2-core-0` and 557 for `t2-steady-ft`, requests 232 and 230,
+    creatures 141 and 144 tries. **`t2-steady-ft2` is taken out of the queue (38 GPU minutes) and `t2-core-0` is the release.** The bar of 11:49 would have run it;
+    it was written on raw flips, before delivered clips had been read by the checker.
+  - **The exam rules hold on real clips** (kick 90%, jog 90%, crouch 92%, lie 98%, turn 80%, hit reaction 82% of 40 real windows each), so T2's weak actions are
+    the model's: hit reaction 5 of 36 tries, kick 22 of 48, jog 23 of 48, turn 23 of 48, lie 11 of 24. **The game actions are thin in the data**: hit reaction 11
+    performances, die 14, block 7, shoot 4, cast 9, dodge 10, all hand-made game clips; walks, jumps and dances have 400 to 2,100.
+- **Power and memory, three faults of mine, found by watching** (`gpu-safety`, not in this repository):
+  - The character maker ran outside the power ceiling at 12:50: **528 W over a second, 623 W at an instant.** ComfyUI asks where torch is before it imports it,
+    and the hook left at that question; the workers in WSL never got the marker. Paused at 12:56, both fixed with a test, checked on a dry start of each.
+  - Under the ceiling ComfyUI then rested for its idle time (105 s in five minutes, a picture 14 s in place of 2). Fixed with a test: a rest is sized from the
+    last second at most. Measured: mean 154 to 260 W, one second at 451 W while the first model loaded, 399 W at most after it.
+  - **The guard stopped GPU work at 13:16: Windows had 0.9 GiB of memory free.** The 3D generator in WSL takes about 31 GiB with its page cache while ComfyUI
+    keeps about 13; it was the first time that worker ran under the guard. The same dip is in the guard's log of 20, 21 and 22 December (0.1, 0.2 and 1.2 GiB),
+    unseen. The maker now makes every character's pictures first, closes ComfyUI, then makes the meshes, one stage a call, drops WSL's cache under 14 GiB free
+    and stops after the cleaned mesh (a character went on to its paint before, which no test read). The stop is the owner's to lift.
+- **T1**: the grown look passes 34 of the 37 characters already seen, with the ask by kind 35 (31 before; none lost). Twelve fresh characters decide (10 of 12).
+  Two findings on the way: a brief with the shield on the left arm fails at D0 every time ("Qwen violated the explicit left-shield contract"), and the test
+  characters are made as static models (no rig), which the test does not need.
+- **T3**: its test on faults nobody made for it failed (bar 70% found at 5% false alarms; best 31% of misfits, 32% of frozen limbs, 74% of shaking). Not released
+  as a judge. `forge-motion check` measures instead: frozen 90%, shaking 58%, misfit 12%, and now leaps.
+- **GPU**: 26.7 hours used. Left: twelve T1 characters and their test (about 1.2), the release checks of `t2-core-0` (creatures, open requests, ways, picture
+  judge, confirmation; about 1), one live character (0.2).
+
+**22 December, 18:35: the release run of T2 is paused at step 27,995 of 40,000 by the owner; the tools a stranger needs are built.**
+
+- **`t2-core-0`** (cache-core, the reference recipe, seed 0, code cb1c81b): 17:05 to 18:30, 0.17 s a step, saved at 27,995. Validation loss 0.158 at 10,000 and
+  0.132 at 20,000 (on data without fingers, so not to be compared with the reference's 0.167 and 0.139). About 35 minutes are left. Resume with
+  `m4-queue/p5_start.cmd`; its exams, T3's test and T1's shield test follow by themselves.
+- **Power, measured**: training 350 to 357 W on average and no second above 375 W; sampling no second above 382 W. Inside a compiled training step, a tenth of a
+  second long, the instant reading still reaches 505 to 556 W. The ceiling is 380 W. The game watch has not met a real game yet.
+- **T2 is sampled in 28 network passes in place of 80** (`t2mf-p5/sampler/bench.py`, 198 tries, bodies like the product's; limits written first): 16 steps that begin
+  three times finer, guided to half way, pass 147 tries where 40 even steps pass 149 and 150, and cost 40 J a clip in place of 115. 20 even steps pass 132. Not yet
+  tried on creatures. Several samplers were compared on the same tries, so the 147 is slightly favoured.
+- **A person's own character** (`forge-motion sample --rig my.glb --prompt "..." --out animated.glb`): GLB, glTF and BVH in; the same GLB with one more animation, a
+  BVH or the arrays out; the small reader inside the bundle; no OpenAI `clip` package needed (the same weights through transformers agree exactly). Tried on the
+  processor with a 66-bone character and "She turns around and waves.": both actions made and checked. An independent player in the tests reads the file back.
+- **T3 as a tool** (`forge-motion judge`): written, its tests pass, not yet run with a real model on a real file. Its test on faults nobody made for it is queued
+  (`t3-use/real_faults.py`: a pose carried to a skeleton it does not fit, a limb that stops, T2's shaking tries; lines written first).
+- **Queued after the run**: its exams beside the reference's, T3's test on three critics, T1's grown look on the 37 characters already seen, a gap for the owner's
+  other session, creatures, the two remade T1 characters, open requests, ways sheet, picture judge. Written, not queued: the exam of the product's own four clips
+  (`t2mf-p5/product_exam.py`). Still to plan in: twelve fresh T1 characters, one live strike, the confirmation.
+
+**22 December, 16:50: a power ceiling for every job, exam rules that refuse empty clips, and training data without fingers. No GPU used.**
+
+- **Power** (owner: do not push the card, do not touch its own limit, he plays games on it). The safety hook now cuts a job's work into slices of a few
+  hundredths of a second with a rest after each, sized from the card's energy counter, so that the mean of any second stays under 400 W; it starts gently and
+  speeds up. It holds in every PyTorch program of ours, compiled or not, and around requests to the local model server. The guard also looks for a game (a program
+  with a window that uses the 3D engine) and then every job waits and gives back its unused GPU memory. Two holes closed: the 3D generator in WSL never got the
+  marker that puts it under the guard, and ComfyUI had no hook. 47 tests, each new part shown to be needed.
+- **Exam rules, version 2026-12-22** (30dde1a): each must refuse five empty clips (`exam_empty.py`) on every family. A rule reads the clip smoothed by 1.5
+  frames (strikes 1.0, a flinch not at all); a strike is the striking limb against the hips, its speed, its reach in 0.4 s, and that it stands out from the limb's
+  usual speed; a walk needs steps and a turn legs; heights are the pelvis', not a floor bone's. On 40 real windows a cell they take their own action in 95% (96%
+  before). A spider's bite has no rule now. **Clips are judged as delivered** (feet planted, settled), on twelve cores, 20 s an exam, after the GPU is released.
+- **The saved exams judged again**: people 237 of 276 requests and 563 of 828 single tries, 68% (241 and 613, 74%, before); the two controls 239 and 238, 565 and
+  557. By skeleton: the product's 64 of 69 (78% of tries), forge-l1 62 and 61, the mannequin with fingers 50 (54%). **Creatures 396 of 684 tries, 58%** (67%
+  before), the control 401; between the two 57 tries gained and 52 lost. The people's band is now 2 requests and 8 tries wide.
+- **The core body** (`core_body.py`): the model is asked about a person's skeleton without fingers and floor bone, and the answer is carried back exactly (every kept
+  joint within 1e-9). Every way of sampling T2 goes through it.
+- **Training data without fingers** (`core_cache.py`, `cache-core`): 7,279 windows on 2,101 skeletons written again, 891,275 joints in training to 721,482 (19%
+  fewer, so shorter steps). It replaces the skeleton copies planned at 15:30, and with them their pilot: the release run is compared with the reference at the
+  same length.
+- **Where GPU time went for nothing**: T1's finder ran its segmenter on the processor while it held the GPU's place (about 75 of 90 s a character); exams judged
+  between batches on one core. Both moved.
+
+**22 December, 15:30: full re-evaluation before any more long runs; the GPU queue is held.** Plan: `docs/design/useful-models.md` section 2C, timetable in 8.
+
+- **What the product calls** (read from the code): it rigs people only, on one 21-bone skeleton; T2 is tried for four base clips and typed requests only when
+  `motion_model_run` is set (empty by default) and only for actions with a rule; T3 is called nowhere; the held-item finder is off by default and the trained
+  point network T1 is called nowhere.
+- **T1 on the new characters** (`teacher/score.py` against `truth/marks.json`, the key for 15 to 40 marked before their answers were opened): **31 of 37 pass;
+  the line of 36 of 40 is missed** (at most 34). Never over 0.6% of a body taken; of what it took at least 84% was the item. Not passed: two shields half found
+  (t1t-32, t1t-33), a club made in three pieces (t1t-30, 59%), a dagger at 88% (t1t-15), a lance and a long mace answered "not sure" (t1t-22, t1t-29). Open:
+  t1t-01 (lost its shins), and t1t-27 and t1t-34 got no mesh and are queued again as t1t-41 and t1t-42. Three faults of the study's script were fixed before
+  any score was read: it stopped on nine meshes whose colours are a texture, read a broken leftover mesh for t1t-22 (`whole_mesh.py`), and could not pass empty hands.
+- **T2 by skeleton** (reference, old coverage exam, people's ruled actions, tries · requests within three): the product's 21 bones 84% · 96%; forge-l1-00
+  81% · 94%; forge-l1-01 71% · 90%; **the 65-bone mannequin with fingers 60% · 70%** (controls 57 and 58%).
+- **Why** (counted in `cache-falls/index.json`): of people's 21,020 windows 3,303 are on skeletons of 56 bones or more, and 2,285 of those stand or turn; no
+  backward walk, side step, jog or pick-up on them, one jump performance, 14 windows of kicks. Every P5 cache holds a clip on its own skeleton only.
+- **L0, the mannequin with parts taken off** (`t2mf-p5/skeleton-size`, 8 GPU minutes, same sentences and seeds): as it is 124 of 207 tries, 48 of 69
+  requests; without fingers 142, 55; **without fingers and floor bone 155, 63 (91%)**; floor bone gone only 139, 55. Jump 1 to 11 of 12, kick 2 to 11, side
+  step 0 to 12. Decision: the sampler works on the core body and hands the motion back, fingers at rest.
+- **The exam rules pass empty clips** (`verify_b.py`, `verify_c.py` in the scratchpad; found by an independent reading of the exams and reproduced): a body
+  that never moves passes a creature's walk forward in four of five families and, on the mannequin, sit and crouch; one degree of noise a frame passes thrust,
+  punch, kick and claw on all four people's skeletons; four degrees add strike, run and walking on the spot. The other way: of 12 failing people's clips looked
+  at, four show the action; all 16 passing clips looked at show it. **T2's numbers stand as "not yet trustworthy" until the rules are repaired and the saved
+  exams judged again (no GPU).**
+- **Creature exam**: the same seed on another body of the family agrees in 93% of mixed cases, another seed in 47%, so twelve tries are about four; reference
+  against control 44 tries gained and 50 lost, so the band is about 20 tries each way. The action token (451) and early guidance (482) were inside it.
+- **"Pass"**: people's 241 of 276 is any of three tries; two of three 215; single tries 613 of 828. 14 of people's 36 actions have no rule; one try of each
+  looked at: ten show the action, dodge and swim stand still, block and climb do not show it.
+- **T3**: this morning's "63% against 57%" is withdrawn (five pooled versions of one T2, about 32 independent cases; tries and sentences shared with its
+  training). Its short runs had not met their lines, so its three long runs are out of the queue.
+- **Queue**: 33 jobs taken out (about 21 GPU hours: two clean-motion runs, T3's tries and three runs, the 130,000-step run, four exams of older runs), kept in
+  `m4-queue/p5_jobs.removed-20261222-reeval.json`.
+- **GPU power, the owner's stop at 15:12.** The L0 above drew 570 to 590 W for minutes at a time (guard log, 15:02 to 15:09). The cause is how every sampling
+  job of this study paces itself: it rests between batches until the last minute's mean is under 425 W, so it runs flat out for one to two minutes first. On
+  21 December a quarter of the readings while a job ran were over 500 W. Today's character and finder jobs also did not register with the guard (no guard
+  readings from 11:35 to 15:01). The queue was stopped at 15:13 (PAUSE). It starts again only when every job holds a ceiling at every moment and registers.
+
+**22 December, 11:20: T3 where it never trained, the walking styles, and the first eleven new T1 characters. (Resumed 10:58.)**
+
+- **T3 on the 24 cells it had no tries of** (`t3-use/pick_new.py`, now on the GPU, 495 sentences, 160 where the tries differ). `t3-act-p-final`: the action
+  output picks a passing try in 63%, a random try passes 57%, AUROC 0.70. That clears the 5-point bar by one point on 160 cases, so it is a weak pass. **The
+  caption output is at chance** (51%, AUROC 0.50; the two versions without an action output 59% and 52%): where T3 judges, the action output is the one to use.
+  First of its three deciding tests.
+- **Walking styles can be asked for** (`forge_motion/ways.py`, plan R3): 52 of the 100 ways of 100STYLE are read from everyday words and passed to T2 as the phrase
+  and token it was taught, and to the stored clips by caption. Stored clips show 99 ways but only 30 of them walking forward, so T2 serves the rest. A picture
+  sheet of twelve is queued (`t2-ways-sheet`); no claim for them until it is looked at. Found on the way: a plain "walk" could be answered with a
+  hands-on-hips clip at no penalty; fixed.
+- **A walk is on the spot only where the request says so**, whichever reader answers. The small reader now names both actions in 8 of the 10 "at once" requests (5 before);
+  3 of the 8 follow each other instead of being made together. The ten have been used for fixing, so they no longer count as a fresh test.
+- **T1's characters 4 to 14 all have a usable mesh with a clear held item** ("exit 1" was the 7-minute budget ending in later stages). Marked by hand before the
+  finder saw them.
+- The whole suite passes (1,934), now in ten parts side by side, 3 minutes in place of 14. That showed that `test_release_relabel.py` loaded only when another
+  file ran first; fixed.
+
+**21 December, 23:00: first short steps of "not known" (R1) and two things at once (R2). CPU, no training of T2.**
+
+- **R1, the small reader with a class for untaught actions** (`t2mf-p5/open-requests/not_known.py`, `other_actions.py`: 134 actions for people and 34 for animals that
+  nobody taught, a quarter of them kept back for choosing; 800 sentences beside the 32,091 captions and 6,261 written ones, 2,000 steps). On the kept-back actions
+  77 of 86 refused, none of the 75 taught development sentences refused, the action named on 67 of 75 (66 without the class). **On the open requests 14 of 19
+  untaught refused (0 before) and 4 of 38 taught wrongly refused** ("hop over a puddle", "boot the ball", "turn to the right twice", "the dog wags its tail").
+  Bar 15 and 2: close, not passed. Still read as taught: "bow politely" (shoot a bow), "do a backflip" (walk backward), a bear on its hind legs and a horse
+  rearing (stand up), a dog shaking off water (hit reaction). The 9B with the answer offered is read in the `open-requests-9b` job.
+- **R2, the arm splice** (`open-requests/splice.py`): legs, trunk and path from the moving action's library clip, the acting arm from the other action's clip,
+  faded over 0.2 s. Of the ten "at once" requests 7 can be served this way. **By rule 2 pass both parts** (punch while stepping forward, wave while sitting);
+  the wave rule fails "wave while walking" although the sheet shows the walk and the raised, waving arm, and block, throw and gesture have no rule. **By eye
+  5 or 6 of the 7 show what was asked.** A sword swing while jumping does not: the swing lives in the trunk. Decision: build it for the arm actions that pass
+  their rule on a still body carrying only the arms, and judge the arm part there.
+- **R2 built into the director (23:10).** A step may carry a second action (`Step.meanwhile`); the 9B is asked for it, the small reader reads it at "while",
+  and `forge_motion/splice.py` puts the acting arm on the moving action's clip. Two leg actions follow each other, and a second action whose arms alone do
+  not pass its rule is reported as not made. Through the director on the mannequin (`open-requests/at_once.py`, library and stored clips, CPU): **7 of the 10
+  made at once, every check clean** (0 of 10 were even read before). The sword swing while jumping is now made from a two-handed strike whose arms show it
+  (looked at). Not served: crouch and walk, run looking scared (a mood, not a second action), kick while turning. T2 is not asked yet for the arm part on the
+  GPU; tonight's `open-requests-9b` job still runs the code frozen before this change.
+- **The small reader after the change** reads 5 of the 10 "at once" requests (0 before). Still wrong: a plain "walking" is read as walking on the spot (3 of the 5
+  misses), "with the shield raised" is not seen as a second action, "looking scared" is a mood it does not know.
+- **Styles the reader cannot pass on (counted, not yet tried).** The training windows for people carry 118 style tokens (march, tiptoe, dragging a leg, robot, bent
+  forward, ...). The reader keeps 14 styles and the token chooser adds a character's main style, so most of the 100STYLE walks cannot be asked for in words.
+  Each has its own phrase in `taxonomy.STYLE_PHRASES_100STYLE`, so R3 starts there: name the style from the request, ask T2 with that phrase and token.
+- **Paused by the owner at 23:01.** T3 on cells it never had tries of was stopped without a result after about 170 CPU minutes: too slow there, it goes to the GPU.
+
+**21 December, 22:40: the reach check. What a person can ask, and where it ends.** No training run. Plan: `docs/design/useful-models.md` sections 2B, 3A, 8.
+
+- **Speed words are obeyed by T2 itself.** Asked "slowly", plain and "quickly" on the saved tries: a walk covers 0.29, 0.49 and 0.90 body heights a second. The
+  quick clip is the faster one in 100% of pairs for a walk and a side step and 98% for a jog.
+- **New wording.** On the 156 new sentences T2 alone passes 72 (two of three tries) and 95 within three tries. With the 9B reader 114 to 125 and 136 to 146, with
+  the small reader 120 and 137. Picking the nearest taught sentence by MiniLM alone names the action on 81 of 156 (a vote of five 55), the reader on 132.
+- **67 open requests**, written without looking at the action list or any exam (`t2mf-p5/open-requests/open_rows.py`, `read.py`), small reader, CPU: a taught
+  action in everyday words 18 of 23 read right (20 name the action), with a speed, side, count or mood 13 of 15, two things at once 0 of 10, an action nobody
+  taught 0 of 19 answered "not known" ("bow politely" is read as shooting a bow, "do push-ups" as getting up, "do a backflip" as walking backward). Refusing
+  below a sureness of 0.6 catches 6 of the 19 and refuses 2 of 38 taught requests. The 9B's reading and the clips are queued (`open-requests-9b`).
+- **What the training sentences hold.** 27,061 different sentences for people: "slowly" 7,779, "quickly" 7,089, sneaking 953, carrying a box 1,033, a phone
+  454, a limp 262, drunk 255, sweeping 240. Clap, salute and nod once each. Point, bow, kneel, drink, shrug, cartwheel, flip and push-up never.
+- **The recipe's basics are in place**: averaged weights, warm-up and cosine decay, weight decay 0.01, text dropped 10% of the time. Nothing to gain there.
+- **The exam that asks as the product does** is `coverage-v2` (commit a43aeab, frozen as `p5-ask`). Queued under it: the reference, a control and the older
+  130,000-step run (`t2-reference-long1`) on coverage and creatures, so "more steps" is read from 28 minutes before a night is spent on it.
+- **T3 on cells it never had tries of** (`t3-use/pick_new.py`, 24 cells, 1,485 tries, CPU): running, result in the next block.
+- **Decision.** Six lines R1 to R6 in the plan (the reader may say "not known", a second action at once, the nearest taught sentence inside the action,
+  twelve everyday gestures as data, T2 hearing new wording by itself, one run with a text encoder that reads sentences). The stand-alone T1 student is dropped
+  to pay for them (6 GPU hours). T3 gets three deciding tests on 22 December.
+
+**21 December, 21:55: part of what T2 "could not do" was asked in words it was never taught.**
+
+- **The product's sentences against the training captions.** For a side step it asked "A person steps sideways forward.": 9 of 36 tries (three versions of T2
+  pooled), where "to the left" passes 25 and "to the right" 26. No creature was ever captioned as turning without its side, and every creature was asked to
+  "turn around": from the coverage exams, a four-legged animal 2 of 9 that way and 8 to 9 of 9 with a side, a snake 4 and 9, a dragon 6 and 9. "Lies
+  down" 5 of 36, "lies asleep" 25. Fixed in `direct.known_sentence` (cc82cb4); an exam now lists every question whose words its cell was never taught.
+- **Asked again, the reference on the creatures' exam's bodies** (CPU, still running at 21:51): dragon 4 of 4 (6 of 12 before), serpent 4 of 4 (3 of 12), quadruped 6
+  of 8 (6 of 12), arthropod 1 of 4 (0 of 12), **bird 0 of 4** (0 of 12): the bird's turn is the model's own failure.
+- **A creature's walk on the spot** is now its walk forward with the travel taken out (ad310f9): the walk passes 12 of 12 in every family, and the words were never taught.
+- **T1's answer key** (`teacher/truth.py`): items marked by hand as capsules and boxes on plain drawings, without the teacher's answer. First two new
+  characters: katana 94% found and 0.0% of the body, broad sword 100% and 0.6%. Both pass.
+
+**21 December, 21:30: the action token fails its bar; T1's answer reaches the rig and stops the bending; T3's data is brought up to date.**
+
+- **Action token, 8,000 steps beside the control**: creatures 451 of 696 tries (controls 465 and 459), people 237 of 276 requests (reference and
+  controls 241, 242, 232). The bar asked for creatures above 482 or people above 242 with neither below its controls: **not met**, so it is not built
+  on. Four 8,000-step changes in a row (sampling weights, mirrors, early times, action) lie inside the controls' band. A fine-tune of this
+  length does not move T2; the two runs from scratch are the next real test.
+- **T1's answer on a real rig** (`teacher/rig_ab.py`, `bend.py`; the product's own Blender worker, arm posed as in a strike, a point counts as bent when it
+  leaves the item's rigid place by over 2% of the item's length). The rig's guess: knight's shield 48% of its points bent (99th percentile 25% of its
+  length), wizard's staff 92% (12%), knight's sword none over 2% (0.8%). With the marked items: none, on all three. The guess had cut the sword in two and
+  taken 4,924 of the shield's 9,154 vertices.
+- **In the product** (62a3959): `resources/adapters/held_item_finder.py` and D4's `held_items = "finder"`, off until the 40 characters confirm it. Same result as
+  the study's scripts on four bench characters. A weapon goes to the hand, a shield to the hand or the forearm it lies on. An item it is not sure of is
+  left to the guess; a character found empty-handed has nothing torn off.
+- **Eight more characters from old runs, by eye**: seven right, among them three bows (never tried before), a knight whose brief names a sword and a shield
+  and who came with neither ("nothing held"), and one who came without his sword. One wrong: a goblin whose dagger is a shapeless lump; the fist was taken with it.
+- **T3's data**: its tries covered only the actions that had a rule on 20 December. `t3-tries2` will add tries for the 24 new ones (queued before its long runs), and
+  1,915 items' captions now name the right side of a turn (`t3_d3 turn-sides`). The long runs train on these; their pick test is read under both sets of rules.
+
+**21 December, 20:30: one creature cell swings by half between two versions of the same model; the action token is built.**
+
+- **Creatures' exam, 696 judged tries**: reference 465, control (8,000 more plain steps) 459, early-weighted times (8,000 steps) 469, reference
+  with guidance 6 early 482. Never-pass cells 11, 9, 9, 8. **The control alone moves single cells as far as any change does**: bird turn 0
+  to 8 of 12, quadruped eating 0 to 6, quadruped turn 6 to 0, dragon turn 6 to 12. So "never passes" is no fixed property of a cell, a
+  cell's 12 tries are not 12 independent looks at a recipe, and the early-weighted times show no effect at this length. The 19:50 entry's
+  reading of the cause stands as measured on the loss, not as a cure. Guidance 6 early is a paired gain of 17 tries, small.
+- **Versions fail on different cells.** Computed from the exams, not run: eight tries from three versions, a quarter with
+  guidance 6 early, deliver 86% of creature requests against 81% for eight from one version.
+- **CLIP's vectors for two actions of a body are 0.88 alike** (median, quadruped), but likeness to the idle sentence does not predict
+  which cells fail (correlation -0.01 over 38).
+- **Action token** (`actions.py`, `--action-tokens`, b3417b6): the asked action as an input beside the sentence, zero at the start, dropped with
+  the sentence and on 15% of the rest. Queued: 8,000 steps beside the control, both exams. Its bar, written before the run: the
+  creatures' exam above 482 tries, or people's coverage above both controls (242 and 232 of 276), with neither exam below its controls.
+
+**21 December, 19:50: why T2 fails its rare actions; T1's teacher passes eleven of eleven old characters.**
+
+- **T2 answers a rare action by standing still.** On the eleven creature cells that never pass, a bird asked to turn moves 0.3 degrees and
+  a four-legged animal asked to eat keeps its head up, though training holds 142 such windows with the same sentence. Nothing in the
+  inputs differs from the cells that pass. **The sentence only decides at the start of the flow.** With the right sentence in place of the
+  idle one, the model's error falls by 61, 97, 109, 42, 47 and 28% at flow times 0.01, 0.03, 0.06, 0.1, 0.15 and 0.2, by 12% at 0.3, 6% at
+  0.5 and 3% at 0.8 (four cells, four windows each, `rules/early.py`). The recipe draws its times evenly, so 10% of training falls below 0.1
+  and half of it above 0.5. The published bell curve (-0.8, width 0.8) queued for `t2-cleanbell-0` would have put 5% there; it now
+  runs with -1.5, width 1.2 and a quarter even draws (24% below 0.1).
+- **Stronger guidance while the sentence decides** (`--early-cfg 6`, the first fifth of the steps), creatures' exam: 482 of 696 tries against
+  465, never-pass cells 8 against 11. Turns gain (dragon 6 to 12 of 12, serpent 3 to 9, bird 0 to 3), hit reactions and eating pass for the
+  first time (3 of 12), deaths are lost (dragon 10 to 0, quadruped 12 to 3). Mixed over the tries it is worth having: four plain and
+  four strong tries would deliver 85% against 81% for eight plain ones (computed from the two exams, not run).
+- **Guidance 4.5 and 80 steps** over the whole flow, coverage under today's rules: 321 of 366 and 298 of 341 against 316 of 366. No gain
+  beyond the controls' band of 10.
+- **Left and right**: asked 256 times, the reference goes the opposite way 10 times, the control 9, the fine-tune on corrected captions
+  4. The wrong captions did little harm. 48 of the "neither" are one body: its first bone lies on the floor and never turns.
+- **That bone was a fault in the product**: facing was read from a rig's first bone, so on game-engine rigs a step after a turn set off the
+  old way. Facing and joins use the hips now (267b56e).
+- **T1's teacher, a second look** (`teacher/lift4.py`): the first answer is seen from twelve new angles, the segmenter redraws the item in
+  each, all vote. Rule fixed before the run. Eleven old characters, corrected labels: **11 of 11 at 90% found and 3% body** (worst 95% and
+  1.7%), against 8 for the first look and 7 for T1 alone. About a minute an item on the CPU.
+- **T1's new characters**: the first three took 21 minutes. The 3D generator lost one knight's shins (kept as a broken case). The optimizer's
+  cleanup kept the largest of a samurai's 54,997 shells, 0.9% of him; cleanup now refuses that (e316cdb). The test reads the last
+  cleanup that did not fail. The maker stops after cleanup (7 minutes), so these characters have no rig yet.
+- **Who serves which cell**, 113 offered: T2 or a stored clip serves 96. Neither did for a dragon's trot, sit and walk in place and an
+  arthropod's turn; the walk in place is now made from the forward walk (12 of 12 on three bodies) and the trot is offered as a walk.
+  13 more have no clip and no rule.
+
+**21 December, 17:45: 1,060 captions named the wrong side of a turn; the creatures' own exam; direction and speed kept.**
+
+- **Wrong sides in the training captions.** Curation read a turn from its first and last pose, so past 180 degrees the side came out
+  opposite: 1,063 of 4,899 captions with "turning left" or "turning right", 1,060 of them people's (jump 273, walk backward 237, dance
+  180, side step 133, turn 131, jog 71). Hip rotation and joint positions agree on the side in all 445 turns checked. The side a
+  person steps to was read along the path and is right. Fixed at the source (`profile_d21.measure`); an existing cache is corrected by
+  `forge_motion.turn_sides`. `cache-sides` is `cache-falls` with 1,060 captions changed and nothing else (row by row). The three
+  left alone turn less than 20 degrees. **A cache built from the stored datasets needs this step until they are captioned again.**
+- **What it costs T2 is not known yet.** On one body and eight prompts the reference went the way it was told 8 of 8 times. Queued:
+  the reference, a control and an 8,000-step fine-tune on `cache-sides`, each asked 256 times for a side (`p5_sides_exam.py`).
+- **Direction and speed** (`direct.Step`): read from the request's words in code, so the reader is unchanged. A clip that goes the other
+  way is mirrored, one that goes no way is held back, slow and fast retime the clip. Stored clips on seven body and action pairs asked
+  left and right: 5 of 14 the right way before, 11 after. Left: a spider has no turn at all, and the warrior's rig is not symmetric, so
+  its side step cannot be mirrored to the left.
+- **The creatures' exam** (`exam_coverage --creatures`, 924 clips, 10.5 minutes): every creature action on three bodies, two of them new,
+  twelve tries. Reference: 465 of 696 judged tries pass. **New bodies 66%, frozen ones 68%: skeletons are not the weakness, actions
+  are.** 45 of 58 judged cells deliver in three tries at 70% or more. Eleven never pass in twelve tries: hit reaction of bird, dragon and
+  quadruped, turn of bird and arthropod, a dragon's sit and trot, walking in place of bird and dragon, a quadruped's eating, a serpent's
+  idle. Five of the eleven have no training clip.
+- **People's share 0.45, 8,000 steps**: 237 of 267 on the older rules (reference 236). Like the other pilots, inside the controls' band. The
+  line on sampling weights is closed.
+
+**21 December, 17:20: 24 actions judged for the first time, T1's labels corrected. All on the CPU.**
+
+- **Posture rules** (`exam_posture.py`): written on real training windows and read on the val and test windows, up to 60 a cell. Of
+  the right clips they accept 87 to 100% in training; on the held-back ones 93% or more for all but a quadruped's idle (75%: a
+  grazing bison and a sprawled iguana) and an arthropod's (60%: one clip whose legs keep moving). The held-back windows were seen
+  while the last changes were made, so they are not an untouched check. Lookalikes that still pass: claws and blocks as a sit
+  or crouch, a fast walk as a jog.
+- **Saved exams judged again, 366 requests** (delivered within three tries): reference 316, control 317, second control 307, cell power
+  1.0 315, mirrored 317. The two controls differ by 10, so no pilot differs from chance. Reference: people 241 of 276, creatures
+  75 of 90. Newly seen as weak: a person's strafe (26 of 48 tries), jog (24 of 48), lie (10 of 24). People's sit, crouch, die and get
+  up are sound. No creature walks in place well: it has no training clip.
+- **A fault in the product, found by a rule**: the stored dragon walk in place never lifts a foot (0.001 to 0.011 body heights; its
+  forward walk 0.11 to 0.18). To be remade from the forward walk.
+- **T1's labels corrected** (`unseen/relabel.py`): on three wizards and two knights the grip's hand, sleeve or forearm was labelled weapon.
+  Shields were always labelled held; the 16:20 entry said otherwise and was wrong. Eleven characters, every held item, passes at 90%
+  found and 3% body: T1 version 6 7, boxes 5, masks 10, masks two views must agree on 8, those joined with T1 10. Worst body taken:
+  masks 34% (the skeleton in pieces), two views 1.6%. Chosen on these eleven; the 40 decide.
+
+**21 December, 17:00: three claims of the interim check withdrawn.** They came from counting files without reading the
+data plan.
+
+- **"417 cleared creature clips sit unconverted" is wrong.** The CC BY label on the 129 objects is the uploader's, and many
+  are game or film characters (Digimon, Pokémon, Dota 2, League of Legends, Metroid, Transformers). The review of 16
+  December read them one by one, tried 29 and left the rest out (data plan, section 15). None is converted now.
+- **"Creatures on one or two skeletons a family" is wrong.** Training rows cover 131 bird, 175 dragon, 247 serpent, 31
+  arthropod and 201 quadruped skeletons. What is thin is the source: almost every creature action is one animation.
+- **"KayKit's other clips are missing" is wrong as a gap.** Its thin actions were taken on purpose; its walks, runs and
+  punches were left out because our captures are better.
+
+**21 December, 16:20: interim check of all three models (exams, data, method). T1's test was wrong; creatures have one
+example an action; the pick test asks what the rules already know.** The changes are in
+[the plan](design/useful-models.md), section 2A.
+
+- **T1's truth labels are wrong** (drawn: `t2mf-p5/teacher/truth-vs-masks.png`, `truth-masks-t1.png`). They were made
+  with coordinate planes. Both knights' and the skeleton's shields are left as body, and the wizards' sleeves and the
+  knight's forearm are counted as weapon. So "weapon found" was low for a correct answer and "body taken" high for a
+  correct shield. **Every T1 score before today is withdrawn**, including "about 11 of 14" and "6 of 9". The pass bar
+  was also half a weapon (50% found, 10% of the body).
+- **Masks in place of boxes, first try** (`teacher/masks.py`, `lift.py`; rule fixed before the result). The 92 saved
+  boxes of the picture model were given to SAM 2.1 large (Apache-2.0) on the same drawings: 92 masks in 371 s on the CPU,
+  each about a fifth of its box. A vertex is the item when it is in the mask in at least half of the views that see it.
+  **By eye right on 9 of 10 characters**: every sword, staff, axe, dagger and both shields whole, including the four T1
+  scores lowest on (two knights' and wizards' thin items). The tenth is the skeleton, a mesh in pieces: sword and shield
+  right, rib fragments taken too (one view was enough to vote; the next version asks for two). Against the old labels
+  the same answers score 3 of 10 at a 90% bar, which is how the labels were found out. Two fresh characters (w6-dwarf,
+  w6-knight) were left out: their saved meshes are not in the frame of their drawings.
+- **T2's data, counted** (`cache-falls`, training rows): people 21,000 windows from about 6,000 performances. Real
+  performances of creatures: bird 9, dragon 11, serpent 5, arthropod 10, ("one or two skeletons a family" stood here and was wrong, see 17:00), and almost
+  every action once (a bird's walk, turn, glide, dive, hit and death: one clip each). (Withdrawn at 17:00: **417 creature clips with CC BY 4.0
+  objects sit on disk unconverted**) (UniML3D's Objaverse part: 262 quadruped, 100 bird, 38 insect, 14 marine, 3 serpent,
+  129 objects); 26 Objaverse performances are in the cache.
+- **Fine-tunes from the reference, 8,000 steps** (coverage, of 267 judged sentences): reference 236, control 237,
+  cell power 1.0: 233. The same cells stay under 70% (cell power 1.0 trades a dragon's and a quadruped's hit reaction for
+  a bird's dive and glide). Sampling weights are not the lever. The mirrored arm and the second control are still
+  running.
+- **The coverage exam itself**: 207 of the 267 judged sentences are people's. A creature cell is one sentence on one
+  rig with three tries, so "passes" there is one draw. 57 of 113 cells have no rule, among them every creature's idle.
+- **T2's share in the product**: in the 40 everyday requests of 17 December (before settling) T2 supplied 3 of 80
+  steps, stored clips 77.
+- **T3**: on the coverage tries a random try passes its rule 75% of the time, T3's pick 80 to 82%, any of the three 88%.
+  The product applies the rule itself, so T3 adds nothing where a rule exists. On smoothed tries it picks as on raw ones
+  (69 to 72% of differing cases). Its action list lacks trot.
+- **Read online** (not reproduced here): clean-motion prediction halves a flow model's jerk; no any-skeleton model
+  with text has weights free for commercial use; BONES-SEED's licence bars generative motion models; the strongest 3D
+  part segmenters are non-commercial or territory-limited, SAM 2.1 and GeoSAM2 are Apache-2.0.
+- **What the cleared creature clips would add** (`t2mf-p5/creatures/count.py`, actions read from their captions by the
+  stand-alone reader, nothing converted yet): 285 of the 417 are 45 frames or longer, on 96 skeletons. Bird 71 clips on 18
+  skeletons (flying 45), arthropod 28 on 20 (walking 11), quadruped 173 on 46 (standing up 47, walk 21, jump 20, tail
+  swing 17, idle 16, claw 10, turn 10, lie 7), marine 10, serpent 3, dragon none. More skeletons, few new actions. The
+  reader misreads some captions ("sways in place" as a turn), so the labels need a reviewer pass.
+- **Mirrored copies, 8,000 steps**: 234 of 267 sentences, 610 of 801 tries (reference 236 and 600, control 237 and 595).
+  No gain that can be told from chance; most of its target actions have no rule to be seen by.
+- **The flow's time draw**: the trainer can draw it from a bell curve, but T2's recipe sets
+  `uniform_timestep_fraction` to 1.0, so every draw is even (read in `t2-falls-0/meta.json`). The bell curve has not
+  been tried on T2.
+- **Clean-motion prediction, built** (23690e4): `FlowT2(predicts="clean")` outputs the clean motion; its velocity is the
+  way to it over the time left, the loss is the velocity's error with the time left held at 0.05 or more on both sides,
+  and the sampler's last step lands on the model's own clean answer. Also a placed bell curve for the flow's time and an
+  acceleration term on the clean estimate. Default behaviour is unchanged (pinned by a test). 8 new tests, each shown to
+  fail without its piece (11 removals, all caught); 115 pass with the related suites. Not run on the GPU yet.
+- **Decision.** Tonight the GPU makes T1's test characters (40 briefs, ten added: shields, two items, bows, capes, empty
+  hands). Then two T2 runs of 40,000 steps beside `t2-falls-0`: `t2-clean-0` (the clean motion, nothing else changed) and
+  `t2-cleanbell-0` (also 10% even time draws and the rest from a bell curve at -0.8, width 0.8, acceleration term 1),
+  each with coverage and the movement score. Target, written before the runs: without settling 85% of tries move like
+  real clips (54% for the reference) and coverage not below 236 of 267 by more than the two controls differ. Then T3's
+  30,000-step runs. The reference long run of T2 goes last and waits for these.
+
+**21 December, 14:45: T2 asked for every offered action for the first time; why its motion is not smooth, and the fix.**
+
+- **Coverage exam, T2 at 40,000 steps** (`coverage.json`): 236 of 267 judged sentences give a passing clip within three
+  tries (88%; line 90%). 56 cells have a rule, **57 have none**. Under 70%: hit reaction in people (7 of 36 tries), birds,
+  dragons and quadrupeds; turns in birds and spiders; a dragon's sit and trot (no training performance at all). The
+  people's hit reaction fails because the head barely jolts (median 6 times its usual speed, the rule asks 20): the model
+  under-learned a sharp event it has 10 performances of.
+- **The shake, measured** (movement band): only **54% of T2's tries move like real clips**, and the failing number is jerk
+  (median 1.9 times a real clip's limit for people, 7 for birds, over 100 for spiders); foot slide is inside. This is what
+  was seen as motion that is not smooth.
+- **Fix, in the product** (938c3bd): delivery now smooths a sampled clip over time after its feet are planted, no more than
+  it needs to come inside the band (0, 0.7, 1.0 or 1.5 frames) and never if that loses the action's rule. On the coverage
+  tries: **inside the band 54% to 94%, rules passed 74.9% to 75.2%** (on the whole delivery step, a third of the tries:
+  53% to 93%, rules 78.3% to 79.4%). A model-side cure (a smoothness term in training) stays an option; this one costs
+  nothing and loses nothing.
+- **Reader exam, 156 new sentences** (two of three tries · within three): 9B at guidance 3: 125 · 146; at 4.5: 128 · 147;
+  at 2: 107 · 143; the stand-alone reader: 120 · 137; the 20,000-step checkpoint: 98 · 126. Guidance stays 3.
+- **T3 on the coverage tries** (76 cases where tries disagree, rigs no critic saw): the caption output picks a passing
+  try in 79% (swaps only), 75% (with tries), 76% (with the action output); on the unseen actions 77, 65 and 81%. With the
+  129 release-exam cases that is about 73, 70 and 73% overall: **the three arms cannot be told apart**; the 30,000-step
+  runs decide. Against the rules, the action output's share of the asked action separates passes from failures at 0.81,
+  and names the asked action in only 7% of tries on the 57 cells with no rule (being checked on a smoothed copy).
+
+**21 December, 13:30: T3's three short runs (8,000 steps each), pick test on T2's saved tries.**
+
+| Arm | Pick where the tries disagree (129 cases, a random try 53%) | On turn, wave, land, trot (no tries of them in training) | Failing tries scored worse (AUROC) |
+| --- | --- | --- | --- |
+| Two outputs, swapped captions only | caption output 69% | 55% | 0.50 |
+| The same plus T2's own judged tries | caption 67% | 50% | 0.79 |
+| The same plus an action output | **caption 70%**, action output 57% | **69%** (action output 37%) | 0.81 |
+
+The action output names the action of 81% of real validation windows (the plan's line is 85%) and picks worse than the
+caption output itself, so it does not judge; but training it beside the others lifts the caption output on the actions
+with no tries. The plan's L1 lines: tries arm at 65% met; action arm at 75% and 85% not met; held-out above 65% met.
+With 129 cases, differences of a few points are noise, so a pick test on the coverage exam's tries (several times more
+cases, rigs no critic trained on) is queued for all three. Queued after tonight's T2 run: the action arm at 30,000 steps
+with two seeds, and the swaps-only control at 30,000 (L2: both seeds must beat it). The director reads the caption output.
+
+**21 December, 13:00: resumed (owner: "continue"); the queue waits on the guard's stop now; the reader and the critic reach the director.**
+
+- **Resume.** The PC restarted at 12:09. The stop in place was one set by hand at 23:28 on 20 December ("Owner requested
+  immediate reinstatement after exclusive character session"), after my question about the stop. Nothing heavy of anyone's
+  was on the GPU; Windows had 36 GiB free. Cleared, and the queue restarted at 12:43: the T3 tries pilot resumed at step
+  4,000.
+- **Queue fix** (`m4-queue/p5_guard.py`, outside the repo): no GPU job starts while `~/.gpu_guard/STOP` exists, and a job
+  that would start with under 12 GiB of Windows memory free first drops WSL's page cache (only when WSL is running) and
+  waits otherwise. The T1 test-set maker checks the same before each character. The three-character probe and the other 27
+  are now after tonight's long T2 run, so a memory stop in them cannot block it.
+- **The stand-alone reader on the forty everyday requests** (the director's set, the 9B reads 38 to 40): 27 as first built,
+  **37** after three reading rules (f67f789): "and" cuts a request where both sides name different actions; "walk back"
+  after a turn is walking forward (the 9B is told the same); "walk away" is forward. The three left are a "land" read as
+  picking up, "strike back" read as a hit taken, and "stand guard" read as a block. The wording exam through it runs in
+  today's queue.
+- **The director takes a critic** (aa68a99, 1f48047): with `--critic RUN` every seed is tried and the critic's best is taken
+  among the clips the action's rule allows (and among all where no rule reads the action); it never brings back a clip a
+  rule failed. It reads the caption output by default, the one that picked 69% in the first pilot. With `--reader-model DIR`
+  the request is read without the 9B.
+- **First end-to-end run of that path, on the CPU** (13:35, warrior rig, "Swing the sword twice, then raise the shield and
+  block.", T2 40,000 steps, T3 with the action output, the stand-alone reader): read as a strike twice and a block, both
+  made, all checks pass, 4.9 s of motion. It found a bug my unit test had missed (the new argument hid the function that
+  checks the joined clip; fixed, d45a7db). Both steps took the library's clip: T2's chosen try is one candidate among
+  them and the join cost decides. 4 minutes on the CPU. Guidance 2 instead of 3 is worse on the reader exam (107 against
+  125 of 156 sentences on two of three tries): 3 stays.
+- **Thin cells and recipes:** of the offered cells with under five training performances, 42 have an authored recipe (usually
+  one, so one performance) and 27 have none (mostly creatures: bite, claw, eat, lie, sleep, roar, gallop or trot for birds,
+  dragons and snakes). Variants of one recipe cannot make those cells rich; they need new recipes or a cleared source.
+- **Mirrored copies of thin people actions** (`forge_motion.mirror`, 3c8e713; plan 4.2): block, cast, dodge, thrust, hit,
+  die, get up, lie, claw, roar, shoot, stand up and crawl, mirrored on world rotations and checked joint by joint: 1,076
+  windows made, 25 left out (rig not symmetric), none failed the check. Each counts as its own performance, so a thin
+  cell is drawn about 1.4 times as often (people's block 0.44% to 0.61% of draws); captions and held items change sides.
+  One 8,000-step fine-tune on it (`cache-mirror`) is queued beside the two controls.
+
+**20 December, 18:00: the GPU guard stopped GPU work; paused for the day (owner: "pause for today").**
+
+- **T3 pilot 1 (two outputs, swaps only, 8,000 steps), pick test on T2's saved tries:** the caption output's pick passes
+  **69%** where the tries disagree (129 cases, a random try 53%; 76% on trained actions, 55% on turn, wave, land and trot
+  that no try of the critic's training had); the clip output as a whole 52%. Validation: physical AUROC 0.923, caption pairs
+  84%. So a short run already beats the old critic (51%); the plan's line is 75%. The two arms that add T2's own tries and
+  the action output were meant to show how much more.
+- **Both of those arms were killed by the guard at 17:52:28: "Windows free memory 0.7 GiB".** The tries arm stopped at step
+  5,800 of 8,000; the action arm never started. **Cause: WSL's page cache** (35.5 GB held by the WSL VM, 20 GB of it cache,
+  after the other session started Docker in WSL at 17:50), not a run of mine; this is the 9 December event again. Remedy
+  from the notes, done once: `drop_caches` in WSL gave Windows back 7.3 GiB. **The guard's STOP is still in place** (its
+  note says a person must look first): nothing of mine has cleared it, and the queue has a PAUSE file. Resume: the owner
+  runs `python gpu_guard.py clear`, then `p5_start.cmd`.
+- **A queue flaw found:** the queue started the T1 test-set probe at 17:53 although the guard had stopped GPU work (the
+  queue's own check reads memory in use, not the guard's STOP). Its TRELLIS worker in WSL was ended by the guard's hook
+  and the probe's first character failed at geometry; the probe exited at the PAUSE. To do: make `p5_queue` wait while
+  the guard's STOP exists.
+- **The picture teacher, L0 on the CPU** (the local qwen3-vl 8B names the box of each held item in eight drawings of the
+  character; a point counts when it is inside the box in 60% of the views that have one, and outside the body's
+  envelope; rule fixed before the first result). On the 10 test characters that hold something (dev 2, held-out 6, fresh 2;
+  version 6 for T1): **held-out passes T1 3 of 6, teacher alone 4 of 6, T1 and teacher 4 of 6 with the weapon found 79% on
+  average (T1 56%) and the body wrongly taken at most 2.9%**; all three together 5 of 6 but one body at 11.4% (from the
+  rig rule). The teacher alone finds the broken skeleton's sword (100%, T1 0%) and the wizard's staff (42%, T1 27%); the
+  knight's thin sword stays low (26%, 43% with T1). Over all 10: T1 7, T1 and teacher 8. This is not yet the plan's go (12
+  of 14), on 10 characters with the rule untried elsewhere; the 30-character test set decides it.
+- Built and committed while waiting: movement band (ca67555), stand-alone reader (f46bd5f), the critic's coverage judge
+  (6981d41), sampler steps for the coverage exam (98479dd). The queue (reordered, frozen checkouts p5-small, p5-t3d, p5-cov2,
+  p5-mov) holds the rest of the evening's short runs; nothing ran after 17:52.
+
+**20 December, 17:10: first short runs of the plan: T1 version 6, the movement band, the stand-alone reader.**
+
+- **T1 version 6** (recipe of v5 on dataset v2, which adds 1,866 statues holding 61 generated weapons; 8,000 steps, two
+  seeds; read as always, two seeds and eight turns; pass = weapon at least 50%, body at most 10%). Against v5 at 8,000 steps:
+
+| Set | v5 (8,000 steps) passes · mean weapon found | v6 passes · mean weapon found |
+| --- | --- | --- |
+| dev, 3 characters | 3 of 3 · 73% | 3 of 3 · 81% |
+| held-out, 8 characters | 5 of 8 · 45% | **5 of 8 · 57%** |
+| fresh, 6 characters | 6 of 6 · 86% | 6 of 6 · 89% |
+
+  Body taken wrongly stays at most 3.5%. The thin sword of w6pc-knight rose from 21% to 44% and the staff of w6pc-wizard
+  from 19% to 27%, so the generated weapons help; neither reaches 50%. The go rule of the plan ("two more held-out
+  characters") is **not met**: the passes did not move. With the rig-and-brief rule added (`region.py --axis --shape
+  --lumps`): held-out 6 of 8 (the same as with v5's predecessor), weapon found 62%. The skeleton's broken mesh stays at 0%.
+  The decision: v6 replaces v5 as the T1 to carry; thin weapons need more than weapons in the data, so the plan's picture
+  teacher is next, and a test set of 30 characters nobody tuned on, before any more T1 training.
+- **Movement band** (`forge_motion.movement`, ca67555): foot slide, jerk and jitter against what real clips do. Checked on
+  T3's validation clips of people (150 clean and 150 damaged per kind): with the limit at 1.5 times the highest source's
+  95th percentile, 8% of clean clips fall outside and **every clip damaged by foot skate or jitter does**; pops are caught
+  16%, frozen limbs 15%, crushed amplitude 41%. Band built on `cache-falls` (people from 2,499 real windows; creatures
+  from their training clips, which the band says). It is scored on each coverage exam from tonight.
+- **A stand-alone reader** (no 9B), tried on the 75 development sentences, never trained on: a small classifier on CLIP's
+  sentence vector names the action of 60%; on a frozen MiniLM vector (Apache-2.0) 77% (top three 69); MiniLM fine-tuned on
+  the training captions 68%, 69% and 73% over three epochs. The plan's go is 85%, the 9B reads 93%. **A classifier trained
+  on our template captions cannot read free wording.** The L1 now running: the 9B writes 44 ways to ask for each of the
+  113 offered actions (never shown the exam's sentences) and the classifier trains on them as well.
+- **The stand-alone reader passes its L1.** The 9B wrote 6,261 ways to ask for the 143 body-and-action cells the reader offers
+  (10 minutes; it never saw the exam's sentences, and a check refuses any overlap). A frozen MiniLM vector with a small
+  network, trained on the captions and these sentences (written ones drawn four times as often), names the action of
+  **65 of the 75 development sentences (87%), 66 (88%) when it may only choose among the actions the body is offered, and
+  the right one is always among its top three.** Trained on the captions alone it names 58 (77%); on the 9B's sentences
+  alone 58-61. The go was 85%; the 9B reads 93%. Built into the code as `forge_motion.reader_small` (`SmallReader.ask` has the
+  signature of the 9B's call, so `read_request` and the wording exam run on it unchanged; seven tests, each
+  removal caught). Open: its multi-step requests, and the same exam through T2 (queued beside the 9B's).
+- **The exam's rules agree with the training clips**, so a failed try is the model's fault: of the 56 cells with a rule,
+  50 pass at least 95% of their own training clips and only people's jump is low (62%). The other 57 of 113 cells have no
+  rule at all. T2's pass rate on sentences it trained on is low in some cells even so (hit reaction 24%, sit 36%, flapping
+  flight 53%, a downward strike 59%): the thin cells are under-learned.
+- **Queued from this** (all L1, 8,000-step fine-tunes of the 40,000-step model, 20 minutes each, with the coverage exam
+  after each): two controls (seeds 0 and 1, the chance band), one with the cell power 1.0 (thin cells drawn more), one
+  with the people's share 0.45 (creatures drawn more). The reference long run starts after them, with the winning
+  recipe if one wins.
+- Not in the code yet, found while building: a fused test character costs 8 to 16 minutes in the full make, so the 30
+  test characters need a lean run that stops after the cleaned geometry.
+
+**20 December, 16:15: the plan for useful models; a sampling job ran over the power limit.**
+
+- **Plan.** [Making T1, T2 and T3 useful](design/useful-models.md) is the training plan from today. Three findings set
+  it. T2's wording exam asks for 9 actions of people; block, dodge, cast, die, shoot and some 20 more are sampled in the
+  release exam without a rule, so they are unjudged, and 55 of 112 cells hold one performance. T3 learned damaged real
+  clips and no action label, and is used on T2's smooth wrong actions. T1 learned clean statues and is not told where
+  the hands are. Every change is now tried in minutes (L0), then in a run of 30 minutes or less beside a control (L1),
+  then for 2 hours with two seeds (L2), before one long run a night (L3).
+- **Correction: my sample maker for the critic ran at about 565 W for 25 minutes** (15:17 to 15:44) against the guard's
+  450 W, and ignored the guard's pause, which was written at 15:22. Only the trainers had a hold; sampling had none.
+  The run was not killed: its process was paused and continued so that its mean came down (5-minute mean 377 to 396 W
+  from 15:49). GPU temperature stayed at or under 72 C.
+- **Fix in the code** (26fba25): every sampled batch starts at a safe point that waits for the machine's hold file and
+  for the one-minute power mean to come under a target (`FORGE_HOLD_FILE`, `FORGE_POWER_TARGET_W`; neither is set in the
+  product, so a user's request never waits). The critic's sample maker writes each batch of rows, exits 75 on a pause
+  and resumes with the same tries. The queue's wrappers set both, and the pending exams run this code. Each new test
+  failed with its fix removed.
+- The wording exam can be sat at another guidance strength (590c9ad), for the first sampler check.
+- **Built for the plan's first short runs.** The critic can name the action a motion shows, read without its caption
+  (57b718f): clean clips, clips under a swapped caption and tries that passed their rule teach which action; a try that
+  failed teaches "not the action asked for". The coverage exam (8f2a351) asks every action the reader offers on the nine
+  frozen rigs: 113 cells, 559 sentences, 1,677 clips, all kept for a judge. **Of the 113 offered cells, training holds no
+  performance for 27, one for 37 and five or more for 41.** The reader offers a dragon a claw, a trot and a tail swing
+  that the model has never seen.
+- **Queue from 16:30** (short runs, then the night): T1 version 6 twice and its bench; T3 at 8,000 steps three ways
+  (swaps alone, swaps and tries, and with the action output), each with the pick test; T2's reader exam at guidance 2
+  and 4.5, at 20,000 steps, and the coverage exam; then the reference long run (130,000 steps), its two exams, coverage
+  and its 40,000 and 80,000 step checkpoints. The two 30,000-step T3 runs queued before are withdrawn until a short run
+  earns them.
+
+**20 December, 15:30: T2 meets the practical line on development sentences; T1's new statues are built.**
+
+- **T2, falls recipe, 40,000 steps, through the reader with the asked step examined** (`wording-dev-reader2.json`): 146 of
+  156 new sentences give a passing clip within three tries (94%; the line is 90%), 125 pass on two of three. The reader
+  named the action on 145; of those 142 deliver. Still read otherwise: a jog for a run (4), a thrust for a downward
+  strike (4), a flap for a dive and a take-off, a gallop for a trot. The 50 reserved sentences have not been run.
+- **T1 v5 (arms lowered, weapon turned and thinned), read as always (two seeds, eight turns):** dev 3 of 3, held-out 5 of 8,
+  fresh 5 of 6 at 4,000 steps and 6 of 6 at 8,000. The held-out three it misses are the same for every recipe: a thin
+  sword and a staff on TRELLIS.2 characters, and a skeleton whose mesh came in pieces. Re-posing did not reach them.
+- **T1 step 2, data built.** 74 weapons asked of the product's generators (Z-Image Turbo picture, chroma cut-out,
+  InstantMesh): 72 made in 33 minutes, 2 refused at the cut-out, 11 set aside by eye (three came as a figure, one mesh
+  lost, one pair, grips on the blade), **61 kept** (15 swords, 10 staffs, 8 shields, 6 spears, 6 axes, 5 daggers, 4
+  hammers, 3 clubs, 3 wands, 1 katana). Grips by kind (a sword's handle is the short side of its crossguard), checked on
+  two sheets. 1,866 statues of D4's characters holding them (348 refused for joints outside, as in D4), built in 7
+  minutes. Eleven weapons are kept out of training by name, so validation now holds 40 sword, 31 staff and 14 dagger
+  statues where D4 had none. Dataset `t2mf-p5/train/t1-anatomy-data-v2` (pilot; the owner has not seen its sheet,
+  `t2mf-p5/step2/statues_sheet.png`). Scripts in `t2mf-p5/step2/`. T1 v6 = v5's recipe on it, 8,000 steps, queued.
+
+**20 December, 14:30: review for practical use (owner: a model that is not useful in practice is not worth keeping).**
+
+What "useful" means for each, fixed today, measured the way the product uses it:
+
+| Model | Useful when | Today |
+| --- | --- | --- |
+| T2 | A new sentence, read into steps by the 9B, gives a clip that passes its rule within three tries: at least 90% of development sentences, confirmed once on the 50 reserved; known cases 46 of 52 | 129-136 of 156 within three tries (83-87%); 124-130 of 132 (94-98%) where the reader named the action; known 44 |
+| T3 | On T2's own tries, on rigs and sentences it never trained on, its pick passes clearly more often than a random try: at least 75% where the tries disagree (chance about 50%), also on actions it had no tries of; and the physical line as before (AUROC 0.95, 5% false alarms) | R6b's pick: 51% on 129 disagreeing cases, random 53%. Not useful |
+| T1 | On real fused generator characters (20 or more, with swords and staffs), using the rig and the brief: 9 in 10 pass, and a miss is reported, never guessed | 6 of 8 with the rig and the brief (rules tuned on these eight) |
+
+- **T2 trains soundly.** Validation loss 0.167 at 10,000 steps, 0.113 at 40,000, 0.087 at 130,000 (the 17 December run), still
+  falling. The reader's "mistakes" are mostly requests read as two steps (a crouch and a jump) of which the exam took the
+  first; the exam now examines the asked action when it is among the steps (`wording-dev-reader2.json`).
+- **Correction: the falls sentences did less than reported at 13:45.** Against the wording arm: 19 new sentences gained, 15
+  lost. That is one seed against another. What the falls themselves did: known falls 3 to 4 of 4, new-sentence falls 1 to
+  4 of 12. The rest of the difference between the two 40,000-step runs is chance.
+- **T3 as trained cannot serve the product.** It learned damaged copies of real clips; T2's failures are another kind
+  (a turn that slides, a jump that does not leave the ground, the wrong action). The best possible pick would lift the
+  delivered pass rate from 69-80% to 84-91%. Fix: `t3_d3 samples` makes T2's own tries on training rows, judged by the
+  exam's rules, as caption-output training; turn, wave, land and trot are held out to see whether it carries over.
+- **T1, published work checked.** PartField: NVIDIA licence, non-commercial. Hunyuan3D-Part: licence not confirmed.
+  SAMPart3D: MIT, minutes per shape. TaskPart (arXiv 2612.11164) splits a carried part with the brief and a 2D model on
+  rendered views, lifted to 3D. So the direction is the brief and pictures around a small model, not a bigger point model.
+- **Queue (GPU, in order):** T1 v5 bench, reader exam again, 74 generated weapons, T3 tries, T3 control (swaps only), T3 on
+  tries, T2 long run (130,000 steps, falls recipe) with exams. Dropped: the wording comparison's control and second seeds,
+  the one-output critic on the original cache, second seeds of T3 (to be added for the arm that wins).
+
+**20 December, 01:16: paused by the owner. T1 step 1, first reading: the rig's hands and the brief add to T1.**
+CPU only, `t2mf-p5/unseen/region.py`, T1 = v4 at 8,000 steps, two seeds, eight turns. Geometry: vertices outside the
+body's reach around each bone (the envelope of `welds.carried_pieces`), kept as a piece when it touches a hand the brief
+says holds something. Mean weapon found (worst case), body wrongly taken at worst:
+
+| Set | T1 alone | Geometry alone | Both |
+| --- | --- | --- | --- |
+| Held-out, 8 characters | 47% (0%), 1.9% | 39% (0%), 11.4% | 61% (12%), 11.4% |
+| Fresh, 4 with a saved rig | 82% (64%), 0.9% | 85% (72%), 1.6% | 89% (79%), 1.6% |
+
+Thin blades and staffs are lost where they pass inside the body's reach near the shoulder. A rule that follows a long
+piece along its own axis is written (`--axis`) and not yet run. It was designed from held-out results, so only the fresh
+set still counts as unseen.
+
+**20 December, 00:10: T1 is not good on fused generator meshes. Its validation set could not have shown it.**
+Eight more fused characters labelled by position (AI labels), never in training, read with two seeds averaged over eight
+turns. A character passes at weapon found at least 50% (where it holds one) and body called rigid at most 10%.
+
+| Recipe | Dev (warrior, knight, dwarf) | Held-out 8 (mean weapon found, worst) |
+| --- | --- | --- |
+| v3 (seeds 0, 1) | 3 pass | 4 pass (38%, 0%) |
+| v3, four seeds | 1 pass | 4 pass (43%, 0%) |
+| v4 (rough, stretched, leaning copies), 4,000 steps | 3 pass | 4 pass (34%, 0%) |
+| v4, 8,000 steps | 2 pass | 5 pass (46%, 0%) |
+
+- The body is left alone (at most 3% called rigid). **Whole weapons are missed**: a knight's thin sword and both wizards'
+  staffs read as skin in most recipes. Meshes are watertight with outward normals and give the weapon 330-1,900 of 8,192
+  points, so it is not the sampling.
+- **D4's validation statues hold wands, blades, clubs, spears, axes, shields and hammers, and no sword, staff or dagger**
+  (held-out prop names split that way). Training holds 385 sword, 93 staff and 184 dagger statues. The 89-91% validation
+  weapon recall says nothing about the kinds the generator's characters carry. Wand recall on validation is 44%.
+- v5 (`t1-d4e`): arms lowered, the weapon turned in the hand and thinned, on the training copies. Queued. Its design was
+  informed by the held-out failures, so a fresh set of six (axe, staff, sword, three bodies) was labelled for the report.
+
+**19 December, 22:00: T1 on two unseen fused characters. The body fault was the warrior's armour; the weapon score
+swings between seeds.** The generator's fused knight (sword and shield) and dwarf (axe) from the `w6p4` runs, never in
+training, weapon and shield points labelled by position with the gripping hand left out (AI labels,
+`t2mf-p5/unseen/`). Five samples of 8,192 points. Screen as for the warrior: weapon at least 50%, body at most 10%.
+
+| Checkpoint | Knight sword, body | Dwarf axe, body |
+| --- | --- | --- |
+| v3 seed 0 | 92%, 0.5% | 48%, 0.0% |
+| v3 seed 1 | 33%, 0.0% | 64%, 0.0% |
+| v2 seed 0, step 4,000 | 83%, 0.3% | 48%, 0.1% |
+| v2 seed 1, step 4,000 | 84%, 0.0% | 77%, 1.0% |
+
+- **No model calls these bodies rigid** (at most 1%), v2 included. v3's gain is real on the armoured warrior and does not
+  show here. The knight's shield is found 88-99% of the time.
+- **One seed can lose a weapon** (33% on the knight's sword). Averaging class probabilities, chosen before looking:
+
+| v3 reading | Warrior sword, body | Knight sword, body | Dwarf axe, body |
+| --- | --- | --- | --- |
+| seed 0 / seed 1 | 86%, 4.9% / 68%, 3.2% | 88%, 0.6% / 32%, 0% | 44%, 0.1% / 72%, 0% |
+| both seeds | 83%, 3.4% | 82%, 0% | 49%, 0% |
+| both seeds, 8 turns about the vertical | **51%, 2.0%** | **80%, 0%** | **55%, 0%** |
+
+The last row is the only v3 reading that passes all three, barely on the warrior's sword. v2 read the same way calls 43% of
+the warrior's body rigid. **Decision: if T1 is used, it is v3, both seeds, eight turns. It finds only 50-80% of a fused
+weapon's points, so it stays a fallback; weapons made on their own do not need it.**
+
+**19 December, 21:54: T1 v3 passes the warrior screen with both control seeds.** Recipe `t1-d4c`, 4,000 steps, warrior
+read on five point samples at each selected checkpoint (weapon recall and body error on validation statues first).
+
+| Run | Validation weapons, body | Warrior sword (range), body called rigid | Screen (sword ≥ 50%, body ≤ 10%) |
+| --- | --- | --- | --- |
+| v3, seed 0 | 91%, 4.4% | 75% (50-84), 4.5% | passes |
+| v3, seed 1 | 89%, 3.6% | 66% (47-92), 2.3% | passes |
+| v3 with damaged copies, seed 0 | 92%, 4.0% | 92% (85-100), 10.5% | fails (body) |
+| v3 with damaged copies, seed 1 | 91%, 3.6% | 16% (0-40), 2.0% | fails (sword) |
+
+Against v2 the body error fell from 45-80% to 2-4.5% with mounted parts taught as body. **Decision: keep v3 without the
+damaged copies.** This is one development statue. Before the model is called working it needs unseen fused imports (two
+or more bodies the trainer never saw, labelled by hand), and the sword's spread between samples (47-92%) says the recall
+is not yet stable on this one.
+
+**19 December, night: what the T1 pilot showed, T1 v3, a two-output T3, T2's weak cells. Runs queued, results to follow.**
+The owner left these calls to the reviewer on 19 December.
+
+- **T1: the mounted class cannot be read from a fused shape.** Control seed 1 at step 4,000 on 96 validation statues: held
+  weapon points 93% found, cloth 90%, mounted 30% (69% called skin). Body points called mounted 4.3%, held 1.5%, cloth
+  1.7%. On the warrior each seed paints a different share of the armour mounted (`p5-pilot-01/t1-warrior-labels.png`).
+- **Decision, recipe `t1-d4c` (T1 v3):** mounted parts are taught as body, in training and validation. The skin weights
+  still say which joint such a point follows; a consumer that needs the class can read it from weights of 0.98 or more on
+  one joint, the rule that made the labels. **The gate keeps its limits and still counts every class but skin against the
+  body.** The warrior is read on five point samples counted together, and checkpoint selection needs 70% of the held
+  weapons found. Queued: v3 and v3 with damaged copies, seeds 0 and 1.
+- **T3: one output could not do two jobs.** Trained on swapped captions it chose 127 of 142 and its physical AUROC fell
+  from 0.94 to 0.86, because a clean motion with a swapped caption had to be called bad on the same output.
+  `t3_d3 train --two-outputs` scores physical damage and caption agreement apart, reads 15% of items without their
+  caption, and calls a clip bad when either output does. Queued as a third arm beside the original and the swapped cache
+  (30,000 steps, 384 wide, 6 deep, seeds 0 and 1). Scoring adds the physical output with no caption as a leakage control.
+- **T2, the long run by cell, new sentences (83 of 156):** a person's turn 0 of 12, fall 4, walk in place 4, jump 5, wave 6;
+  dragon glide 0 of 3, landing 0, dive 1; bird glide 1; trot 1. Training windows behind them: **a person's fall has 3
+  windows from 2 performances**; dragon glide, dragon dive and bird glide one performance each; wave 25 performances, run 23;
+  turn 295 performances. So falls and glides lack data, and turns have data but slide. More steps fix neither: after the
+  wording comparison the next T2 work is falls and glides from cleared sources, and a planted-turn check.
+- **Power.** The first T2 cell read 439-471 W with its hold at the old 30 ms limit. The GPU guard asked for a pause for 32
+  of the 38 minutes from 19:56 to 20:34 (5-minute mean at 450-453 W), and its pause only stopped new processes. Stopped at step 19,440 and resumed on the same weights with a hold of up to 80 ms and the
+  guard's pause as the trainers' hold file (`FORGE_HOLD_FILE`). Sampling and optimisation are unchanged. Later jobs hold 425 W.
+
+**19 December, evening: P5.1, T1 with damaged training copies. No run passes, and the copies did not help the warrior.**
+Recipe `t1-d4b` (4,000 steps, seeds 0 and 1) on a private copy of D4 v1.2. Validation points are now the same for every
+seed. The damaged copies (`forge_motion.t1_degrade`: fused handle, holes in the weapon, cloth on the weapon) have sizes
+chosen on the day, not yet reviewed.
+
+| Run | Step 4,000 on validation statues: weapons found, body called rigid | Step the selection rule takes | Warrior sword found, mean (range) of ten point samples | Warrior body called rigid, mean (range) | Of the body: called mounted |
+| --- | --- | --- | --- | --- | ---: |
+| control, seed 0 | 88%, 11.0% | 500 (7% weapons) | 78% (44-100) | 45% (19-82) | 40% |
+| control, seed 1 | 88%, 9.5% | 4,000 | 49% (24-65) | 79% (51-97) | 79% |
+| damaged, seed 0 | 89%, 10.3% | 500 (23% weapons) | 89% (66-100) | 76% (62-86) | 70% |
+| damaged, seed 1 | 90%, 11.3% | 3,000 (85% weapons) | 70% (54-81) | 80% (70-88) | 77% |
+
+Damaged seed 1 at its selected step, read once: sword 48%, body 8.0%. The historical control rerun (seed 0) swung from
+17% to 92% of the warrior's body between checkpoints.
+
+- **The warrior's body is called `rigid_mounted`, hardly ever `rigid_held`** (held: 0.1-5%). Training labels 17% of the
+  points of source A and 12% of source B `rigid_mounted` (parts that follow one joint). The warrior is in plate armour.
+- **For the decision, not a result:** had only `rigid_held` counted against the body, the two warrior limits (sword at
+  least 50%, body at most 10%) would hold in 9, 6, 10 and 10 of the ten readings (control 0 and 1, damaged 0 and 1). The
+  gate counts every class but skin, and by that rule all forty readings fail.
+- **One reading of the warrior is noise.** The same checkpoint reads 19% to 82% wrongly rigid across point samples.
+- **The selection rule can take an untrained model:** when every later step misses 10% by a little, step 500 qualifies.
+
+Decision: do not adopt the damaged copies. Before another T1 run the reviewer should decide whether armour called
+mounted counts as the body called rigid, have the gate average the warrior over several point samples, and give the
+selection rule a floor for weapons found. These are definitions and were not changed here.
+
 **21 December 2026. CPU fit for humanoid gait and jump timing.** Refit with
 `python -m scripts.fit_motion_prior PATH_TO_T2_ROBOMOCAP_V1 --out candidate.toml`.
 The capture source is [RoboMoCap by BitRobot](https://huggingface.co/datasets/BitRobot/robomocap)

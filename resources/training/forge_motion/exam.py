@@ -61,7 +61,7 @@ def measure(spec: ArticulationSpec, clip: MotionClip) -> dict:
     height = standing_height(spec)
     world = world / height
     index = _semantic_index(spec)
-    root = world[:, next(i for i, j in enumerate(spec.joints) if j.parent_id is None)]
+    root = world[:, index.get("pelvis", next(i for i, j in enumerate(spec.joints) if j.parent_id is None))]
     seconds = (clip.frames - 1) / clip.fps
     lateral = world[:, index["thigh_l"]] - world[:, index["thigh_r"]] if {"thigh_l", "thigh_r"} <= set(index) else None
     if lateral is None:
@@ -115,7 +115,8 @@ def passes(action: str, m: dict) -> bool:
         return (m["horizontal_range_h"] <= 0.12 and m["alternating_lifts"] >= 2 and min(m["max_lift_h"]) >= 0.03
                 and m["heading_max_deg"] <= 30)
     if action == "idle":
-        return m["horizontal_range_h"] <= 0.10 and m["lift_events"] == 0 and m["both_feet_contact_fraction"] >= 0.8
+        return (m["horizontal_range_h"] <= 0.10 and m["lift_events"] == 0 and m["both_feet_contact_fraction"] >= 0.8
+                and m["heading_max_deg"] <= 60)                    # a body turned half round on the spot does not stand (22 December)
     return False
 
 
