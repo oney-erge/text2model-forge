@@ -584,6 +584,17 @@ def _wrists(scene, held):
     return settle
 
 
+def clearance(arm, shield, near):
+    """How far a shield has to stand off so that it just touches the arm behind it; None when the arm is not behind it.
+    Every point of the arm is held against the inner side of the shield over that very point. The deepest point of the
+    one and the shallowest of the other lie far apart on a curved shield, and it hung a hand's breadth beside its carrier."""
+    from scipy.spatial import cKDTree
+
+    over = cKDTree(shield[:, :2]).query_ball_point(arm[:, :2], near)
+    needs = [depth - shield[found, 2].min() for depth, found in zip(arm[:, 2], over) if found]
+    return float(max(needs)) if needs else None
+
+
 def _equip(scene, joints: Joints, slot, spec, folder, forearm, program):
     """Mount one painted prop. `forearm` holds the skin of the left forearm and fist in that joint's frame."""
     reach = PALM * joints.height
@@ -595,9 +606,9 @@ def _equip(scene, joints: Joints, slot, spec, folder, forearm, program):
         # Push the shield out along its own face until its inner side clears the arm and the fist behind it.
         tilt = combat._r(MOUNT, 0)
         behind = (forearm - at) @ tilt
-        middle = np.abs(v[:, :2]) < 0.25 * np.ptp(v[:, :2], axis=0)
-        covers = (np.abs(behind[:, :2]) < 0.5 * np.ptp(v[:, :2], axis=0)).all(axis=1)
-        gap = behind[covers, 2].max() - v[middle.all(axis=1), 2].min() if covers.any() else 0.05 * joints.height
+        gap = clearance(behind, v, 0.012 * joints.height)
+        if gap is None:
+            gap = 0.05 * joints.height
         scene.node(slot, slot, parent, tuple(float(x) for x in at + tilt[:, 2] * gap))
         biped._turn(scene, slot, MOUNT, 0)
     else:

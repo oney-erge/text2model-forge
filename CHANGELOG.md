@@ -17,6 +17,9 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Fixed
 
+- **A shield hung beside its carrier.** It is now pushed out until its inner side touches the arm over the same spot. Before, the
+  deepest point of the shield was held against the nearest point of the fist, and on a curved shield the two lie far apart: on three
+  fighters it stood off 24 to 42 cm and now 16 to 20.
 - **A piece that nobody placed stood in the middle of the road.** A set that takes its pieces from a shared file now shows only
   those it places or scatters. A piece on its own still stands in the middle.
 
