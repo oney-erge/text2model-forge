@@ -53,6 +53,32 @@ def test_a_still_standing_creature_idles_and_one_that_walks_off_or_lies_down_doe
     assert posture_rule(dog, "quadruped", "sleep", held(dog))["pass"] is False             # standing still is not sleeping
 
 
+def test_a_mark_on_the_floor_that_sinks_with_the_hips_is_not_the_ground() -> None:
+    """26 December: many characters begin with a bone on the floor. A person who sat down pushed it 0.27 of the height under the ground,
+    and every sit was refused: the hips "started" at 1.3 times their height."""
+    person = make_rig("humanoid", seed=11)
+    root = next(joint for joint in person.joints if joint.parent_id is None)
+    height = float(joint_positions(rest_world(person)).reshape(len(person.joints), 3)[0, 2])
+    mark = root.model_copy(update={"joint_id": "mark", "semantic": None, "translation": (0.0, 0.0, 0.0), "rotation_xyzw": (0.0, 0.0, 0.0, 1.0)})
+    marked = person.model_copy(update={"joints": [mark, root.model_copy(update={"parent_id": "mark", "translation": (0.0, 0.0, height)}), *person.joints[1:]]})
+    at = {joint.semantic: n for n, joint in enumerate(marked.joints)}
+
+    def sits(spec) -> MotionClip:
+        clip = held(spec)
+        level, legs = 85.0 * RAMP, {joint.semantic: n for n, joint in enumerate(spec.joints)}
+        for side in "lr":
+            clip.rotations[:, legs[f"thigh_{side}"]], clip.rotations[:, legs[f"calf_{side}"]] = about("x", level), about("x", -level)
+        p = joint_positions(rest_world(spec)).reshape(len(spec.joints), 3)
+        thigh = float(np.linalg.norm(p[legs["calf_l"]] - p[legs["thigh_l"]]))
+        clip.root_translation[:, 2] = -thigh * (1 - np.cos(np.radians(level)))
+        return clip
+
+    plain, with_mark = (posture_numbers(spec, sits(spec)) for spec in (person, marked))
+    assert at["pelvis"] == 1 and plain["root_start_x"] == pytest.approx(1.0, abs=0.05)
+    for name in ("root_start_x", "root_end_x", "head_end_x"):
+        assert with_mark[name] == pytest.approx(plain[name], abs=0.02)
+
+
 def test_a_person_who_goes_down_dies_one_who_starts_down_lies_and_the_way_back_is_getting_up() -> None:
     person = make_rig("humanoid", seed=11)
     down = dict(tip=90.0, drop=0.85)

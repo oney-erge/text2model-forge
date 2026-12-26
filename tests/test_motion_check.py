@@ -57,6 +57,16 @@ def test_a_limb_that_comes_to_rest_and_a_body_that_holds_a_pose_are_no_faults() 
     assert "stops dead" not in _faults(spec, rest)
 
 
+def test_a_fall_that_is_cut_off_ends_in_the_middle_and_one_that_lands_does_not() -> None:
+    spec = make_rig("humanoid", seed=4)
+    height = standing_height(spec)
+    for starts, cut_off in ((15, False), (45, True)):                                   # half a second to fall, of a clip of two
+        clip = MotionClip.rest(spec, 60)
+        clip.root_translation[:, 2] = -0.4 * height * np.clip((np.arange(60) - starts) / 18, 0, 1)
+        said = lambda action: "ends in the middle" in {f["fault"] for f in C.check(spec, clip, action)["faults"]}      # noqa: E731, B023
+        assert said("die") is cut_off and not said("jump") and not said(None)
+
+
 def test_the_command_reads_a_characters_own_file(tmp_path, monkeypatch, capsys) -> None:
     from forge_motion import portable
     from forge_motion.own_skeleton import add_animation, load_skeleton
@@ -109,6 +119,33 @@ def test_the_try_without_a_fault_is_handed_over_and_not_the_first_that_passes(mo
     picked = A.animate(spec, "humanoid", "walk_in_place", "A person walks on the spot.", sample=sample, character=False, use_library=False,
                        judge=C.soundest)
     assert first["seed"] == 1 and picked["seed"] == 2 and picked["picked_by"] == "check" and picked["choices"] == 2          # the third is not made
+
+
+def test_of_the_kicks_without_a_fault_the_one_that_shows_it_is_handed_over(monkeypatch) -> None:
+    """26 December: the first of eight kicks was handed over, its foot half a leg up, while others reached the height of the hips."""
+    from forge_motion import animate as A
+
+    spec = make_rig("humanoid", seed=4)
+    thigh = [j.semantic for j in spec.joints].index("thigh_r")
+
+    def kick(degrees: float) -> MotionClip:
+        clip = MotionClip.rest(spec, 90)
+        half = np.radians(degrees) * np.sin(np.linspace(0, np.pi, 90)) ** 2 / 2
+        clip.rotations[:, thigh, 0], clip.rotations[:, thigh, 3] = np.sin(half), np.cos(half)
+        return clip
+
+    monkeypatch.setattr(A, "score", lambda *a, **k: {"pass": True, "rule": "any"})
+    monkeypatch.setattr(C, "check", lambda *a, **k: {"faults": []})
+    tries = {1: kick(40.0), 2: kick(60.0), 3: kick(100.0), 4: kick(110.0)}
+
+    def picked(prompt: str, seeds: tuple[int, ...]) -> tuple[int, int]:
+        got = A.animate(spec, "humanoid", "kick", prompt, sample=lambda spec, prompt, seed: tries[seed], seeds=seeds, character=False,
+                        use_library=False, judge=C.soundest)
+        return got["seed"], got["choices"]
+
+    assert picked("A person kicks with the right leg.", (1, 2, 3, 4)) == (3, 3)             # clear enough: the fourth is not made
+    assert picked("A person kicks with the right leg.", (1, 2)) == (2, 2)                   # none is: the clearest
+    assert picked("A person does a low kick.", (1, 2, 3, 4)) == (1, 1)
 
 
 def test_the_floor_is_not_asked_of_an_action_in_the_air() -> None:

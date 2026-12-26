@@ -11,6 +11,7 @@ from .contracts import ArticulationSpec
 from .motion import MotionClip, axis_angle_to_quat, bind_matrices, clip_world, matrix_to_quat, quat_multiply
 
 
+STRAIGHT = 0.05                         # the sine of a bend that no longer tells which way a joint bends (3 degrees)
 WRONG_SIDE = np.radians(5.0)            # a joint posed this far outside its limits is meant to be there
 
 
@@ -82,12 +83,36 @@ def _hinge_for_reach(frame: np.ndarray, axis: np.ndarray, lower_vector: np.ndarr
     return float(min((lower, upper), key=lambda s: abs(reach(s) - distance)))
 
 
+def _fold_axes(world: np.ndarray, a: int, b: int, c: int, toes: list[int]) -> np.ndarray:
+    """(T, 3) unit world axes about which a middle joint without a hinge is bent, for a chain at joints a, b, c of (T, J, 4, 4) frames.
+
+    A person's own skeleton does not say how its knee bends. Bent about a fixed axis, to the side that came first, a sitting person's
+    thighs were turned from level to straight down in every frame a foot was planted (26 December). The posed leg says it: the axis is
+    square to its two bones. A leg that is almost straight in a frame takes the axis of its bent frames, carried by the upper bone; one
+    that is straight throughout bends its knee to where the toes point."""
+    def unit(v: np.ndarray) -> np.ndarray:
+        return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
+
+    place, turn = world[..., :3, 3], world[:, a, :3, :3]
+    upper = unit(place[:, b] - place[:, a])
+    bent = np.cross(upper, unit(place[:, c] - place[:, b]))                    # as long as the sine of the bend
+    usual = np.einsum("tji,tj->i", turn, bent * np.linalg.norm(bent, axis=1, keepdims=True))
+    if np.linalg.norm(bent, axis=1).max(initial=0.0) > STRAIGHT:
+        carried = np.einsum("tij,j->ti", turn, unit(usual))
+    elif toes:
+        carried = np.cross(place[:, c] - place[:, toes].mean(axis=1), upper) * -1.0
+    else:
+        carried = turn[:, :, 0]
+    carried = unit(carried - (carried * upper).sum(axis=1, keepdims=True) * upper)
+    return unit(bent + STRAIGHT * carried)
+
+
 def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targets: np.ndarray,
                 weights: np.ndarray, *, keep_effector_orientation: bool = True) -> MotionClip:
     """Move a three-joint chain (upper, middle, effector) so the effector reaches targets.
 
-    The middle joint bends only about its own hinge axis and within its limits; the upper joint
-    then aims the chain. ``weights`` (T,) blends the original pose (0) with the solved one (1).
+    The middle joint bends only about its own hinge axis and within its limits, and one without a hinge in the plane
+    it is posed in (``_fold_axes``); the upper joint then aims the chain. ``weights`` (T,) blends the original pose (0) with the solved one (1).
     An out-of-range target is reached as far as the limits allow, never by breaking them.
     """
     index = {j.joint_id: i for i, j in enumerate(spec.joints)}
@@ -108,6 +133,8 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
     axis_local = np.asarray(middle.axis if middle.axis is not None else (1.0, 0.0, 0.0))
     lower = middle.lower if hinge else 0.0
     upper_limit = middle.upper if hinge else np.pi * 0.95
+    toes = [index[child] for child in spec.children()[effector_id]] if (effector.semantic or "").startswith("foot") else []
+    folds = None if hinge else _fold_axes(world, a, b, c, toes)
     previous: float | None = None
     for t in range(clip.frames):
         w = float(weights[t])
@@ -122,16 +149,13 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
         distance = float(np.clip(np.linalg.norm(target - pa), abs(l1 - l2) + 1e-6, l1 + l2 - 1e-6))
         cos_interior = (l1 * l1 + l2 * l2 - distance * distance) / (2 * l1 * l2)
         needed_bend = np.pi - np.arccos(np.clip(cos_interior, -1, 1))
-        # Which sign of rotation about the hinge bends the chain (shortens the reach)?
-        parent_rotation = frame[a, :3, :3]
-        middle_bind = bind[b, :3, :3]
         lower_vector = np.linalg.inv(frame[b])[:3, :3] @ (pc - pb)            # effector offset in middle's frame
         posed = rotations[t, position[middle.joint_id]]
         posed_bend = _hinge_angle(posed, axis_local) if hinge else 0.0
         # The middle joint's frame at bend 0. A posed knee may be turned off its hinge as well (a sampled motion, a carried
         # capture, a frame in which a turn is eased): that part stays as posed and only the bend is solved. Written as a
         # pure hinge, such a knee was thrown round in the frame a plant took hold (23 December).
-        hinge_frame = frame[b, :3, :3] @ _rotation_matrix(axis_local, -posed_bend) if hinge else parent_rotation @ middle_bind
+        hinge_frame = frame[b, :3, :3] @ _rotation_matrix(axis_local, -posed_bend) if hinge else None
 
         def reach(angle: float) -> float:
             rot = hinge_frame @ _rotation_matrix(axis_local, angle)
@@ -160,10 +184,11 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
                 home = _hinge_for_reach(hinge_frame, axis_local, lower_vector, pb - pa, distance,
                                         low, high, posed_bend, reach)
                 angle = home + w * (angle - home)
+            new_middle_world = hinge_frame @ _rotation_matrix(axis_local, angle)
         else:
-            options = [sign * needed_bend for sign in (1.0, -1.0)]
-            angle = min(options, key=lambda value: abs(reach(value) - distance))
-        new_middle_world = hinge_frame @ _rotation_matrix(axis_local, angle)
+            first, second = pb - pa, pc - pb
+            bend = float(np.arctan2(np.cross(first, second) @ folds[t], first @ second))
+            new_middle_world = _rotation_matrix(folds[t], min(needed_bend, upper_limit) - bend) @ frame[b, :3, :3]
         new_c = pb + new_middle_world @ lower_vector
         # Aim the upper joint so the effector lands as close to the target as the bend allows.
         aim = _rotation_between(new_c - pa, target - pa)
@@ -173,8 +198,11 @@ def two_bone_ik(clip: MotionClip, spec: ArticulationSpec, effector_id: str, targ
         updated[a, :3, :3] = rot_a
         updated[b, :3, :3] = rot_b
         rotations[t, position[upper.joint_id]] = _local_delta(spec, updated, a, rot_a, index, bind)
-        turn = axis_angle_to_quat(axis_local / max(float(np.linalg.norm(axis_local)), 1e-12), np.asarray(angle - posed_bend))
-        rotations[t, position[middle.joint_id]] = quat_multiply(posed, turn) if hinge else matrix_to_quat(_rotation_matrix(axis_local, angle))
+        if hinge:
+            turn = axis_angle_to_quat(axis_local / max(float(np.linalg.norm(axis_local)), 1e-12), np.asarray(angle - posed_bend))
+            rotations[t, position[middle.joint_id]] = quat_multiply(posed, turn)
+        else:
+            rotations[t, position[middle.joint_id]] = _local_delta(spec, updated, b, rot_b, index, bind)
         if keep_effector_orientation and effector.kind == "revolute" and effector.axis is not None:
             # A hinged effector (a hock) can hold its world angle only about its hinge, blended by the weight, so a
             # fading plant (a body rolling onto its side) never twists it off its axis.

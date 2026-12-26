@@ -95,6 +95,24 @@ def _mend(ids: list[str], parents: list[int], roles: list[str | None]) -> list[s
     return roles
 
 
+def _hips_carry_the_legs(parents: list[int], roles: list[str | None], heights: np.ndarray) -> list[str | None]:
+    """The roles with "pelvis" at the bone that both legs hang from, where the bone named so does not carry them.
+
+    Some characters have a bone "Hips" beside their legs, all three under a bone "Body". Turned there, the body went round and its legs
+    stayed behind, crossed; the turn read from the thighs was 0 degrees, and every clip was refused (26 December). A bone near the
+    floor is no pelvis."""
+    def up(n: int) -> list[int]:
+        return [n, *up(parents[n])] if n >= 0 else []
+
+    hips, left, right = (roles.index(role) for role in ("pelvis", "thigh_l", "thigh_r"))
+    carrier = next((n for n in up(left) if n in up(right)), None)
+    if carrier is None or hips in up(carrier) or roles[carrier] is not None or heights[carrier] < 0.25 * heights.max():
+        return roles
+    roles = list(roles)
+    roles[hips], roles[carrier] = None, "pelvis"
+    return roles
+
+
 def _by_shape(ids: list[str], parents: list[int], places: np.ndarray) -> list[str | None] | None:
     """A person's body parts read from the tree alone, for bones whose names say nothing (a generated rig calls them "zv5gzc").
 
@@ -230,6 +248,8 @@ def _build(ids: list[str], parents: list[int], places: np.ndarray, *, digest: st
     root = parents.index(-1)
     shift = np.array([-stood[root, 0], -stood[root, 1], -stood[:, 2].min()])
     stood = stood + shift
+    if family == "humanoid" and "pelvis" not in (roles or {}).values():
+        found = _hips_carry_the_legs(parents, found, stood[:, 2])
     joints = []
     for n, name in enumerate(ids):
         parent = parents[n]

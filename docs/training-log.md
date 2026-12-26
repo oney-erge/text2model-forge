@@ -7,6 +7,38 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**26 December, 12:00: six faults of the product found by looking at the new model's clips, all older than the model; and the long run is cut short, because it had begun to memorise.**
+
+- **How they were found.** Checkpoint 12,500 was tried on eight characters of other makers, twelve plain requests each, and every clip looked at. Where a clip was wrong, the same motion was mostly right on the body it is made on. So the faults lay
+  between the model and the character. The first one touched every clip T2 has delivered on a person's own skeleton, the 38 of 60 of 24 December included.
+
+  | What was seen | Why | The step |
+  |---|---|---|
+  | A person who sits down ends with the thighs straight down and the shins along the floor; runs are stiff | A person's own skeleton names no knee hinge. Planting a foot bent the knee about the bone's own x, to whichever side came first | The knee bends in the plane it is posed in (`ik._fold_axes`) |
+  | Five characters walk on the spot | The height of the first bone was taken for the hips', and that bone is often a mark on the floor: travel shrank to 2 to 27% | The hips' path carries over (`retarget._travellers`) |
+  | Four characters turn round and leave their legs behind | Their bone "Hips" lies beside the legs, under a bone "Body" | The pelvis is the bone both legs hang from (`own_skeleton._hips_carry_the_legs`) |
+  | None of eight sits passes on three characters | The mark on the floor sinks with the hips and was read as the ground | It is no part of the body (`exam_posture`) |
+  | A person who dies ends tilted in the air | The clip was cut while the body still fell | A fault of its own: "ends in the middle" (`check`) |
+  | The orc never runs | A run is told by its speed in body heights, and the orc's legs are 0.31 of its height | Legs shorter than a person's count as a person's (rules of 2026-12-26) |
+
+- **Kicks hardly lifted the foot.** The first of eight tries was handed over, with the foot 0.4 to 0.7 of a leg up; others of the eight reached 1.0 to 1.4. Half of 665 recorded kicks reach 0.8. Of tries with as many faults, the clearer kick goes first now (`check.unclear`).
+- Each step has a test that fails without it. The full suite passes but for the two tests of `test_reference_playback.py` that also fail on main. On eight characters every run and every turn is right now.
+- **The marks of the training are used up.** Checkpoints 12,500, 17,500 and 20,000 show what is asked in 291, 288 and 286 of 320 tries (90%). Of the recordings themselves 89% pass the same marks, so they can tell nothing more.
+- **The run had begun to memorise.** The same 160 windows, words and noise for every checkpoint; "early" is where it is settled what the body does, "late" is fine detail:
+
+  | Step | New performer, early | New performer, late | Taught performers, early |
+  |---|---|---|---|
+  | 5,000 | 0.343 | 0.0097 | 0.250 |
+  | 8,150 | 0.319 | 0.0085 | 0.245 |
+  | **12,500** | **0.315** | 0.0084 | 0.248 |
+  | 17,500 | 0.328 | 0.0079 | 0.228 |
+  | 20,000 | 0.324 | **0.0078** | 0.222 |
+
+- **Decision:** no further hours at the full learning rate. The run was paused at step 22,050 and goes to 30,000 with the rate going down (45 minutes in place of 3.5 hours). The lesson for dying is better: 130 windows of falls that begin early and lie still.
+  The checkpoint that is kept is chosen by the new performer's error and by eye.
+- **Still weak:** "waves with the right hand" comes with the left in half of the tries (the product's own check of the side catches it).
+- **A mistake of mine:** the PC slept from 10:24 to 11:55, because the program that holds it awake ended with the paused training.
+
 **25 December, 11:55: the first bar passed; the run is paused for another job on the card, and goes on with better lessons.**
 
 - **Bar 1** (step 5,000, 27 minutes of training): 151 of 208 tries show what was asked; 80 were needed. Weak: turning right 2 of 8, a punch with the named hand 2 and 3, a wave 3, sitting down 2.

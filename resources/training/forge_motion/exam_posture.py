@@ -58,7 +58,10 @@ def posture_numbers(spec: ArticulationSpec, clip: MotionClip) -> dict[str, Any]:
     found = _find(spec, "pelvis", "hips")
     root = top if found is None else found          # not a bone on the floor (22 December)
     fps, k = clip.fps, max(1, int(0.5 * clip.fps))
-    ground, floor = float(np.percentile(p[..., 2], 1)), float(rest[:, 2].min())
+    # A first bone that is no body part only marks where the character stands. It goes under the floor with the hips, and read as the lowest
+    # point it put a person who sits down 30% above the ground: none of eight sits passed on three characters of ten (26 December).
+    body = [n for n, joint in enumerate(spec.joints) if joint.parent_id is not None or joint.semantic]
+    ground, floor = float(np.percentile(p[:, body, 2], 1)), float(rest[body, 2].min())
     seconds = max(len(p) - 1, 1) / fps
 
     def share(n: int) -> tuple[np.ndarray, float]:

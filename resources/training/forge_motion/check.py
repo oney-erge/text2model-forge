@@ -19,9 +19,13 @@ what real clips do:
 * ``leaps``: a hand, a foot or a knee that is somewhere else in the next frame and goes on from there. Of real windows 11 in 3,000
   have one; of T2's delivered exam clips 105 in 1,320 had one until 23 December, most of them made by the foot planting, and no
   rule saw it because the turn of each joint stayed under ``jumps``' 60 degrees;
+* ``ends in the middle``: a person who dies, falls, lies down or sits down, and whose hips still move in the last quarter second of the
+  clip. Of real recordings of the four, 1 to 4 in 100 do; of eight falls of T2, five did, and one was handed over with its body still in
+  the air (26 December). Asked when the action is named;
 * the action's own rule (``exam_rules``), when the action is named."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import numpy as np
@@ -37,6 +41,8 @@ LEAP_H, LEAP_TIMES, LEAP_REST_H = 0.10, 4.0, 0.005   # body heights in one frame
 OFF_THE_GROUND = {"fly_flap", "glide", "dive", "hover", "take_off", "land", "swim"}      # no foot stands: the ground is not known
 # How long nothing of a body may be near the floor, in seconds: longer than any leap in a run; a jump has its own; a climber holds on elsewhere.
 AIR_H, AIR_S = 0.10, {None: 0.5, "jump": 1.0, "climb": None, **dict.fromkeys(OFF_THE_GROUND)}
+COMES_TO_REST, LAST_S, LAST_H_S = ("die", "fall", "lie", "sit"), 0.25, 0.5       # actions that end lying or sitting; how the hips may still move, body heights a second
+KICK_LEGS = 0.8                                                                   # how high the foot of a usual kick goes, in lengths of the leg
 LIMBS = ("upper_arm", "lower_arm", "hand", "thigh", "calf", "foot", "front_", "back_", "leg_", "wing")
 
 
@@ -133,6 +139,14 @@ def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -
     for name, frame, size in leaps(spec, clip, places)[:1]:
         faults.append({"fault": "leaps", "joint": name, "from_s": round(frame / fps, 2), "to_s": round((frame + 1) / fps, 2),
                        "how_much": f"{size:.2f} body heights in a frame"})
+    if spec.family == "humanoid" and action in COMES_TO_REST and clip.frames > LAST_S * fps + 1:
+        from .exam_rules import body_root
+
+        last = places[-round(LAST_S * fps) - 1:, body_root(spec)]
+        speed = float(np.linalg.norm(np.diff(last, axis=0), axis=1).mean()) * fps / height
+        if speed > LAST_H_S:
+            faults.append({"fault": "ends in the middle", "joint": None, "from_s": round((clip.frames - len(last)) / fps, 2), "to_s": round(clip.frames / fps, 2),
+                           "how_much": f"the hips still move {speed:.1f} body heights a second"})
     out: dict[str, Any] = {"sound": not faults, "faults": faults,
                            "numbers": {k: None if v is None else round(float(v), 4) for k, v in numbers.items()}}
     if action:
@@ -143,13 +157,29 @@ def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -
     return out
 
 
+def unclear(spec: ArticulationSpec, action: str, prompt: str, clip: MotionClip) -> float:
+    """0 for a clip that shows its action as clearly as the usual recording of it, up to 0.9 for one that hardly does.
+
+    Read for a person's kick only. The rule passes a kick that is fast, so the first of eight tries was handed over with the foot
+    0.42 to 0.66 of a leg up while others of the eight reached 1.0 to 1.4 (26 December). Half of 665 recorded kicks reach 0.8.
+    A kick that is asked to be low, or at a ball, is left alone."""
+    if spec.family != "humanoid" or action != "kick" or re.search(r"\b(low|ball|legs|shins?|knees?|ankles?)\b", prompt.lower()):
+        return 0.0
+    at = {joint.semantic: n for n, joint in enumerate(spec.joints)}
+    if not {"thigh_l", "thigh_r", "foot_l", "foot_r"} <= set(at):
+        return 0.0
+    up = joint_positions(clip_world(spec, clip))[..., 2]
+    risen = max(float(np.ptp(up[:, at[f"foot_{side}"]]) / max(up[0, at[f"thigh_{side}"]] - up[:, at[f"foot_{side}"]].min(), 1e-6)) for side in "lr")
+    return 0.9 * max(0.0, 1.0 - risen / KICK_LEGS)
+
+
 def soundest(spec: ArticulationSpec, action: str, prompt: str, clips: list[MotionClip]) -> list[float]:
     """For ``animate``'s pick among the tries that pass the action's rule (or that no rule reads): how many faults each has, so
     the first try without one is handed over. Of T2's 280 ruled requests for people 253 had a passing try and 232 a passing
     try without a fault; the first passing try had a fault in about one request in eight (23 December). This is the job the
-    trained critic was meant to do."""
-    return [float(len(check(spec, clip, action)["faults"])) for clip in clips]
+    trained critic was meant to do. Of tries with as many faults the clearer one goes first (``unclear``)."""
+    return [len(check(spec, clip, action)["faults"]) + unclear(spec, action, prompt, clip) for clip in clips]
 
 
 soundest.name = "check"
-soundest.perfect = 0.0          # no fault: no later try can be better
+soundest.perfect = 0.0          # no fault, and clear: no later try can be better

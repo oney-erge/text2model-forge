@@ -224,6 +224,28 @@ def test_bones_whose_names_say_nothing_are_read_from_the_shape_of_the_tree(tmp_p
     assert np.abs(clip_world(own.spec, back)[..., :3, 3] - clip_world(own.spec, clip)[..., :3, 3]).max() < 1e-4
 
 
+@pytest.mark.parametrize("given", [False, True])
+def test_the_pelvis_is_the_bone_that_carries_the_legs(given) -> None:
+    """A bone "Hips" beside the legs, all under a bone "Body": the body turned round and the legs stayed behind."""
+    from forge_motion.own_skeleton import _build
+
+    bones = [("Root", -1, (0, 0, 0)), ("Body", 0, (0, 0, 0.95)), ("Hips", 1, (0, 0, 0.93)), ("Chest", 1, (0, 0, 1.3)), ("Head", 3, (0, 0, 1.6))]
+    for side, x in (("L", 1), ("R", -1)):
+        n = len(bones)
+        bones += [(f"UpperLeg.{side}", 1, (0.1 * x, 0, 1.0)), (f"LowerLeg.{side}", n, (0.1 * x, 0, 0.5)), (f"Foot.{side}", n + 1, (0.1 * x, 0, 0.0)),
+                  (f"UpperArm.{side}", 3, (0.2 * x, 0, 1.3)), (f"LowerArm.{side}", n + 3, (0.4 * x, 0, 1.3)), (f"Hand.{side}", n + 4, (0.6 * x, 0, 1.3))]
+    ids, parents, places = (list(column) for column in zip(*bones))
+    names = dict(zip(("pelvis", "head", "upper_arm_l", "upper_arm_r", "lower_arm_l", "lower_arm_r", "hand_l", "hand_r", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r"),
+                     ("Hips", "Head", "UpperArm.L", "UpperArm.R", "LowerArm.L", "LowerArm.R", "Hand.L", "Hand.R", "UpperLeg.L", "UpperLeg.R", "LowerLeg.L", "LowerLeg.R", "Foot.L", "Foot.R")))
+    roles = {bone: role for role, bone in names.items()} if given else None
+    build = lambda at: _build(ids, parents, np.array(at, float), digest="a" * 64, family="humanoid", up=np.array([0.0, 0.0, 1.0]), roles=roles)[0]      # noqa: E731
+    role = {joint.joint_id: joint.semantic for joint in build(places).joints}
+    assert role["Hips" if given else "Body"] == "pelvis" and list(role.values()).count("pelvis") == 1          # a role given by the person stays
+    if not given:                                                       # a bone on the floor carries the legs too, and is no pelvis
+        places[1] = (0, 0, 0.1)
+        assert {joint.joint_id: joint.semantic for joint in build(places).joints}["Hips"] == "pelvis"
+
+
 def test_a_foot_that_hangs_beside_its_leg_stays_at_the_end_of_its_shin(tmp_path) -> None:
     """Rigs that place a foot by hand hang it on the top bone. The model must see it as the leg's last bone, or the foot stays behind
     when the leg swings; in the file it stays where the rig has it (a free orc, 24 December)."""

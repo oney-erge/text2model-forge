@@ -69,6 +69,7 @@ def _bundle(spec, monkeypatch, passes, *, device="cpu", faults=lambda clip: 0):
     monkeypatch.setattr(direct, "finish_for_delivery", lambda spec, action, clip: clip)
     monkeypatch.setattr(animate, "score", lambda spec, family, action, clip: {"rule": "test", "pass": passes(clip)})
     monkeypatch.setattr(check, "check", lambda spec, clip, action=None: {"faults": [{"fault": "x"}] * faults(clip)})
+    monkeypatch.setattr(check, "unclear", lambda *_: 0.0)
     return sampler, tried
 
 

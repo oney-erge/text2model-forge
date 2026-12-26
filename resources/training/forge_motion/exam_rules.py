@@ -544,7 +544,10 @@ def humanoid_rule(spec: ArticulationSpec, family: str, action: str, clip: Motion
     return {"rule": HUMANOID_RULE, "pass": bool(ok), "numbers": _plain(n)}
 
 
-RULES_VERSION = "2026-12-22"          # saved with every exam: verdicts of two versions are never compared
+RULES_VERSION = "2026-12-26"          # saved with every exam: verdicts of two versions are never compared
+# A run is told by its speed in body heights, and a person's hips stand at 0.50 to 0.58 of theirs. An orc with a big head on legs of 0.31 was
+# refused eight runs of eight that passed on the body they were made on (26 December): shorter legs than a person's count as a person's.
+SHORT_LEGS_H = 0.50
 # A rule reads the clip smoothed by this many frames, so that a shake shows no action. The strikes take means of 5 frames themselves, so
 # they need less, and a flinch is over in a few frames, so it is read as it is (its own rule asks how long the head stays away).
 CALM_FRAMES, CALM_STRIKE_FRAMES = 1.5, 1.0
@@ -574,6 +577,10 @@ def score(spec: ArticulationSpec, family: str, action: str, clip: MotionClip) ->
             return verdict
     positions = joint_positions(clip_world(spec, clip))
     m = profile_d21.measure(spec, positions, body_scale(spec), clip.fps)
+    if family == "humanoid" and action == "run":
+        from .manifest import leg_height
+
+        m["speed_h_s"] *= max(1.0, SHORT_LEGS_H / max(leg_height(spec), 0.1))
     ruled = profile_d21.rule_passes(action, m)
     if ruled is not None and action in ("walk_forward", "run"):       # a rest pose carried along walked (22 December)
         steps = step_numbers(spec, clip)
