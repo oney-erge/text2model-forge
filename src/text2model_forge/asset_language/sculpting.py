@@ -448,6 +448,9 @@ def fault(view: Image.Image, shape: str) -> str | None:
     """What makes a drawing useless for the slot it was drawn for, or nothing."""
     if shape in BLADES and (guard := _crossguard(_widths(view))) is not None and guard < 0.66:
         return "the crossguard is in the middle, so the blade has two ends"
+    if shape == "recurve" and view.width < 0.12 * view.height:
+        # Drawn from its edge it is a stick, and the model of a stick was a board as wide as the archer.
+        return "the bow shows no curve"
     return None
 
 

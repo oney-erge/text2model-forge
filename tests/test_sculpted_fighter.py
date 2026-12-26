@@ -538,6 +538,12 @@ def test_a_sword_with_two_ends_is_drawn_again(tmp_path, monkeypatch):
     assert "two ends" in draw()["fault"] and len(FakeComfy.calls) == 4
 
 
+def test_a_bow_that_shows_no_curve_is_refused():
+    straight, bent = (Image.new("RGBA", (wide, 1000), (90, 60, 30, 255)) for wide in (54, 175))
+    assert sculpting.fault(straight, "recurve") == "the bow shows no curve" and sculpting.fault(bent, "recurve") is None
+    assert sculpting.fault(straight, "maul") is None
+
+
 def test_a_drawing_the_reviewer_refuses_is_drawn_again(tmp_path, monkeypatch):
     """A goblin came out pink. No measurement sees that, so a program can say what a drawing must show."""
     asked, skins = [], iter(["fail", "pass"])

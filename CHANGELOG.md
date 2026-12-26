@@ -17,6 +17,7 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **A bow drawn from its edge is drawn again.** It looks like a stick, and its model was a board as wide as the archer.
 - **The programs of a pack are modelled in one session.** `program build` draws and models everything it was asked for stage by
   stage, so each model loads once for all programs instead of once for each. `--stop-after models` does only that part, and the
   rendering can follow while the card works on the next round. Loading alone took 45 of the 164 seconds of a figure on an RTX 5090.
