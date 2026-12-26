@@ -266,7 +266,9 @@ def _hides(spot, size, other, its, elevation) -> bool:
 def copies(program, piece, road, rng, sizes=None):
     """Where every copy of a set piece stands: x, z, heading in radians, scale.
 
-    What is scattered gives way to what the program placed, so a tree never stands in front of a statue that somebody put there."""
+    What is scattered gives way to what the program placed, so a tree never stands in front of a statue that somebody put there.
+    A piece on its own stands in the middle. Among placed pieces, one that has no place stands nowhere: a shared file often
+    brings more pieces than one scene uses, and they must not end up on its road."""
     spots = [(p.x, p.z, np.radians(p.turn), p.scale) for p in program.places if p.part == piece.id]
     placed = [((p.x, p.z), tuple(p.scale * v for v in sizes[p.part])) for p in program.places if p.part in (sizes or {})]
     elevation = program.camera.elevation if program.camera else None
@@ -286,7 +288,7 @@ def copies(program, piece, road, rng, sizes=None):
                     if road.free(x, z, s.near) and not any(_hides((x, z), own, *other, elevation) for other in placed):
                         spots.append((x, z, rng.uniform(-0.6, 0.6), s.scale * rng.uniform(0.82, 1.18)))
                         break
-    return spots or [(0.0, 0.0, 0.0, 1.0)]
+    return spots or ([] if program.places or program.scatters else [(0.0, 0.0, 0.0, 1.0)])
 
 
 def painted(program, art: Path, ground) -> dict[str, tuple]:

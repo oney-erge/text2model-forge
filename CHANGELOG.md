@@ -15,6 +15,11 @@ period, minor versions may change experimental worker and UI contracts.
   The pinned TripoSG Windows environment baseline (`resources/environments/`) moves to Pillow 13.0.0 as well;
   like the rest of that stack it still needs a live qualification run before the worker is promoted.
 
+### Fixed
+
+- **A piece that nobody placed stood in the middle of the road.** A set that takes its pieces from a shared file now shows only
+  those it places or scatters. A piece on its own still stands in the middle.
+
 ### Added
 
 - **A bow drawn from its edge is drawn again.** It looks like a stick, and its model was a board as wide as the archer.

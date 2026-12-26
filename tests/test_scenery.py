@@ -191,6 +191,17 @@ def test_a_shore_ends_softly_on_every_side(tmp_path, turn):
         assert max(change[rows[0]].max(), change[rows[-1]].max(), change[:, columns[0]].max(), change[:, columns[-1]].max()) < 25
 
 
+def test_a_piece_that_nobody_places_does_not_end_up_on_the_road(art):
+    """A dead tree of a shared file stood in the middle of a battlefield whose program never placed it."""
+    def standing(source):
+        document, _ = _unpack_glb(preview(parse(source), art)[0])
+        return [node["name"] for node in document["nodes"] if node["name"].startswith(("fir", "hut"))]
+
+    assert standing(WORDS.replace("scatter fir 9 1 2.5 0.9\n", "")) == ["hut"]
+    alone = "\n".join(line for line in WORDS.splitlines() if not line.startswith(("part fir", "sculpt fir", "scatter", "place")))
+    assert standing(alone) == ["hut"], "On its own a piece needs no place."
+
+
 def test_a_scene_tells_where_its_pieces_are_in_the_picture(art):
     source = parse(WORDS + "camera 30 100 8 20\n")
     report = preview(source, art)[1]
