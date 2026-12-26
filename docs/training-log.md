@@ -7,6 +7,47 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**26 December, 13:00: the people's model is trained (30,000 steps), and the Forge's own characters walked backwards.**
+
+- **The Forge's own characters.** Their bones call "left" what a viewer sees on the left (`wrist_l` holds the sword of a right-handed knight). The readers of the app turn that round (`blend_import.anatomical_sides`); the reader for a GLB file
+  (`own_skeleton`) took the names for the body's own sides and turned the body to face backwards. The knight's walk went 0.83 m with its back ahead, its "right" kick was the left leg behind it, and every clip of it shown until today was so. I had
+  called these clips right by eye: the camera follows the character, and armor hides the knees. A wave with the wrong hand gave it away. Now the toes say which way a person faces, and names that contradict them are read from the front. Of 15 free
+  characters none is read differently.
+- **A climb went down.** Half of the recorded climbs go down, no rule reads a climb, so the first try was handed over. The pick takes the way that was asked now (`check.unclear`).
+- **Half of every walk was thrown away.** A repeating action was cut to two seconds also when it was the whole request. It keeps its four seconds now; inside a sequence it stays short.
+- **The last phase**, step 22,050 to 30,000 with the rate going down, 52 minutes, 2.5 steps a second. The error on the performer it never saw:
+
+  | Step | New performer, early | New performer, late | Taught performers, early |
+  |---|---|---|---|
+  | 12,500 | **0.315** | 0.0084 | 0.248 |
+  | 25,000 | 0.343 | 0.0074 | 0.217 |
+  | 30,000 | 0.349 | **0.0072** | 0.218 |
+
+  Fine detail got better, the course of a motion follows the taught recordings more closely. Averages of the weights of steps 12,500 and 25,000 are worse than both (0.358 to 0.377 early).
+- **The training loop is in the repository** (`forge_motion/people_train.py`).
+- **Which checkpoint.** The last one. By eye the plain requests look alike at 12,500 and 30,000, and what a user gets is the same by number (440 of 440 requests read as asked; of 280 with a rule all handed-over tries pass it without a fault; 160 of
+  160 without a rule are clean). Its kick seemed worse at first: from the front a bent leg, from the side a turning kick at the height of the hips. Look at a kick from two sides.
+- **Ten more faults that no number had shown, found by eye in the final exam.** All are in the product, none needed the card:
+
+  | What was seen | Why | The step |
+  |---|---|---|
+  | **A chest wrung like a cloth**, in the wave of all ten characters among others. On the first small boards I had passed those clips | In 4% of the RoboMoCap lessons (one performer 10%) the third bone of the back is written 180 degrees about its own length and the next one back. Every joint is in its place, so no check saw it, and the model learned it | `spine.untwisted` takes both turns out before a motion changes bodies; nothing moves by it. The checker names a wrung back ("twisted"). **Before the next training the lessons need the same step** |
+  | A dance that stands still | No rule reads a dance: the first of eight tries was taken, the stillest | The pick wants the feet to go as far as in three quarters of 400 recorded dances (`check.unclear`) |
+  | "Dies" was over in a second, and began crouching | Cut like a blow; the first try | It keeps its standing start and 0.8 s of lying; the pick wants a body that stands first |
+  | An orc jogs, stops and shows its back | What is ahead of its hips tips over when it leans | The way a body faces is read from the line across its hips (`direct.headings`) |
+  | "Kneels" was a squat on two of four bodies | Only a recording knew the sentence. Where it did not fit, the plain "crouches" was asked | The model is asked the closest sentence it knows (`Step.nearest`) |
+  | "Walks tiredly", sadly, angrily or in lunges was the plain walk, on every character. On the first small boards I had passed the tired one | 100STYLE's walks were recorded in a round, so the model knows "walks forward, sadly, turning left". The rule of a walk wants a straight one, refused all eight tries, and the plain walk was handed over. "Tiredly" was read as no style at all | The curve is taken out of such a clip before it is judged (`said.in_a_curve`, `style_library.straighten`); a walk that is asked to go round has no straight rule. Tired, sad and lunging show now; "angrily" is asked as "stiffly" (9 lessons said angrily) and stays weak |
+  | A wave that folds both hands at the chest | The first try that passed the rule | The pick wants one hand up and away from the other for as long as half of 998 recorded waves (`check.unclear`) |
+  | An orc walks 5% of its height above the ground | Its fingers reach the ground and dipped under it, so the floor step lifted the whole body | A hand is raised by its own arm, the body only by the rest of it (`floor.above_the_floor`). Bent down, the orc's hand was 0.42 of its height under the floor; that is mended too. Its crawl is not: the elbows sink as well |
+  | A kneeling woman hovers | The point that her rig aims a knee at touched the floor and lifted her | What hangs on the root mark and leads to no body part is no body part (`check.no_body_part`) |
+  | It could push a cart and wipe a table, and nobody could ask for it | 68,145 of 479,861 lessons have only sentences that no action's own words name | 33 sentences are offered now, each looked at on a mannequin; 16 that did not show were left out (a burpee sat down) |
+
+  With those sentences the reader finds the right action for 19 of 37 new requests in other words, without them for 8. The older sets are read as before (103 of 108, 255 of 268, 110 of 110).
+
+  Left as they are: a held thing can go through the floor on a short body with long arms, and so can a very large head in a fall (only joints are measured, not the surface); jumping jacks keep the legs together.
+- **One clip alone, with the model of people**: 344 clips of the 43 sentences that the release exam asks (eight each), moved onto one Forge body: 84% show their action, 82% without a fault. Weakest: a reaction to a hit 25%, a turn and a wave 38%. What
+  is handed over is the first of eight that passes: again all 280 requests with a rule, without a fault, and 160 of 160 without one are clean.
+
 **26 December, 12:00: six faults of the product found by looking at the new model's clips, all older than the model; and the long run is cut short, because it had begun to memorise.**
 
 - **How they were found.** Checkpoint 12,500 was tried on eight characters of other makers, twelve plain requests each, and every clip looked at. Where a clip was wrong, the same motion was mostly right on the body it is made on. So the faults lay
