@@ -319,7 +319,7 @@ exam showed it. Two guesses of mine were wrong: the plain walks are not polluted
 
 **Started on 25 December at 11:00.** The repeated proof reached 48 of 56 after one more repair, the early noise levels (training log, 25 December, 11:00). The compiled model makes 3.1 steps of 512 clips a second at 370 W, 5.7 million clips an hour.
 The network, its frames, its training draw and its sampler are in the repository (`forge_motion/people.py`); `python -m forge_motion.people` puts a checkpoint into a bundle, and the bundle then asks it for people whose motion is moved over from the known body.
-Still outside the repository, until the model has passed the exam: the preparation of the data and the training loop.
+The training loop is `forge_motion/people_train.py`; its mirror and its learning rate were compared with those of the run and are the same. Still outside the repository: the preparation of the data.
 
 **E, the blend with Kimodo.** The owner has accepted the licences and wants it. Its text encoder is Meta's Llama 3 8B: gated, so the PC needs his Hugging Face login (`hf auth login`). NVIDIA's code, weights and adapters are here and tested; only that download is missing. Its licence also says that an AI model made with "Llama Materials" and then distributed must have a name that begins with
 "Llama 3" (1.b.i). That could reach a T2 taught with Kimodo's clips. Its skeleton (SOMA-X) and code are Apache 2.0.
