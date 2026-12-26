@@ -22,6 +22,7 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   | The orc never runs | A run is told by its speed in body heights, and the orc's legs are 0.31 of its height | Legs shorter than a person's count as a person's (rules of 2026-12-26) |
 
 - **Kicks hardly lifted the foot.** The first of eight tries was handed over, with the foot 0.4 to 0.7 of a leg up; others of the eight reached 1.0 to 1.4. Half of 665 recorded kicks reach 0.8. Of tries with as many faults, the clearer kick goes first now (`check.unclear`).
+- **Hands were boards.** T2 says nothing about fingers, so a character with finger bones kept them stretched out flat and punched with an open palm. They are bent loosely now, and to a fist for a blow (`hands.close_hands`); fingers that are animated, or bent around a handle at rest, stay.
 - Each step has a test that fails without it. The full suite passes but for the two tests of `test_reference_playback.py` that also fail on main. On eight characters every run and every turn is right now.
 - **The marks of the training are used up.** Checkpoints 12,500, 17,500 and 20,000 show what is asked in 291, 288 and 286 of 320 tries (90%). Of the recordings themselves 89% pass the same marks, so they can tell nothing more.
 - **The run had begun to memorise.** The same 160 windows, words and noise for every checkpoint; "early" is where it is settled what the body does, "late" is fine detail:
