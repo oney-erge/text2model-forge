@@ -17,6 +17,8 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Fixed
 
+- **A candlestick was carried by its candle.** The forge turns a weapon so that its heavy end is up, and a candlestick, shears and a
+  hooked pole have their heavy end below. `sculpt ... way drawn` leaves a weapon the way up it was drawn.
 - **A shield hung beside its carrier.** It is now pushed out until its inner side touches the arm over the same spot. Before, the
   deepest point of the shield was held against the nearest point of the fist, and on a curved shield the two lie far apart: on three
   fighters it stood off 24 to 42 cm and now 16 to 20.

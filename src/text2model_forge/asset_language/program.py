@@ -73,6 +73,9 @@ class Sculpt(StrictModel):
         None, description="Metres from its front to where it is cut off. A drawing from the front does not say how far a building goes back")
     back: Looks | None = Field(
         None, description="What held equipment looks like from behind, if that is not its front again")
+    way: Literal["drawn"] | None = Field(
+        None, description="drawn: held equipment stays the way up it was drawn. If omitted, the heavy end of a sword, an axe or a club goes up, "
+                          "or the end that is far from a crossguard. A candlestick has a heavy foot and shears have a heavy grip")
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
