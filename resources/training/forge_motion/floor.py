@@ -3,8 +3,9 @@
 The model says how every joint turns and where the hips are; a foot that keeps its angle while the knee bends pushes its toes into the
 ground. Of the release's clips of people as delivered 21% had the toes more than 3% of the height under the floor, and lying,
 crawling or falling bodies sank whole; so did 48% of the creatures' (every spider stood a little too deep, sleeping snakes a third of their length).
-Two small corrections, both without a jump in time: the body is lifted by as much as it sinks, and a person's foot is tilted about its own
-side-to-side axis until its toes lie on the floor. A clip that stays above the floor comes back unchanged.
+Three small corrections, all without a jump in time: a person's hand is raised by the elbow, the body is lifted by as much as the rest of it
+sinks, and a person's foot is tilted about its own side-to-side axis until its toes lie on the floor. A clip that stays above the floor comes
+back unchanged.
 """
 
 from __future__ import annotations
@@ -12,12 +13,13 @@ from __future__ import annotations
 import numpy as np
 
 from text2model_forge.articulation.contracts import ArticulationSpec
+from text2model_forge.articulation.ik import two_bone_ik
 from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_to_quat, quat_to_matrix, rest_world, standing_height
 
 from text2model_forge.learn.synth.judge import body_scale
 from text2model_forge.learn.synth.rigs import legs
 
-from .check import AIR_H, AIR_S, UNDER_H, _runs, in_the_air
+from .check import AIR_H, AIR_S, UNDER_H, _runs, in_the_air, no_body_part
 
 ON_THE_GROUND = {"humanoid", "kaiju", "quadruped", "arthropod", "serpent", "dragon", "bird"}      # a fish and a floating thing have no floor
 EASE = 8                            # frames over which a correction comes and goes on either side (a quarter of a second)
@@ -65,10 +67,10 @@ def _parts(spec: ArticulationSpec) -> tuple[list[int], dict[int, list[int]]]:
     index = {joint.joint_id: n for n, joint in enumerate(spec.joints)}
     feet: dict[int, list[int]] = {n: [] for n, joint in enumerate(spec.joints) if (joint.semantic or "") in ("foot_l", "foot_r")
                                   and spec.family == "humanoid"}      # a paw, a claw or a talon stands on its toes: only a person's foot is tilted
-    body = []
-    for n, joint in enumerate(spec.joints):
-        if joint.parent_id is None and not joint.semantic:
-            continue                                                  # the mark on the floor is no body part
+    body, aside = [], no_body_part(spec)
+    for n in range(len(spec.joints)):
+        if n in aside:
+            continue
         above = n
         while above not in feet and spec.joints[above].parent_id is not None:
             above = index[spec.joints[above].parent_id]
@@ -78,6 +80,23 @@ def _parts(spec: ArticulationSpec) -> tuple[list[int], dict[int, list[int]]]:
         if toes and np.hypot(ahead[0], ahead[1]) < 0.5 * abs(ahead[2]):
             body, feet[foot] = body + toes, []
     return body, feet
+
+
+def _hands(spec: ArticulationSpec) -> dict[int, list[int]]:
+    """A person's hands, each with everything its forearm carries: the fingers, which on some characters hang on the forearm itself, and
+    the bone of a held thing. Only where an arm of two bones carries the hand."""
+    index = {joint.joint_id: n for n, joint in enumerate(spec.joints)}
+    above = [index[joint.parent_id] if joint.parent_id is not None else None for joint in spec.joints]
+    forearms = {above[n]: n for n, joint in enumerate(spec.joints) if spec.family == "humanoid" and joint.semantic in ("hand_l", "hand_r")
+                and above[n] is not None and above[above[n]] is not None and above[above[above[n]]] is not None}
+    hands: dict[int, list[int]] = {hand: [] for hand in forearms.values()}
+    for n in range(len(spec.joints)):
+        at = above[n]
+        while at is not None and at not in forearms:
+            at = above[at]
+        if at is not None:
+            hands[forearms[at]].append(n)
+    return hands
 
 
 def _tilts(low: np.ndarray, room: np.ndarray, aside: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -131,9 +150,31 @@ def above_the_floor(spec: ArticulationSpec, clip: MotionClip) -> MotionClip:
     world = clip_world(spec, clip)
     sinks = np.maximum(floor - left - world[:, body, 2, 3].min(axis=1), 0.0)
     most = APART_H * ((standing_height(spec) or 1.0) if person else body_scale(spec))
-    apart = world[:, ankles, 2, 3].min(axis=1) - world[:, body, 2, 3].min(axis=1) if ankles else sinks * person      # a snake has no feet to be under
-    if np.minimum(sinks, apart).max() > most:
+    hands = _hands(spec) if sinks.max() > 0.0 else {}
+    trunk = [n for n in body if not any(n in held for held in hands.values())]
+    first = np.maximum(floor - left - world[:, trunk, 2, 3].min(axis=1), 0.0)
+    apart = world[:, ankles, 2, 3].min(axis=1) - world[:, trunk, 2, 3].min(axis=1) if ankles else sinks * person      # a snake has no feet to be under
+    if np.minimum(first, apart).max() > most:
         return clip
+    # An orc whose arms reach the ground walked 5% of its height above it: its fingers dipped under the floor, and the whole body was
+    # lifted by them (26 December). The body is lifted by what is no hand, and a hand by its own arm; what the arm cannot do, the body does.
+    if hands:
+        if first.max() > 0.0:
+            travel[:, 2] += _eased(first)
+        world = clip_world(spec, with_body(travel, rotations))
+        for hand, held in hands.items():
+            for _ in range(3):                                        # fingers on the forearm itself turn with it
+                deep = np.maximum(floor - left - world[:, held, 2, 3].min(axis=1), 0.0)
+                if deep.max() < 1e-4:
+                    break
+                up = _eased(deep)
+                rotations = two_bone_ik(with_body(travel, rotations), spec, spec.joints[hand].joint_id,
+                                        world[:, hand, :3, 3] + up[:, None] * [0.0, 0.0, 1.0], (up > 0.0).astype(float)).rotations
+                world = clip_world(spec, with_body(travel, rotations))
+        sinks = np.maximum(floor - left - world[:, body, 2, 3].min(axis=1), 0.0)
+        sinks = np.where(sinks > 1e-3 * (standing_height(spec) or 1.0), sinks, 0.0)
+        if sinks.max() > most:                                        # no arm could do it: ``check`` names it
+            return clip
     if sinks.max() > 0.0:
         travel[:, 2] += _eased(sinks)
         world = clip_world(spec, with_body(travel, rotations))

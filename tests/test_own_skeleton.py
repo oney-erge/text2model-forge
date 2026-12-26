@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
 
 from forge_motion.check import check  # noqa: E402
-from forge_motion.own_skeleton import NEEDED, _read_gltf, add_animation, animations, load_skeleton, read_animation, read_bvh_motion, root_on_the_floor, under_marker  # noqa: E402
+from forge_motion.own_skeleton import NEEDED, _build, _read_gltf, add_animation, animations, load_skeleton, read_animation, read_bvh_motion, root_on_the_floor, under_marker  # noqa: E402
 from forge_motion.package_dataset import write_bvh  # noqa: E402
 from text2model_forge.articulation.motion import MotionClip, clip_world, matrix_to_quat, quat_to_matrix, rest_world  # noqa: E402
 from text2model_forge.learn.synth.rigs import make_rig  # noqa: E402
@@ -201,6 +201,34 @@ def test_a_rig_that_names_its_bones_after_its_joints_is_read(tmp_path, collars) 
     truth, names = _glb(tmp_path / "me.glb", called=JOINT_NAMES, without=without)
     own = load_skeleton(tmp_path / "me.glb")
     assert _parts(own) == {joint.semantic: names[n] for n, joint in enumerate(truth.joints) if joint.semantic in NEEDED}
+
+
+@pytest.mark.parametrize("seen_from", ["the body", "the front"])
+@pytest.mark.parametrize("about", [0.0, 180.0])
+def test_left_is_the_bodys_own_left_whatever_the_bones_are_called(seen_from, about) -> None:
+    """The Forge's own rigs call "left" what a viewer sees on the left. Read as the body's left, the knight walked with its back ahead
+    and kicked with the other leg (26 December). The toes tell which way a body faces; a heel bone does not."""
+    spec = make_rig("humanoid", seed=4)
+    world = rest_world(spec)[:, :3, 3]
+    parts, parents = [joint.semantic for joint in spec.joints], [next((n for n, other in enumerate(spec.joints) if other.joint_id == joint.parent_id), -1)
+                                                                 for joint in spec.joints]
+    places = list(world)
+    for side in "lr":
+        foot = parts.index(f"foot_{side}")
+        for name, way in ((f"end_{side}", [0.0, -0.1, -0.02]), (f"heel_{side}", [0.0, 0.14, -0.02])):
+            parts.append(name)
+            parents.append(foot)
+            places.append(world[foot] + way)
+    other = {"l": "r", "r": "l"}
+    named = [part[:-1] + other[part[-1]] if seen_from == "the front" and part[-2:] in ("_l", "_r") else part for part in parts]
+    turned = np.radians(about)
+    stand = np.array([[np.cos(turned), -np.sin(turned), 0], [np.sin(turned), np.cos(turned), 0], [0, 0, 1.0]])
+    built, *_ = _build(named, parents, np.array(places) @ stand.T, digest="0" * 64, family="humanoid", up=np.array([0.0, 0, 1]), roles=None)
+    role = {joint.semantic: named.index(joint.joint_id) for joint in built.joints if joint.semantic in NEEDED}
+    assert role == {part: parts.index(part) for part in NEEDED}
+    stood = rest_world(built)[:, :3, 3]
+    assert stood[parts.index("end_l"), 1] < stood[parts.index("foot_l"), 1]                           # the toes point ahead, to -y
+    assert stood[role["thigh_l"], 0] > stood[role["thigh_r"], 0]
 
 
 @pytest.mark.parametrize("without", [(), ("clavicle_l", "clavicle_r", "hand_l", "hand_r", "foot_l", "foot_r")])

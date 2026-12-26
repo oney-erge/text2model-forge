@@ -85,6 +85,8 @@ class Step:
     sentence: str = ""                        # the taught sentence that says those words, where one is closer than the plain one (said.py)
     ruled: bool = True                        # False where the action's rule fails the sentence's own lessons too (a stagger is no flinch)
     known: bool = True                        # False where only a recording shows the sentence: the model is not asked it
+    nearest: str = ""                         # then: the closest sentence the model was taught, for a body the recording does not fit
+    nearest_ruled: bool = True
 
 
 @dataclass
@@ -452,7 +454,8 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
                     break
     if sample is not None:
         ask, sample = sample, lambda spec, sentence, seed: as_asked(family, step.action, ask(spec, sentence, seed))
-        for sentence, ruled in ([(step.sentence, step.ruled)] if step.sentence and step.known else []) + [(plain, True)]:
+        closest = (step.sentence, step.ruled) if step.known else (step.nearest, step.nearest_ruled)
+        for sentence, ruled in ([closest] if closest[0] else []) + [(plain, True)]:
             got = animate(spec, family, step.action, sentence, sample=sample, ruled=ruled,
                           seeds=tuple(range(1, MODEL_TRIES + 1)), character=False, finish=finish_for_delivery, use_library=False,
                           judge=critic or soundest)                   # the try with the fewest measured faults, not the first
@@ -478,18 +481,23 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
     return out
 
 
-def active_part(spec: ArticulationSpec, clip: MotionClip, *, margin_s: float = 0.15, quiet: float = 0.12) -> MotionClip:
-    """The clip without the standing still before and after its action: frames where a joint moves against the hips (or the hips
-    move) at more than ``quiet`` of the clip's fastest, and a little around them."""
+def active_frames(spec: ArticulationSpec, clip: MotionClip, *, margin_s: float = 0.15, quiet: float = 0.12) -> tuple[int, int]:
+    """The first frame of a clip's action and the one after its last: a joint moves against the hips (or the hips move) at more than
+    ``quiet`` of the clip's fastest, and a little around it."""
     world = clip_world(spec, clip)[..., :3, 3] / body_scale(spec)
     root = next(i for i, j in enumerate(spec.joints) if j.parent_id is None)
     speed = np.linalg.norm(np.diff(world - world[:, [root]], axis=0), axis=2).max(axis=1) + np.linalg.norm(np.diff(world[:, root], axis=0), axis=1)
     speed = np.convolve(speed, np.ones(5) / 5, mode="same")
     busy = np.flatnonzero(speed > quiet * max(float(speed.max()), 1e-9))
     if not len(busy):
-        return clip
+        return 0, clip.frames
     margin = round(margin_s * clip.fps)
-    return cut(clip, max(0, int(busy[0]) - margin), min(clip.frames, int(busy[-1]) + 2 + margin))
+    return max(0, int(busy[0]) - margin), min(clip.frames, int(busy[-1]) + 2 + margin)
+
+
+def active_part(spec: ArticulationSpec, clip: MotionClip) -> MotionClip:
+    """The clip without the standing still before and after its action."""
+    return cut(clip, *active_frames(spec, clip))
 
 
 def cut(clip: MotionClip, start: int, stop: int) -> MotionClip:
@@ -519,10 +527,16 @@ def hips_frame(spec: ArticulationSpec, clip: MotionClip) -> tuple[np.ndarray, np
 def headings(spec: ArticulationSpec, clip: MotionClip) -> np.ndarray:
     """Heading of the body (radians about z, 0 = -y) at every frame, from its hips' rotation in the world. The hips, not the
     first bone: a game rig's first bone lies on the floor and never turns, so after "turn around" the next step set off the old
-    way (21 December)."""
+    way (21 December).
+
+    Read from the line across the hips: a body that leans keeps it level, while what is ahead of the hips tips over. An orc that rests
+    bent forward leaned into a jog, was read as facing backward, and stopped with its back to where it had come from (26 December).
+    Only a body that lies on its side is read from what is ahead."""
     before, rest, at = hips_frame(spec, clip)
-    ahead = before @ quat_to_matrix(clip.rotations[:, at]) @ rest.T @ np.array([0.0, -1.0, 0.0])
-    return np.arctan2(ahead[:, 0], -ahead[:, 1])
+    moved = before @ quat_to_matrix(clip.rotations[:, at]) @ rest.T
+    left, ahead = moved @ np.array([1.0, 0.0, 0.0]), moved @ np.array([0.0, -1.0, 0.0])
+    level = np.hypot(left[:, 0], left[:, 1]) > 0.5
+    return np.where(level, np.arctan2(left[:, 1], left[:, 0]), np.arctan2(ahead[:, 0], -ahead[:, 1]))
 
 
 def facing(spec: ArticulationSpec, clip: MotionClip, frame: int) -> float:
@@ -571,13 +585,23 @@ def join(spec: ArticulationSpec, parts: list[MotionClip], *, fade_s: float = 0.2
     return whole
 
 
-def shaped(step: Step, clip: MotionClip, spec: ArticulationSpec) -> list[MotionClip]:
-    """The step's frames: a repeating action as long as asked, a one-off action without its standing around, times over."""
+def shaped(step: Step, clip: MotionClip, spec: ArticulationSpec, *, alone: bool = False) -> list[MotionClip]:
+    """The step's frames: a repeating action as long as asked, a one-off action without its standing around, times over.
+
+    ``alone``: the request is this one step. A walk then keeps every second that was made and checked: cut to two like the walk inside
+    a sequence, a slow one was a step and a half. A step to a side stays short: only those seconds are known to go there. A fall keeps
+    its standing start and a moment of lying still: cut like a blow it was over in a second, the blow of the ground filled the whole
+    clip, and the checker called it shaking (both 26 December)."""
     if step.action in LOOPS:
+        if alone and step.times == 1 and not step.direction:
+            return [clip]
         return [cut(clip, 0, min(clip.frames, round(LOOP_S.get(step.action, 2.0) * step.times * clip.fps)))]
+    if alone and step.times == 1 and step.action in ("fall", "die"):
+        return [cut(clip, 0, min(clip.frames, active_frames(spec, clip)[1] + round(LIES_S * clip.fps)))]
     return [active_part(spec, clip)] * step.times
 
 
+LIES_S = 0.8          # how long a fall that is the whole request lies still at its end
 ROUGH = 1.0           # a candidate whose own frames, or whose join with the last step, glitches or jerks
 VARIANT_TRIES = 4     # library variants tried per recipe before one that glitches is offered anyway
 SEAM_S = 1.0          # how much of each side of a join is judged
@@ -634,6 +658,7 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
     recorded = partial(recordings.on, seed=max(seed, 1)) if recordings is not None else None
     parts, record, on_rig = [], [], {}
     for step in steps:
+        whole = len(steps) == 1 and not step.meanwhile
         options, arm, arm_how, asked_times = [], None, {}, step.times
         if step.meanwhile:
             arm, arm_how = arm_part(spec, step, references=references, rng=rng, on_rig=on_rig, sample=sample, critic=critic, captured=captured,
@@ -643,7 +668,8 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
                 step = replace(step, times=max(step.times, need))
         for action, extra in ((step.action, 0.0), (STAND_IN.get(step.action), STAND_IN_PENALTY)):
             if action:                       # the stand-in competes: a clean death beats a fall that spins as it drops
-                said = {"sentence": step.sentence, "ruled": step.ruled, "known": step.known} if action == step.action else {}
+                said = ({name: getattr(step, name) for name in ("sentence", "ruled", "known", "nearest", "nearest_ruled")}
+                        if action == step.action else {})
                 for option in candidates(spec, Step(action, step.times, step.holding, step.style, step.direction, way=step.way, **said),
                                          references=references, rng=rng, on_rig=on_rig, sample=sample, critic=critic, captured=captured,
                                          recorded=recorded):
@@ -659,11 +685,11 @@ def direct(spec: ArticulationSpec, steps: list[Step], *, sample=None, references
         before = parts[-1] if parts else None
         scored = []
         for option in options:
-            part = shaped(step, option.clip, spec)[0]
+            part = shaped(step, option.clip, spec, alone=whole)[0]
             own = option.how.get("source") != "library"
             scored.append((option.penalty + end_pose_cost(spec, before, part) + roughness(spec, before, part, step.action, own=own), option))
         cost, best = min(scored, key=lambda item: item[0])
-        pieces = shaped(step, best.clip, spec)
+        pieces = shaped(step, best.clip, spec, alone=whole)
         if arm is not None:
             pieces = [spliced(spec, pieces[0], arm), *pieces[1:]]
         own_smooth = best.how.get("source") == "library" or not rough(spec, pieces[0], step.action)

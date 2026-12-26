@@ -71,6 +71,18 @@ def test_the_next_step_faces_where_the_last_one_ended_and_takes_over_its_speed()
     assert np.abs(np.diff(steps)).max() < 0.4 and slowing >= 8 and steps[-5:].max() < 0.05      # slows over frames, then stands
 
 
+@pytest.mark.parametrize("lean", [0.0, 60.0, 110.0, -100.0])
+def test_a_body_that_leans_far_still_faces_where_it_faces(lean):
+    """26 December: an orc that leaned into a jog was read as facing backward, and stopped with its back to where it had come from."""
+    spec = make_rig("humanoid", "L2", seed=1)
+    clip = _clip(spec, turn_deg=40.0)
+    before, _, at = D.hips_frame(spec, clip)
+    across = np.swapaxes(before, 1, 2) @ np.array([1.0, 0.0, 0.0])                      # it leans before it is turned: about the line across the hips
+    turn = clip.rotations[:, at].copy()
+    clip.rotations[:, at] = quat_multiply(turn, axis_angle_to_quat(across, np.full(clip.frames, np.radians(lean))))
+    assert np.degrees(D.headings(spec, clip))[[0, -1]] == pytest.approx([0.0, 40.0], abs=1.5)
+
+
 def test_the_standing_around_an_action_is_cut_away():
     spec = make_rig("humanoid", "L2", seed=1)
     part = D.active_part(spec, _clip(spec, frames=120, arm=(50, 70)))
@@ -86,7 +98,7 @@ def test_the_clip_that_continues_best_is_taken_and_a_clean_stand_in_beats_a_roug
         return [D.Candidate(rough, {"source": "capture"})] if step.action == "fall" else [D.Candidate(clean, {"source": "library"})]
 
     monkeypatch.setattr(D, "candidates", offered)
-    monkeypatch.setattr(D, "roughness", lambda spec_, before, part, action, own=True: D.ROUGH if own and part.frames < 20 else 0.0)
+    monkeypatch.setattr(D, "roughness", lambda spec_, before, part, action, own=True: D.ROUGH if own else 0.0)
     got = D.direct(spec, [D.Step("fall")], references={})
     assert got["steps"][0]["shows"] == "die" and got["steps"][0]["choices"] == 2
 

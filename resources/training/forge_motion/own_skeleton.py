@@ -215,6 +215,30 @@ def _parents_first(parents: list[int]) -> list[int]:
     return order
 
 
+def _named_from_the_front(ids: list[str], parents: list[int], roles: list[str | None], places: np.ndarray) -> bool:
+    """Whether a person's bones call "left" what a viewer in front of them sees on the left.
+
+    Turned by such names the body faces backwards: the Forge's own knight, whose sword hand is its "wrist_l", walked off with its back
+    ahead and kicked behind itself (26 December). The feet tell: from the ankle, the toes point ahead. ``places`` stand up and face -y
+    by the names."""
+    height = float(np.ptp(places[:, 2])) or 1.0
+
+    def under(n: int, top: int) -> bool:
+        while n >= 0 and n != top:
+            n = parents[n]
+        return n == top
+
+    ahead = []
+    for side in "lr":
+        foot = roles.index(f"foot_{side}")
+        ends = [n for n in range(len(ids)) if n != foot and under(n, foot) and "heel" not in ids[n].lower()]
+        if not ends:
+            return False
+        toe = roles.index(f"toe_{side}") if f"toe_{side}" in roles else max(ends, key=lambda n: float(np.linalg.norm(places[n, :2] - places[foot, :2])))
+        ahead.append(float(places[foot, 1] - places[toe, 1]) / height)
+    return max(ahead) < -0.01
+
+
 def _upright(places: np.ndarray, roles: list[str | None], up: np.ndarray, family: str) -> np.ndarray:
     """The rotation that stands the skeleton up (``up`` -> +z) and turns it to face -y: its left thigh on +x."""
     base = Y_UP if abs(up[1]) > 0.5 else np.eye(3)
@@ -242,6 +266,10 @@ def _build(ids: list[str], parents: list[int], places: np.ndarray, *, digest: st
                              f'like {{"MyThighBone.L": "{missing[0]}"}}, given with --bones. The bones are: {", ".join(ids[:80])}')
     turn = _upright(places, found, up, family)
     stood = places @ turn.T
+    if family == "humanoid" and _named_from_the_front(ids, parents, found, stood):
+        found = [role[:-1] + {"l": "r", "r": "l"}[role[-1]] if role and role[-2:] in ("_l", "_r") else role for role in found]
+        turn = _upright(places, found, up, family)
+        stood = places @ turn.T
     height = float(np.ptp(stood[:, 2])) or 1.0
     scale = 1.0 if 0.2 <= height <= 20.0 else 1.7 / height          # centimetres, or a file with a scaled armature
     stood = stood * scale

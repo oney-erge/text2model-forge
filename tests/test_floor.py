@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
 
 from forge_motion import deliver, floor  # noqa: E402
-from forge_motion.check import check, in_the_air  # noqa: E402
+from forge_motion.check import check, in_the_air, no_body_part  # noqa: E402
 from forge_motion.floor import above_the_floor, down_to_the_floor  # noqa: E402
 from text2model_forge.articulation.ik import plant_contacts  # noqa: E402
 from text2model_forge.articulation.motion import MotionClip, axis_angle_to_quat, clip_world, rest_world, standing_height  # noqa: E402
@@ -104,6 +104,56 @@ def test_a_clip_above_the_floor_and_a_body_without_a_floor_come_back_as_they_are
     under = MotionClip.rest(fish, frames=30)
     under.root_translation[:, 2] -= 0.5
     assert above_the_floor(fish, under) is under
+
+
+def test_a_point_that_a_knee_is_aimed_at_is_no_body_part():
+    """26 December: a kneeling woman hovered. Her rig has such a point on its root bone; it went under the floor and lifted her."""
+    root = next(j for j in SPEC.joints if j.parent_id is None)
+    mark = root.model_copy(update={"joint_id": "mark", "semantic": None, "translation": (0.0, 0.0, 0.0)})
+    aim = mark.model_copy(update={"joint_id": "aim", "parent_id": "mark", "translation": (0.1, -0.5, FLOOR + 0.1 * HEIGHT)})
+    tip = aim.model_copy(update={"joint_id": "aim_tip", "parent_id": "aim", "translation": (0.0, 0.0, 0.4 * HEIGHT)})
+    tail = aim.model_copy(update={"joint_id": "tail", "parent_id": root.joint_id, "translation": (0.0, 0.3, 0.0)})
+    joints = [mark, *(j.model_copy(update={"parent_id": "mark"}) if j is root else j for j in SPEC.joints), aim, tip, tail]
+    rig = SPEC.model_copy(update={"joints": joints})
+    ids = [j.joint_id for j in joints]
+    assert {ids[n] for n in no_body_part(rig)} == {"mark", "aim", "aim_tip"} and no_body_part(SPEC) == set()         # a tail hangs on the body: it is one
+    clip = MotionClip.rest(rig, 60)
+    clip.rotations[:, ids.index("aim")] = axis_angle_to_quat(np.tile([1.0, 0.0, 0.0], (60, 1)), np.linspace(0, np.pi, 60))
+    assert clip_world(rig, clip)[-1, ids.index("aim_tip"), 2, 3] < FLOOR - 0.25 * HEIGHT
+    assert above_the_floor(rig, clip) is clip
+    assert "through the floor" not in {fault["fault"] for fault in check(rig, clip, "idle")["faults"]}
+
+
+@pytest.mark.parametrize("fingers_on", ["hand", "lower_arm"])
+@pytest.mark.parametrize("longer", [2.35, 2.75])
+def test_a_hand_under_the_floor_is_raised_by_its_arm_and_the_body_stays_down(fingers_on, longer):
+    """26 December: an orc whose fingers reach the ground was lifted by them and walked 5% of its height above it. Its fingers hang on the
+    forearm, not on a hand; and bent down to pick something up, its hand was 0.4 of its height under the floor and left there."""
+    ids = {part: SPEC.joints[AT[part]].joint_id for part in AT}
+    joints = [j.model_copy(update={"translation": tuple(longer * np.array(j.translation))}) if j.semantic and j.semantic[:-2] in ("lower_arm", "hand") else j
+              for j in SPEC.joints]
+    for side in "lr":
+        hand = joints[AT[f"hand_{side}"]]
+        joints.append(hand.model_copy(update={"joint_id": f"finger_{side}", "semantic": f"middle_01_{side}", "parent_id": ids[f"{fingers_on}_{side}"],
+                                              "translation": tuple(np.array(hand.translation) * (1.1 if fingers_on == "lower_arm" else 0.1))}))
+    ape = SPEC.model_copy(update={"joints": joints})
+    clip = MotionClip.rest(ape, 90)
+    for side in "lr":                                                                            # the arm is let down until it hangs
+        world = clip_world(ape, clip)[0]
+        along = world[AT[f"hand_{side}"], :3, 3] - world[AT[f"upper_arm_{side}"], :3, 3]
+        axis = np.cross(along, [0.0, 0.0, -1.0])
+        turn = np.arctan2(np.linalg.norm(axis), -along[2]) * np.sin(np.linspace(0, np.pi, 90)) ** 2
+        clip.rotations[:, AT[f"upper_arm_{side}"]] = axis_angle_to_quat(np.tile(world[AT[f"upper_arm_{side}"], :3, :3].T @ axis / np.linalg.norm(axis), (90, 1)), turn)
+    held, others = [n for n, j in enumerate(joints) if "hand" in (j.semantic or "") or "middle" in (j.semantic or "")], [AT["foot_l"], AT["foot_r"], AT["head"]]
+    low = lambda c: float(clip_world(ape, c)[:, held, 2, 3].min() - rest_world(ape)[:, 2, 3].min()) / HEIGHT                 # noqa: E731
+    assert low(clip) < (-floor.APART_H if longer > 2.5 else -0.03)
+    raised = above_the_floor(ape, clip)
+    assert low(raised) > -0.025 and np.array_equal(raised.root_translation, clip.root_translation)
+    assert np.abs(clip_world(ape, raised)[:, others, :3, 3] - clip_world(ape, clip)[:, others, :3, 3]).max() < 1e-9
+    assert _fastest(raised) < _fastest(clip) + 8.0                                                    # it comes and goes gradually
+    lower = MotionClip(fps=30, joint_ids=clip.joint_ids, rotations=clip.rotations, root_translation=clip.root_translation - [0.0, 0.0, 0.12 * HEIGHT])
+    lifted = above_the_floor(ape, lower).root_translation[:, 2] - lower.root_translation[:, 2]
+    assert 0.02 * HEIGHT < lifted.max() < 0.12 * HEIGHT and np.ptp(lifted) < 1e-3 * HEIGHT          # its feet are too deep: lifted by them, not by the hands
 
 
 @pytest.mark.parametrize("family", ["quadruped", "arthropod", "serpent"])

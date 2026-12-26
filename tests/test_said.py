@@ -55,6 +55,25 @@ def test_a_sentence_that_says_something_else_is_never_asked(request_, action, se
     assert said.may_say(sentence, request_, action, "A person acts.") is fits
 
 
+def test_a_style_taught_in_a_curve_is_asked_for_a_straight_walk_and_a_round_one_has_no_rule():
+    """26 December: "walks sadly" is known as "walks forward, sadly, turning left". The rule of a walk wants a straight one, so all eight
+    tries were refused and the plain walk was handed over."""
+    SAD, PLAIN = "A person walks forward, sadly, turning left.", "A person walks forward."
+    taught = {"humanoid": {"walk_forward": {PLAIN: 1.0, SAD: 1.0}}}
+    near = lambda texts: np.array([[float("sad" in t), 0.3, 0.2 * ("left" in t)] for t in texts])      # noqa: E731
+    on, round_ = D.Step("walk_forward", words="walks sadly"), D.Step("walk_forward", words="walks sadly, turning left")
+    said.phrase([on, round_], "humanoid", taught, near)
+    assert (on.sentence, on.ruled) == (SAD, True) and said.in_a_curve(SAD, on)                    # the curve is taken out, then the rule judges
+    assert (round_.sentence, round_.ruled) == (SAD, False) and not said.in_a_curve(SAD, round_)   # asked to go round: left as it is
+    assert not said.in_a_curve(PLAIN, on) and not said.in_a_curve(SAD, D.Step("turn", words="turns sadly")) and not said.in_a_curve("", on)
+
+
+@pytest.mark.parametrize("text", ["walks tiredly forward", "a tired man walks", "walks wearily", "walks, exhausted"])
+def test_a_tired_walk_is_read_as_one_however_it_is_said(text):
+    """26 December: "tiredly" was no style, and four characters walked as if fresh."""
+    assert D.style_of(text) == "tired"
+
+
 def test_each_step_is_asked_with_its_own_words(monkeypatch):
     ask = lambda system, user, schema: {"holding": [], "steps": [{"action": a, "times": 1} for a in ("gesture", "kick")]}  # noqa: E731
     steps = D.read_request("he nods, then a high roundhouse kick with the left foot", "humanoid", ask=ask)

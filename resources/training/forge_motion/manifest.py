@@ -44,6 +44,7 @@ from text2model_forge.learn.mocap_formats import ASF_SEMANTICS
 from text2model_forge.learn.sources import SOURCES, weights_licence
 
 from .features import CHANNELS, clip_features, graph_distances, skeleton_features
+from .spine import untwisted
 
 EXCLUDED_SOURCES = {"mixamo", "truebones", "truebones-zoo"}
 ALLOWED_BUCKETS = {"commercial", "research"}
@@ -284,6 +285,7 @@ def retarget_window(spec: ArticulationSpec, clip: MotionClip, target: Articulati
     ``gate`` False: the clip is handed over whatever the reasons, which stay in the report. For a clip that is planted and judged
     on the target afterwards, as a model's clip is: a walk was refused here for feet that slide before the planting had run.
     """
+    clip = untwisted(spec, clip)
     moved, report = retarget(clip, spec, target)
     height = standing_height(target)
     before = _motion_summary(spec, clip)

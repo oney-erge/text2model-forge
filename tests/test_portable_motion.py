@@ -195,6 +195,41 @@ def test_a_persons_character_is_animated_on_a_body_the_model_learned_and_the_mot
     assert not holds_its_arms(spec) and holds_its_arms(bent)                                      # a forearm held forward: it holds something
 
 
+def test_a_walk_taught_in_a_curve_goes_straight_on_the_persons_character(monkeypatch) -> None:
+    """26 December: the styled walks were recorded in a round, and a straight one was asked for."""
+    from forge_motion import direct as D
+    from forge_motion.portable import Sampler
+
+    spec, body = make_rig("humanoid", seed=4), make_rig("humanoid", seed=9)
+    SAD = "A person walks forward, sadly, turning left."
+    way = np.linspace(0, np.pi / 2, 120)
+
+    def clips(sentences, seeds):
+        clip = MotionClip.rest(body, 120)
+        clip.root_translation[:, 0] += 2 * (1 - np.cos(way))
+        clip.root_translation[:, 1] -= 2 * np.sin(way)
+        return [clip for _ in seeds]
+
+    def bend(clip) -> float:
+        """How far the way of the last second points from the way of the first."""
+        a, b = clip.root_translation[30, :2] - clip.root_translation[0, :2], clip.root_translation[-1, :2] - clip.root_translation[-31, :2]
+        return float(np.degrees(np.arccos(np.clip(a @ b / np.linalg.norm(a) / np.linalg.norm(b), -1, 1))))
+
+    bundle = Sampler.__new__(Sampler)
+    bundle._reader = type("Reader", (), {"ask": staticmethod(lambda *a: {})})
+    bundle.people = type("People", (), {"body": type("Body", (), {"spec": body}), "clips": staticmethod(clips),
+                                        "taught": {"walk_forward": {"A person walks forward.": 1.0, SAD: 1.0}}})
+    given = []
+    monkeypatch.setattr(D, "direct", lambda spec, steps, *, sample, **k: given.append(sample(spec, steps[0].sentence or steps[0].nearest, 1)) or {})
+    for words in ("walks sadly", "walks sadly, turning left"):
+        step = D.Step("walk_forward", words=words, sentence=SAD)
+        monkeypatch.setattr(D, "read_request", lambda *a, step=step, **k: [step])
+        monkeypatch.setattr("forge_motion.said.phrase", lambda *a, **k: None)
+        bundle.direct(spec, words, own_body=False)
+    straight, round_ = map(bend, given)
+    assert straight < 15 and round_ > 50
+
+
 def test_the_command_hands_a_named_action_and_the_seed_to_the_director(monkeypatch, tmp_path, capsys):
     """23 December: the command stopped at three tries where the product's typed requests take eight (254 against 272 of 280 requests)."""
     from forge_motion import animate, direct, portable

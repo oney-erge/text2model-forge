@@ -143,7 +143,14 @@ class Sampler:
             from .reader_small import SmallReader
 
             self._reader = SmallReader.load(bundle / "reader")
-            self._reader.taught = offered(self.taught, self.recordings.sentences() if self.recordings else None)
+            # The people's model also learned what no action's own words name (a cart that is pushed, a table that is wiped): no rule
+            # reads those. With them the reader finds the closest action for 19 of 37 such requests, without them for 8 (26 December).
+            unnamed = {action: {sentence: None for sentence, passes in sentences.items() if passes is None}
+                       for action, sentences in (self.people.taught if self.people is not None else {}).items()}
+            people = {action: self.taught.get("humanoid", {}).get(action, {}) | unnamed.get(action, {})
+                      for action in dict.fromkeys([*self.taught.get("humanoid", {}), *(a for a, said in unnamed.items() if said)])}
+            self._reader.taught = offered(self.taught | ({"humanoid": people} if people else {}),
+                                          self.recordings.sentences() if self.recordings else None)
             if (bundle / "reader/not-taught/reader.json").exists():
                 self._other = SmallReader.load(bundle / "reader/not-taught")
 
@@ -193,10 +200,12 @@ class Sampler:
         taught = getattr(self, "taught", None) or {}
         if people is not None:
             taught = taught | {"humanoid": taught.get("humanoid", {}) | people.taught}
+        curved: set[str] = set()
         if taught or taken is not None:
-            from .said import phrase
+            from .said import in_a_curve, phrase
 
             phrase(steps, spec.family, taught, recorded=taken.sentences() if taken is not None else None)
+            curved = {said for step in steps for said in (step.sentence, step.nearest) if in_a_curve(said, step)}
         made: dict = {}
         known = action_of = None
         if spec.family == "humanoid" and not own_body:
@@ -216,6 +225,10 @@ class Sampler:
                 numbers = range(number, number + (8 if str(getattr(self, "device", "cuda")).startswith("cuda") else 1))
                 if people is not None:
                     body, clips = people.body.spec, people.clips([sentence] * len(numbers), [k + seed - 1 for k in numbers])
+                    if sentence in curved:
+                        from text2model_forge.learn.synth.style_library import straighten
+
+                        clips = [straighten(body, clip)[0] for clip in clips]
                 else:
                     body = spec if known is None else known.get(action_of(sentence, "humanoid"), known[""])
                     clips = self.sample_batch([dict(spec=body, prompt=sentence, seed=k + seed - 1) for k in numbers])

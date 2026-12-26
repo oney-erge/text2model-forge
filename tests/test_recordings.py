@@ -109,6 +109,17 @@ def test_the_model_is_never_asked_what_only_a_recording_shows(monkeypatch):
     assert _made(monkeypatch, clap, set())[1] == [CLAP]
 
 
+def test_where_the_recording_does_not_fit_the_model_is_asked_the_closest_sentence_it_knows(monkeypatch):
+    """26 December: "kneels" was only a recording's sentence. On two of four bodies that did not come out, and they squatted."""
+    KNEEL, DOWN = "A person kneels down on one knee.", "A person crouches down on one knee."
+    near = lambda texts: np.array([[float("knee" in t), 0.3, 0.2 * ("crouches down" in t)] for t in texts])      # noqa: E731
+    step = D.Step("crouch", words="crouches down upon a knee")
+    said.phrase([step], "humanoid", {"humanoid": {"crouch": {"A person crouches.": 1.0, KNEEL: None}}}, near, {"crouch": {DOWN: 1.0}})
+    assert (step.sentence, step.known, step.nearest, step.nearest_ruled) == (DOWN, False, KNEEL, False)
+    assert _made(monkeypatch, step, {DOWN}) == (["recording"], [])
+    assert _made(monkeypatch, step, set()) == (["model"], [KNEEL])
+
+
 def test_the_picker_offers_the_recorded_sentences_and_marks_the_ones_the_model_does_not_know():
     same = lambda texts: np.array([[float("clap" in t), float("nod" in t), 0.1] for t in texts])      # noqa: E731
     taught, recorded = {"humanoid": {"gesture": {TALK: None, NOD: None}}, "bird": {}}, {"gesture": {CLAP: 0.0, NOD: 1.0}, "kick": {}}

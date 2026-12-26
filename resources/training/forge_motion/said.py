@@ -25,6 +25,8 @@ TURNED = re.compile(r", turning (?:left|right)\.$")
 HELD_TOO = re.compile(r", holding .*$")
 ALWAYS_TURNED = ("turn", "turn_side", "walk_curve", "strafe")
 # Actions whose manner is already read elsewhere (``ways.py`` and the styles), and the ones a side alone tells apart.
+ONWARD = ("walk_forward", "walk_backward", "run", "jog")          # go straight on, unless the request says something else
+_CURVE = re.compile(r"\b(?:turn(?:s|ing)?|curv(?:e|es|ed|ing)|circl(?:e|es|ing)|arc|bend|corner|left|right|around|round)\b", re.I)
 MANNERED = ("walk_forward", "walk_backward", "walk_in_place", "run", "jog", "strafe", "turn", "idle")      # styles were taught across these
 ELSEWHERE = ("walk_curve", "walk_in_place", "turn", "turn_side", "strafe", "shoot")
 
@@ -156,6 +158,13 @@ def nearness(texts: list[str], taught: dict, actions: list[str]):
     return out
 
 
+def in_a_curve(sentence: str, step) -> bool:
+    """Whether a step that goes straight on is asked with a sentence that was taught in a curve. The styled walks were recorded in a round
+    ("walks forward, sadly, turning left"), and the rule of a walk wants a straight one: all eight tries were refused, and who asked for
+    a sad, a stiff or a lunging walk got the plain one (26 December). ``portable`` takes the curve out of such a clip."""
+    return bool(sentence and TURNED.search(sentence) and step.action in ONWARD and not _CURVE.search(step.words))
+
+
 def offered(taught: dict, recorded: dict | None) -> dict:
     """What can be asked: the sentences the model was taught and shows (``taught.json``) and those a recording shows for certain."""
     if not recorded:
@@ -168,7 +177,8 @@ def phrase(steps: list, family: str, taught: dict, embed=None, recorded: dict | 
     """Give each step (``direct.Step``) the taught sentence that says its words, where one says them better than the plain sentence.
 
     ``recorded``: the sentences a recording shows (``Recordings.sentences``). One the model does not know is marked, so that the model
-    is never asked it.
+    is never asked it. It is asked the closest one it does know, where the recording does not come out on a body (26 December: "the woman
+    kneels" was asked as "crouches", and she squatted).
 
     People only: a creature was taught few sentences an action. A step with a way already has its own sentence, and so has one with a
     style the action was taught in; elsewhere the style is let go ("the old man nods" was "gestures while talking like an old person",
@@ -188,10 +198,16 @@ def phrase(steps: list, family: str, taught: dict, embed=None, recorded: dict | 
             step.style = "neutral"
         plain = known_sentence(family, step.action, step.style, step.direction, step.holding, step.way)
         gone = plain not in known and plain == known_sentence(family, step.action)          # "lies asleep": looked at, and left out
-        found = closest(step.words, step.action, plain, list(known), embed or (lambda texts: encode(texts, ENCODER)), step.holding, instead=gone)
+        learned = taught.get(family, {}).get(step.action, {})
+        pick = functools.partial(closest, step.words, step.action, plain, embed=embed or (lambda texts: encode(texts, ENCODER)), holding=step.holding)
+        found = pick(taught=list(known), instead=gone)
         if found != plain:
-            step.sentence, step.ruled = found, (known[found] or 0.0) >= RULE_READS
-            step.known = found in taught.get(family, {}).get(step.action, {})
+            round_too = bool(TURNED.search(found)) and step.action in ONWARD and not in_a_curve(found, step)         # no straight walk to judge
+            step.sentence, step.ruled = found, (known[found] or 0.0) >= RULE_READS and not round_too
+            step.known = found in learned
+            nearest = plain if step.known or not learned else pick(taught=list(learned))
+            if nearest != plain:
+                step.nearest, step.nearest_ruled = nearest, (learned[nearest] or 0.0) >= RULE_READS
 
 
 def _passes(job: tuple) -> tuple:

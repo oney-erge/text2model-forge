@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources" / "training"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -146,6 +147,86 @@ def test_of_the_kicks_without_a_fault_the_one_that_shows_it_is_handed_over(monke
     assert picked("A person kicks with the right leg.", (1, 2, 3, 4)) == (3, 3)             # clear enough: the fourth is not made
     assert picked("A person kicks with the right leg.", (1, 2)) == (2, 2)                   # none is: the clearest
     assert picked("A person does a low kick.", (1, 2, 3, 4)) == (1, 1)
+
+
+def test_a_climb_goes_the_way_it_was_asked(monkeypatch) -> None:
+    """26 December: "climbs a ladder" came back as a body that sinks to the floor, as three of the eight tries did; no rule reads a climb."""
+    from forge_motion import animate as A
+
+    spec = make_rig("humanoid", seed=4)
+    leg = sum(np.linalg.norm(joint.translation) for joint in spec.joints if joint.semantic in ("calf_l", "foot_l"))
+
+    def climb(legs: float) -> MotionClip:
+        clip = MotionClip.rest(spec, 90)
+        clip.root_translation[:, 2] += legs * leg * np.linspace(0, 1, 90) + (0.0 if legs > 0 else -legs * leg)
+        return clip
+
+    monkeypatch.setattr(A, "score", lambda *a, **k: {"pass": None, "rule": None})
+    monkeypatch.setattr(C, "check", lambda *a, **k: {"faults": []})
+    tries = {1: climb(-1.0), 2: climb(0.3), 3: climb(0.9), 4: climb(1.0)}
+
+    def picked(prompt: str) -> int:
+        return A.animate(spec, "humanoid", "climb", prompt, sample=lambda spec, prompt, seed: tries[seed], seeds=(1, 2, 3, 4), character=False,
+                         use_library=False, judge=C.soundest)["seed"]
+
+    assert picked("A person climbs a ladder.") == 3
+    assert picked("A person climbs down.") == 1
+    assert C.unclear(spec, "climb", "A person climbs.", tries[1]) == pytest.approx(0.9)               # less than a fault: a broken climb never wins
+
+
+def test_a_dance_moves_its_feet_and_a_fall_begins_standing(monkeypatch) -> None:
+    """26 December: no rule reads a dance, and the stillest of eight tries was handed over; a fall was the first try, which began crouching."""
+    from forge_motion import animate as A
+
+    spec = make_rig("humanoid", seed=4)
+    parts = [joint.semantic for joint in spec.joints]
+    leg = sum(np.linalg.norm(joint.translation) for joint in spec.joints if joint.semantic in ("calf_l", "foot_l"))
+    monkeypatch.setattr(A, "score", lambda *a, **k: {"pass": None, "rule": None})
+    monkeypatch.setattr(C, "check", lambda *a, **k: {"faults": []})
+
+    def dance(legs: float) -> MotionClip:
+        clip = MotionClip.rest(spec, 120)
+        clip.root_translation[:, 0] += legs * leg / 4 * np.sin(np.linspace(0, 2 * np.pi, 120))                   # there and back: four times that far
+        return clip
+
+    def fall(bent: float) -> MotionClip:
+        clip = MotionClip.rest(spec, 90)
+        for part, degrees in (("thigh", bent), ("calf", -2 * bent)):
+            for side in "lr":
+                half = np.radians(degrees) / 2
+                clip.rotations[:, parts.index(f"{part}_{side}"), 0], clip.rotations[:, parts.index(f"{part}_{side}"), 3] = np.sin(half), np.cos(half)
+        return clip
+
+    def picked(action: str, prompt: str, tries: dict) -> int:
+        return A.animate(spec, "humanoid", action, prompt, sample=lambda spec, prompt, seed: tries[seed], seeds=tuple(tries), character=False,
+                         use_library=False, judge=C.soundest)["seed"]
+
+    dances, falls = {1: dance(0.2), 2: dance(1.0), 3: dance(2.4), 4: dance(5.0)}, {1: fall(45.0), 2: fall(35.0), 3: fall(0.0)}
+    assert picked("dance", "A person dances.", dances) == 3
+    assert picked("dance", "A person dances slowly.", dances) == 1                            # asked to be still: left alone
+    assert picked("fall", "A person falls down.", falls) == 3
+    assert picked("die", "A person kneels and dies.", falls) == 1
+
+
+def test_a_wave_keeps_one_hand_up_and_away_from_the_other() -> None:
+    """26 December: the wave handed over held both hands together at the chest for 1.3 of its 4 seconds; another of the eight waved for 2.4."""
+    spec = make_rig("humanoid", seed=4)
+    parts = [joint.semantic for joint in spec.joints]
+
+    def wave(up: int, other: int = 0) -> MotionClip:
+        """The right arm swung up over the head for ``up`` of 120 frames, the left one with it for ``other`` of them."""
+        clip = MotionClip.rest(spec, 120)
+        for side, frames in (("r", up), ("l", other)):
+            clip.rotations[:frames, parts.index(f"upper_arm_{side}")] = [1.0, 0.0, 0.0, 0.0]          # half a turn about the character's own side
+        return clip
+
+    said = lambda clip, action="wave": C.unclear(spec, action, "A person waves.", clip)          # noqa: E731
+    assert said(wave(90)) == 0.0 and said(wave(0)) == pytest.approx(0.9)
+    assert 0.0 < said(wave(30)) < said(wave(10)) < 0.9
+    assert said(wave(0), "gesture") == 0.0
+    tries = [wave(20), wave(90)]
+    faults = C.soundest(spec, "wave", "A person waves.", tries)
+    assert faults.index(min(faults)) == 1
 
 
 def test_the_floor_is_not_asked_of_an_action_in_the_air() -> None:

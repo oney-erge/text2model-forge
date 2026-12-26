@@ -78,6 +78,27 @@ def test_a_side_step_is_judged_on_the_seconds_that_are_used(monkeypatch) -> None
     assert D.way_of(SPEC, "strafe", out["clip"]) == "left" and out["steps"][0]["mirrored"] is True
 
 
+def test_a_walk_asked_for_alone_keeps_all_its_seconds(monkeypatch) -> None:
+    """26 December: two of the four seconds were thrown away, and "walks slowly forward" was a step and a half."""
+    monkeypatch.setattr(D, "candidates", lambda spec, step, **k: [D.Candidate(_clip(SPEC, 120, ahead=2.0), {"source": "model"})])
+    alone = D.direct(SPEC, [D.Step("walk_forward")], references={})
+    assert alone["clip"].frames == 120 and alone["steps"][0]["seconds"] == 4.0
+    then = D.direct(SPEC, [D.Step("walk_forward"), D.Step("jump")], references={})
+    assert then["steps"][0]["seconds"] == 2.0
+    assert D.direct(SPEC, [D.Step("walk_forward", times=2)], references={})["steps"][0]["seconds"] == 4.0
+    assert D.direct(SPEC, [D.Step("idle", times=1)], references={})["clip"].frames == 120
+
+
+def test_a_fall_asked_for_alone_begins_standing_and_ends_lying_still(monkeypatch) -> None:
+    """26 December: cut like a blow, "collapses and dies" was over in 0.97 s and the checker called it shaking."""
+    monkeypatch.setattr(D, "candidates", lambda spec, step, **k: [D.Candidate(_clip(SPEC, 120, arm=(30, 50)), {"source": "model"})])
+    tight = D.active_part(SPEC, _clip(SPEC, 120, arm=(30, 50))).frames
+    alone = D.direct(SPEC, [D.Step("die")], references={})["clip"].frames
+    assert alone >= 50 + round(D.LIES_S * 30) and alone < 90 and tight < 40
+    assert D.direct(SPEC, [D.Step("die"), D.Step("idle")], references={})["steps"][0]["seconds"] == pytest.approx(tight / 30, abs=0.01)
+    assert D.direct(SPEC, [D.Step("wave")], references={})["clip"].frames == tight
+
+
 def test_a_step_with_no_way_asked_keeps_its_clip_as_it_is(monkeypatch) -> None:
     monkeypatch.setattr(D, "candidates", lambda *a, **k: [D.Candidate(_clip(SPEC, turn_deg=-90.0), {"source": "library"})])
     step = D.direct(SPEC, [D.Step("turn")], references={})["steps"][0]
@@ -90,7 +111,7 @@ def test_slow_lasts_longer_over_the_same_ground_and_gravity_keeps_its_own_pace(m
     assert slow.frames == 81 and np.allclose(slow.root_translation[-1], clip.root_translation[-1])
     seen = {}
     monkeypatch.setattr(D, "candidates", lambda *a, **k: [D.Candidate(_clip(SPEC, 60, ahead=1.0), {"source": "library"})])
-    monkeypatch.setattr(D, "shaped", lambda step, clip, spec: seen.setdefault((step.action, step.speed), clip.frames) and [clip])
+    monkeypatch.setattr(D, "shaped", lambda step, clip, spec, **_: seen.setdefault((step.action, step.speed), clip.frames) and [clip])
     for action, speed in (("walk_forward", "slow"), ("walk_forward", "fast"), ("walk_forward", ""), ("jump", "slow")):
         D.direct(SPEC, [D.Step(action, speed=speed)], references={})
     assert seen == {("walk_forward", "slow"): 81, ("walk_forward", "fast"): 45, ("walk_forward", ""): 60, ("jump", "slow"): 60}
