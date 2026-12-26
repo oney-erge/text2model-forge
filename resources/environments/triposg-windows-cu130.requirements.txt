@@ -5,7 +5,7 @@
 torch==2.13.0+cu130
 torchvision==0.28.0+cu130
 accelerate==1.14.0
-diffusers==0.38.0
+diffusers==0.43.0
 huggingface-hub==1.26.0
 numpy==1.26.4
 opencv-python==4.10.0.84
