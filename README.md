@@ -220,7 +220,7 @@ evidence-backed overrides. See the [implementation status and remaining work](do
 
 Three parts work without Studio. [Forge Held Item Finder](docs/models.md#forge-held-item-finder) marks the sword or the shield on a character that came as one mesh, so that a rig can keep it rigid. [Forge Text to Motion](docs/models.md#forge-text-to-motion) animates your own rigged character from a sentence on a CPU. [Forge Motion Check](docs/models.md#forge-motion-check) measures what is wrong in an animation, where and when.
 
-![Four requests on four characters](docs/assets/models/forge-text-to-motion.webp)
+![Eight requests on five characters](docs/assets/models/forge-text-to-motion.webp)
 
 Their commands, tests and limits are in [The Forge models](docs/models.md).
 

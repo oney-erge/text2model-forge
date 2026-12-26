@@ -15,11 +15,12 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
   | Where | Why | The step |
   |---|---|---|
-  | The lessons of CMU and ACCAD (80% and 100% of them; 0.3% of RoboMoCap's) | The lower back of their skeleton has no length. Lined up by its bones, the pelvis of the model's body was written tipped by 50 to 100 degrees and the first bone of the back tipped back. Every joint is in its place. The model learned its runs and sword swings from them (its own run: pelvis 76 degrees, the next bone 11) | Where the first bone of the back leans more than 35 degrees from the pelvis through a whole clip, the pelvis is put under it; the back, the legs and what they carry keep their turns (`spine.hips_level`, before a clip is moved onto a character) |
+  | The lessons of CMU and ACCAD (80% and 100% of a sample; 0.1% of RoboMoCap's) | CMU's lower back and hip joints begin in the centre of the hips. Lined up by the directions to them, the pelvis of the model's body was turned by 65 degrees at rest, and each lesson has the back 52 to 60 degrees off the pelvis where its own skeleton has 6 to 16. In 7 of 10 converted ACCAD files the pelvis is about 100 degrees off the back before any move: that is their reader's, and not looked into. Every joint is in its place in both. The model learned its runs and sword swings from them (its own run: pelvis 76 degrees, the next bone 11) | Where the first bone of the back leans more than 35 degrees from the pelvis through a whole clip, the pelvis is put under it; the back, the legs and what they carry keep their turns (`spine.hips_level`, before a clip is moved onto a character) |
   | Any character whose hip centre lies elsewhere than the model's (the orc: behind its legs) | The pelvis was lined up by the directions to its thighs and its back, like a limb | Two standing people rest upright: between them the pelvis is only turned about the vertical, from hip to hip (`retarget._hips_stand`) |
 
   After both: 21 of 176 (sits, kneels, falls, crawls and bows, where a body bends); a run 0 degrees on average (before 21), a sword swing 4 (19); on the two characters nothing was repaired on, a run 11 (49).
-  The lessons themselves stay as they are: before a next training they are written again with the new line-up.
+  The lessons themselves stay as they are. Before a next training CMU's are written again with the new line-up (it gives back what the own skeleton has, on 10 of 10 files), and ACCAD's reader is looked at.
+  Between the RoboMoCap skeletons and the model's body the old line-up turned the pelvis by 3 to 29 degrees, the same in every lesson of a performer.
 - **The final exam by eye, all 200 clips made and looked at again.** Checkpoint 30,000, the package as it is offered.
 
   | Set | Looks right | Misses |
@@ -30,6 +31,7 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   | A peasant woman that no repair was made on, 12 plain requests | 12 of 12 | |
   | Three small cartoon figures with very short legs (one of them new), 12 plain requests | not counted | The arms, a turn and a fall can be seen; a walk, a run and a jump look alike, and a thing in the hand goes through the floor |
 
+  By number, after the repair: 440 of 440 requests read as asked, each of the 280 with a rule handed over with its action and without a fault, 160 of 160 without a rule clean (as before it). One clip alone shows its action in 84% of 352 clips, 82% without a fault (as before it).
   The clips of one request resemble each other on all characters, so these are far fewer than 200 independent tests. The orc and the wizard have their own animations in the training data, and the woman a sister
   character with her skeleton; the knight, the ranger, the mannequins and the peasant do not. Every repair of today was found on these same characters, except the hips.
 

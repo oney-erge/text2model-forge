@@ -51,8 +51,9 @@ def _hips_stand(source: ArticulationSpec, target: ArticulationSpec, mapping: dic
     """What the pelvis of one standing person is to that of another: a turn about the vertical, from hip to hip. None for other bodies.
 
     Both skeletons rest upright, so neither pelvis is tipped there. Where a maker puts its centre says nothing about that: the lower
-    back of the CMU skeleton has no length, and lined up by its bones every run came out with the hips tipped 65 degrees forward under
-    an upright chest. An orc whose pelvis lies behind its legs was tipped by 57 in everything it did (26 December)."""
+    back and the hip joints of the CMU skeleton begin in the centre of the hips, and lined up by the directions to them every CMU
+    recording came onto another body with the hips tipped 65 degrees under an upright chest. An orc whose pelvis lies behind its legs
+    was tipped by 57 in everything it did (26 December)."""
     if source.family != "humanoid" or target.family != "humanoid":
         return None
     s_index, t_index = ({j.joint_id: i for i, j in enumerate(spec.joints)} for spec in (source, target))

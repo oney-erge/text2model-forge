@@ -8,9 +8,9 @@ character whose skin hangs on that bone, the chest was wrung like a wet cloth.
 ``untwisted`` takes the turn out of the first bone and out of the second, which leaves every joint in its place. ``twists`` measures it, for
 the checker.
 
-The hips have an error of the same kind. The CMU and ACCAD lessons were moved onto the model's body with the pelvis tipped by 65 degrees
-and every other bone right (``retarget._hips_stand``), and the model learned its runs and its sword swings from them. ``hips_level`` tips it
-back."""
+The hips have an error of the same kind. The CMU lessons were moved onto the model's body with the pelvis tipped by 65 degrees and every
+other bone right (``retarget._hips_stand``), the converted ACCAD files themselves hold a pelvis about 100 degrees off the back, and the
+people's model learned its runs and its sword swings from the two. ``hips_level`` tips it back."""
 from __future__ import annotations
 
 import numpy as np

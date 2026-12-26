@@ -8,9 +8,9 @@ Three parts of Text2Model Forge can be used by themselves, without Studio. I bui
 | Forge Text to Motion | Animates your own rigged character from a sentence | A CPU and the model folder from Hugging Face |
 | Forge Motion Check | Measures what is wrong in an animation, where and when | A CPU, no model |
 
-![Four requests on four characters](assets/models/forge-text-to-motion.webp)
+![Eight requests on five characters](assets/models/forge-text-to-motion.webp)
 
-*Four requests on a knight that Text2Model Forge generated and on two free characters by Quaternius. I chose these clips, and the tests are on the model card.*
+*Eight requests on a knight that Text2Model Forge generated, on free characters by Quaternius and on a mannequin by Mesh2Motion. I chose these clips, and the tests are on the model card.*
 
 ## Forge Held Item Finder
 
@@ -35,11 +35,11 @@ pip install "text2model-forge[motion] @ git+https://github.com/oney-erge/text2mo
 forge-motion sample --model forge-motion-model --rig character.glb --prompt "She turns around and waves." --out animated.glb
 ```
 
-`forge-motion-model` is the folder of the model from Hugging Face. It holds a small generative model for plain actions, 601 real recordings with free licenses for the details, and the reader that finds the action in the sentence. Up to eight clips are made for a request, and fixed rules pick one.
+`forge-motion-model` is the folder of the model from Hugging Face. It holds a model of people with 55 million parameters, a smaller one for animals and creatures, 601 real recordings with free licenses, and the reader that finds the action in the sentence. Up to eight clips are made for a request, and fixed rules pick one.
 
-The bones are found by their names. If the names say nothing, a person is read from the shape of the skeleton. The motion is first made on a body that the model learned, and then it is moved onto your skeleton.
+The bones are found by their names. If the names say nothing, a person is read from the shape of the skeleton. The motion of a person is first made on the one body that the model learned, and then it is moved onto your skeleton.
 
-On the test skeletons, 266 of 280 requests for a person had a clip without a measured fault. On five characters of three makers, judged by eye, the walk, the run, the wave, the jump and the kick look right.
+I judged it by eye on five characters with the body of a person and 12 plain requests, e.g. walk, run, wave, kick, sit and die. 58 of 60 clips look right, while it was 38 of 60 for the earlier model. On the test skeletons, each of the 280 requests with a rule got a clip that shows the action without a measured fault.
 
 Small cartoon figures and animals of other makers do not look right yet (3 of 12 animals did), so I would use it for people for now.
 
@@ -51,7 +51,7 @@ The checker measures an animation of any GLB or BVH file, also one that was not 
 forge-motion check --clip animated.glb
 ```
 
-It prints each fault with its joint and its time span. It finds a body part under the floor, feet that slide, a joint that jumps in one frame, shaking and a body that hangs in the air. Text to Motion uses the same rules to pick among its clips.
+It prints each fault with its joint and its time span. It finds a body part under the floor, feet that slide, a joint that jumps in one frame, shaking, a twisted back and a body that hangs in the air. Text to Motion uses the same rules to pick among its clips.
 
 I trained a model for this task first, and it found only 31% of the faults in real clips. Therefore, the measured rules replaced it.
 
