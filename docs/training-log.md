@@ -28,12 +28,12 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
   | Five characters with the body of a person (a Forge knight, a ranger, two mannequins, an orc), 12 plain requests each | **58 of 60** (the model before: 38 of 60) | The orc squats for "sits" and lifts a knee for "kicks" |
   | 14 more requests on four characters (knight, mannequin, woman, orc) | 47 of 56 | Jumping jacks with the legs together (all four), side steps with sliding feet (mannequin, woman), a faint block (woman), the orc's kneel and crawl |
   | A woman and a wizard, 12 plain requests | 23 of 24 | The wizard's large head goes into the floor when it falls |
-  | A peasant woman that no repair was made on, 12 plain requests | 12 of 12 | |
+  | A peasant woman (Quaternius) who was new to the repairs, 12 plain requests | 10 of 12 at first look, 12 of 12 after the hips | At first look the run and the sword swing, with the tipped hips |
   | Three small cartoon figures with very short legs (one of them new), 12 plain requests | not counted | The arms, a turn and a fall can be seen; a walk, a run and a jump look alike, and a thing in the hand goes through the floor |
 
   By number, after the repair: 440 of 440 requests read as asked, each of the 280 with a rule handed over with its action and without a fault, 160 of 160 without a rule clean (as before it). One clip alone shows its action in 84% of 352 clips, 82% without a fault (as before it).
   The clips of one request resemble each other on all characters, so these are far fewer than 200 independent tests. The orc and the wizard have their own animations in the training data, and the woman a sister
-  character with her skeleton; the knight, the ranger, the mannequins and the peasant do not. Every repair of today was found on these same characters, except the hips.
+  character with her skeleton; the knight, the ranger, the mannequins and the peasant do not. Every repair of today was found on these same characters, and the hips on the peasant. So 10 of 12 is the only number from a character that nothing had been repaired on.
 
 **26 December, 13:00: the people's model is trained (30,000 steps), and the Forge's own characters walked backwards.**
 

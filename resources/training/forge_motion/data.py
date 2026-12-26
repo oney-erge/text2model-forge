@@ -213,6 +213,28 @@ def denormalize(x: np.ndarray, stats: dict, root: int, family: str | None = None
 CLIP_TRANSFORMERS = "openai/clip-vit-base-patch32"          # the same weights as OpenAI's own package, as Hugging Face holds them
 
 
+_CLIP_LOADED: dict[str, tuple] = {}
+
+
+def _clip_through_transformers(device: str) -> tuple:
+    """CLIP's tokenizer and text model as Hugging Face holds them, loaded once for a process and without the loader's report.
+
+    The file also holds CLIP's picture half, which is not read, and the loader prints thirty lines of "UNEXPECTED" about it. A request of
+    two actions loaded the model twice and showed that table twice to everyone who had installed the release (26 December)."""
+    if device not in _CLIP_LOADED:
+        from transformers import CLIPTextModelWithProjection, CLIPTokenizer
+        from transformers.utils import logging
+
+        level = logging.get_verbosity()
+        logging.set_verbosity_error()
+        try:
+            _CLIP_LOADED[device] = (CLIPTokenizer.from_pretrained(CLIP_TRANSFORMERS),
+                                    CLIPTextModelWithProjection.from_pretrained(CLIP_TRANSFORMERS, use_safetensors=True).eval().to(device))
+        finally:
+            logging.set_verbosity(level)
+    return _CLIP_LOADED[device]
+
+
 def _clip_states(texts: list[str], device: str, batch: int):
     """For each batch: the text transformer's normed states (N, 77, 512), the end token's place, and the projected sentence vector.
 
@@ -239,10 +261,7 @@ def _clip_states(texts: list[str], device: str, batch: int):
                 end = tokens.argmax(dim=-1)                                    # the end token has the largest id
                 yield x.float(), end, (x[torch.arange(len(x)), end] @ projection).float()
         return
-    from transformers import CLIPTextModelWithProjection, CLIPTokenizer
-
-    tokenizer = CLIPTokenizer.from_pretrained(CLIP_TRANSFORMERS)
-    model = CLIPTextModelWithProjection.from_pretrained(CLIP_TRANSFORMERS, use_safetensors=True).eval().to(device)
+    tokenizer, model = _clip_through_transformers(device)
     with torch.no_grad():
         for start in range(0, len(texts), batch):
             coded = tokenizer(texts[start:start + batch], padding="max_length", max_length=77, truncation=True, return_tensors="pt")
@@ -271,7 +290,8 @@ def clip_tokens(texts: list[str]) -> np.ndarray:
     from transformers import CLIPTokenizer
 
     texts = [html.unescape(html.unescape(text)) for text in texts]                     # as that package cleans a text
-    coded = CLIPTokenizer.from_pretrained(CLIP_TRANSFORMERS)(texts, padding="max_length", max_length=77, truncation=True, return_tensors="np")
+    tokenizer = next(iter(_CLIP_LOADED.values()))[0] if _CLIP_LOADED else CLIPTokenizer.from_pretrained(CLIP_TRANSFORMERS)
+    coded = tokenizer(texts, padding="max_length", max_length=77, truncation=True, return_tensors="np")
     return (coded["input_ids"] * coded["attention_mask"]).astype(np.int64)
 
 

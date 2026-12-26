@@ -179,6 +179,33 @@ def test_a_request_is_read_without_openais_package_and_each_sentence_once(monkey
     assert np.array_equal(made[0].rotations, again[0].rotations)                             # the same sentence and number, the same motion
 
 
+def test_clip_is_loaded_once_for_a_process_and_without_the_loaders_report(monkeypatch):
+    """26 December: a request of two actions loaded 600 MB twice, and each time the loader printed thirty lines of "UNEXPECTED"."""
+    transformers = pytest.importorskip("transformers")
+    from forge_motion import data as D
+
+    loads = []
+
+    class Loaded:
+        def eval(self):
+            return self
+
+        def to(self, device):
+            return self
+
+    def loading(name):
+        return classmethod(lambda cls, *args, **kwargs: loads.append((name, transformers.utils.logging.get_verbosity())) or Loaded())
+
+    monkeypatch.setattr(transformers.CLIPTokenizer, "from_pretrained", loading("Tokenizer"))
+    monkeypatch.setattr(transformers.CLIPTextModelWithProjection, "from_pretrained", loading("Model"))
+    monkeypatch.setattr(D, "_CLIP_LOADED", {})
+    before = transformers.utils.logging.get_verbosity()
+    first = D._clip_through_transformers("cpu")
+    assert D._clip_through_transformers("cpu") is first
+    assert loads == [("Tokenizer", transformers.logging.ERROR), ("Model", transformers.logging.ERROR)]
+    assert transformers.utils.logging.get_verbosity() == before
+
+
 def test_the_product_asks_the_peoples_model_for_people_and_for_nobody_else(monkeypatch):
     from forge_motion import animate as A
     from forge_motion import direct as D

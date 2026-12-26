@@ -271,7 +271,7 @@ release checks of whichever model wins.
 ## 2E. Making T2 great: the plan of 24 December, night (read this first)
 
 **Result, 26 December.** The model of people of this plan is trained (55 million parameters, 30,000 steps, about 118 hours of lessons on one body) and is in the package. By eye 58 of 60 clips look
-right on five characters with the body of a person (38 of 60 before), 47 of 56 for 14 more requests, and 12 of 12 on a character that no repair was made on. The faults found by eye on the way (six at noon, ten at 13:00, the tipped
+right on five characters with the body of a person (38 of 60 before), 47 of 56 for 14 more requests, and 10 of 12 at first look on a new character (12 of 12 after the hips were repaired). The faults found by eye on the way (six at noon, ten at 13:00, the tipped
 hips at 15:30) all lay between the model and the character and are repaired in the product. The numbers, the misses and what stays weak are in the [training log](../training-log.md).
 
 The owner's words: T2 "feels a little bit miserable". Seen in rendered clips on free characters he is right: a walk with the hands held in front, a soft punch, an awkward sit.
