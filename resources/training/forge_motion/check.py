@@ -36,9 +36,11 @@ from text2model_forge.articulation.contracts import ArticulationSpec
 from text2model_forge.articulation.motion import MotionClip, clip_world, joint_positions, rest_world, standing_height
 from text2model_forge.learn.synth.rigs import legs
 
+from .legs import crossing
 from .spine import TWISTED_DEG, twists
 
 UNDER_H, UNDER_S = 0.15, 0.1                 # body heights under the ground, and for how long
+THROUGH_S = 0.1              # shins that meet for less are a brush, not a leg inside the other
 STILL_DEG, STILL_S, MOVED_DEG, REST_MOVES_DEG = 0.02, 0.4, 1.0, 0.2      # a turn a frame that is none; how long; a limb that moves; a body that does
 JUMP_DEG, JUMP_TIMES = 60.0, 10.0            # a turn a frame, and how many times its neighbours' it must be
 LEAP_H, LEAP_TIMES, LEAP_REST_H = 0.10, 4.0, 0.005   # body heights in one frame against the hips, times the frames beside it, and their floor
@@ -170,6 +172,11 @@ def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -
             if wrung:
                 faults.append({"fault": "twisted", "joint": name, "from_s": round(wrung[0] / fps, 2), "to_s": round(wrung[1] / fps, 2),
                                "how_much": f"{turn[wrung[0]:wrung[1]].max():.0f} degrees about its own length"})
+                break
+        for start, end in _runs(crossing(spec, clip)):
+            if (end - start) / fps >= THROUGH_S:
+                faults.append({"fault": "legs through each other", "joint": None, "from_s": round(start / fps, 2), "to_s": round(end / fps, 2),
+                               "how_much": "the shins of a standing person meet"})
                 break
     for name, frame, size in leaps(spec, clip, places)[:1]:
         faults.append({"fault": "leaps", "joint": name, "from_s": round(frame / fps, 2), "to_s": round((frame + 1) / fps, 2),
