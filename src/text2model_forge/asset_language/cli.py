@@ -147,8 +147,9 @@ def register(subparsers) -> None:
     whole.add_argument("--blender", type=Path, help="Blender executable, default from the configured worker")
     whole.add_argument("--comfy-url", help="numeric loopback ComfyUI endpoint, default from local settings")
     whole.add_argument("--dry-run", action="store_true", help="say what every program delivers and where, without making it")
-    whole.add_argument("--stop-after", choices=("models", "files"), default="files",
-                       help="models: only draw and model, for all programs together; a later build renders and delivers them")
+    whole.add_argument("--stop-after", choices=("drawings", "models", "files"), default="files",
+                       help="drawings: only draw, and show every drawing large with all its words in the folder look; "
+                            "models: draw and model, for all programs together; a later build does the rest and delivers it")
     panes = verbs.add_parser("frames", help="cut the interface frames of a program out of its drawn materials")
     panes.add_argument("program", type=Path)
     panes.add_argument("--art", type=Path, required=True, help="drawings from program sculpt")
@@ -669,8 +670,15 @@ def _run(args):
 
         program = read(args.program)
         check(program)
-        return sculpt(program, args.out, parts=args.part, stop_after=args.stop_after, comfy_url=args.comfy_url,
+        made = sculpt(program, args.out, parts=args.part, stop_after=args.stop_after, comfy_url=args.comfy_url,
                       dry_run=args.dry_run, tries=args.tries, review=args.review)
+        if not args.dry_run and (args.tries or args.stop_after == "drawing"):
+            from .look_pages import drawings
+
+            # These wait for somebody to choose or to agree, so they are shown as large as that takes.
+            tried = [(part, args.out / part / "tries" / seed) for part, about in made["parts"].items() for seed in about.get("tries", ())]
+            made["look"] = drawings(tried or [(part, args.out / part) for part in made["parts"]], args.out / "look")
+        return made
     if args.verb == "sprites":
         from .spriting import sprites
 

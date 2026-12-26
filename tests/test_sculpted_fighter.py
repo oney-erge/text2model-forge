@@ -296,6 +296,43 @@ def test_programs_of_one_set_share_their_style(tmp_path):
         read(path)
 
 
+def test_a_program_leaves_out_what_its_set_shares(tmp_path):
+    (tmp_path / "crew.forge").write_text('style "Painted"\ndress "All of it hung with wet nets"\ntrail #A050C8 seconds 0.1\n', encoding="utf-8")
+    sailor = tmp_path / "sailor.forge"
+    sailor.write_text('include "crew.forge"\n'.join(WORDS.replace('style "Plain painted shapes"\n', "|").split("|")), encoding="utf-8")
+    assert read(sailor).dress and read(sailor).trail
+    # From a file that is included, and through a program this one is like.
+    sailor.write_text(sailor.read_text(encoding="utf-8").replace("part body", "without dress\npart body", 1), encoding="utf-8")
+    dry = read(sailor)
+    assert dry.dress is None and dry.trail and dry.style == "Painted" and "without" not in expanded_source(dry)
+    captain = tmp_path / "captain.forge"
+    captain.write_text('asset 1 captain "The captain"\nlike "sailor.forge"\nwithout trail\n', encoding="utf-8")
+    assert (read(captain).dress, read(captain).trail, read(captain).style) == (None, None, "Painted")
+    for line, reason in (("without weapon", "does not know weapon"), ('without dress\ndress "Silk"', "says dress itself")):
+        captain.write_text(f'asset 1 captain "The captain"\nlike "sailor.forge"\n{line}\n', encoding="utf-8")
+        with pytest.raises(ValueError, match=reason):
+            read(captain)
+
+
+def test_a_drawing_is_told_what_it_shows_and_not_the_title_of_the_figure(tmp_path):
+    """A title tells a story, and an image model draws every word of it: a mender of nets came hung with nets."""
+    story = parse(WORDS.replace('"Young squire"', '"Mender of the green nets"'))
+    said = parse(WORDS.replace('"Young squire"', '"Mender of the green nets"').replace("part body", 'called "Old fisherman"\npart body', 1))
+    before, after = (sculpting.prompt(p, p.parts[0]) for p in (story, said))
+    assert "mender of the green nets" in before[0] and before[1] != "green"
+    assert "old fisherman" in after[0] and "nets" not in after[0]
+    # Everything else about the words stays. The backdrop follows what is drawn: nothing green is left to keep clear of.
+    assert after[0].replace("old fisherman", "squire").split("Soft even light")[0] == before[0].replace("mender of the green nets", "squire").split("Soft even light")[0]
+    assert parse(expanded_source(said)) == said and "called" not in story.model_dump()
+    # What is held never hears the title.
+    assert sculpting.prompt(story, story.parts[2])[0].split("Soft even")[0] == sculpting.prompt(said, said.parts[2])[0].split("Soft even")[0]
+    # A rank that starts from this body asks for the base in the words it was drawn with.
+    (tmp_path / "old.forge").write_text(expanded_source(said), encoding="utf-8")
+    (tmp_path / "rank.forge").write_text('asset 1 rank "The mender comes back"\nlike "old.forge"\nsculpt body 1.8 "In a blue coat"\n', encoding="utf-8")
+    rank = read(tmp_path / "rank.forge")
+    assert rank.parts[0].base.figure == "Old fisherman" and rank.called == "Old fisherman"
+
+
 def test_backdrop_seen_through_a_fist_is_painted_over():
     view = Image.new("RGBA", (200, 300), (70, 120, 60, 255))
     draw = ImageDraw.Draw(view)
@@ -521,6 +558,13 @@ def test_drawings_are_reused_until_their_words_change(tmp_path, monkeypatch):
     monkeypatch.setattr(sculpting, "CUTTING", sculpting.CUTTING + 1)
     assert sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]["cut_again"]
     assert "cut_again" not in sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]
+    # Unless the older cut is good enough for a finished set. Without its cutout a kept drawing is cut again and not drawn.
+    monkeypatch.setattr(sculpting, "STILL_GOOD", (sculpting.CUTTING,))
+    monkeypatch.setattr(sculpting, "CUTTING", sculpting.CUTTING + 1)
+    assert "cut_again" not in sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]
+    (tmp_path / "body" / "front.png").unlink()
+    again = sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]
+    assert again["cut_again"] and again["cutting"] == sculpting.CUTTING and (tmp_path / "body" / "front.png").is_file()
     assert len(FakeComfy.calls) == 1
     # New words draw again. A dry run and a list of tries never touch the chosen picture.
     other = parse(expanded_source(squire).replace("red coat", "brown coat"))
@@ -837,6 +881,36 @@ def test_a_crumb_that_floats_beside_a_pike_does_not_move_it(tmp_path):
     trimesh.util.concatenate([pike, langet, crumb]).export(tmp_path / "mesh.glb")
     vertices, faces = embody._load(tmp_path / "mesh.glb")
     assert np.ptp(vertices, axis=0) == pytest.approx([0.08, 2, 0.04], abs=1e-6) and len(faces) == len(pike.faces) + len(langet.faces)
+
+
+def test_a_hand_closes_on_the_shaft_and_not_on_the_middle_of_the_outline(tmp_path):
+    def thing(name, *boxes):
+        parts = [trimesh.creation.box(size, trimesh.transformations.translation_matrix(at)) for size, at in boxes]
+        mesh = trimesh.util.concatenate([part.subdivide().subdivide().subdivide() for part in parts])
+        (tmp_path / name).mkdir()
+        mesh.export(tmp_path / name / "mesh.glb")
+        silhouette(mesh, STEEL).save(tmp_path / name / "front.png")
+        return tmp_path / name
+
+    shaft, fist = ((0.05, 2.0, 0.05), (0, 0, 0)), 0.063
+    at_hand = lambda v: v[np.abs(v[:, 1]) < 0.13][:, [0, 2]]  # noqa: E731
+    # A flag behind the shaft moves the middle of the outline 20 cm back, a short second handle stands beside it.
+    flag, handle = ((0.03, 0.3, 0.4), (0, 0.7, -0.2)), ((0.04, 0.3, 0.04), (-0.1, -0.4, 0))
+    pike = thing("pike", shaft, flag, handle)
+    before, _ = embody.painted_prop(pike, 2.0, 0.3, 0.0)
+    assert np.linalg.norm(at_hand(before), axis=1).min() > 0.1
+    held, coat = embody.painted_prop(pike, 2.0, 0.3, 0.0, fist=fist)
+    assert np.abs(held[held[:, 1] < -0.55][:, [0, 2]].mean(axis=0)).max() < 0.02  # the foot of the shaft is under the hand
+    assert coat.report["moved_into_hand_m"] == pytest.approx(0.2, abs=0.03)
+    # What the hand has hold of stays where it was, to the last digit, whatever hangs beside it.
+    straight = thing("straight", shaft, ((0.6, 0.2, 0.05), (0, 0.8, 0)))
+    assert np.array_equal(embody.painted_prop(straight, 2.0, 0.3, 20.0)[0], embody.painted_prop(straight, 2.0, 0.3, 20.0, fist=fist)[0])
+    # Nor does it matter that a hollow thing has nothing in its middle, or that shears have two grips.
+    shears = thing("shears", ((0.03, 2.0, 0.03), (-0.035, 0, 0)), ((0.03, 2.0, 0.03), (0.035, 0, 0)))
+    assert "moved_into_hand_m" not in embody.painted_prop(shears, 2.0, 0.3, 0.0, fist=fist)[1].report
+    # A gap where the hand should close cannot be mended by moving it aside.
+    broken = thing("broken", ((0.05, 0.8, 0.05), (0, 0.6, 0)), ((0.05, 0.8, 0.05), (0, -0.6, 0)))
+    assert embody.painted_prop(broken, 2.0, 0.5, 0.0, fist=fist)[1].report["held"] == "nothing"
 
 
 def test_a_hook_in_the_air_behind_a_shield_is_not_part_of_it(tmp_path):

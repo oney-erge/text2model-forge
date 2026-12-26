@@ -240,6 +240,9 @@ def test_a_set_piece_is_painted_from_where_the_camera_looks(art, tmp_path, monke
     settings = sculpting.resolve_settings()
     # The huts are turned by 30, -30 and -40 degrees. The last two share a view.
     assert sculpting.views(source, hut, 20) == {"above_40": (40, 30.0), "above_320": (320, 30.0)}
+    # A set that turned to the east shows what lies a quarter around to the other side.
+    turned = parse(WORDS + "place hut 4 -9 0\ncamera 30 100 directions east,south\n")
+    assert sculpting.views(turned, hut, 30) == {f"above_{turn}": (turn, 30.0) for turn in (0, 240, 270, 330)}  # one hut stands straight, the other is turned by 30 degrees
     made = sculpting.finish(source, hut, folder, settings, comfy_url=None, dry_run=False)
     assert set(made["views"]) == {"above_0", "above_60"} and len(starts) == 2
     assert sculpting.finish(source, hut, folder, settings, comfy_url=None, dry_run=False)["reused"]

@@ -25,11 +25,37 @@ period, minor versions may change experimental worker and UI contracts.
 - **A shield hung beside its carrier.** It is now pushed out until its inner side touches the arm over the same spot. Before, the
   deepest point of the shield was held against the nearest point of the fist, and on a curved shield the two lie far apart: on three
   fighters it stood off 24 to 42 cm and now 16 to 20.
+- **A figure made on another computer counted as another figure.** Two processors differ in the last digits of a number, and that
+  alone had every sheet rendered again. Models are compared to a millionth of a metre now.
 - **A piece that nobody placed stood in the middle of the road.** A set that takes its pieces from a shared file now shows only
   those it places or scatters. A piece on its own still stands in the middle.
+- **Dark cloth was cut away with the backdrop.** The shaded side of a dark skirt, a trunk or a hammer has nearly the hue of a pale
+  screen, and the cutter took it, so good drawings became figures in tatters. A dark patch that begins at an edge now stays, and a
+  shadow, which fades in, still goes. Of 933 drawings of a game 142 had lost more than half a part in a hundred, the worst one
+  eight. Drawings that were cut before stay as they are, so finished figures do not change. Delete `front.png` of a part to have
+  its kept drawing cut again.
+- **A hand closed on the air beside what it holds.** It closed at the middle of the outline of a weapon, and a pennant on one side
+  or a lamp that came out deeper than it was drawn moves that away from the shaft. The hand now looks for the shaft. Of 148 things
+  that the figures of a game hold, 145 keep their place and three moved into the hand, one of them by 18 centimetres.
+  A grip where nothing of the thing is gets a sentence under `faults`.
 
 ### Added
 
+- **Drawings are shown as large as judging them takes.** `program build ... --stop-after drawings` draws a whole pack and stops.
+  It leaves pages with every drawing 480 pixels high beside all the words it was asked for with, its seed and the refused seeds.
+  `--stop-after models`, `program sculpt --stop-after drawing` and `--tries` leave the same pages, and a build with `faults` leaves
+  pages with the frames that they are about.
+- **Lost pieces and single wrong frames are found.** Every sheet says for each frame how much of the figure touches the rest of it
+  nowhere (`loose`) and how much is elsewhere in this frame only (`alone`). `faults` names what is over the limits of the same
+  names in `[sprites]`. On 167 figures of a game it found a floating shield, a foot in the air and the loose tip of a staff.
+- **`called "WORDS"` says what a drawing is told it shows.** Before, that was always the title of the program, and an image model
+  reads every word of a title. `without NAME ...` leaves lines out that a program shares with its set or takes over with `like`.
+  Programs without these lines keep their revision and their drawings.
+- **A camera names the sides that a game shows**, such as `directions south,southeast,southwest`. A figure rendered from four
+  sides instead of eight took 31 seconds instead of 42 and half the space.
+- **A new measure renders nothing.** The code that makes the pixels of a sheet and the code that measures them are two files now,
+  and `measured_from` in `sprites.json` covers the second. When only a measure or a limit changed, a build measures the finished
+  sheets again. The first build after this change still renders every figure once, because older sheets do not have the two marks.
 - **A bow drawn from its edge is drawn again.** It looks like a stick, and its model was a board as wide as the archer.
 - **The programs of a pack are modelled in one session.** `program build` draws and models everything it was asked for stage by
   stage, so each model loads once for all programs instead of once for each. `--stop-after models` does only that part, and the
