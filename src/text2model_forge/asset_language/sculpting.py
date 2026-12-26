@@ -465,10 +465,10 @@ def _trim(view: Image.Image) -> Image.Image:
     return view.crop(view.getchannel("A").point(lambda a: 255 * (a >= 128)).getbbox())
 
 
-def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = "", own: bool = False, picture: Picture | None = None, stands: bool = False) -> dict:
+def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = "", own: bool = False, picture: Picture | None = None, stands: bool = False, as_drawn: bool = False) -> dict:
     """One trimmed cutout per view, and the square geometry input made from the first. `shape` is the kit's name for held equipment.
     `own` says that the subject itself has the backdrop's color. A `picture` is shown as it is cut, so it leaves its glow and its shadow behind and leans as asked.
-    A body `stands` on the ground, which is drawn under its feet."""
+    A body `stands` on the ground, which is drawn under its feet. A weapon is turned right way up unless its program says that it is `as_drawn`."""
     metrics = make_chroma_alpha(source, out / "cutout.png", key=key)
     with Image.open(out / "cutout.png") as image:
         # Bodies lose their shadow with the ground under their feet, and scenery has black twigs and arrows that a shadow looks like.
@@ -483,7 +483,8 @@ def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = 
     parts = [without_dust(p) for p in parts]
     if shape == "recurve":
         parts = [without_lines(p) for p in parts]
-    parts = [upright(p, shape) for p in parts]
+    if not as_drawn:
+        parts = [upright(p, shape) for p in parts]
     if picture and picture.turn:
         parts = [_trim(p.rotate(-picture.turn, Image.Resampling.BICUBIC, expand=True, fillcolor=(255, 255, 255, 0))) for p in parts]
     for name, part in zip(views, parts):
@@ -571,6 +572,7 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
         shutil.copytree(same, out, dirs_exist_ok=True, ignore=shutil.ignore_patterns("base", "tries", "jobs", "worker"))
     before = _receipt(receipt)
     turn = piece.picture.turn if piece.picture else None
+    way = piece.sculpt.way if piece.sculpt else None
 
     def finish(raw: Path) -> dict:
         record.pop("fault", None)
@@ -584,15 +586,15 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
                 image.convert("RGB").save(out / "front.png")
         else:
             own = names_backdrop(key, f"{program.brief} {(piece.sculpt or piece.picture).looks} {program.dress or ''}")
-            record.update(cut(raw, out, key, drawn(program, piece), piece.shape if kind in ("held", "object") else "", own, piece.picture, kind == "body"))
-            record.update(cutting=CUTTING, **({"turn": turn} if turn else {}), geometry_input_sha256=sha256_file(out / "geometry.png"))
+            record.update(cut(raw, out, key, drawn(program, piece), piece.shape if kind in ("held", "object") else "", own, piece.picture, kind == "body", way == "drawn"))
+            record.update(cutting=CUTTING, **({"turn": turn} if turn else {}), **({"way": way} if way else {}), geometry_input_sha256=sha256_file(out / "geometry.png"))
         receipt.write_text(json.dumps(record, indent=2), encoding="utf-8")
         return record
 
     if before.get("workflow_sha256") == record["workflow_sha256"] and (out / "front.png").is_file():
         kept = [p for p in (out / "raw").glob("*") if p.is_file() and sha256_file(p) == before.get("raw_sha256")]
         if dry_run or "refuted" not in before:
-            as_cut = (before.get("cutting"), before.get("turn")) == (CUTTING, turn or None)
+            as_cut = (before.get("cutting"), before.get("turn"), before.get("way")) == (CUTTING, turn or None, way)
             # A painting that fills its picture has nothing to cut. An effect has: it is taken by its light and leans as asked.
             if dry_run or (key == "none" and kind != "effect") or as_cut or not kept:
                 return {**before, "reused": True}

@@ -463,6 +463,38 @@ class FakeComfy:
         return [destination / "drawing.png"]
 
 
+def test_a_program_says_that_a_drawing_was_the_right_way_up(tmp_path, monkeypatch):
+    class Candlestick(FakeComfy):
+        def generate(self, *, workflow, destination, timeout_seconds):
+            FakeComfy.calls.append(workflow)
+            destination.mkdir(parents=True, exist_ok=True)
+            image = Image.new("RGB", (400, 900), (0, 255, 0))
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((190, 50, 210, 700), fill=(190, 60, 60))
+            draw.rectangle((80, 700, 320, 850), fill=(60, 60, 190))
+            image.save(destination / "drawing.png")
+            return [destination / "drawing.png"]
+
+    monkeypatch.setattr(sculpting, "StudioComfyClient", Candlestick)
+    FakeComfy.calls = []
+    words = WORDS.replace("hand_right sword", "hand_right maul").replace('sculpt weapon 1.2 "A sword" grip 0.15', 'sculpt weapon 1.9 "An iron candlestick" grip 0.5')
+
+    def foot(source):
+        drawing = sculpting.sculpt(parse(source), tmp_path, parts=["weapon"], stop_after="drawing")["parts"]["weapon"]["drawing"]
+        view = np.asarray(Image.open(tmp_path / "weapon" / "front.png"))[:, :, 3] >= 128
+        return drawing, "below" if view[-20:].sum() > view[:20].sum() else "above"
+
+    # The foot is the heavy end, so the forge takes it for the head of a club.
+    assert foot(words)[1] == "above"
+    kept = words.replace("grip 0.5", "grip 0.5 way drawn")
+    drawing, where = foot(kept)
+    assert where == "below" and drawing["cut_again"] and len(FakeComfy.calls) == 1
+    assert "way drawn" in expanded_source(parse(kept)) and "way" not in expanded_source(parse(words))
+    assert "cut_again" not in foot(kept)[0]
+    with pytest.raises(ValueError, match="drawn"):
+        parse(words.replace("grip 0.5", "grip 0.5 way up"))
+
+
 def test_drawings_are_reused_until_their_words_change(tmp_path, monkeypatch):
     monkeypatch.setattr(sculpting, "StudioComfyClient", FakeComfy)
     FakeComfy.calls = []
