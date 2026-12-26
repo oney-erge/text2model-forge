@@ -15,8 +15,25 @@ period, minor versions may change experimental worker and UI contracts.
   The pinned TripoSG Windows environment baseline (`resources/environments/`) moves to Pillow 13.0.0 as well;
   like the rest of that stack it still needs a live qualification run before the worker is promoted.
 
+### Fixed
+
+- **A piece that nobody placed stood in the middle of the road.** A set that takes its pieces from a shared file now shows only
+  those it places or scatters. A piece on its own still stands in the middle.
+
 ### Added
 
+- **A bow drawn from its edge is drawn again.** It looks like a stick, and its model was a board as wide as the archer.
+- **The programs of a pack are modelled in one session.** `program build` draws and models everything it was asked for stage by
+  stage, so each model loads once for all programs instead of once for each. `--stop-after models` does only that part, and the
+  rendering can follow while the card works on the next round. Loading alone took 45 of the 164 seconds of a figure on an RTX 5090.
+- **More than one surface on the ground.** `lay PART X Z WIDTH LENGTH [TURN] [straight]` lays a frozen pool, a field of ash or a
+  floor of planks into a drawn set, over the road where it lies on it. Without `straight` its shore is ragged.
+- **A road of laid stone.** `path ... straight` ends the road in a clean line with a dark joint. Before, every road frayed into the
+  grass, also the marble avenue of a palace. A program without the word keeps its bytes and its revision.
+- **A piece is made once for all programs of a pack.** When another program of the same work folder has a piece with the same
+  words and seed, its drawing, model and paint are copied. Thirteen sets that share twenty of their pieces need those twenty once.
+- **`placed` says what a thing is.** Every placed copy names the `shape` and the `paint` of its part, so a game knows which one
+  is a fire and what color it burns without a list of its own.
 - **No frame of a blow is too short to be seen.** Since the frames stand where the figure moves, the fast ones lasted 14 to 23
   thousandths of a second, and a phone at 30 pictures a second left them out. `sprites.shortest` (0.034 seconds) is the least now;
   the held poses give the time, and the blow still lands when it did.

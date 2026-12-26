@@ -434,6 +434,14 @@ phase aim shoot bow 1 1 "loose an arrow"
 """
 
 
+@pytest.fixture
+def tmp_path(tmp_path):
+    """The folder of one program in a work folder of its own: programs that share one help themselves to each other's pieces."""
+    folder = tmp_path / "art" / "program"
+    folder.mkdir(parents=True)
+    return folder
+
+
 class FakeComfy:
     calls: list = []
 
@@ -482,6 +490,24 @@ def test_drawings_are_reused_until_their_words_change(tmp_path, monkeypatch):
         sculpting.sculpt(squire, tmp_path, parts=["head"])
 
 
+def test_a_piece_another_program_of_the_pack_has_is_not_made_again(tmp_path, monkeypatch):
+    """Two grounds with the same fir drew and shaped it twice."""
+    monkeypatch.setattr(sculpting, "StudioComfyClient", FakeComfy)
+    FakeComfy.calls = []
+    squire = program()
+    make = lambda who, name: sculpting.sculpt(who, tmp_path / name, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]  # noqa: E731
+    make(squire, "first")
+    (tmp_path / "first" / "body" / "mesh.glb").write_bytes(b"its model")
+    assert make(squire, "second")["reused"] and len(FakeComfy.calls) == 1
+    assert (tmp_path / "second" / "body" / "mesh.glb").read_bytes() == b"its model"
+    # Other words are another piece, and a drawing the reviewer refused is not handed on.
+    other = parse(expanded_source(squire).replace("red coat", "brown coat"))
+    assert "reused" not in make(other, "third") and len(FakeComfy.calls) == 2
+    receipt = tmp_path / "third" / "body" / "drawing.json"
+    receipt.write_text(json.dumps({**json.loads(receipt.read_text(encoding="utf-8")), "refuted": "not so"}), encoding="utf-8")
+    assert "reused" not in make(other, "fourth") and len(FakeComfy.calls) == 3
+
+
 def test_a_sword_with_two_ends_is_drawn_again(tmp_path, monkeypatch):
     class Smith(FakeComfy):
         guards = [330, 500]  # the first sword has its crossguard in the middle
@@ -510,6 +536,12 @@ def test_a_sword_with_two_ends_is_drawn_again(tmp_path, monkeypatch):
     Smith.guards, FakeComfy.calls = [330], []
     (tmp_path / "weapon" / "drawing.json").unlink()
     assert "two ends" in draw()["fault"] and len(FakeComfy.calls) == 4
+
+
+def test_a_bow_that_shows_no_curve_is_refused():
+    straight, bent = (Image.new("RGBA", (wide, 1000), (90, 60, 30, 255)) for wide in (54, 175))
+    assert sculpting.fault(straight, "recurve") == "the bow shows no curve" and sculpting.fault(bent, "recurve") is None
+    assert sculpting.fault(straight, "maul") is None
 
 
 def test_a_drawing_the_reviewer_refuses_is_drawn_again(tmp_path, monkeypatch):
@@ -868,16 +900,16 @@ def test_a_model_that_shows_something_else_is_made_again(tmp_path, monkeypatch):
     Image.new("RGB", (8, 8)).save(folder / "geometry.png")
 
     def modelled(turned_until):
-        def made(program, pieces, out, settings, *, comfy_url, dry_run):
+        def made(tasks, root, settings, *, comfy_url, dry_run):
             kept = sculpting._modelled(piece, folder, settings, dry_run=False)
             if "job" not in kept:
-                return {piece.id: kept}
+                return {folder: kept}, {}
             seed = kept["job"]["parameters"]["seed"]
             asked.append(seed)
             trimesh.creation.box((0.03, 1, 0.03) if len(asked) <= turned_until else (0.6, 1, 0.03)).export(folder / "mesh.glb")
             report = {k: kept["job"][k] for k in ("worker", "recipe", "parameters", "misfits")} | {"mesh_sha256": sha256_file(folder / "mesh.glb")}
             (folder / "geometry.json").write_text(json.dumps(report), encoding="utf-8")
-            return {piece.id: report}
+            return {folder: report}, {}
         return made
 
     monkeypatch.setattr(sculpting, "_model", modelled(1))
@@ -904,6 +936,39 @@ def test_a_model_that_shows_something_else_is_made_again(tmp_path, monkeypatch):
     model()
     assert asked == [first + 101 * step for step in range(settings.get("sculpt.redraws") + 1)]
     assert model()["weapon"]["reused"]
+
+
+def test_the_parts_of_several_programs_are_modelled_in_one_session(tmp_path, monkeypatch):
+    """Loading the shape model took 45 of the 164 seconds of a figure, once for every figure. One that fails holds up no other."""
+    sessions, stages = [], []
+
+    def drawn_or_finished(made, out, *, stop_after, comfy_url):
+        stages.append((stop_after, out.name))
+        if out.name == "undrawn":
+            raise ValueError("no drawing")
+        for piece in made.parts:
+            (out / piece.id).mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (8, 8), hash(out.name) % 0xFFFFFF).save(out / piece.id / "geometry.png")
+
+    class Session:
+        def __init__(self, manager, *_, **__):
+            assert manager.root == tmp_path.resolve() if hasattr(manager, "root") else True
+
+        def execute_all(self, requests, *, timeout_seconds):
+            sessions.append([request.job_id for request in requests])
+            assert len({request.run_id for request in requests}) == 1 and len(set(sessions[-1])) == len(requests)
+            return [ValueError("out of memory") if "broken" in request.output_directory else request for request in requests]
+
+    monkeypatch.setattr(sculpting, "sculpt", drawn_or_finished)
+    monkeypatch.setattr(sculpting, "SubprocessWorkerAdapter", Session)
+    monkeypatch.setattr(sculpting, "_make_room", lambda *_: None)
+    monkeypatch.setattr(sculpting, "worker_binding", lambda *_: type("Bound", (), {"command_prefix": [], "environment": {}}))
+    monkeypatch.setattr(sculpting, "_keep", lambda *_: {"outline_fit": 1.0})
+    failed = sculpting.sculpt_together([(program(), tmp_path / name) for name in ("knight", "undrawn", "broken", "guard")], tmp_path)
+    solid = sum(1 for piece in program().parts if piece.sculpt)
+    assert [len(session) for session in sessions] == [3 * solid]
+    assert set(failed) == {"undrawn", "broken"} and failed["undrawn"] == "no drawing" and "out of memory" in failed["broken"]
+    assert stages == [("drawing", name) for name in ("knight", "undrawn", "broken", "guard")] + [("geometry", "knight"), ("geometry", "guard")]
 
 
 def test_geometry_refuses_a_worker_that_is_not_ready(tmp_path, monkeypatch):

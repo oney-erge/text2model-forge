@@ -465,6 +465,18 @@ class Scatter(StrictModel):
     scale: Annotated[StrictFloat, Field(ge=0.05, le=20, allow_inf_nan=False)] = 1.0
 
 
+class Layer(StrictModel):
+    """Another surface on the ground of a drawn set, over the road where it lies on it: a pool, ash, a floor of planks."""
+
+    part: Id
+    x: Scalar
+    z: Scalar
+    width: Annotated[StrictFloat, Field(ge=0.1, le=400, allow_inf_nan=False)]
+    length: Annotated[StrictFloat, Field(ge=0.1, le=400, allow_inf_nan=False)]
+    turn: Scalar = 0.0
+    edge: Literal["ragged", "straight"] = Field("ragged", description="ragged: a pool with a shore. straight: something laid by hands, with four corners")
+
+
 class Extent(StrictModel):
     """How much ground a drawn set has, in metres. The road of the kit runs along its length."""
 
@@ -482,6 +494,11 @@ class Course(StrictModel):
 
     width: Annotated[StrictFloat, Field(ge=0.2, le=100, allow_inf_nan=False)]
     points: list[Spot] = Field(min_length=2, max_length=32)
+    edge: Literal["straight"] | None = Field(None, description="straight: laid stone that ends in a line. Grass creeps over the edge of any other road")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        return {name: value for name, value in handler(self).items() if value is not None}
 
     @model_validator(mode="after")
     def goes_on(self) -> Self:
@@ -756,6 +773,7 @@ class Program(StrictModel):
     path: Course | None = Field(None, description="Road of a drawn set. Straight down the middle if omitted")
     places: list[Place] = Field(default_factory=list, max_length=256)
     scatters: list[Scatter] = Field(default_factory=list, max_length=32)
+    layers: list[Layer] = Field(default_factory=list, max_length=64)
     camera: Camera | None = None
     sheets: list[Sheet] = Field(default_factory=list, max_length=32)
     frames: list[Frame] = Field(default_factory=list, max_length=64)
@@ -795,6 +813,8 @@ class Program(StrictModel):
             data.pop("places", None)
         if not self.scatters:
             data.pop("scatters", None)
+        if not self.layers:
+            data.pop("layers", None)
         if self.camera is None:
             data.pop("camera", None)
         if not self.sheets:
@@ -811,6 +831,9 @@ class Program(StrictModel):
         for place in [*self.places, *self.scatters]:
             if place.part not in parts or parts[place.part].kind != "static":
                 raise ValueError(f"only a static part can be placed, not {place.part}")
+        for layer in self.layers:
+            if layer.part not in parts or parts[layer.part].covers is None:
+                raise ValueError(f"only a part with a surface is laid on the ground, not {layer.part}")
         if "all" in parts:
             raise ValueError("all stands for every part, so no part can have that name")
         if len(parts) != len(self.parts) or sum(p.parent is None for p in self.parts) != 1:

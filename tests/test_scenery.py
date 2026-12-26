@@ -13,6 +13,7 @@ from PIL import Image
 
 from text2model_forge.asset_language import embody, projected_paint, scenery, sculpting
 from text2model_forge.asset_language.diorama import HALF_LENGTH, HALF_WIDTH, _road_half, preview
+from text2model_forge.asset_language.program import Layer
 from text2model_forge.asset_language.spriting import _placed
 from text2model_forge.asset_language.syntax import expanded_source, parse
 from text2model_forge.asset_language.timing import _unpack_glb
@@ -115,12 +116,98 @@ def test_the_ground_has_a_size_and_the_road_a_way_of_its_own(art):
     assert way.beside(1, 2, 1, 0.5) == pytest.approx((-0.5 + 2 * 8 / np.hypot(9, 8), -2 * 9 / np.hypot(9, 8)), abs=0.02)
 
 
+def test_laid_stone_ends_in_a_line(art):
+    """The avenue of a palace frayed into its lawn like a track in a wood."""
+    way = "path 4 0 -19 0 19"
+    grown, laid = (parse(f"{WORDS}{way}{edge}\n") for edge in ("", " straight"))
+    assert parse(expanded_source(laid)) == laid and "edge" not in grown.model_dump()["path"]
+    wander = []
+    for source in (grown, laid):
+        picture = ground(preview(source, art)[0])[1]
+        brown, x = picture[..., 0] > picture[..., 1], np.linspace(-HALF_WIDTH, HALF_WIDTH, picture.shape[1])
+        wander.append(np.std([x[row].max() for row in brown if row.any()]))
+    assert wander[1] < 0.03 < 0.08 < wander[0]
+
+
+def test_another_surface_is_laid_over_ground_and_road(art, tmp_path):
+    """A pool beside the road and a floor across it. Nothing else on the ground moves for them."""
+    shutil.copytree(art, tmp_path / "art")
+    for name, colour in (("ice", (170, 200, 230)), ("planks", (40, 30, 90))):
+        (tmp_path / "art" / name).mkdir()
+        Image.new("RGB", (240, 240), colour).save(tmp_path / "art" / name / "front.png")
+    laid = """part ice static ground surface ice #AACCEE
+picture ice surface 3 "Ice"
+part planks static ground surface wood #302010
+picture planks surface 2 "Planks"
+lay ice 4.4 6 2.4 5
+lay planks 0 -8 6 2 90 straight
+"""
+    source = parse(WORDS + laid)
+    assert parse(expanded_source(source)) == source and "layers" not in parse(WORDS).model_dump()
+    plain, picture = ground(preview(parse(WORDS), art)[0])[1], ground(preview(source, tmp_path / "art")[0])[1]
+    h, w = picture.shape[:2]
+    x, z = np.linspace(-HALF_WIDTH, HALF_WIDTH, w), np.linspace(-HALF_LENGTH, HALF_LENGTH, h)
+    at = lambda px, pz: picture[np.abs(z - pz).argmin(), np.abs(x - px).argmin()]  # noqa: E731
+    assert np.abs(at(4.4, 6) - (170, 200, 230)).max() < 35 and np.abs(at(4.4, 9.5) - GRASS).max() < 25
+    # Turned by a quarter its six metres run along the road, and it ends where it was told to.
+    blue = picture[..., 2] > picture[..., 0] + 20
+    floor = blue[:, np.abs(x) < 0.4].all(axis=1)
+    assert np.ptp(z[floor]) == pytest.approx(6, abs=0.1) and z[floor].mean() == pytest.approx(-8, abs=0.05)
+    across = x[blue[np.abs(z + 8).argmin()]]
+    assert np.ptp(across) == pytest.approx(2, abs=0.1)
+    far = np.abs(z - 15).argmin()
+    assert np.abs(picture[far] - plain[far]).max() <= 25
+    with pytest.raises(ValueError, match="part with a surface"):
+        parse(WORDS + "lay hut 0 0 1 1\n")
+
+
+def test_built_work_is_laid_whole_along_its_own_sides(tmp_path):
+    """Boards drawn from top to bottom stay whole over the length of a floor, and turn with it."""
+    boards = np.zeros((90, 90, 3), np.uint8)
+    boards[:, 20:40], boards[:, 60:75] = 200, 120
+    Image.fromarray(boards).save(tmp_path / "boards.png")
+    drawn, half = (tmp_path / "boards.png", 3.0), (5, 5)
+    floor = lambda turn: Layer(part="planks", x=0, z=0, width=4, length=8, turn=turn, edge="straight")  # noqa: E731
+    laid = []
+    for turn in (0, 90):
+        picture = np.full((300, 300, 3), 60, np.float32)
+        scenery._lay(picture, floor(turn), drawn, 30, half, np.random.default_rng(1))
+        laid.append(picture)
+    middle = laid[0][41:260, 96:205]
+    assert np.ptp(middle, axis=0).max() < 1 and np.ptp(middle, axis=1).max() > 100
+    assert np.abs(laid[1][96:205, 41:260] - np.rot90(middle)).max() < 1
+
+
+@pytest.mark.parametrize("turn", [0, 35])
+def test_a_shore_ends_softly_on_every_side(tmp_path, turn):
+    Image.new("RGB", (64, 64), (20, 40, 60)).save(tmp_path / "water.png")
+    half = (6.0, 6.0)
+    for seed in range(12):
+        picture = np.full((360, 360, 3), 200, np.float32)
+        scenery._lay(picture, Layer(part="pond", x=0, z=0, width=2.8, length=5, turn=turn), (tmp_path / "water.png", 2), 30, half, np.random.default_rng(seed))
+        change = np.abs(picture - 200).max(axis=2)
+        rows, columns = np.flatnonzero(change.max(axis=1)), np.flatnonzero(change.max(axis=0))
+        # Where it begins and where it ends the ground is hardly darker. A cut would show as a line of water beside untouched ground.
+        assert max(change[rows[0]].max(), change[rows[-1]].max(), change[:, columns[0]].max(), change[:, columns[-1]].max()) < 25
+
+
+def test_a_piece_that_nobody_places_does_not_end_up_on_the_road(art):
+    """A dead tree of a shared file stood in the middle of a battlefield whose program never placed it."""
+    def standing(source):
+        document, _ = _unpack_glb(preview(parse(source), art)[0])
+        return [node["name"] for node in document["nodes"] if node["name"].startswith(("fir", "hut"))]
+
+    assert standing(WORDS.replace("scatter fir 9 1 2.5 0.9\n", "")) == ["hut"]
+    alone = "\n".join(line for line in WORDS.splitlines() if not line.startswith(("part fir", "sculpt fir", "scatter", "place")))
+    assert standing(alone) == ["hut"], "On its own a piece needs no place."
+
+
 def test_a_scene_tells_where_its_pieces_are_in_the_picture(art):
     source = parse(WORDS + "camera 30 100 8 20\n")
     report = preview(source, art)[1]
     hut = lambda yaw: next(s for s in _placed(report, source.camera, (400, 1000), yaw)["placed"] if s["part"] == "hut")  # noqa: E731
     # Four metres left and nine metres away. Seen from 30 degrees, half of the way back remains, and 0.87 of the height.
-    assert hut(0) == {"part": "hut", "foot": [0.0, 550.0], "top": [0.0, pytest.approx(550 - 300 * np.cos(np.radians(30)), abs=0.1)]}
+    assert hut(0) == {"part": "hut", "shape": "building", "paint": "#8E949E", "foot": [0.0, 550.0], "top": [0.0, pytest.approx(550 - 300 * np.cos(np.radians(30)), abs=0.1)]}
     # A scene that turns its left side to the camera brings the hut near.
     assert hut(90)["foot"] == [-500.0, 1200.0]
     assert len(_placed(report, source.camera, (400, 1000), 0)["placed"]) == 10

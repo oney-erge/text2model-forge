@@ -85,8 +85,8 @@ def _quilted(tile, shape, rng):
     return out[:shape[0], :shape[1]]
 
 
-def _spread(path: Path, metres, scale, shape, rng):
-    """One drawn surface over the whole ground."""
+def _tile(path: Path, metres, scale):
+    """A drawn surface in the size it has on the ground, evenly lit."""
     with Image.open(path) as image:
         side = max(8, round(metres * scale))
         tile = np.asarray(image.convert("RGB").resize((side, side), Image.LANCZOS), np.float32)
@@ -96,7 +96,21 @@ def _spread(path: Path, metres, scale, shape, rng):
     small = Image.fromarray(tile.astype(np.uint8)).resize((40, 40), Image.BOX)
     broad = gaussian_filter(np.asarray(small, np.float32), (8, 8, 0), mode="mirror")
     broad = np.stack([np.asarray(Image.fromarray(broad[..., i]).resize((side, side), Image.BICUBIC)) for i in range(3)], axis=-1)
-    return _quilted(np.clip(tile - broad + broad.mean(axis=(0, 1)), 0, 255), shape, rng)
+    return np.clip(tile - broad + broad.mean(axis=(0, 1)), 0, 255)
+
+
+def _spread(path: Path, metres, scale, shape, rng):
+    """One drawn surface over the whole ground."""
+    return _quilted(_tile(path, metres, scale), shape, rng)
+
+
+def _fitted(tile, across, along, scale):
+    """A built surface, such as a floor of planks or a carpet, along its own sides: whole, with its middle in the middle of the
+    piece. Where the piece goes on beyond the drawing, the drawing goes back the way it came, so every joint meets itself."""
+    from scipy.ndimage import map_coordinates
+
+    at = [way * scale + (size - 1) / 2 for way, size in zip((along, across), tile.shape[:2], strict=True)]
+    return np.stack([map_coordinates(tile[..., i], at, order=1, mode="mirror") for i in range(3)], axis=-1)
 
 
 class Road:
@@ -149,8 +163,43 @@ def surface(piece, art: Path) -> tuple[Path, float]:
     return art / piece.id / "front.png", piece.picture.size
 
 
-def ground_picture(art: Path, parts, course, rng, limit=8192):
-    """Paint the ground from above: grass, the road through it and soft light and dark patches. Rows run from the far end."""
+def _lay(picture, layer, drawn, scale, half, rng):
+    """Paint one more surface into the picture of the ground, where a lay line puts it."""
+    turn = np.radians(layer.turn)
+    c, s = np.cos(turn), np.sin(turn)
+    least = min(layer.width, layer.length) / 2
+    # The part of the picture that it can reach. Bays, tongues and the frayed edge of a shore go this many times beyond its
+    # size; a smaller window would cut them off along a straight line.
+    beyond = 1.02 if layer.edge == "straight" else 1.35 + 0.45 / least
+    across, along = (beyond * (abs(a) * layer.width / 2 + abs(b) * layer.length / 2) + 0.1 for a, b in ((c, s), (s, c)))
+    (left, right), (top, bottom) = (
+        np.clip([round((at - reach + side) * scale), round((at + reach + side) * scale)], 0, size)
+        for at, reach, side, size in ((layer.x, across, half[0], picture.shape[1]), (layer.z, along, half[1], picture.shape[0])))
+    if left >= right or top >= bottom:
+        return
+    x = np.arange(left, right, dtype=np.float32)[None] / scale - half[0] - layer.x
+    z = np.arange(top, bottom, dtype=np.float32)[:, None] / scale - half[1] - layer.z
+    # Metres from its middle along its own sides. A turn goes the same way as that of a set piece.
+    across, along = x * c - z * s, x * s + z * c
+    u, v = np.abs(across), np.abs(along)
+    shape = (bottom - top, right - left)
+    if layer.edge == "straight":
+        new = _fitted(_tile(*drawn, scale), across, along, scale)
+        inside = np.minimum(layer.width / 2 - u, layer.length / 2 - v)
+        cover, rim = np.clip(inside * scale + 0.5, 0, 1), 0.45 * np.clip(1 - np.abs(inside) / 0.07, 0, 1)
+    else:
+        new = _spread(*drawn, scale, shape, rng)
+        inside = (1 - np.hypot(u / (layer.width / 2), v / (layer.length / 2))) * least
+        # A shore has bays and tongues, and the same frayed edge as the road.
+        inside = inside + 0.7 * least * (_noise(shape, max(4, round(0.9 * scale)), rng) - 0.5) + 0.2 * (_noise(shape, max(4, round(0.09 * scale)), rng) - 0.5)
+        cover, rim = np.clip(inside / 0.12 + 0.5, 0, 1), 0.28 * np.clip(1 - np.abs(inside + 0.05) / 0.3, 0, 1)
+    here = picture[top:bottom, left:right]
+    here += (new - here) * cover[..., None]
+    here *= 1 - rim[..., None]
+
+
+def ground_picture(art: Path, parts, course, rng, layers=(), limit=8192):
+    """Paint the ground from above: grass, the road through it, what is laid over both, and soft light and dark. Rows run from the far end."""
     half = course.half
     ground, road = surface(parts["ground"], art), ROAD in parts and surface(parts[ROAD], art)
     with Image.open(ground[0]) as image:
@@ -163,12 +212,15 @@ def ground_picture(art: Path, parts, course, rng, limit=8192):
     picture = _spread(*ground, scale, shape, rng)
     if road:
         edge = course.inside(shape)
-        # Grass creeps over the edge in clumps, and the ground beside the road is worn and dark.
-        ragged = edge + 0.55 * (_noise(shape, max(4, round(0.45 * scale)), rng) - 0.5) + 0.18 * (_noise(shape, max(4, round(0.09 * scale)), rng) - 0.5)
-        cover = np.clip(ragged / 0.14 + 0.5, 0, 1)[..., None]
-        worn = np.clip(1 - np.abs(ragged + 0.05) / 0.3, 0, 1)[..., None]
+        # Grass creeps over the edge in clumps, and the ground beside the road is worn and dark. Laid stone ends in a line, with a dark joint along it.
+        clumps, soft, dark = (0.05, 0.05, 0.12) if course.path and course.path.edge else (0.55, 0.14, 0.3)
+        ragged = edge + clumps * (_noise(shape, max(4, round(0.45 * scale)), rng) - 0.5) + 0.33 * clumps * (_noise(shape, max(4, round(0.09 * scale)), rng) - 0.5)
+        cover = np.clip(ragged / soft + 0.5, 0, 1)[..., None]
+        worn = np.clip(1 - np.abs(ragged + 0.05) / dark, 0, 1)[..., None]
         picture = picture * (1 - cover) + _spread(*road, scale, shape, rng) * cover
         picture *= 1 - 0.22 * worn
+    for layer in layers:
+        _lay(picture, layer, surface(parts[layer.part], art), scale, half, rng)
     broad = _noise(shape, max(4, round(3.0 * scale)), rng)[..., None]
     picture *= 0.88 + 0.24 * broad
     return Image.fromarray(np.clip(picture, 0, 255).astype(np.uint8))
@@ -214,7 +266,9 @@ def _hides(spot, size, other, its, elevation) -> bool:
 def copies(program, piece, road, rng, sizes=None):
     """Where every copy of a set piece stands: x, z, heading in radians, scale.
 
-    What is scattered gives way to what the program placed, so a tree never stands in front of a statue that somebody put there."""
+    What is scattered gives way to what the program placed, so a tree never stands in front of a statue that somebody put there.
+    A piece on its own stands in the middle. Among placed pieces, one that has no place stands nowhere: a shared file often
+    brings more pieces than one scene uses, and they must not end up on its road."""
     spots = [(p.x, p.z, np.radians(p.turn), p.scale) for p in program.places if p.part == piece.id]
     placed = [((p.x, p.z), tuple(p.scale * v for v in sizes[p.part])) for p in program.places if p.part in (sizes or {})]
     elevation = program.camera.elevation if program.camera else None
@@ -234,7 +288,7 @@ def copies(program, piece, road, rng, sizes=None):
                     if road.free(x, z, s.near) and not any(_hides((x, z), own, *other, elevation) for other in placed):
                         spots.append((x, z, rng.uniform(-0.6, 0.6), s.scale * rng.uniform(0.82, 1.18)))
                         break
-    return spots or [(0.0, 0.0, 0.0, 1.0)]
+    return spots or ([] if program.places or program.scatters else [(0.0, 0.0, 0.0, 1.0)])
 
 
 def painted(program, art: Path, ground) -> dict[str, tuple]:
@@ -281,4 +335,4 @@ def set_piece(scene, program, piece, parent, coated, road, rng, sizes, art=None)
     # Where each copy stands and how high it reaches, for a game that lights the lamps or lets somebody climb the wall.
     high = float(np.asarray(vertices)[:, 1].max()) if coated else sizes[piece.id][1]
     stands = [[round(float(x), 3), round(float(z), 3), round(high * float(scale), 3)] for x, z, _, scale in spots]
-    return {"part": piece.id, "copies": len(spots), "stands": stands, **about}
+    return {"part": piece.id, "shape": piece.shape, "paint": piece.paint, "copies": len(spots), "stands": stands, **about}

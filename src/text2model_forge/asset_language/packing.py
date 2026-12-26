@@ -366,8 +366,11 @@ def _out_from(work: Path, written: str) -> Path:
     return (work.resolve() / written).resolve()
 
 
-def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None, blender: Path | None = None, comfy_url: str | None = None, dry_run: bool = False) -> dict:
-    """Build a program or a pack into `out`. `work` keeps drawings, models and sheets between runs, and what was delivered."""
+def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None, blender: Path | None = None, comfy_url: str | None = None, dry_run: bool = False, stop_after: str = "files") -> dict:
+    """Build a program or a pack into `out`. `work` keeps drawings, models and sheets between runs, and what was delivered.
+
+    With `stop_after` "models" only the graphics card's part is done, for all programs together. The build that comes later finds it
+    and does the rest, also while this one already works on other programs: this one writes nothing but the folders of its own."""
     pack, found, readers = members(source)
     if unknown := sorted(set(only or ()) - {member["name"] for member in found}):
         raise ValueError(f"the pack has no program {', '.join(unknown)}")
@@ -390,6 +393,13 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
         raise ValueError("\n".join(refused))
     if dry_run:
         return {"pack": pack, "status": "dry_run", "readers": readers, "members": [{"name": m["name"], "delivers": wanted[m["name"]], "to": m["to"]} for m in chosen]}
+    failed = {}
+    if stop_after == "models" or len(chosen) > 1:
+        from .sculpting import sculpt_together
+
+        failed = sculpt_together([(read(member["program"]), work / "art" / member["name"]) for member in chosen], work / "art", comfy_url=comfy_url)
+    if stop_after == "models":
+        return {"pack": pack, "status": "modelled", "members": [{"name": m["name"]} | ({"failed": failed[m["name"]]} if m["name"] in failed else {}) for m in chosen]}
     index = work / "pack.json"
     before = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
     if before and (before.get("pack"), _out_from(work, before.get("out", ""))) != (pack, root):

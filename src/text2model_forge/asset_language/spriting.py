@@ -360,7 +360,8 @@ def _pack_mask(frames: list[Image.Image], facts: dict, pivot: tuple[float, float
 
 
 def _placed(report: dict, camera, pivot: tuple[float, float], yaw: float) -> dict:
-    """Where every set piece of a scene is in the picture: its foot and its top, in pixels from the top left corner."""
+    """Where every set piece of a scene is in the picture: its foot and its top, in pixels from the top left corner. Its shape and
+    its color say what it is, so a game can light every lamp in its own color."""
     turn, tilt = math.radians(yaw), math.radians(camera.elevation)
     spots = []
     for piece in report.get("generated", []):
@@ -368,7 +369,7 @@ def _placed(report: dict, camera, pivot: tuple[float, float], yaw: float) -> dic
             right, near = x * math.cos(turn) + z * math.sin(turn), z * math.cos(turn) - x * math.sin(turn)
             foot = [pivot[0] + right * camera.pixels, pivot[1] + near * math.sin(tilt) * camera.pixels]
             top = [foot[0], foot[1] - height * math.cos(tilt) * camera.pixels]
-            spots.append({"part": piece["part"], "foot": [round(v, 1) for v in foot], "top": [round(v, 1) for v in top]})
+            spots.append({**{name: piece[name] for name in ("part", "shape", "paint")}, "foot": [round(v, 1) for v in foot], "top": [round(v, 1) for v in top]})
     return {"placed": spots} if spots else {}
 
 
