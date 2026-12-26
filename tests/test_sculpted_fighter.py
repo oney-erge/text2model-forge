@@ -811,6 +811,18 @@ def test_a_hook_in_the_air_behind_a_shield_is_not_part_of_it(tmp_path):
     assert (vertices[:, 2].min(), vertices[:, 2].max()) == pytest.approx((-0.05, 0.1)) and len(faces) == 3 * len(board.faces)
 
 
+def test_a_shield_hangs_on_the_arm_behind_it():
+    """On a curved shield the deepest point of the back and the fist lie far apart, and it hung a hand's breadth beside its carrier."""
+    across, along = (g.ravel() for g in np.meshgrid(np.linspace(-0.4, 0.4, 81), np.linspace(-0.4, 0.4, 81)))
+    bowl = -0.9 * (across**2 + along**2)  # the rim comes back towards the carrier
+    shield = np.column_stack([across, along, bowl])[across**2 + along**2 < 0.16]
+    arm = np.column_stack([np.linspace(-0.3, 0.02, 60), np.zeros(60), np.full(60, 0.05)])
+    gap = embody.clearance(arm, shield, 0.02)
+    room = np.array([gap + shield[np.linalg.norm(shield[:, :2] - point[:2], axis=1) < 0.02, 2].min() - point[2] for point in arm])
+    assert room.min() == pytest.approx(0) and gap < 0.05 - shield[:, 2].min()
+    assert embody.clearance(arm + (0, 2, 0), shield, 0.02) is None
+
+
 def test_dust_beside_a_lamp_does_not_widen_its_drawing():
     """A glow left specks on the backdrop. The outline grew by half, and the paint of the lamp was squeezed into its middle."""
     view = Image.new("RGBA", (300, 400), (255, 255, 255, 0))
