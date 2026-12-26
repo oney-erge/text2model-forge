@@ -7,6 +7,28 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 
 ## Runs since 15 December
 
+**26 December, 17:00: legs went through each other in every plain walk.**
+
+- **What was seen.** The owner saw it in the first seconds of the launch video: the ranger's legs rub and pass through each other while it walks. I had counted those walks as right by eye, twice.
+- **Measured.** The ankles of 60 recorded walks lie 6 to 8% of the height apart sideways. On the characters as delivered the first try of a walk had them at minus 7%: each foot came down on the far side of the other one, and in
+  11 to 23 of 120 frames the shins were inside each other.
+- **Two causes.** The first of the eight tries of "walks forward" sets its feet on one line already on the model's body, and nothing looked at legs. And a motion is moved onto a character by the turns of its bones: with hips of 11% of the
+  height where the model's body has 15%, the feet come 4% closer together, in every try.
+- **The step.** `legs.apart` moves both feet sideways, each by half, until the middle lines of the shins pass 8.5% of the height apart; over a stride and not within a step, before the feet are planted. Sitting, kneeling and lying people may
+  cross their legs. `legs.crossing` is a new fault of the checker ("legs through each other"), so a try that keeps it is not handed over.
+
+  | Four tries each on ranger, knight, mannequin, woman | Frames with the shins inside each other, before | After |
+  |---|---|---|
+  | Walks forward | up to 23 | 0 |
+  | Walks backward | up to 14 | 0 |
+  | Kicks with the right leg | up to 75 | 0 to 2 |
+  | Runs forward | 0 | 0, unchanged |
+
+- **The exam by eye, counted again (17:30), and more strictly.** The clips of 15:30 had been passed with crossing legs in the walks, so the numbers of that entry are too good. Made and looked at again with this step: of the 60 plain
+  requests on five characters 53 look right. The misses: the dance on all five (the owner's verdict on the same motion: horrible), and the orc's sit and kick. A "turns around" now goes 141 degrees on three characters instead of 186,
+  because the first try crosses its feet and is refused; counted as right, but short. The 14 further requests were not counted again. The number is no longer quoted to users: the model page says what works and what does not.
+- **Kneels on one knee** went down on both, though others of the eight tries did as asked. Repaired next (`check.unclear`), with a full turn.
+
 **26 December, 15:30: the hips were tipped in every run and every sword swing; the final exam by eye.**
 
 - **What was seen.** On a peasant woman that no repair had been made on, a run and a sword swing pushed the behind out under an upright chest. Measured on the 176 clips of the exam, the pelvis leaned more than 30 degrees

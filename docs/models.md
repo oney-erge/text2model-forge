@@ -4,13 +4,13 @@ Three parts of Text2Model Forge can be used by themselves, without Studio. I bui
 
 | Name | What it does | What it needs |
 |---|---|---|
-| Forge Held Item Finder | Finds the sword, the shield or any other held item on a character that came as one mesh | A GPU, Ollama and the SAM 2.1 weights |
-| Forge Text to Motion | Animates your own rigged character from a sentence | A CPU and the model folder from Hugging Face |
+| Forge Held Item Finder | Finds the sword, the shield or any other held item on a character that came as one mesh | A GPU, Ollama and the SAM 2.1 weights ([its page](https://huggingface.co/oneyerge/forge-held-item-finder)) |
+| Forge Text to Motion | You describe a motion, and your own rigged character does it | The model folder from [Hugging Face](https://huggingface.co/oneyerge/forge-text-to-motion), and a CPU or a GPU |
 | Forge Motion Check | Measures what is wrong in an animation, where and when | A CPU, no model |
 
-![Eight requests on five characters](assets/models/forge-text-to-motion.webp)
+![Eight requests on four characters](assets/models/forge-text-to-motion.webp)
 
-*Eight requests on a knight that Text2Model Forge generated, on free characters by Quaternius and on a mannequin by Mesh2Motion. I chose these clips, and the tests are on the model card.*
+*Eight requests on a knight that Text2Model Forge generated, on two free characters by Quaternius and on a mannequin by Mesh2Motion. I chose these clips, and the tests are on the [model card](https://huggingface.co/oneyerge/forge-text-to-motion).* [A short video](https://youtu.be/0KguonjcGWM) shows the three of them.
 
 ## Forge Held Item Finder
 
@@ -28,18 +28,18 @@ python resources/adapters/held_item_finder.py --mesh character.glb --weights sam
 
 ## Forge Text to Motion
 
-It takes a rigged GLB, glTF or BVH file and a sentence, and writes the same character back with one more animation. A request takes about half a minute on a CPU.
+You describe a motion, and your own character does it. This is a neural network that I trained on about 118 hours of human motion. It takes a rigged GLB, glTF or BVH file and a sentence, and writes the same character back with one more animation. `--device cuda` uses your GPU, and it also runs without one.
 
 ```bash
 pip install "text2model-forge[motion] @ git+https://github.com/oney-erge/text2model-forge.git"
 forge-motion sample --model forge-motion-model --rig character.glb --prompt "She turns around and waves." --out animated.glb
 ```
 
-`forge-motion-model` is the folder of the model from Hugging Face. It holds a model of people with 55 million parameters, a smaller one for animals and creatures, 601 real recordings with free licenses, and the reader that finds the action in the sentence. Up to eight clips are made for a request, and fixed rules pick one.
+`forge-motion-model` is the folder of the model from [Hugging Face](https://huggingface.co/oneyerge/forge-text-to-motion), which `hf download oneyerge/forge-text-to-motion --local-dir forge-motion-model` downloads. It holds a model of people with 55 million parameters, a smaller one for animals and creatures, 601 real recordings with free licenses, and the reader that finds the action in the sentence. Up to eight clips are made for a request, and fixed rules pick one.
 
 The bones are found by their names. If the names say nothing, a person is read from the shape of the skeleton. The motion of a person is first made on the one body that the model learned, and then it is moved onto your skeleton.
 
-I judged it by eye on five characters with the body of a person and 12 plain requests, e.g. walk, run, wave, kick, sit and die. 58 of 60 clips look right, while it was 38 of 60 for the earlier model. On the test skeletons, each of the 280 requests with a rule got a clip that shows the action without a measured fault.
+It works for characters with the body of a person and for plain requests such as walk, run, kick, jump, wave, sit and fall. Dancing is still stiff, and a sword or a shield can go into the body. With 55 million parameters it is a small model, and I will keep improving it. On the test skeletons, each of the 280 requests with a rule got a clip that shows the action without a measured fault.
 
 Small cartoon figures and animals of other makers do not look right yet (3 of 12 animals did), so I would use it for people for now.
 
@@ -51,7 +51,7 @@ The checker measures an animation of any GLB or BVH file, also one that was not 
 forge-motion check --clip animated.glb
 ```
 
-It prints each fault with its joint and its time span. It finds a body part under the floor, feet that slide, a joint that jumps in one frame, shaking, a twisted back and a body that hangs in the air. Text to Motion uses the same rules to pick among its clips.
+It prints each fault with its joint and its time span. It finds a body part under the floor, feet that slide, a joint that jumps in one frame, shaking, a twisted back, legs that go through each other and a body that hangs in the air. For an animal, add its kind, e.g. `--family quadruped`. Text to Motion uses the same rules to pick among its clips.
 
 I trained a model for this task first, and it found only 31% of the faults in real clips. Therefore, the measured rules replaced it.
 

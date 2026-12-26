@@ -8,6 +8,8 @@ The [Forge language examples](docs/asset-language.md) let you change equipment o
 
 The language can also [make a fighter or a whole set from words](docs/asset-language.md#sculpt-a-fighter-or-a-set-from-words) on an 8 GB card, give it armed attacks, and [render it as sprites](docs/asset-language.md#draw-a-program-as-game-sprites) in eight directions. The [list of gaps](docs/gaps.md) says what is still missing.
 
+**Tools for a character you already have.** [Forge Text to Motion](https://huggingface.co/oneyerge/forge-text-to-motion) makes your rigged character move as you describe, [Forge Held Item Finder](https://huggingface.co/oneyerge/forge-held-item-finder) keeps its sword and shield rigid, and [Forge Motion Check](docs/models.md#forge-motion-check) finds what is wrong in an animation. [A short video](https://youtu.be/0KguonjcGWM) shows the three of them.
+
 ## Try Studio
 
 From a checkout containing this preview, run `./run.sh` on Linux or macOS, or `.\run.bat` on Windows. In Studio, choose **Try sample project** to explore a completed synthetic build and rotate its GLB without downloading any models.
@@ -218,11 +220,11 @@ evidence-backed overrides. See the [implementation status and remaining work](do
 
 ## Models for a character you already have
 
-Three parts work without Studio. [Forge Held Item Finder](docs/models.md#forge-held-item-finder) marks the sword or the shield on a character that came as one mesh, so that a rig can keep it rigid. [Forge Text to Motion](docs/models.md#forge-text-to-motion) animates your own rigged character from a sentence on a CPU. [Forge Motion Check](docs/models.md#forge-motion-check) measures what is wrong in an animation, where and when.
+Three parts work without Studio. [Forge Held Item Finder](docs/models.md#forge-held-item-finder) marks the sword or the shield on a character that came as one mesh, so that a rig can keep it rigid. [Forge Text to Motion](docs/models.md#forge-text-to-motion) animates your own rigged character: you describe a motion, and it does it. [Forge Motion Check](docs/models.md#forge-motion-check) measures what is wrong in an animation, where and when.
 
-![Eight requests on five characters](docs/assets/models/forge-text-to-motion.webp)
+![Eight requests on four characters](docs/assets/models/forge-text-to-motion.webp)
 
-Their commands, tests and limits are in [The Forge models](docs/models.md).
+Their commands, tests and limits are in [The Forge models](docs/models.md). On Hugging Face: [Forge Text to Motion](https://huggingface.co/oneyerge/forge-text-to-motion), with its weights, and [Forge Held Item Finder](https://huggingface.co/oneyerge/forge-held-item-finder). [A short video](https://youtu.be/0KguonjcGWM) shows the three of them.
 
 ## Documentation
 
