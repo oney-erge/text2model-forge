@@ -19,7 +19,8 @@ from ..articulation.motion import dense_to_sparse
 from ..articulation.skeletons import fit_template, template
 from ..articulation.volume_weights import _sample_surface, voxelize
 from ..hashing import sha256_file, sha256_json
-from . import biped, combat, folk
+from ..settings import resolve_settings
+from . import biped, combat, drape, folk
 from .armour import STEEL
 from .folk import Build
 from .kit_mesh import Scene
@@ -431,8 +432,9 @@ def _skeleton(scene, joints: Joints, build: Build):
     return bind
 
 
-def _weights(vertices, faces, joints: Joints, bind, resolution=128):
-    """Bind with the forge's own volume solver, then fold its joints into the kit's."""
+def _weights(vertices, faces, joints: Joints, bind, resolution=128, owner=None, free=()):
+    """Bind with the forge's own volume solver, then fold its joints into the kit's. Where it is known whose arm a point is (`owner`,
+    up to the height `free`), the body does not move with the arms, nor they with it."""
     at = {name: position for name, (position, _) in bind.items()}
     top = np.array([0, joints.shoulder[1], joints.shoulder[2]])
     marks = {
@@ -466,6 +468,16 @@ def _weights(vertices, faces, joints: Joints, bind, resolution=128):
         if name not in BONES:
             name += "_right" if side == "r" else "_left"
         folded[:, BONES.index(name)] += dense[:, column]
+    if owner is not None:
+        limb = np.array([name.startswith(("arm_", "forearm_", "hand_")) for name in BONES])
+        for mark, (side, _) in enumerate(SIDES, 1):
+            u = np.clip((free[mark - 1] - vertices[:, 1]) / (0.06 * joints.height), 0, 1)
+            fade = u * u * (3 - 2 * u)
+            own = limb & np.array([name.endswith(side) for name in BONES])
+            for points, strange in ((owner == mark, ~own), (owner == 0, own)):
+                cleaned = folded * np.where(strange[None] & points[:, None], 1 - fade[:, None], 1.0)
+                rest = cleaned.sum(axis=1)
+                folded = np.where((rest > 1e-3)[:, None], cleaned / np.maximum(rest, 1e-9)[:, None], folded)
     order, values = dense_to_sparse(folded, 4)
     return order, values, {"method": method, **report}
 
@@ -710,6 +722,32 @@ def skinned(scene, bones, bind, vertices, coat, order, weights, glow=None):
     }, glow=glow)
 
 
+def draped(scene, spec, joints: Joints, bind, vertices, coat, order, weights, owner, free):
+    """Hang the long clothes of a body on joints of their own. Returns what `skinned` needs, and what makes them swing."""
+    glued = drape.bridges(vertices, coat.source[coat.faces], owner, free, joints.height)
+    coat, vertices, source = drape.closed(coat, vertices, glued)
+    order, weights, owner = order[source], weights[source], owner[source]
+    held = (owner > 0).astype(float)
+    found = drape.find(vertices, joints, held, resolve_settings().get("drape"), spec.waist, spec.hem)
+    every = np.zeros((len(vertices), len(BONES)))
+    np.add.at(every, (np.arange(len(vertices))[:, None], order), weights)
+    legs = every[:, [BONES.index(name) for name in drape.CARRY]]
+    legs[:, 0] += 1 - legs.sum(axis=1)
+    found = drape.carried(found, vertices[held < 0.5], legs[held < 0.5])
+    coat, vertices, source, cloth = drape.cut(coat, vertices, drape.cloth(found, joints, vertices, held))
+    bones = (*BONES, *drape.hang(scene, found, bind))
+    order, weights = order[source].astype(np.int64), weights[source].copy()
+    on, values, body = drape.weights(found, vertices[cloth], len(BONES))
+    whole = np.zeros((int(cloth.sum()), len(bones)))
+    for joints_of, part in ((order[cloth], weights[cloth] * body[:, None]), (on, values)):
+        np.add.at(whole, (np.arange(len(whole))[:, None], joints_of), part)
+    order[cloth], weights[cloth] = dense_to_sparse(whole, 4)
+    report = {"waist": round(found.waist / joints.height, 3), "hem": [round(float(x) / joints.height, 3) for x in (found.hem.min(), found.hem.max())],
+              "joints": len(bones) - len(BONES), "share_of_points": round(float(cloth.mean()), 3), "leg_radius": [round(x / joints.height, 3) for x in found.legs],
+              "arms_free_up_to": [round(x / joints.height, 3) for x in free], "triangles_cut_from_arms": int(glued.sum())}
+    return bones, vertices, coat, order.astype(np.uint16), weights, found, report
+
+
 def checked(program: Program) -> dict[str, Piece]:
     """The parts of a figure whose body is sculpted, or the reason why they cannot become one."""
     if program.stands:
@@ -745,23 +783,36 @@ def preview(program: Program, art: Path):
     wood = parts["bow"].paint if "bow" in parts else "#6E4A2E"
     scene = Scene(program, {"timber": (wood, 0.0, 0.8), "quiver": ("#8F897C", 0.0, 0.8), STEEL: ("#7F878E", 0.3, 0.5), "ivory": ("#B5AB92", 0.0, 0.7)})
     bind = _skeleton(scene, joints, build)
-    order, weights, binding = bound(lambda points, triangles: _weights(points, triangles, joints, bind), vertices, faces, own)
-    skinned(scene, BONES, bind, vertices, coat, order, weights, program.glow)
+
+    def solve(points, triangles):
+        if body.drape:
+            # Weights must not run from a hand into the robe it touches.
+            owner, free = drape.limbs(points, triangles, joints)
+            return _weights(points, triangles[~drape.bridges(points, triangles, owner, free, height)], joints, bind, owner=owner, free=free)
+        return _weights(points, triangles, joints, bind)
+
+    order, weights, binding = bound(solve, vertices, faces, own)
     elbow, turn = bind["forearm_left"]
     arm = np.isin(order, [BONES.index("forearm_left"), BONES.index("hand_left")])
     forearm = (vertices[(weights * arm).sum(axis=1) > 0.5] - elbow) @ turn
+    bones, follow, cloth = BONES, None, {}
+    if body.drape:
+        bones, vertices, coat, order, weights, hung, cloth = draped(scene, body.drape, joints, bind, vertices, coat, order, weights, *drape.limbs(vertices, faces, joints))
+        again = {s.phase for s in program.sheets if s.loop} | {p.id for p in program.phases if p.action == "idle" or p.action in combat.STRIDES}
+        follow = lambda poses, intervals, clock: drape.swing(scene, hung, joints, bind, poses, intervals, clock, again)  # noqa: E731
+    skinned(scene, bones, bind, vertices, coat, order, weights, program.glow)
     equipment = [_equip(scene, joints, slot, parts[slot].sculpt, art / slot, forearm, program) for slot in PROPS if slot in parts]
     if "bow" in parts:
         _bowstring(scene)
     held = {"right": "weapon" if "weapon" in parts else None, "left": next((s for s in ("bow", "offhand") if s in parts), None)}
-    intervals = biped._motion(scene, program, build, _wrists(scene, held))
+    intervals = biped._motion(scene, program, build, _wrists(scene, held), follow)
     data = scene.pack()
     return data, {
         "revision": program.revision, "source_sha256": hashlib.sha256(data).hexdigest(), "status": "unreviewed preview",
         "kit": "embody-v1", "parts": dict(scene.bindings), "intervals": intervals, "clip": program.asset if intervals else None,
         "triangles": len(faces) + sum(e["triangles"] for e in equipment),
         "joints": {k: v if isinstance(v, float) else list(v) for k, v in joints.__dict__.items()},
-        "paint": coat.report, "binding": binding, "equipment": equipment,
+        "paint": coat.report, "binding": binding, "equipment": equipment, **({"drape": cloth} if cloth else {}),
     }
 
 

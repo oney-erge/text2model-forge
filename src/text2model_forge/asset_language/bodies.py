@@ -625,6 +625,8 @@ def checked(program: Program) -> dict[str, Piece]:
             raise ValueError(f"unsupported attachment for {name}; write: part {name} {kind} {parent or '-'} {socket or '-'}")
     if not parts["body"].sculpt:
         raise ValueError("sculpt the body: a body on four legs is measured on its model")
+    if parts["body"].drape:
+        raise ValueError("a drape hangs from a waist; leave out the drape line for a body on four legs")
     for unused, reason in (("stance", "a stance is how a weapon is carried"), ("temper", "temper changes the moves of a body on two legs"),
                            ("trail", "a trail is the streak a blade leaves")):
         if getattr(program, unused):

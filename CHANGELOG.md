@@ -41,6 +41,10 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **Long clothes hang and swing.** `drape body` cuts a robe, a skirt or the tails of a coat off the legs of a sculpted body and hangs
+  them from its waist. They keep the shape they were drawn in, follow late, are pushed out by the legs, stop at the ground, and lie on
+  someone who falls. A hand that was grown together with the robe is cut free, so a raised arm no longer pulls it up. All of it is
+  recorded as turns of joints, so a game needs no cloth of its own. Programs without the line come out the same to the byte.
 - **Drawings are shown as large as judging them takes.** `program build ... --stop-after drawings` draws a whole pack and stops.
   It leaves pages with every drawing 480 pixels high beside all the words it was asked for with, its seed and the refused seeds.
   `--stop-after models`, `program sculpt --stop-after drawing` and `--tries` leave the same pages, and a build with `faults` leaves

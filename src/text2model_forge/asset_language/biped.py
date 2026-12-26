@@ -400,8 +400,9 @@ def _pose(action, u, seconds, start, steps, cloth, build=PLATE):
     return pose
 
 
-def _motion(scene, program, build=PLATE, settle=lambda pose: pose):
-    """The clip of a body on two legs. `settle` may adjust each pose to the body that carries it."""
+def _motion(scene, program, build=PLATE, settle=lambda pose: pose, follow=None):
+    """The clip of a body on two legs. `settle` may adjust each pose to the body that carries it, and `follow` sees them all
+    and adds what moves because the body does."""
     cloth = "cape" in scene.ids
     if program.temper:
         build = replace(build, lean=build.lean + 0.34 * program.temper.crouch, sway=build.sway + 0.04 * max(program.temper.weight, 0))
@@ -447,10 +448,10 @@ def _motion(scene, program, build=PLATE, settle=lambda pose: pose):
                 extra["strike"] = combat.score(actor, p.action, p.strike)
         return steps, travel, extra
 
-    return record(scene, program, frame, paced, settle)
+    return record(scene, program, frame, paced, settle, follow)
 
 
-def record(scene, program, frame, paced, settle=lambda pose: pose):
+def record(scene, program, frame, paced, settle=lambda pose: pose, follow=None):
     """Sample every phase at 60 Hz and write one clip, for a body on any number of legs.
 
     `frame` gives the pose of an action at one moment. `paced` says how many steps or cycles a phase takes, how far it
@@ -479,9 +480,14 @@ def record(scene, program, frame, paced, settle=lambda pose: pose):
         start += duration
         z += travel
     if not clock:
-        for (joint, prop), value in settle(frame("wait", 0, 0, 0, 0)).items():
+        still = settle(frame("wait", 0, 0, 0, 0))
+        if follow:
+            (still,) = follow([still], [{"phase": "wait", "start_s": 0.0, "end_s": 0.0, "start_z": 0.0, "end_z": 0.0}], [0.0])
+        for (joint, prop), value in still.items():
             scene.doc["nodes"][scene.ids[joint]][prop] = [float(v) for v in value]
     else:
+        if follow:
+            poses = follow(poses, intervals, clock)
         # A joint moved by one action holds its rest value during the others.
         idle = {"rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]}
         tracks = {}
