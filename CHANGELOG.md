@@ -17,6 +17,9 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **The programs of a pack are modelled in one session.** `program build` draws and models everything it was asked for stage by
+  stage, so each model loads once for all programs instead of once for each. `--stop-after models` does only that part, and the
+  rendering can follow while the card works on the next round. Loading alone took 45 of the 164 seconds of a figure on an RTX 5090.
 - **More than one surface on the ground.** `lay PART X Z WIDTH LENGTH [TURN] [straight]` lays a frozen pool, a field of ash or a
   floor of planks into a drawn set, over the road where it lies on it. Without `straight` its shore is ragged.
 - **A road of laid stone.** `path ... straight` ends the road in a clean line with a dark joint. Before, every road frayed into the

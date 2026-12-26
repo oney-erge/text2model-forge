@@ -45,6 +45,7 @@ from .program import Picture, Piece, Program
 from .projected_paint import FITS, look, outline_fit, plain, turned, viewpoint
 
 SIDES = 1  # raise it when the sides of a body would come out differently
+Task = tuple[Program, Piece, Path]  # a part to be modelled, and the folder it lies in
 CUTTING = 10  # raise it when a drawing would be cut out differently, so kept drawings are cut again
 STYLE = "Hand-painted game art with large simple shapes and a strong silhouette."
 # What each kind of drawing is called, by the look of the program. A word such as "painting" beats every style line that asks for something real.
@@ -669,15 +670,23 @@ def model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_u
     """A model of every part, from its front drawing. One that shows something else is made again from the next seed, a few times
     at most, as a drawing is. One that shows the right thing from its edge is turned, see `_upright`. A model that was kept is
     judged as well when nobody has yet."""
-    reports, waiting = {}, pieces
+    reports, broken = _models([(program, piece, out / piece.id) for piece in pieces], out, settings, comfy_url=comfy_url, dry_run=dry_run)
+    if broken:
+        raise ValueError("; ".join(f"{folder.name}: {reason}" for folder, reason in broken.items()))
+    return {folder.name: report for folder, report in reports.items()}
+
+
+def _models(tasks: list[Task], root: Path, settings, *, comfy_url: str | None, dry_run: bool) -> tuple[dict[Path, dict], dict[Path, str]]:
+    """What `model` says, for parts of any number of programs. Returns the reports and what went wrong, by the folder of the part."""
+    reports, broken, waiting = {}, {}, tasks
     while waiting:
-        made = _model(program, waiting, out, settings, comfy_url=comfy_url, dry_run=dry_run)
-        reports |= made
+        made, failed = _model(waiting, root, settings, comfy_url=comfy_url, dry_run=dry_run)
+        reports, broken = reports | made, broken | failed
         waiting = [] if dry_run else [
-            piece for piece in waiting
-            if "outline_fit" not in made[piece.id] and _misses(program, piece, out / piece.id, settings.get("sculpt.redraws"))
+            (program, piece, folder) for program, piece, folder in waiting
+            if folder in made and "outline_fit" not in made[folder] and _misses(program, piece, folder, settings.get("sculpt.redraws"))
         ]
-    return reports
+    return reports, broken
 
 
 def _misses(program: Program, piece: Piece, out: Path, most: int) -> bool:
@@ -722,17 +731,18 @@ def _upright(path: Path, image: Image.Image) -> dict:
     return {"outline_fit": fit, "drawn_from": [turn - quarter, tilt], "turned": quarter, "mesh_sha256": sha256_file(path)}
 
 
-def _model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict[str, dict]:
-    """Reconstruct the front drawing of every part with the configured worker, which loads its model once for all of them."""
+def _model(tasks: list[Task], root: Path, settings, *, comfy_url: str | None, dry_run: bool) -> tuple[dict[Path, dict], dict[Path, str]]:
+    """Reconstruct the front drawing of every part with the configured worker, which loads its model once for all of them.
+    `root` holds the folders of all parts and keeps the jobs."""
     reports, jobs = {}, []
-    for piece in pieces:
-        kept = _modelled(piece, out / piece.id, settings, dry_run=dry_run)
+    for program, piece, folder in tasks:
+        kept = _modelled(piece, folder, settings, dry_run=dry_run)
         if "job" in kept:
-            jobs.append((piece, kept["job"]))
+            jobs.append((program, piece, folder, kept["job"]))
         else:
-            reports[piece.id] = kept
+            reports[folder] = kept
     if not jobs:
-        return reports
+        return reports, {}
     worker = settings.get("sculpt.geometry")
     manifest, registry = load_manifests()[worker], load_registry()
     candidate = next((c for c in registry.candidates if c.candidate_id == manifest.capability.candidate_id), None)
@@ -742,32 +752,32 @@ def _model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_
     if binding is None:
         raise ValueError(f"configure {worker} in config.local.toml, see docs/asset-language.md")
     concept = catalog_model("concept-z-image-turbo")
+    revisions = sorted({program.revision for program, *_ in jobs})
+    run = revisions[0] if len(revisions) == 1 else sha256_json(revisions)
     asked = []
-    for piece, job in jobs:
-        image, digest = out / piece.id / "geometry.png", job["digest"]
+    for program, piece, folder, job in jobs:
+        image, digest = folder / "geometry.png", job["digest"]
         source = f"drawing.{digest[:24]}"
         lineage = ArtifactLineage(artifact_id=source, artifact_sha256=digest, stage=AssetStage.concept.value,
                                   source_license_ids=[concept.license_name], source_license_status="review_required")
         record = ArtifactRecord(artifact_id=source, sha256=digest, size_bytes=image.stat().st_size, media_type="image/png",
                                 stage=AssetStage.concept, blob_path=image.name, created_at=datetime.now(timezone.utc), lineage=lineage)
         asked.append((lineage, ExternalWorkerRequest(
-            job_id=f"sculpt.{piece.id}.{job['recipe'][:12]}", run_id=f"program.{program.revision[:24]}", stage=AssetStage.geometry,
+            job_id=f"sculpt.{program.asset}.{piece.id}.{job['recipe'][:12]}", run_id=f"program.{run[:24]}", stage=AssetStage.geometry,
             operation_id="geometry.generate_from_rgba", inputs=[record], input_paths={source: str(image)},
-            output_directory=str(out / piece.id / "worker"), parameters=job["parameters"], device_policy=settings.get("studio.device_policy"),
+            output_directory=str(folder / "worker"), parameters=job["parameters"], device_policy=settings.get("studio.device_policy"),
             gpu_safety_margin_gb=settings.get("studio.gpu_safety_margin_gb"),
         )))
-    adapter = SubprocessWorkerAdapter(WorkerManager(out, allowed_roots=[out]), manifest, binding.command_prefix, environment=binding.environment)
+    adapter = SubprocessWorkerAdapter(WorkerManager(root, allowed_roots=[root]), manifest, binding.command_prefix, environment=binding.environment)
     _make_room(_loopback(comfy_url or settings.get("studio.comfy_url")), manifest, settings)
     answers = adapter.execute_all([request for _, request in asked], timeout_seconds=settings.get("sculpt.geometry_timeout_seconds"))
-    broken = []
-    for (piece, job), (lineage, _), answer in zip(jobs, asked, answers):
+    broken = {}
+    for (_, piece, folder, job), (lineage, _), answer in zip(jobs, asked, answers):
         if isinstance(answer, Exception):
-            broken.append(f"{piece.id}: {answer}")
+            broken[folder] = str(answer)
             continue
-        reports[piece.id] = _keep(piece, out / piece.id, job, answer, lineage, concept, candidate, registry)
-    if broken:
-        raise ValueError("; ".join(broken))
-    return reports
+        reports[folder] = _keep(piece, folder, job, answer, lineage, concept, candidate, registry)
+    return reports, broken
 
 
 def _asked(worker: str, kind: str, settings) -> dict:
@@ -1064,3 +1074,30 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
             report["parts"][piece.id]["geometry"] = {**report["parts"][piece.id]["geometry"], **_aim(out / piece.id, piece, program.stands if role(piece) == "body" else None)}
         report["parts"][piece.id]["sides"] = finish(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=dry_run)
     return report
+
+
+def sculpt_together(programs: list[tuple[Program, Path]], root: Path, *, comfy_url: str | None = None) -> dict[str, str]:
+    """What `sculpt` does, for several programs whose folders lie under `root`: all drawings, then all models, then all sides.
+    Each model loads once for all of them instead of once for every program, which on a fast card takes longer than the work itself.
+
+    A program that fails holds up no other. Returns what went wrong by the name of its folder; `sculpt` of that program alone
+    goes on where it stopped and says the same again."""
+    settings, root, failed = resolve_settings(), root.resolve(), {}
+    programs = [(program, out.resolve()) for program, out in programs if any(p.made for p in program.parts)]
+
+    def everyone(stage: str) -> None:
+        for program, out in programs:
+            if out.name not in failed:
+                try:
+                    sculpt(program, out, stop_after=stage, comfy_url=comfy_url)
+                except (ValueError, OSError, StudioComfyError) as reason:
+                    failed[out.name] = str(reason)
+
+    everyone("drawing")
+    tasks = [(program, piece, out / piece.id) for program, out in programs if out.name not in failed for piece in program.parts if piece.sculpt and not piece.scan]
+    if tasks:
+        _, broken = _models(tasks, root, settings, comfy_url=comfy_url, dry_run=False)
+        for folder, reason in broken.items():
+            failed.setdefault(folder.parent.name, f"{folder.name}: {reason}")
+    everyone("geometry")
+    return failed

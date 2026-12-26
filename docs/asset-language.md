@@ -563,6 +563,7 @@ python -m text2model_forge program build examples/asset-language/pack/skirmish.p
 - Places start at `--out` and cannot leave it. `--dry-run` says what every program delivers and where, without making anything.
 - Every program is asked before the first one is drawn. If a kit refuses some of them, the build stops there and gives the reason for each.
 - A single program can be built the same way: `program build squire.forge --work W --out DIR`.
+- Several programs are drawn and modelled together: all drawings, then all models, then all sides, so that each model loads once for all of them. `--stop-after models` ends there. A later build finds what is there, renders it and delivers it, and may already do so while the graphics card works on the next programs. Repeat `--only` for the programs that belong to one round. One that fails is named under `failed` and holds up no other.
 
 `--work` keeps the drawings, the models and the sheets. A part whose words, seed and settings are the same is not drawn again. A program whose words, drawings, settings and forge are those of the last build is not modelled again, and sheets are not rendered again while the program, its model and the code that renders and packs them are the same. A finished file that would be the same as the one in the game is not written, so the engine does not import it again. A file that an earlier build delivered and this one does not is taken away, with the files an engine keeps beside it under the same name, such as `sword.png.meta`. Nothing else in the game's folders is touched.
 

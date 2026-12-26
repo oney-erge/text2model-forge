@@ -147,6 +147,8 @@ def register(subparsers) -> None:
     whole.add_argument("--blender", type=Path, help="Blender executable, default from the configured worker")
     whole.add_argument("--comfy-url", help="numeric loopback ComfyUI endpoint, default from local settings")
     whole.add_argument("--dry-run", action="store_true", help="say what every program delivers and where, without making it")
+    whole.add_argument("--stop-after", choices=("models", "files"), default="files",
+                       help="models: only draw and model, for all programs together; a later build renders and delivers them")
     panes = verbs.add_parser("frames", help="cut the interface frames of a program out of its drawn materials")
     panes.add_argument("program", type=Path)
     panes.add_argument("--art", type=Path, required=True, help="drawings from program sculpt")
@@ -688,7 +690,7 @@ def _run(args):
     if args.verb == "build":
         from .packing import build
 
-        return build(args.source, args.work, args.out, only=args.only, blender=args.blender, comfy_url=args.comfy_url, dry_run=args.dry_run)
+        return build(args.source, args.work, args.out, only=args.only, blender=args.blender, comfy_url=args.comfy_url, dry_run=args.dry_run, stop_after=args.stop_after)
     if args.verb == "frames":
         from .framing import frames
 

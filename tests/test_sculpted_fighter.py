@@ -894,16 +894,16 @@ def test_a_model_that_shows_something_else_is_made_again(tmp_path, monkeypatch):
     Image.new("RGB", (8, 8)).save(folder / "geometry.png")
 
     def modelled(turned_until):
-        def made(program, pieces, out, settings, *, comfy_url, dry_run):
+        def made(tasks, root, settings, *, comfy_url, dry_run):
             kept = sculpting._modelled(piece, folder, settings, dry_run=False)
             if "job" not in kept:
-                return {piece.id: kept}
+                return {folder: kept}, {}
             seed = kept["job"]["parameters"]["seed"]
             asked.append(seed)
             trimesh.creation.box((0.03, 1, 0.03) if len(asked) <= turned_until else (0.6, 1, 0.03)).export(folder / "mesh.glb")
             report = {k: kept["job"][k] for k in ("worker", "recipe", "parameters", "misfits")} | {"mesh_sha256": sha256_file(folder / "mesh.glb")}
             (folder / "geometry.json").write_text(json.dumps(report), encoding="utf-8")
-            return {piece.id: report}
+            return {folder: report}, {}
         return made
 
     monkeypatch.setattr(sculpting, "_model", modelled(1))
@@ -930,6 +930,39 @@ def test_a_model_that_shows_something_else_is_made_again(tmp_path, monkeypatch):
     model()
     assert asked == [first + 101 * step for step in range(settings.get("sculpt.redraws") + 1)]
     assert model()["weapon"]["reused"]
+
+
+def test_the_parts_of_several_programs_are_modelled_in_one_session(tmp_path, monkeypatch):
+    """Loading the shape model took 45 of the 164 seconds of a figure, once for every figure. One that fails holds up no other."""
+    sessions, stages = [], []
+
+    def drawn_or_finished(made, out, *, stop_after, comfy_url):
+        stages.append((stop_after, out.name))
+        if out.name == "undrawn":
+            raise ValueError("no drawing")
+        for piece in made.parts:
+            (out / piece.id).mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (8, 8), hash(out.name) % 0xFFFFFF).save(out / piece.id / "geometry.png")
+
+    class Session:
+        def __init__(self, manager, *_, **__):
+            assert manager.root == tmp_path.resolve() if hasattr(manager, "root") else True
+
+        def execute_all(self, requests, *, timeout_seconds):
+            sessions.append([request.job_id for request in requests])
+            assert len({request.run_id for request in requests}) == 1 and len(set(sessions[-1])) == len(requests)
+            return [ValueError("out of memory") if "broken" in request.output_directory else request for request in requests]
+
+    monkeypatch.setattr(sculpting, "sculpt", drawn_or_finished)
+    monkeypatch.setattr(sculpting, "SubprocessWorkerAdapter", Session)
+    monkeypatch.setattr(sculpting, "_make_room", lambda *_: None)
+    monkeypatch.setattr(sculpting, "worker_binding", lambda *_: type("Bound", (), {"command_prefix": [], "environment": {}}))
+    monkeypatch.setattr(sculpting, "_keep", lambda *_: {"outline_fit": 1.0})
+    failed = sculpting.sculpt_together([(program(), tmp_path / name) for name in ("knight", "undrawn", "broken", "guard")], tmp_path)
+    solid = sum(1 for piece in program().parts if piece.sculpt)
+    assert [len(session) for session in sessions] == [3 * solid]
+    assert set(failed) == {"undrawn", "broken"} and failed["undrawn"] == "no drawing" and "out of memory" in failed["broken"]
+    assert stages == [("drawing", name) for name in ("knight", "undrawn", "broken", "guard")] + [("geometry", "knight"), ("geometry", "guard")]
 
 
 def test_geometry_refuses_a_worker_that_is_not_ready(tmp_path, monkeypatch):
