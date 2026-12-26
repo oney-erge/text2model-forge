@@ -19,6 +19,7 @@ from .program import (
     Box,
     Camera,
     Course,
+    Drape,
     DeleteTrack,
     Extent,
     Finish,
@@ -432,6 +433,11 @@ def parse(text: str) -> Program:
                 if len(values) != 3 or name in parts[who].landmarks:
                     raise ValueError("expected landmark PART NAME OUT UP FORWARD once, as fractions of the height")
                 parts[who].landmarks[name] = tuple(map(float, values))
+            elif op == "drape":
+                who, *words = args
+                if parts[who].drape or len(words) % 2 or set(words[::2]) - {"waist", "hem"}:
+                    raise ValueError("expected drape PART [waist UP] [hem UP] once, as fractions of the height")
+                parts[who].drape = Drape(**{name: float(value) for name, value in zip(words[::2], words[1::2])})
             elif op == "base":
                 who, base = _base(args)
                 if who in bases:
@@ -733,6 +739,8 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         if s := part.sculpt:
             rows.append(line("sculpt", part.id, s.size, s.looks, "seed", s.seed, "grip", s.grip, "roll", s.roll, *(("deep", s.deep) if s.deep else ()), *(("back", s.back) if s.back else ()), *(("way", s.way) if s.way else ())))
             rows.extend(line("landmark", part.id, name, *at) for name, at in part.landmarks.items())
+        if part.drape:
+            rows.append(line("drape", part.id, *(w for name, at in part.drape for w in (name, at) if at is not None)))
         if s := part.picture:
             rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed, *(w for name in ("turn", "view") if getattr(s, name) is not None for w in (name, getattr(s, name)))))
         if s := part.scan:

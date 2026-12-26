@@ -262,6 +262,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `must PART "FACT"` | What a drawing of this part has to show, in one plain sentence that can be answered with yes or no. `sculpt --review` asks. |
 | `must all "FACT"` | The same for every drawing of the program. In an included file it holds for the whole set, for example that nothing modern is in it. |
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest`. [A body on four legs](#a-body-on-four-legs) has `hip`, `shoulder`, `neck`, `head` and `tail`. |
+| `drape PART [waist UP] [hem UP]` | The long clothes of a sculpted body, such as a robe, a skirt or the tails of a coat, hang from its waist and swing, instead of bending with the legs. See [Long clothes](#long-clothes). |
 | `stands on four legs` | The body is carried by four legs under a level trunk, see [A body on four legs](#a-body-on-four-legs). Every other program stands on two. |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
 | `picture PART icon METRES "WORDS"`, `scene [view wide]`, `object [turn DEGREES] [view above]` | A square painting, a tall painting that fills a phone's page, or one thing cut out. `view wide` lays the scene across a screen. All stop at the drawing. An `object` leaves the shadow and the glow behind that were painted on its backdrop. A shape name on its part, such as `sword` or `bow`, gets it the same checks as a weapon in a hand. `turn DEGREES` lets it lean to the right, so that a long thing fills a square. `view above` is for what lies on the ground, such as a trap or a puddle. Everything else is drawn upright and from the front. |
@@ -300,6 +301,23 @@ A card with 24 GB runs it at its finest. A smaller card is admitted for what it 
 A body is drawn from the front and the back in one picture. The front view becomes geometry. Its joints are measured from cross-sections of the A-pose, which also works for goblins, ogres and closed helmets, and the volume solver binds it to the kit's skeleton. The drawings themselves are the texture. Sides that neither drawing shows take the colours around them.
 
 Describe a bow as an ordinary bow: its drawn string and arrow are taken off before modelling, because the kit adds its own that move.
+
+#### Long clothes
+
+A body and what it wears come as one surface, and a robe that is bound to the legs bends at the knee like a trouser leg. With `drape body` the forge cuts it off the legs and hangs it from the waist:
+
+```text
+sculpt body 1.84 "An old priest in a long wool robe"
+drape body
+```
+
+- Waist, hem and the width of the legs are measured. `waist` and `hem` correct them, as fractions of the height.
+- The cloth keeps the shape it was drawn in, follows the body late, is pushed out by the legs and stops at the ground. It lies on the legs of someone who falls or sits.
+- Hands that touch the robe in the drawing are grown together with it. They are cut free, and the hole is closed.
+- All of this is worked out once and recorded as turns of up to 48 more joints named `drape_COLUMN_LINK`, so a game plays the clip like any other. It takes about 10 seconds for each figure.
+- A cape on the back swings from the waist down. Above it, it stays with the back.
+- A body with nothing between its legs below the hips, such as one in trousers and a short jacket, has nothing that could hang. The forge refuses it and says so.
+- How stiff and how heavy cloth is stands in `[drape]` of `profiles/base.toml`.
 
 A sculpted fighter has no cape, separate head or helmet, since the body is one surface. Its fists stay closed. What is still missing is in [the list of gaps](gaps.md). Check the result from several sides before you use it: the status stays `needs_review` whatever the command prints.
 
@@ -373,7 +391,7 @@ It walks by the rule that moves a fighter's legs. Every leg stands while the bod
 
 A body that cannot be measured is refused, and the message says what to draw differently: legs that touch each other, a tail or a muzzle on the ground, a leg far shorter than the others. A tail end that is heavier than the head end cannot be told from it. The message then writes out a `landmark body head` line for each end, with the head where it was measured, and you copy the right one into the program.
 
-What such a body cannot have is refused as well: a weapon, a shield or a cape, `march`, `block`, `stance`, `temper`, `trail` and attacks written in numbers, which place hands. Its jaws do not open, since the head is part of one surface. `sprites.json` gives no `tip_m` for a bite. The gaits and the shares that place the joints are in `[bodies]` of `profiles/base.toml`.
+What such a body cannot have is refused as well: a weapon, a shield or a cape, `drape`, `march`, `block`, `stance`, `temper`, `trail` and attacks written in numbers, which place hands. Its jaws do not open, since the head is part of one surface. `sprites.json` gives no `tip_m` for a bite. The gaits and the shares that place the joints are in `[bodies]` of `profiles/base.toml`.
 
 ### Give an effect a life
 

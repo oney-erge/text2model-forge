@@ -464,6 +464,22 @@ roll = 0.02
 nod = 0.03
 cycles = 1.5
 
+[drape]                               # WIRED -- long clothes of a sculpted body, see src/text2model_forge/asset_language/drape.py
+link = 0.10                           # length of a joint of the chains that carry the cloth, as a share of the height
+thick = 0.02                          # of the height; a sheet of cloth is no thicker
+air = 0.012                           # of the height, between a leg and the cloth it pushes
+steps = 4                             # of the cloth for each recorded moment, which are 1/60 s apart
+settle = 45                           # moments the cloth gets to come to rest before a phase begins
+loops = 3                             # times a phase that repeats is played at most, until its end meets its beginning
+over = 12                             # moments in which the cloth goes over from one phase into the next
+closed = 0.002                        # of the height; what still counts as meeting
+stiff = 1.7                           # how much faster than a free pendulum cloth returns to the shape it was drawn in
+drag = 3.5                            # per second; how fast it comes to rest against the body
+fold = 30.0                           # per second; how fast a fold spreads to the cloth around it. Wool does not crease at a point
+stretch = 1.03                        # around the body
+lies = [15.0, 45.0]                   # degrees the trunk leans: up to the first the cloth hangs from it, from the second on it lies on the legs
+sits = [60.0, 85.0]                   # the same for the angle between the trunk and a thigh
+
 [deliver]                             # WIRED -- program build, see src/text2model_forge/asset_language/packing.py
 picture_quality = 90                  # of a picture that a pack delivers as a JPEG
 

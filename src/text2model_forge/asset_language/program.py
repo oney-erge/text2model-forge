@@ -180,6 +180,23 @@ class Scan(StrictModel):
         return self
 
 
+class Drape(StrictModel):
+    """The long clothes of a sculpted body hang from its waist on joints of their own, and do not bend with the legs."""
+
+    waist: Annotated[StrictFloat, Field(gt=0.2, lt=0.9, allow_inf_nan=False)] | None = Field(None, description="Where they begin to hang, as a share of the height. Measured if omitted")
+    hem: Annotated[StrictFloat, Field(ge=0.02, lt=0.8, allow_inf_nan=False)] | None = Field(None, description="Where they end. Measured if omitted")
+
+    @model_validator(mode="after")
+    def falls(self) -> Self:
+        if self.waist and self.hem and self.hem >= self.waist:
+            raise ValueError("the hem of a drape lies below its waist")
+        return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        return {name: value for name, value in handler(self).items() if value is not None}
+
+
 class Base(StrictModel):
     """A drawing that this part's own drawing starts from. Parts with one base share its build, its crest or its masonry."""
 
@@ -209,6 +226,7 @@ class Piece(StrictModel):
     scan: Scan | None = None
     landmarks: dict[Id, Vector] = Field(default_factory=dict, max_length=16)
     base: Base | None = None
+    drape: Drape | None = None
     facts: list[Text] = Field(default_factory=list, max_length=8, description="What a drawing of this part has to show")
 
     @model_serializer(mode="wrap")
@@ -225,6 +243,8 @@ class Piece(StrictModel):
             data.pop("landmarks", None)
         if self.base is None:
             data.pop("base", None)
+        if self.drape is None:
+            data.pop("drape", None)
         if not self.facts:
             data.pop("facts", None)
         return data
@@ -239,6 +259,8 @@ class Piece(StrictModel):
             raise ValueError("a scan belongs to a static part that is neither sculpted nor drawn")
         if self.landmarks and not self.sculpt:
             raise ValueError("landmarks correct a sculpted part")
+        if self.drape and not (self.sculpt and self.kind == "skin"):
+            raise ValueError("drape hangs the clothes of a sculpted body")
         if self.facts and not (self.sculpt or self.picture):
             raise ValueError("must describes a drawing, so the part needs a sculpt or picture line first")
         if self.base and not (self.sculpt or self.picture):
