@@ -11,7 +11,8 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFilter
 
-from text2model_forge.asset_language import biped, emblem, finishing, spriting
+from text2model_forge.asset_language import biped, emblem, finishing, sheet_facts, sheet_making, spriting
+from text2model_forge.asset_language.program import FACING
 from text2model_forge.asset_language.syntax import expanded_source, parse, read
 from text2model_forge.settings import resolve_settings
 
@@ -41,9 +42,22 @@ def test_lines_survive_expansion_and_leave_old_revisions_alone():
     assert "camera" not in parse(BASE).model_dump() and "sheets" not in parse(BASE).model_dump()
 
 
+def test_a_camera_can_name_the_sides_a_game_shows():
+    def camera(named):
+        return parse(f"{BASE}camera 30 40 directions {named} outline 1")
+
+    program = camera("southwest,south,north")
+    assert program.camera.sides == ("south", "north", "southwest")
+    assert parse(expanded_source(program)).revision == program.revision == camera("north,southwest,south").revision
+    assert [camera(n).camera.sides for n in (1, 4)] == [("south",), ("south", "east", "north", "west")] and camera(8).camera.sides == tuple(FACING)
+    assert list(spriting._seen(program.camera, 1, 4096)["turns"].values()) == [0, 180, -45]
+
+
 @pytest.mark.parametrize(("line", "reason"), [
     ("sheet idle idle 4 6 loop", "sheets need a camera"),
     ("camera 30 40 6 6 directions 5", "directions"),
+    ("camera 30 40 6 6 directions south,up", "directions"),
+    ("camera 30 40 6 6 directions south,south", "each direction once"),
     ("camera 30 40 6 6 tilt 5", "unknown option tilt"),
     ("camera 30 40 6", "expected camera"),
     ("camera 30 40 up 0.8", "only then a height of its middle"),
@@ -115,45 +129,67 @@ def test_frames_go_where_the_figure_moves():
 
 
 def test_every_frame_says_how_long_it_is_shown():
-    assert spriting.seconds(8, 16.0) == [0.0625] * 8
+    assert sheet_making.seconds(8, 16.0) == [0.0625] * 8
     # The frames before the blow share the time up to it, those from the blow on share the rest.
     lasts = [0.3, 0.1, 0.05, 0.05, 0.4, 0.1, 0.1, 0.1, 0.1, 0.2]
-    shown = spriting.seconds(10, 20.0, 4, lasts)
+    shown = sheet_making.seconds(10, 20.0, 4, lasts)
     assert math.isclose(sum(shown), 10 / 20, abs_tol=1e-9) and math.isclose(sum(shown[:4]), 4 / 20, abs_tol=1e-9)
     assert shown[:4] == [0.12, 0.04, 0.02, 0.02] and shown[4] == pytest.approx(0.12) and shown[9] == pytest.approx(0.06)
     # Without a blow all frames share the whole length, and none is left without time.
-    shown = spriting.seconds(4, 10.0, None, [0.0, 0.2, 0.0, 0.6])
+    shown = sheet_making.seconds(4, 10.0, None, [0.0, 0.2, 0.0, 0.6])
     assert math.isclose(sum(shown), 0.4, abs_tol=1e-9) and min(shown) > 0 and shown[3] == pytest.approx(0.3, abs=1e-3)
 
 
 def test_no_frame_is_shown_too_briefly_to_be_seen():
     lasts = [0.3, 0.1, 0.05, 0.05, 0.4, 0.01, 0.1, 0.1, 0.1, 0.2]
-    shown = spriting.seconds(10, 20.0, 4, lasts, 0.034)
+    shown = sheet_making.seconds(10, 20.0, 4, lasts, 0.034)
     assert min(shown) >= 0.0339 and math.isclose(sum(shown[:4]), 4 / 20, abs_tol=1e-9) and math.isclose(sum(shown), 10 / 20, abs_tol=1e-9)
     # The long ones give the time, and still last longest.
     assert shown[0] == max(shown[:4]) == pytest.approx(0.2 - 3 * 0.034, abs=1e-3) and shown[4] == max(shown[4:])
     # A sheet that is too fast for that gives every frame the same.
-    assert spriting.seconds(4, 40.0, None, [0.1, 0.4, 0.1, 0.4], 0.034) == [0.025] * 4
+    assert sheet_making.seconds(4, 40.0, None, [0.1, 0.4, 0.1, 0.4], 0.034) == [0.025] * 4
 
 
 def test_a_sheet_says_how_far_its_frames_are_apart():
     still, near, far = _dot(20, 30), _dot(22, 30), _dot(60, 30)
     # Two of ten columns change places twice. A dot that left its place altogether counts twice, for where it was and where it is.
-    assert spriting.steps([still, near, far], loop=False) == [0.4, 2.0] and spriting.steps([still, near], loop=True) == [0.4, 0.4]
-    found = spriting.measured([still, near, _dot(24, 30), _dot(26, 30), far], False, 0.25)
+    assert sheet_facts.steps([still, near, far], loop=False) == [0.4, 2.0] and sheet_facts.steps([still, near], loop=True) == [0.4, 0.4]
+    found = sheet_facts.measured([still, near, _dot(24, 30), _dot(26, 30), far], False, 0.25)
     assert (found["largest_step"], found["largest_step_at"], found["equal_frames"]) == (5.0, 4, 1)
     # Frames that are held count as equal, also round the end of a loop. A sheet in which nothing moves is one picture.
-    held = spriting.measured([still, still, still, near, far, _dot(62, 30)], False, 0.25)
+    held = sheet_facts.measured([still, still, still, near, far, _dot(62, 30)], False, 0.25)
     assert held["steps"][:2] == [0.0, 0.0] and held["equal_frames"] == 3
-    assert spriting.measured([still, far, _dot(80, 30), still, still], True, 0.25)["equal_frames"] == 3
-    assert spriting.measured([still] * 4, True, 0.25) == {"steps": [0.0] * 4, "largest_step": 0.0, "largest_step_at": 1, "equal_frames": 4}
-    assert spriting.measured([still], False, 0.25) == {"steps": [], "largest_step": 0.0, "largest_step_at": 0, "equal_frames": 1}
+    assert sheet_facts.measured([still, far, _dot(80, 30), still, still], True, 0.25)["equal_frames"] == 3
+    assert sheet_facts.measured([still] * 4, True, 0.25) == {"steps": [0.0] * 4, "largest_step": 0.0, "largest_step_at": 1, "equal_frames": 4}
+    assert sheet_facts.measured([still], False, 0.25) == {"steps": [], "largest_step": 0.0, "largest_step_at": 0, "equal_frames": 1}
+
+
+def test_a_sheet_says_what_is_loose_and_what_is_elsewhere_for_one_frame():
+    def figure(x=20, apart=0):
+        """A body of 10 by 40 with a weapon of 4 by 10, which hangs `apart` pixels beside it."""
+        image = Image.new("RGBA", (120, 60))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((x, 10, x + 9, 49), fill=(90, 90, 200, 255))
+        draw.rectangle((x + 10 + apart, 20, x + 13 + apart, 29), fill=(200, 200, 200, 255))
+        return image
+
+    assert sheet_facts.loose([figure(), figure(apart=5), Image.new("RGBA", (120, 60))]) == [0.0, round(40 / 440, 4), 0.0]
+    # A soft rim between the two does not join them.
+    rim = figure(apart=5)
+    ImageDraw.Draw(rim).rectangle((30, 20, 34, 29), fill=(0, 0, 0, 60))
+    assert sheet_facts.loose([rim]) == [round(40 / 440, 4)]
+    # Steady motion is no fault, however fast. One picture that does not fit between its neighbors is.
+    assert max(sheet_facts.alone([figure(20), figure(30), figure(40), figure(50)], False)) < 0.02
+    jerk = [figure(20), figure(20), figure(60), figure(20), figure(20)]
+    assert sheet_facts.alone(jerk, False) == [0.0, 0.0, 1.0, 0.0, 0.0]
+    # The ends of an action have one neighbor. A loop has no ends.
+    assert sheet_facts.alone(jerk[2:], False) == [0.0] * 3 and sheet_facts.alone(jerk[2:], True) == [1.0, 0.0, 0.0]
 
 
 def test_what_fails_is_said_in_sentences():
     settings = resolve_settings()
-    assert spriting.shares([40, 20, 3, 0], 48) == {"most": 0.833, "share": [1.0, 0.5, 0.075, 0.0]}
-    assert spriting.shares([0, 0], 48) == {"most": 0.0, "share": [0.0, 0.0]}
+    assert sheet_facts.shares([40, 20, 3, 0], 48) == {"most": 0.833, "share": [1.0, 0.5, 0.075, 0.0]}
+    assert sheet_facts.shares([0, 0], 48) == {"most": 0.0, "share": [0.0, 0.0]}
 
     def sheet(name, turn, share, **more):
         return {"sheet": name, "direction": turn, "frames": len(share), "seen": [{"part": "weapon", "most": 0.8, "share": share}],
@@ -165,21 +201,26 @@ def test_what_fails_is_said_in_sentences():
         sheet("heavy", "south", clear, largest_step=4.5, largest_step_at=3), sheet("heavy", "north", [0.0] * 6, largest_step=3.25, largest_step_at=3),
         sheet("death", "south", clear, steps=[0.3, 0.3, 0.01, 0.0, 0.02], equal_frames=4), sheet("death", "north", clear, steps=[0.3, 0.3, 0.01, 0.0, 0.02], equal_frames=4),
     ]
-    assert spriting.faults(sheets, settings) == [
+    assert sheet_facts.faults(sheets, settings) == [
         "attack, north and northeast: the weapon is hidden in frames 2 to 4, for 0.35 of 0.50 seconds",
         "heavy, all directions: the figure jumps into frame 3, up to 4.5 times its usual step",
         "heavy, north: the weapon is never seen",
         "death, all directions: frames 2 to 5 are equal",
     ]
-    assert spriting.faults([sheet("attack", "south", clear), sheet("attack", "north", clear)], settings) == []
-    assert spriting._rows([1]) == "frame 1" and spriting._rows([1, 2, 5, 6, 7, 9]) == "frames 1 and 2, 5 to 7 and 9"
+    assert sheet_facts.faults([sheet("attack", "south", clear), sheet("attack", "north", clear)], settings) == []
+    torn = [sheet("walk", "south", clear, loose=[0.0, 0.05, 0.2, 0, 0, 0]), sheet("walk", "east", clear, loose=[0.0, 0, 0, 0.03, 0, 0]), sheet("walk", "west", clear, alone=[0, 0, 0, 0, 0.3, 0])]
+    assert sheet_facts.faults(torn, settings) == [
+        "walk, south and east: a part of the figure touches the rest of it nowhere in frames 1 to 3, up to 20 of 100 pixels",
+        "walk, west: the figure is elsewhere in frame 4 only, up to 30 of 100 pixels",
+    ]
+    assert sheet_facts._rows([1]) == "frame 1" and sheet_facts._rows([1, 2, 5, 6, 7, 9]) == "frames 1 and 2, 5 to 7 and 9"
 
 
 def test_packing_cuts_every_frame_and_keeps_the_ground_point():
     wide = _dot(30, 40)
     ImageDraw.Draw(wide).rectangle((5, 50, 90, 52), fill=(30, 200, 30, 255))
     frames = [wide, _dot(50, 30), Image.new("RGBA", (100, 80)), _dot(40, 45)]
-    sheet, facts = spriting.pack(frames, (45, 64), (64, 256))
+    sheet, facts = sheet_making.pack(frames, (45, 64), (64, 256))
     assert list(sheet.size) == facts["size"] and sheet.width % 4 == sheet.height % 4 == 0 and facts["above_ground"] == 34
     taken = np.zeros((sheet.height, sheet.width), int)
     for frame, (x, y, width, height, *feet) in zip(frames, facts["cells"], strict=True):  # as pack gives them, before they are named
@@ -190,9 +231,9 @@ def test_packing_cuts_every_frame_and_keeps_the_ground_point():
     # No cell lies on another one, and a wide frame takes no room from the narrow ones.
     assert taken.max() == 1 and taken.sum() == 90 * 24 + 2 * 14 * 24 + 16
     with pytest.raises(ValueError, match="cut off"):
-        spriting.pack([_dot(0, 40)], (45, 64), (256,))
+        sheet_making.pack([_dot(0, 40)], (45, 64), (256,))
     with pytest.raises(ValueError, match="do not fit"):
-        spriting.pack([_dot(30, 40)] * 9, (45, 64), (32,))
+        sheet_making.pack([_dot(30, 40)] * 9, (45, 64), (32,))
 
 
 FAKE = """
@@ -254,7 +295,7 @@ def test_eight_directions_with_contact_and_launch_point(tmp_path, blender):
     assert spriting.sprites(program, data, report, out, blender="blender")["sheets"] == 32
     made = json.loads((out / "sprites.json").read_text())
     attack = [s for s in made["sheets"] if s["sheet"] == "attack"]
-    assert [s["direction"] for s in attack] == list(spriting.YAW) and {s["contact"] for s in attack} == {4}
+    assert [s["direction"] for s in attack] == list(FACING) and {s["contact"] for s in attack} == {4}
     assert attack[0]["tip_m"] == [0.1, 1.2] and "tip_m" not in made["sheets"][0] and "launch_m" not in attack[0]
     assert all((out / s["file"]).is_file() for s in made["sheets"])
     assert json.loads((out / "job.json").read_text())["turns"]["northwest"] == -135
@@ -288,7 +329,7 @@ def test_the_manifest_says_what_was_measured(tmp_path, blender):
         assert entry["seen"] == [{"part": "weapon", "most": 0.833, "share": [float(entry["direction"] != "north" or i != 1) for i in range(entry["frames"])]}]
     walk, attack = (next(s for s in made["sheets"] if s["sheet"] == name) for name in ("walk", "attack"))
     # A cycle keeps its even pace. In the blow each frame is shorter than the one before, up to the contact and again after it.
-    assert walk["seconds"] == spriting.seconds(8, 12.0) and len(set(walk["seconds"])) <= 2
+    assert walk["seconds"] == sheet_making.seconds(8, 12.0) and len(set(walk["seconds"])) <= 2
     assert attack["seconds"][:4] == sorted(attack["seconds"][:4], reverse=True) and attack["seconds"][4:] == sorted(attack["seconds"][4:], reverse=True) and attack["seconds"][4] > attack["seconds"][3]
     assert "idle, north: the weapon is hidden in frame 1, for 0.17 of 0.67 seconds" in made["faults"] and any(fault.startswith("attack, north: the weapon is hidden in frame 1, for ") for fault in made["faults"])
     # A build is not stopped by what it finds, and a setting can turn the questions off.
@@ -299,7 +340,31 @@ def test_the_manifest_says_what_was_measured(tmp_path, blender):
         spriting.sprites(program, data, report, tmp_path / "even", blender="blender")
     even = json.loads((tmp_path / "even" / "sprites.json").read_text())
     assert "held" not in json.loads((tmp_path / "even" / "job.json").read_text()) and all("seen" not in entry for entry in even["sheets"])
-    assert all(entry["seconds"] == spriting.seconds(entry["frames"], entry["fps"]) for entry in even["sheets"])
+    assert all(entry["seconds"] == sheet_making.seconds(entry["frames"], entry["fps"]) for entry in even["sheets"])
+
+
+def test_a_new_measure_is_asked_of_finished_sheets(tmp_path, blender, monkeypatch):
+    program = parse(BASE + VIEWS)
+    data, report = biped.preview(program)
+    spriting.sprites(program, data, report, tmp_path / "s", blender="blender")
+    manifest = tmp_path / "s" / "sprites.json"
+    first = json.loads(manifest.read_text())
+    # A figure that was finished before there were these measures. Its sheets are read again and nothing is rendered.
+    older = {k: v for k, v in first.items() if k != "measured_from"} | {"faults": [], "sheets": [{k: v for k, v in s.items() if k not in ("loose", "alone", "steps")} for s in first["sheets"]]}
+    manifest.write_text(json.dumps(older))
+    monkeypatch.setattr(spriting.subprocess, "run", lambda *_, **__: pytest.fail("rendered again"))
+    assert spriting.sprites(program, data, report, tmp_path / "s", blender="blender", reuse=True)["faults"] == first["faults"] != []
+    assert json.loads(manifest.read_text()) == first
+    # The same goes for another limit.
+    strict = resolve_settings()
+    strict.values["sprites"] |= {"hidden": 0.0}
+    monkeypatch.setattr(spriting, "resolve_settings", lambda: strict)
+    assert not any("hidden" in fault for fault in spriting.sprites(program, data, report, tmp_path / "s", blender="blender", reuse=True)["faults"])
+
+
+def test_a_hand_that_closes_on_nothing_is_said():
+    assert spriting._unheld({"equipment": [{"slot": "weapon", "held": "nothing"}, {"slot": "shield"}]}) == [
+        "all sheets: the hand closes on nothing, no part of the weapon is where it is held; give its sculpt line another grip"]
 
 
 def test_one_action_can_be_looked_at_on_its_own(tmp_path, blender):
@@ -451,10 +516,10 @@ def test_a_frame_is_finished_only_where_it_shows_something():
     rim = Image.new("RGBA", size, (*finishing.OUTLINE, 255))
     rim.putalpha(whole.getchannel("A").filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(0.5)))
     whole = Image.alpha_composite(Image.alpha_composite(rim, whole), streak.resize(size, Image.Resampling.LANCZOS))
-    made = spriting._finish([figure, streak], size, 2)
+    made = sheet_making.framed([figure, streak], size, 2)
     a, b = (np.asarray(image).astype(int) for image in (whole, made))
     assert made.size == size and np.array_equal(a[..., 3], b[..., 3]) and np.array_equal(a[a[..., 3] > 0], b[a[..., 3] > 0])
-    assert spriting._finish([Image.new("RGBA", (600, 400))], size, 2).getbbox() is None
+    assert sheet_making.framed([Image.new("RGBA", (600, 400))], size, 2).getbbox() is None
 
 
 def test_a_still_program_gives_one_picture(tmp_path, blender):

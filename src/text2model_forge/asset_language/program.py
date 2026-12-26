@@ -10,7 +10,7 @@ import hashlib
 import json
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, StrictFloat, TypeAdapter, model_serializer, model_validator
+from pydantic import Field, StrictFloat, TypeAdapter, field_validator, model_serializer, model_validator
 
 from ..articulation.behaviour import BEHAVIOUR_PART_KIND, Behaviour, behaviour_owner
 from ..articulation.contracts import AuthoredAction, MotionPhase, MotionProgram, Part, PhaseIntent
@@ -510,6 +510,9 @@ class Course(StrictModel):
         return self
 
 
+FACING = {"south": 0, "southeast": 45, "east": 90, "northeast": 135, "north": 180, "northwest": -135, "west": -90, "southwest": -45}  # degrees a figure turns
+
+
 class Camera(StrictModel):
     """How sprites are drawn: degrees above the horizon and pixels for one metre. The view fits what it shows, unless
     it has a size of its own in metres with the height of its middle."""
@@ -519,8 +522,23 @@ class Camera(StrictModel):
     width: Annotated[StrictFloat, Field(gt=0, le=200, allow_inf_nan=False)] | None = None
     height: Annotated[StrictFloat, Field(gt=0, le=200, allow_inf_nan=False)] | None = None
     up: Scalar = 0.0
-    directions: Literal[1, 4, 8] = 1
+    directions: Literal[1, 4, 8] | tuple[Literal[tuple(FACING)], ...] = Field(1, description="How many sides of the figure are drawn, or the names of the ones a game shows")
     outline: Annotated[int, Field(ge=0, le=16, strict=True)] = 0
+
+    @property
+    def sides(self) -> tuple[str, ...]:
+        """The names of the sides that are drawn. A figure that faces south looks at the camera."""
+        return tuple(FACING)[::8 // self.directions] if isinstance(self.directions, int) else self.directions
+
+    @field_validator("directions")
+    @classmethod
+    def once_each(cls, named):
+        """Named sides stand in one order, so the order in which they were written changes nothing."""
+        if isinstance(named, int):
+            return named
+        if not named or len(set(named)) != len(named):
+            raise ValueError("name each direction once")
+        return tuple(side for side in FACING if side in named)
 
     @model_validator(mode="after")
     def whole_view(self) -> Self:
@@ -750,6 +768,7 @@ class Program(StrictModel):
     style: Looks | None = Field(None, description="Art direction shared by every sculpted part")
     setting: Looks | None = Field(None, description="Art direction of scenery and flat materials. The style if omitted")
     dress: Looks | None = Field(None, description="What every figure of one group wears, added to the words of its body")
+    called: Looks | None = Field(None, description="What the drawing of the body is told it shows. The title of the program if omitted")
     look: Literal["painted", "real"] | None = Field(None, description="What drawings are asked to be: paintings, or photographs of something real. Painted if omitted")
     model: Model | None = Field(None, description="Deliver models for a real-time engine")
     tone: Tone | None = None
@@ -786,6 +805,11 @@ class Program(StrictModel):
         named = {f.target: f for f in self.finishes}
         return named.get(target) or named.get("all")
 
+    @property
+    def subject(self) -> str:
+        """What the image model is told the program is about. A title is written for people, and an image model reads every word of it."""
+        return self.called or self.brief
+
     def manner(self, part: Piece) -> str | None:
         """The art direction of one part. Steel and leather named for the fighters turn up as armour on the grass and straps on a gravestone."""
         scenery = part.picture.use in ("surface", "effect") if part.picture else part.kind == "static"
@@ -801,7 +825,7 @@ class Program(StrictModel):
             data.pop("anatomy", None)
         if not self.tracks:
             data.pop("tracks", None)
-        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "stands", "temper", "trail", "kit", "portrait", "size", "path", "look", "model"):
+        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "stands", "temper", "trail", "kit", "portrait", "size", "path", "look", "model", "called"):
             if getattr(self, name) is None:
                 data.pop(name, None)
         if not self.masks:

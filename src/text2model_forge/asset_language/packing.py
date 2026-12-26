@@ -370,7 +370,9 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     """Build a program or a pack into `out`. `work` keeps drawings, models and sheets between runs, and what was delivered.
 
     With `stop_after` "models" only the graphics card's part is done, for all programs together. The build that comes later finds it
-    and does the rest, also while this one already works on other programs: this one writes nothing but the folders of its own."""
+    and does the rest, also while this one already works on other programs: this one writes nothing but the folders of its own.
+    "drawings" stops before the models. Both leave pages in the folder `look` of `work` that show the drawings large, and a whole
+    build leaves some with the frames that its `faults` are about."""
     pack, found, readers = members(source)
     if unknown := sorted(set(only or ()) - {member["name"] for member in found}):
         raise ValueError(f"the pack has no program {', '.join(unknown)}")
@@ -394,12 +396,16 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     if dry_run:
         return {"pack": pack, "status": "dry_run", "readers": readers, "members": [{"name": m["name"], "delivers": wanted[m["name"]], "to": m["to"]} for m in chosen]}
     failed = {}
-    if stop_after == "models" or len(chosen) > 1:
+    if stop_after != "files" or len(chosen) > 1:
         from .sculpting import sculpt_together
 
-        failed = sculpt_together([(read(member["program"]), work / "art" / member["name"]) for member in chosen], work / "art", comfy_url=comfy_url)
-    if stop_after == "models":
-        return {"pack": pack, "status": "modelled", "members": [{"name": m["name"]} | ({"failed": failed[m["name"]]} if m["name"] in failed else {}) for m in chosen]}
+        failed = sculpt_together([(read(member["program"]), work / "art" / member["name"]) for member in chosen], work / "art", comfy_url=comfy_url,
+                                 stop_after="drawing" if stop_after == "drawings" else "geometry")
+    if stop_after != "files":
+        from .look_pages import drawings
+
+        shown = [(f"{member['name']}, {part.id}", work / "art" / member["name"] / part.id) for member in chosen for part in read(member["program"]).parts if part.sculpt or part.picture]
+        return {"pack": pack, "status": "drawn" if stop_after == "drawings" else "modelled", "look": drawings(shown, work / "look"), "members": [{"name": m["name"]} | ({"failed": failed[m["name"]]} if m["name"] in failed else {}) for m in chosen]}
     index = work / "pack.json"
     before = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
     if before and (before.get("pack"), _out_from(work, before.get("out", ""))) != (pack, root):
@@ -438,6 +444,10 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     unfinished = [folder.name for folder in figures if not (folder / "sprites.json").is_file()]
     figures = [folder for folder in figures if folder.name not in unfinished]
     odd = {"unfinished": unfinished} if unfinished else {}
+    if wrong := [work / "sprites" / m["name"] for m in built if m.get("faults") and m["name"] not in unfinished]:
+        from .look_pages import faults
+
+        odd["look"] = faults(wrong, work / "look", resolve_settings())
     if len(figures) >= 3:
         from .toning import compare
 

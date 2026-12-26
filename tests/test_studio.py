@@ -14,6 +14,7 @@ import pytest
 from patience import PATIENCE
 
 from text2model_forge.studio_comfy import (
+    BACKDROPS,
     concept_workflow,
     explicit_cpu_nodes,
     inpaint_workflow,
@@ -1122,6 +1123,27 @@ def test_chroma_alpha_preserves_fabric_touching_screen(tmp_path, key, screen, cl
         for row in (35, 68):
             assert result.getpixel((5, row))[3] == 0
             assert result.getpixel((24, row)) == (*cloth, 255)
+
+
+@pytest.mark.parametrize(("key", "screen", "cloth"), [("magenta", (222, 133, 241), (47, 29, 51)), ("green", (11, 188, 22), (5, 51, 0)), ("blue", (112, 164, 227), (39, 52, 69))])
+def test_chroma_alpha_keeps_a_side_in_the_shade_and_no_shadow(tmp_path, key, screen, cloth):
+    """Black cloth has the hue of a pale screen, here in the colors of three real drawings. It begins at an edge, and a shadow on the screen fades in."""
+    picture = np.zeros((230, 200, 3), np.float64) + screen
+    across, down = np.meshgrid(np.arange(200), np.arange(230))
+    shadow = np.clip(1.6 - np.hypot((across - 100) / 60, (down - 206) / 16), 0, 0.8)
+    picture *= (1 - shadow)[:, :, None]
+    picture[30:178, 70:110] = (180, 150, 120)
+    picture[30:178, 110:135] = cloth
+    source, output = tmp_path / "drawing.png", tmp_path / "cut.png"
+    Image.fromarray(picture.astype(np.uint8)).save(source)
+    metrics = make_chroma_alpha(source, output, key=key)
+    seen = np.asarray(Image.open(output))
+    assert (seen[40:170, 75:130, 3] > 250).all() and 0.06 < metrics["shaded_side_fraction"] < 0.1
+    assert (seen[203:209, 75:125, 3] < 5).all() and (seen[5:20, :, 3] == 0).all()
+    # The light of the screen is gone from it.
+    lit = [i for i in range(3) if BACKDROPS[key][0][2 * i + 1:2 * i + 3] == "ff"]
+    dark = seen[60:150, 115:130].astype(int)
+    assert (dark[:, :, lit].max(axis=2) <= np.delete(dark[:, :, :3], lit, axis=2).max(axis=2)).all()
 
 
 def test_chroma_alpha_removes_a_washed_out_screen(tmp_path):

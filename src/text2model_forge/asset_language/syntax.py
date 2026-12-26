@@ -81,7 +81,7 @@ def _options(tokens, allowed):
     values = dict(zip(tokens[::2], tokens[1::2]))
     if extra := set(values) - set(allowed):
         raise ValueError(f"unknown option {', '.join(sorted(extra))}; use {', '.join(allowed)}")
-    return {k: int(v) if k in ("seed", "directions", "outline", "piece", "squares", "levels", "texture") else v if k in ("figure", "dress", "view", "back", "on", "way") else float(v) for k, v in values.items()}
+    return {k: int(v) if k in ("seed", "outline", "piece", "squares", "levels", "texture") else v if k in ("figure", "dress", "view", "back", "on", "way", "directions") else float(v) for k, v in values.items()}
 
 
 def _sculpt(tokens) -> tuple[str, Sculpt]:
@@ -151,7 +151,7 @@ def _lay(tokens) -> Layer:
 
 
 def _camera(tokens) -> Camera:
-    usage = "expected camera ELEVATION PIXELS_PER_METRE [WIDTH HEIGHT [up METRES]] [directions 1|4|8] [outline PIXELS]"
+    usage = "expected camera ELEVATION PIXELS_PER_METRE [WIDTH HEIGHT [up METRES]] [directions 1|4|8|NAME,NAME...] [outline PIXELS]"
     if len(tokens) < 2:
         raise ValueError(usage)
     elevation, pixels, *options = tokens
@@ -160,7 +160,10 @@ def _camera(tokens) -> Camera:
         if len(options) < 2:
             raise ValueError(usage)
         view = {"width": float(options[0]), "height": float(options[1])}
-    return Camera(elevation=float(elevation), pixels=int(pixels), **view, **_options(options[len(view):], ("up", "directions", "outline")))
+    told = _options(options[len(view):], ("up", "directions", "outline"))
+    if "directions" in told:
+        told["directions"] = int(told["directions"]) if told["directions"].isdigit() else tuple(told["directions"].split(","))
+    return Camera(elevation=float(elevation), pixels=int(pixels), **view, **told)
 
 
 def _named(tokens, names, usage) -> dict[str, float]:
@@ -288,7 +291,7 @@ def _stands(tokens) -> int | None:
 
 
 SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "stands": _stands, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path, "model": _model}
-ONCE = {"style", "setting", "dress", "stance", "kit", "look", *SHARED}  # said once in a program
+ONCE = {"style", "setting", "dress", "called", "stance", "kit", "look", *SHARED}  # said once in a program
 OWN = ONCE | {"camera"}  # and what a program says itself wins over a line it includes
 
 
@@ -589,7 +592,7 @@ def _resolved(line: str, folder: Path) -> str:
     if piece.base:
         raise ValueError(f"the {part} of {name} has a base of its own. Name the program that base comes from")
     # The prompt of a body also names the figure and what its group wears.
-    whose = {"figure": program.brief, "dress": program.dress} if piece.kind == "skin" else {}
+    whose = {"figure": program.subject, "dress": program.dress} if piece.kind == "skin" else {}
     return shlex.join(["base", part, words.looks, "seed", str(words.seed), *tokens[4:], *(w for pair in whose.items() if pair[1] for w in pair)])
 
 
@@ -611,7 +614,7 @@ def _blocks(rows: list[str]) -> dict[tuple[str, ...], list[str]]:
     return blocks
 
 
-def _like(rows: list[str], folder: Path) -> list[str]:
+def _like(rows: list[str], folder: Path, left_out: set[str]) -> list[str]:
     """Fill in what `like "FILE" [keep FRACTION]` leaves out, from the program it names.
 
     A part with new words is drawn again, and that starts from the drawing it had. What was said about the old drawing goes with it.
@@ -631,7 +634,7 @@ def _like(rows: list[str], folder: Path) -> list[str]:
     out = [row for block in asset for row in block]
     for about, block in theirs.items():
         part = about[1] if len(about) > 1 else None
-        if about[0] == "asset" or (part in drawn and about[0] in ("base", "must", "landmark")):
+        if about[0] == "asset" or about[0] in left_out or (part in drawn and about[0] in ("base", "must", "landmark")):
             continue
         # Something real takes the place of what was drawn, and the other way round.
         if (part in scanned and about[0] in ("sculpt", "picture", "base", "must", "landmark")) or (part in drawn and about[0] in ("scan", "strew")):
@@ -645,11 +648,14 @@ def _like(rows: list[str], folder: Path) -> list[str]:
 def _included(text: str, folder: Path) -> str:
     """Put the lines of `include "FILE"` in place, so a set of programs can share them. The program itself keeps no trace of it.
 
-    What a program says about itself wins over what its set shares.
+    What a program says about itself wins over what its set shares, and `without NAME ...` leaves a shared line out.
     """
-    rows, own = [], {line.split(None, 1)[0] for line in text.splitlines() if line.strip()} & OWN
+    left_out = _left_out(text)
+    rows, own = [], ({line.split(None, 1)[0] for line in text.splitlines() if line.strip()} & OWN) | left_out
     finished = {tuple(line.split()[:2]) for line in text.splitlines() if line.split(None, 1)[:1] in (["finish"], ["life"])}
     for n, line in enumerate(text.splitlines(), 1):
+        if line.split(None, 1)[:1] == ["without"]:
+            continue
         if line.split(None, 1)[:1] != ["include"]:
             rows.append(_resolved(line, folder))
             continue
@@ -661,7 +667,17 @@ def _included(text: str, folder: Path) -> str:
         if any(row.split(None, 1)[:1] in (["include"], ["asset"]) for row in shared.splitlines()):
             raise ValueError(f"line {n}: {names[0]} holds shared lines only, no asset or include line")
         rows.extend(_resolved(row, source.parent) for row in shared.splitlines() if (row.split(None, 1) or [""])[0] not in own and tuple(row.split()[:2]) not in finished)
-    return "\n".join(_like(rows, folder))
+    return "\n".join(_like(rows, folder, left_out))
+
+
+def _left_out(text: str) -> set[str]:
+    """What `without NAME ...` leaves out of the lines that this program shares or takes from another."""
+    names = [name for line in text.splitlines() if line.split(None, 1)[:1] == ["without"] for name in shlex.split(line)[1:]]
+    if wrong := sorted(set(names) - OWN):
+        raise ValueError(f"without leaves out what a set shares: {', '.join(sorted(OWN))}. It does not know {', '.join(wrong)}")
+    if said := sorted(set(names) & {line.split(None, 1)[0] for line in text.splitlines() if line.strip()}):
+        raise ValueError(f"the program says {', '.join(said)} itself and leaves it out; take one of the two lines away")
+    return set(names)
 
 
 def read(path: Path) -> Program:
@@ -690,7 +706,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     rows = [line("asset", program.version, program.asset, program.brief)]
     if program.reference_sha256:
         rows.append(line("reference", program.reference_sha256))
-    for name in ("kit", "look", "style", "setting", "dress", "stance", "portrait"):
+    for name in ("kit", "look", "style", "setting", "dress", "called", "stance", "portrait"):
         if value := getattr(program, name):
             rows.append(line(name, value))
     if m := program.model:
@@ -765,7 +781,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     rows.extend(track.line() for track in program.tracks)
 
     def seen(c):
-        return c.elevation, c.pixels, *([c.width, c.height, "up", c.up] if c.width else []), "directions", c.directions, "outline", c.outline
+        return c.elevation, c.pixels, *([c.width, c.height, "up", c.up] if c.width else []), "directions", c.directions if isinstance(c.directions, int) else ",".join(c.directions), "outline", c.outline
 
     if program.camera:
         rows.append(line("camera", *seen(program.camera)))

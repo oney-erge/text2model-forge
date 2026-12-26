@@ -11,9 +11,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw
-from test_program_sprites import BASE, FAKE, VIEWS
+from test_program_sprites import BASE, FAKE, RENDER, VIEWS
 
-from text2model_forge.asset_language import biped, finishing, packing, sculpting, spriting
+from text2model_forge.asset_language import biped, finishing, packing, sculpting, spriting, timing
 from text2model_forge.asset_language.syntax import expanded_source, parse, read
 from text2model_forge.cli import main
 
@@ -212,6 +212,21 @@ def test_sheets_that_would_come_out_the_same_are_not_rendered_again(tmp_path, bl
     assert len(blender) == 6
 
 
+def test_the_last_digits_of_another_processor_are_no_change():
+    model, _ = biped.preview(parse(BASE + VIEWS))
+    doc, binary = timing._unpack_glb(model)
+    corners = next(a for a in doc["accessors"] if a["componentType"] == 5126 and a["type"] == "VEC3")
+    at, size = doc["bufferViews"][corners["bufferView"]].get("byteOffset", 0), 12 * corners["count"]
+
+    def moved(by):
+        places = np.frombuffer(binary[at:at + size], "<f4") + np.float64(by)
+        return timing._pack_glb(doc, binary[:at] + places.astype("<f4").tobytes() + binary[at + size:])
+
+    made = spriting._made_from({"at": 0.1}, model, RENDER)
+    assert moved(2e-10) != model and spriting._made_from({"at": 0.1 + 1e-12}, moved(2e-10), RENDER) == made
+    assert spriting._made_from({"at": 0.1}, moved(1e-4), RENDER) != made and spriting._made_from({"at": 0.2}, model, RENDER) != made
+
+
 def test_a_pack_delivers_finished_pictures_and_only_what_changed(tmp_path, drawn):
     pack = _pack(tmp_path, 'deliver "things.forge" to "Art/Things"\n', things=THINGS)
     work, game = tmp_path / "work", tmp_path / "game"
@@ -293,7 +308,8 @@ def test_the_line_endings_of_a_checkout_are_no_change(tmp_path):
         (tmp_path / name / "code" / "render.py").write_bytes(text)
     unix, windows, other = (tmp_path / name for name in ("unix", "windows", "other"))
     # Git gives the same file other line endings on another machine. Neither a sheet nor a model is made again for that.
-    sheets = [spriting._made_from({"view": 1}, b"model", folder / "code" / "render.py") for folder in (unix, windows, other)]
+    model, _ = biped.preview(parse(BASE))
+    sheets = [spriting._made_from({"view": 1}, model, folder / "code" / "render.py") for folder in (unix, windows, other)]
     assert sheets[0] == sheets[1] != sheets[2]
     assert packing._folders([unix]) == packing._folders([windows]) != packing._folders([other])
 
