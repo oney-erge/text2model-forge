@@ -17,6 +17,9 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Fixed
 
+- **A weapon floated beside a figure that stretched out an arm.** Both arms are taken to hang alike, so one that points sideways, or a
+  scabbard taken for an arm, put both hands into the air. A body that is to hold something is now refused when its hands are not
+  where its arms should end. Of 143 fighters with something in their hands this found the five whose weapons floated and no other.
 - **A candlestick was carried by its candle.** The forge turns a weapon so that its heavy end is up, and a candlestick, shears and a
   hooked pole have their heavy end below. `sculpt ... way drawn` leaves a weapon the way up it was drawn.
 - **A shield hung beside its carrier.** It is now pushed out until its inner side touches the arm over the same spot. Before, the
